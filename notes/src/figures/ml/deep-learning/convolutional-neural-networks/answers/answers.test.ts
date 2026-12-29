@@ -14,10 +14,10 @@ test("the first table is what the page's own network answers", () => {
   });
 });
 
-test("the 9 at home is a 9 in all three, and its place is outlined once in each", () => {
+test("the 9 at home is a 9 in both, and its place is outlined once in each", () => {
   const html = panels(9);
-  assert.equal(html.match(/class="ca-home">9</g)?.length, 3);
-  assert.equal(html.match(/ca-home/g)?.length, 3);
+  assert.equal(html.match(/class="ca-home">9</g)?.length, 2);
+  assert.equal(html.match(/ca-home/g)?.length, 2);
   assert.deepEqual(right(9, "flat"), [35, 117]);
   assert.match(render(), /aria-pressed="true" disabled>9</);
 });

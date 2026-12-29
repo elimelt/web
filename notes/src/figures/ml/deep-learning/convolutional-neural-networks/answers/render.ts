@@ -5,9 +5,8 @@ import data from "./answers.json" with { type: "json" };
 
 export const START = 9;
 export const NETS = [
-  { id: "flat", name: "The network above", more: "a weight for each position" },
-  { id: "refit", name: "Only its last layer trained again", more: "on moved digits" },
-  { id: "average", name: "The average of each map", more: "trained on digits in the middle" },
+  { id: "flat", name: "The network above", more: "as it was trained" },
+  { id: "refit", name: "Only its last layer trained again", more: "on moved digits, same convolutions" },
 ] as const;
 
 export function right(digit: number, net: (typeof NETS)[number]["id"]): [number, number] {

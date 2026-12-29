@@ -2,16 +2,14 @@
 
 weights.json   the network of ../cnn-mnist/cnn_mnist_model.json, 16 bits a
                weight, with its ten test digits and the scores NumPy recorded
-answers.json   what the three networks below answer for each of those digits wherever it
+answers.json   what two networks answer for each of those digits wherever it
                fits into the frame; room is how far it can go up, down, left
                and right
 
-Run after last_layer.py --seed 0 --save NETS:
-    python figure_data.py --data mnist.npz --nets NETS
+The networks: the page's own, and the page's own with only its last layer
+trained again, on digits moved by up to 4 pixels.
 
-The networks: the page's own; the page's own with only its last layer trained
-again, on digits moved by up to 4 pixels; and conv3+mean, trained on digits in
-the middle.
+Run: python figure_data.py --data mnist.npz
 """
 
 import argparse
@@ -48,7 +46,6 @@ def stored(model):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=Path, required=True)
-    ap.add_argument("--nets", type=Path, required=True)
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     model = json.loads((HERE.parent / "cnn-mnist/cnn_mnist_model.json").read_text())
@@ -68,8 +65,6 @@ def main():
     nets["refit"] = copy.deepcopy(nets["flat"])
     init(nets["refit"].out)
     train(nets["refit"], images("x_train"), labels("y_train"), args.seed, reach=4, only=nets["refit"].out)
-    nets["average"] = Net("conv3")
-    nets["average"].load_state_dict(torch.load(args.nets / f"conv3+mean-{args.seed}.pt"))
     for name, net in nets.items():
         print(name, json.dumps(score(net, images("x_test"), labels("y_test"))))
 
