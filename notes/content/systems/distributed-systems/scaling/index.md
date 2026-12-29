@@ -17,8 +17,8 @@ A second machine helps only if the work can be divided, and what you have to div
 
 | You want more | Then you need to know | Read |
 | --- | --- | --- |
-| front ends, or front ends nearer to the readers | what a machine may keep if you are to copy it, move it or lose it | [[systems/distributed-systems/scaling/scaling-web-services\|One site grown step by step]] |
-| requests served at once | which of several equal servers gets the next request, and how far to trust a count that is a little old | [[systems/distributed-systems/scaling/load-balancing\|How many servers to compare]] |
+| pages built each second, or pages that arrive sooner | what a machine may keep if you are to copy it, move it or lose it | [[systems/distributed-systems/scaling/scaling-web-services\|One site grown step by step]] |
+| requests answered at once | which of several equal servers gets the next request, and how far to trust a count that is a little old | [[systems/distributed-systems/scaling/load-balancing\|How many servers to compare]] |
 | room for data, or for writes | who holds which key, so that a new server takes its share and little else is copied | [[systems/distributed-systems/scaling/sharding\|Two steps from key to server]] |
 
 Start with the growing site. It shows where the other two problems come from, and what a cache takes off the database until the day it fails. After that, either of the others can come first.
