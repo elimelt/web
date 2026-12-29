@@ -3,10 +3,10 @@
 // plot narrows; only the lines are SVG.
 
 import { count } from "#lib/format.ts";
-import { LLAMA_70B, NETWORK, NVLINK, sent, waiting } from "./model.ts";
+import { LLAMA_70B, MACHINES, NVLINK, sent, waiting } from "./model.ts";
 
 export type Show = "sent" | "waiting";
-/** The token slider stops at powers of two. */
+/** The token slider runs over powers of two, in steps of an eighth. */
 export const LOW = 10;
 export const HIGH = 20;
 export const START = 13;
@@ -15,7 +15,8 @@ interface Line {
   id: string;
   name: string;
   kind: "weights" | "activations";
-  dash?: boolean;
+  /** SVG dash pattern; solid without one. */
+  dash?: string;
   at: (tokens: number) => number;
   /** Where the name stands: the power of two at its left end, and the side of the line. */
   label: { x: number; side: "above" | "below"; y?: number; text?: string };
@@ -23,25 +24,27 @@ interface Line {
 
 const m = LLAMA_70B;
 const GB = 1e9;
+const DASHED = "6 4";
+const DOTTED = "2 3";
 
 export const LINES: Record<Show, Line[]> = {
   sent: [
-    { id: "zero3", name: "ZeRO-3", kind: "weights", dash: true, at: () => sent.zero3(m) / GB, label: { x: 10, side: "above" } },
+    { id: "zero3", name: "ZeRO-3", kind: "weights", dash: DASHED, at: () => sent.zero3(m) / GB, label: { x: 10, side: "above" } },
     { id: "data", name: "Data parallelism", kind: "weights", at: () => sent.data(m) / GB, label: { x: 10, side: "below" } },
     { id: "tensor", name: "Tensor, 8 GPUs", kind: "activations", at: (t) => sent.tensor(m, t) / GB, label: { x: 12.6, side: "below" } },
-    { id: "pipeline", name: "Pipeline", kind: "activations", dash: true, at: (t) => sent.pipeline(m, t) / GB, label: { x: 12.6, side: "below" } },
+    { id: "pipeline", name: "Pipeline, 8 stages", kind: "activations", dash: DASHED, at: (t) => sent.pipeline(m, t) / GB, label: { x: 12.6, side: "below" } },
   ],
   waiting: [
-    { id: "pipeline", name: "Pipeline, 8 stages", kind: "activations", dash: true, at: (t) => waiting.pipeline(t) * 100, label: { x: 12.2, side: "above" } },
-    { id: "tensorSlow", name: "Tensor, network", kind: "activations", at: (t) => waiting.tensor(m, t, NETWORK) * 100, label: { x: 16.6, side: "above" } },
-    { id: "data", name: "Data, network", kind: "weights", at: (t) => waiting.data(m, t, NETWORK) * 100, label: { x: 10, side: "below", y: 45 } },
-    { id: "tensorFast", name: "Tensor, NVLink", kind: "activations", at: (t) => waiting.tensor(m, t, NVLINK) * 100, label: { x: 10, side: "below" } },
+    { id: "pipeline", name: "Pipeline, 8 stages", kind: "activations", dash: DASHED, at: (t) => waiting.pipeline(t) * 100, label: { x: 12.2, side: "above" } },
+    { id: "tensor16", name: "Tensor, 16 GPUs", kind: "activations", dash: DOTTED, at: (t) => waiting.tensor(m, t, MACHINES, 16) * 100, label: { x: 13.3, side: "below" } },
+    { id: "tensor8", name: "Tensor, 8 GPUs", kind: "activations", at: (t) => waiting.tensor(m, t, NVLINK) * 100, label: { x: 13.3, side: "below" } },
+    { id: "data", name: "Data parallelism", kind: "weights", at: (t) => waiting.data(m, t, MACHINES) * 100, label: { x: 13.3, side: "above" } },
   ],
 };
 
 const AXIS = {
-  sent: { low: -2, high: 4, ticks: [0.01, 1, 100, 10000], tick: count, title: "GB sent by one GPU in a step" },
-  waiting: { low: 0, high: 100, ticks: [0, 25, 50, 75, 100], tick: (v: number) => `${v}%`, title: "Share of the step spent waiting" },
+  sent: { low: -2, high: 4, ticks: [0.01, 1, 100, 10000], tick: count, title: "GB sent by one GPU in a step", scale: "Each grid line is 100 times the one below." },
+  waiting: { low: 0, high: 100, ticks: [0, 25, 50, 75, 100], tick: (v: number) => `${v}%`, title: "Share of the step spent waiting", scale: "" },
 };
 
 const X_TICKS = [10, 13, 16, 19];
@@ -74,9 +77,9 @@ const path = (show: Show, line: Line): string => {
 export function render(show: Show): string {
   const axis = AXIS[show];
   const lines = LINES[show];
-  const stroke = (l: Line) => `fill="none" stroke="currentColor" stroke-width="2.25"${l.dash ? ' stroke-dasharray="6 4"' : ""}`;
+  const stroke = (l: Line) => `fill="none" stroke="currentColor" stroke-width="2.25"${l.dash ? ` stroke-dasharray="${l.dash}"` : ""}`;
   const swatch = (l: Line) => `<svg class="cp-swatch cp-${l.kind}" width="22" height="4" viewBox="0 0 22 4" aria-hidden="true"><path ${stroke(l)} d="M0 2H22"/></svg>`;
-  return `<p class="cp-title">${axis.title}, Llama 3 70B</p>
+  return `<p class="cp-title">${axis.title}, Llama 3 70B${axis.scale ? ` <small>${axis.scale}</small>` : ""}</p>
 <div class="cp-frame">
 <div class="cp-ys" aria-hidden="true">${axis.ticks.map((v) => `<span style="top:${top(show, v).toFixed(2)}%">${axis.tick(v)}</span>`).join("")}</div>
 <div class="cp-area" data-part="area">
@@ -87,7 +90,7 @@ ${lines.map((l) => `<span class="cp-name cp-${l.kind} cp-${l.label.side}" style=
 ${lines.map((l) => `<i class="cp-dot cp-${l.kind}" data-dot="${l.id}" style="left:${left(START)}%;top:${top(show, l.at(2 ** START)).toFixed(2)}%"></i>`).join("")}
 </div>
 <div class="cp-xs" aria-hidden="true">${X_TICKS.map((p) => `<span style="left:${left(p)}%">${count(2 ** p)}</span>`).join("")}</div>
-<input class="cp-slider" type="range" name="tokens" min="${LOW}" max="${HIGH}" step="1" value="${START}" aria-label="Tokens one copy of the model reads in a step" aria-valuetext="${count(2 ** START)}" disabled>
+<input class="cp-slider" type="range" name="tokens" min="${LOW}" max="${HIGH}" step="0.125" value="${START}" aria-label="Tokens one copy of the model reads in a step" aria-valuetext="${count(2 ** START)}" disabled>
 </div>
 <p class="cp-at"><output data-part="tokens">${count(2 ** START)}</output> tokens read by one copy of the model in a step</p>
 <dl class="cp-values">${lines.map((l) => `<div><dt>${swatch(l)}${l.name}</dt><dd data-value="${l.id}">${shown(show, l.at(2 ** START))}</dd></div>`).join("")}</dl>`;

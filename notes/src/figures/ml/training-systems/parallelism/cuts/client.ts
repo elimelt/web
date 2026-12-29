@@ -11,10 +11,12 @@ define("cut-plot", (root) => {
   const show = root.dataset.show as Show;
   const slider = part<HTMLInputElement>(root, "tokens");
   const area = part(root, "area");
+  /** Kept beside the slider, which can only stand at its steps. */
+  let power = Number(slider.value);
 
   const draw = eachFrame(() => {
-    const power = Number(slider.value);
-    const tokens = 2 ** power;
+    const tokens = Math.round(2 ** power);
+    slider.value = String(power);
     slider.setAttribute("aria-valuetext", count(tokens));
     root.querySelector<HTMLOutputElement>("output")!.value = count(tokens);
     part(root, "mark").style.left = `${left(power)}%`;
@@ -27,16 +29,16 @@ define("cut-plot", (root) => {
     }
   });
   /** Tells both plots, this one included. */
-  const set = (power: number) => document.dispatchEvent(new CustomEvent(CHANGED, { detail: power }));
+  const set = (to: number) => document.dispatchEvent(new CustomEvent(CHANGED, { detail: to }));
   const follow = (event: PointerEvent) => {
     const box = area.getBoundingClientRect();
-    const power = Math.round(LOW + ((event.clientX - box.left) / box.width) * (HIGH - LOW));
-    set(Math.max(LOW, Math.min(HIGH, power)));
+    const at = Math.round(8 * (LOW + ((event.clientX - box.left) / box.width) * (HIGH - LOW))) / 8;
+    set(Math.max(LOW, Math.min(HIGH, at)));
   };
 
   enable(root);
   document.addEventListener(CHANGED, (event) => {
-    slider.value = String((event as CustomEvent<number>).detail);
+    power = (event as CustomEvent<number>).detail;
     draw();
   });
   slider.addEventListener("input", () => set(Number(slider.value)));

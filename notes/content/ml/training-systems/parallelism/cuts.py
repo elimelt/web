@@ -10,16 +10,18 @@ by stage), not from the closed forms the figures use.
 Assumptions: parameter counts of Llama 3 (Table 3 of its paper), 16-bit
 weights, gradients and activations, 6 FLOPs per parameter and token (2 of
 them forward), attention scores not counted, an H100 at 0.55 of its 989
-TFLOP/s, 450 GB/s of NVLink or 50 GB/s of network per GPU and direction. The
-fixed delay of a message is left out. A pipeline gets 8,192 tokens per
-microbatch and its messages take no time.
+TFLOP/s. Links carry, per direction: 450 GB/s out of each GPU over NVLink; 400
+GB/s for a group that fills machines of 8 GPUs, since its messages leave a
+machine once, over 8 adapters of 50 GB/s; 50 GB/s for a group with one GPU in
+each machine. The fixed delay of a message is left out. A pipeline gets 8,192
+tokens per microbatch and its messages take no time.
 """
 
 import json
 import pathlib
 
 F = 0.55 * 989e12  # FLOP/s of one GPU
-NVLINK, NETWORK = 450e9, 50e9  # bytes/s, one direction
+NVLINK, MACHINES, ADAPTER = 450e9, 400e9, 50e9  # bytes/s, one direction
 MICROBATCH = 8192
 
 # layers, hidden size, MLP width, heads, key/value heads, vocabulary
@@ -102,9 +104,11 @@ def main():
             row = {
                 "model": name, "tokens": tokens, "sent": sent(name, tokens),
                 "waiting": {
-                    "data": share(wait_data(name, tokens, NETWORK)),
-                    "tensorFast": share(wait_tensor(name, tokens, NVLINK)),
-                    "tensorSlow": share(wait_tensor(name, tokens, NETWORK)),
+                    "data": share(wait_data(name, tokens, MACHINES)),
+                    "dataAlone": share(wait_data(name, tokens, ADAPTER)),
+                    "tensor8": share(wait_tensor(name, tokens, NVLINK)),
+                    "tensor16": share(wait_tensor(name, tokens, MACHINES, 16)),
+                    "tensor8Alone": share(wait_tensor(name, tokens, ADAPTER)),
                     "pipeline": share(wait_pipeline(name, tokens)),
                 },
             }
@@ -112,13 +116,20 @@ def main():
             if name == "70b":
                 print(f"{tokens:>9,}", *(f"{k} {v / 1e9:.4g}" for k, v in row["sent"].items()), "| waits",
                       *(f"{k} {v:.1%}" for k, v in row["waiting"].items()))
-    print("tokens that hide 16-bit gradients behind the backward pass:", round(F / NETWORK), round(F / NVLINK))
+    for bits in (16, 32):
+        print(f"tokens per GPU that hide {bits}-bit gradients behind the backward pass:",
+              *(f"{k} {F / link * bits / 16:,.0f}" for k, link in
+                (("whole machines", MACHINES), ("one GPU per machine", ADAPTER))))
     psi, gb = params("70b"), 1e9
     print("70B state on 64 GPUs, GB:", [round(x * psi / gb, 1) for x in (16, 4 + 12 / 64, 2 + 14 / 64, 16 / 64)])
     layers, h = MODELS["70b"][:2]
-    unit = 4096 * h * layers
-    print("activations of 4,096 tokens, GB:", [round(u * unit / gb, 1) for u in (34, 10 + 24 / 8, 34 / 8, 2, 2 / 8)])
-    print("pipeline message of 8,192 tokens:", 2 * 8192 * h / NETWORK * 1e3, "ms")
+    unit = 8192 * h * layers
+    print("activations of 8,192 tokens, GB:", [round(u * unit / gb, 1) for u in (34, 2, 10 + 24 / 8, 34 / 8)])
+    print("pipeline message of 8,192 tokens:", 2 * 8192 * h / ADAPTER * 1e3, "ms")
+    # 2^21 tokens on 1,024 GPUs: 128 copies of 8 GPUs, state cut over all 1,024
+    tokens = 2**21 // 128
+    print(f"128 copies: {tokens:,} tokens each; per GPU {34 / 8 * tokens * h * layers / gb:.1f} GB of activations, "
+          f"{16 * psi / 1024 / gb:.1f} GB of state")
     (pathlib.Path(__file__).parent / "cuts-fixtures.json").write_text(json.dumps(out) + "\n")
 
 

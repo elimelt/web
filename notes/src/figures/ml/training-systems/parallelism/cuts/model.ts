@@ -11,11 +11,14 @@ export interface Model {
 
 /** FLOP/s of an H100 at an assumed 0.55 of its data sheet. */
 export const F = 0.55 * 989e12;
-/** Bytes a second for each GPU, one direction. */
+/** Bytes a second, one direction: out of a GPU over NVLink; for a group that
+ * fills machines of 8 GPUs and sends over all 8 adapters; for a group with one
+ * GPU in each machine. */
 export const NVLINK = 450e9;
-export const NETWORK = 50e9;
+export const MACHINES = 400e9;
+export const ADAPTER = 50e9;
 export const MICROBATCH = 8192;
-/** GPUs a model is cut over by tensor or pipeline parallelism. */
+/** GPUs a model is cut over, unless said otherwise. */
 export const PARTS = 8;
 
 export const LLAMA_70B: Model = { layers: 80, h: 8192, params: 70549512192 };
