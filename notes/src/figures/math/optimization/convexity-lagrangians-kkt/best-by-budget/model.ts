@@ -49,7 +49,7 @@ export const line = (of: Kind, price: number, budget: number): number => CURVES[
 /** `lowest` is the price whose line is lowest over a budget of one. */
 export const PRICES: Record<Kind, { min: number; max: number; start: number; lowest: number }> = {
   power: { min: 0.5, max: 3, start: 1 / 0.95, lowest: 1 / 0.95 },
-  jobs: { min: 4, max: 14, start: 11, lowest: FAIR },
+  jobs: { min: 4, max: 14, start: FAIR, lowest: FAIR },
 };
 
 export const parse = (of: Kind, text: string): number => {
