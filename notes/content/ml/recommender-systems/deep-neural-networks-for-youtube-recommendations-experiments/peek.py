@@ -2,7 +2,8 @@
 
 goodbooks-10k at commit 6dd165b (https://github.com/zygmuntz/goodbooks-10k), ratings of 4 and 5 stars. The file keeps
 each reader's ratings in the order they were given. Book similarities are cosines learned from readers who are never
-tested. The same table scores both conditions: ten books before the hidden one, or five before and five after.
+tested. The same table scores every condition: the five books before the hidden one, those and the five after it, and as
+controls the ten before and the ten after. Each draw takes 10,000 of the readers with enough books, so draws share readers.
 
 Usage: python peek.py <folder with ratings.csv and books.csv> [file for examples]   (about 3 minutes, 2 GB)
 """
@@ -16,7 +17,7 @@ import pandas as pd
 import scipy.sparse as sp
 
 ROOT = Path(sys.argv[1])
-READERS, DRAWS, CONTEXT = 10_000, 5, 10
+READERS, DRAWS, CONTEXT, HALF = 10_000, 5, 10, 5
 
 ratings = pd.read_csv(ROOT / "ratings.csv", dtype=np.int32)
 liked = ratings[ratings.rating >= 4].sort_values("user_id", kind="stable")
@@ -29,8 +30,6 @@ long_enough = np.nonzero(end - start >= 2 * CONTEXT + 2)[0]
 info = pd.read_csv(ROOT / "books.csv").sort_values("book_id")
 # "J.K. Rowling, Mary GrandPré" -> "jkrowling": first author, letters only
 author = info.authors.map(lambda a: re.sub(r"[^a-z]", "", a.split(",")[0].lower())).to_numpy()
-
-
 title = info.title.to_numpy()
 
 
@@ -50,7 +49,7 @@ def similarities(test_users):
 def rank(K, context, hidden):
     s = K[context].sum(0)
     s[context] = -np.inf
-    return int((s > s[hidden]).sum()) + 1, s
+    return int((s > s[hidden]).sum()) + 1
 
 
 results, examples = [], []
@@ -58,26 +57,27 @@ for draw in range(DRAWS):
     rng = np.random.default_rng(draw)
     test = np.sort(rng.choice(long_enough, READERS, replace=False))
     K = similarities(test)
-    hits = {"before": [], "both": []}
+    ranks = {"five_before": [], "ten_before": [], "both": [], "ten_after": []}
     same = []
     for x in test:
         seq = books[start[x]:end[x]]
         p = int(rng.integers(CONTEXT, len(seq) - CONTEXT))
-        half = CONTEXT // 2
-        before, both = seq[p - CONTEXT:p], np.r_[seq[p - half:p], seq[p + 1:p + 1 + half]]
-        r1, _ = rank(K, before, seq[p])
-        r2, _ = rank(K, both, seq[p])
-        hits["before"].append(r1)
-        hits["both"].append(r2)
-        same.append(bool((author[seq[p + 1:p + 1 + half]] == author[seq[p]]).any()))
-        if draw == 0 and r1 > 50 and r2 == 1:
-            examples.append(dict(user=int(x) + 1, rank_before=r1, rank_both=r2,
-                                 before=[title[b] for b in seq[p - half:p]], hidden=title[seq[p]],
-                                 after=[title[b] for b in seq[p + 1:p + 1 + half]]))
-    b, a, same = np.array(hits["before"]) <= 10, np.array(hits["both"]) <= 10, np.array(same)
-    results.append(dict(draw=draw, before=b.mean(), both=a.mean(), same_author_after=same.mean(),
-                        before_if_same=b[same].mean(), both_if_same=a[same].mean(),
-                        before_if_not=b[~same].mean(), both_if_not=a[~same].mean()))
+        five, after = seq[p - HALF:p], seq[p + 1:p + 1 + HALF]
+        contexts = {"five_before": five, "ten_before": seq[p - CONTEXT:p], "both": np.r_[five, after],
+                    "ten_after": seq[p + 1:p + 1 + CONTEXT]}
+        for name, context in contexts.items():
+            ranks[name].append(rank(K, context, seq[p]))
+        same.append(bool((author[after] == author[seq[p]]).any()))
+        if draw == 0 and ranks["five_before"][-1] > 50 and ranks["both"][-1] == 1:
+            examples.append(dict(user=int(x) + 1, rank_before=ranks["five_before"][-1], rank_both=1,
+                                 before=[title[b] for b in five], hidden=title[seq[p]],
+                                 after=[title[b] for b in after]))
+    same = np.array(same)
+    row = dict(same_author_after=same.mean())
+    for name, r in ranks.items():
+        hit = np.array(r) <= 10
+        row |= {name: hit.mean(), name + "_if_same": hit[same].mean(), name + "_if_not": hit[~same].mean()}
+    results.append(dict(draw=draw) | row)
     print({k: round(float(v), 4) for k, v in results[-1].items()}, flush=True)
 
 table = pd.DataFrame(results).drop(columns="draw")

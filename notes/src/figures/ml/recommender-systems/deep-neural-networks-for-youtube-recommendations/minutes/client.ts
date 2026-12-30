@@ -2,7 +2,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { OPENING, SHOWN, TIMES, parse, type State } from "./model.ts";
-import { duration, rateSvg, strip, stripLabel, timeSvg, words } from "./render.ts";
+import { duration, rankings, strip, stripLabel } from "./render.ts";
 
 define("yt-minutes", (root) => {
   const input = (name: string) => part<HTMLInputElement>(root, name);
@@ -20,12 +20,7 @@ define("yt-minutes", (root) => {
       input(`seconds${i}`).setAttribute("aria-valuetext", duration(v.seconds));
     });
     input("second").checked = state.second;
-    const w = words(state);
-    part(root, "rate").innerHTML = w.rate;
-    part(root, "average").innerHTML = w.average;
-    part(root, "output").innerHTML = w.output;
-    part(root, "rate-svg").innerHTML = rateSvg(state);
-    part(root, "time-svg").innerHTML = timeSvg(state);
+    part(root, "ranks").innerHTML = rankings(state);
   });
 
   root.addEventListener("input", () => {

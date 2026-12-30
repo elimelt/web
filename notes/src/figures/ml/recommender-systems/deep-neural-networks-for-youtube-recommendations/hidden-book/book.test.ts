@@ -12,6 +12,8 @@ test("the text says what the recorded reader and results say", () => {
   assert.equal(book.rank_both, 1);
   assert.ok(text.includes(`${book.rank_before}rd`));
   const pct = (name: string) => `${Math.round(100 * m[name][0])}%`;
-  assert.ok(text.includes(`${pct("both")} of the time with both sides and ${pct("before")} with only`));
-  assert.ok(text.includes(`from ${pct("before_if_same")} to ${pct("both_if_same")}, and elsewhere from ${pct("before_if_not")} to ${pct("both_if_not")}`));
+  assert.ok(text.includes(`${pct("five_before")} of the time from the five before and ${pct("both")} with the five after`));
+  assert.ok(text.includes(`ten earlier ones it manages ${pct("ten_before")}`));
+  assert.ok(text.includes(`from ${pct("five_before_if_same")} to ${pct("both_if_same")}`));
+  assert.ok(text.includes(`stays at ${pct("both_if_not")}`) && pct("both_if_not") === pct("five_before_if_not"));
 });

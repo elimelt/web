@@ -16,6 +16,8 @@ def output(clicked, weight):
 
 # Shown 1,000 times, clicked 50 times,
 # watched for 200 seconds after each click.
+# output() fits a yes/no classifier
+# to these rows and returns its odds.
 clicked = np.arange(1000) < 50
 seconds = np.where(clicked, 200, 0)
 

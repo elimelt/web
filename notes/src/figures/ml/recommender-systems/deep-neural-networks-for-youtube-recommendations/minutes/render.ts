@@ -1,4 +1,4 @@
-// Markup for the two videos and the three ways to rank them. Positions are
+// Markup for the two videos and the three ways to rank them. Lengths are
 // percentages, so the drawing fits any width and its labels keep their size.
 
 import { OPENING, SHOWN, TIMES, first, read, type State, type Video } from "./model.ts";
@@ -43,65 +43,39 @@ export function duration(s: number): string {
   return `${(s / 3600).toFixed(1).replace(/\.0$/, "")} h`;
 }
 
-const LOW = Math.log(0.35);
-const HIGH = Math.log(16000);
-/** Place of a time on the axis, in percent of its width. */
-export const X = (s: number): number => (100 * (Math.log(s) - LOW)) / (HIGH - LOW);
-
 // ---- The three rankings
-const R = 8;
-/** A sits on the line and B hangs from it, so neither hides the other. */
-const mark = (v: number, x: number, y: number): string => {
-  const cy = v === 0 ? y - R : y + R;
-  return `<circle class="ym-dot ym-${NAMES[v]}" cx="${f(x)}%" cy="${cy}" r="${R}"/><text class="ym-letter" x="${f(x)}%" y="${cy + 4}">${NAMES[v]}</text>`;
-};
+/** Seconds a full bar stands for, in every state. A longer time runs off the end. */
+export const FULL = 120;
+/** Length of a bar in percent. */
+export const length = (seconds: number): number => Math.min(100, (100 * seconds) / FULL);
 
-const Y1 = 18;
-const Y2 = 92;
-
-export function rateSvg(s: State): string {
-  const [a, b] = s.videos.map((v) => read(v, false).rate);
-  // The marks keep clear of the ends of the line.
-  const x = (r: number) => 3 + 94 * r;
-  return `<line class="ym-line" x1="0" x2="100%" y1="${Y1}" y2="${Y1}"/>${mark(0, x(a), Y1)}${mark(1, x(b), Y1)}`;
+/** One ranking: its name, who comes first, and a bar for each video. */
+function ranking(name: string, values: number[], show: (x: number) => string, bar: (v: number) => string): string {
+  const win = first(values[0], values[1]);
+  const lines = values.map(
+    (x, v) => `<p class="ym-line-of ym-${NAMES[v]}${win === v ? " ym-win" : ""}"><span class="ym-letter">${NAMES[v]}</span><span class="ym-track">${bar(v)}</span><span class="ym-num">${show(x)}</span></p>`,
+  );
+  return `<div class="ym-ranking"><p class="ym-what"><span>${name}</span><b>${win === null ? "a tie" : `${NAMES[win]} first`}</b></p>${lines.join("")}</div>`;
 }
 
-export function timeSvg(s: State): string {
-  const [a, b] = s.videos.map((v) => read(v, s.second));
-  const ticks = [
-    [1, "1 s"],
-    [10, "10 s"],
-    [60, "1 min"],
-    [600, "10 min"],
-    [3600, "1 h"],
-  ] as const;
-  const grid = ticks.map(([t, name]) => `<line class="ym-grid" x1="${f(X(t))}%" x2="${f(X(t))}%" y1="${Y1}" y2="${Y2 + 20}"/><text class="ym-tick" x="${f(X(t))}%" y="${Y2 + 34}">${name}</text>`).join("");
-  const join = [a, b].map((r, v) => `<line class="ym-join ym-${NAMES[v]}" x1="${f(X(r.average))}%" x2="${f(X(r.output))}%" y1="${Y1}" y2="${Y2}"/>`).join("");
-  const axes = [Y1, Y2].map((y) => `<line class="ym-line" x1="0" x2="100%" y1="${y}" y2="${y}"/>`).join("");
-  return grid + axes + join + mark(0, X(a.average), Y1) + mark(1, X(b.average), Y1) + mark(0, X(a.output), Y2) + mark(1, X(b.output), Y2);
-}
+const piece = (kind: string, width: number): string => `<span class="${kind}" style="width:${f(width)}%"></span>`;
 
-export interface Words {
-  rate: string;
-  average: string;
-  output: string;
-}
-
-export function words(s: State): Words {
-  const [a, b] = s.videos.map((v) => read(v, s.second));
-  const line = (label: string, x: number, y: number, show: (n: number) => string): string => {
-    const win = first(x, y);
-    return `<span>${label}</span><span class="ym-num">${show(x)}</span><span class="ym-num">${show(y)}</span><b>${win === null ? "a tie" : `${NAMES[win]} first`}</b>`;
+export function rankings(s: State): string {
+  const r = s.videos.map((v) => read(v, s.second));
+  const time = (v: number, x: number): string => {
+    const cut = x > FULL ? '<span class="ym-cut"></span>' : "";
+    const truth = length(r[v].average);
+    return piece("ym-solid", truth) + piece("ym-extra", Math.max(0, length(x) - truth)) + cut;
   };
-  return {
-    rate: line("Clicks per impression", a.rate, b.rate, (r) => `${Math.round(r * 100)}%`),
-    average: line("Watch time per impression", a.average, b.average, duration),
-    output: line("What the classifier says", a.output, b.output, duration),
-  };
+  const over = r.some((x) => x.output > x.average * 1.001);
+  return (
+    ranking("By clicks per impression", r.map((x) => x.rate), (x) => `${Math.round(x * 100)}%`, (v) => piece("ym-solid", 100 * r[v].rate)) +
+    ranking("By watch time per impression, the truth", r.map((x) => x.average), duration, (v) => time(v, r[v].average)) +
+    ranking(`By what the classifier says${over ? '<span class="ym-key"> (pale: too much)</span>' : ""}`, r.map((x) => x.output), duration, (v) => time(v, r[v].output))
+  );
 }
 
 export function render(): string {
-  const w = words(OPENING);
   const videos = OPENING.videos
     .map(
       (v, i) => `<div class="ym-video ym-${NAMES[i]}">
@@ -112,15 +86,8 @@ export function render(): string {
 </div>`,
     )
     .join("");
-  const row = (name: string, html: string) => `<p class="ym-row" data-part="${name}">${html}</p>`;
-  return `<div class="ym-videos">${videos}</div>
-<div class="ym-ranks" aria-live="polite">
-<p class="ym-row ym-head" aria-hidden="true"><span></span><span class="ym-num ym-A">A</span><span class="ym-num ym-B">B</span><b></b></p>
-${row("rate", w.rate)}
-<svg data-part="rate-svg" width="100%" height="36" aria-hidden="true">${rateSvg(OPENING)}</svg>
-${row("average", w.average)}
-<svg data-part="time-svg" width="100%" height="130" aria-hidden="true">${timeSvg(OPENING)}</svg>
-${row("output", w.output)}
-</div>
+  return `<p class="ym-note">Each square is one time the video was shown. The bar above a click is the time watched.</p>
+<div class="ym-videos">${videos}</div>
+<div class="ym-ranks" data-part="ranks" aria-live="polite">${rankings(OPENING)}</div>
 <label class="ym-second"><input type="checkbox" name="second" disabled> Count every click once more, as a non-click</label>`;
 }

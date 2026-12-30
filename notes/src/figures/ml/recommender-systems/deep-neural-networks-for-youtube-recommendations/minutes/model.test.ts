@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OPENING, SHOWN, TIMES, first, fit, parse, read, rows } from "./model.ts";
-import { X, render } from "./render.ts";
+import { FULL, length, rankings, render } from "./render.ts";
 
 test("the fit is total watch time over unclicked impressions, for every setting", () => {
   for (let clicks = 1; clicks < SHOWN; clicks++) {
@@ -12,7 +12,6 @@ test("the fit is total watch time over unclicked impressions, for every setting"
       close(r.output, (clicks * seconds) / (SHOWN - clicks));
       close(r.output, r.average / (1 - r.rate));
       close(read(v, true).output, r.average);
-      for (const x of [r.average, r.output]) assert.ok(X(x) > 0 && X(x) < 100);
     }
   }
 });
@@ -38,6 +37,15 @@ test("what the text says about each state", () => {
   assert.deepEqual(order("2x300 14x40"), [1, 0, 1, 30, 28, 33, 93]);
   assert.deepEqual(order("2x300 14x40 second"), [1, 0, 0, 30, 28, 30, 28]);
   assert.throws(() => parse("20x40 1x40"));
+});
+
+test("bars share one scale, and only times beyond it are cut", () => {
+  assert.equal(length(FULL / 2), 50);
+  assert.equal(length(1e6), 100);
+  assert.doesNotMatch(rankings(parse("2x300 14x40")), /ym-cut/);
+  assert.match(rankings(parse("19x600 1x10")), /ym-cut/);
+  assert.match(rankings(OPENING), /pale/);
+  assert.doesNotMatch(rankings(parse("2x300 14x40 second")), /pale/);
 });
 
 test("the built markup is a finished figure", () => {
