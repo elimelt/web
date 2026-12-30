@@ -8,6 +8,6 @@ define("idle-commit", (root) => {
     button.setAttribute("aria-pressed", String(done));
   };
   button.addEventListener("click", () => draw(button.getAttribute("aria-pressed") !== "true"));
-  draw(false);
+  draw(true);
   return { apply: (state) => draw(state === "commit") };
 });

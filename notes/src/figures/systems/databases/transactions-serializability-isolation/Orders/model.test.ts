@@ -9,7 +9,7 @@ const all = function* () {
   for (const kind of KINDS) for (const lock of [false, true]) for (const level of LEVELS) for (let o = 0; o < 20; o++) yield { kind, lock, level: level.id, o, r: run(kind, lock, level.id, o) };
 };
 
-/** What the user would complain about, read off the final rows alone. */
+/** Whether the result breaks the program's rule, read off the final rows alone. */
 function broken(kind: Kind, r: Run): boolean {
   const f = Object.fromEntries(r.final);
   if (kind === "oncall") return f.alice + f.bob === 0;
@@ -109,20 +109,20 @@ test("every phrase in the text leads to a run that shows what it says", () => {
   });
   assert.deepEqual(seen, [
     "six more orders right: right",
-    "refuses all 18 orders: failed",
-    "lets all 18 through: wrong",
+    "fails one transaction in all 18 overlapping orders: failed",
+    "loses an increment in all 18: wrong",
     "read *a* before the transfer and *b* after it: wrong",
     "transfer, MySQL read uncommitted: wrong",
     "transfer, read committed: wrong",
     "counter, read committed: wrong",
     "doctors, repeatable read: wrong",
     "booking, repeatable read: wrong",
-    "failing one of them: failed",
+    "fails one transaction: failed",
     "the reader waits: waited",
     "the doctors: waited",
     "the counter: waited",
     "it fails after waiting: failed",
     "the booking: wrong",
-    "one of them is failed: failed",
+    "one of them fails: failed",
   ]);
 });

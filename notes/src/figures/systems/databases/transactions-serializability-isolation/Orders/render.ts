@@ -14,15 +14,15 @@ export interface State {
 /** The recorded order that one swap from the safe one gives, on the level most people run. */
 export const OPENING: State = { kind: "oncall", lock: false, level: 0, order: ORDERS.indexOf("AABABB") };
 
-const TITLE: Record<Kind, string> = { oncall: "going off call", counter: "a counter", transfer: "a transfer", booking: "a booking" };
+const TITLE: Record<Kind, string> = { oncall: "doctors", counter: "counter", transfer: "transfer", booking: "booking" };
 const WHAT: Record<Kind, string> = {
-  oncall: "Each reads who is on call and, if it is two, goes off call. Wrong: nobody is left.",
-  counter: "Each reads n, adds one in the program and writes the result. Wrong: n has grown by one.",
-  transfer: "Alice moves 40 from a to b, which hold 50 each. Bob adds them up. Wrong: his total isn’t 100.",
-  booking: "Each looks for a booking of room 1 at 9 and inserts one if there is none. Wrong: there are two.",
+  oncall: "Each transaction reads who is on call and takes its own doctor off call if there are two. Wrong: nobody is on call.",
+  counter: "Each transaction reads n, adds one in the program and writes the result. Wrong: n has grown by one.",
+  transfer: "Alice’s transaction moves 40 from a to b, which hold 50 each. Bob’s adds them up. Wrong: the total isn’t 100.",
+  booking: "Each transaction searches for a booking of room 1 at 9 and inserts one if there is none. Wrong: there are two.",
 };
 export const MARK: Record<Verdict, string> = { right: "·", waited: "○", failed: "!", wrong: "×" };
-const MEANS: Record<Verdict, string> = { right: "right", waited: "right, one waited", failed: "one failed, to run again", wrong: "wrong" };
+const MEANS: Record<Verdict, string> = { right: "right", waited: "right, one waited", failed: "one failed, to be retried", wrong: "wrong" };
 
 export const kindsHtml = (state: State): string =>
   KINDS.map((k) => `<button type="button" class="or-kind" data-kind="${k}" aria-pressed="${k === state.kind}" disabled>${TITLE[k]}</button>`).join("");
@@ -71,5 +71,5 @@ export function render(state: State = OPENING): string {
 <div class="or-grid" data-part="grid" role="group" aria-label="Twenty orders on seven levels. Arrow keys move.">${gridHtml(state)}</div>
 <p class="or-key">${keyHtml()}</p>
 <div class="or-detail" data-part="detail" aria-live="polite">${detailHtml(state)}</div>
-<p class="or-source">Recorded on PostgreSQL ${VERSIONS.pg.split(" ")[1]} and MySQL ${VERSIONS.mysql.split(" ")[1]}. ${NAME.A} is on the left in every order. PostgreSQL treats read uncommitted as read committed.</p>`;
+<p class="or-source">Recorded on PostgreSQL ${VERSIONS.pg.split(" ")[1]} and MySQL ${VERSIONS.mysql.split(" ")[1]}. Order glyphs show ${NAME.A}’s statements on the left and ${NAME.B}’s on the right. PostgreSQL treats read uncommitted as read committed.</p>`;
 }

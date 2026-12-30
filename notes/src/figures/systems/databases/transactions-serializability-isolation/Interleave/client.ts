@@ -1,11 +1,11 @@
 import { define, enable, part } from "#lib/figure.ts";
-import { START, swap } from "./model.ts";
-import { endHtml, stepsHtml, triedHtml } from "./render.ts";
+import { swap } from "./model.ts";
+import { OPENING, endHtml, stepsHtml, triedHtml } from "./render.ts";
 
 define("tx-interleave", (root) => {
   const steps = part(root, "steps");
-  const tried = new Set([START]);
-  let order = START;
+  const tried = new Set([OPENING]);
+  let order = OPENING;
 
   const draw = (focus?: string) => {
     // Remember where each step stood, so that the two that change places can be seen to move.

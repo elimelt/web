@@ -115,7 +115,7 @@ export function edges(kind: Kind, r: Run): Edge[] {
   return out;
 }
 
-/** Wrong means that each has to come before the other, so no order of the two explains what they read. */
+/** Wrong means that each has to come before the other, so no serial order explains what they read. */
 export function verdict(kind: Kind, r: Run): Verdict {
   const firsts = new Set(edges(kind, r).map((e) => e.first));
   if (firsts.size > 1) return "wrong";
@@ -128,7 +128,7 @@ export function ending(kind: Kind, r: Run): string {
   const f = Object.fromEntries(r.final);
   const names = r.final.filter(([, n]) => n).map(([k]) => k[0].toUpperCase() + k.slice(1));
   const loser = failed(r);
-  const again = loser ? ` ${NAME[loser]}’s transaction failed and has to run again.` : "";
+  const again = loser ? ` ${NAME[loser]}’s transaction failed and has to be retried.` : "";
   if (kind === "oncall") return (names.length ? `${names.join(" and ")} ${names.length > 1 ? "are" : "is"} still on call.` : "Nobody is on call.") + again;
   if (kind === "counter") return `n is ${f.n}${loser ? "" : f.n === 102 ? " after two increments" : " after two increments, so one is lost"}.${again}`;
   if (kind === "booking") return (names.length > 1 ? "The room is booked twice at 9." : `${names[0]} has the room at 9.`) + again;
@@ -141,5 +141,5 @@ export function ending(kind: Kind, r: Run): string {
 export function reason(kind: Kind, e: Edge): string {
   const writer = other(e.reader);
   const what = kind === "transfer" ? `reading of <i>${e.item}</i>` : "SELECT";
-  return `${NAME[e.reader]}’s ${what} ${e.saw ? "saw" : "missed"} ${NAME[writer]}’s ${kind === "booking" ? "INSERT" : "UPDATE"}, so ${NAME[e.first]} came first.`;
+  return `${NAME[e.reader]}’s ${what} ${e.saw ? "saw" : "missed"} ${NAME[writer]}’s ${kind === "booking" ? "INSERT" : "UPDATE"}, so ${NAME[e.first]} must come first.`;
 }

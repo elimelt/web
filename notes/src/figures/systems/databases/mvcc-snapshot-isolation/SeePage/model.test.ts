@@ -23,12 +23,11 @@ test("the figure's surprises are in the recording", () => {
   assert.notDeepEqual(sessions.C.returned, sessions.D.returned);
 });
 
-test("mistakes are marked only when something was picked", () => {
-  assert.doesNotMatch(pageHtml({ who: "B", picks: new Set(), ran: true }), /sp-wrong/);
-  const html = pageHtml({ who: "B", picks: new Set([4]), ran: true });
-  assert.equal(html.match(/you picked it/g)?.length, 1);
-  assert.equal(html.match(/you left it out/g)?.length, 3);
-  assert.equal(outHtml({ who: "B", picks: new Set(), ran: false }), "");
+test("every session's page marks three versions as returned, and the output lists them", () => {
+  for (const n of names) {
+    assert.equal(pageHtml(n).match(/sp-seen/g)?.length, 3);
+    assert.equal(outHtml(n).match(/ \| +\d/g)?.length, 3);
+  }
 });
 
 const note = new URL("../../../../../../content/systems/databases/mvcc-snapshot-isolation.mdx", import.meta.url);
