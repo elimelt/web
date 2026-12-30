@@ -8,7 +8,7 @@ export const TOTAL = 4000;
 /** The time axis ends here, for every run. */
 export const END = 32;
 export const runs = data as unknown as Record<Kind | "steady8" | "dontcache", Run>;
-export const NAMES: Record<Kind, string> = { plain: "Linux as it comes", limit: "dirty limit of 256 MB", steady: "a program that waits for the disk" };
+export const NAMES: Record<Kind, string> = { plain: "default limits", limit: "dirty limit of 256 MB", steady: "1 MB windows with sync_file_range" };
 
 export interface Moment { said: number; disk: number; gap: number }
 export function at(run: Run, t: number): Moment {

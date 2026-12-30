@@ -10,7 +10,7 @@ date: 2026-12-29
 authors:
   - elimelt
 status: evergreen
-description: "When a read or a write has to wait for the disk, and when it doesn't. A recorded copy, what it does to the program next to it, and Linux's readahead rule to try to fool."
+description: "How Linux buffers file writes in memory and throttles writers at the dirty limits, how a large copy delays other programs on the same disk, how readahead decides what to fetch, and how a program can override it."
 sources:
   - title: Linux 7.4 source, mm/page-writeback.c
     url: https://github.com/torvalds/linux/blob/v7.4/mm/page-writeback.c
@@ -31,21 +31,23 @@ sources:
     type: experiment
 ---
 
-Copy a 4 GB file to a slow disk and the progress bar reaches the middle in less than a second. The other half takes twelve. Then the program says it's done, and the disk goes on writing for another sixteen.
+A `write` to a file returns once the kernel has copied the bytes into memory, and the disk receives them later. This works only while the amount of unwritten data stays below a limit. Above it the kernel makes writers sleep, and `write` slows to the speed of the disk.
 
-The disk kept one pace throughout, 150 MB a second. This is that copy, recorded on a machine with 16 GB of memory. Drag the time.
+The memory that holds the bytes is the **page cache**. Nearly every read and write of a file goes through it. It grows into memory that nothing else uses, so a healthy machine reports little free memory.<Side>`free` counts it under `buff/cache`. Most of it can be reclaimed at once, and the `available` column says how much.</Side>
+
+The figure shows a recorded copy of a 4 GB file to a disk that writes 150 MB a second, on a machine with 16 GB of memory. The program wrote the first half in less than a second and the second half in twelve seconds. The disk finished sixteen seconds after the program. The slider sets the time, and the text below it says how much data was only in memory.
 
 <PageCacheLag id="lag" />
 
-`write` copies the bytes into memory and returns. That memory is the **page cache**, and nearly every read and write of a file goes through it. It grows into whatever memory nobody else is using, which is why a healthy machine reports so little memory free.<Side>`free` counts it under `buff/cache`. Most of it can be had back at once, and `available` is the column that says how much.</Side> The disk gets the bytes later. What lies between the two lines is work the kernel has promised and not yet done.
+The cache doesn't make the disk faster. It moves disk work to a time when the program isn't waiting for it: after a write, or before a read, through [readahead](#readahead).
 
-So the cache doesn't make the disk faster. It lets the disk work at another time than the program: later for a write, and, as you'll see, earlier for a read. A program waits for the disk when there is no more room to shift the work.
+<span id="the-kernel-owes-the-disk-two-gigabytes"></span>
 
-## The kernel owes the disk two gigabytes
+## Dirty pages and the dirty limits
 
-A page that has changed in memory and not yet on the disk is **dirty**. When somebody needs memory, a clean page can be [dropped on the spot](/systems/operating-systems/memory/reclaim), because the disk has the same bytes. A dirty one has to be written out first. A machine whose memory was all dirty pages would have to wait for the disk before it could give anyone anything, so Linux limits them.
+A page that has changed in memory but not yet on the disk is **dirty**. The kernel can [evict a clean page](/systems/operating-systems/memory/reclaim) immediately, because the disk has the same bytes. It has to write a dirty page out first. If all memory were dirty, every allocation would wait for the disk, so Linux limits the number of dirty pages.
 
-There are three levels, measured against the memory that is free or holds file pages:
+The limits are percentages of the memory that is free or holds file pages:
 
 | Dirty pages reach | On this machine | What happens |
 | --- | ---: | --- |
@@ -53,85 +55,93 @@ There are three levels, measured against the memory that is free or holds file p
 | 15%, halfway | 2.0 GB | programs that write are made to sleep between writes |
 | 20%, `dirty_ratio` | 2.7 GB | they sleep until the disk has caught up |
 
-You can find the first two in the recording. The green line leaves the floor <Try on="lag" do="plain 0.6">after half a second</Try>, and the purple one <Try on="lag" do="plain 0.8">bends at 2 GB</Try>. From there the program slows down until it adds a page only when the disk has finished one, and then both lines climb at the same rate.
+In the recording, the disk starts to write <Try on="lag" do="plain 0.6">after half a second</Try>, and the program is first slowed <Try on="lag" do="plain 0.8">at 2 GB</Try>. After that it adds pages only as fast as the disk writes them, and both lines rise at the same rate.
 
-The sleeping happens inside `write`, so the program sees nothing but the time. More than half of its calls still return in under a millisecond, and one in ten now takes 15 or more. The kernel works out [how long each sleep should be](https://github.com/torvalds/linux/blob/v7.4/mm/page-writeback.c#L1902) to keep the dirty pages between the second level and the third.<Side>The [documentation](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/sysctl/vm.rst) says that above `dirty_ratio` a program "will itself start writing out dirty data". In the code it only sleeps, and it starts to at 15%.</Side>
+The sleep happens inside `write`. More than half of the program's calls still return in under a millisecond, and one in ten takes 15 ms or more. The kernel computes [the length of each sleep](https://github.com/torvalds/linux/blob/v7.4/mm/page-writeback.c#L1902) to keep the dirty pages between the second level and the third.<Side>The [documentation](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/sysctl/vm.rst) says that above `dirty_ratio` a program "will itself start writing out dirty data". In the code it only sleeps, and it starts to at 15%.</Side>
 
-A common piece of advice is to lower these limits, so that the data is safe sooner. Before you choose the second run, guess when the disk will be done.
+Lowering the limits doesn't put the data on the disk sooner. With a limit of 256 MB the disk finishes <Try on="lag" do="limit 29">at the same time</Try>, to within a second, because it is busy from the start in both cases. The program now takes nearly as long as the disk, and a power cut loses less data. Short writes become slower: a program that writes 1 GB and stops needs six seconds instead of less than one.
 
-It is done <Try on="lag" do="limit 29">at the same time</Try>, to within a second. The disk is busy from the start either way. What a limit of 256 MB changes is the program, which now takes nearly as long as the disk does. Its progress bar tells the truth, and a power cut would cost less. On the other hand, a program that writes 1 GB and stops would have been finished in under a second, and now it takes six.
+Below the first level, a dirty page is written about half a minute after it changed. Only `fsync` waits until the disk has the data, as described in [[systems/operating-systems/storage-and-file-systems/file-systems|file systems and power cuts]].
 
-None of this says when your data is safe. Pages that nobody hurries are written out about half a minute after they were changed, and only `fsync` returns when the disk has them. The rest of that story is in [[systems/operating-systems/storage-and-file-systems/file-systems|file systems and power cuts]].
+<span id="everyone-shares-the-limit"></span>
 
-## Everyone shares the limit
+## Limits per machine and per container
 
-The kernel adds up the dirty pages of the whole machine. It doesn't matter who wrote them or which disk they are for.
+The kernel counts the dirty pages of the whole machine together, whichever program wrote them and whichever disk they are for. A copy to a slow disk can therefore throttle a program that writes to a fast one.
 
-Suppose you have two disks and write 1 GB to the fast one, which takes 500 MB a second. The program is through in 0.27 seconds, because there is room in memory for all of it. Now start a copy to the other disk first, a slow one like a USB stick, and the same program needs 1.0 to 1.3 seconds.
+In a test, a program wrote 1 GB to a disk that takes 500 MB a second. Alone it finished in 0.27 seconds, because all of the data fitted in memory. During a copy to a second disk that takes 25 MB a second, the same program needed 1.0 to 1.3 seconds. Pages waiting for the slow disk had used up the limit.
 
-Pages waiting for the slow disk have used up the room, so this program is made to sleep as well, although hardly any of them are its own.
+With version 2 control groups, the same percentages also apply to [a container's memory](/systems/operating-systems/memory/limits-and-oom), and a program has to stay under both limits.
 
-A container can have [a limit of its own](/systems/operating-systems/memory/limits-and-oom). With version 2 control groups, the same percentages are also taken of the container's memory, and a program has to stay under both limits.
+In an emulated machine with 1 GB, the limit was 186 MB for the machine and 25 MB for a container that was allowed 128 MB. The same copy is therefore throttled earlier in a container than on the host.<Side>Version 1 groups have no such limit. With version 2 a fast writer overshoots, because the kernel checks only from time to time. The container's copy had 33 to 123 MB dirty when it was first made to sleep.</Side>
 
-In an emulated machine with 1 GB, the limit was 186 MB for the whole machine and 25 MB for a container that was allowed 128 MB. So a copy that races ahead on the host can be slowed soon after it starts in a container, on the same disk.<Side>Version 1 groups have no such limit. Even with version 2 a fast writer overshoots: the kernel looks only now and then, and the container's copy had 33 to 123 MB dirty when it was first made to sleep.</Side>
+A program that allocates memory for itself also lowers the limits, since they are percentages of the memory that is free or holds file pages. With 400 MB of the 1 GB allocated, copies were throttled after about 90 MB, compared with 164 to 236 MB before.
 
-The percentages are of memory that is free or holds file pages, so a program that takes a lot of memory for itself lowers everybody's limit too. With 400 MB of the same 1 GB taken, copies were slowed after about 90 MB where it had been 164 to 236.
+<span id="the-queue-is-the-neighbours-problem"></span>
 
-## The queue is the neighbour's problem
+## Latency of other programs during a copy
 
-Put a small program on the disk of the first copy. Ten times a second it adds 4 KB to a log, adds 4 KB to another file and calls `fsync`, and reads 4 KB that aren't in memory. Which of the three will notice the copy?
+In the next test a small program shared the disk with the 4 GB copy. Ten times a second it appended 4 KB to a log, appended 4 KB to another file and called `fsync`, and read 4 KB that weren't in memory.
 
-| | Typical, alone | Typical, during the copy | Slowest twentieth |
+| | Median, alone | Median, during the copy | Slowest twentieth |
 | --- | ---: | ---: | ---: |
-| add to a log | 0.02 ms | 0.02 ms | 80 ms or more |
-| add and `fsync` | 1.2 ms | 248 ms | 715 ms or more |
+| append to a log | 0.02 ms | 0.02 ms | 80 ms or more |
+| append and `fsync` | 1.2 ms | 248 ms | 715 ms or more |
 | read | 0.5 ms | 63 ms | 226 ms or more |
 
-The write to the log ends in memory, where such a small program is given room.<Side>Its slow cases, a tenth of the samples, all wait in one place. A write also changes the time in the file's inode, and that can't be done while the journal is [writing out](/systems/operating-systems/storage-and-file-systems/file-systems#one-block-decides) the block that holds it.</Side> The other two need the disk itself, and find the copy's requests in front of them. `fsync` needs it several times in a row, because a [commit](/systems/operating-systems/storage-and-file-systems/file-systems#one-block-decides) is a few small writes that have to follow one another.
+The append to the log completes in memory, and a program that writes so little isn't throttled.<Side>A tenth of the samples were slow, all for one reason. A write also changes the time in the file's inode, which has to wait while the journal is [writing out](/systems/operating-systems/storage-and-file-systems/file-systems#one-block-decides) the block that holds it.</Side> The other two operations need the disk and queue behind the copy's requests. `fsync` queues several times, because a [journal commit](/systems/operating-systems/storage-and-file-systems/file-systems#one-block-decides) consists of a few small writes that must follow one another.
 
-Here is every `fsync` the small program made, beside four copies of the same file:
+The panels show every `fsync` of the small program, for four versions of the copy:
 
 <PageCacheNeighbour />
 
-Lowering the limit, in the second panel, changes nothing. The kernel keeps the disk's queue as full with 256 MB to write as with two gigabytes. In the other two panels the copy keeps the queue short itself, by calling this after each write:
+The lower limit in the second panel has no effect, because the kernel keeps the disk's queue equally full with 256 MB to write as with 2 GB. In the other two panels the copy keeps the queue short by calling this function after each write:
 
 <Listing id="keep" file="page-cache-experiments/keep_up.h" lines="1-16" name="keep_up.h, as it ran" />
 
-<Try on="keep" do="7-9">One call</Try> starts writing the newest window and returns. <Try on="keep" do="10-13">The other</Try> waits for the window before it, so the disk always has something to do and never more than two windows.
+<Try on="keep" do="7-9">The first call</Try> starts writing the newest window and returns. <Try on="keep" do="10-13">The second</Try> waits for the window before it. The disk always has work, and never more than two windows of it.
 
-That is also about the longest that one request of anybody else's has to queue: two windows of 8 MB are a tenth of a second for this disk, and two of 1 MB a hundredth. An `fsync` queues several times, so with 1 MB windows it typically took 31 ms.
+Another program's request therefore queues behind at most two windows. On this disk that takes about a tenth of a second for windows of 8 MB and a hundredth for windows of 1 MB. An `fsync` queues several times, and its median with 1 MB windows was 31 ms. The window for a given maximum wait is that wait, times the speed of the disk, divided by two.
 
-To choose a window, take the wait you can accept for one request, multiply it by the speed of the disk, and halve the result.
+The disk finishes the copy <Try on="lag" do="steady 10">as early as before</Try>. The program still has to call `fsync` at the end, because [`sync_file_range`](https://man7.org/linux/man-pages/man2/sync_file_range.2.html) doesn't write the file's metadata or [flush the disk's own cache](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage#a-write-that-answers-early).
 
-The copy itself <Try on="lag" do="steady 10">loses nothing</Try>. It is done when the disk is, as before. It still has to call `fsync` at the end, since [`sync_file_range`](https://man7.org/linux/man-pages/man2/sync_file_range.2.html) doesn't write the file's metadata or [flush the disk's own memory](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage#a-write-that-answers-early).
+Newer kernels have a flag for the same purpose. On Linux 6.18, `pwritev2` with `RWF_DONTCACHE` starts writing the data at once and drops the pages when they are written. That kept the copy within 25 MB of the disk, and the small program's `fsync` at about 180 ms. In 7.4 the call [wakes the kernel's writeback threads](https://github.com/torvalds/linux/blob/v7.4/fs/fs-writeback.c#L2580) instead, which hasn't been timed here.
 
-Newer kernels also have a flag for this. A `pwritev2` with `RWF_DONTCACHE` starts the disk on the data at once, and drops the pages when it's written. On 6.18 that kept the copy within 25 MB of the disk, and the neighbour's `fsync` at about 180 ms. In 7.4 the call no longer starts the writing itself but [wakes the kernel's threads](https://github.com/torvalds/linux/blob/v7.4/fs/fs-writeback.c#L2580) to do it, and that hasn't been timed here.
+<span id="a-read-has-to-be-guessed"></span>
 
-## A read has to be guessed
+## Readahead
 
-A write can wait for the disk to have time. A read can't: the program wants the bytes now, and all the cache can do is have them already. So the kernel guesses. It assumes that a program that has read block 0 and then block 1 will go on to block 2, and fetches that before it is asked.<Side>This is about `read`. When a [page fault](/systems/operating-systems/memory/page-faults) needs a page of a mapped file, the kernel [fetches the 128 KB around it](https://github.com/torvalds/linux/blob/v7.4/mm/filemap.c#L3430), or, if it is a program's code, the 128 KB that start there.</Side>
+A read avoids waiting for the disk only if the data is already in memory. With **readahead**, the kernel fetches blocks before they are requested. It assumes that a program that has read blocks 0 and 1 will read block 2 next.<Side>This applies to `read`. When a [page fault](/systems/operating-systems/memory/page-faults) needs a page of a mapped file, the kernel [fetches the 128 KB around it](https://github.com/torvalds/linux/blob/v7.4/mm/filemap.c#L3430), or, for a program's code, the 128 KB that start there.</Side>
 
-Here you choose what a program reads, from a file of 128 blocks of 4 KB. None of it is in memory yet.
+The figure applies Linux's rule to a file of 128 blocks of 4 KB, none of them in memory at first. The text field and buttons set which blocks the program reads.
 
 <PageCacheReadahead id="ahead" />
 
-Block 0 is missing, so the program waits for it, and the kernel uses the trip to fetch three blocks more. It puts a mark on the first of them.
+Block 0 is missing, so the program waits for it, and the kernel fetches three more blocks in the same request. It marks the first of the three.
 
-When the program reads a marked block, it has reached the part that was only a guess, and so the guess was good. The kernel then orders the next stretch, while the program still has blocks to go on with. That's why a program that <Try on="ahead" do="0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24">keeps reading in order</Try> waits only once, as long as the disk can keep pace.
+A read of a marked block shows that the program has reached the blocks fetched in advance. The kernel then requests the next window while the program still has cached blocks to read. A program that <Try on="ahead" do="0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24">reads in order</Try> waits only once, as long as the disk keeps up.
 
-The kernel knows nothing about the program except which blocks it reads. Can you use that against it? Clear the box. With four reads of one block each, make the disk send as many blocks as you can.
+Windows are usually described as doubling from 4 blocks to 8, 16 and 32, which is 128 KB. On ext4 the sizes are now 4, 8, 4, 8, 8, 16, 16 and then 32, as <Try on="ahead" do="0 1 4 12 16 24 32 48">reading only the marked blocks</Try> shows.
 
-## The kernel believes its own guesses
+The sizes differ because Linux keeps files in larger pieces of memory, called folios, where it can. It [shortens a window](https://github.com/torvalds/linux/blob/v7.4/mm/readahead.c#L713) to end where a folio may end.<Side>The rule in the figure fetched the same blocks as Linux 7.4 on all of [2,700 programs](page-cache-experiments/programs.py) of reads. That includes a kernel bug: when the search for the end of the cached blocks starts inside a folio, it can miscount by a few blocks.</Side>
 
-Reading in order gets you 12. Reading only the marked blocks, <Try on="ahead" do="0 1 4 12">0, 1, 4 and 12</Try>, already gets 24, because each mark says that everything before it was wanted. The most that four reads can do is 72, with <Try on="ahead" do="0 4 13 12">0, 4, 13 and 12</Try>.
+The maximum of 128 KB depends on the disk. A disk that reports a preferred request size of more than 64 KB gets twice that size. A hard disk that reports none gets [twice its largest request](https://github.com/torvalds/linux/blob/v7.4/block/blk-settings.c#L78), which was 8 MB in the virtual machines used here. `/sys/block/sda/queue/read_ahead_kb` holds the value for a disk called `sda`.
 
-That one uses the second way the kernel guesses. Block 4 is missing, and it isn't next to the last read. But the four blocks before it are all in memory, right back to the start of the file. The kernel [takes that for the trail](https://github.com/torvalds/linux/blob/v7.4/mm/readahead.c#L624) of a program that has read them all and lets the trail decide how much to fetch. Its own guesses count as evidence for the next.
+<span id="the-kernel-believes-its-own-guesses"></span>
 
-Block 13 is one past the end of that fetch, so it has a trail of 13 behind it and brings 27: itself and twice the trail, because the trail reaches the start of the file. Block 12 was left for last because it carries a mark. By now there are 27 blocks in memory after it, so the kernel orders its longest stretch, 32 blocks, beyond them.
+## Readahead after a jump
 
-The guess is always forwards. A program that <Try on="ahead" do="60 59 58 57 56 55">reads backwards</Try> is as regular as can be, and waits for every block. One that <Try on="ahead" do="0 2 4 6 8 10 12 14 16">skips every other block</Try> waits for half of them and has the disk send all.
+When a missing block doesn't follow the last read, the kernel counts the cached blocks directly before it. It [treats them as already read](https://github.com/torvalds/linux/blob/v7.4/mm/readahead.c#L624) by a sequential reader, and their number sets the size of the fetch. Blocks that readahead itself fetched count too.
 
-Here is what the order does to 64 MB on this machine's own disk, a fast one, read 4 KB at a time:
+Four reads of one block each fetch 12 blocks if they are in order. Reading the marked blocks, <Try on="ahead" do="0 1 4 12">0, 1, 4 and 12</Try>, fetches 24. The maximum is 72, with <Try on="ahead" do="0 4 13 12">0, 4, 13 and 12</Try>:
+
+- Block 4 is missing, and the four blocks before it are cached. The kernel fetches 9 blocks.
+- Block 13 is one past the end of that fetch, with 13 cached blocks before it. The kernel fetches 27 blocks: block 13 and twice the 13, because the cached run reaches the start of the file.
+- Block 12 is marked, and 27 cached blocks follow it. The kernel fetches the largest window, 32 blocks, after them.
+
+Readahead only fetches later blocks. A program that <Try on="ahead" do="60 59 58 57 56 55">reads backwards</Try> waits for every block. One that <Try on="ahead" do="0 2 4 6 8 10 12 14 16">skips every other block</Try> waits for half of its reads, and the disk sends the whole range.
+
+The table gives the time to read 64 MB, 4 KB at a time, from this machine's own fast disk:
 
 | Order | Time |
 | --- | ---: |
@@ -142,40 +152,38 @@ Here is what the order does to 64 MB on this machine's own disk, a fast one, rea
 | at random | 451 ms |
 | backwards | 656 ms |
 
-Why is a random order faster than going backwards? As the file fills up, more and more blocks happen to have cached ones before them, and the kernel takes those for a trail too. By the rule in the figure, a random order waits for two blocks in three, and a backwards one for every block.
+Random order is faster than backwards because, as more of the file is cached, more missing blocks have cached blocks before them, which triggers readahead. By the rule in the figure, a random order waits for two blocks in three and a backwards one for every block.
 
-How far ahead does the kernel read? The usual account is a window that doubles from 4 blocks to 8, 16 and 32, which is 128 KB. On ext4 today you get 4, 8, 4, 8, 8, 16, 16 and then 32, as you can see by <Try on="ahead" do="0 1 4 12 16 24 32 48">reading the marked blocks</Try>.
+<span id="say-what-you-know"></span>
 
-Linux now keeps files in larger pieces of memory where it can, called folios, and it [cuts a window short](https://github.com/torvalds/linux/blob/v7.4/mm/readahead.c#L713) if that lets it end where such a piece may end.<Side>The rule in the figure fetched the same blocks as Linux 7.4 on all of [2,700 programs](page-cache-experiments/programs.py) of reads. That includes a slip in the kernel: when it looks for the end of what is cached and starts inside a folio, it can miscount by a few blocks.</Side>
+## Hints that override readahead and caching
 
-The 128 KB aren't fixed either. A disk that names a preferred request size of more than 64 KB gets a window of twice that, and a hard disk that names none gets [twice its largest request](https://github.com/torvalds/linux/blob/v7.4/block/blk-settings.c#L78), which came to 8 MB in the virtual machines used here. `/sys/block/sda/queue/read_ahead_kb` has the number for a disk called `sda`.
+A program can describe its access pattern to the kernel:
 
-## Say what you know
-
-The guess is only for lack of better information. A program that knows more can say so:
-
-| What you know | How to say it | What the kernel does |
+| Access pattern | Hint | Effect |
 | --- | --- | --- |
-| I'll jump around | `posix_fadvise(…, POSIX_FADV_RANDOM)` | fetches what is asked and no more |
-| I'll read it all, in order | `POSIX_FADV_SEQUENTIAL` | doubles the largest window |
-| I'll need this part soon | `POSIX_FADV_WILLNEED` | starts fetching it, doesn't wait |
-| I won't need it again | `RWF_DONTCACHE` on each call | drops the pages once they're read or written |
-| I keep a cache of my own | `O_DIRECT` | leaves the page cache out |
+| random | `posix_fadvise(…, POSIX_FADV_RANDOM)` | fetches only what is requested |
+| whole file, in order | `POSIX_FADV_SEQUENTIAL` | doubles the largest window |
+| a range that is needed soon | `POSIX_FADV_WILLNEED` | starts fetching it, doesn't wait |
+| data used once | `RWF_DONTCACHE` on each call | drops the pages once they're read or written |
+| the program has its own cache | `O_DIRECT` | bypasses the page cache |
 
-The first is worth having right: give it for a file that is then read in order, and 32 ms become 631.
+With `POSIX_FADV_RANDOM` on a file that is then read in order, the 64 MB take 631 ms instead of 32.
 
-When a machine is slow and you suspect writes instead, look at `Dirty` and `Writeback` in `/proc/meminfo`. If their sum sits near 15 to 20% of `MemAvailable`, somebody is writing faster than the disk. Programs with `balance_dirty_pages` in `/proc/PID/stack` are the ones being held back. For a container, compare `file_dirty` and `file_writeback` in its `memory.stat` with the memory it may use.
+## Detecting throttled writers
+
+`Dirty` and `Writeback` in `/proc/meminfo` show whether writes are being throttled. If their sum is near 15 to 20% of `MemAvailable`, programs are writing faster than the disk. Throttled programs have `balance_dirty_pages` in `/proc/PID/stack`. For a container, compare `file_dirty` and `file_writeback` in its `memory.stat` with the memory it may use.
 
 <details>
 <summary>How the copies, reads and limits were recorded</summary>
 
-A shared virtual machine with 4 vCPUs and 16 GB of memory, Linux 6.18.44, ext4 with default options, and nothing else heavy running.
+The tests ran on a shared virtual machine with 4 vCPUs and 16 GB of memory, Linux 6.18.44 and ext4 with default options, with no other heavy load.
 
-- **The slow disk** is a loop device on [`slowdisk.c`](page-cache-experiments/slowdisk.c), a small FUSE file system that serves one request at a time, in order of arrival, at 150 MB/s plus 0.1 ms each. It has the `mq-deadline` scheduler, 128 KB of readahead and writeback throttling at 75 ms, like the machine's own disk, and takes requests of up to 1,280 KB. A disk that serves several requests at once, or lets small ones pass, treats a neighbour better than this one.
-- **The copies** are [`writer.c`](page-cache-experiments/writer.c), 4,000 MiB in writes of 1 MiB, beside [`neighbour.c`](page-cache-experiments/neighbour.c). `cachestat` says 20 times a second how much of the file is still dirty or being written. Each kind ran three times, the one with `RWF_DONTCACHE` twice. The figures show the middle one, by the neighbour's `fsync`, and [`results.json`](page-cache-experiments/results.json) has them all. In the panel with 8 MB windows, one `fsync` in seven took under a millisecond during the copy; why wasn't traced. In one more run, [`where.sh`](page-cache-experiments/where.sh) read the kernel stacks of both programs every 4 ms, to see [what they were waiting for](page-cache-experiments/where.tsv).
+- **The slow disk** is a loop device on [`slowdisk.c`](page-cache-experiments/slowdisk.c), a small FUSE file system that serves one request at a time, in order of arrival, at 150 MB/s plus 0.1 ms each. It has the `mq-deadline` scheduler, 128 KB of readahead and writeback throttling at 75 ms, like the machine's own disk, and takes requests of up to 1,280 KB. Other programs would wait less on a disk that serves several requests at once or lets small ones pass.
+- **The copies** are [`writer.c`](page-cache-experiments/writer.c), 4,000 MiB in writes of 1 MiB, beside [`neighbour.c`](page-cache-experiments/neighbour.c). `cachestat` reported 20 times a second how much of the file was still dirty or being written. Each version ran three times, the one with `RWF_DONTCACHE` twice. The figures show the run with the middle `fsync` time, and [`results.json`](page-cache-experiments/results.json) has them all. In the panel with 8 MB windows, one `fsync` in seven took under a millisecond during the copy; the cause wasn't traced. In one more run, [`where.sh`](page-cache-experiments/where.sh) read the kernel stacks of both programs every 4 ms, to show [where they were waiting](page-cache-experiments/where.tsv).
 - **Two disks**: [`two_disks.sh`](page-cache-experiments/two_disks.sh), three rounds, with disks of 25 and 500 MB/s.
-- **Orders of reading**: [`patterns.c`](page-cache-experiments/patterns.c), medians of five rounds on the machine's own virtual disk, where one block takes about 40 µs. The host may have had the file in its memory. The two blocks in three are counted with the figure's rule on 16,384 blocks, not on the disk.
-- **Containers**: [`first_pause.c`](page-cache-experiments/first_pause.c) in an emulated machine with Linux 7.4 and 1 GB, whose disk took 30 MB/s. The limits are the ones in [the kernel's `balance_dirty_pages` trace events](page-cache-experiments/first_pause-7.4.txt). Times in an emulated machine mean little, so none are given.
+- **Orders of reading**: [`patterns.c`](page-cache-experiments/patterns.c), medians of five rounds on the machine's own virtual disk, where one block takes about 40 µs. The host may have had the file in its memory. The share of two blocks in three was counted with the figure's rule on 16,384 blocks, not on the disk.
+- **Containers**: [`first_pause.c`](page-cache-experiments/first_pause.c) in an emulated machine with Linux 7.4 and 1 GB, whose disk took 30 MB/s. The limits are the ones in [the kernel's `balance_dirty_pages` trace events](page-cache-experiments/first_pause-7.4.txt). Timings under emulation aren't representative, so none are given.
 - **Readahead** was traced with [`racheck.c`](page-cache-experiments/racheck.c) in emulated machines with Linux 6.18 and 7.4. On 6.18, 2,699 of the 2,700 programs match the figure's rule, apart from the mark, which 7.4 no longer sets in a window that ends the file.
 
 </details>

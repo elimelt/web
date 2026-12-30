@@ -61,10 +61,10 @@ ${[0, 64, 128, 192, 256, 320].map((m) => `<text x="${n(x(m))}" y="${Y0 + 16}" te
 const kept = (at: number) => [...recorded[at]].sort((a, b) => a - b)[1];
 const pct = (v: number) => (v > 0.995 ? "all of it" : v < 0.005 ? "none of it" : `${Math.round(100 * v)}%`);
 export function say(at: number): string {
-  if (at < 0) return `<b>Refreshed before the reads.</b> The kernel takes both lists for empty, leaves the active one alone, and ${pct(kept(at))} stays.`;
+  if (at < 0) return `<b>Refreshed before the reads.</b> Both lists count as empty, so the active list is left alone and ${pct(kept(at))} stays.`;
   const b = run(at).looks.find((l) => l.at >= at)!.believed;
   const m = (v: number) => `${Math.round(v)} MB`;
-  const rule = b.inactive < b.active ? "The inactive list looks short, so pages leave the active list for as long as the numbers stand" : "The inactive list looks long enough, so the active list is left alone";
+  const rule = b.inactive < b.active ? "The inactive list counts as short, so pages leave the active list until the next refresh" : "The inactive list counts as long enough, so the active list is left alone";
   return `<b>Refreshed after ${at} MB of the scan:</b> ${m(b.active)} active, ${m(b.inactive)} inactive. ${rule}. Left at the end: ${pct(kept(at))}.`;
 }
 export const label = (at: number) => `Lengths of the active and the inactive list during a scan of 320 MB. ${say(at).replace(/<[^>]+>/g, "")}`;
@@ -74,5 +74,5 @@ export function render(): string {
   return `<svg viewBox="0 0 ${W} ${H - 30}" data-part="drawing" role="img" aria-label="${label(FIRST)}">${drawing(FIRST)}</svg>
 <div class="ol-slide"><input type="range" name="at" min="${RANGE.min}" max="${RANGE.max}" step="${STEP}" value="${FIRST}" aria-label="When the counters are refreshed" aria-valuetext="${value(FIRST)}" disabled></div>
 <p class="ol-say" data-part="say" aria-live="polite">${say(FIRST)}</p>
-<p class="ol-key"><span><i class="ol-k-true"></i>true length</span><span><i class="ol-k-old"></i>length the kernel goes by</span><span><i class="ol-k-dot"></i>recorded on Linux 6.18</span></p>`;
+<p class="ol-key"><span><i class="ol-k-true"></i>true length</span><span><i class="ol-k-old"></i>length the kernel uses</span><span><i class="ol-k-dot"></i>recorded on Linux 6.18</span></p>`;
 }

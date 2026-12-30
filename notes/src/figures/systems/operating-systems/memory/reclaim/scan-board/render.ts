@@ -6,7 +6,7 @@ import { recorded } from "./recorded.ts";
 export const SLOT = 16; // MB between places for a read
 export const SLOTS = SETUP.scan / SLOT;
 export const MAX = 3;
-export const FIRST = [0];
+export const FIRST = [0, 64];
 
 const W = 480;
 export const X0 = 40;
@@ -76,8 +76,8 @@ export const ticks = (top: number) =>
 export function drawing(reads: number[]): string {
   const b = play(reads, "always", { ...SETUP, step: STEP });
   const marks = [...new Set(reads)].map((r) => `<line class="rb-read" x1="${n(x(r))}" x2="${n(x(r))}" y1="${TOP - 6}" y2="${Y0}"/>`).join("");
-  return `<text x="0" y="11">last to go</text><text x="${X1}" y="11" text-anchor="end">all the group may cache, 126 MB</text><line class="rb-axis" x1="${X0}" x2="${X1}" y1="${TOP}" y2="${TOP}"/>
-${lists(b)}${marks}${names(b)}<path class="rb-out" d="M${X0 - 14} ${Y0 - 34}v28m-4 -6l4 6l4 -6"/><text x="0" y="${Y0 + 14}">next to go</text>
+  return `<text x="0" y="11">evicted last</text><text x="${X1}" y="11" text-anchor="end">room for file pages, 126 MB</text><line class="rb-axis" x1="${X0}" x2="${X1}" y1="${TOP}" y2="${TOP}"/>
+${lists(b)}${marks}${names(b)}<path class="rb-out" d="M${X0 - 14} ${Y0 - 34}v28m-4 -6l4 6l4 -6"/><text x="0" y="${Y0 + 14}">evicted next</text>
 <text x="0" y="${S0 - 9}">hot file in memory</text>${strip(reads, "lists", b, S0)}${ticks(S0 + STRIP + 16)}<text x="${X1}" y="${S0 + STRIP + 32}" text-anchor="end">scanned so far</text>`;
 }
 
@@ -85,7 +85,7 @@ const pct = (v: number) => (v > 0.995 ? "all" : v < 0.005 ? "none" : `${Math.rou
 export function verdict(reads: number[]): string {
   const rec = recorded("lists", reads);
   const end = rec.at(-1)!;
-  // A read either finds everything or chases itself through the whole file.
+  // A read either finds everything or fetches the whole file again.
   const later = play(reads).missed.slice(1);
   const whole = later.filter((mb) => mb >= SETUP.hot).length;
   const who = later.length === 1 ? "The second read" : whole === 0 ? "The second and third read" : whole === 2 ? "The second and third read each" : later[0] >= SETUP.hot ? "The second read" : "The third read";
@@ -110,7 +110,7 @@ export function slots(reads: number[]): string {
 export function render(): string {
   return `<div class="rb-slots" data-part="slots" role="group" aria-label="When the hot file is read">${slots(FIRST)}</div>
 <svg viewBox="0 0 ${W} ${H}" data-part="drawing" role="img" aria-label="${label(FIRST)}">${drawing(FIRST)}</svg>
-<p class="rb-key"><span><i class="rb-k-hot"></i>hot file, inactive</span><span><i class="rb-k-safe"></i>hot file, active</span><span><i class="rb-k-rec"></i>recorded on Linux 7.4</span><span><i class="rb-k-model"></i>worked out here</span></p>
+<p class="rb-key"><span><i class="rb-k-hot"></i>hot file, inactive</span><span><i class="rb-k-safe"></i>hot file, active</span><span><i class="rb-k-rec"></i>recorded on Linux 7.4</span><span><i class="rb-k-model"></i>computed by the model</span></p>
 <p class="rb-verdict" data-part="verdict" aria-live="polite">${verdict(FIRST)}</p>`;
 }
 
