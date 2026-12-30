@@ -12,10 +12,10 @@ export type Job = readonly [start: number, end: number];
 export type Rule = "starts" | "shortest" | "fewest" | "ends";
 
 export const RULES: { id: Rule; name: string; key: string }[] = [
-  { id: "starts", name: "starts first", key: "when it starts" },
-  { id: "shortest", name: "shortest first", key: "how long it is" },
+  { id: "starts", name: "earliest start", key: "when it starts" },
+  { id: "shortest", name: "shortest job", key: "how long it is" },
   { id: "fewest", name: "fewest overlaps", key: "how many others it overlaps" },
-  { id: "ends", name: "ends first", key: "when it ends" },
+  { id: "ends", name: "earliest finish", key: "when it ends" },
 ];
 
 export const overlap = (a: Job, b: Job): boolean => a[0] < b[1] && b[0] < a[1];
@@ -146,8 +146,8 @@ export function parse(state: string): { rule: Rule; jobs: Job[] } {
   return { rule: RULES.find((r) => r.id === rule)!.id, jobs: list.map((j) => j.split("-").map(Number) as unknown as Job) };
 }
 
-/** What the figure opens on: five in a chain, where all four rules do as well as anyone. */
-export const OPENING = "fewest 0-2 1-4 3-5 4-7 6-8";
+/** What the figure opens on: a chain of seven and one long job, where only the earliest finish keeps the most. */
+export const OPENING = "fewest 0-4 0-2 1-4 3-5 4-7 6-8 7-9 8-10";
 /** What it opens on where it draws pins. */
 export const PINNED = "ends 0-6 4-5 3-10 5-7 8-12 9-11";
 /** The rules whose pins touch every job. */

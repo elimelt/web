@@ -2,13 +2,14 @@
 // with the arrow keys. A dragged point stops where it would come too close.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { FULL, START, allowed, nearest, room, slide, type Pt } from "./model.ts";
+import { FULL, allowed, nearest, room, slide, type Pt } from "./model.ts";
 import { S, boxSvg, statusHtml } from "./render.ts";
 
 define("dc-box", (root) => {
   const box = part<HTMLElement>(root, "box") as unknown as SVGSVGElement;
   const add = part<HTMLButtonElement>(root, "add");
-  let points: Pt[] = START;
+  let points: Pt[] = FULL;
+  const remove = part<HTMLButtonElement>(root, "remove");
   let held = -1;
   let squares = false;
 
@@ -17,6 +18,7 @@ define("dc-box", (root) => {
     box.querySelector(`[data-i="${held}"]`)?.classList.add("fn-held");
     part(root, "status").innerHTML = statusHtml(points);
     add.disabled = room(points).length === 0;
+    remove.disabled = points.length === 1;
     if (focus >= 0) box.querySelector<SVGElement>(`[data-i="${focus}"]`)?.focus({ preventScroll: true });
   };
   const at = (event: PointerEvent): Pt | null => {
@@ -74,6 +76,10 @@ define("dc-box", (root) => {
   add.addEventListener("click", () => {
     const free = room(points);
     if (free.length) points = [...points, free[0]];
+    draw();
+  });
+  remove.addEventListener("click", () => {
+    if (points.length > 1) points = points.slice(0, -1);
     draw();
   });
   return {

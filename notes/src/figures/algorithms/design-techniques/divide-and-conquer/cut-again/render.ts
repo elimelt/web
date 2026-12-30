@@ -38,27 +38,25 @@ const f = (v: number): string => v.toFixed(1);
 const time = MS.map((ms) => ms / MS[0]);
 const work = MS.map((_, k) => products(k) / products(0));
 
-/** Times beyond `seen` cuts are in the drawing but wait for the reader to get there. */
-export function plotSvg(k: number, seen: number): string {
+export function plotSvg(k: number): string {
   const grid = [0, 0.5, 1].map((s) => `<path class="ca-grid" d="M${L} ${f(y(s))}H${W - R}"/><text x="${L - 7}" y="${f(y(s) + 4)}" text-anchor="end">${s * 100}%</text>`).join("");
   const ticks = [0, 3, 5, 7, 9, 11].map((i) => `<text x="${f(x(i))}" y="${H - B + 18}" text-anchor="middle">${count(piece(i))}</text>`).join("");
-  const late = (i: number) => (i > seen ? " ca-later" : "");
-  const legs = time.map((s, i) => (i ? `<path class="ca-time${late(i)}" d="M${f(x(i - 1))} ${f(y(time[i - 1]))}L${f(x(i))} ${f(y(s))}"/>` : "")).join("");
-  const dots = time.map((s, i) => `<circle class="ca-dot${late(i)}" cx="${f(x(i))}" cy="${f(y(s))}" r="${i === k ? 5.5 : 3}"/>`).join("");
-  return `${grid}${ticks}<text x="${f((L + W - R) / 2)}" y="${H - 4}" text-anchor="middle">digits in a piece when the cutting stops</text>
+  const legs = time.map((s, i) => (i ? `<path class="ca-time" d="M${f(x(i - 1))} ${f(y(time[i - 1]))}L${f(x(i))} ${f(y(s))}"/>` : "")).join("");
+  const dots = time.map((s, i) => `<circle class="ca-dot" cx="${f(x(i))}" cy="${f(y(s))}" r="${i === k ? 5.5 : 3}"/>`).join("");
+  return `${grid}${ticks}<text x="${f((L + W - R) / 2)}" y="${H - 4}" text-anchor="middle">digits in a piece when splitting stops</text>
 <path class="ca-at" d="M${f(x(k))} ${T}V${H - B}"/>
 <path class="ca-work" d="M${work.map((s, i) => `${f(x(i))} ${f(y(s))}`).join("L")}"/><circle class="ca-workdot" cx="${f(x(k))}" cy="${f(y(work[k]))}" r="4.5"/>${legs}${dots}
 <text class="ca-name-work" x="${f(x(5.7))}" y="${f(y(0.07))}" text-anchor="end">digit products</text><text class="ca-name-time" x="${f(x(1) + 10)}" y="${f(y(0.8))}">time</text>`;
 }
 
 const digits = (k: number): string => (piece(k) === 1 ? "single digits" : `${count(piece(k))} digits`);
-export const cutText = (k: number): string => (k ? `Cut down to ${digits(k)}` : "Not cut");
+export const cutText = (k: number): string => (k ? `Split down to ${digits(k)}` : "Not split");
 export const readoutHtml = (k: number): string => `<b>${cutText(k)}</b> <span>${k ? `${count(3 ** k)} pieces` : "one piece"}</span> <span>${count(products(k))} digit products</span> <span>${Math.round(MS[k])} ms</span>`;
 
 export function render(): string {
-  return `<div class="ca-row"><div class="ca-square"><svg viewBox="0 0 128 128" role="img" aria-label="Every digit of one number times every digit of the other. Each cut removes a quarter of every piece."><g data-part="square">${squareSvg(START)}</g></svg></div>
-<div class="ca-plot"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Digit products and measured time against the size at which cutting stops, as shares of the uncut product"><g data-part="plot">${plotSvg(START, START)}</g></svg>
-<input type="range" name="cuts" min="0" max="${CUTS}" value="${START}" aria-label="Number of cuts" aria-valuetext="${cutText(START)}" disabled></div></div>
+  return `<div class="ca-row"><div class="ca-square"><svg viewBox="0 0 128 128" role="img" aria-label="Every digit of one number times every digit of the other. Each split removes a quarter of every piece."><g data-part="square">${squareSvg(START)}</g></svg></div>
+<div class="ca-plot"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Digit products and measured time against the size at which splitting stops, as shares of the unsplit product"><g data-part="plot">${plotSvg(START)}</g></svg>
+<input type="range" name="cuts" min="0" max="${CUTS}" value="${START}" aria-label="Number of splits" aria-valuetext="${cutText(START)}" disabled></div></div>
 <p class="ca-read" data-part="readout" aria-live="polite">${readoutHtml(START)}</p>
-<p class="ca-key">Blocks: what is still multiplied, with the digits of one number across and of the other down. A purple block is a product of two sums. The next cut leaves a quarter of it empty, as of any other piece. Curves: shares of the uncut product, with times recorded in December 2026 (method below).</p>`;
+<p class="ca-key">Blocks: the digit products that remain, with the digits of one number across and of the other down. A purple block is a product of two sums. The next split removes a quarter of every block. Curves: shares of the unsplit product, with times recorded in December 2026 (method below).</p>`;
 }
