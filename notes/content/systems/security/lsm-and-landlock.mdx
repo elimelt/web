@@ -8,7 +8,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "How a process restricts its own file and network access with Landlock, without root, and which operations a ruleset doesn't cover. Also how Linux security modules are called, why they can only refuse access, and how SELinux, AppArmor and Landlock identify a file."
+description: "How a process restricts its own file and network access with Landlock, without root, and which operations a ruleset doesn't cover. Also when the kernel calls its security modules, why they can only refuse access, and how SELinux, AppArmor and Landlock identify a file."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -39,7 +39,7 @@ sources:
     type: documentation
 ---
 
-A Linux process can restrict its own access to files with Landlock, without being root and without a [container](/systems/security/namespaces-and-containers). It gives the kernel a list of folders and the access allowed in each, and the kernel enforces the list on the process and every program it starts. Without a restriction, a program has [every right of the user who started it](/systems/security/identity-and-capabilities), and a script that needs one CSV file can also read that user's SSH key.
+With Landlock, a Linux process can restrict its own access to files without being root and without a [container](/systems/security/namespaces-and-containers). It gives the kernel a list of folders and the access allowed in each. The kernel enforces the list on the process and every program it starts. Without a restriction, a program has [every right of the user who started it](/systems/security/identity-and-capabilities), and a script that needs one CSV file can also read that user's SSH key.
 
 Landlock refuses only the kinds of access that the process names and the running kernel supports. On Linux 6.18, a sandboxed program can still change a file's mode, send UDP packets and read files that were open before the restriction.
 
@@ -47,7 +47,7 @@ The examples restrict `report.py`, which reads one CSV file and writes one line:
 
 <Listing file="lsm-and-landlock-experiments/report.py" name="report.py" />
 
-`box`, a small C program [printed below](#handled-rights-and-rules), runs a command under a Landlock policy. The figure shows the recorded result for each policy. With the three rules shown, the report is correct, and the script can't read the key or change itself or its data. With <Try on="tree" do="r------w-">read on `/` and write on `report/`</Try>, the report is still correct, but the script can read the key and change its data. Press a rule to change it.
+`box`, a small C program [printed below](#handled-rights-and-rules), runs a command under a Landlock policy. With the three rules shown, the report is correct, and the script can't read the key or change itself or its data. With <Try on="tree" do="r------w-">read on `/` and write on `report/`</Try>, the report is still correct, but the script can read the key and change its data. Press a rule to change it and see the recorded result.
 
 <BoxTree id="tree" policy="-r-----rw" />
 
@@ -55,27 +55,25 @@ The examples restrict `report.py`, which reads one CSV file and writes one line:
 
 ## A minimal policy for the script
 
-A rule covers everything beneath its folder, and no rule can take back what another one granted. A policy therefore can't say "everything except `.ssh`" and has to name what the script needs: <Try on="tree" do="-r-----rw">read `usr/`, read `report/`, write `out/`</Try>.
+A rule covers everything beneath its folder, and no rule can take back what another one granted. "Everything except `.ssh`" therefore can't be expressed, and the policy has to name what the script needs: <Try on="tree" do="-r-----rw">read `usr/`, read `report/`, write `out/`</Try>.
 
-If a rule is missing, Python usually doesn't start, or it stops with a `PermissionError` that names the file. Other failures leave no error message. Python itself is in `bin/` and `lib/`, and with <Try on="tree" do="--rr---rw">rules for those two in place of `usr/`</Try> the script finishes and writes the wrong time, 08:30 instead of 09:30. The C library can't open the file in `share/` with the rules for Paris time, and it uses UTC without reporting the failure.
+If a rule is missing, Python usually doesn't start, or it stops with a `PermissionError` that names the file. Other failures leave no error message. With <Try on="tree" do="--rr---rw">rules for `bin/` and `lib/` in place of `usr/`</Try>, the script finishes but writes 08:30 instead of 09:30, because the C library can't open the data for Paris time in `share/` and falls back to UTC.
 
-Since Linux 6.15 [Landlock can log each refusal](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/LSM/landlock.rst) in the kernel's audit log, with the missing right and the path of the file. For a program started inside the sandbox, such as this script, the ruleset has to be enforced with the flag `LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON`.
+Since Linux 6.15 [Landlock can log each refusal](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/LSM/landlock.rst) in the kernel's audit log, with the missing right and the file's path. For a program started inside the sandbox, such as this script, this requires the flag `LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON`.
 
-A rule that grants too much causes no error. The script was run under all 2,592 policies that the figure can show. The report is correct under 1,796 of them, and in all but 72 of those the script can read the key. A test of a policy therefore also has to check that a forbidden access is refused.
+A rule that grants too much causes no error. Of the 2,592 policies that the figure can show, 1,796 produce a correct report, and under all but 72 of those the script can read the key. A test of a policy therefore also has to check that a forbidden access is refused.
 
 <span id="the-list-of-what-to-refuse"></span>
 
 ## Handled rights and rules
 
-A Landlock policy is called a **ruleset**. <Try on="box" do="16-22">Its first part</Try> lists the access rights that it **handles**, and <Try on="box" do="28-37">its rules</Try> grant some of these rights beneath particular folders. A handled right is refused wherever no rule grants it.
+A Landlock policy is called a **ruleset**. <Try on="box" do="16-22">Its first part</Try> lists the access rights that it **handles**, and <Try on="box" do="28-37">its rules</Try> grant some of these rights beneath particular folders. A handled right is refused wherever no rule grants it, and any other right is never refused.
 
 <Listing id="box" file="lsm-and-landlock-experiments/box.c" lines="10-44" name="box.c" />
 
-A right that isn't handled is never refused. If the ruleset handled only reading and writing files, the script couldn't read the key but could delete it.<Side>The reverse mistake is detected: a rule that grants a right the ruleset doesn't handle makes `landlock_add_rule` fail with `EINVAL`.</Side>
+If the ruleset handled only reading and writing files, the script couldn't read the key but could delete it. `box` therefore handles all sixteen file rights of Linux 6.12, and binding and connecting over TCP, which none of its rules allow. The `scoped` field blocks signals to processes outside the sandbox, and connections to their abstract sockets, which have a name but no path.
 
-`box` therefore handles all sixteen file rights of Linux 6.12, and binding and connecting over TCP, which none of its rules allow. The `scoped` field blocks two ways of reaching a process outside the sandbox: signals, and abstract sockets, which have a name but no path.
-
-A kernel older than 6.12 doesn't support some of these rights and rejects the whole ruleset, and `box` then exits instead of running the command unconfined. A newer kernel accepts the ruleset and refuses nothing extra, so a kernel update doesn't break a program that worked.
+A kernel older than 6.12 rejects the whole ruleset, and `box` then exits without running the command. A newer kernel accepts the ruleset and refuses nothing extra, so a kernel update doesn't break a program that worked.
 
 <Try on="box" do="40">`landlock_restrict_self`</Try> enforces the ruleset on the calling process. It can't be removed again, and it stays in force across [`execvp`](/systems/operating-systems/kernels-and-processes/3-the-programming-interface) and in every later child.
 
@@ -85,9 +83,9 @@ A kernel older than 6.12 doesn't support some of these rights and rejects the wh
 
 ## Operations that Landlock doesn't cover
 
-The three rules stop the script from reading the key, but not from logging in with it. `ssh-agent` holds the key and signs for any process that connects to its socket. The socket has a path in the file system, but connecting to it isn't opening a file, and Landlock had no right for it before Linux 7.1.
+The three rules stop the script from reading the key, but not from using it. `ssh-agent` holds the key and signs for any process that connects to its socket. The socket has a path, but connecting to it isn't opening a file, and Landlock had no right for it before Linux 7.1.
 
-The same three rules had these effects on Linux 6.18:
+These attempts were made under the same three rules on Linux 6.18:
 
 | Attempt from inside the sandbox | On 6.18 | Can be refused since |
 | --- | --- | --- |
@@ -101,11 +99,11 @@ The same three rules had these effects on Linux 6.18:
 | see the key's size, change its mode and dates | **allowed** | not yet |
 | read a file that was open before the restriction | **allowed** | never |
 
-A newer kernel alone closes none of these gaps, because the ruleset has to handle the new right as well.
+The ruleset also has to handle the right in question.
 
-Changing modes is enough to expose the key: the script can make it, and the folder around it, readable for every other user who can get into the home folder. Landlock's [header file](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/landlock.h#L493-L500) lists calls that no ruleset can refuse yet, among them `chmod`, `chown`, `stat` and `chdir`.
+Changing modes can expose the key: the script can make it and `.ssh/` readable for every other user who can enter the home folder. Landlock's [header file](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/landlock.h#L493-L500) lists calls that no ruleset can refuse yet, among them `chmod`, `chown`, `stat` and `chdir`.
 
-The last row is by design. Landlock checks access when a file is opened, and an open [descriptor](/systems/operating-systems/kernels-and-processes/handle-tables) keeps the access it was opened with. <Try on="box" do="38">`close_range`</Try> ensures that the script inherits only its standard input, output and error. With `box … < ~/.ssh/id_ed25519`, however, the shell opens the key before `box` starts, and the script can read it.
+Landlock checks access only when a file is opened, and an open [descriptor](/systems/operating-systems/kernels-and-processes/handle-tables) keeps the access it was opened with. <Try on="box" do="38">`close_range`</Try> ensures that the script inherits only its standard input, output and error. With `box … < ~/.ssh/id_ed25519`, however, the shell opens the key before `box` starts, so the script can read it.
 
 A [seccomp filter](/systems/security/seccomp) can refuse `chmod` and related calls by their numbers, and UDP by the type of the socket. In a [mount namespace](/systems/security/namespaces-and-containers) the agent's socket can be left out.
 
@@ -116,9 +114,9 @@ A [seccomp filter](/systems/security/seccomp) can refuse `chmod` and related cal
 | --- | --- | --- |
 | 1 | 5.13 | reading, writing, running, creating and deleting files |
 | 2 | 5.19 | the same, but moves between folders can be allowed |
-| 3 | 6.2 | cutting a file short |
+| 3 | 6.2 | truncating a file |
 | 4 | 6.7 | TCP, by port |
-| 5 | 6.10 | commands to devices (`ioctl`) |
+| 5 | 6.10 | `ioctl` commands to devices |
 | 6 | 6.12 | signals and abstract sockets that reach outside the sandbox |
 | 7 | 6.15 | nothing more; refusals can be logged |
 | 8 | 7.0 | nothing more; one call covers all threads of a process |
@@ -135,7 +133,7 @@ A [seccomp filter](/systems/security/seccomp) can refuse `chmod` and related cal
 
 ## Security modules can only refuse access
 
-Landlock is one of the Linux Security Modules (LSMs), which the kernel calls after its own permission checks. A module can turn an allowed access into a refused one and never the reverse, which is why the kernel can accept a policy from any process. The end of `inode_permission`, the function that [checks access to a file](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L628-L662), shows the order:
+Landlock is one of the Linux Security Modules (LSMs), which the kernel calls after its own permission checks. A module can refuse an access that those checks allowed, but can't allow one that they refused. For this reason the kernel can accept a policy from any process. The function `inode_permission`, which [checks access to a file](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L628-L662), ends like this:
 
 ```c
 retval = do_inode_permission(idmap, inode, mask);
@@ -149,21 +147,21 @@ if (unlikely(retval))
 return security_inode_permission(idmap, inode, mask);
 ```
 
-The owner and mode bits are checked first, then the device rules, then the security modules, and the first refusal ends the check. If several modules are active, `security_inode_permission` calls them in turn until one refuses.<Side>One exception: a module may take over the capability check for the [file attributes](https://github.com/torvalds/linux/blob/v7.4/security/security.c#L1922-L1965) in which it keeps its own labels.</Side>
+The owner and mode bits are checked first, then the device rules, then the security modules in turn. The first refusal ends the check.<Side>One exception: a module may replace the capability check for the [file attributes](https://github.com/torvalds/linux/blob/v7.4/security/security.c#L1922-L1965) that hold its labels.</Side>
 
-Landlock checks an open in a second such call, `security_file_open`, which also comes [after all the ordinary checks](/systems/security/overview#why-they-stand-in-this-order).
+Such calls are known as **hooks**. Landlock checks an open in another one, `security_file_open`, which also comes [after all the ordinary checks](/systems/security/overview#why-they-stand-in-this-order).
 
-Such calls are known as **hooks**. Linux 7.4 has 280 of them, for files, sockets, other processes and the kernel itself. Of these, 55 return nothing and can't refuse an operation; modules use them to keep their own records. In 2001 the NSA proposed SELinux, other projects had models of their own, and Linus Torvalds [described what he would accept](https://github.com/torvalds/linux/blob/v7.4/Documentation/security/lsm.rst): a general set of hooks that any of them could be built on.
+Linux 7.4 has 280 hooks, for files, sockets, other processes and the kernel itself. Of these, 55 return nothing and serve only for a module's own records. In 2001, when SELinux and several other models were proposed, Linus Torvalds [was willing to accept](https://github.com/torvalds/linux/blob/v7.4/Documentation/security/lsm.rst) a general set of hooks that any of them could use.
 
-SELinux and AppArmor policies apply to the whole system, so only an administrator may load them. A Landlock ruleset applies only to the process that enforces it and to that process's children.
+SELinux and AppArmor policies, unlike a Landlock ruleset, apply to the whole system, so only an administrator may load them.
 
 ## Why Landlock requires `no_new_privs`
 
-A refusal can still weaken security if a privileged program handles it badly. `door` is a set-user-ID program, so it runs as root whichever user starts it. It admits all users except those on a list, and if it can't open the list, it admits those too:
+A refusal can still weaken security if a privileged program handles it badly. `door` is a set-user-ID program, so it runs as root whichever user starts it. It admits every user who isn't on a list, and if it can't open the list, it admits everyone:
 
 <Listing file="lsm-and-landlock-experiments/door.c" lines="7-16" name="door.c" />
 
-The user `rosa` is on the list, but in a sandbox that can't read `/etc`, `door` admits `rosa`:
+The user `rosa` is on the list, but `door` admits `rosa` in a sandbox that can't read `/etc`:
 
 | How `door` is started | What it prints |
 | --- | --- |
@@ -171,15 +169,15 @@ The user `rosa` is on the list, but in a sandbox that can't read `/etc`, `door` 
 | by `rosa`, in `box` | `come in, now running as uid 1000` |
 | in a sandbox without `no_new_privs`, set up by root for the test | `come in, now running as uid 0` |
 
-In the last row `door` runs as root, so a user who could set up that sandbox could bypass a check made by a more privileged program.
+In the last row `door` runs as root, so setting up that sandbox bypasses the check of a more privileged program.
 
-`box` therefore has to set <Try on="box" do="39">`no_new_privs`</Try> first. After that, starting a set-user-ID program no longer changes the user. In the second row `door` makes the same mistake, but only with the rights that `rosa` already has. Without `no_new_privs`, `landlock_restrict_self` fails with "Operation not permitted" unless the caller has `CAP_SYS_ADMIN`.
+`box` therefore sets <Try on="box" do="39">`no_new_privs`</Try> first. After that, starting a set-user-ID program no longer changes the user, and in the second row `door` has only the rights that `rosa` already has. Without `no_new_privs`, `landlock_restrict_self` fails with "Operation not permitted" unless the caller has `CAP_SYS_ADMIN`.
 
 <span id="a-box-in-a-box"></span>
 
 ## Nested rulesets
 
-A process that already has a ruleset can add another, as can its children. Each one forms a layer, and a process can have up to sixteen. Within a layer, one rule that grants the access is enough. Every layer has to allow it, so their order doesn't matter.
+A process that already has a ruleset can add another, as can its children. Each one forms a layer, and a process can have up to sixteen. Every layer has to allow an access, so their order doesn't matter. Within a layer, one rule that grants it is enough.
 
 Of these four commands, only the third prints anything:
 
@@ -193,23 +191,23 @@ box r:/usr r:$H/report -- box r:/usr r:$H/.ssh -- cat $H/report/data.csv
 
 In the first two, `r:/` in one layer can't restore the access to the key that the other layer refuses. In the last, the inner layer refuses the data.
 
-The kernel [checks all layers in one walk](https://github.com/torvalds/linux/blob/v7.4/security/landlock/fs.c) from the file up to the root. At each folder it removes, for every layer, the requested rights that the layer's rules grant there. The access is allowed as soon as no right is left in any layer, and refused if the walk reaches the root with some left.
+The kernel [checks all layers in one walk](https://github.com/torvalds/linux/blob/v7.4/security/landlock/fs.c) from the file up to the root. For every layer, it keeps the requested rights that no rule of the layer has granted so far. The access is allowed as soon as no right is left in any layer, and refused if one is still left at the root.
 
-The cost therefore depends mainly on the distance between the file and the rule. For a file 64 folders deep, opening and closing took 2.4 µs without a ruleset, 2.6 µs with the rule on the file's own folder, and 4.5 µs with the rule on `/`. Sixteen layers raised the last figure only to 4.7 µs.
+The cost depends mainly on the distance between the file and the rule. For a file 64 folders deep, opening and closing took 2.4 µs without a ruleset, 2.6 µs with the rule on the file's own folder, and 4.5 µs with the rule on `/`. Sixteen layers raised the last figure only to 4.7 µs.
 
 <span id="the-name-or-the-thing"></span>
 
 ## How modules identify a file
 
-A module checks the file that the kernel found, whatever path the program passed. For example, Python reads the time zone through `/etc/localtime`, a symbolic link into `/usr/share/zoneinfo`. The three rules allow this without mentioning `/etc`, because the kernel follows the link before it calls a hook. A [seccomp filter](/systems/security/seccomp) receives only the address of the path string, so it can't make this check.
+A module checks the file that the kernel found, whatever path the program passed. Python, for example, reads the time zone through `/etc/localtime`, a symbolic link into `/usr/share/zoneinfo`. The three rules allow this without mentioning `/etc`, because the kernel follows the link before it calls `security_file_open`. A [seccomp filter](/systems/security/seccomp) receives only the address of the path string, so it can't make this check.
 
 Modules differ in what they compare the file with:
 
 - SELinux compares a label that is stored with each file: `allow httpd_t httpd_sys_content_t:file read;`
 - AppArmor works out the [current path of the file](https://github.com/torvalds/linux/blob/v7.4/security/apparmor/path.c#L88-L128) and compares it with patterns: `/var/www/** r,`
-- Landlock looks for rules on the folders above the file. A rule is attached to the folder itself, and the folder's name is used only once, when `box` opens it.
+- Landlock looks for rules on the folders above the file. A rule is attached to the folder itself, and the folder's name is used only when `box` opens it.
 
-The effect of a rename, move or link therefore differs. Suppose each module's policy lets a program read what is in `report/`:
+The effect of a rename, move or link therefore differs. In this table, each module's policy lets a program read what is in `report/`:
 
 | What happens | SELinux | AppArmor | Landlock |
 | --- | --- | --- | --- |
@@ -218,7 +216,7 @@ The effect of a rename, move or link therefore differs. Suppose each module's po
 | a file from elsewhere is moved in | refused | read | read |
 | a file gets a [second name](/systems/operating-systems/storage-and-file-systems/13-files-and-directories) in another folder | read by both names | read by the old one | read by the old one |
 
-A sandboxed program can't use the third row to read the key, because Landlock refuses it any move or link that would give a file more rights than it had.
+A sandboxed program can't use the third row to read the key, because Landlock refuses any move or link that would give it more rights to a file.
 
 <details>
 <summary>Other security modules and the BPF LSM</summary>
@@ -235,20 +233,18 @@ A sandboxed program can't use the third row to read the key, because Landlock re
 | `ipe` | code that fails an integrity policy |
 | `smack`, `tomoyo` | what a policy of labels, or of paths, doesn't allow |
 
-SELinux, AppArmor and Smack all keep data of their own on files and processes. Until Linux 5.1 a kernel object had room for only one module's data, which is one reason why a machine seldom runs two of them.
-
-The [BPF LSM](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/prog_lsm.rst) runs a user-supplied BPF program at [any of the hooks](/systems/operating-systems/ebpf/hooks). The program receives the kernel's own structures, whose layout is described by [type information](/systems/operating-systems/ebpf/btf-and-core), and refuses an operation by returning an error. It applies to every process, so loading it takes `CAP_BPF` and `CAP_PERFMON`.
+The [BPF LSM](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/prog_lsm.rst) runs a user-supplied BPF program at [any of the hooks](/systems/operating-systems/ebpf/hooks). The program receives the kernel's own structures, described by [type information](/systems/operating-systems/ebpf/btf-and-core), and refuses an operation by returning an error. It applies to every process, so loading it requires `CAP_BPF` and `CAP_PERFMON`.
 
 </details>
 
 <details>
 <summary>How the measurements were made</summary>
 
-[mkroot.sh](lsm-and-landlock-experiments/mkroot.sh) makes a small Debian-like tree with Python 3.13 and a user called `rosa`, whose key is made up. [sweep.py](lsm-and-landlock-experiments/sweep.py) ran the script there under every policy that the figure can show, on Linux 6.18, and [stored the results](lsm-and-landlock-experiments/sweep.json). A test checks that adding up the rules above each file predicts all 2,592 of them.
+[mkroot.sh](lsm-and-landlock-experiments/mkroot.sh) makes a small Debian-like tree with Python 3.13 and a user `rosa` with a made-up key. [sweep.py](lsm-and-landlock-experiments/sweep.py) ran the script there under all 2,592 policies on Linux 6.18 and [stored the results](lsm-and-landlock-experiments/sweep.json). A test checks that adding up the rules above each file predicts all of them.
 
-[probe.c](lsm-and-landlock-experiments/probe.c) makes the attempts in the table of uncovered operations ([results](lsm-and-landlock-experiments/probe.txt)); its "agent" is a small server that answers any process that connects. The user namespace was tried outside the tree, because a process in a changed root can't create one. The versions in the last column come from the kernel's documentation and source.
+[probe.c](lsm-and-landlock-experiments/probe.c) makes the attempts in the table of uncovered operations ([results](lsm-and-landlock-experiments/probe.txt)); its "agent" is a small server that answers any process. The user namespace was tried outside the tree, because a process in a changed root can't create one. The versions come from the kernel's documentation and source.
 
-[stories.sh](lsm-and-landlock-experiments/stories.sh) has the runs ([results](lsm-and-landlock-experiments/stories.txt)) with `door`, the nested rulesets and the renamed and moved files. The columns for SELinux and AppArmor follow from what those modules compare; neither module was run.
+[stories.sh](lsm-and-landlock-experiments/stories.sh) runs `door`, the nested rulesets and the renames and moves ([results](lsm-and-landlock-experiments/stories.txt)). The columns for SELinux and AppArmor follow from what those modules compare; neither was run.
 
 The times are medians of five runs of 100,000 opens on a virtual machine with Linux 6.18, from [llbench.c](lsm-and-landlock-experiments/llbench.c) and [results.jsonl](lsm-and-landlock-experiments/results.jsonl).
 
