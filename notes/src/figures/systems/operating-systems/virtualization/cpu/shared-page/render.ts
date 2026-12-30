@@ -12,7 +12,7 @@ export const SAY: Record<"usual" | Thing, string> = {
   usual: "The usual configuration of Linux on KVM. Press an item to move it to the other side.",
   clock: "The guest has to read a timer chip that QEMU emulates, so every clock read exits to QEMU. The kernel reads the clock each time it switches between the two threads.",
   eoi: "The guest marks each interrupt it has handled in the interrupt controller. KVM emulates the controller, so each of these writes now takes an exit.",
-  wait: "An idle processor now loops for a while before it halts. Almost all halts are gone, but the total hardly changes, because the timer’s interrupt now has to stop a running guest.",
+  wait: "An idle processor now loops for a while before it halts. Almost all halts are gone, but the total for the sleeps hardly changes, because the timer’s interrupt now has to stop a running guest.",
   cpuid: "This item can’t be moved. The processor leaves the guest at every cpuid, even if both sides share memory.",
 };
 
