@@ -14,5 +14,5 @@ export function render(clock: "long" | "short"): string {
     const total = clock === "long" ? time(parts) : parts.length * CYCLE;
     return `<div class="row"><code>${name}</code><div class="bar">${bar}${ticks}</div><b>${total} ps</b></div>`;
   }).join("");
-  return `${rows}<p>${clock === "long" ? "Parts used, in picoseconds. Hatched: waiting for the clock, which ticks at the vertical lines." : "The same parts, one per cycle of 200 ps."}</p>`;
+  return `${rows}<p>${clock === "long" ? "Time in the parts that each instruction uses. Vertical lines are clock edges; hatched time is idle." : "The same parts, one per cycle of 200 ps, including idle time."}</p>`;
 }

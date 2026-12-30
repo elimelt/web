@@ -1,21 +1,19 @@
 // The loop's instructions in the order they need something new, each with the
-// switches it adds. A trapezoid picks one input; a contact lets a write through.
-// The branch's are covered by a checkbox each, which works without a script.
+// control lines it adds. A trapezoid picks one input; a contact lets a write through.
 import { esc } from "#lib/format.ts";
 
 type Switch = { line: string; from?: string[]; add?: string };
-const ROWS: { asm: string; needs: string; buys: Switch[]; covered?: true }[] = [
-  { asm: "slli a1, a1, 2", needs: "A shifter, and its result in place of the adder’s.", buys: [{ line: "ALUSel", from: ["add", "sll"] }] },
-  { asm: "add a1, a0, a1", needs: "Its second number from a register.", buys: [{ line: "BSel", from: ["rs2", "imm"] }] },
-  { asm: "lw a3, 0(a0)", needs: "The word stored at the sum, not the sum.", buys: [{ line: "WBSel", from: ["ALU", "Mem"] }] },
+const ROWS: { asm: string; needs: string; buys: Switch[] }[] = [
+  { asm: "slli a1, a1, 2", needs: "A shifter, and a choice between its result and the adder’s.", buys: [{ line: "ALUSel", from: ["add", "sll"] }] },
+  { asm: "add a1, a0, a1", needs: "A second operand from a register.", buys: [{ line: "BSel", from: ["rs2", "imm"] }] },
+  { asm: "lw a3, 0(a0)", needs: "A result from memory: the word at the address that the adder computes.", buys: [{ line: "WBSel", from: ["ALU", "Mem"] }] },
   {
     asm: "bne a0, a1, loop",
-    covered: true,
-    needs: "To go on at PC + offset, with the offset kept in other bits of the word, and to write no register.",
+    needs: "A jump to PC + offset, an offset kept in other bits of the word, and no register write.",
     buys: [{ line: "PCSel", from: ["PC+4", "ALU"] }, { line: "ASel", from: ["rs1", "PC"] }, { line: "ImmSel", from: ["I", "B"] }, { line: "RegWEn" }],
   },
-  { asm: "jalr zero, 0(ra)", needs: "PC + 4 as its result: the address to come back to.", buys: [{ line: "WBSel", from: ["ALU", "Mem", "PC+4"], add: "PC+4" }] },
-  { asm: "sw a0, 16(a1)", needs: "To change memory, with its number in yet another set of bits.", buys: [{ line: "MemRW" }, { line: "ImmSel", from: ["I", "B", "S"], add: "S" }] },
+  { asm: "jalr zero, 0(ra)", needs: "PC + 4 as its result, which is the return address.", buys: [{ line: "WBSel", from: ["ALU", "Mem", "PC+4"], add: "PC+4" }] },
+  { asm: "sw a0, 16(a1)", needs: "A write to memory, and an immediate in a third set of bits.", buys: [{ line: "MemRW" }, { line: "ImmSel", from: ["I", "B", "S"], add: "S" }] },
 ];
 
 function glyph(s: Switch): string {
@@ -27,8 +25,5 @@ function glyph(s: Switch): string {
   return `<span class="${s.add ? "wider" : ""}"><svg viewBox="0 0 92 41" aria-hidden="true">${body}</svg><b>${s.line}</b></span>`;
 }
 
-const cover = (inner: string, i: number, n: number): string =>
-  `<label class="cover"><input type="checkbox" aria-label="Show switch ${i + 1} of ${n}"><i aria-hidden="true">?</i>${inner}</label>`;
-
 export const render = (): string =>
-  ROWS.map((r) => `<div class="row"><p><code>${esc(r.asm)}</code>${r.needs}</p><div>${r.buys.map((s, i) => (r.covered ? cover(glyph(s), i, r.buys.length) : glyph(s))).join("")}</div></div>`).join("");
+  ROWS.map((r) => `<div class="row"><p><code>${esc(r.asm)}</code>${r.needs}</p><div>${r.buys.map(glyph).join("")}</div></div>`).join("");

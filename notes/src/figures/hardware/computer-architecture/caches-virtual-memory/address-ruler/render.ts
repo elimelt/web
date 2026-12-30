@@ -15,7 +15,7 @@ const every = (draw: (i: number) => string): string => Array.from({ length: BITS
 
 export const pageCells = (page: Page): string => {
   const edge = OFFSET[page];
-  return bar("ar-number", edge, BITS - 1, "page number") + bar("ar-offset", 0, edge - 1, page === "4k" ? "place in the page" : "place in the page, left alone by translation");
+  return bar("ar-number", edge, BITS - 1, "page number") + bar("ar-offset", 0, edge - 1, page === "4k" ? "page offset" : "page offset, unchanged by translation");
 };
 
 const EDGES = new Set([27, 16, 12, 11, 6, 5, 0]);
@@ -29,12 +29,12 @@ export const secondCells = (second: number, live: boolean, stop = 12): string =>
 
 const versus = ([a, b]: [number, number]): string => `${count(a)} ${a === b ? "=" : "≠"} ${count(b)}`;
 
-const BYTE = bar("ar-byte", 0, L1.from - 1, "which byte");
+const BYTE = bar("ar-byte", 0, L1.from - 1, "offset");
 
 export function l1Cells({ second }: State): string {
   const v = compare(FIRST, second, "4k");
   const same = v.l1[0] === v.l1[1] && !v.sameBlock;
-  const words = v.sameBlock ? "Both are in one block." : same ? `Same set. They compete for ${L1.ways} places.` : "Different sets. Neither can evict the other.";
+  const words = v.sameBlock ? "Both are in one block." : same ? `Same set. Blocks compete for ${L1.ways} ways.` : "Different sets. Neither can evict the other.";
   return `<p class="ar-says${same ? " ar-same" : ""}">${words}</p>${bar(`ar-set${same ? " ar-same" : ""}`, L1.from, L1.to, versus(v.l1))}${BYTE}`;
 }
 
@@ -43,7 +43,7 @@ export function l2Cells({ second, page }: State): string {
   const same = v.l2Verdict === "same" && !v.sameBlock;
   const words = v.sameBlock
     ? "Both are in one block."
-    : { same: `Same set. They compete for ${L2.ways} places.`, different: "Different sets.", open: "Can't tell: the kernel chose five of the bits." }[v.l2Verdict];
+    : { same: `Same set. Blocks compete for ${L2.ways} ways.`, different: "Different sets.", open: "Unknown: five of the bits depend on the frames." }[v.l2Verdict];
   const cls = `ar-set${same ? " ar-same" : ""}`;
   const bars = v.l2
     ? bar(cls, L2.from, L2.to, versus(v.l2))

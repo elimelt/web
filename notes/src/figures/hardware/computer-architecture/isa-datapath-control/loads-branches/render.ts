@@ -34,7 +34,7 @@ ${dots}</svg>`;
 
 export function summary(register: number): string {
   const wins = PROGRAMS.filter((p) => shortWins(p, register)).length;
-  return `Long clock ${single(register)} ps, short clock 200 ps: <b>${wins === 0 ? "none" : wins === 18 ? "all" : wins} of the 18</b> programs ${wins === 1 ? "is" : "are"} faster on short cycles.`;
+  return `Single cycle ${single(register)} ps, multicycle 200 ps per cycle: <b>${wins === 0 ? "none" : wins === 18 ? "all" : wins} of the 18</b> programs ${wins === 1 ? "is" : "are"} faster on the multicycle design.`;
 }
 
 export const render = (): string => `<div data-part="plot">${plot(100)}</div>
