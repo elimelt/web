@@ -113,14 +113,14 @@ export function scene(name: NetName, layout: Layout, coloured = false): string {
 export function says(name: NetName, layout: Layout, moved = false): string {
   const how = joins(NETS[name], layout);
   if (how === "different") {
-    if (!ohms(NETS[name], layout)) return "The two ends are joined: a short, and no resistor matters.";
+    if (!ohms(NETS[name], layout)) return "The meter’s two leads are joined: a short.";
     const five = NETS.bridge.resistors[4];
     const across = name === "bridge" && layout[five.a].join() === layout[five.b].join();
-    return across ? "p and q are one dot now, and the 150 Ω does nothing." : "Two dots that weren’t joined are joined now: another circuit.";
+    return across ? "p and q are now one node, and the 150 Ω has no effect." : "This joins two nodes, which makes a different circuit.";
   }
-  if (how === "same") return "These dots were joined already, so nothing changes.";
-  if (moved) return `Moved, and still ${reading(name, layout)}.`;
-  return name === "chain" ? "The wires have no resistance of their own." : "Four dots, and no plain wire between any two.";
+  if (how === "same") return "These dots belong to one node already, so nothing changes.";
+  if (moved) return `The reading stays at ${reading(name, layout)}.`;
+  return name === "chain" ? "The two wires put all three resistors in parallel." : "Four nodes: no plain wire joins any two dots.";
 }
 
 export const render = (name: NetName): string =>

@@ -26,7 +26,7 @@ export function render(): string {
   const total = grams(SENSOR) + grams(RADIO);
   return drawing(
     [360, FLOOR + 44],
-    `Power over 100 seconds. A sensor draws half a milliwatt throughout, a low strip of 50 millijoules. A radio draws 15 milliwatts for one second, a tall sliver of 15 millijoules. A year of this takes ${total.toFixed(0)} grams of cell, under half of one cell: ${grams(SENSOR).toFixed(0)} for the sensor and ${grams(RADIO).toFixed(1)} for the radio.`,
+    `Power over 100 seconds. A sensor draws half a milliwatt throughout, an area of 50 millijoules. A radio draws 15 milliwatts for one second, an area of 15 millijoules. A year of this takes ${total.toFixed(0)} grams of cell, under half of one cell: ${grams(SENSOR).toFixed(0)} for the sensor and ${grams(RADIO).toFixed(1)} for the radio.`,
     grid,
     area(SENSOR, 0, 0, GREEN),
     area(RADIO, start, SENSOR.watts, PURPLE),
