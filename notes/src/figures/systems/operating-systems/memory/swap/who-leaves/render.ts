@@ -34,7 +34,7 @@ export function barsHtml(s: State): string {
   const out: [Kind, number][] = [["code", CODE - r.code], ["busy", s.busy - r.busy], ["idle", s.idle - r.idle]];
   // Pages of code are dropped, not packed. The pool can hold copies of pages that came back, so no MB where all are packed.
   const gone = s.busy + s.idle - r.busy - r.idle;
-  const where = { none: "", disk: "", zram: keptNote(gone, gone, CODE - r.code), zswap: r.kept === undefined ? "" : keptNote(r.kept, gone, CODE - r.code) }[s.place];
+  const where = { none: "", disk: gone < 1 ? "" : `${r.code < CODE ? "code dropped, " : ""}${gone} MB on the disk`, zram: keptNote(gone, gone, CODE - r.code), zswap: r.kept === undefined ? "" : keptNote(r.kept, gone, CODE - r.code) }[s.place];
   return `${all}${memory}${row("Taken out", bar(out, "wl-out"), where)}`;
 }
 

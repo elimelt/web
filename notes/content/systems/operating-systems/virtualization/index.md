@@ -12,9 +12,9 @@ authors:
   - claude-opus-5-5
 ---
 
-A virtual machine is fast for as long as the hypervisor, the program that runs it, stays out of its way. These six notes go through the machine piece by piece and ask when it can't.
+A virtual machine is fast for as long as the hypervisor, the program that runs it, stays out of its way. It can't always, and the reasons differ for each part of the machine.
 
-## Start here
+## First, the simplest hypervisor
 
 [Part 1](/systems/operating-systems/virtualization/overview) builds a small hypervisor and breaks it with two x86 instructions that it never hears about. Then it compares three ways out: rewrite the guest's code as it runs, change its source as [Xen](/systems/research/os-and-virtualization/xen) did, or give the processor a mode for guests.
 
@@ -34,4 +34,4 @@ A virtual machine is fast for as long as the hypervisor, the program that runs i
 
 In Kubernetes a pod can have a virtual machine to itself, and [the note on sandboxes](/systems/kubernetes/vms-and-sandboxes) says when to ask for one.
 
-The machine used for these notes was itself a guest, so experiments that needed a host ran in an emulator. Each note says which of its numbers that affects.
+The machine used for these notes was itself a guest, so experiments that needed a host ran in an emulator. Each note says which of its results come from there.

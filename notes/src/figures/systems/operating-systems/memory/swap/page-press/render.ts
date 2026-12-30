@@ -53,8 +53,8 @@ export function keptHtml(packed: Packed | null): string {
   const bar = `<div class="pp-scale" aria-hidden="true"><i class="pp-slot" style="width:${(100 * takes) / PAGE}%"></i><i class="pp-need" style="width:${Math.min(100, (100 * packed.size) / PAGE)}%"></i></div>`;
   const need = packed.size > PAGE ? `LZ4 makes it <b>${n(packed.size - PAGE)} bytes longer</b>.` : `LZ4 needs <b>${n(packed.size)} bytes</b> for the 4,096.`;
   const tail = whole
-    ? ` That fits no slot smaller than a page, so the page is kept as it is, and <b class="pp-bad">nothing is saved</b>.`
-    : ` It goes into a slot of ${n(slot.size)}, ${slot.slots} of which share ${slot.pages === 1 ? "one page" : `${slot.pages} pages`}. <b class="pp-good">Saved: ${n(PAGE - takes)} bytes.</b>`;
+    ? ` That fits no space smaller than a page, so the page is kept as it is, and <b class="pp-bad">nothing is saved</b>.`
+    : ` It goes into a space of ${n(slot.size)}, ${slot.slots} of which share ${slot.pages === 1 ? "one page" : `${slot.pages} pages`}. <b class="pp-good">Saved: ${n(PAGE - takes)} bytes.</b>`;
   return `${bar}<p>${need}${tail}</p>`;
 }
 

@@ -30,4 +30,4 @@ Start with Unix, because the other three measure themselves against its descenda
 
 Each note has something to work on. You extend a small shell, try to get at a disk block and then at a page that aren't yours, and compare what it costs cores to share data or to ask for it.
 
-What a kernel does for a program in the first place is in [kernels and processes](/systems/operating-systems/kernels-and-processes/index), and how hypervisors work today in [the virtualization notes](/systems/operating-systems/virtualization/index).
+What a kernel does for a program in the first place is in [kernels and processes](/systems/operating-systems/kernels-and-processes), and how hypervisors work today in [the virtualization notes](/systems/operating-systems/virtualization).

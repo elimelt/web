@@ -45,7 +45,7 @@ The kernel asks two questions about every request for memory. Are enough pages f
 
 ## A free page has one partner
 
-[[systems/operating-systems/memory/paging|Page tables]] let a program use any 16 pages as if they lay side by side. That doesn't help everyone. The kernel reaches most of its own memory at a fixed distance from the physical address, many devices know only physical addresses, and a huge page is a single mapping of 512 frames.
+[[systems/operating-systems/memory/paging|Page tables]] let a program use any 16 pages as if they lay side by side. That doesn't help everyone. The kernel reaches most of its own memory at a fixed distance from the physical address, many devices know only physical addresses, and [a huge page](/systems/operating-systems/memory/huge-pages) is a single mapping of 512 frames.
 
 They all need frames that are true neighbours, so the kernel keeps free frames in blocks of 1, 2, 4 and so on up to 1,024.
 
@@ -63,7 +63,7 @@ The rule gives up some good blocks and gets speed for it. A partner's number is 
 
 Go back to the first report. Why are the counts for 4, 8, 16 and 32 KB nearly the same?
 
-Each stretch of 64 KB has one page in use. The 15 others can only be blocks of 1, 2, 4 and 8 pages, as in the picture, and the machine has about 17,500 such stretches. I made it that way: a program filled memory with pages that the kernel can't move, then gave back all but every sixteenth.<Side>The pages are data waiting in pipes. [The program](page-frames-experiments/holes.c) then used up the few large blocks left over, 57 MB, and asked for 64 KB by way of `sendmsg`, which copies its control data into one block.</Side>
+Each stretch of 64 KB has one page in use. The 15 others can only be blocks of 1, 2, 4 and 8 pages, as in the picture, and the machine has about 17,500 such stretches. It was made that way: a program filled memory with pages that the kernel can't move, then gave back all but every sixteenth.<Side>The pages are data waiting in pipes. [The program](page-frames-experiments/holes.c) then used up the few large blocks left over, 57 MB, and asked for 64 KB by way of `sendmsg`, which copies its control data into one block.</Side>
 
 The counts follow from the frames alone. Given only the numbers of the free ones, a short loop gets the kernel's whole list:<Side>The map was read a moment before the refusal, so its counts differ a little from the report's.</Side>
 
@@ -77,7 +77,7 @@ from the kernel 17474 17506 17532 17536 0 0 0 0 0 0 0
 
 Now guess: in a gigabyte, how much memory has to stay in use so that no block of 2 MB is left?
 
-Two megabytes: one page in every 512. I kept 545 pages out of 278,628, and the kernel, with 1,098 MB free, refused 2 MB.<Side>Each row of the table came out the same in three runs. The first two leave out some 55 MB that the program took to use up the last large blocks. Linux 6.18 also refused the 64 KB.</Side>
+Two megabytes: one page in every 512. With 545 pages out of 278,628 kept, and 1,098 MB free, the kernel refused 2 MB.<Side>Each row of the table came out the same in three runs. The first two leave out some 55 MB that the program took to use up the last large blocks. Linux 6.18 also refused the 64 KB.</Side>
 
 | Pages kept | Free | Largest block | The request | What happened |
 | --- | ---: | ---: | ---: | --- |
@@ -93,11 +93,11 @@ From 64 KB up a request may fail, and the code that made it needs a second plan.
 
 ## Pages that can move
 
-Those pipe pages were a worst case. I kept every sixteenth page of a process's own memory instead and asked for blocks of 64 KB to 4 MB. In each of three runs the kernel served more than 400. To make them it copied between 5,000 and 11,000 pages to other places.
+Those pipe pages were a worst case. In another test every sixteenth page of a process's own memory was kept instead, and then blocks of 64 KB to 4 MB were asked for. In each of three runs the kernel served more than 400. To make them it copied between 5,000 and 11,000 pages to other places.
 
 It can do that because a process finds its pages through the page table. The kernel copies a page, changes the entry, and the process never knows. This is [*compaction*](/systems/operating-systems/memory/huge-pages#512-free-neighbours). Most of the kernel's own pages can't be moved like that, because pointers to their addresses may be anywhere.
 
-One such page spoils 2 MB for as long as it lives, so the kernel tries to keep them together. Every stretch of 2 MB is marked for unmovable pages, for movable ones, or for caches that can be dropped, with free lists for each. The full reports show them as `U`, `M` and `E`. When unmovable requests run out of room, they try to [take over a whole stretch](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L2382) of another kind before they scatter.
+One such page spoils 2 MB for as long as it lives, so the kernel tries to keep them together. Every stretch of 2 MB is marked for unmovable pages, for movable ones, or for [kernel objects that can be dropped](/systems/operating-systems/memory/slab), with free lists for each. The full reports show them as `U`, `M` and `E`. When unmovable requests run out of room, they try to [take over a whole stretch](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L2382) of another kind before they scatter.
 
 ## How many pages must stay
 
@@ -107,7 +107,7 @@ The rest is kept for those who can't wait. An interrupt handler isn't allowed to
 
 | Free pages fall to | What happens |
 | --- | --- |
-| `low` | a kernel thread, `kswapd`, starts to [free pages in the background](/systems/operating-systems/memory/reclaim) |
+| `low` | a kernel thread, `kswapd`, starts to [free pages in the background](/systems/operating-systems/memory/reclaim#who-does-the-work) |
 | `min` | an ordinary request has to free pages itself before it gets one |
 | 3/8 of `min` | even requests from interrupts are refused |
 | the last page | nobody but a task that is freeing memory gets this far |
@@ -118,11 +118,11 @@ The rest is kept for those who can't wait. An interrupt handler isn't allowed to
 
 A zone's lists have one lock. To keep the CPUs out of each other's way, each has a stock of free pages of its own. A request that passes the first question takes a page from there and goes to the zone's lists only when the stock is empty.
 
-I counted the requests of a compile, the kernel's `mm` directory with four jobs. Guess how many of 1.8 million had to take the lock.
+A compile of the kernel's `mm` directory with four jobs made 1.8 million such requests. Guess how many had to take the lock.
 
 In three runs it was between 1,371 and 1,726, about one in 1,100. Three pages in four had been given back on the same CPU not long before, and never saw the zone. The others came from it about 300 at a time: a trip brings 63 pages, and more, up to 2,016, when the CPU keeps asking.<Side>[Counted](page-frames-experiments/compile.jsonl) at the kernel's trace points on Linux 6.18 with four CPUs. Other programs were running and used the same stocks. Blocks above 32 KB, except huge pages, always come from the zone.</Side>
 
-No program is using the pages in these stocks, but they can't merge, and `MemFree` leaves them out. When I took the reading below, the four CPUs held 211 MB of the Normal zone, on top of the 690 MB it called free. Before the kernel refuses a request it usually calls them in.<Side>Usually: only once it has managed to free something. On the second machine there was nothing to free. 15 MB lay in the two CPUs' stocks, enough to lift it over `min`, when the kernel started killing.</Side>
+No program is using the pages in these stocks, but they can't merge, and `MemFree` leaves them out. At the time of the reading below, the four CPUs held 211 MB of the Normal zone, on top of the 690 MB it called free. Before the kernel refuses a request it usually calls them in.<Side>Usually: only once it has managed to free something. On the second machine there was nothing to free. 15 MB lay in the two CPUs' stocks, enough to lift it over `min`, when the kernel started killing.</Side>
 
 ## Ask your own machine
 

@@ -22,7 +22,7 @@ A program behaves as if it had a processor, a large memory and a disk to itself.
 
 ## What a program believes
 
-Begin with [Kernels and Processes](/systems/operating-systems/kernels-and-processes) if the subject is new to you. It explains what a process is, and how the kernel stays in charge of a program that it lets run directly on the processor.
+Begin with [Kernels and Processes](/systems/operating-systems/kernels-and-processes) if the subject is new to you. It explains what a process is, and how the kernel stays in charge while a program has the processor.
 
 | A program believes | In fact | Read |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ Begin with [Kernels and Processes](/systems/operating-systems/kernels-and-proces
 
 Seven notes follow a course and its textbook, *Operating Systems: Principles and Practice*, through chapters 1 to 5, 11 and 13. In that order they are about [what an operating system is for](/systems/operating-systems/kernels-and-processes/1-introductions), [how a program enters the kernel](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction), [starting programs and connecting them](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), [threads](/systems/operating-systems/concurrency/4-concurrency-and-threads), [locks and condition variables](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects), [file names and what deleting one does](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview), and [finding a file's bytes on the disk](/systems/operating-systems/storage-and-file-systems/13-files-and-directories).
 
-The [chapter table](/systems/operating-systems/reference) has the rest of the book. If you need C or GDB for it, there is a [short review](/systems/operating-systems/section-notes/section-1).
+The [chapter table](/systems/operating-systems/reference) has the rest of the book. If you need C or GDB for it, there is a [short review](/systems/operating-systems/section-notes/section-1). From the course's labs there are [answers to lab 3](/systems/operating-systems/section-notes/lab-3-questions), on `malloc`, pipes and page faults.
 
 ## Neighbours
 
