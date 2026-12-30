@@ -10,7 +10,7 @@ export const START = 3;
 export const MOST = price("minterms");
 
 const NAMES: Record<Step, string> = {
-  minterms: "Four products of three, as read off the table",
+  minterms: "Four products of three literals",
   pairs: "Three pairs and an OR",
   nand: "The same circuit in NAND gates",
   factored: "One product factored out",

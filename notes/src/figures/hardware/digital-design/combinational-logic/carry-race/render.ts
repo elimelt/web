@@ -51,5 +51,5 @@ ${row("a", a, "first number, highest bit on the left")}${row("b", b, "second num
 <div class="cr-plot"><svg viewBox="0 0 ${WIDE} ${END}" preserveAspectRatio="none" aria-hidden="true"><path class="cr-bars" data-part="bars" d="${barsPath(r.ripple)}"/><path class="cr-ticks" data-part="ticks" d="${ticksPath(r.ks)}"/></svg><i class="cr-line cr-ksline" style="top:${pct(ks)}"></i><p class="cr-now" data-part="now" aria-live="polite">${readout(r)}</p></div>
 <div class="cr-hist"><svg viewBox="0 0 100 ${END}" preserveAspectRatio="none" aria-hidden="true">${hist}</svg><i class="cr-line cr-ksline" style="top:${pct(ks)}"></i><i class="cr-line cr-this" data-part="this" style="top:${pct(most(r.ripple))}"></i></div>
 </div>
-<p class="cr-key">Time runs down, one unit a gate. <span class="cr-ripple">Bars</span>: when each column of the ripple adder has its sum bit, and on the far left the last carry. <span class="cr-ks">Dashes</span>: the same for Kogge–Stone. ≠ marks the columns where a and b differ.</p>`;
+<p class="cr-key">Time runs down, one unit per gate. <span class="cr-ripple">Bars</span>: when each sum bit of the ripple-carry adder settles, with the last carry on the far left. <span class="cr-ks">Dashes</span>: the same for Kogge–Stone. ≠ marks the columns where a and b differ.</p>`;
 }
