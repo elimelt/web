@@ -106,7 +106,7 @@ class Server:
     def signed(self, message, signature):
         # The server holds a copy of the provider's secret.
         good = seal(self.held["secret"], message)
-        # Takes equally long however much of a guess is right.
+        # The comparison takes the same time wherever a mismatch is.
         return hmac.compare_digest(good, signature)
 
     def install(self, session, confirmed_by=None):
@@ -119,7 +119,7 @@ class Server:
 
 
 class TrustingServer(Server):
-    """The same site before anybody thought about who sends the message."""
+    """The same site without the signature check."""
 
     def signed(self, message, signature):
         return True
@@ -145,7 +145,7 @@ class Intruder:
         if "pay" in parts:
             self.knows["secret"] = service.provider.secret
         if "log" in parts:
-            service.log.deletes = True  # their machine, their rules
+            service.log.deletes = True  # whoever controls the store can delete
             self.knows["log"] = service.log.account
         if "laptop" in parts:
             self.session = "s-admin"

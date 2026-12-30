@@ -1,6 +1,6 @@
 import { CHECKS, GOALS, look, PARTS, REQUESTS, type Check, type CheckId, type Part, type Seen, type State, type Verdict } from "./model.ts";
 
-const SAYS: Record<Verdict, string> = { stands: "stands", missing: "missing", void: "theirs to skip", yes: "says yes to them" };
+const SAYS: Record<Verdict, string> = { stands: "effective", missing: "not added", void: "bypassed", yes: "passed with a stolen credential" };
 const tick = '<path d="M2 7.5 5.5 11 12 3.5"/>';
 const cross = '<path d="M3 3 11 11M11 3 3 11"/>';
 const plus = '<path d="M7 2.5V11.5M2.5 7H11.5"/>';
@@ -21,16 +21,16 @@ function box(id: Part, s: State, seen: Seen, off: boolean): string {
   const lost = s.lost.includes(id);
   const from = seen.through[id];
   const whose =
-    id === "browser" ? "always theirs" : lost ? "theirs" : from ? `theirs, through the ${from === "laptop" ? "laptop" : "server"}` : "";
+    id === "browser" ? "attacker-controlled" : lost ? "compromised" : from ? `compromised via the ${from === "laptop" ? "laptop" : "server"}` : "";
   const button =
     id === "browser"
       ? ""
-      : `<button type="button" class="lose" data-lose="${id}" aria-pressed="${lost}" aria-label="${name}: ${lost ? "take it back from the intruder" : "let the intruder take it over"}"${off ? " disabled" : ""}>${lost ? "give back" : "take over"}</button>`;
+      : `<button type="button" class="lose" data-lose="${id}" aria-pressed="${lost}" aria-label="${name}: ${lost ? "restore" : "mark as compromised"}"${off ? " disabled" : ""}>${lost ? "restore" : "compromise"}</button>`;
   const checks = CHECKS.filter((c) => c.on === id).map((c) => check(c, seen.verdict[c.id], off)).join("");
   return `<section class="part ${id}${seen.theirs.includes(id) ? " theirs" : ""}"><header><b>${name}</b>${whose ? `<em>${whose}</em>` : ""}${button}</header>${checks ? `<ul>${checks}</ul>` : ""}${id === "laptop" ? lane("right", "deletes old lines", seen, "laptop", "log") : ""}</section>`;
 }
 
-/** An arrow with its label; red when what it carries gets the intruder something. */
+/** An arrow with its label; red when what it carries gets the attacker something. */
 function lane(dir: "down" | "up" | "right", label: string, seen: Seen, from: Part, to: Part, guard?: CheckId, forged = false): string {
   const bad = seen.open.some((i) => {
     const r = REQUESTS[i];
@@ -47,7 +47,7 @@ export function results(seen: Seen): string {
     const how = seen.can[g.id];
     return `<li class="${how ? "can" : "cannot"}"><b>${how ? "can" : "can’t"}</b><span>${g.says}${how ? `<small>${how}</small>` : ""}</span></li>`;
   }).join("");
-  return `<p role="status">An intruder gets <b>${n === 0 ? "none" : n} of these 5</b></p><ul class="now">${rows}</ul>`;
+  return `<p role="status">The attacker can reach <b>${n} of 5 outcomes</b></p><ul class="now">${rows}</ul>`;
 }
 
 export function render(s: State, off = false): string {
@@ -56,7 +56,7 @@ export function render(s: State, off = false): string {
   return `<div class="in"><div class="res">${results(seen)}</div>
 <div class="map">
 <div class="row two">${b("browser")}${b("pay")}</div>
-<div class="row two lanes"><div>${lane("down", "book, look up", seen, "browser", "server", "nights")}${lane("down", "“paid”, not in the plan", seen, "browser", "server", "signed", true)}</div><div>${lane("down", "“paid”", seen, "pay", "server")}${lane("up", "charge, refund", seen, "server", "pay")}</div></div>
+<div class="row two lanes"><div>${lane("down", "book, look up", seen, "browser", "server", "nights")}${lane("down", "“paid”, forged", seen, "browser", "server", "signed", true)}</div><div>${lane("down", "“paid”", seen, "pay", "server")}${lane("up", "charge, refund", seen, "server", "pay")}</div></div>
 <div class="row">${b("server")}</div>
 <div class="row three lanes"><div>${lane("up", "manage the site", seen, "laptop", "server")}</div><div>${lane("down", "log lines", seen, "server", "log")}</div><div>${lane("down", "bookings", seen, "server", "db")}</div></div>
 <div class="row three">${b("laptop")}${b("log")}${b("db")}</div>
