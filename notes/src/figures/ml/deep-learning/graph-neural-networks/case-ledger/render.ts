@@ -78,13 +78,13 @@ export function drawing(i: number, out: Out): string {
     const text = named ? `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}">${papers[j].id}</text>` : "";
     return `<g class="${cls}"><rect x="${(x - (named ? 23 : 6)).toFixed(1)}" y="${(y - (named ? 11 : 6)).toFixed(1)}" width="${named ? 46 : 12}" height="${named ? 22 : 12}" rx="${named ? 11 : 6}"/>${text}</g>`;
   });
-  return `<svg viewBox="0 0 ${SIZE} ${SIZE}" role="img" aria-label="Paper ${papers[i].id}, its ${near.size} neighbours, and theirs">${lines.join("")}${dots.join("")}</svg>`;
+  return `<svg viewBox="0 0 ${SIZE} ${SIZE}" role="img" aria-label="Paper ${papers[i].id}, its ${near.size} neighbors, and theirs">${lines.join("")}${dots.join("")}</svg>`;
 }
 
 export function key(i: number): string {
   const [right, wrong] = pair(i);
   const when = ledger(i).answer === wrong ? "with" : "without";
-  return `<span class="gl-right"><b></b>${TOPICS[right]}: its real topic</span><span class="gl-wrong"><b></b>${TOPICS[wrong]}: the answer ${when} links</span><span class="gl-other"><b></b>another topic</span>`;
+  return `<span class="gl-right"><b></b>${TOPICS[right]}: the correct topic</span><span class="gl-wrong"><b></b>${TOPICS[wrong]}: predicted ${when} links</span><span class="gl-other"><b></b>another topic</span>`;
 }
 
 export function body(i: number, out: Out, live: boolean): string {
@@ -115,7 +115,7 @@ export function verdict(i: number, out: Out): string {
   const topics = pair(i);
   const { answer, share, sum } = ledger(i, out);
   const next = argmax(sum.map((s, c) => (c === answer ? -Infinity : s)));
-  return `The highest of the seven sums is <strong>${TOPICS[answer]}</strong> with ${signed(sum[answer])}: ${answer === topics[0] ? "right" : "wrong"}, at a probability of ${Math.round(share * 100)}%. Next is ${TOPICS[next]} with ${signed(sum[next])}.`;
+  return `The highest of the seven sums is <strong>${TOPICS[answer]}</strong> with ${signed(sum[answer])}, which is ${answer === topics[0] ? "correct" : "wrong"}. Its probability is ${Math.round(share * 100)}%. Next is ${TOPICS[next]} with ${signed(sum[next])}.`;
 }
 
 export function render(id: number): string {

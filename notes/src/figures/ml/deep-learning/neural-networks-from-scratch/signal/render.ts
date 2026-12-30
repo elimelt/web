@@ -16,8 +16,8 @@ const x = (layer: number) => BOX.l + ((layer - 1) / 30) * (W - BOX.l - BOX.r);
 const y = (v: number) => BOX.t + ((HI - Math.log10(v)) / (HI - LO)) * (H - BOX.t - BOX.b);
 
 const LABELS: Record<Scheme, [Key, number, number, string][]> = {
-  he: [["came", 15, 1.6, "came in"], ["blame", 5, 0.85, "blame"], ["gradW", 17, -1.8, "average derivative"]],
-  xavier: [["came", 6, 1.5, "came in"], ["blame", 26, 1.7, "blame"], ["gradW", 15, -2.0, "average derivative"]],
+  he: [["came", 15, 1.6, "activation"], ["blame", 5, 0.85, "error signal"], ["gradW", 17, -1.8, "mean gradient"]],
+  xavier: [["came", 6, 1.5, "activation"], ["blame", 26, 1.7, "error signal"], ["gradW", 15, -2.0, "mean gradient"]],
 };
 
 function panel(scheme: Scheme, title: string): string {
@@ -35,7 +35,7 @@ function panel(scheme: Scheme, title: string): string {
       return `<text class="sg-name sg-halo" ${at} aria-hidden="true">${name}</text><text class="sg-name sg-${k}" ${at}>${name}</text>`;
     })
     .join("");
-  return `<div><p>${title}</p><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${title.replace(/<[^>]*>/g, "")}: size of what came in, the blame and the average derivative at each of 31 layers"><text x="4" y="12">size (root mean square)</text>${ticks}${xs}<text x="${(BOX.l + W - BOX.r) / 2}" y="${H - 6}" text-anchor="middle">layer of weights, from input to output</text>${lines}${names}</svg></div>`;
+  return `<div><p>${title}</p><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${title.replace(/<[^>]*>/g, "")}: size of the activations, error signals and mean gradients at each of 31 layers"><text x="4" y="12">size (root mean square)</text>${ticks}${xs}<text x="${(BOX.l + W - BOX.r) / 2}" y="${H - 6}" text-anchor="middle">layer of weights, from input to output</text>${lines}${names}</svg></div>`;
 }
 
 export const render = (): string => panel("he", "He, 2/<i>n</i>") + panel("xavier", "Glorot, 2/(<i>n</i><sub>in</sub> + <i>n</i><sub>out</sub>)");

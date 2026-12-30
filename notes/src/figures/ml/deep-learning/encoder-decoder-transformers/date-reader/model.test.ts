@@ -79,9 +79,9 @@ test("the shares and the table in the text are the recorded ones", () => {
     assert.ok(note.includes(`| ${label} | ${mean.toFixed(digits)}% | ${cells} |`), `${label}: ${mean}, ${cells}`);
   };
   row("Nothing", "nothing", 1);
-  row("The three letters of the name that it looks at least", "least", 0);
+  row("The three letters of the name with the smallest weights", "least", 0);
   row("Three letters of the name at random", "random", 0);
-  row("The three letters that it looks at most", "most", 0);
+  row("The three letters with the largest weights", "most", 0);
   row("The whole name", "name", 0);
   row("The whole name, hidden from the encoder too", "name from the encoder too", 0);
   const days = (k: string) => seeds.map((s) => s.wrong_days[k]);

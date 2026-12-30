@@ -13,12 +13,12 @@ def best_guess(noisy, sigma, data):
 
 
 def walk(guess, sigmas, n, rng, fresh=0.0):
-    """Start in pure noise. Go towards the guess, ask again."""
+    """Start in pure noise and step towards each new guess."""
     x = sigmas[0] * rng.standard_normal((n, 2))
     for now, then in zip(sigmas, [*sigmas[1:], 0.0]):
         clean = guess(x, now)
-        # fresh=0 is DDIM. fresh=1 is DDPM: some of the noise
-        # that should be left is thrown away and drawn anew.
+        # fresh=0 is DDIM. fresh=1 is DDPM, which replaces
+        # part of the remaining noise by a new draw.
         new = fresh * then * np.sqrt(1 - (then / now) ** 2)
         old = np.sqrt(then**2 - new**2)
         x = clean + old / now * (x - clean)

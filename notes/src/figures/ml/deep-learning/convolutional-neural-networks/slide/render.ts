@@ -39,7 +39,7 @@ export function render(): string {
   const p = parts(pass);
   const pick = DIGITS.map((d) => `<button type="button" name="digit" value="${d.label}" aria-label="Use the ${d.label}" aria-pressed="${d.label === START}" disabled>${picture(d.image, N, 1, `aria-hidden="true"`)}</button>`).join("");
   return `<div class="cs-row"><div class="cs-stage cs-in"><p class="cs-name">Image <small>28 × 28</small></p>
-<div class="cs-pad" data-part="pad" role="application" aria-label="The digit. Move it with the arrow keys.">${`<div data-part="image">${p.image}</div>`}<span class="cs-grip" data-part="grip" aria-hidden="true">drag it</span></div>
+<div class="cs-pad" data-part="pad" role="application" aria-label="The digit. Move it with the arrow keys.">${`<div data-part="image">${p.image}</div>`}<span class="cs-grip" data-part="grip" aria-hidden="true">drag</span></div>
 <p class="cs-place"><output name="place">${place(0, 0)}</output></p></div>
 <div class="cs-stage cs-first"><p class="cs-name">First maps <small>28 × 28, 3 of 8</small></p><div class="cs-three" data-part="first">${p.first}</div></div>
 <div class="cs-stage cs-pooled"><p class="cs-name">Pooled <small>14 × 14</small></p><div class="cs-three" data-part="pooled">${p.pooled}</div></div>

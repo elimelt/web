@@ -58,8 +58,8 @@ function chart(shuffled: boolean): string {
     return `<path class="lc-across" d="M${f(x(AT) + 5)} ${f(yy)}H${f(x1 - 5)}"/><path class="lc-head" d="M${f(x1)} ${f(yy)}l-7 -4v8z"/>${label("lc-times", [x1 + 7, yy - 3], `${times.toFixed(1)}×`)}`;
   });
   const said = Object.entries(KINDS).map(([k, name]) => `${name}, ${series(k, shuffled).map((p) => `${(p.error * 100).toFixed(1)}% at ${p.n}`).join(", ")}`);
-  return `<div><p class="lc-title">${shuffled ? "Same digits, pixels shuffled" : "Digits as they are"}</p>
-<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${shuffled ? "With shuffled pixels" : "With the digits as they are"}: ${said.join("; ")}">
+  return `<div><p class="lc-title">${shuffled ? "Same digits, pixels shuffled" : "Original digits"}</p>
+<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${shuffled ? "With shuffled pixels" : "With the original digits"}: ${said.join("; ")}">
 ${[0.01, 0.03, 0.1, 0.3].map((e) => `<path class="lc-grid" d="M${L} ${f(y(e))}H${W - 6}"/><text class="lc-tick" x="${L - 5}" y="${f(y(e) + 4)}" text-anchor="end">${e * 100}%</text>`).join("")}
 ${[100, 1000, 10000, 50000].map((n) => `<text class="lc-tick" x="${f(x(n))}" y="${H - B + 17}" text-anchor="${n === 50000 ? "end" : "middle"}">${n.toLocaleString("en-US")}</text>`).join("")}<text class="lc-tick" x="${f((L + W) / 2)}" y="${H - 4}" text-anchor="middle">labelled digits</text><text class="lc-tick" x="${W - 6}" y="18" text-anchor="end">error on unseen digits</text>
 ${lines.join("")}${arrows.join("")}</svg></div>`;

@@ -10,7 +10,7 @@ const dir = new URL("../../../../../../content/ml/deep-learning/decoder-only-tra
 const reference = JSON.parse(readFileSync(new URL("reference.json", dir), "utf8")) as { model: "causal" | "none"; causal: boolean; text: string; loss: number[] }[];
 const models = { causal: decode(readFileSync(new URL("causal.bin", dir))), none: decode(readFileSync(new URL("none.bin", dir))) };
 
-test("both models, with the mask and without, cost what NumPy says", () => {
+test("both models, with the mask and without, give NumPy's losses", () => {
   for (const r of reference) {
     const got = losses(models[r.model], r.text, r.causal);
     assert.equal(got.length, r.loss.length);
@@ -24,7 +24,7 @@ test("the drawing at build time is what the models give", () => {
   losses(models.none, opening.text, false).forEach((v, i) => assert.ok(Math.abs(v - opening.open[i]) < 1e-4));
 });
 
-test("without the mask only the last guess costs anything, in every passage at full length", () => {
+test("without the mask only the last prediction has a loss above 0.02, in every passage at full length", () => {
   for (const p of passages) {
     assert.equal(p.length, 65);
     const l = losses(models.none, p, false);
@@ -38,7 +38,7 @@ test("a letter's loss with the mask doesn't depend on what follows it", () => {
   for (const n of [2, 17, 50]) losses(models.causal, passages[1].slice(0, n), true).forEach((v, i) => assert.equal(v, all[i]));
 });
 
-test("one letter less makes the last guess of the first passage far dearer, as the text says", () => {
+test("one letter less raises the last loss of the first passage from 2.8 to 7.6, as the text says", () => {
   const last = (n: number) => losses(models.none, passages[0].slice(0, n + 1), false)[n - 1];
   assert.equal(last(64).toFixed(1), "2.8");
   assert.equal(last(63).toFixed(1), "7.6");

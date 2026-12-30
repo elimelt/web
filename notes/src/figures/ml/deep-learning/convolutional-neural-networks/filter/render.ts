@@ -31,6 +31,6 @@ export function render(): string {
 <div class="cf-mid"><div class="cf-sum"><div><div class="cf-five cf-patch" data-part="patch" role="img" aria-label="The 25 pixels under the filter">${p.patch}</div><p>25 pixels, rounded</p></div>
 <span class="cf-sign">×</span>
 <div><div class="cf-five" role="img" aria-label="The 25 weights">${weights}</div><p>25 weights, rounded</p></div></div>
-<p class="cf-total">products added up, ${CONSTANT < 0 ? "less" : "plus"} ${num(Math.abs(CONSTANT), 2)} = <output data-part="sum">${p.sum}</output></p></div>
-<div class="cf-side"><div class="cf-map" data-part="map">${p.map}</div><p>its map</p></div>`;
+<p class="cf-total">sum of the products, ${CONSTANT < 0 ? "minus" : "plus"} ${num(Math.abs(CONSTANT), 2)} = <output data-part="sum">${p.sum}</output></p></div>
+<div class="cf-side"><div class="cf-map" data-part="map">${p.map}</div><p>the filter's map</p></div>`;
 }
