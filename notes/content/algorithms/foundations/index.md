@@ -10,9 +10,9 @@ authors:
   - claude-opus-5-5
 ---
 
-These four notes cover proof techniques, the analysis of running time, a classic matching problem and hash tables. The other **[[algorithms/index|Algorithms]]** notes use induction and O without explaining them, so read the first two before those.
+The other **[[algorithms/index|Algorithms]]** notes use induction and O notation without explaining them. The first two notes below introduce both.
 
-1. **[[algorithms/foundations/induction|Proof by induction]]**: how the inductive step can fail, shown on a false proof about connected graphs, and why proving a stronger claim can be easier.
+1. **[[algorithms/foundations/induction|Proof by induction]]**: how an inductive step can fail, with a false proof about connected graphs, and why a stronger claim can be easier to prove.
 2. **[[algorithms/foundations/runtime|Running time]]**: step counts when the input doubles, the definitions of O, Ω and Θ, worst and average case, and polynomial time.
-3. **[[algorithms/foundations/stable-matching|Stable matching]]**: the Gale-Shapley algorithm, which side it favors, and who can gain from a false list.
-4. **[[algorithms/foundations/hash-tables|Hash tables]]**: why deleting a key can hide others, and a comparison of table designs, including SwissTable, the kind built into Rust and Go. Read it before **[[algorithms/probabilistic/index|Probabilistic data structures]]**.
+3. **[[algorithms/foundations/stable-matching|Stable matching]]**: the Gale-Shapley algorithm, which side it favors, and which side can gain from false lists.
+4. **[[algorithms/foundations/hash-tables|Hash tables]]**: why deleting a key can hide others, and a comparison of table designs, including SwissTable, which Rust and Go use. Read it before **[[algorithms/probabilistic/index|Probabilistic data structures]]**.

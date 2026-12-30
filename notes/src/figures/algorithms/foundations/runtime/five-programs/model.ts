@@ -53,7 +53,7 @@ export const PROGRAMS: Program[] = [
       for (let size = 1; size <= n; size *= 2) for (let j = 0; j < size; j++) steps++;
       return steps;
     },
-    why: "One more round, which is one step longer than all the earlier ones together.",
+    why: "One more round, one step longer than all the earlier ones together.",
   },
   {
     name: "strides",
