@@ -19,8 +19,6 @@ define("evidence-sheet", (root) => {
     } else if (b?.dataset.run) {
       const id = b.dataset.run;
       if (!sheet.run.delete(id)) sheet.run.add(id);
-      // The first choice is made without help; after it, every row says what it is worth.
-      sheet.count = true;
       draw(id);
     }
   });

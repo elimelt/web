@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How to pick the next experiment: list the rival explanations, write down what each predicts, and count what a result could rule out. Worked on a 44 ms network stall, then on Platt's 1964 paper and the Meselson and Stahl experiment."
+description: "How to choose the next experiment by the number of explanations its result can rule out, applied to a 44 ms network stall. Covers Platt's 1964 paper, the Meselson and Stahl experiment, and two objections to the method."
 sources:
   - title: "Strong Inference, John R. Platt, Science 146 (1964)"
     url: https://pages.cs.wisc.edu/~markhill/science64_strong_inference.pdf
@@ -29,93 +29,117 @@ sources:
     type: code
 ---
 
-A client sends 200 bytes to a server on the same machine, gets ten back, and asks again. A round trip like that should take a few hundredths of a millisecond. This one takes 44.
+John Platt argued in [*Science* in 1964](https://pages.cs.wisc.edu/~markhill/science64_strong_inference.pdf) that experiments should be chosen for the hypotheses they can exclude, and called this method strong inference. Platt wanted its three steps applied to every problem, “formally and explicitly and regularly”:
 
-<Listing id="code" file="strong-inference-experiments/stall.py" lines="6-9" name="stall.py, the client's side" />
-
-You suspect the server. So you send 600 more requests, and they're as slow as you expected. Four other explanations expected that too.
-
-Here are all five, then a sheet with a row for each experiment you could run. The row gives the result that each explanation predicts. The first experiment has been run, and you have time for one more. Which?
-
-<EvidenceSheet id="sheet" />
-
-## Count before you run
-
-An experiment is worth the explanations its results could strike off the list, and you can read that from its row before anything has run. In the first row all five entries are the same. No result there can tell the explanations apart, however many requests you add.
-
-Sending both halves in one write can come out two ways. A fast result strikes three explanations and a slow one strikes the other two, so at least two go. Having the client's kernel send at once splits them just as evenly. Each of the other three <Try on="sheet" do="count">strikes four or only one</Try>, which makes it a good bet if you already favour an explanation and a poor one if you don't.
-
-Then count again, because a result changes what the others are worth. <Try on="sheet" do="one">After one write</Try> only Pause and Ack are left, and both say that no segment was sent again. A moment ago that count could have struck Loss. Now it can't strike anything.
-
-A cheap experiment can go first even if it strikes only one. The kernel already keeps the number of segments sent again, and reading it takes a second.<Side>Loss could have gone without any experiment. By default Linux waits [at least 200 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L163) before it repeats a lone segment, and the stall is 44.</Side>
-
-## Two cures, one cause
-
-Run all six and Ack is the one left. No segment was sent again. Four writes took 44 ms and not 132. The other three experiments each brought a request down to 0.03 ms. Changing the server's kernel would have settled the matter in one run, but only because Ack was right, and you didn't know that.
-
-Two of those cures are at opposite ends of the connection. The stall goes away if the client's kernel sends at once, which is what `TCP_NODELAY` asks for. It also goes away if the server's kernel acknowledges at once, with `TCP_QUICKACK`. Which of the two was at fault?
-
-Neither can stall a request by itself. The client's kernel follows Nagle's algorithm and [[flow-control#Two hundred bytes at a time|keeps a small segment back]] while an earlier one is unacknowledged.<Side>The [manual page](https://man7.org/linux/man-pages/man7/tcp.7.html) says that data is held “until there is a sufficient amount to send out”, which sounds like Timer. But a single small write went out at once.</Side> The server's kernel puts off an acknowledgment for a while, hoping to send it along with a reply. And the server can't reply to half a request.
-
-<WaitRing />
-
-Each of the three waits for the next, and nothing moves until the server's kernel gives up on a reply and acknowledges anyway. Cut the ring in any one place and all of it comes apart. A cure shows that the stall needed that wait. It doesn't show that the wait was a mistake.
-
-The third cut is easy to miss once a socket option has worked. If the server replies to each half as it arrives, both kernels can keep their habits: the first reply carries the acknowledgment, and none is late. One write is simpler still. With no second half, there is nothing to hold.
-
-## Steps 1, 2, 3 and 1′
-
-John Platt described this way of working in [*Science* in 1964](https://pages.cs.wisc.edu/~markhill/science64_strong_inference.pdf) and called it strong inference. He wanted it applied to every problem, “formally and explicitly and regularly”:
+<span id="steps-1-2-3-and-1"></span>
 
 1. Devise alternative hypotheses.
 2. Devise a crucial experiment, or several, whose possible outcomes would each exclude one or more of them.
 3. Carry it out so as to get a clean result.
 
-Then comes 1′: split what is left into sharper hypotheses, and go round again. He didn't call it 4, and with reason: what survives is the next list, not the answer.
+The next round starts with a step 1′, which divides the remaining hypotheses into more specific ones. A hypothesis that remains has not been proved.
 
-Ack says that the server's kernel is late. Linux's source sets the shortest delay at [40 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L155), and the clock said 43.99. Where do the other four come from?
+## Example: a 44 ms network stall
 
-This kernel counts time in ticks of 4 ms. Each request starts just after the tick that freed the last one, and a wait of at least ten ticks from there ends on the eleventh, almost 44 ms later. That fits, which is all it has done so far. What would you run to strike it?<Side>Sleep for a random few milliseconds before each request, so that it starts anywhere between two ticks. If the ticks are to blame, the stalls should spread from 40 to 44 ms. That hasn't been tried here.</Side>
+A client sends a request of 200 bytes to a server on the same machine, in two writes, and waits for a reply of ten bytes. This should take a few hundredths of a millisecond, and takes 44 ms.
 
-Platt turns the same habit into a private test, for your own thinking as much as for other people's. On hearing an explanation, ask: “But sir, what experiment could disprove your hypothesis?” On hearing of an experiment, it becomes “But sir, what hypothesis does your experiment disprove?”
+<Listing id="code" file="strong-inference-experiments/stall.py" lines="6-9" name="stall.py, the client's side" />
 
-The question works on a latency regression too. Run the old and the new version on one thread: if the new one is still slower, contention between threads is struck. A [[profiling-tracing-flame-graphs|profile]] that shows no time in lock waits speaks against contention as well, but a second profile of the same run says what the first one did.
+The table lists five possible explanations and the result that each predicts for six experiments. The first experiment, 600 more requests, has been run. **Run** shows the recorded result of another and crosses out the explanations that it contradicts.
 
-To learn only whether the new version is faster, you don't have to strike the other things that could change its time, such as a warm cache or a busy machine. You [[experiments-and-benchmarking|hold them equal]].
+<EvidenceSheet id="sheet" />
+
+<span id="count-before-you-run"></span>
+
+## Choosing the next experiment
+
+The value of an experiment is the number of explanations it can rule out, and the predictions give that number before anything is run. Sending more requests can't rule out any, because all five explanations predict 44 ms.
+
+Sending both halves in one write rules out three explanations if the request becomes fast and the other two if it stays slow. Having the client's kernel send at once divides them just as evenly.
+
+Each of the other three experiments <Try on="sheet" do="start">rules out either four explanations or only one</Try>. Such an experiment is a good choice only if the explanation it singles out already looks likely.
+
+The numbers change after every result. One write is fast, which <Try on="sheet" do="one">leaves only Pause and Ack</Try>. Both predict no retransmitted segments, so counting them can no longer rule out anything.
+
+A quick experiment can go first even if it may rule out only one explanation. Reading the kernel's count of retransmitted segments takes a second.<Side>Loss could also be excluded without an experiment. By default Linux waits [at least 200 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L163) before it retransmits a lone segment, and the stall is 44 ms.</Side>
+
+<span id="two-cures-one-cause"></span>
+
+## Nagle's algorithm and delayed acknowledgments
+
+The six experiments leave only Ack: the client's kernel holds the second write until the first is acknowledged, and the server's kernel acknowledges late.
+
+No segment was retransmitted. Four writes took 44 ms, where Pause predicts 132. A single write, or having either kernel act at once, reduced a request to 0.03 ms.
+
+The stall can be removed at either end of the connection. `TCP_NODELAY` makes the client's kernel send at once, and `TCP_QUICKACK` makes the server's kernel acknowledge at once.
+
+The stall requires a cycle of three waits:
+
+- The client's kernel follows Nagle's algorithm and [[flow-control#Two hundred bytes at a time|holds back a small segment]] while an earlier one is unacknowledged.<Side>The [manual page](https://man7.org/linux/man-pages/man7/tcp.7.html) says that data is held “until there is a sufficient amount to send out”, which suggests Timer, but a single small write was sent at once.</Side>
+- The server's kernel delays an acknowledgment, so that it can be sent along with a reply.
+- The server program can't reply to half a request.
+
+<WaitRing />
+
+The cycle ends when the server's kernel stops waiting for a reply and acknowledges anyway. Removing any one of the three waits prevents the stall.
+
+No socket option is needed if the server replies to each half as it arrives, because the first reply then carries the acknowledgment. A single write is simpler, because there is no second half to hold back.
+
+## Testing the remaining explanation
+
+Step 1′ now applies to Ack. Linux's source sets the shortest acknowledgment delay at [40 ms](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L155), and the measured time was 43.99 ms.
+
+This kernel counts time in ticks of 4 ms, which could explain the difference. Each request starts just after the tick that ended the last stall, and a wait of at least ten ticks from there ends on the eleventh, almost 44 ms later.
+
+This fits the measurement but hasn't been tested. An experiment that could exclude it is to sleep for a random few milliseconds before each request, so that it starts anywhere between two ticks. If the ticks are the cause, the stalls should spread from 40 to 44 ms.
+
+## Platt's two questions
+
+Platt also puts the method into two questions, for your own work as well as other people's. On hearing an explanation, ask: “But sir, what experiment could disprove your hypothesis?” On hearing of an experiment, ask: “But sir, what hypothesis does your experiment disprove?”
+
+The questions also apply to a latency regression. Run the old and the new version on one thread: if the new one is still slower, contention between threads is ruled out as the whole cause. A [[profiling-tracing-flame-graphs|profile]] without time in lock waits is also evidence against contention for locks.
+
+Finding out only whether the new version is faster doesn't require ruling out other influences on its time, such as a warm cache or a busy machine. It is enough to [[experiments-and-benchmarking|hold them equal]].
 
 I keep these reading notes with [[systems/research/methods/how-to-read-a-paper|How to Read a Paper]] as part of the method behind my paper reviews, since both concern research conducted by explicit method.
 
-## One band, then two
+<span id="one-band-then-two"></span>
 
-One of Platt's own examples has three explanations and two experiments. When a DNA double helix is copied, where does the old material go? Meselson and Stahl grew bacteria on heavy nitrogen for 14 generations, moved them to ordinary nitrogen, and spun their DNA in a salt solution, where it settles in a band according to its density.
+## The Meselson and Stahl experiment
+
+One of Platt's examples is a 1958 experiment by Meselson and Stahl on where the old material goes when a DNA double helix is copied. They grew bacteria on heavy nitrogen for 14 generations and moved them to ordinary nitrogen. They then spun the DNA in a salt solution, where it forms bands by density. Three explanations predict different bands:
 
 | After | Old helix stays whole | Each copy gets one old half | Old pieces scattered through both |
 | --- | --- | --- | --- |
 | 1 generation | a heavy band and a light one | one band, halfway between | one band, halfway between |
 | 2 generations | a heavy band and a light one | a halfway band and a light one | one band, nearer to light |
 
-After one generation there was a single band, halfway between. What does that strike?
+After one generation there was a single band, halfway between. This excluded only the first explanation, and repeating the measurement could not have separated the other two. After the second generation there were a halfway band and a light one, in equal amounts, which excluded scattering.
 
-Only the first column. The other two both predicted it, so a sharper band or a tenth repeat would have left them where they were. It took the second generation to part them: a halfway band and a light one, in equal amounts, and scattering was struck.
+Platt reports that the experiment showed the two strands separating. [The paper](https://doi.org/10.1073/pnas.44.7.671) claims less: each molecule has two halves that stay whole, and “it has not been shown that the molecular subunits found in the present experiment are single polynucleotide chains”. The two exclusions don't depend on what the halves are made of.
 
-Platt reports that the experiment showed the two strands separating. [The paper](https://doi.org/10.1073/pnas.44.7.671) claims less: each molecule has two halves that stay whole, and “it has not been shown that the molecular subunits found in the present experiment are single polynucleotide chains”. The strikes were sound. What the two halves were made of was left for the next round.
+<span id="when-a-strike-is-wrong"></span>
 
-## When a strike is wrong
+## Wrong predictions and incomplete lists
 
-Each prediction leans on assumptions that the sheet doesn't show. Ack says that telling the server's kernel to acknowledge at once will cure the stall, as long as the option does that. But [Linux drops the setting](https://man7.org/linux/man-pages/man7/tcp.7.html) again by itself. Set it once, when the connection opens, and the server's kernel still delays its acknowledgment on nearly every one of 200 requests. Run the experiment that way and you strike the right explanation.
+Each prediction about the stall also depends on assumptions that the table doesn't show. Ack predicts that `TCP_QUICKACK` on the server removes the stall, provided that the option stays on, and [Linux drops the setting](https://man7.org/linux/man-pages/man7/tcp.7.html) again by itself. If it is set only once, when the connection opens, the server's kernel still delays its acknowledgment on nearly every one of 200 requests. The experiment would then exclude Ack, the right explanation.
 
-A philosopher would call this the Duhem–Quine problem: an experiment never tests a hypothesis alone, only together with whatever was assumed in predicting the result. [O'Donohue and Buchanan](https://cornerstone.lib.mnsu.edu/psyc_fac_pubs/37) hold it against Platt, along with a second objection, that you can't know the list of explanations is complete.
+This is the Duhem–Quine problem: an experiment never tests a hypothesis alone, only together with whatever was assumed in predicting the result. [O'Donohue and Buchanan](https://cornerstone.lib.mnsu.edu/psyc_fac_pubs/37) raise it against Platt, along with a second objection, that the list of explanations can't be known to be complete.
 
-The sheet shows what that costs. Suppose Ack had never occurred to you. <Try on="sheet" do="without-ack one">One write then leaves Pause alone</Try>, and it's tempting to start looking for the pause. <Try on="sheet" do="without-ack one nodelay">One more experiment</Try> strikes Pause too. An empty sheet feels like failure, but it's what stops you fixing the wrong program: some explanation is missing, or some prediction was wrong.
+Suppose Ack were missing from the list. <Try on="sheet" do="without-ack one">One write then leaves only Pause</Try>, which would wrongly look like the cause. <Try on="sheet" do="without-ack one nodelay">Having the client's kernel send at once</Try> rules out Pause too. An empty list means that some explanation is missing or some prediction was wrong.
 
-Platt trusts only the strikes: “Any conclusion that is not an exclusion is insecure and must be rechecked.” O'Donohue and Buchanan also find that he never showed the fast-moving sciences of his day to use the method more than the slow ones. That weakens the paper's account of why fields progress, though the cycle remains useful as a test of whether a planned experiment can rule anything out.
+Platt accepts only exclusions: “Any conclusion that is not an exclusion is insecure and must be rechecked.”
+
+O'Donohue and Buchanan also object that Platt never showed that the fast-moving sciences of the time used the method more than the slow ones. This weakens Platt's account of why fields progress. The method can still show whether a planned experiment is able to rule anything out.
 
 <details>
 <summary>How the results were recorded</summary>
 
-A virtual machine with four cores (Intel Xeon, 2.1 GHz) and Linux 6.18.44, 29 December 2026. Client and server are two threads of one Python process, connected over the loopback. Each case ran three times with 200 requests. Times are medians of one request, the range over the three runs, taken with nothing else running by `python3 nagle_time.py 200 3` ([program](strong-inference-experiments/nagle_time.py), [output](strong-inference-experiments/nagle_time.txt)). The counts are the kernel's own, read in separate runs by `nagle_counts.py` ([program](strong-inference-experiments/nagle_counts.py), [output](strong-inference-experiments/nagle_counts.json)). They cover the whole machine, other traffic included, so one or two too many mean nothing.
+The measurements ran on 29 December 2026, on a virtual machine with four cores (Intel Xeon, 2.1 GHz) and Linux 6.18.44. Client and server are two threads of one Python process, connected over the loopback. Each case ran three times with 200 requests. Times are median times per request, with the range over the three runs. They were taken with nothing else running, by `python3 nagle_time.py 200 3` ([program](strong-inference-experiments/nagle_time.py), [output](strong-inference-experiments/nagle_time.txt)).
 
-| Case | Time, ms | Delayed acknowledgments | Sent again |
+The counts are the kernel's own, read in separate runs by `nagle_counts.py` ([program](strong-inference-experiments/nagle_counts.py), [output](strong-inference-experiments/nagle_counts.json)). They cover the whole machine, other traffic included, so a difference of one or two means nothing.
+
+| Case | Time, ms | Delayed acknowledgments | Retransmitted segments |
 | --- | ---: | ---: | ---: |
 | Two writes, as they are | 43.99 | 200, 200, 199 | 0 |
 | Four writes of 50 bytes | 43.99 | 200, 200, 202 | 0 |

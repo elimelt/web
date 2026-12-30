@@ -7,9 +7,9 @@ import { EXPERIMENTS, RIVALS, start, struck, worth, type Sheet } from "./model.t
 const WORDS = ["none", "one", "two", "three", "four", "five"];
 
 function worthText(w: number[]): string {
-  if (w.length === 1) return w[0] ? `would strike ${w[0]}` : "can’t strike any";
+  if (w.length === 1) return w[0] ? `would rule out ${w[0]}` : "can’t rule out any";
   const [a, b] = [w[0], w.at(-1)!];
-  return a === b ? `strikes ${a} either way` : `strikes ${a} or ${b}`;
+  return a === b ? `rules out ${a} either way` : `rules out ${a} or ${b}`;
 }
 
 export function statusHtml(s: Sheet): string {
@@ -17,7 +17,7 @@ export function statusHtml(s: Sheet): string {
   const out = struck(rivals, s.run);
   const left = rivals.filter((r) => !out.has(r.id)).map((r) => r.name);
   if (left.length === rivals.length) return `All ${WORDS[left.length]} are left.`;
-  if (!left.length) return "None is left. Either the list lacks one, or a prediction was wrong.";
+  if (!left.length) return "None is left: an explanation is missing, or a prediction was wrong.";
   const names = left.map((n) => `<b>${n}</b>`);
   if (left.length === 1) return `Only ${names[0]} is left.`;
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are left.`;
@@ -30,7 +30,7 @@ export function sheetHtml(s: Sheet, live = true): string {
   const left = rivals.filter((r) => !out.has(r.id));
 
   const claims = RIVALS.map((r) => {
-    if (s.missing.has(r.id)) return `<li class="es-missing"><b>${r.name}</b> <button type="button" data-add="${r.id}">Put it back on the list</button></li>`;
+    if (s.missing.has(r.id)) return `<li class="es-missing"><b>${r.name}</b> <button type="button" data-add="${r.id}">Add to the list</button></li>`;
     return `<li class="${out.has(r.id) ? "es-out" : ""}"><b>${r.name}</b> <span>${esc(r.claim)}</span></li>`;
   }).join("");
 
@@ -45,7 +45,7 @@ export function sheetHtml(s: Sheet, live = true): string {
         return `<div role="cell" class="${cls}">${wrong ? `<s>${r.predicts[e.id]}</s>` : r.predicts[e.id]}</div>`;
       })
       .join("");
-    const note = !run && s.count && left.length ? `<small>${worthText(worth(left, e.id))}</small>` : "";
+    const note = !run && left.length ? `<small>${worthText(worth(left, e.id))}</small>` : "";
     const button = `<button type="button" data-run="${e.id}" aria-pressed="${run}" aria-label="${esc(e.name)}: ${run ? `found ${e.shown}. Take it back` : "run it"}"${live ? "" : " disabled"}>${run ? e.shown : "Run"}</button>`;
     return `<div role="row"><div role="rowheader">${esc(e.name)}${note}</div>${cells}<div role="cell">${button}</div></div>`;
   }).join("");

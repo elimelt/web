@@ -1,11 +1,11 @@
-// Browser side: a click destroys one thing of a pair and says what follows.
+// Browser side: a click removes one part of a pair, or puts it back, and says what follows.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { PAIRS } from "./model.ts";
-import { outcome } from "./render.ts";
+import { outcome, spare } from "./render.ts";
 
 define("lose-one", (root) => {
-  const lost: (number | null)[] = PAIRS.map(() => null);
+  const lost: (number | null)[] = PAIRS.map((_, i) => spare(i));
   root.addEventListener("click", (event) => {
     const b = (event.target as Element).closest<HTMLButtonElement>("button[data-pair]");
     if (!b) return;

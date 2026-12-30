@@ -7,8 +7,8 @@ const count = (n: number) => n.toLocaleString("en-US");
 
 export function status(way: Way): string {
   const share = `<b>${count(wordsRead(way))} words</b> of ${count(TOTAL)}`;
-  if (way === "first") return `${share}, the conclusion among them, and a glance at the references.`;
-  return `${share}, and you haven't seen how it ends or what it builds on.`;
+  if (way === "first") return `${share}, including the conclusion, and a glance at the references.`;
+  return `${share}, without the conclusion or the references.`;
 }
 
 /** One path for all lines of a page that every way of reading treats alike. */

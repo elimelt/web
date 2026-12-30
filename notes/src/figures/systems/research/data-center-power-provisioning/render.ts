@@ -20,7 +20,7 @@ const axis = (left: string, right: string): string =>
 
 export function renderPeaks(): string {
   return `<p class="pr-key"><span><i class="pr-bar"></i>&nbsp;from the average to the highest ten minutes</span>
-<span><i class="pr-mark"></i>&nbsp;where 5,000 servers would stop if each were busy at its own times</span></p>
+<span><i class="pr-mark"></i>&nbsp;limit for 5,000 servers whose loads vary independently</span></p>
 <ol>${GROUPS.map((g) => row(g, 50, true)).join("")}</ol>
 ${axis("50%<br>all idle", "100%<br>all at their own peak at once")}`;
 }

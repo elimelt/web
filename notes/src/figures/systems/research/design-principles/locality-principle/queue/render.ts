@@ -24,14 +24,14 @@ export function rowsHtml(key: string): string {
 }
 
 export function statusHtml(key: string): string {
-  const how = key === "fit" ? "Let in when they fit" : key === "1" ? "One at a time" : key === "12" ? "All twelve at once" : `At most ${key} at a time`;
-  return `<b>${how}:</b> the last program is done at ${Math.round(last(ALL[key]) / 10)} million.`;
+  const how = key === "fit" ? "Only programs that fit" : key === "1" ? "One at a time" : key === "12" ? "All twelve at once" : `At most ${key} at a time`;
+  return `<b>${how}:</b> the last program finishes at ${Math.round(last(ALL[key]) / 10)} million.`;
 }
 
 export function render(): string {
-  return `<div class="lq-controls"><label>Running at a time <input type="range" name="cap" min="1" max="12" step="1" value="12" aria-label="Most programs running at a time" disabled><output data-part="cap-now">12</output></label>
-<button type="button" name="fit" aria-pressed="false" disabled>only those that fit</button></div>
-<ol data-part="rows">${rowsHtml("12")}</ol>
-<p class="lq-key"><i></i>running <s></s>waiting <u></u>done here if all twelve run at once. Numbers are millions of references.</p>
-<p data-part="status" aria-live="polite">${statusHtml("12")}</p>`;
+  return `<div class="lq-controls"><label>Running at a time <input type="range" name="cap" min="1" max="12" step="1" value="4" aria-label="Most programs running at a time" disabled><output data-part="cap-now"></output></label>
+<button type="button" name="fit" aria-pressed="true" disabled>only programs that fit</button></div>
+<ol data-part="rows">${rowsHtml("fit")}</ol>
+<p class="lq-key"><i></i>running <s></s>waiting <u></u>finish if all twelve run at once. Numbers are millions of references.</p>
+<p data-part="status" aria-live="polite">${statusHtml("fit")}</p>`;
 }
