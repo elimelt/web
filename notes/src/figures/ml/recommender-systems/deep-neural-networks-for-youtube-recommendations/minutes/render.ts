@@ -82,7 +82,7 @@ export function render(): string {
 <p class="ym-name">Video ${NAMES[i]}</p>
 <svg data-part="strip${i}" width="100%" height="${BASE + 13}" role="img" aria-label="${stripLabel(i, v)}">${strip(i, v)}</svg>
 <label><span>Clicked <output name="clicks-out${i}">${v.clicks} of ${SHOWN} times</output></span><input type="range" name="clicks${i}" min="1" max="${SHOWN - 1}" step="1" value="${v.clicks}" aria-label="Clicks on video ${NAMES[i]}" disabled></label>
-<label><span>Watched <output name="seconds-out${i}">${duration(v.seconds)}</output></span><input type="range" name="seconds${i}" min="0" max="${TIMES.length - 1}" step="1" value="${TIMES.indexOf(v.seconds)}" aria-label="Time watched after a click on video ${NAMES[i]}" aria-valuetext="${duration(v.seconds)}" disabled></label>
+<label><span>Watched per click <output name="seconds-out${i}">${duration(v.seconds)}</output></span><input type="range" name="seconds${i}" min="0" max="${TIMES.length - 1}" step="1" value="${TIMES.indexOf(v.seconds)}" aria-label="Time watched after a click on video ${NAMES[i]}" aria-valuetext="${duration(v.seconds)}" disabled></label>
 </div>`,
     )
     .join("");
