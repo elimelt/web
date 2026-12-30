@@ -2,21 +2,19 @@
 //  - A look finds one more thing that the intruder holds.
 //  - A cut ends everything found so far. If anything is left, the intruder uses
 //    it to take one new thing, which nobody has found yet.
-//  - An intruder who copies files gets 10 GB in every hour in which they hold
-//    something. One who wrecks machines gets 5 of 60 an hour, from one place:
-//    a cut stops the wrecking, and it takes them three hours to start again.
+//  - Harm is done in every hour in which they hold something, except in the hours
+//    for which a cut has stopped it.
+// Two rules are the reader's to change, because the advice depends on them:
+//  - grow: while they are in, they also take one new thing every so many hours, or never.
+//  - pause: for how many hours a cut stops the harm.
 // What is done in an hour takes effect at the end of that hour.
 
 export type Act = "L" | "C";
 export const HOURS = 12;
-export const GB = 10;
-export const WRECK = 5;
-export const MACHINES = 60;
-export const PAUSE = 3;
+export const GROW = [0, 3, 1]; // 0: never
+export const PAUSE = [3, 0];
 
 export const FIRST = ["a program on a laptop", "a password", "a session", "a service's key"];
-export const NEW = ["a new session", "a new account", "a new key"];
-export const nameOf = (id: number): string => (id < FIRST.length ? FIRST[id] : NEW[(id - FIRST.length) % NEW.length]);
 
 /** One thing in one hour, as it is while the hour lasts and what the hour's end does to it. */
 export interface Hold {
@@ -28,16 +26,15 @@ export interface Hold {
 export interface Hour {
   act: Act;
   holds: Hold[]; // empty: the intruder is out
-  copying: boolean;
-  wrecking: boolean;
+  harm: boolean;
 }
-export interface Rules { hidden: number; pause: number; hours: number }
-export const RULES: Rules = { hidden: FIRST.length - 1, pause: PAUSE, hours: HOURS };
+export interface Rules { hidden: number; grow: number; pause: number; hours: number }
+export const RULES: Rules = { hidden: FIRST.length - 1, grow: 0, pause: 3, hours: HOURS };
 
 export function run(plan: Act[], rules: Rules = RULES): Hour[] {
   let live = Array.from({ length: 1 + rules.hidden }, (_, id) => ({ id, known: id === 0 }));
   let next = live.length;
-  let quiet = 0; // hours before wrecking can start again
+  let quiet = 0; // hours before the harm starts again
   const out: Hour[] = [];
   for (let h = 0; h < rules.hours; h++) {
     const act = plan[h] ?? "L";
@@ -46,8 +43,7 @@ export function run(plan: Act[], rules: Rules = RULES): Hour[] {
     out.push({
       act,
       holds: live.map((x) => ({ ...x, found: x.id === find, cut: act === "C" && x.known })),
-      copying: live.length > 0,
-      wrecking: live.length > 0 && quiet === 0,
+      harm: live.length > 0 && quiet === 0,
     });
     if (quiet > 0) quiet--;
     if (act === "L") live = live.map((x) => (x.id === find ? { ...x, known: true } : x));
@@ -56,6 +52,7 @@ export function run(plan: Act[], rules: Rules = RULES): Hour[] {
       if (live.length > 0) live.push({ id: next++, known: false });
       quiet = rules.pause;
     }
+    if (rules.grow && (h + 1) % rules.grow === 0 && live.length > 0) live.push({ id: next++, known: false });
   }
   return out;
 }
@@ -64,26 +61,29 @@ export interface Sum {
   /** The hour at whose end they were out, or null. */
   out: number | null;
   left: number; // things they still hold at the end
-  gb: number;
-  machines: number;
+  harm: number; // hours in which harm was done
 }
 
 export function sum(plan: Act[], rules: Rules = RULES): Sum {
   const hours = run([...plan, "L"], { ...rules, hours: rules.hours + 1 });
   const after = hours.pop()!;
-  const inside = hours.filter((h) => h.copying).length;
   return {
-    out: after.holds.length === 0 ? inside : null,
+    out: after.holds.length === 0 ? hours.filter((h) => h.holds.length > 0).length : null,
     left: after.holds.length,
-    gb: GB * inside,
-    machines: Math.min(MACHINES, WRECK * hours.filter((h) => h.wrecking).length),
+    harm: hours.filter((h) => h.harm).length,
   };
 }
 
-/** "CLL" and so on; what isn't said is a look. */
-export function parse(text: string): Act[] | null {
-  if (!/^[LC]{1,12}$/.test(text)) return null;
-  return text.padEnd(HOURS, "L").split("") as Act[];
+export interface State { plan: Act[]; grow: number; pause: number }
+export const rulesOf = ({ grow, pause }: State): Rules => ({ ...RULES, grow, pause });
+
+/** "CLL/3/0": the plan, then grow and pause. What isn't said is a look, never and three hours. */
+export function parse(text: string): State | null {
+  const m = /^([LC]{1,12})(?:\/(\d)\/(\d))?$/.exec(text);
+  if (!m) return null;
+  const [grow, pause] = m[2] ? [Number(m[2]), Number(m[3])] : [RULES.grow, RULES.pause];
+  if (!GROW.includes(grow) || !PAUSE.includes(pause)) return null;
+  return { plan: m[1].padEnd(HOURS, "L").split("") as Act[], grow, pause };
 }
 
-export const start: Act[] = parse("CLCLCLCLCLCL")!;
+export const start: State = parse("CLCLCLCLCLCL")!;
