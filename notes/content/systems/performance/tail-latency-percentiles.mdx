@@ -10,183 +10,146 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Why percentiles describe latency better than the mean, and how service-time variance and fan-out enlarge the tail. A fan-out to 64 Redis servers tests the independence formula, followed by how percentiles are measured and aggregated and the techniques of The Tail at Scale."
+description: "How many pages a slow server call spoils depends on whether slow calls come scattered or together. A formula for the scattered case, 64 Redis servers that contradict it twice, percentiles that can't be averaged, load tests that miss a stall, and when a second request helps."
 sources:
   - title: Dean and Barroso (2013), The Tail at Scale
     url: https://cacm.acm.org/research/the-tail-at-scale/
     type: paper
-  - title: Millsap (2010), Thinking Clearly about Performance
-    url: https://queue.acm.org/detail.cfm?id=1854041
-    type: paper
-  - title: Kingman (1961), The single server queue in heavy traffic
-    url: https://doi.org/10.1017/S0305004100036094
-    type: paper
-  - title: Masson, Rim and Lee (2019), DDSketch
-    url: https://arxiv.org/abs/1908.10693
-    type: paper
-  - title: Dunning and Ertl (2019), Computing extremely accurate quantiles using t-digests
-    url: https://arxiv.org/abs/1902.04023
-    type: paper
   - title: Tene, wrk2 and coordinated omission
     url: https://github.com/giltene/wrk2
     type: documentation
-  - title: Brewer, CS262 queueing theory notes
-    url: https://people.eecs.berkeley.edu/~brewer/cs262/queueing.pdf
-    type: lecture
+  - title: golang/go#44343, on the resolution of Go's timers
+    url: https://github.com/golang/go/issues/44343
+    type: documentation
 ---
 
-In a Google service that Dean and Barroso measured, the 99th-percentile latency of one random leaf request, seen from the root, was 10 ms. The p99 for all of a root request's leaf requests to finish was 140 ms, and the p99 for 95% of them was 70 ms. Waiting for the slowest 5% of leaves accounted for half of the root's p99.
+A page put together from dozens of servers is ready when the last one answers. If one server call in a hundred is slow, how many pages does that spoil? The servers' own dashboards can't tell you.
 
-Those figures are tail latencies, latencies at a high percentile of a response-time distribution such as the 99th or 99.9th. The $q$-th percentile $t_q$ is the latency that a fraction $q$ of requests meet, $P(T \le t_q) = q$. When a root waits for many leaves, a delay that each leaf shows rarely appears on a large share of root requests. Variability in service and arrival times also inflates the tail, well before utilization approaches 1.
+Each brick below is one call to a server, and 64 of the 6,400 are slow. A page here makes 16 calls and waits for all of them. Guess how many pages are slow when each makes 64 calls, then pull the blue edge out to 64.
 
-The underlying queueing model is in [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]] and [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]], and a queueing simulation of fan-out and hedging is in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]].
+<SlowWall id="wall" />
 
-## Percentiles and the mean
+At <Try on="wall" do="scattered 64">64 calls a page</Try>, one slow call in a hundred spoils nearly half the pages. Now press the button under the wall. There are as many slow calls as before, and they spoil 6 pages instead of 47.
 
-A service with a fast path, a cache-miss path and a GC-pause path has a right-skewed, multimodal latency distribution. The mean blends the modes into a value no request experiences. [Millsap (2010)](https://queue.acm.org/detail.cfm?id=1854041) defines performance by the response time of individual tasks and recommends stating requirements as percentiles instead of averages.
+They could have been spread to spoil 64 pages of the 100, one each, or packed into a single one. A dashboard that counts slow calls shows the same 1% every time.
 
-For a lognormal distribution with $\sigma = 1$ (a million samples), the mean is 1.65, the median 1.00, p95 5.19, p99 10.29 and p99.9 22.05. The mean lies at the 69th percentile ($\Phi(\sigma/2)$ for a lognormal), above most requests and far below the slowest. As a summary it misses both the typical request (p50) and the latency a service commits to (p99 and above).
+## The last answer sets the time
 
-Service-level objectives are stated on percentiles for that reason. A target such as "p99 < 100 ms over a 28-day window" is checkable and counts requests. The tolerated 1% forms an error budget for deploys, failovers and hedging load.
-
-## Variance and utilization
-
-The M/M/1 result $R = S/(1-\rho)$ from [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]] assumes exponential service times. The M/G/1 queue allows any service distribution, and the Pollaczek-Khinchine formula gives its mean queueing delay:
+A page of 64 calls is on time only if all 64 calls are. Suppose each is on time with probability 0.99, whatever happens to the others. Then the page is on time with probability $0.99^{64} = 0.53$, and 47% of pages are late. With $k$ calls a page and a fraction $p$ of them slow,
 
 $$
-W_q = \frac{\rho}{1-\rho} \cdot \frac{1 + C_s^2}{2} \cdot S,
+\text{slow pages} = 1 - (1-p)^k .
 $$
 
-where $C_s^2 = \operatorname{Var}[S]/\mathbb{E}[S]^2$ is the squared coefficient of variation of service time. The delay is a utilization factor $\rho/(1-\rho)$ times a variance factor $(1+C_s^2)/2$. Deterministic service ($C_s^2 = 0$) halves the M/M/1 wait, and $C_s^2 = 10$ makes it 5.5 times the M/M/1 wait at the same utilization. A 100 ms compaction stall among 1 ms lookups delays every request queued behind it. Lowering average utilization shrinks only the first factor.
+A server's p99 is the time that 99 in 100 of its calls stay within. It sounds like a number about one unlucky user in a hundred.
 
-Tail percentiles grow the same way. For M/M/1 the response time is exponential, so $t_q = -\ln(1-q) \cdot R$. The p99 is then 4.6 times the mean and the p99.9 6.9 times, and both grow as $1/(1-\rho)$. [Kingman's (1961)](https://doi.org/10.1017/S0305004100036094) heavy-traffic approximation for the G/G/1 queue replaces $(1 + C_s^2)/2$ with $(C_a^2 + C_s^2)/2$, where $C_a^2$ is the squared coefficient of variation of interarrival times.
+Take pages of 100 calls. Half of them are ready by the time at which each call is ready with probability $0.5^{1/100} = 0.993$. The median page therefore takes as long as a server's 99.3rd percentile, and 63% of pages take longer than its p99.
 
-## Fan-out amplification
+Rarer slow calls help less than you'd hope. [Dean and Barroso](https://cacm.acm.org/research/the-tail-at-scale/) give the example of a request that needs 2,000 servers, each of which takes over a second once in 10,000 calls. Almost one request in five still takes over a second.
 
-In the fan-out pattern of [Dean and Barroso (2013)](https://cacm.acm.org/research/the-tail-at-scale/), a root server sends a request to $k$ leaves and waits for all of them, so the slowest leaf sets the response time. If leaf latencies are independent with distribution $F$,
+No server gets rid of its slow calls altogether. Some land behind a long request and [[systems/scheduling/0-foundations/queueing-theory|wait in its queue]], others arrive during a [[software/java/garbage-collection|garbage collection]] or while a log is being compacted. What the formula takes for granted is that each call has its bad luck alone.
 
-$$
-P(T_{\text{root}} \le t) = F(t)^k,
-$$
+## Sixty-four Redis servers disagree
 
-so if a fraction $p = 1 - F(t)$ of leaf requests are slower than $t$, a fraction $1 - (1-p)^k$ of root requests are. The $q$-th percentile of the root is the $q^{1/k}$-th percentile of one leaf. For $k = 100$ the root median is the leaf's 99.31st percentile, and the root p99 is the leaf's 99.99th.
+To test that, 64 Redis servers ran on one virtual machine with four CPUs. A client asked 1, 4, 16 or 64 of them at once for a small value and waited for every reply, 60,000 times for each number. A server asked on its own answered 99% of calls within 135 µs, so call anything longer *slow*.
 
-Dean and Barroso give the example of servers that respond in 10 ms in the typical case but have a p99 of one second. With one server, one request in 100 takes a second. With a fan-out of 100, $1 - 0.99^{100} = 63\%$ of requests do.
+Before you look at the last column, decide which way the formula will miss.
 
-```mermaid
-flowchart TD
-    R[Root: fan out to k leaves, wait for all] --> L1[Leaf 1: fast]
-    R --> L2[Leaf 2: fast]
-    R --> LD[Leaves 3 to k-1: fast]
-    R --> LS[One leaf in its slowest 1%]
-    L1 --> J[Join: response ready when the last leaf answers]
-    L2 --> J
-    LD --> J
-    LS --> J
-```
+| Calls a page | Formula: slow pages | Measured |
+| ---: | ---: | ---: |
+| 1 | 1.0% | 1.9% |
+| 4 | 3.9% | 23% |
+| 16 | 15% | 99.9% |
+| 64 | 47% | 100% |
 
-Simulating with the $\sigma = 1$ lognormal (a request's latency is the maximum of $k$ independent draws) reproduces the formula:
+The formula was given the wrong $p$. The 1% comes from a server asked on its own, but a page of 64 calls wakes 64 processes at once, on four CPUs, and most of them have to wait their turn. The median call took 453 µs instead of 51, and 96% of calls were over the line.<Side>With one call a page the formula should be exact. The page takes about 10 µs longer than its call because of the client's own work, and that carries a few more pages over 135 µs.</Side>
 
-```python
-import numpy as np
-rng = np.random.default_rng(0)
-lat = rng.lognormal(0.0, 1.0, 1_000_000)      # p50=1.00, p99=10.29
+Sixty-four servers on four CPUs is an extreme case. Servers that share a disk, a switch or the client's network link hold each other up in the same way, so $p$ has to be measured on calls made the way real pages make them.
 
-for k in [1, 10, 100]:
-    fan = lat[: len(lat) // k * k].reshape(-1, k).max(axis=1)
-    print(k, np.percentile(fan, 50).round(2), np.percentile(fan, 99).round(2))
-```
+## Slow together, slow once
 
-At fan-out 100 the simulated p50 is 11.69 and p99 is 41.36, and the formula gives $e^{\Phi^{-1}(0.5^{1/100})} = 11.73$ and $e^{\Phi^{-1}(0.99^{1/100})} = 41.17$. On real servers the independence assumption fails in both directions ([[#Fan-out on a real server]]).
+So give the formula what it asked for. For each number of calls, take the p99 that the servers had at that load, and call anything longer slow. One call in a hundred is slow again, by definition.
 
-Dean and Barroso trace per-server variability to shared resources, background daemons that "can generate multi-millisecond hiccups", [[software/java/garbage-collection|garbage collection]] and log compaction, queueing at several layers, and power throttling. SSD garbage collection "can increase read latency by a factor of 100 with even a modest level of write activity". They argue that at scale not all of these sources can be removed, so systems must tolerate the tail.
-
-## Fan-out on a real server
-
-To test the formula on real servers, 64 `redis-server` processes ran on one VM. For each root request, a Go client sends `GET` to $k$ distinct random servers, waits for all replies, and records the root latency and each leaf's latency. Each fan-out $k \in \{1, 4, 16, 64\}$ was run three times with 20,000 root requests, closed-loop with one request outstanding. For each fan-out, the figure draws the recorded root histogram next to $F(t)^k$ computed from the leaf distribution measured alone and from the leaf distribution measured at that fan-out.
-
-<FanoutTail />
-
-Values are means over three runs in microseconds (± the standard deviation across runs where it exceeds 10%). "Independent" is $F^k$ from the leaf distribution measured alone ($k = 1$); "loaded" uses the leaf distribution measured within the same fan-out.
-
-| $k$ | Leaf p50 | Root p50: independent | loaded | measured |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 51 | 51 | 51 | 61 |
-| 4 | 79 | 79 | 116 | 110 |
-| 16 | 157 | 108 | 287 | 248 |
-| 64 | 453 | 132 | 1,019 | 748 |
-
-| $k$ | Root p99: independent | loaded | measured |
+| Calls a page | Slow means over | Formula: slow pages | Measured |
 | ---: | ---: | ---: | ---: |
-| 1 | 134 | 134 | 147 |
-| 4 | 183 | 251 | 235 |
-| 16 | 329 (±55) | 1,055 | 480 |
-| 64 | 1,054 (±788) | 3,691 (±1,138) | 1,432 (±311) |
+| 4 | 190 µs | 3.9% | 3.7% |
+| 16 | 352 µs | 15% | 7.2% |
+| 64 | 1,036 µs | 47% | 6.2% |
 
-At $k = 1$ the root exceeds the leaf by about 10 µs, the client's own overhead per request. One leaf's p99 measured alone is 134 µs (the figure uses the pooled value, 135 µs). The share of root requests slower than that was 1.9%, 25%, 99.9% and 100% at $k = 1$, 4, 16 and 64. The formula $1 - 0.99^k$ gives 1.0%, 3.9%, 15% and 47%.
+At 4 calls the formula is close, and at 64 its guess is nearly eight times too high. What must have been true of the slow calls?
 
-A leaf's median latency rose from 51 µs alone to 79, 157 and 453 µs at fan-outs of 4, 16 and 64. Each root request makes $k$ server processes and $k$ client goroutines runnable at once on 4 vCPUs, so leaves queue for CPU behind each other. The leaf distribution measured alone therefore understates every root percentile. At $k = 16$ the measured median was 2.3 times the independent prediction, and 99.9% of roots were slower than one leaf's p99, where the formula gives 15%.
+Which slow calls shared a page wasn't kept, but the averages are enough.
 
-The size of this effect comes from leaves sharing 4 vCPUs. The same mechanism applies to anything the leaves share, such as the root's network interface and the switch port toward it (incast). The leaf latency that belongs in the formula is the latency under that load.
+At 1%, a page of 64 calls has 0.64 slow ones on average. A page is never faster than its slowest call, so all of them fell on the 6.2% of pages that were over the line. That makes at least ten to each such page: $0.64 / 0.062 = 10.3$. This is the wall with its slow calls <Try on="wall" do="together 64">put together</Try>.
 
-Leaves that are slow together amplify the tail less than independent leaves would. The loaded leaf distribution overpredicts the median by 5% at $k = 4$, 16% at $k = 16$ and 36% at $k = 64$, and the tail by more. The intraclass correlation of log leaf latency within a request (the share of variance explained by which request a leaf belonged to) was 0.23 to 0.30 across fan-outs.
+Slow calls bunch like this when one pause holds up everything in flight, for instance when the client stops for its own garbage collection or the machine gives its CPUs to something else. The test didn't record the cause.
 
-When leaf latencies are positively associated, the maximum of $k$ draws is stochastically smaller than for independent draws with the same marginals. A stall that delays many leaves at once produces one slow maximum, where independent stalls would give $k$ chances at one.
+Bunching is also something you can arrange. Say each of 64 servers has to spend 36 seconds of every hour on housekeeping, during which it answers slowly, and every page asks all of them. Should they take turns, or all do it at once?
 
-With the single-leaf distribution the two errors partly cancel. At $k = 64$ the formula predicted a median 5.7 times too low (132 against 748 µs) but a p99 within the run-to-run spread. For capacity planning, leaf latency has to be measured under the fan-out load production generates. With $p$ taken from that loaded distribution, $1 - (1-p)^k$ is an upper bound on the slow fraction when leaf latencies are positively associated.
+Taking turns looks considerate, but then one server or another is slow for 64 times 36 seconds, which is 64% of the hour, and every page waits for it. Done all at once, the housekeeping spoils 1% of the pages. Dean and Barroso suggest this for services with a large fan-out, and call it synchronized disruption.
 
-> [!note]- Hedging on this testbed
-> Each run was repeated with hedging. A leaf that had not answered by the 95th percentile of leaf latency at that fan-out (106 µs at $k = 1$, 280 µs at $k = 16$) got a second `GET` on another server, and the first reply counted.
->
-> | | Hedged leaf requests | Root p50 | Root p99 | Root p99.9 |
-> | --- | ---: | ---: | ---: | ---: |
-> | $k = 1$, no hedge | | 61 | 147 | 291 (±45) |
-> | $k = 1$, hedge at 106 µs | 1.3% | 89 | 198 | 296 |
-> | $k = 16$, no hedge | | 248 | 480 | 1,872 (±250) |
-> | $k = 16$, hedge at 280 µs | 2.0% | 287 | 509 | 841 (±119) |
->
-> Hedging raised the median and p99 at both fan-outs and lowered the $k = 16$ p99.9 from 1,872 to 841 µs. A sub-millisecond hedge needs a timer of matching resolution. A Go runtime timer set for 115 µs fired after a median of 1,107 to 1,122 µs on this VM (three sets of 2,000 trials, `fanout -timer 115`), because an idle Go process waits in the network poller with a millisecond-granularity timeout ([golang/go#44343](https://github.com/golang/go/issues/44343)). The client therefore arms each hedge with `nanosleep` on a separate OS thread. That thread costs CPU on every request, hedged or not, on a machine the fan-out already saturates. This is the likely cause of the higher median, inferred from the timings and not measured separately. Dean and Barroso hedge after 10 ms, where arming a timer is negligible. The queueing cost of hedge load is simulated in [[systems/scheduling/0-foundations/queueing-models-and-tail-latency#Hedged Requests Add Load|Hedged Requests Add Load]].
+## Two p99s don't make a third
 
-> [!note]- Measurement record
-> - **Code**: [`fanout.go`](tail-latency-fanout/fanout.go) (client), [`servers.sh`](tail-latency-fanout/servers.sh) (starts 64 `redis-server` processes on ports 7000 to 7063 with persistence off and a 100-byte value under key `k`), [`run.sh`](tail-latency-fanout/run.sh) (every run), [`analyze.py`](tail-latency-fanout/analyze.py) (percentiles, predictions, correlation). From `notes/content/systems/performance/tail-latency-fanout/`: `./servers.sh start && ./run.sh && ./servers.sh stop && python3 analyze.py`.
-> - **Data**: [`results.json`](tail-latency-fanout/results.json) has every percentile per run; [`fanout-figure.json`](tail-latency-fanout/fanout-figure.json) has the pooled histograms the figure draws (60 bins per decade from 10 µs to 20 ms). The raw per-request latencies (25 MB) are not committed; `run.sh` regenerates them.
-> - **Method**: closed loop, one root request outstanding, 2,000 warm-up root requests discarded per run, then 20,000 recorded. Leaves are chosen uniformly without replacement for each root request. Each server has one primary and one hedge connection, with `TCP_NODELAY` set. Predictions use each run's own $k = 1$ leaf distribution. $F^k$ quantiles are leaf quantiles at $q^{1/k}$, so the independent p99 at $k = 64$ rests on the 99.98th percentile of 20,000 samples, which accounts for its spread.
-> - **Checks**: the tests in `quartz-site/plugins/mdx/test/fanout-tail.test.mjs` check that the figure's histogram percentiles match `results.json` within one bin plus the run-to-run spread, that $F^k$ matches a Monte Carlo maximum of $k$ draws, and that the predicted share above one leaf's p99 is $1 - 0.99^k$.
-> - **Environment**: Intel Xeon at 2.10 GHz, 4 vCPUs, Linux 6.18, Redis 7.0.15, Go 1.24.7, Python 3.13.18 with NumPy 2.5.3. All processes unpinned; the machine was otherwise idle. All 18 runs took 2 minutes.
-> - **Limits**: the leaves share one machine, so CPU contention between them is larger, and network effects smaller, than across a fleet. Closed-loop measurement with one outstanding request excludes queueing behind other root requests.
+Host A answered 995 requests in 10 ms each. Host B answered 5 requests in 1,000 ms each. Their p99s are 10 and 1,000 ms, and a dashboard that averages the hosts shows 505. What is the p99 of all 1,000 requests?
 
-## Measuring and aggregating percentiles
+It is 10 ms, since 995 of the 1,000 took no longer. Now let B answer the 995 and A the 5. Each host's p99 stays what it was, and the p99 of all the requests becomes 1,000 ms.
 
-The p99 of a union of request streams is not the mean, the maximum or any fixed function of the per-stream p99s, and an average of per-host p99s is not a percentile of any set of requests. Aggregation needs the distributions, as full histograms or [[algorithms/probabilistic/quantile-sketches|mergeable quantile sketches]]. [HdrHistogram](https://hdrhistogram.org/) records into logarithmic buckets with a configured number of significant digits. [DDSketch](https://arxiv.org/abs/1908.10693) bounds the relative error of every quantile and merges exactly. [t-digest](https://arxiv.org/abs/1902.04023) concentrates its accuracy at the extreme quantiles.
+One pair of p99s goes with two different answers, so no rule that sees only the p99s can be right. Weighting them by traffic doesn't help: that gives 15 ms for the first case. The hosts have to send something that can be added up: a histogram each, or a [[algorithms/probabilistic/quantile-sketches|quantile sketch]], which takes less room and still merges.
 
-Of 20,000 requests, 20 lie above the p99.9, and an estimate of the p99.9 rests on those 20. The root p99.9 at $k = 64$ averaged 3,418 µs with a standard deviation of 1,074 µs across three runs, while the median varied by 6%. An objective on p99.9 needs a window that holds thousands of samples above the threshold.
+## A clock that starts too late
 
-Load generators that send a request only after the previous one completes undercount stalls. During a one-second stall, a closed-loop client records one slow request, while users arriving at the planned rate would have queued behind it. [Tene](https://github.com/giltene/wrk2) calls this coordinated omission. `wrk2` corrects for it by timing each request from when a constant-rate schedule intended to send it. The fan-out measurement is closed-loop on purpose, because it measures one root request in isolation.
+A percentile can also be wrong before anyone combines it. The server below needs 1 ms for a request, and once it freezes for a full second. A load tester has 1,000 requests to send, one every 10 ms, and sends each only after the last has been answered.
 
-## Tail-tolerant techniques
+<Listing id="freeze" file="tail-latency-percentiles-experiments/freeze.py" lines="6-19" name="freeze.py" />
 
-Dean and Barroso's techniques for tolerating per-server variability leave each server's latency unchanged. They [[systems/distributed-systems/scaling/load-balancing|change which servers]] and which responses a request depends on.
+Each request is served only once, and both lists get an entry for it. What is the p99 of each?
 
-- **Hedged requests.** The client sends the request to one replica and, if no reply arrives within about the 95th-percentile latency, sends a second copy to another replica and uses the first answer. This [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|adds about 5% load]] by construction. Reading 1,000 keys spread over 100 BigTable servers, hedging after 10 ms reduced p99.9 from 1,800 ms to 74 ms with 2% more requests.
-- **Tied requests.** The request is enqueued on two servers, each told the other's identity, and the server that starts executing it first cancels the other copy. The second copy goes out after twice the average network message delay (1 ms in their benchmark), so it targets queueing delay without a hedge timeout. Tied requests cut the median by 16% and the p99.9 by nearly 40%, and added less than 1% disk utilization.
-- **Micro-partitions and selective replication.** Data is split into [[systems/distributed-systems/scaling/sharding|many more partitions than machines]] (about 20 per machine in their example), so load moves in small increments and hot partitions can get extra replicas.
-- **Latency-induced probation.** A replica observed to be slow stops receiving requests; shadow requests keep measuring it until it recovers.
-- **Good-enough responses and canaries.** When result quality permits, the root returns the results of the leaves that have replied instead of waiting for stragglers. A canary request goes to one or two leaves before the full fan-out, so a request that triggers an untested code path cannot crash every leaf at once.
+It is 1 ms for `waited` and 911 ms for `late`. The first list <Try on="freeze" do="18">starts the clock when a request is sent</Try>. The tester sent nothing while it waited for the frozen server, so only one request of the 1,000 met the freeze.
 
-The figure builds a request tree on the leaf latency measured in [[#Fan-out on a real server]] and computes the root's latency distribution, assuming independent calls. Each tier's fan-out can be changed, tiers added or removed, and the calls into a tier hedged after a percentile of their response time. The table compares the tree with a flat fan-out to the same leaves and counts the calls that hedges add.
+The second <Try on="freeze" do="19">starts it when the request was due</Try>. That is when a real user would have clicked, without knowing that somebody else was still waiting.
 
-<FanoutTree />
+By that clock the freeze made 112 requests late. A hundred were due during the freeze and twelve after it, because [[systems/performance/latency-throughput-and-utilization|a freeze outlasts itself]] while the queue drains. Gil Tene calls the mistake coordinated omission, and his tester [wrk2](https://github.com/giltene/wrk2) times each request from when it should have been sent.
 
-On the testbed of [[#Fan-out on a real server]], hedging also required a hedge delay large compared with the client's cost of arming and sending the hedge.
+## Ask a second server
 
-## Sources
+When slow calls are scattered there is a cheap way out. Wait for as long as 95% of calls take, and if there's no answer by then, send the same request to another server and use whichever reply comes first. This is a *hedged request*, and it [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|adds about 5% load]].
 
-- [Dean and Barroso (2013), The Tail at Scale, CACM 56(2)](https://cacm.acm.org/research/the-tail-at-scale/)
-- [Millsap (2010), Thinking Clearly about Performance, ACM Queue](https://queue.acm.org/detail.cfm?id=1854041)
-- [Kingman (1961), The single server queue in heavy traffic](https://doi.org/10.1017/S0305004100036094)
-- [Masson, Rim and Lee (2019), DDSketch: A Fast and Fully-Mergeable Quantile Sketch with Relative-Error Guarantees](https://arxiv.org/abs/1908.10693)
-- [Dunning and Ertl (2019), Computing Extremely Accurate Quantiles Using t-Digests](https://arxiv.org/abs/1902.04023)
-- [Tene, wrk2: a constant throughput, correct latency recording variant of wrk](https://github.com/giltene/wrk2)
-- [HdrHistogram](https://hdrhistogram.org/)
-- [golang/go#44343, runtime: time.Sleep takes more time than expected](https://github.com/golang/go/issues/44343)
-- [Brewer, CS262 queueing theory notes](https://people.eecs.berkeley.edu/~brewer/cs262/queueing.pdf)
+A call now stays slow only if both servers are slow. If each is slow 1% of the time, independently of the other, that is one call in 10,000. Not counting the wait before the second copy, slow pages of 64 calls fall from 47% to 0.6%.
+
+In a Google test that read 1,000 keys from 100 servers, hedging after 10 ms cut the p99.9 from 1,800 to 74 ms and sent 2% more requests. Would it do the same for the wall with its slow calls together?
+
+That depends on what the ten slow calls have in common. If it is a rack of servers, a copy sent outside the rack gets away. If it is the client that has stopped, the second request waits in the same place as the first.
+
+The Redis test tried hedging too, at 16 calls a page, with a second copy due after 280 µs:
+
+| Page time in µs | Median | p99 | p99.9 |
+| --- | ---: | ---: | ---: |
+| One copy | 248 | 480 | 1,872 |
+| Hedged, 2% more calls | 287 | 509 | 841 |
+
+The rarest pages gained and the rest paid. Is it the extra copies that cost so much?
+
+With one call a page, a copy due after 106 µs raised the median too, from 61 to 89 µs. Half of those pages were finished before any copy was due, so they paid for the waiting alone.
+
+Go's own timers can fire a millisecond late ([explained in this thread](https://github.com/golang/go/issues/44343)), longer than a whole page takes. The client therefore put a thread to sleep for each page, and handing work to a second thread is probably what cost the time. That cost wasn't measured on its own.
+
+So hedge where a timer is cheap beside the calls it watches, where there is capacity to spare, and where doing the work twice does no harm. On busy servers the copies [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|lengthen the queues]] they were sent to avoid.
+
+A *tied request* doesn't wait to see what is late. It joins the queues of two servers almost at once, and the server that starts it first cancels the other copy. In a Google test with nothing else running, that took 16% off the median and nearly 40% off the p99.9.
+
+A [[systems/distributed-systems/scaling/load-balancing|load balancer]] can pick the shorter queue before anything is late, and data cut into [[systems/distributed-systems/scaling/sharding|many more partitions than machines]] can be moved off a slow one.
+
+And some pages can go out incomplete. In one Google service the p99 was 140 ms for all the servers to answer and 70 ms for 95% of them. Waiting for the last twentieth of the servers took as long as all the rest.
+
+<details>
+<summary>How the Redis test was run</summary>
+
+- **Machine**: Intel Xeon at 2.10 GHz, 4 vCPUs, Linux 6.18, Redis 7.0.15, Go 1.24.7, nothing pinned, nothing else running.
+- **Method**: [`fanout.go`](tail-latency-fanout/fanout.go) asks $k$ different servers, chosen at random, for a 100-byte value and waits for all of them before it starts the next page. Three runs of 20,000 pages for each $k$, after 2,000 that aren't counted. [`run.sh`](tail-latency-fanout/run.sh) does everything in two minutes, with the servers from [`servers.sh`](tail-latency-fanout/servers.sh).
+- **One page at a time**, so nothing here includes waiting behind other pages. It is the tester of the freeze above, used on purpose.
+- **Shares** come from the [histograms](tail-latency-fanout/fanout-figure.json) of all three runs together, by [`slow_pages.py`](tail-latency-percentiles-experiments/slow_pages.py). A page can be over the line without a slow call, because of the client's 10 µs, so ten slow calls to a slow page is the least the average can be. Each run on its own shows the same bunching, with 6 to 8% of its 64-call pages over the line. In the 4-call row that extra time hides some bunching.
+- **Hedging figures** are means of three runs, from [`results.json`](tail-latency-fanout/results.json). The p99.9 varied by 250 µs between runs without hedging and by 119 µs with it. It rests on 20 pages a run.
+- **Timers**: a Go timer set for 115 µs fired after a median of 1.1 ms, in three sets of 2,000. The sleeping thread woke late too, by less: in the runs with one call a page more than 10% of calls outlasted 106 µs, and 1.3% were sent a copy.
+- **Bunching, measured another way**: of the variance in the logarithm of a call's latency, 23 to 30% was between pages.
+
+</details>

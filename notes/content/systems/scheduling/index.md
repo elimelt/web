@@ -10,92 +10,39 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Cross-cutting systems notes on scheduling, from queueing laws and fairness objectives to CPU, packet, cluster, and model-serving schedulers.
-sources:
-  - title: "Operating Systems: Principles and Practice"
-    url: https://www.kea.nu/files/textbooks/ospp/
-    type: textbook
-  - title: The Tail at Scale
-    url: https://cacm.acm.org/research/the-tail-at-scale/
-    type: paper
-  - title: Deficit Round Robin
-    url: https://dl.acm.org/doi/10.1145/217382.217453
-    type: paper
+description: Notes on who is served next when a CPU, a link, a cluster or a model server has more work than it can do, sorted by the question that brings you here.
 ---
 
-A processor, a link, a cluster's machines and an accelerator are each shared among competing jobs, flows or requests. In each case a policy decides which work is served next and where. For CPUs, routers, clusters, storage services and model-serving systems alike, the questions are the same:
+More work is ready than can be served at once, whether the server is a CPU, a network link, a cluster or a GPU. Someone waits. These notes are about who that should be, and for how long.
 
-- which job or flow is served next
-- which objective the policy optimizes
-- where the bottleneck lies
-- how fairness trades against latency and throughput
-- what mechanism enforces the policy
+If the subject is new to you, read [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law]] first, for what a system can carry at best, and then [[systems/scheduling/0-foundations/queueing-theory|queueing theory]], for why waits explode near full load. After those two, start from your own question.
 
-The operating systems textbook's scheduling chapters sit beside notes from those other domains. The main policies come with derivations and code sketches in enough detail to apply them elsewhere.
+## My requests are slow
 
-## Reading Path
+- [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing models and tail latency]]: which of several changes brings the slowest 1% down.
+- [[systems/distributed-systems/scaling/load-balancing|Load balancing]]: which server a request should go to.
+- [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission control]]: what to refuse, so that a service recovers after a spike.
+- [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request scheduling for LLM serving]]: how an inference server fills each batch.
 
-Start with the queueing results, then the single-resource policies, then the multi-resource and domain-specific schedulers.
+## Tasks share one processor
 
-1. [[systems/performance/latency-throughput-and-utilization|Latency, Throughput, and Utilization]]
-2. [[systems/scheduling/0-foundations/queueing-theory|Queueing Theory]]
-3. [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor Scheduling]]
-4. [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|Multiprocessor Scheduling]]
-5. [[systems/distributed-systems/scaling/load-balancing|Load Balancing]]
-6. [[ml/serving-systems/batching|Batching]]
-7. [[ml/serving-systems/performance-modeling|Performance Modeling]]
+- [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR and MLFQ]]: jobs should finish early.
+- [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor scheduling]]: each task was promised a share.
+- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|EDF and rate monotonic]]: each task has a deadline.
+- [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|Linux scheduler internals]]: what the kernel does. Read uniprocessor scheduling first.
 
-## Clusters
+## One program runs on many cores
 
-- Foundations:
-  - [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's Law and bottleneck analysis]]
-  - [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|queueing models and tail latency]]
-  - [[systems/performance/latency-throughput-and-utilization|latency, throughput, and utilization]]
-  - [[systems/distributed-systems/scaling/load-balancing|tail latency and queueing under load balancing]]
-- Runnable artifacts:
-  - [[systems/scheduling/benchmarks/README|scheduling benchmarks and simulators]]
-- CPU scheduling:
-  - [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR, and MLFQ]]
-  - [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|EDF and rate monotonic]]
-  - [[systems/scheduling/1-single-resource/uniprocessor-scheduling|uniprocessor scheduling]]
-  - [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]]
-  - [[systems/operating-systems/concurrency/4-concurrency-and-threads|threads and scheduler activations]]
-- Parallel and locality-aware scheduling:
-  - [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing, affinity, and NUMA]]
-  - [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling and locality]]
-- Resource contention and waiting:
-  - [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|synchronization and scheduler interaction]]
-  - [[systems/research/design-principles/locality-principle|locality, working sets, and thrashing]]
-- Network and packet scheduling:
-  - [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing, WFQ, and DRR]]
-- Cluster and datacenter scheduling:
-  - [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|cluster scheduling and DRF]]
-  - [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|stragglers, speculation, and overload]]
-  - [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|admission control, backpressure, and overload management]]
-- Model-serving scheduling:
-  - [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|request scheduling for LLM serving]]
-  - [[ml/serving-systems/batching|batching]]
-  - [[ml/training-systems/parallelism|parallelism]]
-  - [[ml/serving-systems/performance-modeling|performance modeling]]
-  - [[ml/serving-systems/speculative-decoding|speculative decoding]]
-  - [[ml/training-systems/distributed-training|distributed training of LLMs]]
-  - [[ml/training-systems/distributed-ml-runtimes|distributed ML runtime architecture]]
-- Adjacent systems:
-  - [[systems/networks/4-transport/TCP|TCP congestion behavior]]
-  - [[systems/networks/2-direct-links/multiple-access|scheduled versus random access on links]]
-  - [[systems/distributed-systems/consensus-and-commit/managing-critical-state|leadership and serialized critical work]]
+- [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|Multiprocessor scheduling]]: why one busy thread can halve a parallel program's speed.
+- [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|Work stealing]]: how idle workers find something to do.
+- [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA]]: when a thread should leave its memory behind.
+- [[algorithms/graphs/DAGs|Directed acyclic graphs]]: how fast tasks that wait for each other can finish.
 
-## Planned Depth
+## Many users share a link or a cluster
 
-Coverage is planned for at least these layers:
+- [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|Fair queueing]]: a fair share of a link, although packets differ in size.
+- [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|Dominant resource fairness]]: a fair share when some need CPUs and others memory.
+- [[systems/kubernetes/scheduler|The Kubernetes scheduler]]: how a pod gets its node.
+- [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers]]: when a slow task deserves a second copy.
 
-- queueing laws, response-time distributions, and bottleneck analysis
-- single-resource policies such as FIFO, SJF, SRTF, RR, MLFQ, EDF, and fair sharing
-- multiprocessor policies such as affinity scheduling, work stealing, gang scheduling, and NUMA-aware placement
-- packet and flow schedulers such as WFQ and DRR
-- cluster schedulers, dominant-resource fairness, and straggler mitigation
-- request scheduling, admission control, and SLO-aware scheduling for modern model-serving systems
-
-## Notes on Scope
-
-Some related notes stay in other branches of the site, where their surrounding context matters, and are linked from the lists above. The notes in this folder add the cross-domain material those branches lack.
+Five [[systems/scheduling/benchmarks/README|small simulators]] are there to change and run.
