@@ -42,6 +42,12 @@ test("what the text says of single states", () => {
   assert.equal(look(parse("pay/nights+signed")!).verdict.signed, "yes");
   assert.deepEqual(look(parse("laptop/nights+signed")!).theirs, ["browser", "server", "laptop", "db"]);
   assert.equal(Object.keys(look(parse("laptop/nights+signed")!).can).length, 5);
+  // The administrator's login is asked for and given; the rest of the server is then theirs.
+  const { verdict } = look(parse("laptop/nights+signed")!);
+  assert.deepEqual([verdict.admin, verdict.login, verdict.nights, verdict.owner], ["yes", "yes", "void", "void"]);
+  // One more check against a lost laptop: how many results each leaves.
+  const left = (c: string) => Object.keys(look(parse(`laptop/nights+signed+${c}`)!).can).length;
+  assert.deepEqual(["second", "norefund", "append"].map(left), [2, 4, 4]);
   assert.deepEqual(Object.keys(look(parse("laptop/all")!).can), ["read"]);
 });
 

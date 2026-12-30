@@ -42,7 +42,7 @@ class Database:
 
 class Provider:
     def __init__(self, may_refund):
-        self.key, self.secret = "shop-key", b"signing-secret"
+        self.key, self.secret = "site-key", b"signing-secret"
         self.may_refund = may_refund
         self.received, self.refunded = {1: 3 * RATE}, []
 
@@ -75,7 +75,7 @@ class Server:
 
     def refuse(self, why):
         self.log.add("refused: " + why)
-        raise Refused(why)
+        raise Refused("no")  # the reason stays in the log
 
     def rows(self):
         return self.db.open(self.held["db"])
@@ -96,13 +96,17 @@ class Server:
         # Anyone who can reach the site can call this.
         if not self.signed(message, signature):
             self.refuse("paid, signature")
-        booking = self.rows()[message["booking"]]
+        booking = self.rows().get(message["booking"])
+        if booking is None:
+            self.refuse("paid, no such booking")
         if message["amount"] != booking["nights"] * RATE:
             self.refuse("paid, amount")
         booking["paid"] = True
 
     def signed(self, message, signature):
+        # The server holds a copy of the provider's secret.
         good = seal(self.held["secret"], message)
+        # Takes equally long however much of a guess is right.
         return hmac.compare_digest(good, signature)
 
     def install(self, session, confirmed_by=None):

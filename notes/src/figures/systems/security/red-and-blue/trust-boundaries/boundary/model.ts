@@ -4,7 +4,7 @@
 // program (trust-boundaries-experiments/service.py) has to agree in all states.
 
 export type Part = "browser" | "pay" | "server" | "laptop" | "log" | "db";
-export type CheckId = "page" | "nights" | "owner" | "signed" | "second" | "login" | "norefund" | "append";
+export type CheckId = "page" | "nights" | "owner" | "admin" | "signed" | "second" | "login" | "norefund" | "append";
 export type Goal = "negative" | "unpaid" | "read" | "refund" | "erase";
 
 export interface Check {
@@ -28,8 +28,9 @@ export const PARTS: { id: Part; name: string }[] = [
 
 export const CHECKS: Check[] = [
   { id: "page", on: "browser", says: "at least 1 night", asks: [] },
-  { id: "norefund", on: "pay", says: "the shop’s key can’t refund", asks: [], added: true },
+  { id: "norefund", on: "pay", says: "the site’s key can’t refund", asks: [], added: true },
   { id: "owner", on: "server", says: "a booking is shown to its guest or an administrator", asks: ["laptop"] },
+  { id: "admin", on: "server", says: "only the administrator’s login can change the site", asks: ["laptop"] },
   { id: "nights", on: "server", says: "at least 1 night, asked again", asks: [], added: true },
   { id: "signed", on: "server", says: "“paid” must be signed by the provider", asks: ["pay"], added: true },
   { id: "second", on: "server", says: "a second person confirms each new version", asks: [], added: true },
@@ -50,7 +51,7 @@ export const GOALS: { id: Goal; says: string }[] = [
 interface Request { from: Part; to: Part; guards: CheckId[]; gives?: Goal; takes?: Part; how: string }
 /** What can be sent from each part. `takes` means that it hands over the whole part. */
 export const REQUESTS: Request[] = [
-  { from: "laptop", to: "server", guards: ["second"], takes: "server", how: "" },
+  { from: "laptop", to: "server", guards: ["admin", "second"], takes: "server", how: "" },
   { from: "server", to: "db", guards: ["login"], takes: "db", how: "" },
   { from: "browser", to: "server", guards: ["page", "nights"], gives: "negative", how: "by asking the server without the page" },
   { from: "browser", to: "server", guards: ["signed"], gives: "unpaid", how: "by sending the “paid” message themselves" },

@@ -1,6 +1,6 @@
 import { CHECKS, GOALS, look, PARTS, REQUESTS, type Check, type CheckId, type Part, type Seen, type State, type Verdict } from "./model.ts";
 
-const SAYS: Record<Verdict, string> = { stands: "stands", missing: "missing, add it", void: "theirs to skip", yes: "says yes to them" };
+const SAYS: Record<Verdict, string> = { stands: "stands", missing: "missing", void: "theirs to skip", yes: "says yes to them" };
 const tick = '<path d="M2 7.5 5.5 11 12 3.5"/>';
 const cross = '<path d="M3 3 11 11M11 3 3 11"/>';
 const plus = '<path d="M7 2.5V11.5M2.5 7H11.5"/>';
@@ -25,9 +25,9 @@ function box(id: Part, s: State, seen: Seen, off: boolean): string {
   const button =
     id === "browser"
       ? ""
-      : `<button type="button" class="lose" data-lose="${id}" aria-pressed="${lost}" aria-label="${name}: ${lost ? "take it back" : "give it to the intruder"}"${off ? " disabled" : ""}>${lost ? "take back" : "lose it"}</button>`;
+      : `<button type="button" class="lose" data-lose="${id}" aria-pressed="${lost}" aria-label="${name}: ${lost ? "take it back from the intruder" : "let the intruder take it over"}"${off ? " disabled" : ""}>${lost ? "give back" : "take over"}</button>`;
   const checks = CHECKS.filter((c) => c.on === id).map((c) => check(c, seen.verdict[c.id], off)).join("");
-  return `<section class="part ${id}${seen.theirs.includes(id) ? " theirs" : ""}"><header><b>${name}</b>${whose ? `<em>${whose}</em>` : ""}${button}</header>${checks ? `<ul>${checks}</ul>` : ""}${id === "laptop" ? lane("right", "deletes from the log", seen, "laptop", "log") : ""}</section>`;
+  return `<section class="part ${id}${seen.theirs.includes(id) ? " theirs" : ""}"><header><b>${name}</b>${whose ? `<em>${whose}</em>` : ""}${button}</header>${checks ? `<ul>${checks}</ul>` : ""}${id === "laptop" ? lane("right", "deletes old lines", seen, "laptop", "log") : ""}</section>`;
 }
 
 /** An arrow with its label; red when what it carries gets the intruder something. */
@@ -45,9 +45,9 @@ export function results(seen: Seen): string {
   const n = GOALS.filter((g) => seen.can[g.id]).length;
   const rows = GOALS.map((g) => {
     const how = seen.can[g.id];
-    return `<li class="${how ? "can" : "cannot"}">${svg(how ? cross : tick)}<span>${g.says}<small>${how ?? "refused"}</small></span></li>`;
+    return `<li class="${how ? "can" : "cannot"}"><b>${how ? "can" : "can’t"}</b><span>${g.says}${how ? `<small>${how}</small>` : ""}</span></li>`;
   }).join("");
-  return `<p role="status">An intruder can do <b>${n === 0 ? "none" : n} of these 5</b></p><ul class="now">${rows}</ul>`;
+  return `<p role="status">An intruder gets <b>${n === 0 ? "none" : n} of these 5</b></p><ul class="now">${rows}</ul>`;
 }
 
 export function render(s: State, off = false): string {
