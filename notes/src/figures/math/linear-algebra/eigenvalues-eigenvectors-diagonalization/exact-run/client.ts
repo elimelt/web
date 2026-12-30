@@ -15,7 +15,7 @@ define("exact-run", (root) => {
     root.classList.toggle("xr-stale", !r);
     number.setAttribute("aria-invalid", String(!r));
     if (!r) {
-      part(root, "verdict").textContent = "That isn\u2019t a decimal. Try \u22120.618.";
+      part(root, "verdict").textContent = "The second number has to be a decimal, for example \u22120.618.";
       return;
     }
     digits.value = String(Math.min(MOST, r.digits));
@@ -33,13 +33,10 @@ define("exact-run", (root) => {
   pieces.addEventListener("change", draw);
   draw();
   return {
-    /** "pieces": the opening number with its two pieces. A number: that many digits. */
+    /** "pieces": the 16-digit number with its two components. A number: that many digits. */
     apply(state) {
       number.value = state === "pieces" ? START : psi(Number(state));
-      if (state === "pieces") {
-        pieces.checked = true;
-        part(root, "show").hidden = false;
-      }
+      if (state === "pieces") pieces.checked = true;
       draw();
     },
   };
