@@ -61,11 +61,13 @@ export const dots = (mode: Mode, to: number): string =>
 
 /** The rules tried before, each drawn whole. */
 export const olds = (modes: Mode[]): string => modes.map((m) => `<path class="iq-old" d="${curve(m, STEPS)}"/>`).join("");
-/** Their names: the first at its peak, the others at the right end. */
+/** Where a line's name stands clear of every line, on a phone too: beside its
+    peak, beside its rise, or under its right end. */
+const SPOT: Record<Mode, [number, string]> = { each: [38, "iq-above"], poll: [STEPS, "iq-under"], hold: [49, "iq-beside"], ask: [49, "iq-beside"] };
 export const names = (modes: Mode[]): string =>
   modes.map((m) => {
-    const step = m === "each" ? 38 : STEPS;
-    return `<span class="iq-name ${m === "each" ? "iq-above" : "iq-under"}" style="left:${f((step * 100) / STEPS)}%;top:${f((y(got(m, step)) / H) * 100)}%">${SHORT[m]}</span>`;
+    const [step, side] = SPOT[m];
+    return `<span class="iq-name ${side}" style="left:${f((step * 100) / STEPS)}%;top:${f((y(got(m, step)) / H) * 100)}%">${SHORT[m]}</span>`;
   }).join("");
 
 /** Rows of CPU time: one path for each thing it does. */

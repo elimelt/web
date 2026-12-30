@@ -45,3 +45,6 @@ same    Three ways to share CPU 1, side by side on the device with a NAPI of its
 
 A run counts if the senders got out at least 97% of the rate asked for. run.sh repeats it otherwise ("tries").
 Rates above a million take a third sender, on CPU 2.
+
+The figure's model takes 9.5 us for an interrupt, 0.4 us for the kernel's work on a packet, and 2.1 us for the
+program's, which comes from the runs in which it polled. A least-squares fit gives 9.96 and 0.36 us instead.
