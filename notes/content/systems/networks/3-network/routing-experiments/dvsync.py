@@ -9,7 +9,7 @@ unreachable. A route not refreshed for `timeout` rounds (180 s / 30 s = 6)
 becomes unreachable. Unreachable routes keep being advertised at 16.
 
 This is an independent implementation of the model in
-quartz-site/plugins/mdx/src/components/dv-count/model.ts.
+src/figures/systems/networks/3-network/routing/two-maps/model.ts (vectorRound).
 """
 INF = 16
 
