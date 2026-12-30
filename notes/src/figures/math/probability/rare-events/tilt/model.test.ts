@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ESTIMATES, EXACT, RATES, answer, chances, estimates, random, sampler, useful, weight } from "./model.ts";
+import { ESTIMATES, EXACT, RATES, answer, chances, estimates, random, sampler, median, useful, weight } from "./model.ts";
 import { START, dots, view } from "./render.ts";
 
 const root = new URL("../../../../../../", import.meta.url);
@@ -42,6 +42,8 @@ test("spread and coverage of the drawn estimates agree with the reference", () =
     const lists = [1, 2, 3, 4, 5].flatMap((round) => estimates(percent, round));
     const share = lists.filter((e) => e.holds).length / lists.length;
     assert.ok(Math.abs(share - g.cover) < 0.1, `${percent}%: ${share} against ${g.cover}`);
+    const shares = lists.filter((e) => e.value > 0).map((e) => e.share);
+    if (g.share !== null && g.zero < 0.5) assert.ok(Math.abs(median(shares) - g.share) < 0.15 * Math.max(g.share, 0.6), `${percent}%: ${median(shares)} against ${g.share}`);
     if (g.relative < 0.3) {
       const spread = Math.sqrt(lists.reduce((s, e) => s + (e.value / EXACT - 1) ** 2, 0) / lists.length);
       assert.ok(Math.abs(spread / g.relative - 1) < 0.3, `${percent}%: ${spread} against ${g.relative}`);

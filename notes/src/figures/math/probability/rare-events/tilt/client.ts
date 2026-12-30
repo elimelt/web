@@ -22,6 +22,7 @@ define("pb-rare-tilt", (root) => {
     part(root, "spread").innerHTML = v.spread;
     part(root, "hold").textContent = v.hold;
     part(root, "useful").textContent = v.useful;
+    part(root, "largest").innerHTML = v.largest;
     part(root, "runs").setAttribute("d", v.runs);
     slider.setAttribute("aria-valuetext", v.spoken);
   };

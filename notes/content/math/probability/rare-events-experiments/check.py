@@ -5,7 +5,7 @@ from fractions import Fraction as F
 from math import comb, exp, factorial, log, log2, pi, prod, sqrt
 import numpy as np
 from scipy.optimize import brentq, minimize_scalar
-from scipy.stats import binom, chi2, gamma, hypergeom, norm
+from scipy.stats import binom, gamma, hypergeom
 
 n, p, a = 1000, 0.05, 100
 k = np.arange(n + 1)
@@ -44,16 +44,21 @@ print(f"best rate {best.x:.4f}, relative error of 10,000 runs {best.fun/100:.4f}
 head("a grid of simulated rates: exact relative error of 10,000 runs, share of runs with an alarm; 4,000 simulated estimates each")
 rng = np.random.default_rng(1)
 out = []
-print(" rate  rel.err  alarms    median/P   5%/P    95%/P   zero  own 95% interval holds P")
+print(" rate  rel.err  alarms    median/P   5%/P    95%/P   zero  own 95% interval holds P  largest weight's share of the total, median and 5%")
 for q in np.arange(5, 16) / 100:
     w = np.where(k >= a, np.exp(binom.logpmf(k, n, p) - binom.logpmf(k, n, q)), 0)
     K = rng.binomial(n, q, (4000, 10_000))
-    e = w[K].mean(1); s = w[K].std(1) / 100
+    W = w[K]; e = W.mean(1); s = W.std(1) / 100; some = e > 0
+    share = np.quantile(W[some].max(1) / W[some].sum(1), [.5, .05]) if some.any() else [None, None]
     lo, mid, hi = np.quantile(e, [.05, .5, .95]) / P
     cover = np.mean(abs(e - P) <= 1.96 * s)
     r = relative(q) / 100
-    print(f"{q:.2f}  {r:8.3g}  {binom.sf(a-1, n, q):.2e}  {mid:8.3g} {lo:8.3g} {hi:8.3g}  {np.mean(e == 0):.3f}  {cover:.3f}")
-    out.append(dict(rate=float(q), relative=r, near=float(1e4 * binom.pmf(np.arange(100, 106), n, q).sum()), alarms=float(binom.sf(a - 1, n, q)), cover=float(cover), zero=float(np.mean(e == 0))))
+    print(f"{q:.2f}  {r:8.3g}  {binom.sf(a-1, n, q):.2e}  {mid:8.3g} {lo:8.3g} {hi:8.3g}  {np.mean(e == 0):.3f}  {cover:.3f}  {'none' if share[0] is None else f'{share[0]:.4f} {share[1]:.4f}'}")
+    out.append(dict(rate=float(q), relative=r, near=float(1e4 * binom.pmf(np.arange(100, 106), n, q).sum()), alarms=float(binom.sf(a - 1, n, q)), cover=float(cover), share=share[0] and float(share[0]), zero=float(np.mean(e == 0))))
+
+one = exp(100 * log(p / .15) + 900 * log(.95 / .85))
+print(f"at 15%, one run with exactly 100 failures puts the estimate at {one/1e4/P:.1f} P; an estimate has one with chance 1 in {1/(1-(1-binom.pmf(100, n, .15))**1e4):.0f}")
+print(f"estimate.py's answer at 15% is {P/1.6e-12:.0f} times too low")
 
 head("the largest weight, and what is left of the probability")
 d = D2(.1, p)
@@ -80,6 +85,14 @@ head("two ways to go off")
 low = binom.cdf(15, n, p)
 print(f"P(15 or fewer) = {low:.4e}; both = {low+P:.4e}, over P {(low+P)/P:.1f}; D(1.5%||5%) = {D2(.015, p):.5f}")
 print(f"at 10%, a run with 15 or fewer has probability {binom.cdf(15, n, .1):.1e}")
+both = lambda j: (j >= a) | (j <= 15)
+def weighted(q, scores, runs=10_000):
+    j = rng.binomial(n, q, runs); v = np.exp(j * log(p / q) + (n - j) * log((1 - p) / (1 - q))) * scores(j)
+    return v.mean(), v.std() / sqrt(runs), v.max() / v.sum()
+for q in (.09, .1, .11):
+    print("simulated at {:.0%}, scoring both ways: {:.2e} ± {:.1e}, largest weight's share {:.4f}".format(q, *weighted(q, both)))
+up, down = weighted(.1, lambda j: j >= a), weighted(.015, lambda j: j <= 15)
+print(f"each way at its own rate, scoring only that way: {up[0]:.2e} and {down[0]:.2e}, sum {up[0]+down[0]:.3e} ± {sqrt(up[1]**2+down[1]**2):.1e}")
 
 head("relative entropy")
 print(f"D(5%||10%) = {D2(.05, .1):.5f}; exp of -1000 times it {exp(-1000*D2(.05,.1)):.2e}; true P(50 or fewer at 10%) {binom.cdf(50, n, .1):.2e}")
@@ -96,6 +109,10 @@ for m in (10, 100):
     j = np.arange(m + 1)
     mix = sum(c[t] * hypergeom.pmf(j, n, t, m) for t in range(a, 200))
     print(f"first {m} requests: total variation distance from independent 10%: {abs(mix-binom.pmf(j, m, .1)).sum()/2:.4f}; from 5%: {abs(mix-binom.pmf(j, m, .05)).sum()/2:.4f}")
+real = binom.pmf(k, n, .1) * (k >= a); alarms = real.sum(); real /= alarms
+print(f"a service that really fails 10%, when it sets off the pager: average {(real*k).sum():.1f}, exactly 100 {real[100]:.3f}, at most 105 {real[:106].sum():.3f}")
+print(f"whole block: total variation distance to a 10% service {abs(c-binom.pmf(k, n, .1)).sum()/2:.3f}")
+print(f"one block in a million from a 10% service: odds after exactly 100 failures {1e-6/(1-1e-6)*binom.pmf(100, n, .1)/binom.pmf(100, n, p):.0f} to 1; after any alarm {1e-6/(1-1e-6)*alarms/P:.0f} to 1")
 near = lambda q: binom.pmf(np.arange(100, 106), n, q).sum()
 print("runs of 10,000 with 100 to 105 failures: " + ", ".join(f"{q:.0%} {1e4*near(q):.3g}" for q in (.05, .06, .07, .08, .1, .13, .14, .15)))
 
@@ -178,28 +195,29 @@ for _ in range(200):
     Y = np.sort(X[h], 1); big += list(Y[:, -1]); second += list(Y[:, -2]); rest += list(S[h] - Y[:, -1]); hits += h.sum(); runs += len(S)
 big, rest, second = map(np.array, (big, rest, second))
 print(f"  plain simulation: {hits} of {runs}, P = {hits/runs:.3e} ± {sqrt(hits)/runs:.1e}")
-print(f"  given that: longest median {np.median(big):.1f}, 5% to 95% {np.quantile(big,.05):.1f} to {np.quantile(big,.95):.1f}; second median {np.median(second):.1f}; all others together median {np.median(rest):.1f}; longest above 30 in {np.mean(big>30):.3f}")
+print(f"  given that: longest median {np.median(big):.1f}, 5% to 95% {np.quantile(big,.05):.1f} to {np.quantile(big,.95):.1f}; second median {np.median(second):.1f}; all others together median {np.median(rest):.1f}; longest above 30 in {np.mean(big>30):.3f}, below 50 in {np.mean(big<50):.3f}")
 print(f"  within a factor: P/(n P(one > 50)) = {est.mean()/(J*float(tail(50))):.3f}")
 
 
-def capped(e, name):
-    print(f"  no job longer than 10: {name}: P = {e[0]:.2e} ± {e[1]:.1e} (simulated by tilting)")
+def stopped(cdf, cap, h=.0025):
+    """P(100 jobs take 150 minutes or more) if every job is stopped at cap. Exact up to a time grid of step h: the
+    lengths are tilted to an average of 1.5, added up 100 times by Fourier transform, and weighed back."""
+    m = round(cap / h); x = np.arange(m + 1) * h
+    c = cdf(np.append(0, x[:-1] + h / 2)); mass = np.append(np.diff(c), 1 - c[-1])
+    mean = lambda s: (x * mass * np.exp(s * (x - cap))).sum() / (mass * np.exp(s * (x - cap))).sum()
+    s = brentq(lambda s: mean(s) - L / J, 0, 60)
+    M = (mass * np.exp(s * x)).sum(); size = 1 << int(np.ceil(log2(m * J + 1)))
+    f = np.fft.irfft(np.fft.rfft(mass * np.exp(s * x) / M, size) ** J, size); t = np.arange(size) * h; i = round(L / h)
+    return float((f[i:] * np.exp(J * log(M) - s * t[i:])).sum())
 
 
-def tilt_grid(pdf_cdf, lower):
-    """Jobs stopped at 10 minutes, on a fine grid, tilted to a mean of 1.5."""
-    edges = np.concatenate([np.geomspace(max(lower, 1e-6), 10, 40_001)])
-    c = pdf_cdf(edges); mass = np.diff(c); x = (edges[1:] + edges[:-1]) / 2
-    mass = np.append(mass, 1 - c[-1]); x = np.append(x, 10.0); mass /= mass.sum()
-    mean = lambda s: (x * mass * np.exp(s * x)).sum() / (mass * np.exp(s * x)).sum()
-    s = brentq(lambda s: mean(s) - 1.5, 0, 5)
-    Mx = (mass * np.exp(s * x)).sum(); q = mass * np.exp(s * x) / Mx
-    S = rng.choice(x, p=q, size=(40_000, J)).sum(1)
-    w = np.exp(J * log(Mx) - s * S) * (S >= L)
-    return w.mean(), w.std() / 200
+head("the same days if every job is stopped at a limit")
+laws = dict(exponential=lambda x: 1 - np.exp(-x), heavy=lambda x: np.where(x < xm, 0, 1 - (xm / np.maximum(x, xm)) ** al))
+free = dict(exponential=pe, heavy=float(est.mean())); limits = {}
+for name, cdf in laws.items():
+    limits[name] = {}
+    for cap in (20, 10, 5, 3):
+        P1, P2 = stopped(cdf, cap), stopped(cdf, cap, .005); hit = 1 - float(cdf(np.array(float(cap)))); limits[name][str(cap)] = P1
+        print(f"  {name}, {cap} minutes: P = {P1:.3e} (step doubled: {P2:.3e}), one day in {1/P1:.3g}, {free[name]/P1:.3g} times rarer; stops one job in {1/hit:.3g}, at least one on {1-(1-hit)**J:.0%} of days")
 
-
-capped(tilt_grid(lambda x: 1 - np.exp(-x), 0), "exponential")
-capped(tilt_grid(lambda x: 1 - (xm / x) ** al, xm), "heavy")
-
-json.dump(dict(P=P, grid=out, pager=dict(d=d), exponential=pe, heavy=float(est.mean()), heavy_big=float(np.median(big)), exp_big=float(np.median(m)), exp_total=float(tt.mean())), open("figure.json", "w"), indent=1)
+json.dump(dict(P=P, grid=out, pager=dict(d=d), exponential=pe, heavy=float(est.mean()), limits=limits, heavy_big=float(np.median(big)), exp_big=float(np.median(m)), exp_total=float(tt.mean())), open("figure.json", "w"), indent=1)

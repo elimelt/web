@@ -62,7 +62,14 @@ export interface Estimate {
   error: number;
   /** Whether the true value lies within two of those of the estimate. */
   holds: boolean;
+  /** How much of the total comes from the run with the largest weight. 0 if no run set off the alarm. */
+  share: number;
 }
+
+export const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length % 2 ? sorted[sorted.length >> 1] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+};
 
 export function estimates(percent: number, round: number): Estimate[] {
   const rate = percent / 100;
@@ -71,13 +78,15 @@ export function estimates(percent: number, round: number): Estimate[] {
   return Array.from({ length: ESTIMATES }, () => {
     let sum = 0;
     let squares = 0;
+    let largest = 0;
     for (let i = 0; i < RUNS; i++) {
       const w = weights[draw()];
       sum += w;
       squares += w * w;
+      if (w > largest) largest = w;
     }
     const value = sum / RUNS;
     const error = Math.sqrt(Math.max(0, squares / RUNS - value * value) / RUNS);
-    return { value, error, holds: Math.abs(value - EXACT) <= 2 * error };
+    return { value, error, holds: Math.abs(value - EXACT) <= 2 * error, share: sum > 0 ? largest / sum : 0 };
   });
 }

@@ -22,7 +22,7 @@ def false_alarm(rate, runs=10_000):
     return value.mean(), error
 
 
-if __name__ == "__main__":
-    for rate in (0.05, 0.10, 0.15):
-        estimate, error = false_alarm(rate)
-        print(f"{rate:.2f}  {estimate:.1e} ± {error:.1e}")
+for rate in (0.05, 0.10, 0.15):
+    mean, error = false_alarm(rate)
+    print(f"{rate:.2f}  {mean:.1e}",
+          f"± {error:.1e}")

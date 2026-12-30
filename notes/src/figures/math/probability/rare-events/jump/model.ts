@@ -65,6 +65,15 @@ export function longDay(law: Law, next: () => number): number[] {
   }
 }
 
+/** Time limits on offer, in minutes, 0 for none, with how often a day still takes 150 minutes (check.py). */
+export const CAPS = [0, 20, 10, 5];
+export const ODDS: Record<Law, string[]> = {
+  exponential: ["170,000", "170,000", "180,000", "760,000"],
+  heavy: ["590", "46,000", "3.9 million", "27 billion"],
+};
+/** The same day if every job is stopped at the limit. */
+export const stopped = (day: readonly number[], cap: number): number[] => (cap ? day.map((x) => Math.min(x, cap)) : [...day]);
+
 /** An ordinary day first, then the overloaded ones. */
 export function days(law: Law, round: number, overloaded = 4): number[][] {
   const next = random(round * 65_537 + (law === "heavy" ? 1 : 2));
