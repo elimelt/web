@@ -1,7 +1,7 @@
 // Markup for the three puzzles: the grid with the number of vertices made of
 // each cell, and what the search answers.
 
-import { PUZZLES, best, find, name, search, type Cell, type Puzzle } from "./model.ts";
+import { PUZZLES, best, enough, find, name, search, type Cell, type Puzzle } from "./model.ts";
 
 const U = 28;
 /** The widest puzzle sets the width for all, so that a cell has one size. */
@@ -47,19 +47,20 @@ export function answerHtml(p: Puzzle, choice: number): string {
   const fewest = best(p);
   const vertices = `<span>${total} vertices</span>`;
   if (steps === fewest) return `<b class="vm-right">${steps} ${p.unit}, the fewest</b> ${vertices}`;
-  const found = steps === null ? "No way found" : `${steps} ${p.unit}`;
-  return `<b class="vm-wrong">${found}, but ${fewest} ${p.unit} are enough</b> ${vertices}`;
+  const found = steps === null ? "No route found" : `${steps} ${p.unit}`;
+  return `<b class="vm-wrong">${found}; the fewest is ${fewest} ${p.unit}</b> ${vertices}`;
 }
 
 const puzzleHtml = (p: Puzzle): string => {
+  const shown = enough(p);
   const radios = p.choices
-    .map((c, i) => `<label><input type="radio" name="${p.id}" value="${i}"${i ? "" : " checked"} disabled> ${c.label}</label>`)
+    .map((c, i) => `<label><input type="radio" name="${p.id}" value="${i}"${i === shown ? " checked" : ""} disabled> ${c.label}</label>`)
     .join("");
   const h = p.rows.length * U + 2;
   return `<div class="vm-puzzle" data-part="${p.id}-row"><p class="vm-text">${p.text}</p>
-<div class="vm-row"><div><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="The puzzle’s cells, each with the number of vertices the search made of it" data-part="${p.id}-svg">${gridSvg(p, 0)}</svg></div>
+<div class="vm-row"><div><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="The puzzle’s cells, each with the number of vertices the search made of it" data-part="${p.id}-svg">${gridSvg(p, shown)}</svg></div>
 <div><fieldset><legend>Mark the cell and</legend>${radios}</fieldset>
-<p class="vm-answer" aria-live="polite" data-part="${p.id}-answer">${answerHtml(p, 0)}</p></div></div></div>`;
+<p class="vm-answer" aria-live="polite" data-part="${p.id}-answer">${answerHtml(p, shown)}</p></div></div></div>`;
 };
 
 export const render = (): string =>

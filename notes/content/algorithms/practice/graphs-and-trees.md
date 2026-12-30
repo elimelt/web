@@ -20,9 +20,12 @@ sources:
 
 A tree with at least two vertices has at least two more leaves than vertices of degree at least $3$, and the handshake lemma gives the exact count. Problem 1 asks only for the weaker statement that no tree has fewer leaves than vertices of degree at least $3$, proved by [[algorithms/foundations/induction|induction]]. A [[algorithms/graphs/tree-intro|tree]] is a connected graph with no cycles, and a leaf is a vertex of degree $1$.
 
-That proof removes a leaf, and so does the proof by contradiction in Problem 2 that a graph with $n \ge 1$ vertices and at least $n$ edges contains a cycle. A tree with at least two vertices has a leaf, because an endpoint of a longest path has no neighbor besides the next vertex on the path. Another neighbor would either extend the path or close a cycle. Removing a leaf from a tree leaves a tree, since no path between two other vertices passes through a vertex of degree $1$, and deleting an edge cannot create a cycle.
+Problem 2 is a proof by contradiction that a graph with $n \ge 1$ vertices and at least $n$ edges contains a cycle. Both proofs remove leaves from a tree. A tree with at least two vertices has a leaf, because an endpoint of a longest path has no neighbor besides the next vertex on the path. Another neighbor would either extend the path or close a cycle. Removing a leaf from a tree leaves a tree, since no path between two other vertices passes through a vertex of degree $1$, and deleting an edge cannot create a cycle.
 
-## Problem 1
+<span id="problem-1"></span>
+
+## Problem 1: Leaves and vertices of degree at least 3
+
 Let $G$ be a tree. Use induction to prove that the number of leaves of $G$ is at least the number of vertices of degree at least $3$ in $G$.
 
 #### Solution
@@ -61,7 +64,9 @@ $$
 
 Every term of the sum is at least $1$, so $L(G) \ge B(G) + 2$, with equality exactly when no vertex has degree above $3$. The star $K_{1,3}$ (one center joined to three leaves) has $L = 3$ and $B = 1$; the star $K_{1,5}$ has $L = 5 = 2 + (5 - 2)$ and $B = 1$.
 
-## Problem 2
+<span id="problem-2"></span>
+
+## Problem 2: A graph with at least as many edges as vertices has a cycle
 
 Let $G$ be a simple [[algorithms/graphs/graphs-intro|graph]] with $n \ge 1$ vertices and at least $n$ edges. Show that $G$ has a cycle. (The condition $n \ge 1$ is needed: the empty graph has $0 \ge 0$ edges and no cycle.)
 

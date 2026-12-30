@@ -1,5 +1,5 @@
 // Markup of the starts figure: the running sum P, and for each start what
-// happens if it is forgotten. Choosing a start is done by CSS alone.
+// happens if it is dropped. Choosing a start is done by CSS alone.
 
 import { K, NUMBERS, sums, verdicts, type Verdict } from "./model.ts";
 
@@ -50,15 +50,15 @@ function overlay(v: Verdict, i: number): string {
 }
 
 function reply(v: Verdict, i: number): string {
-  if (v.kind === "used") return `<b>Yes.</b> Its window ${list(NUMBERS.slice(i, i + v.length))} already has a sum of ${K}. Any later end only makes it longer.`;
-  if (v.kind === "beaten") return `<b>Yes.</b> Start ${v.by} comes later and lies lower. Whatever comes next, start ${v.by} gives a larger sum in fewer numbers.`;
-  return `<b>No.</b> The next number may be ${num(v.next)}. Then ${list([...NUMBERS.slice(i), v.next])}${i === LAST ? " alone" : ""} is the shortest window, and only start ${i} finds it.`;
+  if (v.kind === "used") return `<b>Start ${i} can be dropped.</b> Its window ${list(NUMBERS.slice(i, i + v.length))} already has a sum of ${K}, and any later end only makes it longer.`;
+  if (v.kind === "beaten") return `<b>Start ${i} can be dropped.</b> Start ${v.by} comes later and has a lower <i>P</i>, so at every later end it gives a larger sum in a shorter window.`;
+  return `<b>Start ${i} has to be kept.</b> If the next number is ${num(v.next)}, the shortest window is ${list([...NUMBERS.slice(i), v.next])}, and no other start gives it.`;
 }
 
 export function render(): string {
   const all = verdicts(NUMBERS, K);
   const given = 2;
-  const inputs = all.map((_, i) => `<input type="radio" name="ws" id="ws-${i}" value="${i}"${i === given ? " checked" : ""} autocomplete="off" aria-label="Forget start ${i}?">`).join("");
+  const inputs = all.map((_, i) => `<input type="radio" name="ws" id="ws-${i}" value="${i}"${i === given ? " checked" : ""} autocomplete="off" aria-label="Start ${i}">`).join("");
   const line5 = P.map((p, i) => `${x(i)},${y(p)}`).join(" ");
   // The label of a low point goes under it, clear of the line.
   const low = (i: number) => i > 0 && i < LAST && P[i] < P[i - 1] && P[i] < P[i + 1];
@@ -73,5 +73,5 @@ export function render(): string {
   const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label}"><polyline class="ws-path" points="${line5}"/>${ticks}${numbers}${dots}${overlays}${values}</svg>`;
   const labels = all.map((_, i) => `<label for="ws-${i}">${i}</label>`).join("");
   const replies = all.map((v, i) => `<p class="ws-r ws-r${i}">${reply(v, i)}</p>`).join("");
-  return `${inputs}<div class="ws-plot">${svg}<p class="ws-ask">Can you forget start …?</p><div class="ws-row">${labels}<span></span></div></div><div class="ws-say" aria-live="polite">${replies}</div>`;
+  return `${inputs}<div class="ws-plot">${svg}<p class="ws-ask">Start:</p><div class="ws-row">${labels}<span></span></div></div><div class="ws-say" aria-live="polite">${replies}</div>`;
 }
