@@ -1,12 +1,12 @@
-// The same stage and the same scale, on a day when every machine is slower.
-// The line is a fixed minute, or a multiple of what the tasks take today.
+// The same stage and the same scale, when every machine is slower.
+// The limit is a fixed minute, or a multiple of the current median.
 
 import { TASKS, extra, median, outcome } from "../Stage/model.ts";
 import { signed } from "../Stage/render.ts";
 
 export const FIXED = 15;
 export const TIMES = 1.5;
-export const START = 1;
+export const START = 2;
 
 export const lineAt = (slowdown: number, follow: boolean): number => (follow ? TIMES * median(TASKS.map((t) => t[1])) * slowdown : FIXED);
 
@@ -39,8 +39,8 @@ export const minutes = (slowdown: number): string => `${(median(TASKS.map((t) =>
 
 export function render(): string {
   return `<div data-part="drawing">${drawing(START, false)}</div>
-<div class="cr-foot"><label class="cr-slow"><span>A usual task takes <output name="usual">${minutes(START)}</output></span><input type="range" name="slowdown" min="1" max="2" step="0.1" value="${START}" aria-label="Minutes a usual task takes" aria-valuetext="${minutes(START)}" disabled></label>
-<fieldset><legend>Copy what is still running</legend>
+<div class="cr-foot"><label class="cr-slow"><span>An ordinary task takes <output name="usual">${minutes(START)}</output></span><input type="range" name="slowdown" min="1" max="2" step="0.1" value="${START}" aria-label="Minutes an ordinary task takes" aria-valuetext="${minutes(START)}" disabled></label>
+<fieldset><legend>Copy every task still running</legend>
 <label><input type="radio" name="crowd-line" value="fixed" checked disabled> at minute ${FIXED}</label>
-<label><input type="radio" name="crowd-line" value="follow" disabled> at ${TIMES} times today's median</label></fieldset></div>`;
+<label><input type="radio" name="crowd-line" value="follow" disabled> at ${TIMES} times the current median</label></fieldset></div>`;
 }
