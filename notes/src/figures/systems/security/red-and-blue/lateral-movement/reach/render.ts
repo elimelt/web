@@ -1,4 +1,4 @@
-import { CHANGES, counts, MACHINES, reach, start, story, VISITS, type Kind, type Machine, type State } from "./model.ts";
+import { CHANGES, counts, MACHINES, NAME, reach, start, story, VISITS, type Kind, type Machine, type State } from "./model.ts";
 
 type XY = [number, number];
 interface Layout { cols: number; rows: number; at: (m: Machine, i: number) => XY; heads: Record<Kind, XY> }
@@ -52,8 +52,8 @@ export function render(s: State, off = false): string {
     const guest = s.on.includes("visits") ? undefined : VISITS[m.id];
     const i = index.get(m.id)!;
     const r = n.each.get(m.id)!;
-    const label = `${m.name}${guest ? `, where ${guest === "oda" ? "Oda" : "Thijs"} signed in` : ""}: reaches ${r}. ${f === null ? "This one is lost." : f ? "Taken over." : "Not reached."}`;
-    return `<button type="button" class="m${held}" data-start="${m.id}" aria-pressed="${f === null}" aria-label="${label}" style="${place(DESK.at(m, i), PHONE.at(m, i))}"${dis}><div><span>${m.short}</span><b>${r}</b>${f === null ? "<i>lost</i>" : guest ? `<i>${guest === "oda" ? "Oda" : "Thijs"} here</i>` : ""}</div></button>`;
+    const label = `${m.name}${guest ? `, with an open session of ${NAME[guest]}` : ""}: reaches ${r}. ${f === null ? "Starting point." : f ? "Reached." : "Not reached."}`;
+    return `<button type="button" class="m${held}" data-start="${m.id}" aria-pressed="${f === null}" aria-label="${label}" style="${place(DESK.at(m, i), PHONE.at(m, i))}"${dis}><div><span>${m.short}</span><b>${r}</b>${f === null ? "<i>start</i>" : guest ? `<i>${NAME[guest]}</i>` : ""}</div></button>`;
   }).join("");
   const heads = (Object.keys(HEADS) as Kind[]).map((k) => `<span class="h" style="${place(DESK.heads[k], PHONE.heads[k])}">${HEADS[k]}</span>`).join("");
   const changes = CHANGES.map((c) => {
@@ -63,9 +63,9 @@ export function render(s: State, off = false): string {
   const steps = story(s).map((x) => `<li><b>${x.step ? `Step ${x.step}` : "No step"}</b> ${x.says}</li>`).join("");
   return `<div class="in">
 <div class="panel"><ul class="changes">${changes}</ul>
-<div class="count" role="status"><p><b>${got.size}</b> lost with ${name}</p><p><b>${n.worst}</b> with the worst laptop</p><p><b>${n.average.toFixed(1)}</b> average of 30 starts</p></div></div>
+<div class="count" role="status"><p><b>${got.size}</b> reached from ${name}</p><p><b>${n.worst}</b> from the worst laptop</p><p><b>${n.average.toFixed(1)}</b> average over all 30 starts</p></div></div>
 <div class="main"><div class="map">${lines(s, DESK, "desk")}${lines(s, PHONE, "phone")}${heads}${tiles}</div>
-<p class="says">The number on a machine is how many are lost if that one is, itself included.</p>
+<p class="says">The number on a machine counts the machines an intruder can control from it, itself included. “Admin A” or “Admin B” on a laptop marks that administrator’s open session.</p>
 <ol class="steps">${steps}</ol></div>
 </div>`;
 }

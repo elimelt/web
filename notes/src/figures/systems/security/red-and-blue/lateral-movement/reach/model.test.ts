@@ -43,7 +43,7 @@ test("what the note says about pairs", () => {
 test("who refuses laptops: the laptops and the administrators' machines, and no server", () => {
   const { says } = CHANGES.find((c) => c.id === "refuse")!;
   assert.match(says, /^Laptops and the administrators’ machines refuse connections from laptops$/);
-  // Oda's account lies on Laptop 4 and would open every one of them.
+  // Admin A's account lies on Laptop 4 and would open every one of them.
   const l4 = byId.get("l4")!;
   for (const m of MACHINES) if (m !== l4) assert.equal(arrow(l4, m, ["refuse"]) === null, m.kind !== "server", m.id);
   const results = readFileSync("content/systems/security/red-and-blue/lateral-movement-experiments/results.txt", "utf8");
@@ -61,7 +61,7 @@ test("with all five, any one may lapse and laptops still reach nothing; five mac
   const all = CHANGES.map((c) => c.id);
   for (const c of all) assert.equal(worst(...all.filter((x) => x !== c)), 1);
   const { each, average } = counts(all);
-  assert.deepEqual([...each].filter(([, n]) => n === 30).map(([id]) => id), ["m-oda", "m-thijs", "directory", "updates", "backup"]);
+  assert.deepEqual([...each].filter(([, n]) => n === 30).map(([id]) => id), ["m-a", "m-b", "directory", "updates", "backup"]);
   assert.equal([...each.values()].filter((n) => n === 1).length, 25);
   assert.equal(average.toFixed(1), "5.8");
 });

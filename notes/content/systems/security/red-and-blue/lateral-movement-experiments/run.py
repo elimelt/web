@@ -44,8 +44,8 @@ print(f"\nstarts x sets where a secret had to be carried elsewhere to be of use:
 Path(__file__).with_name("reach.json").write_text(json.dumps({"names": names, "reach": {
     k: {n: "".join("1" if x in v[n] else "0" for x in names) for n in names} for k, v in out.items()}}, indent=0))
 
-# The same pair if only the laptops refused laptops, and Oda's and Thijs's
-# machines went on taking connections from them.
+# The same pair if only the laptops refused laptops, and the administrators'
+# machines still accepted connections from them.
 company.REFUSE_LAPTOPS = ["laptop"]
 half = {n: len(reach(n, ("refuse", "gate"))) for n in LAPTOPS}
 company.REFUSE_LAPTOPS = ["laptop", "admin"]

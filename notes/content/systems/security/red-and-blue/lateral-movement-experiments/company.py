@@ -1,7 +1,7 @@
 """A made-up company of 30 machines, as a program.
 
-Every machine is an object that knows which secrets it accepts and which
-secrets were left on it. Nothing here talks to a network or a real login:
+Every machine is an object with the secrets that it accepts and the
+secrets that were left on it. Nothing here talks to a network or a real login:
 the secrets are strings made up in this file.
 """
 from itertools import combinations
@@ -9,11 +9,11 @@ from itertools import combinations
 CHANGES = ["own", "refuse", "visits", "gate", "out"]
 SERVERS = ["directory", "updates", "backup", "files",
            "payroll", "shop", "database", "log"]
-ADMINS = {"oda": "m-oda", "thijs": "m-thijs"}
+ADMINS = {"admin-a": "m-a", "admin-b": "m-b"}
 LAPTOPS = [f"l{i}" for i in range(1, 21)]
-# Laptops on which an administrator helped last month, with a session
-# that is still open.
-VISITS = {"l4": "oda", "l13": "oda", "l11": "thijs", "l18": "thijs"}
+# Laptops on which an administrator signed in last month, with a
+# session that is still open.
+VISITS = {"l4": "admin-a", "l13": "admin-a", "l11": "admin-b", "l18": "admin-b"}
 
 
 class Machine:
