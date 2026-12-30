@@ -7,33 +7,29 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: Notes on consensus with Paxos and Raft, the systems built on consensus, and atomic commitment with two-phase commit.
+description: "Two kinds of agreement between machines that may crash: one value out of several, which a majority can settle, and a commit that every database has to say yes to."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Paxos, Raft and two-phase commit each bring several machines to a single decision, but they solve different problems. Consensus requires a set of processes, some of which may crash, to agree on a single value. Atomic commitment requires every participant in a distributed transaction to reach the same decision, commit or abort, and allows commit only if every participant voted to commit.
+Several machines have to end up with the same decision, though some may crash and messages may get lost. How many of them can be missing depends on what is being decided. Either half of this page can come first.
 
-Paxos keeps 2f + 1 replicas in agreement despite the crash of any f of them. The FLP result shows why no such protocol can also guarantee termination in a fully asynchronous system. Raft solves the same problem with a strong leader and randomized election timeouts, and etcd implements it. Two-phase commit solves atomic commitment but can block when the coordinator fails. The non-blocking variant runs the coordinator and each participant as a Paxos group, which limits blocking to leader failover or the loss of a group's majority.
+## One of several values, and a few may be missing
 
-[[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos introduction]] derives single-decree Paxos and checks a small instance exhaustively, and [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]] follows Lamport's own derivation. [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Distributed architectures with Paxos]] and [[systems/distributed-systems/consensus-and-commit/managing-critical-state|managing critical state]] place Paxos inside systems, the second with measurements of etcd. [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two-phase commit]] can be read without Paxos, but its non-blocking variant builds on it.
+Any of the proposed values will do, so a majority can choose one without waiting for the rest.
 
-## Paxos
+- Start by [[systems/distributed-systems/consensus-and-commit/paxos-intro|playing Paxos by hand]]. You learn what a new proposer has to offer, and why two values can't both win.
+- [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Lamport's own derivation]] is for when you know the rules and wonder whether they could be looser.
+- [[systems/distributed-systems/consensus-and-commit/raft|Raft]] agrees on a whole log and doesn't require Paxos. From the logs of five servers, you learn to say which entries can still be lost.
+- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Placing the replicas]] lets you predict, from the distances between regions, what a write has to wait for.
+- [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Asking the group less often]] helps you decide whether every request needs a vote, or only the choice of who may act. It assumes Paxos.
 
-- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos Introduction]]: the consensus problem and the FLP result, the prepare and accept phases, why proposing the highest-numbered reported value preserves agreement, duelling proposers, and the step to a replicated log, with a simulation.
-- [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]]: the protocol derived from its safety requirements, learners, progress, and the state machine built from many instances.
+A group can't tell a crashed member from a slow one, so to make progress they all rely on [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|timeouts that are allowed to be wrong]].
 
-## Raft
+## Commit or abort, and everybody has a veto
 
-- [[systems/distributed-systems/consensus-and-commit/raft|Raft]]: leader election, log replication and the commit rule, membership changes, Pre-Vote and CheckQuorum, and failover times measured on etcd's raft library, with a step-through simulation.
+A transaction over several databases may commit only if each of them agrees, so one missing answer can hold up all the others.
 
-## Consensus in systems
-
-- [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Distributed Architectures with Paxos]]: message cost and fault tolerance of a single server, primary-backup and Multi-Paxos, and a Paxos group used as a lease server.
-- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing Critical State]]: chapter 23 of the Google SRE book, covering CAP, ad hoc leader election, Multi-Paxos, system patterns built on consensus, and etcd latency set by the round-trip time to the nearest quorum.
-
-## Atomic commit
-
-- [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two Phase Commit]]: the log records each node forces and when, the conditions under which the protocol blocks, an interactive simulator, and the measured latency of forced writes and messages.
-- [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|Non-Blocking Two Phase Commit]]: two-phase commit over Paxos groups, multi-key transactions in a sharded key-value store, and Spanner's use of the design.
+- [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two-phase commit]] settles, for each point at which a machine can crash, who may decide alone and who has to wait with its rows locked.
+- [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|What the survivors may conclude]] looks for a way out of that wait, and shows how far a majority can shorten it. Read it after two-phase commit and the first Paxos note.
