@@ -1,0 +1,140 @@
+---
+title: "Exokernel: An Operating System Architecture for Application-Level Resource Management"
+aliases:
+  - systems-research/exokernel
+  - systems/research/exokernel
+category: Operating Systems
+tags:
+  - kernel-design
+  - virtual-memory
+  - papers
+  - access-control
+date: 2025-01-14
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "An exokernel protects pages, packets and disk blocks without knowing what programs use them for. How it finds out who owns each, and why the disk was the hard one."
+sources:
+  - title: "Exokernel: An Operating System Architecture for Application-Level Resource Management (SOSP 1995)"
+    url: https://dl.acm.org/doi/10.1145/224057.224076
+    type: paper
+  - title: "Application Performance and Flexibility on Exokernel Systems (SOSP 1997)"
+    url: https://pdos.csail.mit.edu/papers/exo-sosp97/exo-sosp97.html
+    type: paper
+  - title: "IX: A Protected Dataplane Operating System for High Throughput and Low Latency (OSDI 2014)"
+    url: https://www.usenix.org/conference/osdi14/technical-sessions/presentation/belay
+    type: paper
+  - title: "Linux v7.4, kernel/sched/ext/ext.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/sched/ext/ext.c
+    type: source
+  - title: "Linux v7.4, net/ipv4/bpf_tcp_ca.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/ipv4/bpf_tcp_ca.c
+    type: source
+  - title: "Linux v7.4, net/sched/bpf_qdisc.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/sched/bpf_qdisc.c
+    type: source
+---
+
+How can a kernel protect a disk block when it doesn't know what a file is? Most kernels avoid the question by [containing the file system](/systems/operating-systems/kernels-and-processes/components), and then every program on the machine gets that file system. A database that wants its records laid out differently has to build them on top of files anyway.
+
+In 1995 Engler, Kaashoek and O'Toole proposed [a kernel that contains almost nothing](/systems/research/papers/exokernel.pdf). Their *exokernel* hands out the machine itself: physical pages, slices of processor time, the network card. Processes, virtual memory and files live in a library that is linked into each program. A program can take a stock library or write its own, and because [the hardware still confines it](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction), a mistake there hurts only the programs that chose that library.
+
+What stays in the kernel is keeping programs off each other's resources. For that it has to know *whose* each thing is, and the paper's bet is that it never has to know what the thing *means*. Finding out whose it is turns out to be easy for memory, harder for the network and hardest for the disk.
+
+## Whose page is this?
+
+For memory the kernel keeps a table. When a program is given a physical page, the kernel records its owner and the [capabilities](/systems/security/identity-and-capabilities), keys that can't be forged, for reading and for writing it.
+
+It would be far too slow to consult that table on every load and store. On the MIPS machines of the paper it doesn't have to, because only the kernel can put a translation into the [TLB](/systems/operating-systems/memory/tlb), and an address without one can't be used. Here is what happens on a miss in Aegis, the first exokernel:
+
+1. The kernel looks in a table of its own that holds up to 4,096 translations it has already checked. A hit costs 18 instructions, and the program doesn't notice.
+2. Otherwise the kernel jumps to a handler in the program, which looks the address up in the program's own page table. The kernel has no idea what that table looks like. If the address is invalid, the segmentation fault is raised here, by the library.
+3. The handler hands the kernel the translation it wants, together with a capability for the physical page.
+4. The kernel checks that the capability allows this kind of access, and installs the translation.
+
+Only the last step decides anything about protection, and it looks at a page number and a key. The virtual address is the program's own business.<Side>On x86 the hardware reads the page table itself, so there the kernel has to guard changes to the table instead. Xok, the group's later exokernel, does that.</Side> The paper calls the result a *secure binding*: the right is checked once, when the translation goes in, and then used at full speed. In its words, "a secure binding allows the kernel to protect resources without understanding them."
+
+When memory runs short, the kernel asks a program for a page, and the program picks which one, since it knows what it can spare. If the program doesn't answer in time, the kernel breaks a binding by force and writes down what it took, so that the library can repair its page table.
+
+## Whose packet is this?
+
+A page belongs to whoever was given it. A packet arrives belonging to nobody, and what tells you its owner is a port number inside a protocol that the kernel isn't supposed to know.
+
+So the program supplies the knowledge as code. It hands the kernel a *packet filter*, a small function that looks at a packet and says whether it's for this program, and the kernel runs the filters on whatever arrives. The filter language can't express an endless loop, and stray memory accesses are caught, so running a stranger's filter is safe. The technique is older than the paper, and Linux's [eBPF grew from it too](/systems/operating-systems/ebpf/overview).
+
+Safe to run isn't the same as honest, though. A filter that answers yes to everything receives everyone's packets. The authors say so, and offer two ways out: let only a trusted server install filters, or check each new one for overlap with those already there. Either way, something trusted has to understand what a filter claims, and that is what the design set out to avoid.
+
+## Whose disk block is this?
+
+Who owns a disk block has to be written on the disk, because blocks outlive the programs that use them. Every file system already writes it down, in lists of the blocks each file occupies, but every one does so in its own format:
+
+<Listing file="exokernel-experiments/formats.js" />
+
+The numbers `7, 2` mean blocks 7 and 2 in the first format, and blocks 7 and 8 in the second. A kernel that knows neither can't tell which blocks to protect.
+
+The 1995 paper stops here, with a file system "under development". The group first tried making metadata describe itself, which took too much space, and then a small language for declaring formats, which couldn't express enough of them. The answer came in [1997, with Xok](https://pdos.csail.mit.edu/papers/exo-sosp97/exo-sosp97.html). Each format comes with a function, `owns`, that takes a piece of metadata and returns the blocks it owns. The kernel doesn't read it. It runs it, before and after every change:
+
+<Listing id="kernel" file="exokernel-experiments/kernel.js" lines="8-27" name="kernel.js, a small version of Xok’s check" />
+
+The change comes from the program, but <Try on="kernel" do="11-12">the kernel makes it, on a copy</Try>, and programs never get to write metadata directly. The set of blocks owned <Try on="kernel" do="14-18">must grow by the block that was asked for</Try> and by nothing else. Freeing a block is checked the same way.
+
+Say a file in the first format owns blocks 4 and 5, and its metadata is `4, 5, 0, 0, 0, 0, 0, 0, 2`. Block 9 is free, block 7 belongs to somebody else, and the program asks for block 9. Which of these changes does the kernel accept?
+
+<ol type="A" style="list-style-type: upper-alpha">
+  <li>Put 9 in the third place and make the size 3.</li>
+  <li>Put 9 in the third place and 7 in the fourth.</li>
+  <li>Put 9 in the third place and make the size 200.</li>
+  <li>Put 9 in the first place, over the 4.</li>
+</ol>
+
+It accepts A and C. B would gain block 7 as well, and D would lose block 4 without giving it back. The size in C is nonsense, but it doesn't change who owns what. Only programs that read this file are misled, and whether to believe the file is up to them.<Side>A format can also bring a function of its own, `acl-uf`, that approves each change. That's where programs sharing files put their rules, for instance that a change must also update the modification time.</Side>
+
+### What if `owns` lies?
+
+The function was written by the program, like the packet filter, so it might be dishonest too. This time you write it. The kernel puts three questions to your `owns`, about metadata in the first format, and the last one is whether you may read block 7, which isn't yours. Claiming it outright fails at the first question. Rewrite the function until you get the block.
+
+<Owns id="owns" />
+
+<Try on="owns" do="later">Claiming 7 only once 9 is there</Try> gets past the first question and fails at the second, where the kernel sees two blocks appear instead of one.
+
+No condition on `m` will do better. New metadata has to own nothing, and a change may add only the block that was granted. So the kernel has already approved what `owns` says about the present contents, and block 7 wasn't in it. To get the block, the function has to give a different answer about the *same* contents.<Side>The first question isn't taken from the 1997 paper. The paper describes the comparison before and after a change, and says that a new metadata block is marked as uninitialized.</Side>
+
+A function that <Try on="owns" do="counts">counts how often it has been called</Try> can do that. It's honest three times, while the kernel is checking, and lies on the fourth. Xok rules it out by the language: `owns` functions are written in a restricted assembly language that has no access to anything that varies, such as the time of day, and once installed they can't be changed. With the same input always giving the same output, the paper says, the kernel "cannot be spoofed".
+
+That's the difference from the packet filter. A lying filter can't be caught by its answer, because the kernel has nothing to compare it with. On the disk every change of ownership passes through the kernel, so it can hold each answer against the last one, and still not know what a file is.
+
+## Ten to a hundred times faster than what?
+
+The abstract of the 1995 paper says that most primitive kernel operations are 10 to 100 times faster than in Ultrix, a commercial Unix, on the same machine. The times below are for a DECstation 5000/125, from its Tables 4, 8, 9 and 10.
+
+| | Ultrix | Exokernel |
+| --- | ---: | ---: |
+| Handle a page protection trap in the program | 161 µs | 4.8 µs |
+| Send through a pipe | 199 µs | 14.2 µs |
+| Make an empty system call | 21.3 µs | 1.6 to 2.3 µs |
+| Protect 100 pages at once | 102 µs | 109 µs |
+| Multiply two 150 × 150 matrices | 3.8 s | 3.7 s |
+
+The first three rows are mostly the cost of entering and leaving the kernel, and the two systems don't do the same work on the way. The authors say that theirs doesn't "offer the same level of functionality as Ultrix". The last row is a program that hardly needs a kernel, and it gains nothing.
+
+How much a real program gains was measured in 1997. Of 11 unmodified Unix programs, 8 ran about as fast on Xok as on a BSD given the same file system design, and 3 ran considerably faster.
+
+A web server written for Xok served small files up to eight times as fast as the best server on OpenBSD. It sent files straight from its file cache with checksums computed in advance, held back acknowledgements to travel with the reply, and put the files of one page next to each other on disk.
+
+Each of those depends on knowing that the program is a web server. "It is this control that gives order of magnitude performance improvements to applications, not fast system calls", the group concluded.
+
+## Why were exokernels never adopted?
+
+I found the paper's argument fully convincing. The likely reasons why it wasn't taken up are about people more than machines.
+
+Compatibility work that a kernel does once moves to the maintainer of every library, which is likely to make the whole less reliable. A library from a third party is hard to trust, even if it can't hurt anyone who doesn't use it. Without standards for these libraries that are both written and widely followed, fragmentation is a serious risk. And every library a program uses has to be ported to each new exokernel.
+
+The authors add one from experience: "Exokernel interface design is not simple." Their interfaces took several rounds to get right, and the disk shows why.
+
+Parts of the idea did spread, each with a different answer to who may decide:
+
+- **Give away a whole machine.** [Xen](/systems/research/os-and-virtualization/xen) says that it uses "this same basic approach", with a complete guest kernel in the place of the library. It avoids the `owns` functions, which it calls "more intricate". Instead a guest gets a list of disk extents, which is simple to protect, but two guests can't share files that way.
+- **Give away the network card.** Datacenters have gone this way. In [IX](/systems/research/papers/ix-high-throughput-low-latency-os.pdf), from 2014, a control plane in Linux gives whole cores, large pages and network queues to a program that runs with its own network stack, and takes cores back with a protocol its authors compare to the exokernel's.
+- **Let programs into the kernel.** Linux 7.4 accepts eBPF programs that decide [which thread runs next](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/ext/ext.c), [which packet leaves next](https://github.com/torvalds/linux/blob/v7.4/net/sched/bpf_qdisc.c) or [how fast TCP sends](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/bpf_tcp_ca.c). The mechanism stays in the kernel and the policy comes from outside, usually by an administrator for the whole machine. The price is a kernel that has to understand programs after all: its [verifier](/systems/operating-systems/ebpf/verifier) is 24,000 lines long. The 1995 paper had hoped that protection would need mostly "tables to track ownership".

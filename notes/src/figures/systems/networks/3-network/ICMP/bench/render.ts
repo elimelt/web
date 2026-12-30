@@ -1,7 +1,7 @@
 // Markup for the probe bench: the path with one probe drawn on it, the
 // controls, and what has been sent so far.
 
-import { HOPS, MAX, MIN, OPENING, SERVER, STEP, TTLS, bracket, cut, hop, learn, parse, quote, send, type Answer, type Known, type Shot } from "./model.ts";
+import { HOPS, MAX, MIN, OPENING, SERVER, STEP, TTLS, bracket, cut, hop, learn, parse, quote, send, type Answer, type Known, type Probe, type Shot } from "./model.ts";
 
 const n = (x: number): string => x.toLocaleString("en-US");
 

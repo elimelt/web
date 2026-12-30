@@ -15,59 +15,98 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "Notes on Saltzer, Reed and Clark's end-to-end argument. Functions such as reliability belong at the endpoints, and a lower-level implementation is justified only as a performance optimization."
+description: "Send a file from disk to disk, damage it on the way, and see which checks notice. A reading of Saltzer, Reed and Clark's 1984 paper, with a copy program that checks what the disk really holds."
 sources:
   - title: End-to-End Arguments in System Design (1984)
     url: https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf
     type: paper
+  - title: A Critical Review of "End-to-End Arguments in System Design" (Moors)
+    url: https://www.csd.uoc.gr/~hy435/material/moors.pdf
+    type: paper
+  - title: "Rethinking the Design of the Internet: The End-to-End Arguments vs. the Brave New World (2001)"
+    url: https://www.cs.princeton.edu/courses/archive/spr17/cos598D/NewEnd2End01.pdf
+    type: paper
+  - title: "When the CRC and TCP Checksum Disagree (Stone and Partridge, 2000)"
+    url: https://doi.org/10.1145/347059.347561
+    type: paper
 ---
 
-At MIT, a network of local networks joined by gateways checksummed each packet on every hop. Application programmers assumed from this that transfers were reliable. The data was unprotected while it sat in a gateway's memory, though, and one gateway developed a fault that swapped a pair of bytes about once per million bytes copied. Operating-system source files that passed through it were corrupted although every hop check passed, and their owners repaired them by hand from old printed listings.
+One network at MIT put a checksum on every packet, and each gateway compared it before it passed the packet on. Programmers took this to mean that what arrived was what had been sent. Then source files of an operating system turned up with pairs of bytes in the wrong order.
 
-[Saltzer, Reed and Clark](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf) report this case in support of the end-to-end argument. A function such as reliable delivery can be implemented completely and correctly only with the knowledge and help of the application at the endpoints of a communication system. A lower-level implementation of the same function is therefore justified only as a performance optimization.
+No check had failed. One gateway was faulty: about once in a million bytes, it exchanged two of them while it copied a packet from one buffer to another. The owners had to mend their files by hand, from old listings.
 
-## Where to put a function
+Here is one line of such a file, made up, on its way from disk A to disk B. Each bracket is a check. Its sum is taken at the top and compared at the bottom.
 
-The question is where, in a layered system, to place a function such as error checking, encryption or delivery acknowledgment. Placing it in the lower layers is an attractive option, since every application then obtains it without further work. The paper argues that this placement is usually wrong.
+<E2eReach id="way" />
 
-## Careful file transfer
+Both cables pass their check, with two different sums. The gateway took the second one from the damaged line, so it vouches for the damage.
 
-The paper's running example is careful file transfer from host A to host B. Reliable delivery by the network does not make the transfer correct, because the file can be damaged in places the network never sees:
+## What a check can see
 
-- a disk fault on either host;
-- a bug in the file system or transfer program while it buffers and copies the data;
-- a transient processor or memory error;
-- a crash of either host partway through.
+A check covers the stretch between the place where its sum is taken and the place where it is compared. The gateway lay between two such stretches. A sum that <Try on="way" do="gateway cable host">host A takes and host B compares</Try>, as in TCP, has the gateway inside its stretch and notices.<Side>TCP's sum is [weaker](/systems/networks/2-direct-links/errors#why-ip-still-adds) than the CRC-32 used here, and often left to the network card, which then doesn't cover the way to the card.</Side>
 
-The paper's remedy is an end-to-end check and retry. B stores the file, reads it back, computes a checksum and sends it to A. A compares it with a checksum of the original and restarts the transfer on a mismatch. Since this check must exist anyway, a reliable network is redundant for correctness.
+If the bytes change places <Try on="way" do="memA cable host">in A's own memory</Try>, that happens before the host takes its sum, and both kinds of check agree on the wrong line. Only a sum that the copying program made earlier, when it read the file, <Try on="way" do="memA cable host disk">catches this one</Try>.
 
-The same reasoning applies to delivery acknowledgment, encryption, duplicate suppression, FIFO ordering and transaction management. The ARPANET, for example, returned a "Request for Next Message" (RFNM) to the sender once a message reached the destination host. The sender usually needs to know whether the destination application acted on the message, and only that application can report it. Encryption in the network leaves the data in cleartext inside the destination host, and the application must still authenticate the message itself.
+This check runs from disk to disk. <Try on="way" do="cable1 disk">Even alone</Try>, it notices practically any damage on the way.
 
-## When a lower layer should repeat the function
+Saltzer, Reed and Clark made this an [argument about design](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf) in 1984. Only the programs at the two ends can make sure that a file arrived as it was. A check inside the network can't replace theirs. What it can do is save work, as "a performance enhancement".
 
-The cost of the endpoint check grows with the error rate below it. Consider a file of 1,000 packets crossing a link that loses each packet independently with probability $p$. Suppose the only recovery is the end-to-end check, which resends the whole file. A transfer then succeeds with probability $(1-p)^{1000}$.
+The paper measured nothing: its evidence is one faulty gateway and a list of examples. The counting came in 2000. On links that had good checks of their own, [Stone and Partridge](https://doi.org/10.1145/347059.347561) found that between 1 packet in 1,100 and 1 in 32,000 still failed TCP's check. Most of the damage must have been done inside hosts and routers.
 
-- At $p = 0.001$ this is $0.37$, so the expected number of attempts is about $2.7$. The endpoint check alone is adequate.
-- At $p = 0.01$ it is $4.3 \times 10^{-5}$, so the expected number of attempts is about $23{,}000$, or roughly $2.3 \times 10^7$ packet transmissions. If the link instead retransmits each lost packet itself, the expected count is $1000/0.99 \approx 1{,}010$ transmissions.
+Even the longest check has a beginning. If <Try on="way" do="diskA cable host disk">disk A had already lost the right line</Try>, all sums agree on the wrong one. The paper's answer is to store a checksum with the file when it is written, for later readers to compare.
 
-On lossy links, hop-by-hop recovery is a performance optimization, and the endpoint check remains for everything else. In [[systems/networks/2-direct-links/wireless|802.11]], for example, receivers acknowledge every frame and senders retransmit at the link layer, beneath the end-to-end recovery of [[systems/networks/4-transport/TCP|TCP]].
+## Why check in the middle at all
 
-The simulation below places faults and checks on the components of a transfer from disk A to disk B. With hop checksums on both links and a gateway that damages packets in its memory, most files arrive damaged although every hop check passes, as in the MIT case. The end-to-end check removes the undetected damage at the price of whole-file retries, and on a link that loses 1% of packets, link retransmission reduces the transmissions per file from about $2.3 \times 10^7$ to about 1,010.
+Damage the line on <Try on="way" do="cable2 cable disk">a cable that has its own check</Try>, and one packet crosses that cable again. Take the cable's check away, and <Try on="way" do="cable2 disk">the whole file is sent again</Try>. A long file may never get through: if one packet in 100 comes to harm, all 1,000 packets of a file arrive unharmed about once in 23,000 tries.
 
-<E2eCheckPath />
+The ends can do better without help, if they [send again only what is missing](/systems/networks/2-direct-links/retransmission), as TCP does. What do repairs on the links add to that? Take ten links in a row that lose equally often, and count how many a packet crosses before it has arrived. Without losses that is ten.
 
-The paper names the costs of such a mechanism. Every application using the layer bears its overhead, including those that do not need it, and the lower layer has less information than the application about what recovery is worth.
+| Each link loses | Crossings if the ends repair | Crossings if every link repairs | Saved |
+| --- | --- | --- | --- |
+| 1 in 100 | 10.6 | 10.1 | 4% |
+| 1 in 10 | 18.7 | 11.1 | 41% |
+| 3 in 10 | 114.7 | 14.3 | 88% |
 
-What counts as an endpoint depends on the application. For a real-time voice call, low-level retransmission is counterproductive, because a late packet is no better than a lost one. The end-to-end check is the listener, who can ask the speaker to repeat a phrase. For voice mail, where delay does not matter, reliable delivery is useful.
+When the ends repair, a packet lost on the last link has crossed the other nine for nothing. At 1 in 100, one try in ten fails somewhere on the way. At 1 in 10, two out of three do. So the Internet [leaves repairs to the ends](/systems/research/networking/internet-design-philosophy#ask-little-of-the-networks) where losses are rare, and a link that loses a lot, such as [Wi-Fi](/systems/networks/2-direct-links/wireless), makes its own.
 
-Relying only on endpoint checks has costs of its own. An error is detected only after the corrupted data has crossed the whole path. The failure is also observed far from the component that caused it, and the faulty hop is then harder to locate.
+A check on a cable also says which cable is at fault. A check between disks would have told the owners at MIT that something was wrong, but not where.
 
-## Sources
+But everybody on the link pays for its repairs, even those who'd rather do without. [A call](/systems/networks/5-application/overview) has little use for a packet that arrives late.
 
-- J. H. Saltzer, D. P. Reed and D. D. Clark, [End-to-End Arguments in System Design](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf), *ACM Transactions on Computer Systems* 2(4):277–288, November 1984. An earlier version appeared at the 2nd International Conference on Distributed Computing Systems in 1981.
+## Where the end is
 
-## Related notes
+To check from disk to disk, the program at B has to read the file back from its disk. But the kernel keeps what was just written in memory, and answers reads from there. Here, Linux 6.18 wrote a file, and then we exchanged two of its bytes on the disk itself.
 
-- [[systems/research/networking/internet-design-philosophy|Design Philosophy of DARPA Internet Protocols]]
-- [[systems/research/design-principles/hints-for-computer-system-design|Hints for Computer System Design]]
-- [[systems/networks/2-direct-links/retransmission|Automatic Repeat reQuest (ARQ)]]
+| B reads the file | and finds | Sum |
+| --- | --- | --- |
+| as usual | `mode = 0644;` | the same |
+| after the kernel has dropped its copy | `mode = 0464;` | differs |
+
+So the usual check ends in B's memory. This program asks the kernel to drop its copy first:
+
+<Listing id="copy" file="end-to-end-arguments-in-sys-design-experiments/careful_copy.py" lines="9-35" name="careful_copy.py" />
+
+With the same damage done to its first copy, it noticed and copied the file again. But <Try on="copy" do="13-16">the request</Try> is only advice. When another program had the file mapped, the kernel kept its copy without a word, and the check passed. Many drives have a memory of their own, too. To get past both, read the file after the machine has been switched off and on.
+
+## Other jobs with the same shape
+
+A network can also promise never to deliver a packet twice. But a program that sends an order and gets no answer will send it again, and to the network that is a new message. Only the program at the other end can see that it is [the same order](/systems/distributed-systems/foundations/RPC#whose-id-is-it). Since it has to look for repeats anyway, it catches the network's too.
+
+The ARPANET returned a receipt for every message that had reached the other machine. But programs wanted to hear "I did it", which only the other program can say, and once it has said so, the network's receipt is one message too many. The authors' own storage system halved its messages by doing without.
+
+A network that encrypts protects the data only inside itself. On the last steps to the program somebody could still change it, so the program has to check for itself who wrote it.
+
+## When you can't trust the other end
+
+The paper mostly takes for granted that both ends want the same thing. Often they don't. When the network is full, TCP relies on every sender to [slow down](/systems/networks/4-transport/tcp), and one that ignores this gains at the others' expense. Tim Moors [concluded](https://www.csd.uoc.gr/~hy435/material/moors.pdf) that this job belongs in the network, because it can't trust the ends to do it.
+
+In 2001 Clark himself, [with Marjory Blumenthal](https://www.cs.princeton.edu/courses/archive/spr17/cos598D/NewEnd2End01.pdf), saw "less and less reason to believe that we can trust other end-points to behave as desired". Then a check in the middle, such as a firewall, does more than save work: it stops what the other end should never have sent.
+
+<details>
+<summary>How the numbers were made</summary>
+
+The figure computes real CRC-32 sums and shows their first four digits. The table assumes independent losses and acknowledgements that never get lost. The bytes on the disk were exchanged in a 16 MB ext4 image, underneath the mounted file. No real drive failed.
+
+[Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/research/networking/end-to-end-arguments-in-sys-design-experiments)
+
+</details>
