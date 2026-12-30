@@ -14,9 +14,9 @@ authors:
   - claude-opus-5-5
 ---
 
-These notes cover how a kernel isolates programs from each other and from itself, and the interface through which programs request its services. A program runs directly on the processor, but it can reach a disk, another program or the kernel's memory only through the kernel.
+These notes cover how a kernel isolates programs from each other and from itself, and the interface through which programs request its services.
 
-They follow chapters 1 to 3 of [*Operating Systems: Principles and Practice*](/systems/operating-systems/reference). In each chapter's section, the first note covers the chapter and the others build on it. The three chapter notes are meant to be read in order.
+They follow chapters 1 to 3 of [*Operating Systems: Principles and Practice*](/systems/operating-systems/reference). The first note under each chapter covers the chapter itself, and the others build on it. Read the three chapter notes in order.
 
 <span id="1-what-the-system-is-for"></span>
 
@@ -28,7 +28,7 @@ They follow chapters 1 to 3 of [*Operating Systems: Principles and Practice*](/s
 
 ## Chapter 2: isolation and entry into the kernel
 
-- [The Kernel Abstraction](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction): what the kernel must replace, check or copy at a system call, shown on a small kernel and in Linux, with signals and the measured cost of a crossing.
+- [The Kernel Abstraction](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction): what the kernel must replace, check or copy at a system call, in a small kernel and in Linux, and the measured cost of entering it.
 - [Hardware Modes](/systems/operating-systems/kernels-and-processes/kernel-abstraction): the privilege check in x86 processors, and which instructions run, fault or are ignored in user mode.
 - [Components of an OS](/systems/operating-systems/kernels-and-processes/components): monolithic kernels and microkernels, and the measured cost of a file system that runs in a process.
 
@@ -45,10 +45,10 @@ They follow chapters 1 to 3 of [*Operating Systems: Principles and Practice*](/s
 
 ## Preemption and scheduling in Linux
 
-- [Kernel Preemption](/systems/operating-systems/kernels-and-processes/kernel-preemption): where Linux can take the CPU from a task that is running kernel code, and how long a woken task waits under each preemption model. It assumes the chapter 2 note.
+- [Kernel Preemption](/systems/operating-systems/kernels-and-processes/kernel-preemption): where Linux can take the CPU from a task that is running kernel code, and how long a woken task waits. It assumes the chapter 2 note.
 - [Linux Scheduler Internals](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals): how EEVDF chooses the next task, with bandwidth limits, load balancing and `sched_ext`. It assumes [uniprocessor scheduling](/systems/scheduling/1-single-resource/uniprocessor-scheduling).
 
 ## Related notes
 
 - [Threads](/systems/operating-systems/concurrency/4-concurrency-and-threads): chapter 4 of the book.
-- [Operating systems papers](/systems/research/os-and-virtualization): Unix, the exokernel, Xen and the multikernel, four designs that differ in what the kernel contains.
+- [Operating systems papers](/systems/research/os-and-virtualization): Unix, the exokernel, Xen and the multikernel.
