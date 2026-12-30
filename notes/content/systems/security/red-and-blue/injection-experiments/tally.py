@@ -1,6 +1,6 @@
-"""Somebody who knows the words of the language, but not the query, types
-every row of up to six of them into the title search. What does the joined
-query become? Writes tally.json."""
+"""Passes every sequence of one to six words of the query language to the
+title search and counts how the concatenated query parses: as intended,
+as an error, or as a different tree. Writes tally.json."""
 import itertools
 import json
 

@@ -75,19 +75,19 @@ function tree(n: Node, mine: (t: Token) => boolean, passed: string | null): stri
 }
 
 function finds(found: number[]): string {
-  if (!found.length) return `<p class="finds"><span>Finds</span> nothing</p>`;
+  if (!found.length) return `<p class="finds"><span>Results:</span> none</p>`;
   const items = found.map((i) => {
     const [owner, title] = RECIPES[i];
     return owner === "mira" ? `<li>${esc(title)}</li>` : `<li class="other">${esc(title)}, <b>${owner}’s</b></li>`;
   });
-  return `<div class="finds"><span>Finds</span><ul>${items.join("")}</ul></div>`;
+  return `<div class="finds"><span>Results:</span><ul>${items.join("")}</ul></div>`;
 }
 
 export function said(s: Ask): string {
   const l = joined(s);
-  const filter = !s.clean ? "" : l.taken ? `The filter took out ${l.taken} character${l.taken > 1 ? "s" : ""}. ` : "The filter had nothing to take out. ";
-  if (!("tree" in l.parsed)) return `${filter}No tree. The parser stops at character ${l.parsed.at + 1}, and nothing runs.`;
-  return filter + (l.planned ? "The planned tree." : "Not the planned tree: the visitor wrote part of it.");
+  const filter = !s.clean ? "" : l.taken ? `The filter removed ${l.taken} character${l.taken > 1 ? "s" : ""}. ` : "The filter removed nothing. ";
+  if (!("tree" in l.parsed)) return `${filter}Syntax error at character ${l.parsed.at + 1}. The query does not run.`;
+  return filter + (l.planned ? "Intended parse tree." : "Changed parse tree: part of it comes from the input.");
 }
 
 export function trees(s: Ask): string {
@@ -101,26 +101,26 @@ export function trees(s: Ask): string {
   if ("at" in l.parsed && !parts.join("").includes(`class="stop"`)) parts[2] += `<b class="stop">end</b>`;
   const mine = (t: Token) => t.from >= l.from && t.from < l.to;
   const r = bound(s);
-  return `<section class="joined"><h4>Joined into the text</h4>
+  return `<section class="joined"><h4>Concatenated into the query</h4>
 <p class="query"><code>${parts[0]}<mark>${parts[1]}</mark>${parts[2]}</code></p>
-<div class="tree">${"tree" in l.parsed ? tree(l.parsed.tree, mine, null) : `<p class="no">no tree</p>`}</div>
+<div class="tree">${"tree" in l.parsed ? tree(l.parsed.tree, mine, null) : `<p class="no">no parse tree</p>`}</div>
 <p class="said">${said(s)}</p>
 ${finds(l.found)}</section>
-<section class="passed"><h4>Passed as a value</h4>
+<section class="passed"><h4>Passed as a bound parameter</h4>
 <p class="query"><code>${esc(PLANS[s.place])}</code><br><code>? = <mark>${esc(r.value)}</mark></code></p>
 <div class="tree">${tree(r.tree, () => false, r.value)}</div>
-<p class="said">The planned tree.${r.refused ? " But the input isn’t a number, so it can’t fill this placeholder, and nothing runs." : ""}</p>
+<p class="said">Intended parse tree.${r.refused ? " The input is not a number, so it is rejected and the query does not run." : ""}</p>
 ${finds(r.found)}</section>`;
 }
 
-const TABS: Record<Place, string> = { title: "Title has", year: "Newer than" };
+const TABS: Record<Place, string> = { title: "Search by title", year: "Search by year" };
 
 export function render(s: Ask, off = false): string {
   const dis = off ? " disabled" : "";
   return `<div class="ask">
-<div class="tabs" role="group" aria-label="Which search box">${(Object.keys(TABS) as Place[]).map((p) => `<button type="button" data-place="${p}" aria-pressed="${p === s.place}"${dis}>${TABS[p]}</button>`).join("")}</div>
-<input type="text" name="typed" value="${esc(s.typed)}" maxlength="60" aria-label="What the visitor types" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"${dis}>
-<label><input type="checkbox" name="clean"${s.clean ? " checked" : ""}${dis}> Filter the joined one: take out <code>[</code> and <code>]</code></label>
+<div class="tabs" role="group" aria-label="Search function">${(Object.keys(TABS) as Place[]).map((p) => `<button type="button" data-place="${p}" aria-pressed="${p === s.place}"${dis}>${TABS[p]}</button>`).join("")}</div>
+<input type="text" name="typed" value="${esc(s.typed)}" maxlength="60" aria-label="Search input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"${dis}>
+<label><input type="checkbox" name="clean"${s.clean ? " checked" : ""}${dis}> Remove <code>[</code> and <code>]</code> from the input (concatenated query only)</label>
 </div>
 <div class="pair" data-part="pair">${trees(s)}</div>
 <p class="live" data-part="live" aria-live="polite"></p>`;
