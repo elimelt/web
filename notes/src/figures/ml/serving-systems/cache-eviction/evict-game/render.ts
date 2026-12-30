@@ -25,16 +25,18 @@ const sizeIn = (s: Stay): number => REQUESTS.filter((r, k) => r.who === s.who &&
 export function rowsHtml(b: Board): string {
   const now = REQUESTS[b.now].at;
   const seen = NAMES.filter((who) => REQUESTS.findIndex((r) => r.who === who) <= b.now);
-  const unseen = NAMES.length - seen.length; // their rows stay empty, so the page below doesn't move
+  const unseen = NAMES.length - seen.length; // their rows are kept free, so the page below doesn't move
   const left = N - 1 - b.now;
-  const rest = unseen ? `<p class="eg-rest" style="--rows:${unseen}">${left} more prompts to come</p>` : "";
+  // What is still to come lies covered, in its own columns.
+  const words = left > 3 ? `${left} more prompts to come` : "";
+  const rest = `${unseen ? `<div class="eg-free" style="--rows:${unseen}"></div>` : ""}${left ? `<p class="eg-rest" style="--left:${left}">${words}</p>` : ""}`;
   return seen.map((who) => {
     const held = b.held.get(who);
     const can = b.choices.includes(who);
     const silence = held && !b.over ? now - REQUESTS[held.last].at : 0;
     const label = can ? `Drop ${who}: ${held!.size} thousand tokens, ${held!.uses === 1 ? "one prompt" : `${held!.uses} prompts`}, silent for ${spoken(silence)}` : "";
     const name = can
-      ? `<button type="button" class="eg-name" data-drop="${who}" aria-label="${label}"><b>${who}</b><small>${clock(silence)}</small></button>`
+      ? `<button type="button" class="eg-name" data-drop="${who}" aria-label="${label}"><b>${who}</b><small>${held!.size}k</small><small>${clock(silence)}</small><i>×</i></button>`
       : `<span class="eg-name"><b>${who}</b>${!b.over && held ? "<small>now</small>" : ""}</span>`;
     const bands = b.stays
       .filter((s) => s.who === who)
@@ -53,7 +55,7 @@ export function rowsHtml(b: Board): string {
 export function render(): string {
   const b = board([]);
   return `<p class="eg-status" data-part="status" aria-live="polite">${statusHtml(b)}</p>
-<p class="eg-head" aria-hidden="true"><span>silent for</span><span>prompts in order, in thousand tokens</span></p>
+<p class="eg-head" aria-hidden="true"><span>size, silent for</span><span>prompts in order, in thousand tokens</span></p>
 <div class="eg-board" data-part="rows" style="--n:${N}">${rowsHtml(b)}</div>
-<p class="eg-foot"><span class="eg-key"><i class="eg-computed"></i> read <i class="eg-reused"></i> reused <i class="eg-held"></i> in memory, thicker for more tokens <i class="eg-x">×</i> dropped</span><button type="button" name="again" hidden>Start over</button></p>`;
+<p class="eg-foot"><span class="eg-key"><i class="eg-computed"></i> computed <i class="eg-reused"></i> reused <i class="eg-held"></i> in memory, thicker for more tokens <i class="eg-x">×</i> dropped</span><button type="button" name="again" hidden>Start over</button></p>`;
 }
