@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Every CPU picks its next thread without asking the others, and a parallel program can lose half its speed to one busy thread because of it. With measurements on Linux 6.18, queues per CPU, spinning, gang scheduling, space sharing and deadlines.
+description: What a parallel program loses when each CPU schedules its own queue independently. Per-CPU run queues, spinning, gang scheduling, space sharing and earliest deadline first on two processors, with measurements on Linux 6.18.
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 7"
     url: https://ospp.cs.washington.edu/
@@ -36,114 +36,130 @@ sources:
     type: paper
 ---
 
-Split a loop over two threads, pin each to a CPU of its own, and let them meet at a barrier after every millisecond of work. Two thousand such steps took 2.3 seconds on a Linux machine. Then an unrelated thread that never sleeps was started on one of the two CPUs. It got half of that CPU, which is a quarter of what the loop had. How long did the loop take now?
+Two thousand 1 ms steps of a two-thread loop, with a barrier after every step, took 2.3 seconds on a Linux machine with each thread pinned to its own CPU. With an unrelated busy thread on one of the two CPUs, the same loop took 4.6 seconds. The busy thread received a quarter of the total CPU time, and the program ran at half speed.
 
 <Company id="company" />
 
-It took 4.6 seconds, twice as long. While the other thread has its turn, the thread it displaced can't finish its step, and the partner on the free CPU has nothing to do until it does.
+During the busy thread's turns, the displaced thread cannot finish its step, and the other CPU's thread waits idle at the barrier. Adding CPUs does not reduce this loss. With <Try on="company" do="16">sixteen CPUs</Try> the busy thread takes 3% of the machine, and the program still runs at half speed.<Side>Two CPUs were measured. The lanes are a model with turns of 4 ms.</Side>
 
-More CPUs don't dilute the loss. With <Try on="company" do="16">sixteen of them</Try> the other thread takes 3% of the machine, and the program still runs at half speed.<Side>Two CPUs were measured. The lanes are a model with turns of 4 ms.</Side>
+Each CPU divides its time fairly between the threads in its own queue, without regard to which threads on other CPUs wait for them. This is **oblivious scheduling**, the default for parallel programs on Linux.
 
-Both CPUs did their job. Each divides its time fairly between the threads in its own queue, and nothing tells it that a thread on another CPU is waiting for one of them. That is **oblivious scheduling**, and it is what a parallel program gets on Linux.
+<span id="whatever-the-others-wait-for"></span>
 
-## Whatever the others wait for
+## Programs that stall when one thread loses its CPU
 
-A barrier makes the loss easy to see, but any program stalls when the thread that loses its CPU is one the others need.
+Any program stalls when other threads need the one that lost its CPU:
 
-| Program | What stalls it |
+| Program | Effect of a descheduled thread |
 | --- | --- |
-| Phases with a barrier between them, like the loop or MapReduce | [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload\|One thread late in a phase]] holds up all of the next phase |
-| Producers and consumers, like a shell pipeline | The slowest link sets the pace of the chain |
+| Phases separated by barriers, such as the loop or MapReduce | [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload\|One late thread]] delays the whole next phase |
+| Producers and consumers, such as a shell pipeline | The slowest stage limits the throughput |
 | Tasks that depend on each other | A pause in the longest chain delays the end by as much |
-| Threads that share a lock | Everyone who wants the lock waits out its holder's absence |
+| Threads that share a lock | Every thread that needs the lock waits until its holder runs again |
 
-If its holder loses the CPU, a lock meant to be held for 100 ns is held for several milliseconds. In [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|a benchmark of locks]] that go to the next thread in line, whether it is running or not, six threads on four CPUs got about 250 times less done than four. Programs whose threads block for I/O often start more of them than there are CPUs, so that none stands idle, and so run that risk even with the machine to themselves.
+A lock meant to be held for 100 ns is held for several milliseconds if its holder loses the CPU. In [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|a benchmark of locks]] that go to the next waiting thread even if it isn't running, six threads on four CPUs completed about 1/250 of the work that four completed. A program that runs more threads than CPUs, which is common when threads block for I/O, can cause this without competing programs.
 
-## A queue for each CPU
+<span id="a-queue-for-each-cpu"></span>
 
-If all CPUs took their next thread from one queue, [[systems/scheduling/0-foundations/queueing-theory#Four slow servers or one fast one|none would ever stand idle while a thread waited]]. But the queue needs a lock, and a CPU that gets the lock must first fetch [[hardware/computer-architecture/multiprocessors-cache-coherence|the cache lines that the last one wrote]]. A thread would also continue on whichever CPU came free, away from its cached data.
+## Per-CPU run queues
 
-What this costs depends on how often a CPU has to choose. Suppose each choice holds the lock for a time $c$, and the chosen thread then runs for $r$. The lock can't keep more CPUs busy than
+With one queue for all CPUs, [[systems/scheduling/0-foundations/queueing-theory#Four slow servers or one fast one|no CPU is idle while a thread waits]]. The queue needs a lock, however, and a CPU that acquires it must first fetch [[hardware/computer-architecture/multiprocessors-cache-coherence|the cache lines that the previous holder wrote]]. A thread would also resume on whichever CPU became free, away from its cached data.
+
+The cost of the lock depends on how often each CPU chooses a thread. If each choice holds the lock for a time $c$ and the thread then runs for $r$, the lock can keep at most $N$ CPUs busy:
 
 $$
 N = \frac{r + c}{c}
 $$
 
-Choosing touches a few cache lines that other CPUs share. On the test machine a load from the shared cache took 53 ns, so four of them make $c$ about 0.21 µs. If threads run for 4 ms at a time, the lock would be enough for some 19,000 CPUs. If they run for 10 µs and then sleep, so that waking them takes the lock once more, it is full at about 25.<Side>An estimate from one latency, not a measurement of a queue. Lines that another CPU has just written usually take longer to fetch, which would make $c$ larger and both limits lower.</Side>
+On the test machine a load from the shared cache took 53 ns. If a choice touches four cache lines shared with other CPUs, $c$ is about 0.21 µs. When threads run for 4 ms at a time, the lock is saturated at about 19,000 CPUs. When they run for 10 µs and then sleep, waking them takes the lock once more, and it is saturated at about 25.<Side>Lines that another CPU has just written usually take longer to fetch, which would lower both limits.</Side>
 
-Refilling a cache is likewise cheap if the thread then runs for 4 ms, and ruinous if it runs for 0.1. A thread that finds 1 MiB of its data only in the shared cache, and needs its 16,384 lines one after another at 53 ns each, spends about 0.9 ms on it.
+The cost of refilling a cache also has to be compared with the run time. If 1 MiB of a thread's data is only in the shared cache, loading its 16,384 lines one after another takes about 0.9 ms, against runs of 4 ms or 0.1 ms.
 
-One queue can be good enough where turns are long. [An example scheduler](https://gbmc.googlesource.com/linux/+/refs/heads/master/tools/sched_ext/scx_simple.bpf.c) in the Linux source expects to work reasonably well with one, on CPUs that share an L3 cache. The kernel's own scheduler also has to serve threads that run for microseconds, and [keeps a queue per CPU](https://people.ece.ubc.ca/~sasha/papers/eurosys16-final29.pdf) so that a switch needs no shared lock.
+[An example scheduler](https://gbmc.googlesource.com/linux/+/refs/heads/master/tools/sched_ext/scx_simple.bpf.c) in the Linux source uses a single queue, and is expected to work reasonably well on CPUs that share an L3 cache. The kernel's own scheduler also serves threads that run for microseconds. It [keeps a queue per CPU](https://people.ece.ubc.ca/~sasha/papers/eurosys16-final29.pdf), so a switch needs no shared lock.
 
-Separate queues bring back the idle CPU next to a waiting thread. A thread normally returns to the CPU where it last ran, which is called **affinity**, but a CPU about to go idle may pull it over. Fetching the data again for 0.9 ms is better than waiting up to 4 ms for someone's turn to end.
+With separate queues, a CPU can be idle while a thread waits elsewhere. A thread normally returns to the CPU where it last ran, which is called **affinity**, but a CPU about to go idle may pull it over. Refilling the cache for 0.9 ms is faster than waiting up to 4 ms for a turn to end.
 
-Two copies of the loop on the same two CPUs show what pulling is worth. With all four threads pinned, both copies were done after 5.0 seconds. When Linux could move them it took 4.3, because a CPU whose thread went to sleep at a barrier could take another.
+Two copies of the loop on the same two CPUs took 5.0 seconds with all threads pinned. When Linux could move threads they took 4.3, because a CPU whose thread slept at a barrier could take another.
 
-On a machine with several sockets, a thread that moves also leaves [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|its memory behind]]. A program that splits its work into small tasks can move those between its threads instead, by [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing]].
+A thread that moves to another socket also leaves [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|its memory behind]]. A program that splits its work into small tasks can instead move tasks between its threads by [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing]].
 
-## Looking busy
+<span id="looking-busy"></span>
 
-The threads so far slept at the barrier. Going to sleep and being woken takes a trip into the kernel each time, so many parallel programs spin instead. This is the other barrier of the experiment:
+## Spinning at a barrier
+
+The threads above sleep at the barrier. Sleeping and waking each require a trip into the kernel, so many parallel programs spin instead, as in the experiment's second barrier:
 
 <Listing id="barrier" file="multiprocessor-scheduling-experiments/bsp.c" lines="33-42" name="bsp.c, the program that was measured" />
 
-The last thread to arrive flips `sense`, and the others watch it in <Try on="barrier" do="39-40">a loop</Try>. To the kernel they are working. They keep their CPUs until their turns are over, while the other program could have used the time, and a CPU that is never idle doesn't go looking for the thread that everyone is waiting for.
+The last thread to arrive flips `sense`, and the others poll it in <Try on="barrier" do="39-40">a loop</Try>. The kernel cannot distinguish this polling from useful work. Spinning threads keep their CPUs until their turns end, although the other program could use the time. Their CPUs are never idle, so they also do not pull over the thread that the others wait for.
 
-With spinning barriers the two copies took 6.8 seconds pinned and 7.2 when free to move, instead of 5.0 and 4.3. The loss can be far larger. A bug [found in Linux in 2016](https://people.ece.ubc.ca/~sasha/papers/eurosys16-final29.pdf) could leave 64 threads on 8 of a machine's 64 CPUs after a core had been switched off and on. A benchmark that spins on locks and barriers then took 138 times as long. Having an eighth of the CPUs explains a factor of 8, and spinning accounts for the rest.
+With spinning barriers the two copies took 6.8 seconds pinned and 7.2 when free to move.
 
-How much is lost depends on when each CPU switches from one program to the other. Below, both CPUs give program A and program B turns of 4 ms. Slide the turns of CPU 2 until both programs finish as early as they can.<Side>Linux asks for turns of 2.1 ms on four CPUs, but [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|ends them only when its timer ticks]], here every 4 ms.</Side>
+A bug [found in Linux in 2016](https://people.ece.ubc.ca/~sasha/papers/eurosys16-final29.pdf) could leave 64 threads on 8 of a machine's 64 CPUs after a core had been switched off and on. A benchmark that spins on locks and barriers then took 138 times as long. Having an eighth of the CPUs explains a factor of 8, and spinning the rest.
+
+<span id="lining-up-the-turns"></span>
+
+## Gang scheduling
+
+The loss from spinning depends on when each CPU switches from one program to the other. Below, both CPUs alternate between programs A and B in turns of 4 ms, and the slider delays the switches of CPU 2.<Side>Linux asks for turns of 2.1 ms on four CPUs, but [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|ends them only when its timer ticks]], here every 4 ms.</Side> With <Try on="turns" do="1ms 4">opposite turns</Try>, the two programs together take twice as long as one after the other.
 
 <Turns id="turns" />
 
-## Lining up the turns
+When <Try on="turns" do="1ms 0">both CPUs switch together</Try>, each program has either both of its threads running or neither, and no thread spins for a partner that is off its CPU. An offset of up to a millisecond adds no time either, because a thread that is briefly alone still has its own step to finish. Deliberately switching all threads of a program together is **gang scheduling** or, by [Ousterhout's name for it](https://www.cse.huji.ac.il/~feit/papers/Cosched95IJPP.pdf), coscheduling.
 
-The programs finish earliest when <Try on="turns" do="1ms 0">both CPUs switch together</Try>. Each program then has both of its threads running or neither, and nobody spins for a partner that is off its CPU. An offset of up to a millisecond costs nothing either, since a thread that is briefly alone still has its own step to finish. Doing this on purpose is **gang scheduling** or, by [Ousterhout's name for it](https://www.cse.huji.ac.il/~feit/papers/Cosched95IJPP.pdf), coscheduling.
+With opposite turns, a thread that gets its CPU finishes the step that its partner left open, does its half of the next one, and spins for the remaining 2 ms. With <Try on="turns" do="1ms 1.6">an offset between 1 and 2 ms</Try>, three steps are completed in the time of four, and the programs need 1.33 times as long.
 
-When the turns are <Try on="turns" do="1ms 4">opposite</Try>, a thread that gets its CPU finishes the step its partner left open and does its half of the next one. That is 2 ms of work, and it spins for the other 2. With <Try on="turns" do="1ms 1.6">an offset between 1 and 2 ms</Try> three steps get done where four could have been, and the programs need 1.33 times as long.
+Four of the five recorded runs with pinned threads needed between 1.45 and 1.6 times as long, which no fixed offset produces in the model. Their offset may have changed during the run.
 
-Four of the five recorded runs with pinned threads needed between 1.45 and 1.6 times as long, which no offset gives. Perhaps their offset changed on the way. Linux doesn't coordinate the two CPUs, but turns mostly end at a timer tick, and in a later log both CPUs ticked together, so the second switched either with the first or a whole turn after it. In two of five logged runs it went from one to the other about every 18 ms. In the other three the turns stayed opposite for almost nine tenths of the time or more.<Side>[`switches.c`](./multiprocessor-scheduling-experiments/switches.c) did the logging, on a machine with the same kernel version and with other work running. The timed runs didn't record their turns. The hollow dots are runs where Linux could move threads, which the model leaves out.</Side>
+Linux doesn't coordinate the two CPUs, but turns mostly end at a timer tick. In a later log both CPUs ticked together, so their turns were either aligned or opposite. Two of the five logged runs alternated between these states about every 18 ms, and the other three stayed opposite for almost nine tenths of the time or more.<Side>[`switches.c`](./multiprocessor-scheduling-experiments/switches.c) logged the turns on a machine with the same kernel version and with other work running. The timed runs didn't record them.</Side>
 
-With <Try on="turns" do="10ms 4">10 ms of work</Try> between barriers the offset stops mattering, and nine of the ten recorded runs were within about 10% of running in turn. A step is now longer than a turn, so a thread whose partner is away still has work of its own. With 0.1 ms of work, opposite turns would cost a factor of 20 in this model.
+With <Try on="turns" do="10ms 4">10 ms of work</Try> between barriers, a step is longer than a turn, so a thread whose partner is off its CPU still has work of its own. The offset then has almost no effect, and nine of the ten recorded runs were within about 10% of running in turn. With 0.1 ms of work, opposite turns would cost a factor of 20 in this model.
 
-A guest's kernel in a virtual machine also spins on locks as if all its CPUs were always running. [VMware's ESX](https://www.vmware.com/files/pdf/techpaper/VMW_vSphere41_cpu_schedule_ESX.pdf) therefore watches how far a guest's CPUs run apart. Since version 4 it stops the ones that got too far ahead until the others have caught up.
+A virtual machine's kernel also spins on locks as if all its CPUs were running. [VMware's ESX](https://www.vmware.com/files/pdf/techpaper/VMW_vSphere41_cpu_schedule_ESX.pdf) therefore measures how far a guest's CPUs run apart, and since version 4 stops those too far ahead until the others catch up.
 
-A cheaper defence is to spin for a while and then sleep. GCC's OpenMP library [spins 300,000 times](https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html) by default, and only 100 times if it has started more threads than there are CPUs. Two programs that each have a thread on every CPU both take the long spin, because neither sees the other.
+Spinning for a limited time and then sleeping also reduces the loss. GCC's OpenMP library [spins 300,000 times](https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html) by default, and only 100 times if it has started more threads than there are CPUs. It counts only its own threads, so two programs with a thread on every CPU both use the long spin.
 
-## A CPU each
+<span id="a-cpu-each"></span>
 
-Two programs don't have to take turns at all. Suppose both are 90% parallel and the machine has 8 CPUs. Would you give each program all eight for half of the time, or four of them for all of it?
+## Space sharing
 
-[[systems/performance/amdahl-gustafson-scalability|Amdahl's law]] says that eight CPUs run such a program 4.7 times as fast as one, which is 2.35 times if it has them half the time. Four CPUs run it 3.1 times as fast, and both programs finish 24% sooner. The second four add less than the first four did.
+**Space sharing** gives each program its own CPUs instead of turns. Suppose two programs are each 90% parallel and the machine has 8 CPUs. By [[systems/performance/amdahl-gustafson-scalability|Amdahl's law]], eight CPUs run such a program 4.7 times as fast as one, or 2.35 times if it has them half the time. Four CPUs run it 3.1 times as fast, so both programs finish 24% sooner with four CPUs each.
 
-This is **space sharing**. The measured loop is fully parallel, so a CPU each could only save the time spent waiting at barriers. As a single thread on its own CPU, each program took 4.2 to 4.5 seconds, against 6.8 for pinned threads that spin. Threads that slept at the barrier and were free to move did as well, with 4.3.
+The measured loop is fully parallel, so space sharing could only save the time spent waiting at barriers. With a CPU each, the programs took 4.2 to 4.5 seconds, against 6.8 for pinned threads that spin and 4.3 for threads that sleep and are free to move.
+
+`taskset` divides the CPUs between two programs, but any other thread may still run on them:
 
 ```sh
 taskset -c 0-3 ./a &
 taskset -c 4-7 ./b &
 ```
 
-These commands divide the CPUs between the two programs, but `taskset` only limits what it starts. Any other thread may still come and take turns. To reserve CPUs for a program, make its cgroup [a partition of its own](https://docs.kernel.org/admin-guide/cgroup-v2.html): list the CPUs in `cpuset.cpus`, then write `root` to `cpuset.cpus.partition`.
+To reserve CPUs, make the program's cgroup [a partition of its own](https://docs.kernel.org/admin-guide/cgroup-v2.html): list the CPUs in `cpuset.cpus`, then write `root` to `cpuset.cpus.partition`.
 
-A fixed division wastes CPUs when one program has less to do. If it is to change, each program has to hear when it gains or loses a CPU. With **scheduler activations**, [Anderson and others](https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf) had the kernel [[systems/operating-systems/concurrency/4-concurrency-and-threads|call a function in the program]] at each such change. The program then decides which of its threads runs next, and one that lost its CPU while holding a lock can go first.
+A fixed division wastes CPUs when one program has less to do. If the division changes, each program has to be notified when it gains or loses a CPU. With **scheduler activations**, [Anderson and others](https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf) had the kernel [[systems/operating-systems/concurrency/4-concurrency-and-threads|call a function in the program]] at each such change. The program then chooses which of its threads runs next, and can start with one that lost its CPU while holding a lock.
 
-In their 1992 paper, two copies of an N-body program ran on six processors, which allows each a speedup of 3. With ordinary kernel threads each reached 1.29, and with activations 2.45.
+In their 1992 paper, two copies of an N-body program ran on six processors, which allows each a speedup of 3. Each reached 1.29 with ordinary kernel threads and 2.45 with activations.
 
-## A deadline with two processors
+<span id="a-deadline-with-two-processors"></span>
 
-One queue for all processors has a failure of its own, when work has to be done by a certain time. On one processor, running [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|the job with the earliest deadline]] first meets all deadlines whenever any order can. Now take two processors. Tasks A and B need 2 ms in every 10, and C needs 10 ms in every 11.
+## Earliest deadline first on two processors
+
+On one processor, running [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|the job with the earliest deadline]] first meets all deadlines whenever any order can. With one queue for two processors, it can miss a deadline at 65% of the capacity. Suppose tasks A and B need 2 ms in every 10, and C needs 10 ms in every 11.
 
 <Deadline id="deadline" />
 
-A and B are due first, so they get both processors, and C can't make up the lost time by running on two at once. The three tasks are only 65% of what the processors can do. With shorter A and B and a tighter C, the same miss happens at just over half, and with $m$ processors at just over $1/m$ ([Dhall and Liu](https://doi.org/10.1287/opre.26.1.127)).
+A and B are due first, so they get both processors. C starts at 2 ms and finishes at 12, a millisecond late, because it cannot run on two processors at once. With shorter A and B and a tighter C, the same miss happens at just over half of the capacity, and with $m$ processors at just over $1/m$ ([Dhall and Liu](https://doi.org/10.1287/opre.26.1.127)).
 
-A processor of its own saves C's deadline, but dividing tasks among processors is a packing problem. Three tasks that each need slightly more than half a processor don't fit on two. Linux's `SCHED_DEADLINE` treats all CPUs as if they shared one queue, unless cpusets split them. It would accept A, B and C, since it takes tasks up to 95% of the CPUs, and [promises only that lateness stays bounded](https://docs.kernel.org/scheduler/sched-deadline.html).
+C meets its deadline on a processor of its own. Dividing tasks among processors is a packing problem, however: three tasks that each need slightly more than half a processor don't fit on two.
+
+Linux's `SCHED_DEADLINE` treats all CPUs as if they shared one queue, unless cpusets split them. It accepts tasks up to 95% of the CPUs' capacity, which would include A, B and C, and [guarantees only that lateness stays bounded](https://docs.kernel.org/scheduler/sched-deadline.html).
 
 <details>
 <summary>Machine, method and all results</summary>
 
-**Machine.** A shared virtual machine with 4 virtual CPUs (Intel Xeon, 2.3 GHz, KVM), 48 KiB of L1 data cache and 2 MiB of L2 per CPU, one L3 and one NUMA node, Linux 6.18.44, GCC 13.3 with `-O2`. Timed runs used CPUs 2 and 3, which the figures call 1 and 2. They may be two halves of one core, since [a thread that moved between them](./multiprocessor-scheduling-experiments/summary.txt) still read 256 KiB at the speed of the L2 cache. Other processes could run there too.
+**Machine.** A shared virtual machine with 4 virtual CPUs (Intel Xeon, 2.3 GHz, KVM), 48 KiB of L1 data cache and 2 MiB of L2 per CPU, one L3 and one NUMA node, Linux 6.18.44, GCC 13.3 with `-O2`. Timed runs used CPUs 2 and 3, which the figures call 1 and 2. Other processes could run there too. The two may be halves of one core, because [a thread that moved between them](./multiprocessor-scheduling-experiments/summary.txt) still read 256 KiB at the speed of the L2 cache.
 
-**The loop** is [`bsp.c`](./multiprocessor-scheduling-experiments/bsp.c): a million dependent multiply-adds per thread and step, about 1.03 ms. The sleeping barrier is glibc's `pthread_barrier_wait`. [`run_bsp.sh`](./multiprocessor-scheduling-experiments/run_bsp.sh) ran every case five times, interleaved, in December 2026. The unrelated thread was only run beside pinned threads.
+**The loop** is [`bsp.c`](./multiprocessor-scheduling-experiments/bsp.c): a million dependent multiply-adds per thread and step, about 1.03 ms. The sleeping barrier is glibc's `pthread_barrier_wait`. [`run_bsp.sh`](./multiprocessor-scheduling-experiments/run_bsp.sh) ran every case five times, interleaved, in December 2026. The unrelated thread was run only with pinned threads.
 
 Seconds for 2,000 steps of 1 ms and for 200 steps of 10 ms, median of five, with the range. For two programs the row is the first of them.
 
