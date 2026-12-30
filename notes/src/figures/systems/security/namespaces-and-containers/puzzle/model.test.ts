@@ -43,7 +43,7 @@ test("what the text says of the figure's states", () => {
 });
 
 test("what the text and its table say of containers", () => {
-  const got = (run: keyof typeof containers.runs, c: string) => (containers.runs[run].commands as Record<string, [number, string]>)[c];
+  const got = (run: keyof typeof containers.runs, c: string) => (containers.runs[run].commands as unknown as Record<string, [number, string]>)[c];
   const table: [string, boolean, boolean, boolean, boolean][] = [
     // command, Docker, Docker remapped, then both again with SYS_ADMIN
     ["hostname box", false, false, true, true],
