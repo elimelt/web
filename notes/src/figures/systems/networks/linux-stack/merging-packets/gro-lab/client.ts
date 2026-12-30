@@ -1,4 +1,4 @@
-// Drag a packet or the poll's end, or move it with the arrow keys; the three
+// Drag a packet or the batch's end, or move it with the arrow keys; the three
 // boxes change the packet touched last.
 
 import { define, enable, part } from "#lib/figure.ts";

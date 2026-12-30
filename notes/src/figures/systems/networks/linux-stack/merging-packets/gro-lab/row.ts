@@ -1,5 +1,5 @@
 // The row the reader edits: eight packets in the order they were sent, moved
-// about, and a mark where the poll ends.
+// about, and a mark where the batch (one poll of the card) ends.
 
 import { type Buffer, type Packet, POLL_ENDS, PSH, receive } from "./model.ts";
 
@@ -72,9 +72,9 @@ export function bars(row: Row): Bar[] {
       short: () => `${say(last)} is short`,
       gap: () => `${say(by)} isn’t next`,
       bigger: () => `${say(by)} is bigger`,
-      poll: () => "poll is over",
+      poll: () => "batch is over",
     }[b.why as string]!();
-    // Whatever comes after the mark belongs to the next poll, which ends with the row.
+    // Whatever comes after the mark belongs to the next batch, which ends with the row.
     const closed = b.why !== "poll" ? (by < 0 ? last : by) : last < end ? end : row.length;
     return { columns, closed, other: (row[columns[0]] as Tile).other, why };
   });

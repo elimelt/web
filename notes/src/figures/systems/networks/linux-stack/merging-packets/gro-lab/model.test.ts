@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { type Packet, POLL_ENDS, receive } from "./model.ts";
-import { OPENING } from "./render.ts";
+import { barsHtml, OPENING } from "./render.ts";
 import { bars, move, names, read, type Row, write } from "./row.ts";
 
 const lab = "content/systems/networks/linux-stack/merging-packets-experiments/";
@@ -68,4 +68,11 @@ test("three moves are the fewest that leave eight packets in eight buffers", () 
 test("a state reads and writes back", () => {
   for (const state of lines("figure-states.txt")) assert.equal(write(read(state)), state);
   assert.deepEqual([...names(read("1 2b 3h 4bp |")).values()], ["1", "a", "2", "b"]);
+});
+
+test("a mark inside the row draws the end of both batches", () => {
+  const lines = (state: string) => barsHtml(read(state), 5).match(/gl-poll/g)!.length;
+  assert.equal(lines(OPENING), 1);
+  assert.equal(lines("1 2 3 4 | 5 6 7 8"), 2);
+  assert.deepEqual(bars(read("1 2 3 4 | 5 6 7 8")).map((b) => [b.why, b.closed]), [["batch is over", 4], ["batch is over", 9]]);
 });

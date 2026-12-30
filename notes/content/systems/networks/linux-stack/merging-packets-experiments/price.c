@@ -13,11 +13,12 @@
  * To end a buffer every k packets, the IP identification skips a number
  * there. GRO minds, and nothing after it looks at that field.
  *
- * Usage: price <tap> <cpu> <k> <batches> [swap=<n>] [off] [sum]
+ * Usage: price <tap> <cpu> <k> <batches> [swap=<n>] [off] [sum] [trunc]
  *   swap  exchange two neighbours in n of the 15 threes of each 45 instead,
  *         so that 1, 3, 5, 15 swaps make 4, 10, 16, 45 buffers
  *   off   switch GRO off
  *   sum   leave the TCP checksums for the kernel to verify, as if the card hadn't
+ *   trunc the reader calls recv with MSG_TRUNC, which discards the bytes uncopied
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -51,7 +52,7 @@
 static unsigned char mac[6];
 static unsigned ack_of, tsval;
 static unsigned short id, port;
-static int checked = 1, tap;
+static int checked = 1, trunc, tap;
 static long long total, reader_ns;
 static sem_t all_read;
 
@@ -140,7 +141,7 @@ static void *reader(void *arg)
 	sem_post(&all_read);
 	start = mine();
 	while (got < total) {
-		int n = recv(s, buf, sizeof buf, 0);
+		int n = recv(s, buf, sizeof buf, trunc);
 		if (n <= 0) err(1, "recv");
 		got += n;
 		if (got % (BATCH * MSS) == 0) { reader_ns = mine() - start; sem_post(&all_read); }
@@ -181,6 +182,7 @@ int main(int argc, char **argv)
 		if (!strcmp(argv[i], "off")) off = 1;
 	 	if (!strncmp(argv[i], "swap=", 5)) swap = atoi(argv[i] + 5);
 		if (!strcmp(argv[i], "sum")) checked = 0;
+		if (!strcmp(argv[i], "trunc")) trunc = MSG_TRUNC;
 	}
 	tap = open("/dev/net/tun", O_RDWR | O_NONBLOCK);
 	strcpy(r.ifr_name, dev);
@@ -245,7 +247,7 @@ int main(int argc, char **argv)
 		acks += answers(0, NULL);
 	}
 	double packets = (double)(batches - warm) * BATCH;
-	printf("{\"k\":%d,\"swap\":%d,\"off\":%d,\"sum\":%d,\"cpu\":%.1f,\"wall\":%.1f,\"acks\":%.2f}\n", k, swap, off, !checked,
+	printf("{\"k\":%d,\"swap\":%d,\"off\":%d,\"sum\":%d,\"trunc\":%d,\"cpu\":%.1f,\"wall\":%.1f,\"acks\":%.2f}\n", k, swap, off, !checked, !!trunc,
 	       (cpu_time(napi) - n0 + reader_ns - r0) / packets, wall / packets, acks / (packets / BATCH));
 	return 0;
 }

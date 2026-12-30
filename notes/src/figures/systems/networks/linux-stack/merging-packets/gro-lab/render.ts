@@ -17,7 +17,7 @@ export function rowHtml(row: Row, chosen: number, live: boolean): string {
   return row
     .map((t, i) => {
       const place = `place ${i + 1} of ${row.length}. Arrow keys move it.`;
-      if (t === "end") return `<li><button type="button" class="gl-end" data-id="end" aria-label="End of the poll, ${place}"${off}><span>poll ends</span></button></li>`;
+      if (t === "end") return `<li><button type="button" class="gl-end" data-id="end" aria-label="End of the batch, ${place}"${off}><span>batch<br>ends</span></button></li>`;
       const about = [t.other && "other connection", t.half && "half size", t.push && "push flag"].filter(Boolean).join(", ");
       return `<li><button type="button" class="gl-tile${kind(t)}" data-id="${t.sent}" aria-pressed="${t.sent === chosen}" aria-label="Packet ${name.get(t.sent)}${about && `, ${about}`}, ${place}"${off}><i>${name.get(t.sent)}</i></button></li>`;
     })
@@ -26,7 +26,10 @@ export function rowHtml(row: Row, chosen: number, live: boolean): string {
 
 export function barsHtml(row: Row, chosen: number): string {
   const name = names(row);
-  const line = `<div class="gl-poll" style="left:${(((row.indexOf("end") + 0.5) / 9) * TIME).toFixed(2)}%"></div>`;
+  const mark = row.indexOf("end");
+  const at = (column: number) => `<div class="gl-poll" style="left:${((column / 9) * TIME).toFixed(2)}%"></div>`;
+  // Packets after the mark are a second batch, which ends where the row does.
+  const line = at(mark + 0.5) + (mark < row.length - 1 ? at(row.length) : "");
   return (
     line +
     bars(row)
@@ -57,13 +60,13 @@ export function spoken(row: Row): string {
   return `${all.length} buffer${all.length === 1 ? "" : "s"}: ${all.map((b) => `${b.columns.map((c) => name.get((row[c] as Tile).sent)).join(" ")}, ${b.why}`).join("; ")}.`;
 }
 
-export const chosenHtml = (row: Row, chosen: number): string => `Packet <b>${names(row).get(chosen)}</b>`;
+export const chosenHtml = (row: Row, chosen: number): string => `Make packet <b>${names(row).get(chosen)}</b>`;
 
 const box = (name: string, label: string) => `<label><input type="checkbox" name="${name}" disabled> ${label}</label>`;
 
 export function render(row: Row): string {
   return `<div class="gl-top"><ol class="gl-row" data-part="row">${rowHtml(row, CHOSEN, false)}</ol><span class="gl-count" data-part="count">${countHtml(row)}</span></div>
 <div class="gl-bars" data-part="bars" aria-hidden="true">${barsHtml(row, CHOSEN)}</div>
-<div class="gl-set"><span data-part="chosen">${chosenHtml(row, CHOSEN)}</span>${box("other", "other connection")}${box("half", "half size")}${box("push", "push flag")}</div>
+<div class="gl-set"><span data-part="chosen">${chosenHtml(row, CHOSEN)}</span>${box("other", "another connection’s")}${box("half", "half size")}${box("push", "carry a push flag")}</div>
 <p class="gl-say" data-part="say" aria-live="polite">${spoken(row)}</p>`;
 }

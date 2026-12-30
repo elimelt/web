@@ -20,13 +20,14 @@ ip -n $n neigh add 10.77.9.9 lladdr 02:00:00:00:09:09 dev out0
 ip netns exec $n sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward
   echo 0 > /proc/sys/net/ipv4/conf/all/rp_filter; echo 0 > /proc/sys/net/ipv4/conf/in0/rp_filter'
 node sequences.mjs > rows.txt
-ip netns exec $n $t/gro in0 2 out0 < rows.txt > buffers.txt
+ip netns exec $n $t/gro in0 2 out0 < rows.txt > buffers.txt 2> forwarded.txt
 (cd $notes; node $OLDPWD/figure-rows.mjs states) > figure-states.txt
 (cd $notes; node $OLDPWD/figure-rows.mjs rows) | ip netns exec $n $t/gro in0 2 out0 > figure-buffers.txt
 ip netns del $n
 
 # What a buffer costs. Alone on the machine, please.
 ./price.sh $t/price 9 > price.jsonl
+./price.sh $t/price 9 copy > copy.jsonl
 
 # The fields of the sk_buffs of a connection with 45, 9 and 1 packets a buffer.
 for k in 45 9 1; do
