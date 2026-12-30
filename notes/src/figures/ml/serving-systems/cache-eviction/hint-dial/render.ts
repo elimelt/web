@@ -25,7 +25,7 @@ export function areas(row: number[]): { more: string; less: string } {
   return out;
 }
 
-export const say = (step: number): string => (LEVELS[step] ? `wrong for ${LEVELS[step]}% of requests` : "always right");
+export const say = (step: number): string => (LEVELS[step] ? `wrong for ${LEVELS[step]}% of requests` : "always correct");
 
 export function chartSvg({ kind, step }: State): string {
   const row = told(kind, step);
@@ -46,11 +46,11 @@ export function render(): string {
   const { kind, step } = START;
   const radio = (k: Kind, words: string) => `<label><input type="radio" name="hint-kind" value="${k}"${k === kind ? " checked" : ""} disabled> ${words}</label>`;
   return `<fieldset class="hd-controls"><legend>A block marked “yes”</legend>
-<div class="hd-kinds">${radio("ranks", "stays until nothing else is left")}${radio("lapses", "counts as five minutes younger")}</div>
+<div class="hd-kinds">${radio("ranks", "is evicted last")}${radio("lapses", "counts as five minutes younger")}</div>
 <label class="hd-slider"><span>The mark is <output name="level">${say(step)}</output></span><input type="range" name="step" min="0" max="${LEVELS.length - 1}" step="1" value="${step}" aria-label="How often the mark is wrong" aria-valuetext="${say(step)}" disabled></label></fieldset>
-<div class="hd-plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-part="chart" role="img" aria-label="Share of prompt tokens reused against memory, for LRU, for LRU with marks and for the best possible rule">${chartSvg(START)}</svg>
+<div class="hd-plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-part="chart" role="img" aria-label="Share of prompt tokens reused against memory, for LRU, for LRU with marks and for the optimal policy">${chartSvg(START)}</svg>
 ${[0.2, 0.4, 0.6].map((s) => `<small class="hd-tick" style="top:${labelTop(s)}">${s * 100}%${s === 0.6 ? " of tokens reused" : ""}</small>`).join("")}
-<p class="hd-key"><span class="hd-key-best">best possible</span><span class="hd-key-told">LRU with marks</span><span class="hd-key-lru">LRU alone</span></p></div>
+<p class="hd-key"><span class="hd-key-best">optimal</span><span class="hd-key-told">LRU with marks</span><span class="hd-key-lru">LRU alone</span></p></div>
 <p class="hd-x" aria-hidden="true">size of the memory</p>
 <div class="hd-axis" aria-hidden="true">${SIZES.map((g) => `<span>${memory(g).replace(" ", " <i>")}</i></span>`).join("")}</div>
 <div class="hd-gains" data-part="gains" role="img" aria-label="Points gained over LRU at each size">${gainsHtml(START)}</div>

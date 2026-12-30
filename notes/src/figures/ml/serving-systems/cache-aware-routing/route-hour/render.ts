@@ -6,11 +6,11 @@ import data from "./data.json" with { type: "json" };
 
 export type Rule = keyof typeof data.rules;
 export const RULES: [Rule, string][] = [
-  ["longest", "the longest match"],
-  ["turns", "each server in turn"],
-  ["home2", "a home by 2 blocks"],
-  ["home8", "a home by 8 blocks"],
-  ["home32", "a home by 32 blocks"],
+  ["longest", "longest match"],
+  ["turns", "round robin"],
+  ["home2", "hash of 2 blocks"],
+  ["home8", "hash of 8 blocks"],
+  ["home32", "hash of 32 blocks"],
 ];
 export const START: Rule = "longest";
 /** The longest day of reading any rule gives one server sets the scale. */
@@ -30,7 +30,7 @@ export function meters(rule: Rule): string {
     `<div class="rh-meter"><b>${name}</b><span class="rh-track"><i class="${kind}" style="width:${pc(Math.min(1, part))}"></i></span><span>${text}</span></div>`;
   return (
     one("Different blocks stored", s.kept, `${count(r.kept)} of ${count(data.pooled.kept)}`, "rh-kept") +
-    one("Tokens reused", s.found, `${pc(r.reuse)}, where one big cache gets ${pc(data.pooled.reuse)}`, "rh-reused")
+    one("Tokens reused", s.found, `${pc(r.reuse)}, one combined cache: ${pc(data.pooled.reuse)}`, "rh-reused")
   );
 }
 
@@ -61,7 +61,7 @@ export function summary(rule: Rule): string {
 export function render(): string {
   const radio = ([key, text]: [Rule, string]) =>
     `<label><input type="radio" name="route-hour-rule" value="${key}"${key === START ? " checked" : ""} disabled><span>${text}</span></label>`;
-  return `<fieldset class="rh-rules"><legend>Send each prompt to</legend>${RULES.map(radio).join("")}</fieldset>
+  return `<fieldset class="rh-rules"><legend>Choose each server by</legend>${RULES.map(radio).join("")}</fieldset>
 <div data-part="meters">${meters(START)}</div>
 <div class="rh-row rh-head"><span class="rh-name">Server</span><span>Hours of reading</span><span>Ten messages of one conversation</span></div>
 <div data-part="rows">${rows(START)}</div>

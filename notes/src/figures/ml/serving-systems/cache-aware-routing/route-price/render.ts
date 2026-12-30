@@ -31,11 +31,11 @@ export function render(): string {
   const columns = [0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6].map((l) => `<text class="rp-text" x="${x(l).toFixed(1)}" y="${H - BOX.bottom + 17}" text-anchor="middle">${Math.round(l * 100)}%</text>`).join("");
   return `<label class="rp-slider"><span>Price of a queued block <output name="price">${price(START)}</output></span><input type="range" name="step" min="0" max="${PRICES.length - 1}" step="1" value="${START}" aria-label="Price of a queued block, in matched blocks" aria-valuetext="${price(START)}" disabled></label>
 <p class="rp-state" data-part="state">${state(START)}</p>
-<svg class="rp-plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mean wait against load, on a logarithmic scale. Turns and the shortest queue pass a minute before 120% load, a home before 160%. A price of 1 has the lowest wait of the four up to 140% and passes the homes after that.">
+<svg class="rp-plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mean wait against load, on a logarithmic scale. Round robin and the shortest queue pass a minute before 120% load, hashing before 160%. A price of 1 has the lowest wait of the four up to 140% and passes hashing after that.">
 ${rows}${columns}<line class="rp-here" x1="${x(data.load).toFixed(1)}" x2="${x(data.load).toFixed(1)}" y1="${BOX.top}" y2="${H - BOX.bottom}"/>
 ${still(data.turns, "rp-turns")}${still(QUEUE.waits, "rp-queue")}${still(data.home, "rp-home")}
 <g data-part="moving">${moving(START)}</g>
-${name(0.78, 10, "in turn", "", "end")}${name(1.225, 100, "shortest", "rp-by-queue")}${name(1.225, 68, "queue", "rp-by-queue")}${name(0.905, 3.4, "homes", "rp-by-home", "end")}
+${name(0.78, 10, "round robin", "", "end")}${name(1.225, 100, "shortest", "rp-by-queue")}${name(1.225, 68, "queue", "rp-by-queue")}${name(0.905, 3.4, "hash", "rp-by-home", "end")}
 <text class="rp-text" x="${(x(data.load) - 5).toFixed(1)}" y="${BOX.top + 26}" text-anchor="end">the recorded hour</text>
 <text class="rp-text" x="${((BOX.left + W - BOX.right) / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle">Load</text></svg>
 <p class="rp-foot">Mean wait until a prompt has been read, on a logarithmic scale. Load is all tokens that arrive, as a share of what the eight servers could read with nothing reused; it is changed by playing the hour slower or faster. Simulated.</p>`;

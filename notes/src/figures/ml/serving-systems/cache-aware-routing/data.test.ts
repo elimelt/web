@@ -28,7 +28,7 @@ test("the hour: work, reuse and room add up", () => {
   near(hour.rules.turns.reuse, measured.rules["in turn"].reuse, 0.0001);
 });
 
-test("a home by two blocks never moves the conversation, by eight it settles", () => {
+test("a hash of two blocks never moves the conversation, with eight it settles", () => {
   const where = (r: "home2" | "home8" | "home32"): number[] => hour.rules[r].talk.map((x) => x[0]);
   assert.equal(new Set(where("home2")).size, 1);
   assert.equal(new Set(where("home8").slice(0, 5)).size, 4);
