@@ -73,7 +73,7 @@ define("book-shelf", (root) => {
   const toggle = (b: HTMLButtonElement) => {
     if (!shelf) return;
     const i = Number(b.value);
-    const w = weight.map((x) => (x > 0 ? 1 : 0));
+    const w = weight.map((x): number => (x > 0 ? 1 : 0));
     w[i] = 1 - w[i];
     const n = w.filter(Boolean).length;
     // The slider follows only while the covered books are the oldest ones.

@@ -50,8 +50,8 @@ export function render(): string {
   const n = o.books.length;
   const tabs = READERS.map((r, k) => `<label><input type="radio" name="reader" value="${r.reader}"${k ? "" : " checked"} disabled><span>${esc(r.next)}</span></label>`).join("");
   return `<div class="bs-tabs" role="radiogroup" aria-label="Reader, by the book they liked next"><span>The next book:</span>${tabs}</div>
+<p class="bs-key">Each book is a spine, the oldest at the top left. <i></i> Blue is its vote for the next book.</p>
 <div class="bs-shelf" data-part="shelf" role="group" aria-label="Books this reader liked, oldest first">${spines(o.books, o.forNext, false)}</div>
-<p class="bs-key"><span>oldest first</span><span><i></i> how strongly a book votes for the next one</span></p>
 <label class="bs-cover"><span>Cover from the oldest</span><input type="range" name="cover" min="0" max="${n - 1}" step="1" value="0" disabled><output name="open">${coverText(0, n)}</output></label>
 <p class="bs-verdict" data-part="verdict" aria-live="polite">${verdict(o.view as View, READERS[0].next)}</p>
 <ol class="bs-list" data-part="list">${list(o.view as View, o.top)}</ol>`;

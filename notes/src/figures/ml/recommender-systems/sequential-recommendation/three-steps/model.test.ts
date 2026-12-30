@@ -21,13 +21,13 @@ test("the text's weights: a book with 2 readers and one with 50, from a reader o
   assert.ok(Math.abs(step(g, 0, 0) - 0.5) < 1e-12 && Math.abs(step(g, 0, 1) - 0.1) < 1e-12);
 });
 
-test("Persuasion wins with one voice against two, and loses once Ana has read more", () => {
+test("Persuasion wins with one voice against two, and loses once Mei has read more", () => {
   const a = scores(STATES.start);
   const names = STATES.start.books;
   assert.equal(names[best(a)!.book], "Persuasion");
   assert.equal(a[1].walks.length, 1);
   assert.equal(a[names.indexOf("It")].walks.length, 2);
-  const b = scores(STATES["ana-reads-more"]);
+  const b = scores(STATES["mei-reads-more"]);
   assert.notEqual(names[best(b)!.book], "Persuasion");
   assert.ok(b[1].score < a[1].score / 1.5);
 });

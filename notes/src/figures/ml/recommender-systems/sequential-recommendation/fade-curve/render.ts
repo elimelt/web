@@ -5,7 +5,7 @@ import data from "./data.json" with { type: "json" };
 
 const W = 560;
 const H = 270;
-const L = 34;
+const L = 46;
 const R = 16;
 const T = 14;
 const B = 46;
@@ -39,7 +39,7 @@ export function render(): string {
   const top = (a: number[]) => a.indexOf(Math.max(...a));
   return `<p class="fc-title">Readers whose next book is in the top ten</p>
 <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="With every book counted alike ${cosine[0]}% of next books are in the top ten. The share rises to ${Math.max(...cosine)}% as old books fade faster, and falls to ${cosine.at(-1)}% when little but the last book counts. In shuffled histories it only falls.">
-${grid}${ticks}<text class="fc-axis" x="${f((X(null) + X(0.25)) / 2)}" y="${H - 6}">a book’s weight halves after this many newer ones</text>
+${grid}${ticks}<text class="fc-axis" x="${f((X(null) + X(0.25)) / 2)}" y="${H - 6}">half-life in books: the shorter, the faster the past fades</text>
 ${line("ease", ease, "fitted similarity", 3, -6, -10, "end")}${line("shuffled", shuffled, "cosine, histories shuffled", 11, 0, 20, "end")}${line("cosine", cosine, "cosine", 5, 12, 10)}
 ${mark("cosine", 0, cosine[0], false)}${mark("ease", 0, ease[0])}${mark("cosine", top(cosine), cosine[top(cosine)], false)}${mark("ease", top(ease), ease[top(ease)])}
 </svg>`;

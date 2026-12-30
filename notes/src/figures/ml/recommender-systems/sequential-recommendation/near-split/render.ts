@@ -1,33 +1,42 @@
-// 100 readers as a square: one column per group, as wide as the group and as
-// high as its hit rate. Area is readers, from data.json (measure.py).
+// 100 readers as two bands, each as tall as its group is large and filled as
+// far as its hit rate. Area is hits, from data.json (measure.py).
 
 import data from "./data.json" with { type: "json" };
 
-const W = 560;
-const H = 300;
-const L = 38;
-const T = 10;
-const B = 26;
-const w = W - L - 6;
-const h = H - T - B;
+const W = 360;
+const L = 2;
+const w = W - 2 * L;
+/** Height of all 100 readers. */
+const ALL = 190;
+const NEAR = 24;
+const GAP = 34;
 const f = (x: number): string => x.toFixed(1);
-const y = (p: number): number => T + h * (1 - p);
 const pc = (x: number): string => `${(100 * x).toFixed(x < 0.1 ? 1 : 0)}%`;
+
+interface Group {
+  share: number;
+  flat: number;
+  fade: number;
+}
 
 export function render(): string {
   const { near, other } = data;
-  const cut = L + w * near.share;
-  const column = (x0: number, x1: number, g: { flat: number; fade: number }) =>
-    `<rect class="ns-room" x="${f(x0)}" y="${T}" width="${f(x1 - x0)}" height="${h}"/><rect class="ns-gain" x="${f(x0)}" y="${f(y(g.fade))}" width="${f(x1 - x0)}" height="${f(h * (g.fade - g.flat))}"/><rect class="ns-flat" x="${f(x0)}" y="${f(y(g.flat))}" width="${f(x1 - x0)}" height="${f(h * g.flat)}"/>`;
-  const say = (x: number, at: number, g: { flat: number; fade: number }, lines: string[]) =>
-    lines.map((t, i) => `<text class="${i ? "ns-more" : "ns-name"}" x="${f(x)}" y="${f(at + 17 * i)}">${t}</text>`).join("") +
-    `<text class="ns-more" x="${f(x)}" y="${f(at + 17 * lines.length + 5)}"><tspan>${pc(g.flat)}</tspan> with every book alike, <tspan class="ns-blue">${pc(g.fade)}</tspan> with the fade</text>`;
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Of 100 readers, ${Math.round(100 * near.share)} go on to a book by the author or from the series they have just read. For them the fade lifts the hit rate from ${pc(near.flat)} to ${pc(near.fade)}, for the others from ${pc(other.flat)} to ${pc(other.fade)}.">
-${column(L, cut, near)}${column(cut + 2, L + w, other)}
-<text class="ns-tick" x="${L - 6}" y="${T + 10}" text-anchor="end">100%</text><text class="ns-tick" x="${L - 6}" y="${T + h}" text-anchor="end">0</text>
-${say(cut + 16, 62, near, ["The same author or series again", `${Math.round(100 * near.share)} readers of 100`])}
-${say(cut + 16, y(other.fade) - 66, other, ["Something else", `the other ${Math.round(100 * other.share)}`])}
-<path class="ns-lead" d="M${f(cut + 12)} 57H${f(cut - 8)}"/>
-<text class="ns-tick" x="${L}" y="${H - 8}">Width is readers, height is the share whose next book is in the top ten, so area is hits.</text>
+  const nearH = ALL * near.share;
+  const otherY = NEAR + nearH + GAP;
+  const otherH = ALL * other.share;
+  const H = otherY + otherH + 20;
+  const band = (y: number, h: number, g: Group, name: string) =>
+    `<text class="ns-name" x="${L}" y="${f(y - 8)}">${name}<tspan class="ns-more" dx="6">${Math.round(100 * g.share)} readers in 100</tspan></text>
+<rect class="ns-room" x="${L}" y="${f(y)}" width="${w}" height="${f(h)}"/><rect class="ns-flat" x="${L}" y="${f(y)}" width="${f(w * g.flat)}" height="${f(h)}"/><rect class="ns-gain" x="${f(L + w * g.flat)}" y="${f(y)}" width="${f(w * (g.fade - g.flat))}" height="${f(h)}"/>`;
+  const value = (x: number, y: number, g: Group) =>
+    `<text class="ns-value" x="${f(x)}" y="${f(y)}">${pc(g.flat)} <tspan class="ns-more">to</tspan> <tspan class="ns-blue">${pc(g.fade)}</tspan></text>`;
+  return `<p class="ns-title">Readers whose next book is in the top ten</p>
+<p class="ns-key"><span><i class="ns-grey"></i> every book alike</span><span><i></i> added by the fade</span></p>
+<svg viewBox="0 0 ${W} ${f(H)}" role="img" aria-label="Of 100 readers, ${Math.round(100 * near.share)} go on with the same author or series. For them the fade lifts the hit rate from ${pc(near.flat)} to ${pc(near.fade)}, for the others from ${pc(other.flat)} to ${pc(other.fade)}.">
+${band(NEAR, nearH, near, "Same author or series")}
+${band(otherY, otherH, other, "Something else")}
+<text class="ns-in" x="${f(L + w * near.flat + 10)}" y="${f(NEAR + nearH / 2 + 5)}">${pc(near.flat)} to ${pc(near.fade)}</text>
+${value(L + w * other.fade + 10, otherY + otherH / 2 + 5, other)}
+<text class="ns-tick" x="${L}" y="${f(H - 4)}">0</text><text class="ns-tick" x="${W - L}" y="${f(H - 4)}" text-anchor="end">all of them</text>
 </svg>`;
 }

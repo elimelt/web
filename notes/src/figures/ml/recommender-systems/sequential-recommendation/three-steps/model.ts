@@ -57,10 +57,10 @@ const BOOKS = ["Emma", "Persuasion", "Dune", "It", "Carrie", "Circe"];
 /** Made-up readers. */
 const LIKES: Record<string, string> = {
   You: "Emma Dune",
-  Ana: "Emma Persuasion",
-  Ben: "Dune It Carrie Circe",
-  Cy: "Dune It",
-  Dee: "It Carrie",
+  Mei: "Emma Persuasion",
+  Raj: "Dune It Carrie Circe",
+  Zoe: "Dune It",
+  Lea: "It Carrie",
 };
 
 export function example(change: Record<string, string> = {}): Graph {
@@ -71,5 +71,5 @@ export function example(change: Record<string, string> = {}): Graph {
 /** States the text names. */
 export const STATES: Record<string, Graph> = {
   start: example(),
-  "ana-reads-more": example({ Ana: "Emma Persuasion It Carrie Circe" }),
+  "mei-reads-more": example({ Mei: "Emma Persuasion It Carrie Circe" }),
 };
