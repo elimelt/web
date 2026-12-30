@@ -8,38 +8,37 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: Index of the notes on what an operating system is, how the kernel isolates processes, the system call interface, and kernel objects and handles.
+description: "Three chapter notes to read in order, on what an operating system is for, how a program enters the kernel and what it can ask for there, and seven notes that go further into one of them."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Dual-mode operation lets the kernel, the part of the operating system that runs with full hardware privilege, isolate processes from each other and from itself. The kernel exposes its services through system calls, which validate their arguments before acting on them. A process is the unit of isolation: an address space, CPU state, and the kernel resources it holds through handles.
+A program runs directly on the processor, and yet it can't touch a disk, another program or the kernel unless the kernel lets it. These notes say why that is wanted, how it is enforced, and what a program can ask for instead.
 
-Chapters 1 to 3 of *Operating Systems: Principles and Practice* (OSPP), read in order, give the main line. Each section pairs a chapter with lecture notes on its topic, which go into more mechanical detail, such as where x86 and MIPS store the current mode or what a handle table contains.
+They follow chapters 1 to 3 of [*Operating Systems: Principles and Practice*](/systems/operating-systems/reference). Read the three chapter notes, in bold, in order. The notes listed under a chapter build on it.
 
-## What an operating system is
+## 1. What the system is for
 
-- [[systems/operating-systems/kernels-and-processes/1-introductions|What Is an Operating System?]]: OSPP chapter 1 on the roles of an operating system, virtualization and design goals, with answers to the chapter's design exercises.
-- [[systems/operating-systems/kernels-and-processes/components|Components of an OS]]: the services an OS provides, and monolithic, layered and microkernel structures compared.
+**[What Is an Operating System?](/systems/operating-systems/kernels-and-processes/1-introductions)** How much of one could you delete if every program were correct and every user honest? With my answers from 2023 to the chapter's exercises.
 
-## Dual-mode operation
+## 2. Crossing into the kernel
 
-- [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|The Kernel Abstraction]]: OSPP chapter 2 on dual-mode isolation, mode transfer on x86, system call validation, and the same mechanisms applied to booting and virtual machines.
-- [[systems/operating-systems/kernels-and-processes/kernel-abstraction|Hardware Modes]]: what the hardware restricts in user mode, how the CPU enters and leaves kernel mode, and where the mode is stored on x86 and MIPS.
-- [[systems/operating-systems/kernels-and-processes/kernel-preemption|Kernel Preemption in Linux]]: where Linux can switch away from a task running kernel code under the none, voluntary, full, lazy and PREEMPT_RT models, why lazy became the default in Linux 7.0, and the measured latency a non-preemptible kernel copy adds under none.
-- [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|Linux Scheduler Internals]]: how the 6.18 fair class picks a task under EEVDF (lag, eligibility, virtual deadlines, slice protection and requested slices), with CPU bandwidth control, the fair deadline server, load balancing, sched_ext, core scheduling and proxy execution, and measured wakeup latency, throttling and balancing times.
+**[The Kernel Abstraction](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction)**. Take lines out of a small kernel and see which hostile programs get in. Afterwards you know what each step of a system call protects.
 
-## Processes and system calls
+- [Hardware Modes](/systems/operating-systems/kernels-and-processes/kernel-abstraction) is the processor's side: which instructions it refuses to a program, and the one comparison that decides.
+- [Components of an OS](/systems/operating-systems/kernels-and-processes/components) asks whether a driver or a file system belongs inside at all, and measures what keeping it out costs.
 
-- [[systems/operating-systems/kernels-and-processes/3-the-programming-interface|Syscall API Reference]]: OSPP chapter 3 on the UNIX process and I/O system calls, fork, exec and wait compared with Windows CreateProcess, pipes and dup2, and monolithic kernels and microkernels.
-- [[systems/operating-systems/kernels-and-processes/processes|Processes]]: the components of a process, the address-space layout, and process IDs.
+## 3. Asking it for things
 
-## Handles and kernel objects
+**[The Programming Interface](/systems/operating-systems/kernels-and-processes/3-the-programming-interface)**. On Unix a new process starts as a copy of its parent. That explains pipelines that hang and lines that print twice.
 
-- [[systems/operating-systems/kernels-and-processes/handle-tables|Handle Tables]]: the process control block, state queues, context switches, per-process handle tables and the open-file table, and fork, exec, vfork and copy-on-write.
-- [[systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts|Objects, Handles and Reference Counts]]: how the Windows object manager's handle and reference counts determine when an object's name disappears and when the object is freed, traced through closing a file.
+- [Processes](/systems/operating-systems/kernels-and-processes/processes): what `kill -9` can't remove, and what survives `fork` and `exec`.
+- [Handle Tables](/systems/operating-systems/kernels-and-processes/handle-tables): why `>log 2>log` loses words. Then [Objects, Handles and Reference Counts](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts): why a Windows object can lose its name while it still exists.
 
-## Related sections
+## Once you want Linux itself
 
-- [[systems/research/os-and-virtualization/index|Operating systems and virtualization papers]] for Unix, the exokernel, Xen and the multikernel
+- [Kernel Preemption](/systems/operating-systems/kernels-and-processes/kernel-preemption): how long a woken task waits while the CPU is busy inside the kernel. It needs chapter 2.
+- [Linux Scheduler Internals](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals): choose the next task yourself eight times, then see the rule the kernel used. Read [uniprocessor scheduling](/systems/scheduling/1-single-resource/uniprocessor-scheduling) first.
+
+Chapter 4 is about [threads](/systems/operating-systems/concurrency/4-concurrency-and-threads). Four [papers](/systems/research/os-and-virtualization), from Unix to the multikernel, each take something else out of the kernel.

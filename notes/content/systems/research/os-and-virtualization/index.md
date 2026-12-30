@@ -7,22 +7,27 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Index of the paper notes on operating system structure and virtualization: Unix, the exokernel, Xen and the multikernel."
+description: "Four papers on what a kernel should decide: Unix, the exokernel, Xen and the multikernel. What each one moved out of the kernel, and what became of it."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Each paper proposes a structure for the operating system and evaluates it on the hardware of its time. Unix (1974) built a small kernel around a hierarchical file system in which devices are files, and a process model of fork, exec and pipes. The exokernel (1995) limits the kernel to multiplexing hardware securely and moves abstractions such as virtual memory and file systems into library operating systems. Xen (2003) modifies guest kernels so that many can share one x86 machine under a hypervisor. The multikernel (2009) runs a kernel per core, with no shared state and communication only by messages.
+What should the kernel decide, and what should it leave to the program above it? These four papers answer differently.
 
-Publication order is a workable reading order. The course treatment of kernel structure, dual-mode operation and virtual machines is in [[systems/operating-systems/kernels-and-processes/index|kernels and processes]].
+## Four answers
 
-## Kernel structure
+| The paper | What it takes out of the kernel | What became of it |
+| --- | --- | --- |
+| [Unix](/systems/research/os-and-virtualization/unix-timesharing-system), 1974 | The command language. The shell is an ordinary program, and `>` and `&` are a few lines in it. | Shells still work this way, but a 2019 paper asks to retire `fork`, the call that keeps those lines few. |
+| [Exokernel](/systems/research/os-and-virtualization/exokernel), 1995 | Everything but the question of who owns what. Files and virtual memory become a library. | Never adopted whole. Parts of it live on in Xen, in fast networking and in eBPF. |
+| [Xen](/systems/research/os-and-virtualization/xen), 2003 | The page tables. A guest system keeps real ones itself, but has to ask for every change. | Processors can follow two sets of tables now, so a guest needn't ask. The queues of virtio, for disk and network, work as Xen's did. |
+| [The multikernel](/systems/research/os-and-virtualization/barrelfish), 2009 | Agreement between cores. Each has a small kernel of its own, and ordinary processes keep them in step by messages. | Linux kept one kernel, and split up the data that its cores fought over. |
 
-- [[systems/research/os-and-virtualization/unix-timesharing-system|The Unix Timesharing System]]: paper and lecture notes on the i-node file system, devices as special files, and the fork, exec and pipe process model.
-- [[systems/research/os-and-virtualization/exokernel|Exokernel: An Operating System Architecture for Application-Level Resource Management]]: the separation of resource protection, kept in the kernel, from resource management, moved into application-level library operating systems.
-- [[systems/research/os-and-virtualization/barrelfish|The Multikernel, A new OS architecture for scalable multicore systems]]: Barrelfish's per-core kernels communicating by message passing; the review is incomplete.
+## Before and after
 
-## Virtualization
+Start with Unix, because the other three measure themselves against its descendants. Read the exokernel before Xen, which borrows its approach. The multikernel can be read by itself.
 
-- [[systems/research/os-and-virtualization/xen|Xen and the Art of Virtualization]]: why x86 motivated paravirtualization, Xen's guest interface, the cost of porting a guest, and the evaluation.
+Each note has something to work on. You extend a small shell, try to get at a disk block and then at a page that aren't yours, and compare what it costs cores to share data or to ask for it.
+
+What a kernel does for a program in the first place is in [kernels and processes](/systems/operating-systems/kernels-and-processes/index), and how hypervisors work today in [the virtualization notes](/systems/operating-systems/virtualization/index).

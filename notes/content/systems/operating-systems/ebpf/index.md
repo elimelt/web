@@ -7,32 +7,21 @@ tags:
 date: 2026-12-14
 updated: 2026-12-22
 status: evergreen
-description: "A six-part series on eBPF in Linux that runs from what eBPF is and where it runs, through the instruction set and JIT compiler, the verifier, maps and the ring buffer, and program types with their measured per-event cost, to BTF and CO-RE. The experiments ran on Linux 6.18."
+description: "Six notes on what it takes for Linux to run a program you hand it: loading, compiling, the verifier, maps, hooks, and running on a kernel the program was not built for. Each takes up a question that an earlier one leaves open."
 authors:
   - elimelt
   - claude-opus-5-5
-sources:
-  - title: "Linux kernel documentation, BPF Documentation"
-    url: https://docs.kernel.org/bpf/index.html
-    type: documentation
-  - title: "Thaler and Iyengar (2024), RFC 9669: BPF Instruction Set Architecture (ISA)"
-    url: https://www.rfc-editor.org/rfc/rfc9669
-    type: rfc
 ---
 
-eBPF (extended Berkeley Packet Filter) is the Linux kernel's facility for running programs supplied from user space at defined points in the kernel, called hooks. A program is written in a 64-bit virtual instruction set and checked by the verifier for memory safety and termination. The kernel then compiles it to native code, and the program keeps state in kernel objects called maps.
+The Linux kernel will run a program you hand it, on every packet, system call or function call you choose, if it can first prove that the program is safe. Packet filters, tracers and security tools are built on it. These six notes ask what that takes.
 
-Because the kernel runs a program only after the verifier has accepted it, that check shapes the instruction set, what a program may call, how its data structures avoid locks and allocation, and what a program costs at each kind of hook.
+1. [The overview](/systems/operating-systems/ebpf/overview) loads a function of five instructions into a running kernel and follows what keeps it there after the script that loaded it has ended. The compiled function contains no check of any kind. So what did the kernel compile, and how did it know that this was safe to run?
+2. [The instruction set and JIT compiler](/systems/operating-systems/ebpf/isa-and-jit) answers the first question. You work out the x86 bytes of an addition by hand, and learn to tell what the kernel changed before it compiled.
+3. [The verifier](/systems/operating-systems/ebpf/verifier) answers the second. It keeps a note on what each register can hold, and because those notes are rough, it also refuses programs that are safe. You learn to rewrite one so that it loads.
+4. A program that loads can still be wrong. Most programs may not wait for a lock or for room, so they lose counts and events instead, without an error. [Maps and the ring buffer](/systems/operating-systems/ebpf/maps) shows where that happens and how to repair it.
+5. Something has to call the program. What [a hook](/systems/operating-systems/ebpf/hooks) costs, what it can break and whether it survives an upgrade all depend on what was in that place before.
+6. The next kernel may lay out its structures differently. With [BTF and CO-RE](/systems/operating-systems/ebpf/btf-and-core) a compiled program still finds its fields, and you look for the changes that fool it.
 
-Linux uses the mechanism for packet processing at the network driver, for tracing kernel and user functions, for security policy at permission checks and, since Linux 6.12, for CPU scheduling.
+Start with part 1. After it, each of the others can be read on its own. Part 2 is the one to skip if you only want to write programs.
 
-The interactive figures run or replay the real mechanism. The measurements come from Linux 6.18 in a 4-vCPU virtual machine. Kprobes, BPF trampolines (and with them fentry, fexit and LSM programs), sched_ext and the BPF interpreter were unavailable there, so nothing that depends on them was measured.
-
-## Series
-
-1. [[systems/operating-systems/ebpf/overview|Overview]]: classic BPF and why forward-only jumps made it safe, why pointers and calls required a verifier instead, what a program may not do, who may load one, and the time a packet filter saves when it runs in the kernel.
-2. [[systems/operating-systems/ebpf/isa-and-jit|Instruction set and JIT compiler]]: the register file and calling convention chosen to match x86-64 and arm64, 32-bit subregisters, ISA versions, calls and tail calls, the code the x86-64 JIT emits and the cost of JIT compilation.
-3. [[systems/operating-systems/ebpf/verifier|The verifier]]: the abstract state, pruning and precision, loops, reference tracking, the hardening against speculative execution, verifier bugs, and measured verification cost.
-4. [[systems/operating-systems/ebpf/maps|Maps and the ring buffer]]: map semantics, allocation and locking in contexts that cannot sleep, measured lookup and update cost by map type, and the ring buffer's reserve, commit and wakeup protocol.
-5. [[systems/operating-systems/ebpf/hooks|Program types and hooks]]: what a program type fixes, BPF links and multi-program attachment, how tracepoints, kprobes, trampolines and uprobes transfer control, and the measured cost per event.
-6. [[systems/operating-systems/ebpf/btf-and-core|BTF, CO-RE, helpers and kfuncs]]: why BPF has its own type format, how CO-RE relocations make one compiled program run on kernels with different structure layouts, and the stability of helpers compared with kfuncs.
+If your program has just been rejected, go straight to part 3. To choose a place for a probe, part 5 is enough.
