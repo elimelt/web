@@ -40,7 +40,7 @@ export function sourceHtml(view: View, at: number, focus: number, live: boolean)
     .map((c, j) => {
       const covered = view.covered.includes(j);
       const share = Math.round(100 * (row[j] ?? 0));
-      return `<button type="button" class="dr-src" value="${j}" aria-pressed="${covered}" aria-label="${esc(name(c))}${covered ? ", covered" : ""}" tabindex="${j === focus ? 0 : -1}"${live ? "" : " disabled"}><i>${share >= 5 ? `${share}${j === unit ? "<u>%</u>" : ""}` : ""}</i>${c === " " ? '<b class="dr-space"></b>' : `<b>${esc(c)}</b>`}</button>`;
+      return `<button type="button" class="dr-src" value="${j}" aria-pressed="${covered}" aria-label="${esc(name(c))}${covered ? ", hidden" : ""}" tabindex="${j === focus ? 0 : -1}"${live ? "" : " disabled"}><i>${share >= 5 ? `${share}${j === unit ? "<u>%</u>" : ""}` : ""}</i>${c === " " ? '<b class="dr-space"></b>' : `<b>${esc(c)}</b>`}</button>`;
     })
     .join("");
 }
@@ -72,26 +72,26 @@ function runs(view: View): string {
 
 export function readout(view: View, at: number): string {
   if (!view.src.length) return "Type a date.";
-  if (!view.out.length) return "Every letter is covered, so there is nothing to look at.";
+  if (!view.out.length) return "Every character of the source is hidden.";
   const top = view.weights[at]
     .map((w, j) => ({ w, j }))
     .filter(({ w }) => w >= 0.05)
     .sort((a, b) => b.w - a.w)
     .slice(0, 3)
     .map(({ w, j }) => `${view.src[j] === " " ? "a space" : `<b>${esc(view.src[j])}</b>`} (${Math.round(100 * w)}%)`);
-  const looks = `The <b>${esc(view.out[at])}</b> looks at ${top.join(", ")}.`;
+  const looks = `Largest weights for the <b>${esc(view.out[at])}</b>: ${top.join(", ")}.`;
   if (!view.covered.length) return looks;
   const [now, was] = [view.out.join(""), view.open.join("")];
-  return `${looks} ${now === was ? `The answer stands without ${runs(view)}.` : `Without ${runs(view)} it writes <b>${esc(now)}</b>, not ${esc(was)}.`}`;
+  return `${looks} ${now === was ? `Hiding ${runs(view)} does not change the answer.` : `With ${runs(view)} hidden, the answer changes from ${esc(was)} to <b>${esc(now)}</b>.`}`;
 }
 
 export function render(): string {
   const view = opening as View;
   return `<div class="dr-stage" style="--n:${view.src.length}" data-part="stage">
-<div class="dr-row dr-source" data-part="source" role="group" aria-label="Letters read. Press one to cover it.">${sourceHtml(view, 0, 0, false)}</div>
+<div class="dr-row dr-source" data-part="source" role="group" aria-label="Characters of the source. Press one to hide it from the decoder.">${sourceHtml(view, 0, 0, false)}</div>
 <div class="dr-lines" data-part="lines">${linesHtml(view, 0)}</div>
-<div class="dr-row dr-target" data-part="target" role="group" aria-label="Letters written. Press one to see where it looks.">${outputHtml(view, 0, false)}</div>
+<div class="dr-row dr-target" data-part="target" role="group" aria-label="Characters of the answer. Press one to show its attention weights.">${outputHtml(view, 0, false)}</div>
 </div>
 <p class="dr-readout" data-part="readout" aria-live="polite">${readout(view, 0)}</p>
-<div class="dr-foot"><span>Tap a letter of the answer to see where it looked. Tap letters of the date, or drag across them, to cover them.</span><label>Another date <input name="text" value="${esc(OPENING)}" maxlength="${MAX}" size="28" spellcheck="false" autocomplete="off" disabled></label></div>`;
+<div class="dr-foot"><span>Tap a character of the answer to show its attention weights. Tap or drag across characters of the date to hide them from the decoder.</span><label>Another date <input name="text" value="${esc(OPENING)}" maxlength="${MAX}" size="28" spellcheck="false" autocomplete="off" disabled></label></div>`;
 }

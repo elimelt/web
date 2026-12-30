@@ -35,7 +35,7 @@ define("letter-loss", (root) => {
         masked = losses(m[0], passages[0], true);
         enable(root);
       },
-      () => (part(root, "sum").textContent += " The models did not load, so this passage is all there is."),
+      () => (part(root, "sum").textContent += " The models did not load, so the figure shows this passage only."),
     );
   new IntersectionObserver(
     (seen, watch) => {
@@ -54,7 +54,7 @@ define("letter-loss", (root) => {
     draw();
   });
   return {
-    // The text speaks of the first passage, so a phrase in it brings that one back.
+    // The text speaks of the first passage, so a phrase in it restores that one.
     apply(state) {
       which = 0;
       read.value = state;

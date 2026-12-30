@@ -51,7 +51,7 @@ define("date-reader", (root) => {
     sync(target, outputHtml(view, at, true));
     part(root, "lines").innerHTML = linesHtml(view, at);
     const { dropped } = encode(model, text.value);
-    const skipped = dropped.length ? ` It has never seen ${[...new Set(dropped)].join(" ")} and skips it.` : "";
+    const skipped = dropped.length ? ` Skipped, because no training date contains it: ${[...new Set(dropped)].join(" ")}` : "";
     const note = part(root, "readout");
     note.innerHTML = readout(view, at);
     note.append(skipped);
