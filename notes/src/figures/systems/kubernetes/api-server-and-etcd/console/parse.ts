@@ -5,12 +5,15 @@
 import type { Data } from "./model.ts";
 
 export type Request =
-  | { verb: "get" | "delete"; name: string }
+  | { verb: "get"; name: string }
+  | { verb: "delete"; name: string }
   /** rv: a number, null to send none, undefined to send the copy's own. */
-  | { verb: "put" | "patch"; name: string; set: Data; rv?: number | null }
+  | { verb: "put"; name: string; set: Data; rv?: number | null }
+  | { verb: "patch"; name: string; set: Data; rv?: number | null }
   | { verb: "post"; name: string; set: Data }
   | { verb: "mira"; set: Data }
-  | { verb: "list" | "watch"; rv?: number }
+  | { verb: "list"; rv?: number }
+  | { verb: "watch"; rv?: number }
   | { verb: "wait"; seconds: number }
   | { verb: "flood"; count: number };
 
