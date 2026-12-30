@@ -101,3 +101,15 @@ test("the text's numbers", () => {
   assert.equal(Math.round(score(balance("posts"), "code", "prompts").waiting * 100), 40);
   assert.deepEqual([share(14, "posts") * 64, share(14, "code") * 64].map((x) => x.toFixed(1)), ["0.6", "4.8"]);
 });
+
+test("the network, the copies and the drops that the text quotes are the stored ones", () => {
+  const step = numbers["block 12, one step, microseconds per GPU"].code;
+  assert.deepEqual([step["network, mean"], step["network, busiest"]].map(Math.round), [110, 185]);
+  const missed = numbers["block 12, busiest after 32 copies for the same text"].code;
+  assert.deepEqual([missed.expert, missed.copies, missed["times an even share, first half"].toFixed(1), missed["second half"].toFixed(1)], [6, 1, "0.7", "3.1"]);
+  const range = (factor: string, text: string) => {
+    const x = [2, 8, 12].map((b) => Math.round(numbers[`gapped, block ${b}, dropped`][factor][text] * 100));
+    return [Math.min(...x), Math.max(...x)];
+  };
+  assert.deepEqual([range("1.25", "mixed"), range("1.25", "code"), range("2", "prose"), range("2", "code")], [[14, 18], [32, 37], [0, 2], [17, 21]]);
+});

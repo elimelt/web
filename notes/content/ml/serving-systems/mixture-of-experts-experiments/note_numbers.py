@@ -43,6 +43,13 @@ out["block 12, in the figure"] = {
     "balanced layer, ms": {"prompts": r3(big.max() / 1e3), "one step": r3(small.max() / 1e3)},
     "time per token in one step, times that in prompts": r3((small.max() / STEP) / (big.max() / PROMPTS))}
 
+# Seats balanced for blog posts, one step of answers: reading and arithmetic against the network,
+# if every token's vector comes from another server over 50 GB/s, one byte a number, and goes back at two.
+WIRE = 3 * 7168 / 50e9 * 1e6  # microseconds, one token at one expert
+out["block 12, one step, microseconds per GPU"] = {t: {
+    "reading and arithmetic, mean": r3(times(z[t], s, STEP).mean()), "reading and arithmetic, busiest": r3(times(z[t], s, STEP).max()),
+    "network, mean": r3(STEP / 8 * WIRE), "network, busiest": r3(max(z[t][q].sum() for q in s) / z[t].sum() * STEP * WIRE)} for t in TEXTS}
+
 # 2. One expert to a GPU, with more GPUs that hold copies: tokens at the busiest, over an even split among 64.
 for form in ("gapped", "plain"):
     for b in BLOCK:
@@ -50,13 +57,21 @@ for form in ("gapped", "plain"):
         out[f"{form}, block {b}, 1 per GPU"] = {
             f"copies for {p}, {t}": {g: r3(per_gpu(z[t], *seat(a[p], g, g)).max() * N / z[t].sum()) for g in (64, 72, 80, 96)}
             for p in TEXTS for t in TEXTS}
+# Which expert keeps the busiest GPU busy although the copies were chosen for the same kind of text.
+a, z = halves(12)
+out["block 12, busiest after 32 copies for the same text"] = {}
+for t in TEXTS:
+    copies = replicate(a[t], 96)
+    e = int(np.argmax(z[t] / copies))
+    out["block 12, busiest after 32 copies for the same text"][t] = {"expert": e, "copies": int(copies[e]),
+        "times an even share, first half": r3(a[t][e] * N / a[t].sum()), "second half": r3(z[t][e] * N / z[t].sum())}
 
 # 3. Batch size, one expert per GPU, all four texts mixed: the layer's time over that of an even split.
 mix = lambda *d: sum(x[t] / x[t].sum() for x in d for t in TEXTS) / (4 * len(d))
 for b in BLOCK:
     a, z = halves(b)
     p, rng, rows = mix(z), np.random.default_rng(0), []
-    for n in [round(2 ** (k / 2)) for k in range(4, 29)]:
+    for n in sorted({round(2 ** (k / 4)) for k in range(8, 57)} | {round(float(EVEN))}):
         lay = lambda q: r3(time(rng.multinomial(n * N, q, 1000).max(1)).mean() / time(np.array(n)))
         rows.append({"tokens": n, "picks": lay(p), "even": lay(np.full(N, 1 / N))})
     out[f"gapped, block {b}, batch size"] = rows
@@ -76,12 +91,13 @@ out["dropped if tokens chose evenly"] = {f: dropped(np.full(N, 1 / N), f) for f 
 # 5. Small sums on DeepSeek-V3 and Mixtral.
 out["DeepSeek-V3 expert"] = {"weights": WEIGHTS, "read, microseconds": r3(READ), "one token, microseconds": r3(TOKEN), "tokens at which they are equal": r3(EVEN)}
 there, back = 7168, 2 * 7168  # bytes for one expert: sent at one byte a number, returned at two
-wire = (there + back) / 50e9 * 1e6
+wire = WIRE
 out["DeepSeek-V3 exchange"] = {"out, KB": 8 * there / 1e3, "back, KB": 8 * back / 1e3, "58 layers, MB": r3(58 * 8 * (there + back) / 1e6),
                                "one token at one expert over 50 GB/s, microseconds": r3(wire), "tokens at which it equals the read": r3(READ / wire),
                                "times the arithmetic": r3(wire / TOKEN)}
 out["DeepSeek-V3 batches, tokens per expert"] = {"prompts, 32 GPUs with 16,384 tokens": 32 * 16384 * 8 / 256, "one step, 128 GPUs with 128 requests": 128 * 128 * 8 / 256,
-                                                 "requests for 295 tokens each": r3(EVEN * 256 / 8)}
+                                                 "requests for 295 tokens each": r3(EVEN * 256 / 8),
+                                                 "requests for as many tokens as make the network equal the read": r3(READ / wire * 256 / 8)}
 out["experts touched, 8 of 256, even"] = {n: r3(1 - (1 - 8 / 256) ** n) for n in (1, 16, 32, 64, 128, 256)}
 mixtral = 3 * 4096 * 14336
 rest = 32000 * 4096 * 2 + 32 * (4096 * 4096 * 2 + 4096 * 1024 * 2 + 4096 * 8 + 2 * 4096) + 4096

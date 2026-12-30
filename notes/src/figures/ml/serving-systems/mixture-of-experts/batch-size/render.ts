@@ -14,12 +14,12 @@ export function render(): string {
   const end = rows.at(-1)!;
   const ys = [0, 1, 2, 3].map((v) => `<path fill="none" stroke="currentColor" class="bs-grid" d="M${LEFT} ${y(v)}H${W - RIGHT}"/><text class="bs-tick" x="${LEFT - 7}" y="${y(v) + 5}" text-anchor="end">${v || ""}${v ? "×" : "0"}</text>`).join("");
   const xs = [4, 16, 64, 256, 1024, 16384].map((n) => `<text class="bs-tick" x="${x(n)}" y="${H - BOTTOM + 20}" text-anchor="${n === 16384 ? "end" : "middle"}">${n.toLocaleString("en-US")}</text>`).join("");
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="With one expert per GPU the layer takes no longer than an even split up to about 64 tokens per GPU, then more and more, up to ${end.picks.toFixed(1)} times as long. If tokens chose evenly it would never take more than ${Math.max(...rows.map((r) => r.even)).toFixed(1)} times as long.">
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Four kinds of text in equal parts. With one expert per GPU the layer takes no longer than an even split up to about 90 tokens per GPU, then more and more, up to ${end.picks.toFixed(1)} times as long. If tokens chose evenly it would never take more than ${Math.max(...rows.map((r) => r.even)).toFixed(1)} times as long.">
 <text class="bs-tick" x="0" y="17">time for the layer, against an even split</text>${ys}${xs}<text class="bs-tick" x="${(W + LEFT) / 2}" y="${H - 5}" text-anchor="middle">tokens per GPU, on average</text>
 <path fill="none" stroke="currentColor" class="bs-line" d="M${x(EVEN)} ${TOP - 8}V${y(0)}"/>
 <text class="bs-if" x="${x(EVEN) - 10}" y="${TOP + 8}" text-anchor="end">reading takes longer</text><text class="bs-if" x="${x(EVEN) + 10}" y="${TOP + 8}">arithmetic does</text>
 <path fill="none" stroke="currentColor" class="bs-chance" d="${path("even")}"/><path fill="none" stroke="currentColor" class="bs-one" d="${path("picks")}"/>
-<text class="bs-real" x="${W - RIGHT}" y="${y(end.picks) + 28}" text-anchor="end">recorded picks</text>
+<text class="bs-real" x="${W - RIGHT}" y="${y(end.picks) + 28}" text-anchor="end">all four texts mixed</text>
 <text class="bs-if" x="${W - RIGHT}" y="${y(1) + 24}" text-anchor="end">if tokens chose evenly</text>
 </svg>`;
 }

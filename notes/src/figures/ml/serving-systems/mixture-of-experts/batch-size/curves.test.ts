@@ -19,5 +19,7 @@ test("the curves are the stored results, and end at the most popular expert's sh
 test("what the text and the label say of them", () => {
   for (const r of rows.filter((r) => r.tokens <= 64)) assert.deepEqual([r.picks, r.even], [1, 1]);
   assert.equal(rows.at(-1)!.picks.toFixed(1), "3.0");
-  assert.equal(Math.round(Math.max(...rows.map((r) => r.even)) * 100), 113);
+  assert.equal(Math.round(Math.max(...rows.map((r) => r.even)) * 100), 114);
+  // Past the line where arithmetic takes longer, the curve is level.
+  for (const r of rows.filter((r) => r.tokens >= 295)) assert.ok(Math.abs(r.picks - 3.03) < 0.01);
 });
