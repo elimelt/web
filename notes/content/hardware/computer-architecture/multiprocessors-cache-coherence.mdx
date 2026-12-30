@@ -39,7 +39,7 @@ sources:
     type: experiment
 ---
 
-A core can write a cache line only while no other core has a copy. If another core does, the write takes about as long as fetching the line from that core. On the Xeon measured below, an atomic add took 123 ns when both cores had a copy and 5 ns when only the writing core did.
+A core can write a cache line only while no other core has a copy. If another core has one, the write waits until that copy is invalidated. On the Xeon measured below, an atomic add took 123 ns when both cores had a copy, about as long as fetching the line from the other core, and 5 ns when only the writing core had one.
 
 A **cache coherence protocol** gives each cache a permission for each [[hardware/computer-architecture/caches-virtual-memory|line]], and an access without the permission it needs has to send a request outside the core.
 
@@ -108,9 +108,9 @@ That machine therefore appears to need no second request. Requesting write permi
 
 A protocol can avoid the second request by handing a changed line to its reader with write permission included, as [Goodman and Hum's MESIF](https://www.cs.auckland.ac.nz/~goodman/TechnicalReports/MESIF-2009.pdf) does. The timings don't show whether this Xeon works that way.
 
-Failed attempts add little time, because even a failed CAS on x86 fetches the line with write permission and the next attempt stays in the core. The loop without a load fails about once per change of owner, yet it takes about as long as `fetch_add`.
+Failed attempts add little time, because even a failed CAS on x86 fetches the line with write permission and the next attempt stays in the core. The loop without a load fails about once per change of owner, yet its time per change is about that of `fetch_add`.
 
-Per increment, `fetch_add` took 21 ns against 49 for the loop on the first machine, and 18 against 31 or more on the second.
+Per increment, `fetch_add` took 21 ns against 49 for the loop on the first machine, and 18 against 31 or more on the second, partly because it completes more increments per change of owner.
 
 <span id="what-e-o-and-f-are-each-for"></span>
 
@@ -138,13 +138,13 @@ F marks the one sharer that answers the next load. It helps where another core's
 
 ## Snooping and directories
 
-With **snooping**, a request to invalidate the other copies goes to every cache. No record of the holders is needed, but each cache has to look up the requests of all the others, so its work grows with the number of cores.
+With **snooping**, every request goes to all the caches. No record of the holders is needed, but each cache has to look up the requests of all the others, so its work grows with the number of cores.
 
 A **directory** records the holders of each line. It is kept at the line's home, the place in the shared cache or beside memory that receives all requests for the line. With one bit per core, 64 cores need 64 bits per 64-byte line, an eighth more storage.
 
 In gem5's protocol, a store to a shared line waits for three [[hardware/computer-architecture/interconnects-noc-dma|messages]] in sequence. The core sends a request to the home, the home sends invalidations to all sharers at once, and each sharer sends an acknowledgement (ack) to the core.
 
-The directory may list a core that no longer has the line. In gem5 a core that evicts a line in S [does not notify the home](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm#L1251). The home still sends it an invalidation, and the next store waits for its ack. A copy that isn't listed would violate the invariant, because the next store would not invalidate it.
+The directory may list a core that no longer has the line. In gem5 a core that evicts a line in S [does not notify the home](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm#L1251). On the next store, the home still sends that core an invalidation, and the store waits for its ack. A copy that isn't listed would violate the invariant, because the next store would not invalidate it.
 
 <details>
 <summary>Two sharers that request write permission at once</summary>
@@ -184,13 +184,13 @@ That model depends on more than the acks. While a store is in the store buffer, 
 
 **First machine.** A KVM guest with 4 vCPUs on an Intel Xeon at 2.30 GHz, family 6 model 173 (Granite Rapids), Linux 6.18.44, GCC 13.3.0 at `-O2` ([machine.txt](multiprocessors-cache-coherence-experiments/machine.txt)). Two threads were pinned to vCPUs 2 and 3, and other jobs ran on the other two.
 
-**Single accesses.** [`coherence_lat.c`](multiprocessors-cache-coherence-experiments/coherence_lat.c) follows the method of [Molka and others](https://doi.org/10.1109/PACT.2009.22). A random cycle of 128 lines is put in one state, then walked once with dependent loads or `lock xadd` of 0. Each run takes the median of 1,000 rounds. "Shared L3" means after `cldemote`, "memory" after `clflush`.
+**Single accesses.** [`coherence_lat.c`](multiprocessors-cache-coherence-experiments/coherence_lat.c) follows the method of [Molka and others](https://doi.org/10.1109/PACT.2009.22). A random cycle of 128 lines is put in one state, then walked once with dependent loads or `lock xadd` of 0. Each run takes the median of 1,000 rounds, and the times given are medians of 15 runs. "Shared L3" means after `cldemote`, "memory" after `clflush`.
 
 Between runs the times moved by up to 2.7 times, mostly together, probably because the host moved the guest. Within a run, loads from the other core's cache took 0.91 to 1.00 times as long in state E as in M. The add took 0.79 to 1.09 times as long with copies in both cores as after a change by the other core. ([Raw results](multiprocessors-cache-coherence-experiments/results.jsonl), [summary](multiprocessors-cache-coherence-experiments/summary.json).)
 
 **Shared counter.** Each run has 200 trials of 20,000 increments per thread. Each increment records the value it saw, which gives the order of all increments and every change of owner. With `fetch_add` the line changed hands every 4.0 increments, and the time per change includes those increments.
 
-That time is less than the 129 ns of a single fetch, probably because one core's request is already on its way while the other uses the line. Run medians ranged from 66 to 399 ns for `fetch_add` and 121 to 217 for the CAS loop.
+That time is less than the 129 ns of a single fetch, probably because one core's request is already on its way while the other uses the line. Run medians ranged from 66 to 399 ns for `fetch_add` and 121 to 217 for the CAS loop. The 399 comes from a run in which the threads hardly overlapped.
 
 **Second machine.** A 4-vCPU KVM guest on an Intel Xeon at 2.10 GHz, model 207 (Emerald Rapids), with nothing else running ([machine-2.txt](multiprocessors-cache-coherence-experiments/machine-2.txt)). [`coherence_lat2.c`](multiprocessors-cache-coherence-experiments/coherence_lat2.c) adds the two CAS variants. The table gives medians of five runs ([raw results](multiprocessors-cache-coherence-experiments/cas-variants.jsonl)), which differed by at most 7 ns in each row.
 
@@ -198,6 +198,6 @@ The loop without a load failed 0.47 times per increment and made 2.2 increments 
 
 **Figures.** The two-core figure is tested against [a message-level simulator](multiprocessors-cache-coherence-experiments/mesi_reference.py), which also [produced the counts](multiprocessors-cache-coherence-experiments/trips.py) in the table of extra states. Both handle one access at a time and don't predict times.
 
-**Search.** [`protocol_check.py`](multiprocessors-cache-coherence-experiments/protocol_check.py) tries every interleaving of an MSI protocol with in-order cores, a home that handles one request per line at a time, and a network that may reorder messages. Evictions and store buffers are not modelled. The programs cover every mix of loads and stores for two threads of up to three accesses, three threads of up to two, and two writers with two readers. As a control, a home that sends stale data made 55 of them give a wrong result. With the wait, none did ([results](multiprocessors-cache-coherence-experiments/protocol-check.json)).
+**Search.** [`protocol_check.py`](multiprocessors-cache-coherence-experiments/protocol_check.py) tries every interleaving of an MSI protocol with in-order cores, a home that handles one request per line at a time, and a network that may reorder messages. Evictions and store buffers are not modelled. The 261 single-variable programs cover every mix of loads and stores for two threads of up to three accesses, three threads of up to two, and two writers with two readers. As a control, a home that sends stale data made 55 of them give a wrong result. With the wait, none did ([results](multiprocessors-cache-coherence-experiments/protocol-check.json)).
 
 </details>
