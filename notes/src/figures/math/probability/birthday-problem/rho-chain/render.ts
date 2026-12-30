@@ -32,12 +32,12 @@ export function render(): string {
   };
   const [mx, my] = places[meeting];
   const width = center + LOOP + NODE + 8;
-  const label = `A chain of names. From the start: ${names.join(", ")}, and then ${names[entrance]} again, where the loop closes. ${names[entrance - 1]} and ${names[last]} are different files with the same name, ${names[entrance]}. The two walkers first meet at ${names[meeting]}.`;
+  const label = `A chain of names. From the start: ${names.join(", ")}, and then ${names[entrance]} again, where the loop closes. ${names[entrance - 1]} and ${names[last]} are different files with the same name, ${names[entrance]}. The two pointers first meet at ${names[meeting]}.`;
   return `<svg viewBox="0 0 ${width.toFixed(0)} 208" role="img" aria-label="${label}">
 <defs><marker id="pb-rho-head" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z"/></marker></defs>
 <g class="rc-arrows">${names.map((_, i) => arrow(i, i === last ? entrance : i + 1)).join("")}</g>
 ${names.map(node).join("")}
 <text class="rc-word" x="${LEFT + (entrance - 1) * STEP}" y="${Y + 34}">one name</text><text class="rc-word" x="${LEFT + (entrance - 1) * STEP}" y="${Y + 49}">from two files</text>
-<text class="rc-word" x="${mx.toFixed(1)}" y="${(my - 24).toFixed(1)}">they meet</text>
+<text class="rc-word" x="${mx.toFixed(1)}" y="${(my - 24).toFixed(1)}">meeting point</text>
 </svg>`;
 }

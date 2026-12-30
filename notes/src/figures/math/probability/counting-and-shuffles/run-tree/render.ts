@@ -73,8 +73,8 @@ export function verdict(sets: Sets): string {
   const { total, share, fair, counts } = tally(sets);
   const n = `${total} ${total === 1 ? "run" : "runs"}`;
   if (fair) return `<b>${n}, ${share} for each order.</b> Fair.`;
-  if (total % 6) return `<b>${n} for 6 orders.</b> ${total} isn't a multiple of 6, so they can't be shared equally.`;
-  return `<b>${n} for 6 orders.</b> ${share} each would be fair, but they come out as ${counts.join(", ")}.`;
+  if (total % 6) return `<b>${n} for 6 orders.</b> ${total} isn't a multiple of 6, so the orders can't all get the same number.`;
+  return `<b>${n} for 6 orders.</b> A fair shuffle needs ${share} for each. The counts are ${counts.join(", ")}.`;
 }
 
 /** The picks of every run that ends in the chosen order. */
