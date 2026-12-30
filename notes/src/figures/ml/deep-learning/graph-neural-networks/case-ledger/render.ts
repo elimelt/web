@@ -29,7 +29,8 @@ const cell = (x: number, side: string): string => {
 const SIZE = 250;
 const MID = SIZE / 2;
 
-/** The paper in the middle, its neighbours around it, and their neighbours outside. */
+/** The paper in the middle, its neighbours around it, and their neighbours outside. A paper outside
+ * that two neighbours share stands with the first of them. */
 export function layout(i: number): Map<number, [number, number]> {
   const near = [...links[i]].sort((a, b) => papers[a].id - papers[b].id);
   const at = new Map<number, [number, number]>([[i, [MID, MID]]]);
@@ -61,19 +62,21 @@ export function drawing(i: number, out: Out): string {
   const topics = pair(i);
   const near = new Set(links[i]);
   const lines: string[] = [];
+  const inner = (j: number): boolean => j === i || near.has(j);
   for (const a of at.keys()) {
     for (const b of links[a]) {
-      if (b < a || !at.has(b)) continue;
+      // A link between two papers outside is never used: two rounds don't reach that far.
+      if (b < a || !at.has(b) || !(inner(a) || inner(b))) continue;
       const [x1, y1] = at.get(a)!;
       const [x2, y2] = at.get(b)!;
       lines.push(`<line${out.has(a) || out.has(b) ? ' class="gl-cut"' : ""} x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`);
     }
   }
   const dots = [...at].map(([j, [x, y]]) => {
-    const named = j === i || near.has(j);
+    const named = inner(j);
     const cls = `gl-${kind(papers[j].label, topics)}${out.has(j) ? " gl-gone" : ""}${named ? "" : " gl-far"}`;
     const text = named ? `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}">${papers[j].id}</text>` : "";
-    return `<g class="${cls}"><rect x="${(x - (named ? 20 : 6)).toFixed(1)}" y="${(y - (named ? 11 : 6)).toFixed(1)}" width="${named ? 40 : 12}" height="${named ? 22 : 12}" rx="${named ? 11 : 6}"/>${text}</g>`;
+    return `<g class="${cls}"><rect x="${(x - (named ? 23 : 6)).toFixed(1)}" y="${(y - (named ? 11 : 6)).toFixed(1)}" width="${named ? 46 : 12}" height="${named ? 22 : 12}" rx="${named ? 11 : 6}"/>${text}</g>`;
   });
   return `<svg viewBox="0 0 ${SIZE} ${SIZE}" role="img" aria-label="Paper ${papers[i].id}, its ${near.size} neighbours, and theirs">${lines.join("")}${dots.join("")}</svg>`;
 }
@@ -96,7 +99,7 @@ export function body(i: number, out: Out, live: boolean): string {
       const name = `<th scope="row"><div>${button}<span class="gl-name">${j === i ? "itself" : id}<small class="gl-${kind(label, topics)}">${TOPICS[label]}</small></span></div></th>`;
       const row = now.rows.find((r) => r.paper === j);
       if (!row) return `<tr class="gl-gone">${name}<td>out</td><td></td><td></td></tr>`;
-      return `<tr>${name}<td>${row.weight.toFixed(2)}</td>${cell(row.adds[right], "right")}${cell(row.adds[wrong], "wrong")}</tr>`;
+      return `<tr>${name}<td>${row.weight.toFixed(3)}</td>${cell(row.adds[right], "right")}${cell(row.adds[wrong], "wrong")}</tr>`;
     })
     .join("");
 }
@@ -104,14 +107,14 @@ export function body(i: number, out: Out, live: boolean): string {
 export function foot(i: number, out: Out): string {
   const [right, wrong] = pair(i);
   const { sum } = ledger(i, out);
-  return `<tr><th scope="row">Sum</th><td></td>${cell(sum[right], "right")}${cell(sum[wrong], "wrong")}</tr>`;
+  return `<tr><th scope="row">Sum<small>before rounding</small></th><td></td>${cell(sum[right], "right")}${cell(sum[wrong], "wrong")}</tr>`;
 }
 
 export function verdict(i: number, out: Out): string {
   const topics = pair(i);
   const { answer, share, sum } = ledger(i, out);
-  const third = topics.includes(answer) ? "" : ` with ${signed(sum[answer])}`;
-  return `The highest of the seven sums is <strong>${TOPICS[answer]}</strong>${third}: ${answer === topics[0] ? "right" : "wrong"}, at a probability of ${Math.round(share * 100)}%.`;
+  const next = argmax(sum.map((s, c) => (c === answer ? -Infinity : s)));
+  return `The highest of the seven sums is <strong>${TOPICS[answer]}</strong> with ${signed(sum[answer])}: ${answer === topics[0] ? "right" : "wrong"}, at a probability of ${Math.round(share * 100)}%. Next is ${TOPICS[next]} with ${signed(sum[next])}.`;
 }
 
 export function render(id: number): string {

@@ -42,11 +42,13 @@ export function render(): string {
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${say}">
 ${grid.join("")}${ticks.join("")}
 <line class="tc-words" x1="${L}" x2="${W - R}" y1="${y(words)}" y2="${y(words)}"/>
-<text class="tc-name" x="${W - R}" y="${y(words) + 17}" text-anchor="end">words only, no links</text>
+<text class="tc-name" x="${W - R}" y="${y(words) + 17}" text-anchor="end">words only: ${words.toFixed(0)}%</text>
 ${line(ring, "tc-ring")}${line(random, "tc-random")}
-<text class="tc-name tc-ring" x="${x(ring[0].same) + 8}" y="${y(ring[0].test) - 10}">to the next topic</text>
-<text class="tc-name tc-random" x="${x(random[0].same) + 12}" y="${y(random[0].test) + 16}">to any paper</text>
-<text class="tc-name" x="${x(cora.same) + 4}" y="${y(cora.test) - 12}" text-anchor="middle">Cora</text>
+<text class="tc-name tc-ring" x="${x(ring[0].same) + 8}" y="${y(ring[0].test) - 10}">to the next topic: ${ring[0].test.toFixed(0)}%</text>
+<text class="tc-name tc-random" x="${x(random[0].same) + 12}" y="${y(random[0].test) + 16}">to any paper: ${random[0].test.toFixed(0)}%</text>
+<text class="tc-name" x="${W - R}" y="${y(cora.test) - 12}" text-anchor="end">start: Cora's own links</text>
+<path class="tc-arrow" d="M${x(62)} ${y(82)}H${x(44)}m7 -4.5l-7 4.5l7 4.5"/>
+<text class="tc-name" x="${x(42)}" y="${y(82) + 5}" text-anchor="end">more links redirected</text>
 <text class="tc-axis" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">links that join two papers of one topic</text>
 </svg>
 <p class="tc-caption">Test accuracy as Cora's links are redirected, a tenth more at each dot. Means of ${data.seeds} runs.</p>`;

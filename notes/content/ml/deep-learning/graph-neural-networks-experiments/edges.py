@@ -1,4 +1,4 @@
-"""When do Cora's links help? Eight small measurements for the graph neural
+"""When do Cora's links help? Eleven small measurements for the graph neural
 networks note, all with the data, model and training of gcn_cora.py.
 
   topics   the names of the seven topics, by matching words with the LINQS files
@@ -6,9 +6,12 @@ networks note, all with the data, model and training of gcn_cora.py.
   votes    label propagation: the 140 labels and the links, no words
   papers   the note's two papers, and what the links do to all 1,000 test papers
   curve    accuracy as links are replaced, by random ones or by ones to a set topic
+  mixtures how much the neighbours of two topics differ as links go to the next topic
   apart    a layer with separate weights for a paper's own words
   ledger   the weights and papers that the note's figures compute with
   depth    accuracy against the number of layers, trained until it stops improving
+  eight    what stops eight layers: the links, the dropout, or the lack of a residual connection
+  rounds   "sums only" after very many rounds, with a classifier that is trained for longer
 
 Run from notes/ (see gcn_cora.py for the data):
 
@@ -84,8 +87,14 @@ def reach(d, args):
 
 
 def votes(d, args):
-    """Label propagation: average over neighbours, labelled papers held fixed, until nothing moves."""
-    y, adj = d["y"], d["adj"]
+    """Label propagation, on Cora's links and on shuffled ones."""
+    shuffled = [spread(d, replace_links(d, 1, "random", 1000 + s)) for s in range(args.seeds)]
+    return dict(**spread(d, d["adj"]), shuffled=g.summary([r["test"] for r in shuffled]))
+
+
+def spread(d, adj):
+    """Average over neighbours, labelled papers held fixed, until nothing moves."""
+    y = d["y"]
     deg = np.maximum(np.asarray(adj.sum(1)).ravel(), 1)
     P = sp.diags(1 / deg) @ adj
     F = np.zeros((len(y), d["classes"]))
@@ -202,6 +211,22 @@ def curve(d, args):
     return out
 
 
+def mixtures(d, args):
+    """For each topic, the shares of the seven topics among its neighbours; then the distance between
+    two topics' shares, averaged over the 21 pairs. Also: how many links join two labelled papers, and
+    how often random links, drawn as in replace_links, join two papers of one topic."""
+    Y = np.eye(d["classes"])[d["y"]]
+    out = []
+    for share in args.shares:
+        links = Y.T @ replace_links(d, share, "ring", 1000) @ Y
+        p = links / links.sum(1, keepdims=True)
+        gaps = [np.linalg.norm(p[a] - p[b]) for a in range(len(p)) for b in range(a)]
+        out.append(dict(share=share, distance=round(float(np.mean(gaps)), 3)))
+    known = d["adj"][d["train"]][:, d["train"]]
+    by_links = Y.T @ np.asarray(d["adj"].sum(1)).ravel() / d["adj"].sum()
+    return dict(ring=out, links_between_labelled_papers=int(known.nnz // 2), chance=round(float((by_links ** 2).sum()), 4))
+
+
 class Apart(g.GCN):
     """Each layer has a second weight matrix for a node's own row: P H W + H U, built as one GCN
     layer over [P H, H] by keeping both sets of weights in W (stacked by rows)."""
@@ -284,6 +309,64 @@ def depth(d, args):
     return out
 
 
+def eight(d, args):
+    """Eight layers, always for 1,000 epochs without a stop, changing one thing at a time."""
+    F, C = d["x"].shape[1], d["classes"]
+    S = g.normalized(d["adj"])
+    dims = [F] + [g.HIDDEN] * 7 + [C]
+    out = {}
+    for name, prop, residual, dropout in (("plain", S, False, 0.5), ("no_links", None, False, 0.5),
+                                          ("no_dropout", S, False, 0.0), ("residual", S, True, 0.5)):
+        g.DROPOUT = dropout
+        runs = []
+        for s in range(args.seeds):
+            m = g.GCN(dims, s, prop, residual=residual)
+            for _ in range(1000):
+                m.step(m.loss_grad(d["x"], d["y"], d["train"])[1])
+            z = m.forward(d["x"])[0]
+            runs.append(dict(train=g.acc(z, d["y"], d["train"]), test=g.acc(z, d["y"], d["test"])))
+        g.DROPOUT = 0.5
+        out[name] = {k: g.summary([r[k] for r in runs]) for k in ("train", "test")}
+        print(name, out[name], flush=True)
+    return out
+
+
+def rounds(d, args):
+    """gcn_cora.py's sgc trains its classifier for 100 steps. After hundreds of rounds the papers differ
+    so little that this is too few: train for 5,000, keep the step with the best validation accuracy."""
+    y, tr = d["y"], d["train"]
+    S = g.normalized(d["adj"])
+    h = d["x"].toarray()
+    out, done = [], 0
+    for k in (2, 8, 64, 128, 256):
+        for _ in range(k - done):
+            h = S @ h
+        done = k
+        w = np.zeros((h.shape[1], d["classes"]))
+        m, v = np.zeros_like(w), np.zeros_like(w)
+        seen = {}
+        best = dict(val=-1)
+        for t in range(1, 5001):
+            z = h[tr] @ w
+            p = np.exp(z - z.max(1, keepdims=True))
+            p /= p.sum(1, keepdims=True)
+            p[np.arange(len(tr)), y[tr]] -= 1
+            grad = h[tr].T @ p / len(tr)
+            m = 0.9 * m + 0.1 * grad
+            v = 0.999 * v + 0.001 * grad * grad
+            w -= 0.2 * (m / (1 - 0.9 ** t)) / (np.sqrt(v / (1 - 0.999 ** t)) + 1e-8)
+            if t % 100 == 0:
+                q = h @ w
+                r = dict(steps=t, train=g.acc(q, y, tr), val=g.acc(q, y, d["val"]), test=g.acc(q, y, d["test"]))
+                if t in (100, 1000, 5000):
+                    seen[t] = r
+                if r["val"] > best["val"]:
+                    best = r
+        out.append(dict(rounds=k, best=best, at={str(t): r for t, r in seen.items()}))
+        print(out[-1], flush=True)
+    return out
+
+
 def ledger(d, args):
     """What the note's ledgers need: the weights of seed 15 (the median run of gcn_cora.py main), the two
     papers and everything within two links of them, and the scores computed here, for the test."""
@@ -306,7 +389,8 @@ def ledger(d, args):
     )
 
 
-PARTS = dict(topics=topics, reach=reach, votes=votes, papers=papers, curve=curve, apart=apart, depth=depth, ledger=ledger)
+PARTS = dict(topics=topics, reach=reach, votes=votes, papers=papers, curve=curve, mixtures=mixtures,
+             apart=apart, depth=depth, eight=eight, rounds=rounds, ledger=ledger)
 
 
 def main():

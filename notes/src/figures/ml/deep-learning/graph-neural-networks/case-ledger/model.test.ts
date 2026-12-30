@@ -22,7 +22,7 @@ test("every paper within two links is there", () => {
 /** The same network as two dense matrix products over every exported paper that is still in. */
 function dense(i: number, gone: ReadonlySet<number>): number[] {
   const n = papers.length;
-  const a = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (!gone.has(r) && !gone.has(c) && (r === c || links[r].includes(c)) ? 1 : 0)));
+  const a: number[][] = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (!gone.has(r) && !gone.has(c) && (r === c || links[r].includes(c)) ? 1 : 0)));
   const outside = papers.map((p, r) => p.deg - 1 - links[r].length); // links to papers that aren't exported
   const d = a.map((row, r) => row.reduce((s, x) => s + x, 0) + outside[r]);
   const s = a.map((row, r) => row.map((x, c) => (x ? x * d[r] ** -0.5 * d[c] ** -0.5 : 0)));
@@ -53,8 +53,8 @@ test("what the text says of paper 1837", () => {
   const adds = (id: number) => ledger(i).rows.find((r) => r.paper === indexOf(id))!.adds;
   close(adds(183), adds(997), 1e-12, "same rows");
   assert.equal(adds(183)[3].toFixed(2), "0.96");
-  assert.equal(weight(i, indexOf(183)).toFixed(2), "0.22");
-  assert.equal((adds(183)[3] / weight(i, indexOf(183))).toFixed(1), "4.3");
+  assert.equal(weight(i, indexOf(183)).toFixed(3), "0.224");
+  assert.equal((adds(183)[3] / weight(i, indexOf(183))).toFixed(2), "4.28");
   assert.deepEqual([degree(i), degree(indexOf(183))], [5, 4]);
   assert.ok([183, 997, 1330, 1768].every((id) => papers[indexOf(id)].split !== "train"));
 });
@@ -72,6 +72,8 @@ test("what the text says of paper 1834", () => {
   const saves = subsets(i).filter((gone) => ledger(i, gone).answer === right).map((gone) => [...gone].map((j) => papers[j].id).sort((a, b) => a - b));
   assert.equal(Math.min(...saves.map((s) => s.length)), 2);
   assert.deepEqual(saves.filter((s) => s.length === 2), [[800, 1833]]);
+  const near = ledger(i, out(449, 800)).sum;
+  assert.deepEqual([near[1], near[2]].map((x) => x.toFixed(2)), ["0.92", "0.93"]);
   // Its own row leans the wrong way, because the first step mixed the neighbours in.
   const own = ledger(i).rows[0].adds;
   assert.deepEqual([own[1], own[2]].map((x) => x.toFixed(2)), ["0.25", "0.29"]);
@@ -83,6 +85,9 @@ test("the markup", () => {
     assert.equal(html.match(/<button/g)!.length, links[i].length);
     assert.equal(html.match(/ disabled>/g)!.length, links[i].length);
     assert.ok(!html.includes("NaN"));
+    // The drawing has one line for each link that the two rounds use.
+    const used = new Set([i, ...links[i]].flatMap((a) => links[a].map((b) => [a, b].sort((p, q) => p - q).join())));
+    assert.equal(html.match(/<line/g)!.length, used.size);
     for (const gone of subsets(i)) {
       assert.equal(body(i, gone, true).match(/aria-pressed="true"/g)?.length ?? 0, gone.size);
       for (const t of pair(i)) assert.ok(Math.abs(ledger(i, gone).sum[t]) < REACH);
