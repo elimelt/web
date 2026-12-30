@@ -19,7 +19,6 @@ export const TYPED: Record<Command | Suspect, string> = {
 const NAME: Record<Suspect, string> = { filter: "Filter", dir: "Directory", name: "Lookup", mode: "File’s mode", landlock: "Landlock" };
 const SAID: Record<Suspect, string> = { filter: "the filter", dir: "the directory", name: "the lookup", mode: "the file’s mode", landlock: "Landlock" };
 
-const WORDS = ["None", "One", "Two", "Three", "Four"];
 const words = (names: string[], last: string): string => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`);
 const said = (who: (Suspect | null)[]): string[] => SUSPECTS.filter((s) => who.includes(s)).map((s) => SAID[s]);
 
@@ -41,7 +40,7 @@ export function verdictHtml(c: Case): string {
   if (who.length === 1 && who[0] === null) {
     const n = c.log.filter((l) => (SUSPECTS as string[]).includes(l.did)).length;
     const least = needed(c.first);
-    return `<b>The file opens</b> after ${n} ${n === 1 ? "repair" : "repairs"}.${n > least ? ` ${WORDS[least]} would have been enough.` : ""}`;
+    return `<b>The file opens</b> after ${n} ${n === 1 ? "repair" : "repairs"}.${n > least ? ` The setup needed only ${least}.` : ""}`;
   }
   const names = said(who);
   if (names.length > 1) return `Refused by ${words(names, "or")}. <span class="lu-count">${c.possible.length} of 72 setups match.</span>`;

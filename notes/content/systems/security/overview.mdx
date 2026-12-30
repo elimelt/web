@@ -41,7 +41,7 @@ sources:
     type: source
 ---
 
-Five kernel checks can deny an `open` call: seccomp, directory permissions, name lookup, the file's mode and a security module. Three of them return the same error, `EACCES` ("Permission denied"), and the error doesn't say which check returned it. The first refusal ends the call, so a later check that would also refuse goes unnoticed until the first is repaired.
+Five kernel checks can deny an `open` call: seccomp, directory permissions, name lookup, the file's mode and a security module. Three of them return the same error, `EACCES` ("Permission denied"), and the error doesn't say which check returned it. The first refusal ends the call, so later checks don't run.
 
 <span id="five-suspects"></span>
 
@@ -49,53 +49,53 @@ Five kernel checks can deny an `open` call: seccomp, directory permissions, name
 
 In the order in which they run:
 
-1. A **filter**, attached to the process with [seccomp](/systems/security/seccomp), can deny the system call itself.
-2. A **directory** on the path may not let the process search it.
-3. The **lookup** fails if the directory has no entry with that name.
-4. The file's **mode** may not let the process read it.
-5. A **security module** can deny an open that the mode allows. The one used here is [**Landlock**](/systems/security/lsm-and-landlock), which confines a program to the folders it was given.
+1. The **filter**, if [seccomp](/systems/security/seccomp) has attached one to the process, must allow the system call.
+2. Each **directory** on the path must let the process search it.
+3. The **lookup** must find an entry with that name in the directory.
+4. The file's **mode** must let the process read it.
+5. The **security module** must allow the open. The one used here is [**Landlock**](/systems/security/lsm-and-landlock), which confines a program to the folders it was given.
 
-In the figure, `cat d/f` has been refused, and both `d` and `f` belong to root. The process may be an ordinary user, a user with the right to read any file, or root. It may have a filter, a Landlock sandbox, both or neither, and `d` and `f` can be in six states. Each of the 72 setups is a square, blue while it matches all the output so far.
+The figure shows which checks can have refused `cat d/f`, given the output so far. Each square is one of 72 setups, blue while it matches that output. The process is an ordinary user, a user with the right to read any file, or root, and may have a filter, a Landlock sandbox or both. `d` and `f` belong to root and can be in six states.
 
-The buttons on the right repair one check and run `cat` again. Lines with `$` run in the refused process, and lines with `#` are root's, from another terminal.
+A button on the right repairs one check and runs `cat` again. The refused process runs the lines with `$`, and root those with `#`.
 
 <LineUp id="lineup" />
 
 In case 1, `stat` shows mode 600 and the process runs as uid 1000 without capabilities, so <Try on="lineup" do="0:stat_f,status">the mode refused the open</Try>. After `chmod 644`, `cat` prints <Try on="lineup" do="0:stat_f,status,mode">the same message</Try>, this time because of Landlock. Before the repair, only <Try on="lineup" do="0:stat_f,status,readme">`cat readme`</Try> reveals Landlock: every user may read that file, so only a security module or a filter would refuse it.
 
-Case 3 gives <Try on="lineup" do="2:filter,dir,name">three different messages</Try> in turn. Each shows how far the call got, but nothing about the later checks:
+Repairing case 3 step by step gives <Try on="lineup" do="2:filter,dir,name">three different messages</Try>:
 
-| Message | Refused by | Passed | Not reached |
-| --- | --- | --- | --- |
-| Operation not permitted | the filter | nothing | all the others |
-| No such file or directory | the lookup | the filter, every directory | mode, Landlock |
-| Permission denied | directory, mode or Landlock | the filter | whatever comes after |
+| Message | Refused by | Checks not reached |
+| --- | --- | --- |
+| Operation not permitted | the filter | all the others |
+| Permission denied | directory, mode or Landlock | whatever comes after |
+| No such file or directory | the lookup | mode, Landlock |
 
-A filter returns any error its author chooses, and [Docker's profile](https://github.com/moby/moby/blob/v28.0.0/profiles/seccomp/default.json) chooses "Operation not permitted".<Side>The same message has other causes when a file is opened for writing: a file marked immutable gives it even to root.</Side>
+A filter returns any error its author chooses, and [Docker's profile](https://github.com/moby/moby/blob/v28.0.0/profiles/seccomp/default.json) chooses "Operation not permitted".
 
 For "Permission denied", `stat d/f` narrows the cause, because it walks the same path without opening the file:
 
-- If `stat` is refused too, a directory refused.
+- If `stat` gets the same error, a directory refused.
 - If `stat` shows a mode that allows reading, a security module refused, since Landlock doesn't restrict `stat`.<Side>Or an access control list did, which can exclude single users whatever the mode says. `ls -l` marks such a file with a plus.</Side>
-- If the mode doesn't allow reading, `CapEff` in `/proc/PID/status` decides. If it is 0, the mode refused. The mode doesn't bind a process that holds [the capability](/systems/security/identity-and-capabilities) `CAP_DAC_OVERRIDE` or `CAP_DAC_READ_SEARCH`, the bits worth 2 and 4 in that number, so there a module refused. Root has both.
+- If the mode doesn't allow reading, `CapEff` in `/proc/PID/status` decides. The mode doesn't bind a process that holds [the capability](/systems/security/identity-and-capabilities) `CAP_DAC_OVERRIDE` or `CAP_DAC_READ_SEARCH`, the bits worth 2 and 4 in that number. If either bit is set, a module refused, and otherwise the mode did. Root has both.
 
 The same file has a `Seccomp` line, which reads 2 when a filter is attached, but [no line for Landlock](https://github.com/torvalds/linux/blob/v7.4/fs/proc/array.c).
 
-The audit log sometimes names the check. SELinux and AppArmor, which can refuse `stat` as well, usually log a refusal. A filter does so only if the program that attached it requested that. Landlock stops logging once the sandboxed process [starts another program](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/landlock.h#L157-L173), unless the sandbox was set up to continue logging.
+The audit log sometimes names the check. SELinux and AppArmor, which can refuse `stat` as well, usually log a refusal. A filter does so only if the program that attached it requested that. Landlock stops logging once the sandboxed process [starts another program](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/landlock.h#L157-L173), unless the sandbox was set up to continue.
 
 <span id="why-they-stand-in-this-order"></span>
 
 ## Why the checks run in this order
 
-Each check runs about as soon as the kernel has the information that the check uses.
+Each check runs about as soon as the kernel has the information it uses.
 
 <OpenLanes />
 
-The filter runs first because it uses only what arrives with the call. It can't decide by file name, because the registers hold [the address of the name](/systems/security/seccomp#what-changes-when-the-path-does) and not the name itself. A call denied at this point never reaches the code behind it, including any bug in that code.
+The filter needs only what arrives with the call. It can't check file names, because the registers hold [the address of the name](/systems/security/seccomp#what-changes-when-the-path-does) and not the name itself. A call denied here never reaches the code behind the filter, or the bugs in that code.
 
-A directory that refuses the process stops the walk before the name is looked up. The answer is the same <Try on="lineup" do="1:stat_d,stat_f,readme,status">whether `f` exists or not</Try>, and none of these commands lets an ordinary user find out.
+A directory that refuses the process stops the walk before the name is looked up. An ordinary user therefore gets the same answer <Try on="lineup" do="1:stat_d,stat_f,readme,status">whether `f` exists or not</Try>.
 
-Landlock runs last because its rules refer to places in the directory tree, such as "everything below `/srv`". A file can have several names, so its place can't be read from the file. Landlock needs [the path that led there](https://github.com/torvalds/linux/blob/v7.4/security/landlock/fs.c#L1856-L1890), which it receives in the last step, when the file is opened. The mode is stored with the file and can be checked earlier.<Side>SELinux uses a label stored with the file, so it can also check right after the directory and the mode, and does.</Side>
+The mode is stored with the file, so it can be checked once the file is found. Landlock's rules refer to places in the directory tree, such as "everything below `/srv`". A file can have several names, so its place can't be read from the file. Landlock needs [the path that led there](https://github.com/torvalds/linux/blob/v7.4/security/landlock/fs.c#L1856-L1890), which it receives in the last step, when the file is opened.<Side>SELinux uses a label stored with the file, so it also checks right after the directory and the mode.</Side>
 
 In case 4 the process is root, in a Landlock sandbox that wouldn't let it read `f`. The error is still <Try on="lineup" do="3">that `f` doesn't exist</Try>, because the lookup fails before Landlock runs.
 
@@ -103,7 +103,7 @@ In case 4 the process is root, in a Landlock sandbox that wouldn't let it read `
 
 ## An open file stays readable after `chmod`
 
-The mode is checked when a file is opened, and not again on later reads through the descriptor. An ordinary user runs this script in a directory of their own:
+The mode is checked when a file is opened, and not again on reads through the descriptor. An ordinary user runs this script in a directory of their own:
 
 <Listing id="reopen" file="overview-experiments/reopen.sh" lang="bash" name="reopen.sh" />
 
@@ -115,15 +115,14 @@ cat: f: Permission denied
 cat: /dev/fd/3: Permission denied
 ```
 
-The <Try on="reopen" do="5">first `cat`</Try> reads descriptor 3, which the shell opened while the mode allowed it. `read` finds the open file in the process's [table of descriptors](/systems/operating-systems/kernels-and-processes/handle-tables) and checks only that [it was opened for reading](https://github.com/torvalds/linux/blob/v7.4/fs/read_write.c#L534-L541).<Side>SELinux and AppArmor are the exceptions. They check again on a read if the policy or a label has changed since the open.</Side>
+The <Try on="reopen" do="5">first `cat`</Try> reads descriptor 3, which the shell opened while the mode allowed it. `read` finds the open file in the process's [table of descriptors](/systems/operating-systems/kernels-and-processes/handle-tables) and checks only that [it was opened for reading](https://github.com/torvalds/linux/blob/v7.4/fs/read_write.c#L534-L541).<Side>SELinux and AppArmor check again on a read if the policy or a label has changed since the open.</Side>
 
 The <Try on="reopen" do="7">third</Try> opens `/dev/fd/3` by name. The kernel follows that name to `f` and checks the mode as in any other open.
 
-As a result:
+This has several consequences:
 
 - `chmod` doesn't revoke access from a program that already has the file open. Stopping the program does.
-- A server can open its private key, then enter a sandbox in which the key can't be opened, and keep the one descriptor it needs.
-- A sandbox entered too late leaves everything opened before it usable.
+- Files opened before entering a sandbox stay usable in it. A server can open its private key first and then enter a sandbox in which the key can't be opened.
 - A file [mapped into memory](/systems/operating-systems/memory/page-faults) is read without system calls, so no filter runs.
 
 <span id="a-right-you-hold-a-list-youre-on"></span>
@@ -138,7 +137,7 @@ In 1971 [Butler Lampson](https://www.bwlampson.site/08-Protection/WebPage.html) 
 | `ivo` | read | | |
 | `root` | read, write | read, write | read, write |
 
-An **access control list** is one column, stored with its object. It shows who can use the object and can be edited in one place. A file's mode is a short list of this kind.
+An **access control list** is one column, stored with its object, so access can be changed in one place. A file's mode is a short list of this kind.
 
 A **capability** is an entry from one row, and works for whichever process holds it. A file descriptor is one. It can be handed to a child process or through a Unix socket, and is hard to revoke.<Side>What Linux calls capabilities, such as `CAP_NET_ADMIN`, are something else: [pieces of root's power](/systems/security/identity-and-capabilities) that name no object.</Side>
 
@@ -151,11 +150,11 @@ echo hello | sudo tee /etc/motd    # works
 
 The first line fails because the shell opens the file with the user's rights, before `sudo` starts. In the second, `tee` receives a name and opens it as root.
 
-Norm Hardy described [a compiler](https://css.csail.mit.edu/6.566/2011/readings/confused-deputy.html) that was allowed to write in its own directory, where it kept statistics. The billing records were in the same directory. A user gave the name of the billing file as the output for debugging information, and the compiler overwrote the records.
+Norm Hardy described [a compiler](https://css.csail.mit.edu/6.566/2011/readings/confused-deputy.html) that was allowed to write in its own directory, where it kept statistics and where the billing records were stored too. A user gave the name of the billing file as the output for debugging information, and the compiler overwrote the records.
 
-The system had checked whether the compiler may write there, but couldn't check on whose behalf. Hardy called such a program a **confused deputy**. `sudo tee` becomes one as soon as someone else chooses the file name.
+The system had checked whether the compiler may write there, but couldn't check on whose behalf. Hardy called such a program a **confused deputy**. `sudo tee` becomes one if someone else chooses the file name.
 
-If the user had opened the output file and passed the descriptor instead, the open would have failed under the user's own rights. The shell's `>` works this way, and sandboxed programs are often [handed descriptors](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md) instead of names for the same reason.
+If the user had opened the output file and passed the descriptor, the open would have failed under the user's own rights. The shell's `>` works this way, and sandboxed programs are often [handed descriptors](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md) instead of names for the same reason.
 
 <span id="what-all-five-rest-on"></span>
 
@@ -164,21 +163,21 @@ If the user had opened the output file and passed the descriptor instead, the op
 In 1972 [James Anderson](https://csrc.nist.gov/files/pubs/conference/1998/10/08/proceedings-of-the-21st-nissc-1998/final/docs/early-cs-papers/ande72.pdf) listed three requirements for trustworthy access checks: always invoked, tamper-proof, and small enough to be analysed and tested. The Linux kernel meets none of them fully.
 
 - **Always invoked.** The checks cover opening a file, and mostly not its use afterwards.
-- **Tamper-proof.** This holds only while no kernel bug lets a process write kernel memory. User IDs, filters and Landlock's rules are data in that memory, and an attacker who can write there [can change them](/systems/security/memory-safety-mitigations#when-only-data-is-wrong). The bug may be in any code that a system call can reach.
+- **Tamper-proof.** User IDs, filters and Landlock's rules are data in kernel memory. An attacker who can write there through a kernel bug [can change them](/systems/security/memory-safety-mitigations#when-only-data-is-wrong), and the bug may be in any code that a system call can reach.
 - **Small.** A reduced kernel, built only to run in a virtual machine, still consists of 1.1 million lines of C.
 
-A guarantee such as "this container can't read that one's files" therefore depends on the whole kernel that the containers share. [Namespaces](/systems/security/namespaces-and-containers) change which names a container sees, but the same kernel code looks them up. A filter reduces the part of the kernel that can be reached.
+A guarantee such as "this container can't read that one's files" therefore depends on the whole kernel that the containers share. [Namespaces](/systems/security/namespaces-and-containers) change which names a container can use, but the same kernel code looks them up. A filter reduces the part of the kernel that can be reached.
 
-With a [virtual machine around each container](/systems/kubernetes/vms-and-sandboxes), an attacker who takes over the guest's kernel is still inside the virtual machine. Leaving it requires breaking the processor, KVM or the program that emulates its devices. The [Firecracker paper](https://www.usenix.org/conference/nsdi20/presentation/agache) counts 120,000 lines for KVM and 50,000 for Firecracker. Firecracker itself [runs behind a filter](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md), in case it is compromised too.
+With a [virtual machine around each container](/systems/kubernetes/vms-and-sandboxes), an attacker who takes over the guest's kernel is still inside the virtual machine. Leaving it requires breaking the processor, KVM or the program that emulates its devices. The [Firecracker paper](https://www.usenix.org/conference/nsdi20/presentation/agache) counts 120,000 lines for KVM and 50,000 for Firecracker, which itself [runs behind a filter](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md).
 
 Two gaps remain even when no check has a bug. A processor can [execute instructions before a check is decided](/systems/security/speculative-execution) and leave traces of the data it read. A monitoring tool [may log another name](/systems/security/runtime-monitoring#the-name-is-read-twice) than the one the kernel used.
 
-Capabilities, filters and Landlock let a program give up rights it doesn't need, but each of them adds code to the kernel that every guarantee depends on. Landlock alone is 10,000 lines.
+Capabilities, filters and Landlock let a program give up rights it doesn't need, but each adds code to the kernel that every guarantee depends on. Landlock alone is 10,000 lines.
 
 <details>
 <summary>Saltzer and Schroeder's eight design principles in Linux</summary>
 
-In 1975 [Saltzer and Schroeder](https://www.cs.virginia.edu/~evans/cs551/saltzer/) listed eight principles for protection mechanisms. Two of them conflict here: least privilege calls for more mechanisms such as Landlock, and economy of mechanism for less code.
+In 1975 [Saltzer and Schroeder](https://www.cs.virginia.edu/~evans/cs551/saltzer/) listed eight principles for protection mechanisms.
 
 | Principle | Meaning | In Linux |
 | --- | --- | --- |
@@ -196,11 +195,11 @@ In 1975 [Saltzer and Schroeder](https://www.cs.virginia.edu/~evans/cs551/saltzer
 <details>
 <summary>How the answers were recorded</summary>
 
-[probe.c](overview-experiments/probe.c) builds each of the 72 setups under `/tmp`, starts the commands in it with a static BusyBox, and stores [what they print](overview-experiments/answers.jsonl). `d` has mode 700 or 755, and `f` is missing or has mode 600 or 644. The filter answers "Operation not permitted" to `openat`. The Landlock sandbox allows reading only in the directory that holds BusyBox. An ordinary, dynamically linked `cat` wouldn't get as far as `d/f` behind such a filter, because it couldn't open the C library.
+[probe.c](overview-experiments/probe.c) builds each of the 72 setups under `/tmp`, starts the commands in it with a static BusyBox, and stores [what they print](overview-experiments/answers.jsonl). BusyBox is static because a dynamically linked `cat` couldn't open the C library behind a filter that denies `openat`. `d` has mode 700 or 755, and `f` is missing or has mode 600 or 644. The filter answers "Operation not permitted" to `openat`. The Landlock sandbox allows reading only in the directory that holds BusyBox.
 
-The kernel was Linux 6.18 on x86-64. The order of the checks was also read in the source of 7.4 and is the same. A test compares the figure's rules with all 72 recorded answers. The repairs aren't recorded as a sequence: each leads to another of the 72 setups.
+The kernel was Linux 6.18 on x86-64. The source of 7.4 has the same order of checks. A test compares the figure's rules with all 72 recorded answers. A repair in the figure switches to another of the 72 setups; sequences of repairs weren't recorded.
 
-[deputy.sh](overview-experiments/deputy.sh) repeats the two `sudo` lines with a set-user-ID copy of `tee`: root's file is overwritten when `tee` gets its name, and the shell is refused when it redirects.
+[deputy.sh](overview-experiments/deputy.sh) repeats the two `sudo` lines with a set-user-ID copy of `tee`, with the same results.
 
 The 1.1 million lines are the 1,206 C files behind the object files of a 6.18 build with 680 options switched on, without headers. Landlock's lines are those of `security/landlock` in 7.4, with headers and comments.
 

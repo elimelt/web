@@ -81,7 +81,7 @@ test("needed is the fewest repairs, tried in every combination", () => {
   }
   let c = open(CASES[0]);
   for (const s of ["dir", "filter", "mode", "landlock"] as const) c = fix(c, s);
-  assert.match(verdictHtml(c), /after 4 repairs. Two would have been enough/);
+  assert.match(verdictHtml(c), /after 4 repairs. The setup needed only 2/);
 });
 
 test("behind a filter no command tells whether there is a Landlock box", () => {
