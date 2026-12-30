@@ -41,7 +41,7 @@ export function tableHtml(s: State): string {
 
 export function noteHtml(s: State): string {
   const r = reading(s);
-  if (!s.shown) return "Pick the two weights you think should change most.";
+  if (!s.shown) return "Press the two weights that you think should change most.";
   const hit = s.picks.filter((p) => LARGEST.includes(p)).length;
   const verdict = s.steps || !s.picks.length ? "" : `${hit === 2 ? "Both right. " : hit ? "One of the two. " : "Neither of these two. "}`;
   const after = s.steps ? `after ${s.steps} step${s.steps > 1 ? "s" : ""}` : "before any step";
