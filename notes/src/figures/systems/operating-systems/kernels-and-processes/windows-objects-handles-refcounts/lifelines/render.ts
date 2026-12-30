@@ -39,7 +39,7 @@ function endLabel(e: Ending, words: string, cls: string): string {
 }
 
 function object(o: Obj | undefined, i: number): string {
-  if (!o) return `<div class="ol-object ol-absent">${row("ol-band", "second event", '<em class="ol-blank">none made</em>')}</div>`;
+  if (!o) return `<div class="ol-object ol-absent">${row("ol-band", "second event", '<em class="ol-blank">not created</em>')}</div>`;
   const named = o.segments.filter((g) => g.named);
   const nameEnd = named.length ? named[named.length - 1].to : o.from;
   const end = o.segments[o.segments.length - 1].to;
@@ -47,8 +47,8 @@ function object(o: Obj | undefined, i: number): string {
     o.segments.map((g) => (Math.min(g.to, WIDTH) - g.from >= 2 ? `<b style="${place(g.from, g.to)}">${g[key]}</b>` : "")).join("");
   const both = o.nameGone && o.freed && o.nameGone.at === o.freed.at;
   const labels = both
-    ? endLabel(o.freed!, "name and memory gone", "ol-below")
-    : (o.nameGone ? endLabel(o.nameGone, "name gone", "ol-above") : "") + (o.freed ? endLabel(o.freed, "memory freed", "ol-below") : "");
+    ? endLabel(o.freed!, "name and memory removed", "ol-below")
+    : (o.nameGone ? endLabel(o.nameGone, "name removed", "ol-above") : "") + (o.freed ? endLabel(o.freed, "memory freed", "ol-below") : "");
   const band = `<div class="ol-named" style="${place(o.from, nameEnd)}"><span>Ready</span></div>${end > nameEnd ? `<div class="ol-nameless" style="${place(nameEnd, end)}"></div>` : ""}${labels}`;
   return `<div class="ol-object ol-o${i + 1}">${row("ol-band", `${i ? "second" : "first"} event`, band)}
 ${row("ol-count", "handle count", digits("handles"))}
@@ -71,18 +71,18 @@ export function statusText(s: State): string {
   const out: string[] = [];
   out.push(
     r.objects.length === 2
-      ? `${NAME[second]} asks for “Ready” after its name has gone, and gets a second event.`
-      : `${NAME[second]} asks while the name is there, and gets the same event as program ${first}.`,
+      ? `${NAME[second]} creates “Ready” after the first event has lost its name, and gets a second event.`
+      : `${NAME[second]} creates “Ready” while the name exists, and gets the same event as program ${first}.`,
   );
-  if (s.permanent) out.push("The event is permanent, so closing the last handle ends nothing.");
+  if (s.permanent) out.push("The event is permanent, so closing the last handle removes neither its name nor its memory.");
   else {
     const n = o.nameGone;
     const f = o.freed;
-    if (!n) out.push("A handle stays open, so the name stays too.");
-    else if (f && f.at === n.at) out.push(`${NAME[n.by]}’s close ends the name and the memory of the first event together.`);
-    else out.push(`${NAME[n.by]}’s close takes the name of the first event; ${f ? `${NAME[f.by].toLowerCase()}’s release frees its memory` : "its memory is never freed, because the driver never lets go"}.`);
+    if (!n) out.push("A handle stays open, so the name remains.");
+    else if (f && f.at === n.at) out.push(`${NAME[n.by]}’s close removes the name of the first event and frees its memory.`);
+    else out.push(`${NAME[n.by]}’s close removes the name of the first event; ${f ? `${NAME[f.by].toLowerCase()}’s release frees its memory` : "its memory is never freed, because the driver never releases its reference"}.`);
   }
-  if (r.holds.K === null) out.push("The driver asked through a handle that wasn’t open, and got no pointer.");
+  if (r.holds.K === null) out.push("The driver’s call used a handle that wasn’t open, and returned no pointer.");
   else if (r.stale !== null) out.push("The driver is still using the event after it was freed.");
   return out.join(" ");
 }
@@ -91,5 +91,5 @@ export function render(): string {
   return `<div class="ol-lines" data-part="plot">${plotHtml(STORY)}</div>
 <div class="ol-options"><label><input type="checkbox" name="counted" checked disabled> the driver takes a reference</label><label><input type="checkbox" name="permanent" disabled> the event is permanent</label></div>
 <p class="ol-status" data-part="status" aria-live="polite">${statusText(STORY)}</p>
-<p class="ol-key">Time runs to the right. A model of the documented rules, not a recording: nothing here ran on Windows.</p>`;
+<p class="ol-key">Time runs to the right. The figure is a model of the documented rules; nothing was run on Windows.</p>`;
 }
