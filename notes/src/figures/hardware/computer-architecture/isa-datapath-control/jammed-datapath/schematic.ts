@@ -136,6 +136,6 @@ ${(Object.keys(LABEL) as Line[]).map((l) => pill(l, c, jam)).join("")}
 }
 
 export function describe(c: Cycle, jam: Jam): string {
-  const lines = (Object.keys(LABEL) as Line[]).map((l) => `${l} ${shown(c, l, jam) === null ? "open" : setting(l, shown(c, l, jam)!)}${jam?.line === l ? " (jammed)" : ""}`);
+  const lines = (Object.keys(LABEL) as Line[]).map((l) => `${l} ${shown(c, l, jam) === null ? "X" : setting(l, shown(c, l, jam)!)}${jam?.line === l ? " (stuck)" : ""}`);
   return `The machine running ${ASM[c.pc] ?? "an instruction outside sum"}. ${lines.join(", ")}.`;
 }

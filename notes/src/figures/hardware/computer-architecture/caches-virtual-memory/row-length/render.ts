@@ -103,5 +103,5 @@ export function render(): string {
 </div>
 <p class="rl-words" data-part="words" aria-live="polite">${words(START)}</p>
 <div class="rl-cache"><svg viewBox="0 0 ${SETS * CELL.w} ${TALLEST * CELL.h}" data-part="cache" role="img" aria-label="The 64 sets of the L1 and the blocks of one column in them">${cacheSvg(START)}</svg><div class="rl-over" data-part="towers">${towers(START)}</div></div>
-<p class="rl-key"><span class="rl-k rl-k-in"></span>in one of a set's 12 places <span class="rl-k rl-k-out"></span>a block with no place. The sets run from 0 on the left to 63.</p>`;
+<p class="rl-key"><span class="rl-k rl-k-in"></span>block within the 12 places of its set <span class="rl-k rl-k-out"></span>block beyond them. Sets 0 to 63 run from left to right.</p>`;
 }
