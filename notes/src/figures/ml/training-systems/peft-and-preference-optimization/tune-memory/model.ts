@@ -57,11 +57,11 @@ export function copies(s: Setup): Copy[] {
   };
   const list = [
     own("Policy", "the model being trained", true, true),
-    own("Value model", "guesses the reward to come", true, !s.dpo),
+    own("Value model", "estimates future reward", true, !s.dpo),
     own("Reward model", "scores each answer", false, !s.dpo),
     s.adapters ? { name: "Reference", job: "the model before training", parts: [], none: "nothing stored: the base, adapter off" } : own("Reference", "the model before training", false, true),
   ];
-  const shared: Copy = { name: "Shared base", job: "one copy for all of them", parts: s.adapters ? [{ what: "weights", kind: "frozen", gb: base }] : [], none: s.adapters ? undefined : "none: each model is a copy of its own" };
+  const shared: Copy = { name: "Shared base", job: "one copy for all of them", parts: s.adapters ? [{ what: "weights", kind: "frozen", gb: base }] : [], none: s.adapters ? undefined : "none: each model has its own copy" };
   return [shared, ...list];
 }
 
