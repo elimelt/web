@@ -58,6 +58,6 @@ function tree(): string {
 
 export function render(): string {
   const names = KEYS.map((key, k) => `<text ${TEXT} class="${k === TARGET ? "sought" : ""}" x="${x(k)}" y="${BASE + 14}">${key}</text>`).join("");
-  return `<svg viewBox="0 24 350 282" role="img" aria-label="Twelve keys as a skip list and as a tree. In both, the search for ${KEYS[TARGET]} looks at 55, 13, 30, 37 and 42.">${list()}${names}${tree()}</svg>
-<p class="st-cap">Twelve keys and the heights drawn for them. Above, a skip list. Below, the same keys with the tallest of each stretch on top, and of equally tall ones the smallest. The search for ${KEYS[TARGET]} is in <span>orange</span>.</p>`;
+  return `<svg viewBox="0 24 350 282" role="img" aria-label="Twelve keys as a skip list and as a tree. In both, the search for ${KEYS[TARGET]} examines 55, 13, 30, 37 and 42.">${list()}${names}${tree()}</svg>
+<p class="st-cap">Twelve keys with the heights drawn for them. Above is the skip list. Below is the tree with the tallest key of each stretch on top, or the smallest of equally tall ones. The search for ${KEYS[TARGET]} is in <span>orange</span>.</p>`;
 }

@@ -16,5 +16,5 @@ export function render(): string {
   return `<table><thead><tr><th scope="col">counts for</th><th scope="col">the values kept</th><th scope="col">held</th><th scope="col">room</th><th scope="col">halved</th></tr></thead>
 <tbody>${rows.reverse().join("")}</tbody>
 <tfoot><tr><td></td><td class="qs-ticks">${ticks}</td><td colspan="3"></td></tr></tfoot></table>
-<p class="qs-caption">KLL after all ${count(data.read)} timings, on the same axis as the rulers. New values enter at the bottom.</p>`;
+<p class="qs-caption">The buffers of a KLL sketch after all ${count(data.read)} timings, on the same axis as the marks above. New values enter at the bottom.</p>`;
 }
