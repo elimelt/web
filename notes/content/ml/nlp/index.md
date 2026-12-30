@@ -19,7 +19,7 @@ These notes cover how programs represent, classify, search and generate text, fr
 ## Text as tokens and vectors
 
 - [[ml/nlp/reading/tokenization|Tokenization]]: how byte-pair encoding learns to split text into tokens, splitting by rule, and edit distance.
-- [[ml/nlp/word-embeddings|Word embeddings and PPMI]]: word vectors from counts and from word2vec, both based on which words occur near each other. Opposites get similar vectors.
+- [[ml/nlp/word-embeddings|Word embeddings and PPMI]]: word vectors from counts and from word2vec, both based on which words occur near each other, and why opposites get similar vectors.
 
 ## Text classification
 
@@ -43,7 +43,7 @@ Models that use word order are under deep learning: [[ml/deep-learning/recurrent
 
 ## Reading order
 
-Naive Bayes is a good first note, since it needs little probability. Logistic regression and word embeddings come before neural networks, and information retrieval before missing-link discovery. For large language models, read tokenization and then decoding. Prompting needs none of the others.
+Naive Bayes is a good first note, since it needs little probability. Logistic regression and word embeddings come before neural networks, and information retrieval before missing-link discovery. For large language models, tokenization comes before decoding. Prompting needs none of the others.
 
 Five notes follow chapters of Jurafsky and Martin's [*Speech and Language Processing*](https://web.stanford.edu/~jurafsky/slp3/). In the August 2026 draft they are:
 
