@@ -50,11 +50,11 @@ sources:
 
 A two-tower model scores a user and an item by the inner product of two vectors that are computed separately. The item vectors are computed in advance and stored in an index for approximate nearest neighbor search, so one request can find a few hundred candidates among ten million items.
 
-Such models are often trained with in-batch negatives: the item that one user liked serves as a negative for the other users in the batch. This removes item popularity from the learned score. In a model trained on Goodreads ratings, adding the logarithm of each book's popularity back to its score raised recall@50, the share of users whose next liked book is among the top 50, from 8.4% to 15.1% with no retraining.
+Such models are often trained with in-batch negatives: the item that one user liked serves as a negative for the other users in the batch. This removes item popularity from the learned score. In a model trained on Goodreads ratings, adding the logarithm of each book's popularity back raised recall@50, the share of users whose next liked book is among the top 50, from 8.4% to 15.1% with no retraining.
 
 ## Separate user and item towers
 
-The item tower $g$ is a network that reads an item's title, author or ID, and it is run over the whole catalog in advance. The user tower $f$ reads the user's history, the query and the time of day, and is run once per request. The score is
+The item tower $g$ reads an item's title, author or ID. The user tower $f$ reads the user's history, the query and the time of day, and is run once per request. The score is
 
 $$
 s(u, i) = f(u) \cdot g(i)
@@ -62,13 +62,13 @@ $$
 
 An approximate index can [[ml/recommender-systems/retrieval-and-ranking#Approximate retrieval with an inverted file|find most of the highest-scoring items while scoring a fraction of the catalog]].
 
-This requires that neither tower reads features of the user-item pair. Suppose $f$ also received the number of books by this item's author that the user has liked. The user vector would then differ between items, so $f$ would have to run once per item, and there would be no single query vector to send to the index.
+This requires that neither tower reads features of the user-item pair. If $f$ also received the number of books by the item's author that the user has liked, the user vector would differ between items, but the index needs a single query vector.
 
-If each tower only looks up a row in a table by ID, the model is [[ml/recommender-systems/recommender-systems#Filling a cell from its row and column|matrix factorization]]. An item tower that also reads content features can compute a vector for a new item before any user has liked it.
+If each tower only looks up a row in a table by ID, the model is [[ml/recommender-systems/recommender-systems#Filling a cell from its row and column|matrix factorization]]. An item tower that also reads content features can compute a vector for an item that no user has liked yet.
 
 ## In-batch negatives
 
-The training data is a list of positive pairs: a user and an item that the user liked. It doesn't record which items the user would have rejected, so the negatives have to come from elsewhere. In a batch of 256 pairs, the items of the other 255 rows can serve as negatives for each user, and their vectors have already been computed. The loss is a softmax cross-entropy over each row of the score matrix:
+The training data lists only positive pairs: a user and an item that the user liked. In a batch of 256 pairs, the items of the other 255 rows serve as negatives for each user; their vectors are already computed. The loss is a softmax cross-entropy over each row of the score matrix:
 
 ```python
 scores = users @ items.T  # 256 by 256
@@ -76,31 +76,29 @@ right = torch.arange(256)
 loss = F.cross_entropy(scores, right)
 ```
 
-With 512 tower evaluations, this compares 256 positives with 65,280 negatives.<Side>Some are false negatives, because an item from another row may be one that this user also likes. In the data below, 5% are.</Side>
+With 512 tower evaluations, this compares 256 positives with 65,280 negatives.<Side>In the data below, 5% are false negatives: items from other rows that this user also likes.</Side>
 
 ## Sampling bias in the learned score
 
-In-batch negatives are not drawn uniformly from the catalog. An item appears as a negative in proportion to $p_i$, its share of all likes, so popular items are negatives more often than others.
+An item appears as an in-batch negative in proportion to $p_i$, its share of all likes.
 
-The effect on the score follows from the gradient of the loss. For one user and one item, training raises the score when the item is the positive, in proportion to $P(i \mid u)$, the item's share of this user's likes. It lowers the score when the item is a negative, in proportion to $p_i\, e^{s(u,i)}$, since the softmax gradient of a negative is $e^{s}$ divided by a sum over the row. Training converges when the two are equal. The sum is roughly the same for all of a user's items, and its logarithm goes into the constant $c_u$:
+For one user and one item, the gradient of the loss raises the score when the item is the positive, in proportion to $P(i \mid u)$, the item's share of this user's likes. It lowers the score when the item is a negative, in proportion to $p_i\, e^{s(u,i)}$, since the softmax gradient of a negative is $e^{s}$ divided by a sum over the row. Training converges when the two are equal. The sum is roughly the same for all of a user's items, so its logarithm is treated as a constant $c_u$:
 
 $$
 s(u, i) = \log P(i \mid u) - \log p_i + c_u
 $$
 
-The learned score is therefore the log of a ratio: the item's share of this user's likes over its share of all likes.<Side>[[ml/nlp/word-embeddings#Guess the neighbour|Word vectors]] trained with negative sampling converge to a score of the same form, for the same reason.</Side>
-
-Adding $\log p_i$ to the score leaves $\log P(i \mid u)$. The constant $c_u$ doesn't affect the order of a user's items.
+The learned score is the log of the ratio of the two shares.<Side>[[ml/nlp/word-embeddings#Guess the neighbour|Word vectors]] trained with negative sampling converge to a score of the same form, for the same reason.</Side> Adding $\log p_i$ leaves $\log P(i \mid u)$. The constant $c_u$ doesn't affect the order of a user's items.
 
 ## Recall with popularity added back
 
-The measurements use a minimal two-tower model trained on 457,000 likes from 6,000 Goodreads readers. Its towers are two lookup tables with 32 numbers for every reader and every book. The last book that each reader liked was held out of training. Recall@50 is the share of readers whose held-out book is among the 50 highest-scoring books that the reader has not rated.
+The measurements use a minimal two-tower model: two lookup tables with 32 numbers for each reader and book, trained on 457,000 likes from 6,000 Goodreads readers. The last book that each reader liked was held out of training. Recall@50 is measured on that book, ranked among the books the reader has not rated.
 
-In the figure, the score of every book is $s + b \log p$, where $p$ is the book's share of all likes. The slider sets $b$, and the buttons select one of four readers. The lower curve shows recall@50 over all readers for each $b$. It is highest near $b = 1$, as the formula predicts. The match is approximate, because vectors of 32 numbers can't fit the formula exactly.
+The figure scores every book by $s + b \log p$. The slider sets $b$, and the buttons select one of four readers. The lower curve, recall@50 over all readers, is highest near $b = 1$, as the formula predicts.
 
 <Dial id="dial" />
 
-At <Try on="dial" do="0:0">*b* = 0</Try>, recall@50 is 8.4%. The top 50 for the first reader consists of books with few likes, and the held-out book, *The Return of the King*, is ranked 252nd. As a baseline, recommending to each reader the 50 most popular books they haven't rated gives 6.3%.
+At <Try on="dial" do="0:0">*b* = 0</Try>, recall@50 is 8.4%. The first reader's top 50 are books with few likes, and the held-out *The Return of the King* is ranked 252nd. Recommending the 50 most popular books that each reader hasn't rated gives 6.3%.
 
 At <Try on="dial" do="1:0">*b* = 1</Try>, the same vectors reach 15.1%, and *The Return of the King* is ranked second. A model trained with a full softmax, which compares each like with all 10,000 books, reaches 14.7%.
 
@@ -108,31 +106,31 @@ This test overstates the benefit of $b = 1$, because people mostly like [what th
 
 ### Recall falls for rare books
 
-Recall is lower at $b = 1$ for readers whose held-out book is rare. The reader of *Cibola Burn*, the fourth volume of The Expanse, liked the fifth volume next. It has only 23 likes in the training data, and it <Try on="dial" do="1:2">drops from 12th to 53rd</Try>.
+Rare books here are the 8,175 least liked, which together get a third of all likes. For the 2,890 of 5,997 readers whose held-out book was rare, recall@50 is 13% at $b = 0$ and 7% at $b = 1$.
 
-Here, rare books are the 8,175 least liked, which together get a third of all likes. The held-out book was rare for 2,890 of the 5,997 readers tested. For them recall@50 falls from 13% to 7%.
+The reader of *Cibola Burn*, the fourth volume of The Expanse, liked the fifth volume next. It has 23 likes in the training data, and it <Try on="dial" do="1:2">drops from 12th to 53rd</Try>.
 
-Lowering $b$ for readers with uncommon tastes does not help, because $P(i \mid u)$ already includes how much a reader likes rare books. In the quarter of readers whose past books were rarest, $b = 1$ also gives the highest recall.
+Lowering $b$ for readers with uncommon tastes does not help, because $P(i \mid u)$ already includes those tastes. In the quarter of readers whose past books were rarest, $b = 1$ also gives the highest recall.
 
 ## Popularity term in the item vector
 
-The term $b \log p_i$ depends on the item alone, so it can be part of the inner product. Every item vector gets one more component that holds $\log p$, and the user vector gets $b$ in the same position. In the figure, for the first reader above, the extra component moves *The Return of the King* ahead of *Life and Times of Michael K*.
+The term $b \log p_i$ depends on the item alone, so it can be part of the inner product. Every item vector gets one more component that holds $\log p$, and the user vector gets $b$ in the same position. For the first reader, the extra component moves *The Return of the King* ahead of *Life and Times of Michael K*.
 
 <ExtraCell />
 
-The index is built once, and each request sets its own $b$: 1 for a home page, or a lower value for a list of less familiar books. The index has to search by inner product, since a cosine index normalizes every item vector and distorts the extra component.<Side>[Logit adjustment](https://arxiv.org/abs/2007.07314) uses the same term with the opposite sign for classifiers trained on very unequal classes: it subtracts the log of a class's frequency from its score.</Side>
+The index is built once, and each request sets its own $b$: 1 for a home page, or less for a list of less familiar books. The index has to search by inner product, since normalizing item vectors for a cosine index distorts the extra component.<Side>[Logit adjustment](https://arxiv.org/abs/2007.07314) uses the same term with the opposite sign, for classifiers trained on very unequal classes.</Side>
 
 ## The logQ correction in the training loss
 
-The bias can also be removed during training. The logQ correction, or sampling-bias correction, <Try on="loss" do="10">subtracts log *p*</Try> from the scores inside the loss, but not at serving time. $Q$ is the probability that an item is sampled as a negative, here $p$. The vectors then learn $\log P(i \mid u)$ directly. [Yi et al.](https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/) used this in a system built for YouTube.
+The logQ correction, or sampling-bias correction, removes the bias during training. It <Try on="loss" do="10">subtracts log *p*</Try> from the scores inside the loss, but not at serving time. $Q$ is the probability that an item is sampled as a negative, here $p$. The vectors then learn $\log P(i \mid u)$ directly. [Yi et al.](https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/) used this for YouTube.
 
 <Listing id="loss" file="two-tower-retrieval-experiments/in_batch.py" lines="6-18" />
 
-Retrained with this loss, the model reaches a recall@50 of 15.2%, against 15.1% for $b = 1$ at serving time.<Side>Both leave repeated books out of the negatives, as the listing does, and use a plain inner product. Yi et al. scale all vectors to length 1 and divide by a temperature, which wasn't tested here.</Side>
+Retrained with this loss, the model reaches 15.2%, against 15.1% for $b = 1$ at serving time.<Side>Both leave repeated books out of the negatives and use a plain inner product. Yi et al. scale all vectors to length 1 and divide by a temperature.</Side>
 
 ## Estimating item frequencies in a stream
 
-A system that trains continuously has no final counts from which to compute $p$. Yi et al. estimate it: for each item they keep a moving average of the number of training steps between two occurrences, and use the reciprocal as $p$. The result depends on the value that the average starts from. The table shows recall@50 with $p$ counted exactly and with two starting values.
+A system that trains continuously has no final counts for computing $p$. For each item, Yi et al. keep a moving average of the number of training steps between two occurrences, and use its reciprocal as $p$. Recall@50 depends on the value that the average starts from:
 
 | Source of $p$ | All readers | Held-out book popular | Held-out book rare |
 | --- | ---: | ---: | ---: |
@@ -140,39 +138,39 @@ A system that trains continuously has no final counts from which to compute $p$.
 | Average starts at 10,000 steps | 14.0% | 36.7% | 1.2% |
 | Average starts at 39 steps | 14.7% | 30.6% | 7.1% |
 
-The first starting value is the number of books. A step is a batch of 256 books, so an average book occurs every $10{,}000 / 256 \approx 39$ steps, which is the second. Starting at 10,000 loses most of the recall on rare books, but only about one point over all readers.<Side>Popular books are the 312 most liked, which get a third of all likes. A rare book here can still be widely read: the median one has 17,760 ratings on Goodreads.</Side>
+With 10,000 books and batches of 256, an average book occurs every $10{,}000 / 256 \approx 39$ steps. Starting at 10,000 loses most of the recall on rare books.<Side>Popular books are the 312 most liked, which get a third of all likes. The median rare book still has 17,760 ratings on Goodreads.</Side>
 
-The starting value persists for rare items. In these runs each occurrence moves the average by 1%. The median rare book occurs 150 times in the whole training, after which $0.99^{150}$, or 22%, of its average is still the starting value. Its estimated $p$ is 19 times too low, so $-\log p$ is too large. The correction raises the item's score too much inside the loss, and the vectors learn a score that is too low.
+In these runs each occurrence moves the average by 1%. The median rare book occurs 150 times in training, after which $0.99^{150}$, or 22%, of its average is still the starting value. With a start of 10,000, its estimated $p$ is 19 times too low. The correction then raises its score too much, and the vectors learn one that is too low.
 
-The average should start at the catalog size divided by the batch size. Recall on rare items should be reported separately, because the mean over all readers hides the loss.
+The average should start at the catalog size divided by the batch size. Recall on rare items should be reported separately, because the mean over all readers fell by only about one point here.
 
 ## Hard negatives and uniform negatives
 
-In-batch negatives train the model to separate broad categories, such as fantasy from cookery. They carry [[ml/recommender-systems/ranking-objectives#A pair with a random item|little information about which of two similar items]], such as two fantasy novels, a user would prefer. Hard negatives are items close to the positive, such as items that were shown and not clicked.
+In-batch negatives train the model to separate broad categories, such as fantasy from cookery, but carry [[ml/recommender-systems/ranking-objectives#A pair with a random item|little information about which of two similar items]] a user would prefer. Hard negatives are items close to the positive.
 
-Hard negatives alone reduce recall. In Facebook's [people search](https://arxiv.org/abs/2006.11632), a model trained with results that were shown and not clicked as its only negatives had a recall 55 percentage points lower than one trained with random negatives. Retrieval searches the whole catalog, and that model had not been trained to score the rest of the catalog low.
+Hard negatives alone reduce recall. In Facebook's [people search](https://arxiv.org/abs/2006.11632), a model whose only negatives were results shown and not clicked had a recall 55 percentage points lower than one trained with random negatives. Retrieval searches the whole catalog, and that model had not been trained to score the rest of it low.
 
-Mixed with random negatives, hard negatives did help. The best came from ranks 101 to 500 of an earlier model, below the items most likely to be relevant, at a ratio of 100 random negatives to each hard one.
+Hard negatives helped when mixed with random ones, at 100 random to each hard one. The best came from ranks 101 to 500 of an earlier model, below the items most likely to be relevant.
 
-In-batch negatives also never include an item that no user has liked yet, so no gradient lowers its score directly. Google Play uses mixed negative sampling, which [adds items drawn uniformly from the catalog](https://research.google/pubs/mixed-negative-sampling-for-learning-two-tower-neural-networks-in-recommendations/) to the batch.
+In-batch negatives never include an item that no user has liked yet, so no gradient lowers its score directly. Google Play uses mixed negative sampling, which [adds items drawn uniformly from the catalog](https://research.google/pubs/mixed-negative-sampling-for-learning-two-tower-neural-networks-in-recommendations/) to the batch.
 
 ## Features of a user-item pair
 
-Whether a user has liked an item's author before is a feature of the pair. [[ml/nlp/reading/information-retrieval#When no word is shared|Neither tower has both inputs]], so neither can compute it, but the inner product can represent it if both vectors have one component per author. In the figure, with four made-up readers, the product is 1 where the reader has liked the book's author.
+Whether a user has liked an item's author before is a feature of the pair. [[ml/nlp/reading/information-retrieval#When no word is shared|Neither tower has both inputs]], but the inner product can represent it if both vectors have one component per author. In the figure, with four made-up readers, the product is 1 where the reader has liked the book's author.
 
 <Author />
 
-This representation needs long vectors. The books in the data have 3,885 authors, and the vectors above have 32 numbers. For any fixed length, there are [sets of items that no user vector can rank at the top together](https://arxiv.org/abs/2508.21038).
+The books in the data have 3,885 authors, and the vectors above have 32 numbers. For any fixed length, there are [sets of items that no user vector can rank at the top together](https://arxiv.org/abs/2508.21038).
 
-To measure what the model loses without this feature, a term that grows with the number of the author's books that the reader has liked was added to the corrected score. On a held-back half of the readers, recall@50 rose from 15.7% to 20.3%. When the term was used only to reorder the 200 books that the two towers ranked first, recall@50 was 18.9%.
+The corrected score was then given an extra term that grows with the number of the author's books that the reader has liked. On a held-back half of the readers, recall@50 rose from 15.7% to 20.3%, or to 18.9% when the term only reordered the two towers' top 200 books.
 
-Reordering retrieved items is the job of a ranker, and [Wide and Deep](/ml/recommender-systems/wide-and-deep) describes how to give one such features. A ranker can't recover an item that retrieval left out, so a second retrieval source helps. One example is a lookup of unread books by authors the reader has liked.
+A ranker reorders retrieved items and can use such features, as in [Wide and Deep](/ml/recommender-systems/wide-and-deep). An item that retrieval left out needs a second retrieval source, such as a lookup of unread books by authors the reader has liked.
 
-The two-tower split is unnecessary if the catalog is small enough to score in full with a model that reads pair features. It is unsuitable when the choice depends on the other items on the page, because an inner product scores each item alone.
+The two-tower split is unnecessary if the catalog is small enough to score in full with a model that reads pair features. It is unsuitable when the choice depends on the other items shown, because an inner product scores each item alone.
 
 ## MovieLens notebook
 
-The [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb) trains a small two-tower model with 64 numbers and a bias for each user and each movie. Each liked movie is paired with one negative drawn uniformly from all movies. This model needs no popularity correction: every movie is equally likely to be a negative, so $\log p_i$ is a constant.
+The [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb) trains a small two-tower model with 64 numbers and a bias for each user and each movie. Each liked movie is paired with one negative drawn uniformly from all movies. The model needs no popularity correction, because $\log p_i$ is then a constant.
 
 <details>
 <summary>How the numbers were measured</summary>
