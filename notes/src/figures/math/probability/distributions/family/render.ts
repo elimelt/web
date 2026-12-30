@@ -60,7 +60,7 @@ export const ARROWS: Arrow[] = [
   { from: "gamma", to: "normal", how: [`${v("k")} large`], limit: true, line: [R - 40, ROW[3] + H, M + 40, ROW[4] - H], at: [238, 328, "end"] },
   { from: "gamma", to: "beta", how: [`${v("G")}/(${v("G")}+${v("H")})`], line: [345, ROW[3] + H, 345, ROW[4] - H], at: [340, 337, "end"] },
   { from: "gamma", to: "chi-square", how: [`${v("k")} = ${v("v")}/2,`, "λ = 1/2"], line: [280, ROW[3] + H, 280, ROW[5] - H], at: [286, 416, "start"] },
-  { from: "normal", to: "lognormal", how: [`${v("e")}<tspan dy="-4" font-size="9" font-style="italic">X</tspan>`], line: [M - 50, ROW[4], L + 50, ROW[4]], at: [119, ROW[4] - 6, "middle"] },
+  { from: "normal", to: "lognormal", how: [`${v("e")}<tspan dy="-4" font-size="9" font-style="italic">X</tspan>`], line: [M - 50, ROW[4], L + 50, ROW[4]], at: [112, ROW[4] - 6, "middle"] },
   { from: "normal", to: "chi-square", how: ["sum of", `${v("v")} squares`], line: [M + 34, ROW[4] + H, 272, ROW[5] - H], at: [M + 30, 432, "end"] },
   { from: "normal", to: "student-t", how: [], line: down(M - 30, 4), at: [0, 0, "start"] },
   { from: "chi-square", to: "student-t", how: [`${v("Z")} / √(${v("C")}/${v("v")})`], line: [R - 50, ROW[5], M + 50, ROW[5]], at: [251, ROW[5] + 27, "middle"] },
