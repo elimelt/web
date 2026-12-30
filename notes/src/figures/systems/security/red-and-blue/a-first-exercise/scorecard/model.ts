@@ -46,11 +46,11 @@ export const RULES: Record<string, string> = {
 
 /** What was changed between the runs because of this step, and what is left. */
 export const CHANGED: string[] = [
-  "After five wrong passwords the server refuses every try for that account for a minute. The rule still counts lines that say wrong password, and now there are only five.",
+  "After five wrong passwords the server refuses every try for that account for a minute, which also lets anybody shut a colleague out. The rule still counted lines that say wrong password, and now there were only five. For the third run it counts refused tries too.",
   "A new rule compares the hour of a login with the hours at which this person has signed in before.",
   "Nothing. One refused page is mostly a mistyped address, so the line is enough.",
   "The file became a decoy. Nobody needs it, so a single read is reason to ring.",
-  "The server now writes a line whenever its settings change, and a rule rings on that line.",
+  "The server now writes a line whenever its settings change, and a rule rings on that line. Who can write the file is unchanged.",
   "The server may open connections only to the ports it was given when it started, and a refused call leaves a line.",
   "The first rule looked for one large file. The new one adds up what a person reads in a minute. It rang after the last file had gone.",
   "The line about changed settings is written even if the change is to switch the log off. The read itself, the second dot, is still on no record.",

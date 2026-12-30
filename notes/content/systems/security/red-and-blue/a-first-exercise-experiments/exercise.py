@@ -19,9 +19,9 @@ STEPS = [
     "ten wrong passwords",
     "right password at 02:40",
     "an administrators' page",
-    "a tempting file",
+    "a file of old passwords",
     "a new job in settings",
-    "a call every 2 seconds",
+    "the new job calls out",
     "36 MB copied elsewhere",
     "a read with the log off",
 ]
@@ -166,6 +166,8 @@ def run(number, folder):
         ok = thief.read("old-passwords.txt")[0] == 200
         return not ok, "read it" if ok else "turned away"
 
+    # Nobody can do this with the stolen login. The script plays an intruder who can also
+    # write to the server's own folder, here and in the last step.
     def new_job():
         change({**ordinary, "jobs": [*ordinary["jobs"], {"name": "sync", "every": 2, "port": outside.port}]})
         return False, "the server took it up"

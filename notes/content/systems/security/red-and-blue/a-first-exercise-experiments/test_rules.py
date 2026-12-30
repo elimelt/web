@@ -2,6 +2,7 @@
 import unittest
 from datetime import datetime, timedelta
 
+import exercise
 import rules
 
 T = datetime(2027, 1, 5, 2, 40)
@@ -42,6 +43,13 @@ class Rules(unittest.TestCase):
         log = [line(-2 * day, "login"), line(-day, "login"), line(-day + 3600 * 6, "login"), line(0, "login"), line(1, "login", who="wim")]
         # The first login of all teaches the hour; only the one at 08:40 is new.
         self.assertEqual(self.rings(rules.new_hour, log), [-day + 3600 * 6])
+
+    def test_the_stolen_password_at_a_usual_hour_rings_nothing(self):
+        past = [{**x, "at": datetime.fromisoformat(x["at"])} for x in exercise.history()]
+        for hour, rings in ((2, [0]), (9, [])):
+            at = T.replace(hour=hour)
+            got = [x["at"] for x in rules.new_hour([*past, {"at": at, "event": "login", "who": "odalys"}]) if x["at"] >= T]
+            self.assertEqual(len(got), len(rings))
 
     def test_settings_and_calls(self):
         log = [line(0, "settings changed"), line(1, "call refused"), line(2, "read", file="a", bytes=1)]

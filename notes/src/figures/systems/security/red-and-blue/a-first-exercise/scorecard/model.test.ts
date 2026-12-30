@@ -73,10 +73,24 @@ test("it draws with any step open and with none", () => {
   assert.doesNotMatch(render(2), /Third run/);
 });
 
-test("the card and the seconds printed in the note are the recorded ones", () => {
+test("the card printed in the note is the recorded one, and the seconds in the text hold", () => {
   const note = readFileSync(new URL("../a-first-exercise.mdx", dir), "utf8");
   assert.ok(note.includes(read("run-1.txt").trimEnd()));
   const [first, second, third] = RUNS;
-  assert.ok(note.includes(`left after ${second[6].acts.at(-1)!.toFixed(1)} seconds, and the alarm rang after ${second[6].alerts[0].after}.`));
-  assert.ok(note.includes(`it rang after ${third[0].alerts[0].after} seconds, against ${first[0].alerts[0].after} in the first`));
+  const last = second[6].acts.at(-1)!;
+  const rang = second[6].alerts[0].after;
+  assert.ok(last > 2.7 && last < 3.1 && rang - last > 1.7 && rang - last < 2);
+  assert.ok(second[4].alerts[0].after < 4);
+  assert.ok(Math.abs(third[0].alerts[0].after - first[0].alerts[0].after) < 0.5);
+  assert.ok(second.every((s) => !s.alerts.length || s.alerts[0].after < 5));
+});
+
+test("in the first run the log fell silent once, during the last step", () => {
+  const at = (line: string) => Date.parse(JSON.parse(line).at);
+  const times = read("run-1.log.jsonl").trim().split("\n").map(at).filter((t) => t >= Date.parse("2027-01-05T02:40"));
+  const gaps = times.slice(1).map((t, i) => ({ after: times[i], long: (t - times[i]) / 1000 })).sort((a, b) => b.long - a.long);
+  assert.ok(gaps[0].long > 4.4 && gaps[0].long < 4.6 && gaps[1].long < 1.6);
+  const step = JSON.parse(read("run-1.json")).steps[7];
+  const began = (gaps[0].after - Date.parse("2027-01-05T02:40")) / 1000;
+  assert.ok(began < step.start && began + gaps[0].long > step.end - 1);
 });

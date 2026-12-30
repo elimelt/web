@@ -18,11 +18,16 @@ function strip(s: Step): string {
   return `<svg viewBox="0 -9 ${W} 41" aria-hidden="true"><path class="base" d="M0 31.5H${W}"/><g class="acts">${acts}</g><g class="lines">${lines}</g>${alarm}</svg>`;
 }
 
+/** Whether another rule rang in the third run than in the second. */
+const changedAgain = (i: number): boolean => RUNS[2][i].alerts[0]?.rule !== RUNS[1][i].alerts[0]?.rule;
+
 function cell(run: number, i: number): string {
   const s = RUNS[run][i];
   const v = verdict(s);
   const words = [v.stopped ? "<b>stopped</b>" : "", v.lines === "no line" ? "<i>no line</i>" : v.lines, v.lines === "no line" ? "" : v.alarm === "no alarm" ? "<i>no alarm</i>" : `<em>${v.alarm}</em>`];
-  return `<div class="cell"><span class="hidden">${NAMES[run]}: </span>${strip(s)}<p>${words.filter(Boolean).join(", ")}</p></div>`;
+  // The third run has no column of its own: only a row that it changed says so.
+  const later = run === 1 && changedAgain(i) ? `<p>${NAMES[2].toLowerCase()}: <em>${verdict(RUNS[2][i]).alarm}</em></p>` : "";
+  return `<div class="cell"><span class="hidden">${NAMES[run]}: </span>${strip(s)}<p>${words.filter(Boolean).join(", ")}</p>${later}</div>`;
 }
 
 const escape = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -33,8 +38,7 @@ const logged = (line: Record<string, unknown>): string => {
 };
 
 function detail(i: number): string {
-  // The third run differs from the second in one rule, so only its step shows it.
-  const runs = RUNS[2][i].alerts[0]?.rule === RUNS[1][i].alerts[0]?.rule ? [0, 1] : [0, 1, 2];
+  const runs = changedAgain(i) ? [0, 1, 2] : [0, 1];
   const rows = runs.map((run) => {
     const s = RUNS[run][i];
     const line = s.first ? logged(s.first) + (s.last && s.last.event !== s.first.event ? ` \u2026 ${logged(s.last)}` : "") : "nothing in the log";
@@ -50,8 +54,8 @@ export function render(open: number, off = false): string {
     return `<li class="${on ? "open" : ""}" data-step="${i + 1}"><div class="row"><button type="button" aria-expanded="${on}"${on ? ` aria-controls="rb-step-${i + 1}"` : ""}${off ? " disabled" : ""}>${RUNS[0][i].what}</button>${cell(0, i)}${cell(1, i)}</div>${on ? detail(i) : ""}</li>`;
   });
   const key = (cls: string, shape: string, words: string) => `<span><svg viewBox="0 0 14 14" aria-hidden="true"><g class="${cls}">${shape}</g></svg>${words}</span>`;
-  return `<p class="signs">${key("acts", '<circle cx="7" cy="7" r="3.4"/>', "red did something")}${key("lines", '<path d="M7 1v12"/>', "a line in the log")}${key("lines", '<path d="M3.5 2.5l7 9M10.5 2.5l-7 9"/>', "a line that says refused")}${key("alarm", '<path d="M3 1v13"/><path class="flag" d="M3 1l9 4l-9 4z"/>', "the alarm")}</p>
+  return `<p class="signs">${key("acts", '<circle cx="7" cy="7" r="3.4"/>', "red did something")}${key("lines", '<path d="M7 1v12"/>', "a line in the log")}${key("lines", '<path d="M3.5 2.5l7 9M10.5 2.5l-7 9"/>', "a line about something refused")}${key("alarm", '<path d="M3 1v13"/><path class="flag" d="M3 1l9 4l-9 4z"/>', "the alarm")}</p>
 <div class="row top"><p></p><p class="run">First run</p><p class="run">Second run</p></div>
 <ol>${rows.join("")}</ol>
-<p class="scale">Every strip is ${SPAN} seconds long and starts with the step. All of it was recorded; the server, the people and the steps are made up.</p>`;
+<p class="scale">Every strip is ${SPAN} seconds long and starts with the step. The rules read the log every five seconds, and the flag marks the reading at which the alarm rang. All of it was recorded; the server, the people and the steps are made up.</p>`;
 }
