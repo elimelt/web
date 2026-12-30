@@ -2,7 +2,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { scene } from "./model.ts";
-import { rows, share, spoken, verdict } from "./render.ts";
+import { rows, share, shared, spoken, verdict } from "./render.ts";
 
 define("hybrid-cut", (root) => {
   const cut = part<HTMLInputElement>(root, "cut");
@@ -11,6 +11,7 @@ define("hybrid-cut", (root) => {
     const box = part(root, "rows");
     box.innerHTML = rows(s);
     box.style.setProperty("--cut", String(share(s.at)));
+    part(root, "shared").textContent = shared(s.at);
     part(root, "verdict").textContent = verdict(s);
     cut.setAttribute("aria-valuetext", spoken(s.at));
   });

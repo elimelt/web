@@ -17,17 +17,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "prefix-caching-experiments"))
 from traces import load  # noqa: E402
 
-KIB_PER_TOKEN = 32  # Qwen3.5-9B, state_size.py
+KIB_PER_TOKEN = 32  # Qwen3.5-9B, state_size.py: 8 attention layers
+KIB_ALL_ATTENTION = 128  # the same model if all 32 layers had attention like those 8
 STATE_TOKENS = 1572  # one state of Qwen3.5-9B, in tokens of its K,V
 
 
 @njit(cache=True)
-def unlimited(blocks, start, inp, size, distinct, end, branch, every, grid):
+def unlimited(blocks, start, inp, size, distinct, end, branch, every, grid, back=0):
     """Nothing is ever dropped. States sit after whole blocks, at multiples of `grid` blocks.
 
     end: save at the last boundary a repeat of this prompt could use.
     branch: save where the prompt leaves what is stored, if the state there is missing.
     every: save each `every` blocks (0: don't).
+    back: move the save at the end this many blocks towards the front.
     """
     kv, st, used = np.zeros(distinct, np.uint8), np.zeros(distinct, np.uint8), np.zeros(distinct, np.uint8)
     n = len(start) - 1
@@ -46,7 +48,7 @@ def unlimited(blocks, start, inp, size, distinct, end, branch, every, grid):
         if h:
             used[blocks[a + h - 1]] = 1
         # The run from h passes every later boundary and may save there.
-        kg, tg = k // grid * grid, top // grid * grid
+        kg, tg = k // grid * grid, max(0, top - back) // grid * grid
         if branch and kg > h:
             st[blocks[a + kg - 1]] = 1
             saved[r] += 1
@@ -96,13 +98,41 @@ def tails(blocks, start, inp, size, distinct, end, branch, window):
 
 
 @njit(cache=True)
-def shared_lru(blocks, start, inp, size, distinct, end, branch, every, capacity, state_cost, need_state):
+def branch_at_an_end(blocks, start, inp, size, distinct):
+    """Of the states saved at a branch, how many sit where an earlier prompt ended?"""
+    kv, st, ended = np.zeros(distinct, np.uint8), np.zeros(distinct, np.uint8), np.zeros(distinct, np.uint8)
+    saves = late = 0
+    for r in range(len(start) - 1):
+        a, b = start[r], start[r + 1]
+        top = min(b - a, (inp[r] - 1) // size)
+        k = 0
+        while k < top and kv[blocks[a + k]]:
+            k += 1
+        if k and not st[blocks[a + k - 1]]:
+            st[blocks[a + k - 1]] = 1
+            saves += 1
+            late += ended[blocks[a + k - 1]]
+        if top:
+            ended[blocks[a + top - 1]] = 1
+        for i in range(a, b):
+            kv[blocks[i]] = 1
+    return late / saves
+
+
+@njit(cache=True)
+def shared_lru(blocks, start, inp, size, distinct, end, branch, every, capacity, state_cost, need_state, supersede=False):
     """K,V blocks and states compete for `capacity` tokens; the least recently used goes first.
 
     Item x < distinct is a block's K,V, x + distinct the state after it. Within a
     request, items are touched from the end of the prompt to its beginning, so the
     end goes first. need_state=False is the attention-only model.
+
+    supersede: vLLM's rule for old turns (_deprioritize_superseded_state in
+    single_type_kv_cache_manager.py). When a prompt goes on from the end of an
+    earlier one, that one's own predecessor moves to the front of the queue.
     """
+    UNTRACKED, FALLBACK, FIRST = -1, -2, -3
+    tip = np.full(distinct, UNTRACKED, np.int64)
     N = 2 * distinct
     prev, nxt = np.full(N + 1, -1, np.int64), np.full(N + 1, -1, np.int64)
     prev[N] = nxt[N] = N  # nxt[N]: oldest, prev[N]: newest
@@ -141,6 +171,29 @@ def shared_lru(blocks, start, inp, size, distinct, end, branch, every, capacity,
                 prev[y] = last
                 nxt[y] = N
                 prev[N] = y
+        if supersede:
+            old = UNTRACKED
+            hit_at = blocks[a + h - 1] if h else -1
+            junction = blocks[a + k - 1] if k > h else -1
+            now = blocks[a + top - 1] if top > h else -1
+            if junction >= 0:
+                tip[junction] = UNTRACKED
+            if now >= 0 and now != junction:
+                if hit_at < 0 or tip[hit_at] == UNTRACKED:
+                    tip[now] = FIRST
+                elif tip[hit_at] == FALLBACK:
+                    tip[hit_at], tip[now] = UNTRACKED, FIRST
+                else:
+                    old = tip[hit_at]
+                    tip[hit_at], tip[now] = FALLBACK, hit_at
+            if old >= 0 and tip[old] != UNTRACKED:
+                tip[old] = UNTRACKED
+                y = old + distinct
+                if prev[y] >= 0:  # to the front of the queue
+                    prev[nxt[y]], nxt[prev[y]] = prev[y], nxt[y]
+                    first = nxt[N]
+                    prev[first], nxt[y] = y, first
+                    prev[y], nxt[N] = N, y
         while room < 0:
             y = nxt[N]
             nxt[N] = nxt[y]
@@ -165,6 +218,8 @@ def measure(name):
     out = dict(requests=len(I), mean_prompt=round(float(I.mean())), block_tokens=size)
     full = unlimited(B, S, I, size, D, 1, 1, 0, 1)[0]
     out["ceiling"] = share(full)
+    out["median_shared_tokens"] = int(np.median(full[full > 0])) * size
+    out["branch_saves_at_an_earlier_end"] = round(float(branch_at_an_end(B, S, I, size, D)), 4)
     of = lambda h: round(float(h[half].sum() / full[half].sum()), 4)
     out["unlimited"] = {}
     grids = [("", 1)] + ([(", 528-token blocks", 33)] if size == 16 else [])
@@ -174,16 +229,22 @@ def measure(name):
                 continue
             _, h, s, u = unlimited(B, S, I, size, D, e, j, ev // size, grid)
             out["unlimited"][lab + tag] = dict(of_ceiling=of(h), saves_per_request=round(float(s.mean()), 4), ever_used=round(float(u / s.sum()), 4))
+    for back in (1, 2):
+        _, h, s, u = unlimited(B, S, I, size, D, 1, 0, 0, 1, back)
+        out["unlimited"][f"end, {back} earlier"] = dict(of_ceiling=of(h), saves_per_request=round(float(s.mean()), 4), ever_used=round(float(u / s.sum()), 4))
     out["sliding_window"] = {f"{w}, {lab}": of(tails(B, S, I, size, D, e, j, -(-(w - 1) // size)))
                              for w in (1024, 4096) for lab, e, j, _ in RULES[:3]}
     if size == 16:
         out["shared_memory_gib"] = {}
         for g in GIB:
             cap = g * 2**20 // KIB_PER_TOKEN
-            row = {"attention only": share(shared_lru(B, S, I, size, D, 0, 0, 0, cap, STATE_TOKENS, False)[0])}
+            plain = lambda c: share(shared_lru(B, S, I, size, D, 0, 0, 0, c, STATE_TOKENS, False)[0])
+            row = {"attention in all 32 layers": plain(g * 2**20 // KIB_ALL_ATTENTION), "states cost nothing": plain(cap)}
             for lab, e, j, ev in RULES:
                 h, u = shared_lru(B, S, I, size, D, e, j, ev // size, cap, STATE_TOKENS, True)
                 row[lab] = [share(h), round(float(u), 3)]
+            h, u = shared_lru(B, S, I, size, D, 1, 1, 0, cap, STATE_TOKENS, True, True)
+            row["both, old turns first"] = [share(h), round(float(u), 3)]
             out["shared_memory_gib"][g] = row
     return out
 

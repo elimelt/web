@@ -1,5 +1,5 @@
-// Markup for the cut figure: what one prompt left in memory, layer by layer, and
-// what the next two compute. Positions are shares of the longest prompt.
+// Markup for the cut figure, in the order of events: what one prompt left in memory,
+// what the second computed and added, what the third computed. Positions are shares of the longest prompt.
 
 import { count } from "#lib/format.ts";
 import { BLOCK, OWN, START, STORED, WINDOW, scene, type Scene, type Visit } from "./model.ts";
@@ -11,20 +11,30 @@ const span = (cls: string, from: number, to: number): string => (to > from ? `<i
 const state = (cls: string, at: number): string => `<i class="hc-state hc-${cls}" style="left:${pc(at)}"></i>`;
 
 function start(at: number): string {
+  if (!at) return `<span class="hc-start hc-none"><b>no place to start</b></span>`;
   const side = at > FULL / 2 ? "left" : "right";
-  return `<span class="hc-start hc-${side}" style="left:${pc(at)}"><b>second can start here</b></span>`;
+  return `<span class="hc-start hc-${side}" style="left:${pc(at)}"><b>can start here</b></span>`;
 }
 
 const row = (label: string, note: string, strip: string, start = ""): string =>
-  `<div class="hc-row"><span class="hc-label">${label} <small>${note}</small></span><div class="hc-strip">${strip}${start}</div></div>`;
+  `<div class="hc-row"><span class="hc-label"><span>${label} <small>${note}</small></span></span><div class="hc-strip">${strip}${start}</div></div>`;
 
-function memory(s: Scene): string {
-  const { at, second: v, savedAtCut } = s;
-  const extra = savedAtCut ? { tail: span("later", Math.max(0, at - WINDOW), at), state: state("later", at) } : { tail: "", state: "" };
+const head = (words: string): string => `<p class="hc-head"><span>${words}</span></p>`;
+
+function first(s: Scene): string {
+  const v = s.second;
   return (
     row("Attention", "K,V of every token", span("held", 0, STORED), start(v.attention)) +
-    row("Sliding window", "K,V of the last 1,024", span("held", STORED - WINDOW, STORED) + extra.tail, start(v.window)) +
-    row("Recurrent", "one running state", state("held", STORED) + extra.state, start(v.recurrent))
+    row("Sliding window", "K,V of the last 1,024", span("held", STORED - WINDOW, STORED), start(v.window)) +
+    row("Recurrent", "the state at the end", state("held", STORED), start(v.recurrent))
+  );
+}
+
+function added({ at, savedAtCut }: Scene): string {
+  const note = (words: string): string => (savedAtCut ? words : "nothing new");
+  return (
+    row("Sliding window", note(`K,V of ${tokens(Math.min(at, WINDOW))} more`), savedAtCut ? span("later", Math.max(0, at - WINDOW), at) : "", savedAtCut ? start(at) : "") +
+    row("Recurrent", note("the state at the cut"), savedAtCut ? state("later", at) : "", savedAtCut ? start(at) : "")
   );
 }
 
@@ -38,19 +48,25 @@ export function verdict(s: Scene): string {
   return `The second prompt shares ${tokens(at)} tokens and reuses none. The third shares the same ${tokens(at)} and reuses them all, from what the second left at the cut.`;
 }
 
+const ticks = [0, 8, 16, STORED].map((at) => `<span style="left:${pc(at)}">${tokens(at)}${at === STORED ? " tokens" : ""}</span>`).join("");
+
+/** From top to bottom in the order it happens. */
 export function rows(s: Scene): string {
-  return `<div class="hc-group"><p class="hc-head">In memory</p>${memory(s)}</div>
-<div class="hc-group"><p class="hc-head">Computed</p>${prompt("Second prompt", s.second)}${prompt("Third prompt", s.third)}</div>`;
+  return `${head("What the first prompt left in memory")}${first(s)}
+${prompt("Second prompt", s.second)}
+${head("What the second prompt added at the cut")}${added(s)}
+${prompt("Third prompt", s.third)}
+<div class="hc-row hc-scale" aria-hidden="true"><span></span><div>${ticks}</div></div>`;
 }
 
-export const position = (at: number): string => pc(at);
+export const shared = (at: number): string => `the first ${tokens(at)} tokens`;
 export const spoken = (at: number): string => `The next prompts share ${tokens(at)} of the stored ${tokens(STORED)} tokens`;
 
 export function render(): string {
   const s = scene(START);
-  return `<label class="hc-slider"><span class="hc-label">The next prompts part from it here</span><span class="hc-track"><input type="range" name="cut" min="0" max="${STORED}" step="1" value="${START}" aria-label="Where the next prompts part from the stored one" aria-valuetext="${spoken(START)}" disabled></span></label>
-<div class="hc-rows" data-part="rows" style="--cut:${START / FULL}">${rows(s)}</div>
-<p class="hc-key"><span><i class="hc-held"></i> left by the first prompt</span> <span><i class="hc-later"></i> left by the second</span> <span><i class="hc-reused"></i> reused</span> <span><i class="hc-computed"></i> computed</span></p>
+  return `<label class="hc-slider"><span class="hc-label">Both prompts share <small data-part="shared">${shared(START)}</small></span><span class="hc-track"><input type="range" name="cut" min="0" max="${STORED}" step="1" value="${START}" aria-label="Where the next prompts part from the stored one" aria-valuetext="${spoken(START)}" disabled></span></label>
+<div class="hc-rows" data-part="rows" style="--cut:${share(START)}">${rows(s)}</div>
+<p class="hc-key"><span><i class="hc-reused"></i> reused</span> <span><i class="hc-computed"></i> computed</span></p>
 <p class="hc-verdict" data-part="verdict" aria-live="polite">${verdict(s)}</p>`;
 }
 

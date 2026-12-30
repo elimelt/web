@@ -14,4 +14,9 @@ conv = (c["linear_conv_kernel_dim"] - 1) * inputs * 2
 state = c["linear_attention"] * (recurrent + conv)
 print(f"K,V: {kv / 1024:.0f} KiB per token")
 print(f"state: {state / 2**20:.1f} MiB, as much as the K,V of {state / kv:.0f} tokens")
+# vLLM's hybrid_kv_cache_manager.md, case 4: a block is made long enough that one attention
+# layer's K,V for it takes at least as much room as one recurrent layer's state.
+per_layer = kv / c["full_attention"]
+need = (recurrent + conv) / per_layer
+print(f"block: at least {need:.0f} tokens, {-(-need // 16) * 16:.0f} in whole sixteens")
 assert abs(state / 2**20 - 49.1) < 0.05  # FrontierReplay, Table 1
