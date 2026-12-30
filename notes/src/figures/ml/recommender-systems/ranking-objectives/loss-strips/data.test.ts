@@ -24,5 +24,12 @@ test("what the text says of them", () => {
   const linear = data.filter((d) => d.model === "linear").map((d) => d.key);
   for (const a of linear) for (const b of linear) if (a !== b) assert.ok(Math.abs(mean(by(a, b))) < spread(by(a, b)), `${a} ${b}`);
   for (const a of linear) assert.ok(ahead("lgbm/l2", a) === 15, `${a} ${ahead("lgbm/l2", a)}`);
-  assert.equal(ahead("lgbm/l2", "lgbm/lambdarank"), 12);
+  const trees = by("lgbm/l2", "lgbm/lambdarank");
+  assert.equal(mean(trees).toFixed(3), "0.011");
+  assert.ok(mean(trees) < spread(trees));
+  // The neural net is no better than the linear model with any loss.
+  for (const loss of ["pointwise", "ranknet", "lambdarank", "lambdarank10", "listnet"]) {
+    const gap = splits.map((s: { models: Record<string, Record<string, number>> }) => s.models[`mlp/${loss}`]["ndcg@10"] - s.models[`linear/${loss}`]["ndcg@10"]);
+    assert.ok(mean(gap) < spread(gap), loss);
+  }
 });

@@ -83,6 +83,11 @@ assert worst < 1e-6, worst
 Path(__file__).with_name("bill-reference.json").write_text(json.dumps(cases))
 print(f"{len(cases)} lists; pushes.py differs from finite differences by at most {worst:.1e}")
 
+# Equal scores still get places, so a model that starts from zero can learn.
+start = pushes([0.0] * 8, GRADES, True)
+assert start[0] > 0 > start[7], start
+print("LambdaRank's pushes on eight equal scores:", np.round(start, 3))
+
 # The opening example: one click and two passes, summed cross-entropy.
 for s in ([0.5, 0.6, 0.05], [0.6, 0.55, 0.55]):
     print(s, round(log_loss([1, 0, 0], s, normalize=False), 3))

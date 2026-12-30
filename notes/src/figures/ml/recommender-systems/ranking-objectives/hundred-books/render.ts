@@ -24,5 +24,5 @@ export function render(): string {
     .join("");
   const lines = [0.5, 1].map((v) => `<span class="hb-line" style="bottom:${100 * v}%"><em>${v === 1 ? "push 1" : v}</em></span>`).join("");
   return `<div class="hb-plot"><div class="hb-lines" aria-hidden="true">${lines}</div><div class="hb-bars" role="img" aria-label="The push of 100 books, largest first. The first ${n} make up half of the total.">${bars}</div><div class="hb-top"><p>The hardest pushes</p><ol>${list}</ol></div></div>
-<div class="hb-foot"><span class="hb-n" style="width:${n}%"><b>${n}</b></span><span class="hb-rest">the other ${100 - n} give the other half</span></div>`;
+<div class="hb-foot"><span class="hb-n" style="width:${n}%"><b>${n}</b></span><span class="hb-rest">of the ${push.length} books give half of the total push</span></div>`;
 }

@@ -58,6 +58,9 @@ test("a list with a wrong pair pays at least 0.5 of squared error", () => {
 
 test("ties count as wrong, and every state fits the axis", () => {
   assert.equal(bill([1, 1], [1, 0]).wrong, 1);
+  // LambdaRank pushes equal scores apart too, so training can start from zero.
+  const level = bill(GRADES.map(() => 0)).push.ndcg;
+  assert.ok(level[0] > 0 && level[7] < 0);
   for (const [name, s] of Object.entries(STATES)) assert.ok(s.length === 8 && s.every((x) => x >= LOW && x <= HIGH), name);
   for (const show of ["bills", "pushes"] as const) assert.ok(!/NaN|undefined/.test(render(show, "open")));
 });

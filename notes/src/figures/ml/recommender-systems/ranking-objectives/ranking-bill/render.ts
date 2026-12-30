@@ -28,9 +28,9 @@ const SAYS: Record<Show, Record<Loss, string>> = {
     ndcg: "Charged for: pairs in the wrong order. Thicker lines lose more.",
   },
   pushes: {
-    squared: "Pushed towards the grade, wherever the others are.",
-    pairs: "Pushed by every pair, wherever in the list it is.",
-    ndcg: "Pushed by every pair, times what swapping it would change NDCG by.",
+    squared: "Longer arrow, harder push: towards the grade, wherever the others are.",
+    pairs: "Longer arrow, harder push: every pair counts, wherever in the list it is.",
+    ndcg: "Longer arrow, harder push: every pair counts by what swapping it would change NDCG.",
   },
 };
 
@@ -56,16 +56,16 @@ function charges(b: Bill, scores: number[], loss: Loss): string {
     .join("");
 }
 
-/** An arrow from each document, as long as its push; the longest of each loss is one grade long. */
+/** An arrow from each document, as long as its push; the longest of each loss is 1.3 grades long. It starts clear of the circle, so that a small push still shows. */
 function pushes(b: Bill, scores: number[], loss: Loss): string {
   const push = b.push[loss];
   const most = Math.max(...push.map(Math.abs)) || 1;
   return push
     .map((p, k) => {
-      const len = (Math.abs(p) / most) * 1.05;
+      const len = (Math.abs(p) / most) * 1.3;
       if (len < 0.03) return "";
       const dir = Math.sign(p);
-      const from = scores[k] + dir * 0.24;
+      const from = scores[k] + dir * 0.33;
       const to = from + dir * len;
       const head = Math.min(len, 0.2);
       const tip = y(to);
