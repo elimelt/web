@@ -20,5 +20,5 @@ export function render(x: number, y: number): string {
   const field = (name: string, v: number) => `<label>${name} <input name="${name}" inputmode="numeric" maxlength="3" value="${v}" autocomplete="off" disabled></label>`;
   return `<div class="cr-ask">gcd of ${field("x", x)} and ${field("y", y)}<span class="cr-bad" data-part="bad" role="status"></span></div>
 <div data-part="rows">${rowsHtml(x, y)}</div>
-<p class="cr-key"><span><i class="cr-on">−</i>a or b changes: ↓ load, − subtract, ½ halve, 2 double</span> <span><i></i>a and b are only tested</span></p>`;
+<p class="cr-key"><span><i class="cr-on">−</i>a or b changes: ↓ load, − subtract, ½ halve, 2 double</span> <span><i></i>only a test</span></p>`;
 }
