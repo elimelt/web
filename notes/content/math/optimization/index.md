@@ -6,27 +6,26 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Index of the continuous optimization notes, on convexity, Lagrangian duality and the KKT conditions, and on numerical methods for machine learning."
+description: "Two notes on the best value of a function, one on proving that you have it and one on getting there by following the slope, and how to tell which you need."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Training a model minimizes a loss over the model's weights. Continuous optimization treats that problem in general, as the minimization of a function of a real vector, possibly subject to equality and inequality constraints.
+Two notes, in either order. Pick the one that asks your question.
 
-The theory characterizes optimal points. For a convex problem every local minimum is global, and if the problem also satisfies Slater's condition the KKT conditions are necessary and sufficient for optimality. The numerical methods find a minimizer by iteration when no closed form exists, as in training.
+## Is this answer the best one?
 
-[[math/optimization/convexity-lagrangians-kkt|Convexity, Lagrangians, and KKT conditions]] comes first, since the convergence results in [[math/optimization/numerical-optimization|numerical optimization]] are stated for convex and smooth function classes. The numerical note separates those theorems from the heuristics, such as Adam, used on nonconvex losses.
+**[[math/optimization/convexity-lagrangians-kkt|Convexity and KKT]]**. Put a price on whatever is limited, and you get a ceiling that no answer can pass. The KKT conditions say when an answer has reached that ceiling.
 
-## Theory
+Read this if your problem has limits, such as a budget, or if you have to prove something.
 
-- [[math/optimization/convexity-lagrangians-kkt|Convexity, Lagrangians, and KKT Conditions]]: convex sets and functions, the Lagrangian and the dual problem, weak and strong duality, and the KKT conditions, with a complete solution of the water-filling problem.
+## Which way now, and how far?
 
-## Numerical methods
+**[[math/optimization/numerical-optimization|Numerical optimization]]**. Gradient descent uses one step size for every direction. Where the slope changes slowly it crawls, and where the slope changes fast it can blow up. The note shows why, and what momentum, Newton's method and Adam do about it.
 
-- [[math/optimization/numerical-optimization|Numerical Optimization for Machine Learning]]: gradient descent and the effect of conditioning, line search, momentum, Newton and quasi-Newton methods, and stochastic gradient descent and Adam.
+Read this if you train models. It uses **[[math/linear-algebra/eigenvalues-eigenvectors-diagonalization|Eigenvalues]]** in one place, and takes the gradient as given. **[[math/matrix-calculus|Matrix calculus]]** shows how to derive one.
 
-## Related notes
+## If everything is a straight line
 
-- [[math/matrix-calculus|Matrix calculus]] for the gradients and Hessians of matrix expressions
-- [[algorithms/optimization/linear-programming|Linear programming]] for the linear special case treated as an algorithmic problem
+**[[algorithms/optimization/linear-programming|Linear programming]]** finds the best answer and its proof together, when the objective and all the limits are linear.

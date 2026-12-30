@@ -68,12 +68,34 @@ function link(raw: string, hash: string | undefined, words: string | undefined, 
   return { type: "link", url: to.url + id, children: [text(words ?? to.note?.front.title ?? raw)] };
 }
 
+// The start of a link whose words hold code, emphasis or maths, so that Markdown has cut it into several nodes.
+const OPEN = /\[\[([^\[\]|#]*)(#[^\[\]|]*)?\\?\|([^\[\]]*)$/;
+
+/** Joins the pieces of such a link. True if there was one at the end of this text. */
+function joined(parent: Node, i: number, file: string): boolean {
+  const node = parent.children![i];
+  const open = OPEN.exec(node.value!);
+  if (!open) return false;
+  const end = parent.children!.findIndex((n, k) => k > i && n.type === "text" && /[\[\]]/.test(n.value!));
+  const close = end > 0 ? /^([^\[\]]*)\]\]/.exec(parent.children![end].value!) : null;
+  if (!close) return false;
+  const last = parent.children![end];
+  const made = link(open[1], open[2], "", file, node);
+  made.children = [text(open[3]), ...parent.children!.slice(i + 1, end), text(close[1])].filter((n) => n.type !== "text" || n.value);
+  parent.children!.splice(i, end - i + 1, text(node.value!.slice(0, open.index)), made, text(last.value!.slice(close[0].length)));
+  return true;
+}
+
+/** Roughly how many signs a formula shows: a command counts as one, braces as none. */
+const signs = (tex: string): number => tex.replace(/\\[a-zA-Z]+|\\./g, "x").replace(/[{}^_\s]/g, "").length;
+
 export function remarkNotes() {
   return (tree: Node, vfile: VFile) => {
     const file = noteFile(vfile);
     if (!file) return;
     walk(tree, (node, parent, i) => {
       if (node.type === "text" && parent && node.value!.includes("[[")) {
+        if (joined(parent, i, file)) return i;
         const out: Node[] = [];
         let last = 0;
         for (const m of node.value!.matchAll(WIKI)) {
@@ -112,6 +134,26 @@ export function remarkNotes() {
           data: { hName: "pre", hProperties: { className: ["mermaid"] }, hChildren: [{ type: "text", value: node.value }] },
         };
       }
+      // Browsers break a line at a hyphen, which would cut a short name in code in two.
+      if (node.type === "inlineCode" && /^[^\s]{1,22}$/.test(node.value!) && node.value!.includes("-")) {
+        node.data = { ...node.data, hProperties: { className: ["whole"] } };
+      }
+      // And between a formula and what is written against it: a bracket, a comma, the "-bit" of an $n$-bit register.
+      if (node.type === "inlineMath" && parent && parent.type !== "whole" && signs(node.value!) <= 16) {
+        const [before, after] = [parent.children![i - 1], parent.children![i + 1]];
+        const left = before?.type === "text" ? /[(["'“‘]+$/.exec(before.value!)?.[0] : undefined;
+        const right = after?.type === "text" ? /^(?:[.,;:!?)\]"'”’]+|\S{1,16})/.exec(after.value!)?.[0] : undefined;
+        if (left) before.value = before.value!.slice(0, -left.length);
+        if (right) after.value = after.value!.slice(right.length);
+        if (left || right) {
+          parent.children![i] = {
+            type: "whole",
+            data: { hName: "span", hProperties: { className: ["whole"] } },
+            children: [...(left ? [text(left)] : []), node, ...(right ? [text(right)] : [])],
+          };
+          return i + 1;
+        }
+      }
       if (node.type === "blockquote") callout(node);
       if (node.type === "table" && parent && parent.type !== "tableBox") {
         parent.children![i] = { type: "tableBox", data: { hName: "div", hProperties: { className: ["table"] } }, children: [node] };
@@ -126,6 +168,10 @@ export function remarkNotes() {
           return i + 1;
         }
       }
+    });
+    walk(tree, (node) => {
+      const raw = node.type === "text" && /\[\[[\w-]+\/[^\s\]]*/.exec(node.value!)?.[0];
+      if (raw) mistake(file, node, `${raw} would show as it is written: the link isn't closed, or its address is cut up`);
     });
   };
 }

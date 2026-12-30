@@ -14,6 +14,11 @@ for r in true false; do
     $RUN "$D/fsdp_trace.py" --reshard "$r" --prefetch "$p" --out "$D/runs/trace-reshard-$r-prefetch-$p.json"
   done
 done
+$RUN "$D/fsdp_trace.py" --prefetch explicit2 --out "$D/runs/trace-reshard-true-prefetch-explicit2.json"
+$RUN "$D/fsdp_trace.py" --reshard 2 --out "$D/runs/trace-reshard-2-prefetch-default.json"
+for u in root split; do
+  $RUN "$D/fsdp_trace.py" --vocab 2000 --units "$u" --out "$D/runs/trace-units-$u-vocab2000.json"
+done
 $RUN "$D/fsdp_trace.py" --mesh hsdp --out "$D/runs/trace-hsdp.json"
 $RUN "$D/fsdp_trace.py" --mp bf16 --out "$D/runs/trace-mp-bf16.json"
 $RUN "$D/fsdp_trace.py" --mp bf16r --out "$D/runs/trace-mp-bf16r.json"
