@@ -18,13 +18,13 @@ export function pictureSvg(s: State): string {
 }
 
 /** The longest promise gives every request 8,192 tokens, prompt included. */
-export const promised = (name: string): string => (name === "8192" ? "all the model accepts" : `${count(Number(name))} tokens`);
+export const promised = (name: string): string => (name === "8192" ? "up to 8,192 in all" : `${count(Number(name))} tokens`);
 
 export const used = (s: State): string => `${Math.round(s.used * 100)}%`;
 export const back = (s: State): string => (s.back === 0 ? "0" : s.back < 10 ? s.back.toFixed(1) : count(Math.round(s.back)));
 
 export function describe(s: State): string {
-  return `${s.requests.length} requests at one moment, in ${ROWS} GiB. On average ${s.running} run at once, ${used(s)} of the memory holds K,V, and ${back(s)} per 100 requests are sent back.`;
+  return `${s.requests.length} requests at one moment, in ${ROWS} GiB. On average ${s.running} run at once, ${used(s)} of the memory holds K,V, requests are sent back ${back(s)} times per 100, and ${count(s.again)} tokens per request are read again.`;
 }
 
 export function render(): string {
@@ -35,8 +35,8 @@ export function render(): string {
   return `<fieldset class="rm-how"><legend>Room each request is given</legend>
 ${how("same", "its prompt and a promise")}${how("exact", "exactly what it needs")}${how("blocks", "blocks as it writes")}</fieldset>
 <label class="rm-promise"><span>Promise for the answer <output name="promise">${promised(START)}</output></span><input type="range" name="step" min="0" max="${PROMISES.length - 1}" step="1" value="${at}" aria-label="Promise for the answer" aria-valuetext="${promised(START)}" disabled></label>
-<dl class="rm-score"><div><dt>requests running</dt><dd data-part="running">${s.running}</dd></div><div><dt>memory holding K,V</dt><dd data-part="used">${used(s)}</dd></div><div><dt>sent back, per 100</dt><dd data-part="back">${back(s)}</dd></div></dl>
+<dl class="rm-score"><div><dt>requests running</dt><dd data-part="running">${s.running}</dd></div><div><dt>memory holding K,V</dt><dd data-part="used">${used(s)}</dd></div><div><dt>times sent back, per 100 requests</dt><dd data-part="back">${back(s)}</dd></div><div><dt>tokens read again, per request</dt><dd data-part="again">${count(s.again)}</dd></div></dl>
 <p class="rm-key">${key("prompt", "prompt")} ${key("answer", "answer so far")} ${key("empty", "promised, still empty")} ${key("free", "free")}</p>
 <svg class="rm-picture" data-part="picture" viewBox="0 0 ${ROW} ${ROWS * PITCH - (PITCH - HIGH)}" preserveAspectRatio="none" role="img" aria-label="${describe(s)}">${pictureSvg(s)}</svg>
-<p class="rm-foot">One moment of a simulated server's memory, 1 GiB to a row. A thin line marks where a request begins. Blocks of one request are drawn together. The numbers above are averages.</p>`;
+<p class="rm-foot">One moment of a simulated server's memory, 1 GiB to a row. The numbers above are averages. <span class="rm-scattered">Each request's blocks are drawn side by side here. In memory they are scattered.</span></p>`;
 }

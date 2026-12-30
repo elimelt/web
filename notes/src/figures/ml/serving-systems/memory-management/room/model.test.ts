@@ -12,6 +12,7 @@ test("the figure shows the recorded averages", () => {
     const r = results.rows[rowOf(s.name)];
     assert.equal(s.running, Math.round(r.running), s.name);
     assert.ok(Math.abs(s.used - r.used) < 6e-4 && Math.abs(s.back - r.sent_back_per_100) <= 0.05 + 1e-9, s.name);
+    assert.equal(s.again, Math.round(r.read_again_per_request), s.name);
   }
 });
 
