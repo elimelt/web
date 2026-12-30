@@ -1,0 +1,144 @@
+---
+title: Components of an OS
+aliases:
+  - operating-systems/lecture-notes/components
+  - systems/operating-systems/lecture-notes/components
+category: Operating Systems
+tags:
+  - kernel-design
+date: 2024-01-13
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Where should a file system or a driver run, inside the kernel or in a process? The wall around a process stops a stray write, and for the same reason it stops a plain call and a shared buffer.
+sources:
+  - title: The Tanenbaum-Torvalds debate, 1992 (reprinted in Open Sources, O'Reilly)
+    url: https://www.oreilly.com/openbook/opensources/book/appa.html
+    type: discussion
+  - title: J. Liedtke, "On µ-Kernel Construction" (SOSP, 1995)
+    url: https://dl.acm.org/doi/10.1145/224056.224075
+    type: paper
+  - title: H. Härtig et al., "The Performance of µ-Kernel-Based Systems" (SOSP, 1997)
+    url: https://os.inf.tu-dresden.de/pubs/sosp97
+    type: paper
+  - title: M. Swift et al., "Improving the Reliability of Commodity Operating Systems" (SOSP, 2003)
+    url: https://www.cs.rochester.edu/meetings/sosp2003/papers/p116-swift.pdf
+    type: paper
+  - title: E. W. Dijkstra, "The Structure of the 'THE'-Multiprogramming System" (EWD196)
+    url: https://www.cs.utexas.edu/users/EWD/transcriptions/EWD01xx/EWD196.html
+    type: paper
+  - title: Linux 7.4 source and documentation
+    url: https://github.com/torvalds/linux/tree/v7.4
+    type: code
+  - title: MINIX 3 source
+    url: https://github.com/Stichting-MINIX-Research-Foundation/minix
+    type: code
+  - title: Operating systems course lecture notes
+    type: lecture
+---
+
+"True, linux is monolithic, and I agree that microkernels are nicer," Linus Torvalds [wrote in January 1992](https://www.oreilly.com/openbook/opensources/book/appa.html). He went on building a monolithic one.
+
+He was answering Andrew Tanenbaum. In Tanenbaum's teaching system MINIX, the file system and the memory manager ran as processes, outside the kernel. Linux had everything inside, and he called it "a giant step back into the 1970s".
+
+The quarrel wasn't about what an operating system contains: a scheduler, memory management, file systems, drivers. It was about which of these should be able to touch each other's memory.
+
+## The case for one big kernel
+
+A **monolithic** kernel is one program. All its parts run in [kernel mode](/systems/operating-systems/kernels-and-processes/kernel-abstraction) and in one address space, so the file system calls the disk driver the way any C function calls another. It passes a pointer to a buffer, and the driver fills it.
+
+Shared memory also lets the parts share what they know. When Linux runs short of memory, the memory manager looks straight at the pages in which a file system keeps its files, and drops those without unsaved changes. No message is sent and no list is kept twice.
+
+And when the boundary between two parts turns out to be in the wrong place, one patch can move it, because both sides are compiled together.
+
+## The case for walls
+
+A pointer that works for every part works for every part's mistakes. Drivers are where that hurts: they were blamed for [85% of recently reported failures of Windows XP](https://www.cs.rochester.edu/meetings/sosp2003/papers/p116-swift.pdf) in 2003, and in Linux coding errors were seven times as common in them as in the rest of the kernel. A driver's author has one device in mind, and a mistake there can damage any file or program on the machine.
+
+A **microkernel** therefore keeps only what [can't work from outside](https://dl.acm.org/doi/10.1145/224056.224075). In Jochen Liedtke's L4 that is address spaces, threads and messages between them. File systems, drivers and the network become processes. Each then has a wall around it: its [page tables](/systems/operating-systems/memory/paging) give it no way to touch the memory of the others.<Side>Edsger Dijkstra's [THE system](https://www.cs.utexas.edu/users/EWD/transcriptions/EWD01xx/EWD196.html) of 1968 drew its lines for another reason, to be testable. Level 0 shared out the processor, 1 managed memory, 2 the operator's console, 3 input and output, and 4 ran the programs. Level 5 was the operator, "not implemented by us". Each level was tested before the next was added.</Side>
+
+Here the disk driver has a bug that writes to a wrong address. Move parts out of the kernel until the bug can harm only the driver, and make the read switch between processes as little as you can.
+
+<WallMap id="walls" />
+
+Moving <Try on="walls" do="driver">the driver out alone</Try> changes nothing for its victims. The processor now refuses the driver's bad pointers, but the disk writes to memory by itself, at whatever address the driver gave it, and no page table is consulted for that. It takes a second set of page tables, for devices: the **IOMMU**. With <Try on="walls" do="driver iommu">both in place</Try>, the bug is confined.
+
+A part that runs as a process costs a read two switches each time it is called, one to ask it and one to answer.<Side>The disk's interrupt is left out. When the driver is a process, the interrupt reaches it as one more message.</Side> The driver alone makes two. Moving the file system out as well <Try on="walls" do="fs driver iommu">makes four</Try> and doesn't make this bug any smaller. It pays only if <Try on="walls" do="fs driver iommu bug:fs">the file system has bugs of its own</Try>. The network can move <Try on="walls" do="driver net iommu">for nothing</Try>, as far as this read is concerned.
+
+A wrong address can travel three ways, and all three were tried on Linux 7.4. A bystander process holds the word `fine`, and each writer aims `OOPS` at the page of memory that holds it:
+
+| The address is used by | The writer | The bystander holds |
+| --- | --- | --- |
+| [a process](components-experiments/stray.c), as a pointer | is killed: segmentation fault | `fine` |
+| [a kernel module](components-experiments/mod/stray.c), as a pointer | finishes normally | `OOPS` |
+| a process, which gives it to a device | finishes normally | `OOPS` |
+
+In the last two rows nothing reports an error. Linux keeps all of memory mapped for its own use, so the kernel's store is as good as any other. The device's store never passes through the processor at all.<Side>The machine was emulated by QEMU, with its teaching device `edu` in the place of a disk. It had no IOMMU, and the case with one was not run.</Side>
+
+This is why [VFIO](https://github.com/torvalds/linux/blob/v7.4/Documentation/driver-api/vfio.rst), Linux's way to hand a device to a process, is built on the IOMMU. Its mode for machines without one marks the kernel as [unsupportable](https://github.com/torvalds/linux/blob/v7.4/drivers/vfio/Kconfig#L62).
+
+## What a wall costs
+
+The page tables that refuse a stray write also refuse the plain call and the shared buffer. A request has to become a message, and its data has to be copied or mapped across.
+
+Linux can run a file system either way, so the price can be measured. This is one read of a file that is already in memory, answered by a file system in the kernel and by [one in a process](components-experiments/wall.c) through [FUSE](/systems/operating-systems/storage-and-file-systems/file-systems):<Side>Medians of five runs of 1,500 reads on Linux 6.18. Both file systems kept the file in memory, and the program and the server shared one processor.</Side>
+
+<ReadTime />
+
+At 4 KiB the wall makes the read 14 times as long, because the program goes to sleep, the server wakes, and the same happens in reverse for the answer.
+
+You might expect big reads to pay it off, since one request then carries more data. The gap does shrink, to about 3 times at 256 KiB, but there it stays.
+
+Part of the price grows with the data. The server copies the data into its own memory and then across the wall, where the kernel's file system copies it once. That accounts for a factor of 2. What makes up the rest wasn't measured.
+
+A buffer that both processes can see would save a copy. It is also a hole in the wall, since either side can then change the data while the other is using it.
+
+Whether 3.5 µs is a lot depends on what stands behind it. For data in memory it is nearly the whole cost. Behind a flash drive that answers in 100 µs it would add about 3.5%, and behind a disk arm that needs 5 ms, less than a thousandth. That is why a slow device's driver is the easiest thing to move out, and a page cache the hardest.
+
+The price of a message depends on the kernel, too. In 1997 [Linux was run as a process on L4](https://os.inf.tu-dresden.de/pubs/sosp97) and lost 5% of its throughput on a benchmark of mixed work. On the older microkernel Mach, the same arrangement lost 7 times as much. Those numbers price one wall, though. All of Linux sat behind it in a single process, where a bad driver could still overwrite the file system.
+
+## What a wall stops
+
+With the file system in a process, `kill -9` is a fair stand-in for a crash:
+
+```text
+read through the server: 4096 bytes
+server killed.  its file: Transport endpoint is not connected
+                the file next door: 4096 bytes
+mounted again: 4096 bytes
+```
+
+The machine carries on, other files still work, and a new server takes over. The programs that were using the old one do get an error, and must open their files again, because what the server knew about them died with it. So a driver that remembers little is easy to restart, and a file system with unsaved data is not.
+
+A wall also checks only where a part writes, not what it says. A confined driver can still return the wrong block, or put your data in the wrong place on the disk, because that is the job it was given.
+
+A thinner wall is possible. [Nooks](https://www.cs.rochester.edu/meetings/sosp2003/papers/p116-swift.pdf) left drivers in kernel mode and gave them page tables of their own, which stops a driver's mistaken pointers, but not an attacker and not the device's own writes. It recovered Linux from 99% of the injected faults that would have crashed it, and cost between nothing and 60% of the speed.
+
+## What Linux did instead
+
+Linux never moved its services out as a whole. It lets each file system, driver or server choose a side:
+
+- **Out**, where convenience or safety matters more than microseconds: file systems through FUSE, block devices through [ublk](https://github.com/torvalds/linux/blob/v7.4/Documentation/block/ublk.rst), whole devices through VFIO.
+- **Partly back in.** [FUSE passthrough](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/fuse/fuse-passthrough.rst) lets a file system in a process answer `open`, and has the kernel do the reads and writes itself.
+- **Split down the middle.** The file server [ksmbd](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/smb/ksmbd.rst) reads and writes in the kernel. Account management and a protocol with a history of buffer overflows stay in a process.
+- **In, but checked first.** A program in [BPF](/systems/operating-systems/ebpf/verifier) runs in the kernel without a wall, but only after the kernel has proved that it can't make a stray write. Even [a CPU scheduler](https://github.com/torvalds/linux/blob/v7.4/Documentation/scheduler/sched-ext.rst) can be loaded this way.
+
+The kernel of macOS is called a **hybrid**. It [combines the Mach microkernel with parts of FreeBSD](https://github.com/apple-oss-distributions/xnu#what-is-xnu) in one kernel, with no wall between them. The [exokernel](/systems/research/os-and-virtualization/exokernel) went the other way: it kept the protection and moved even the abstractions into the programs.
+
+## The services, and where they live
+
+| Service | What programs ask of it | Linux | MINIX 3 |
+| --- | --- | --- | --- |
+| Processes | [create, run, wait for, end](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), stop and resume (`fork`, `exec`, `wait`, `kill`) | kernel | process `pm` |
+| Processor time | a turn, a priority (`nice`) | kernel, policy also as BPF | policy in process `sched`, switching in the kernel |
+| Memory | more of it, files mapped into it (`mmap`) | kernel | process `vm` |
+| Communication | pipes, signals, shared memory, semaphores | kernel | messages in the kernel, the rest in processes |
+| Files | open, read, write, seek; create and delete; quotas, backup | kernel, or a process by FUSE | process `vfs`, and one per mounted file system |
+| Devices | one interface to very different hardware | kernel, or a process by VFIO or ublk | one process per driver |
+| Network | sockets | kernel | process `lwip` |
+
+MINIX's drivers were still in the kernel when Tanenbaum wrote in 1992. Version 3 moved them out, and a [reincarnation server](https://github.com/Stichting-MINIX-Research-Foundation/minix/blob/master/minix/servers/rs/main.c) watches them and restarts those that die.
+
+Both kernels keep the code that knows one processor or board, such as interrupt controllers, timers and bus access, apart from the rest. That line is a **hardware abstraction layer**. It makes the kernel easier to port, and stops no stray write.

@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: "How Windows tracks physical pages in the PFN database and trims working sets to its standby and modified lists, with soft and hard faults, memory priorities and SuperFetch simulated on Valgrind traces of gcc, bzip2 and xz. A 2013 exam question on write strides is worked through with measured timings."
+description: "What Windows does with a page it takes away from a program, and what the page costs when the program comes back for it. Then a 2013 exam question on write strides, answered with new measurements."
 sources:
   - title: Windows Internals, Part 1 (Russinovich, Solomon, Ionescu)
     type: book
@@ -32,143 +32,214 @@ sources:
   - title: Microsoft Learn, Working Set
     url: https://learn.microsoft.com/en-us/windows/win32/memory/working-set
     type: documentation
+  - title: Microsoft Learn, MEMORYSTATUSEX
+    url: https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex
+    type: documentation
   - title: Microsoft Learn, SetProcessWorkingSetSizeEx
     url: https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex
     type: documentation
   - title: Microsoft Learn, MEMORY_PRIORITY_INFORMATION
     url: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-memory_priority_information
     type: documentation
+  - title: Announcing Windows 10 Insider Preview Build 10525 (2015), on the compression store
+    url: https://blogs.windows.com/windows-insider/2015/08/18/announcing-windows-10-insider-preview-build-10525/
+    type: article
+  - title: Finding Evil in Windows 10 Compressed Memory (Sardar and Stancill, Black Hat USA 2019)
+    url: https://i.blackhat.com/USA-19/Thursday/us-19-Sardar-Paging-All-Windows-Geeks-Finding-Evil-In-Windows-10-Compressed-Memory-wp.pdf
+    type: paper
   - title: Valgrind Lackey manual
     url: https://valgrind.org/docs/manual/lk-manual.html
     type: documentation
 ---
 
-What happens to a page that Windows takes away from a process? It keeps its contents and waits on a global standby or modified list, and a later reference by the process maps it back without disk I/O.
+Go to lunch with a program open. By the time you come back, Windows may have taken away most of the memory the program was using. Whether you notice depends on what happened to that memory while you ate.
 
-Before that, the page belonged to the process's working set, the set of its pages that are resident and mapped by valid page table entries. Windows trims working sets one process at a time and gives the trimmed pages a second chance on the global lists. Its memory manager records the state of every physical page in the page frame number (PFN) database.
+## Taken away, not yet given away
 
-## Page states in the PFN database
+A process has a *working set*, the pages it can touch without a fault. When memory runs short, Windows trims working sets, starting with the pages that have gone unused the longest.
 
-Each physical page has a PFN entry recording one of these states ([Windows Internals](https://www.oreilly.com/library/view/windows-internals-sixth/9780735677265/ch03s13.html)):
+Trimming breaks the page's [[systems/operating-systems/memory/paging|mapping]] and nothing else. The page table entry becomes invalid, while the contents stay in the same physical frame. The frame goes on the *standby* list if the disk already has the same contents, and on the *modified* list if they still have to be written out.
 
-- **Active** (also called valid): the page is in a working set or in use by the kernel, and a valid page table entry (PTE) usually points to it.
-- **Transition**: I/O on the page is in progress.
-- **Standby**: the page was removed from a working set, or read ahead, and is unmodified since it was last written to disk. Its old PTE is invalid but still points to it, so the page can be returned to its process without disk I/O, or reused without a write.
-- **Modified**: like standby, but the page was written while in use, so the frame can't be reused until the modified page writer writes it to disk.
-- **Modified no-write**: like modified, but not written until allowed. NTFS uses this for metadata pages, so the log records covering a change reach disk first.
-- **Free**: the page is unused but holds stale data, possibly another process's. It is zeroed before a user process maps it unless a file read will overwrite it.
-- **Zeroed**: the page is unused and filled with zeros, usually by the zero page thread. That thread runs at priority 0 and is woken once the free list holds 8 or more pages ([Solomon and Russinovich, slide set 5.4](https://osm.hpi.de/bsArch/2006/Slides/Unit05/5.4_WinPhysMemManagement.pdf)). Demand-zero faults, the first touches of new memory, take pages from this list.
-- **Rom**: the page is read-only memory.
-- **Bad**: the page produced hardware errors and is never used.
+The contents leave memory only when Windows gives the frame to somebody else. That is a separate event, and it can come much later or never. What a page costs when you return to it depends on how far it got:
 
-## Working sets and faults
-
-Every process starts with a working set minimum of 50 pages and a maximum of 345 pages. Both are soft limits. When memory is plentiful a working set may grow past its maximum, and when memory is needed it may be trimmed below its minimum.
-
-A process can make either limit hard with [`SetProcessWorkingSetSizeEx`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex) (for the maximum, the flag `QUOTA_LIMITS_HARDWS_MAX_ENABLE`). A PDC10 talk went further, saying that by default Windows ignores the maximum and uses the minimum only for commit and locking ([PDC10 summary](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two)).
-
-The balance set manager, a kernel thread, wakes once a second and trims working sets when memory is short or paging is heavy. It ages pages and trims the least recently accessed first ([slide set 5.4](https://osm.hpi.de/bsArch/2006/Slides/Unit05/5.4_WinPhysMemManagement.pdf)). A process's memory priority, from 1 (very low) to 5 (normal, the default), is a hint to this trimming. Other factors being equal, lower-priority pages are trimmed first ([`MEMORY_PRIORITY_INFORMATION`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-memory_priority_information)).
-
-Microsoft's documentation distinguishes hard and soft faults ([Working Set](https://learn.microsoft.com/en-us/windows/win32/memory/working-set)). A **hard fault** reads the page from its backing store, the paging file or a mapped file. A **soft fault** needs no read. The page is in another process's working set, is in transition (on the standby or modified list, or prefetched), or is being touched for the first time (a demand-zero fault). Linux's minor and major faults are the same split ([[systems/operating-systems/memory/page-faults|page faults]]).
-
-## Replacement
-
-Windows combines local and global page replacement, which the course slides summarize as "LRU on top of FIFO". Clean trimmed pages go to the standby list and dirty ones to the modified list, and both lists are FIFO. A process that references one of its trimmed pages recovers it through a soft fault. The working sets provide local, approximately LRU replacement, and the lists give trimmed pages a global second chance.
-
-A frame for a new page comes from the zeroed list, then the free list, and from the standby list only when both are empty ([PDC10 summary](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two)). Reusing a standby page invalidates its old PTE, so the previous owner's next reference to it is a hard fault.
-
-The modified page writer writes modified pages out and moves them to standby. It runs when the modified list passes a size threshold or free pages run short.
-
-| From | To | When |
+| Where the page is when you touch it | What the touch has to do | Microsoft's name |
 | --- | --- | --- |
-| Active | Standby | trimmed while clean |
-| Active | Modified | trimmed while dirty |
-| Active | Free | memory released or process exits |
-| Standby | Active | soft fault, or repurposed for another page |
-| Modified | Active | soft fault |
-| Modified | Standby | written to disk |
-| Free | Zeroed | zero page thread |
-| Free | Active | page read from disk |
-| Zeroed | Active | demand-zero fault |
+| in the working set | nothing | |
+| on the standby or modified list | map the same frame again | soft fault |
+| compressed, elsewhere in memory | decompress it into a new frame | none given |
+| only on disk, its frame reused | read it into a new frame | hard fault |
+| nowhere, never touched before | take a frame of zeros | soft fault, *demand-zero* |
 
-The figure replays page reference traces of gcc's compiler proper (`cc1`) and bzip2 through a model of these lists. The traces were recorded with [Valgrind's Lackey tool](https://valgrind.org/docs/manual/lk-manual.html), and the programs touch 3,640 and 503 distinct 4 KiB pages. Each row of the figure reruns both programs with one memory size or working set maximum, and follows one of gcc's pages, picked on a map of all 3,640, through the lists.
+The compressed case is the newest. Since 2015, Windows 10 under pressure [compresses unused pages](https://blogs.windows.com/windows-insider/2015/08/18/announcing-windows-10-insider-preview-build-10525/) and keeps the result in memory instead of writing them to disk at once. If memory stays short, that store can [go to the page file too](https://i.blackhat.com/USA-19/Thursday/us-19-Sardar-Paging-All-Windows-Geeks-Finding-Evil-In-Windows-10-Compressed-Memory-wp.pdf).
 
-<WinPageLists />
+A standby page is counted twice, and rightly. It is cached, because its contents are still good if the owner returns first. It is also [available](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex), because the disk has a copy and the frame can be reused on the spot. A machine with almost no *free* memory may have plenty available.
 
-With 8 MiB of simulated memory and no hard maximum, gcc takes 215 soft and 476 hard faults besides its 3,640 first touches. At 4 MiB it takes 5,509 hard faults, and at 16 MiB neither program takes a soft or hard fault. At small sizes most trimmed pages return through hard faults, because the standby list turns over before the next reference.
+Suppose a tool calls [`EmptyWorkingSet`](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-emptyworkingset) on every process and announces how much memory it has freed. What has it really done?
 
-A hard maximum of 512 pages per program at 8 MiB gives gcc 19,833 soft faults and 446 hard faults. Pages cycle through the lists while frames sit unused.
+It has moved pages from working sets to the two lists. The available figure rises, but Windows could have trimmed the same pages whenever it needed them. Now every page that is still wanted has to come back through a soft fault, or from disk if something took its frame first.
 
-## The idle user problem
+So a small working set doesn't show that a program is short of memory. In a simulation like the one below, with gcc beside bzip2 in 8 MiB, holding gcc to 512 pages raised its soft faults from 215 to 19,833, while its disk reads went from 476 to 446.
 
-Before Windows Vista, the single standby list was ordered only by when each page was trimmed ([Russinovich 2007](https://learn.microsoft.com/en-us/previous-versions/technet-magazine/cc162480(v=msdn.10))). While the user is away, their applications' pages are trimmed to standby, and a memory-intensive background job such as an antivirus scan repurposes those frames. When the user returns, each of those pages takes a hard fault. Russinovich calls this "after lunch syndrome".
+## Who gets reused first
 
-Windows Vista gave every page a priority from 0 to 7 (5 by default, lower for speculative reads). It split the standby list into eight lists, one per priority, and repurposes the lowest priority first. When memory becomes free, as when the job exits, the SuperFetch service asks the memory manager to read recently evicted pages back into standby. It reads a few pages per second at very low I/O priority.
+Here gcc has compiled a file in 16 MiB of memory and now sits idle, while xz compresses another file in the background. Everything above the line is in memory. Below it are gcc's pages whose frames xz has been given. Drag the moment you come back.
 
-<WinPageLists preset="lunch" />
+<LunchBreak id="lunch" />
 
-In the figure's scenario, gcc runs in 16 MiB of simulated memory, sits idle while xz compresses 32 KiB of text, then runs again. With one standby list, gcc's second run takes 2,718 hard faults. Giving the job's pages priority 1 with eight standby lists brings that down to 442. The job takes 4,940 hard faults instead of 24, because its own pages are now the ones trimmed and repurposed first.
+<span id="the-idle-user-problem"></span>A short break is enough. By the time xz has made <Try on="lunch" do="oldest 5">5 million memory accesses</Try>, 865 of gcc's pages need a disk read, and when it has finished, 2,718 of 3,640 do. Nobody has singled gcc out. Trimming takes the oldest pages, and the pages of an idle program are always older than those of a busy one.
 
-With the job at priority 1 and one standby list (not a figure setting), gcc's second run takes 488, so most of that protection comes from the model's priority-first trimming. SuperFetch, prefetching at once here, reads all 2,718 repurposed pages back, and gcc's second run then takes 3,071 soft faults and no hard faults.
+The course slides call the scheme "LRU on top of FIFO". Trimming takes roughly the least recently used pages, and the lists then give up their frames in the order they arrived, so a trimmed page is safe for as long as the queue in front of it lasts. Before Windows Vista there was a single standby list like that. Mark Russinovich called the result ["after lunch syndrome"](https://learn.microsoft.com/en-us/previous-versions/technet-magazine/cc162480(v=msdn.10)).
 
-> [!note]- What the simulation models and leaves out
-> Each simulated pass replays 1,000,000 memory accesses (four Lackey epochs) of every running program, then runs the working set manager, the modified page writer and the zero page thread once, standing in for the one-second cycle of the balance set manager. A page enters the working set when first touched; code pages (those first touched by an instruction fetch) come from the free list as image reads, other pages from the zeroed list as demand-zero pages, which count as dirty until the modified page writer has written them once. When zeroed, free and standby pages together fall below 4% of memory, the working set manager trims pages untouched in the last pass until they reach 8%, taking lower memory priority first and then the oldest. The modified page writer runs when the modified list exceeds 8% of memory or available pages stay below 4%. A page's memory priority is its process's.
->
-> The model has no shared pages, no mapped-file cache, no paging-file clustering or prefetch of neighbouring pages, no minimum working sets, and no costs in time; fault counts are its only output. Windows' thresholds scale with installed memory and are not documented; the 4% and 8% values are this model's. Ordering trim candidates by priority before age is a stronger reading of Microsoft's "other factors being equal". The traces come from Linux binaries under Valgrind, whose memory layout differs somewhat from a native run.
+Vista gave every page a priority from 0 to 7, normally 5, and split standby into eight lists that are used up from the lowest priority. Windows now also [trims a low-priority process first](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-memory_priority_information). Suppose the background job gets priority 1. Which helps gcc more, the separate lists or the earlier trimming? Guess, then try <Try on="lunch" do="reuse 57">the lists alone</Try>, <Try on="lunch" do="trim 57">the trimming alone</Try> and <Try on="lunch" do="lists 57">both together</Try>.
 
-## An exam question from 2013
+In this simulation the lists alone change nothing: gcc still loses 2,718 pages. Trimming goes on taking the oldest, so after every step all the pages waiting on the lists are gcc's. With none of xz's to give up first, eight lists work like one.
 
-The course slides include a question from a 2013 exam. A program on an otherwise idle system allocates an array that fits in memory and times writing every element once at each stride `i`:
+Trimming xz first brings gcc's disk reads down to 488, and with the eight lists as well to 442. The job pays: xz goes from 24 disk reads of its own to almost 5,000.<Side>The simulation always trims priority 1 before priority 5. Microsoft promises less, a hint that counts "other factors being equal", so real Windows may protect gcc less than this.</Side>
 
-```c
-for (i = 1; i < Size/2; i = (i*StrideTimes)+StridePlus) {
-    printf("%8lu", i);
-    StartTime = clock();
-    for (j = 0; j < i; j++) {
-        for (k = j; k < Size; k += i) {
-            Array[k] = k;
-        }
-    }
-    EndTime = clock();
-    printf(", %8.3f\n", ((double)(EndTime - StartTime)/CLOCKS_PER_SEC));
-}
-```
+SuperFetch, whose service is now called [SysMain](https://learn.microsoft.com/en-us/windows-server/security/windows-services/security-guidelines-for-disabling-system-services-in-windows-server), repairs what is left. When a job exits and leaves frames free, it reads recently evicted pages back onto the standby lists, where their owner finds them by a soft fault. It does so at a few pages a second, to stay out of the way. At three a second, 2,718 pages take 15 minutes.
 
-On a 4 GB Linux machine with a 1024 MB array and the stride doubling, a pass took 1.92 s at stride 1 and 1.56 s at stride 2. The time rose to about 22 s at strides $2^{14}$ and $2^{15}$, then fell to 1.17 s at $2^{26}$. The questions ask why the time rises and then falls, and why stride 1 is slower than stride 2 on Linux but not on Windows. The lecture gave no solution; the slides hint at zero pages, the TLB and caches.
+<details>
+<summary>What the simulation does and leaves out</summary>
 
-The last stride, $2^{26}$, is below `Size/2` only if the array has $2^{28}$ elements of 4 bytes. A 64-byte cache line then holds 16 elements and a 4 KiB page holds 1024.
+The page references were recorded with [Valgrind's Lackey tool](https://valgrind.org/docs/manual/lk-manual.html) on Linux: gcc's `cc1 -O1` compiling Lua's `lzio.c`, `xz -6` on 32 KiB of text, and `bzip2 -9` on 128 KiB for the run with the cap of 512 pages, where gcc and bzip2 share 8 MiB. gcc touches 3,640 different 4 KiB pages.
 
-Stride 1 is the first pass over new memory, so each page takes a demand-zero fault inside the timed loop. Linux zeroes the frame in the fault handler. Windows takes it from the zeroed list, which an idle system fills ahead of time.
+A step replays a million memory accesses. When unused and standby frames together fall below 4% of memory, pages that weren't touched in the last step are trimmed until 8% are available. Modified pages are written out when they pass 8% of memory or when frames stay short. These percentages are the model's, since Windows doesn't document its own.
 
-From stride 16, each write in a pass touches a different cache line, and that line is evicted before the pass for the next offset returns to it. At large strides, a pass writes only $\text{Size}/i$ elements, and the next pass writes their neighbors on the same lines. Once those lines stay cached, nearly every write hits.
+Left out are shared pages, cached files, compression, reading several pages at a time, and time itself: the model counts faults and doesn't say how long they take. xz stops when you come back. Two implementations, [one in Python](windows-memory-management-experiments/refsim.py) and one in TypeScript, agree on every count.
 
-Three runs of the loop on a 1 GiB array on the test machine gave these medians:
+</details>
 
-| Stride | 4 KiB pages (s) | 2 MiB pages (s) |
-| ---: | ---: | ---: |
-| 1 | 0.42 | 0.33 |
-| 2 | 0.28 | 0.28 |
-| $2^{6}$ | 5.49 | 5.70 |
-| $2^{12}$ | 7.41 | 8.10 |
-| $2^{15}$ | 4.68 | 14.04 |
-| $2^{20}$ | 2.02 | 2.76 |
-| $2^{26}$ | 0.12 | 0.15 |
+## The page states, for looking up
 
-The stride-1 pass took 262,146 minor faults. With every page written once before timing, it took 0.15 s, faster than stride 2 as on Windows, so each demand-zero fault cost about 1.0 µs.
+Windows keeps a record for every physical frame, in an array called the page frame number (PFN) database. Each record is in one of these states:
 
-With 4 KiB pages the time peaked at stride $2^{12}$. With 2 MiB pages the array spans 512 pages instead of 262,144, yet the peak moved to $2^{15}$, where the 2013 machine peaked, and nearly doubled. TLB misses therefore do not account for the peak here. A likely cause, not checked with hardware counters, is cache set conflicts. A 2 MiB page is physically contiguous, so a power-of-two stride of 128 KiB sends every write of a pass to the same few cache sets, while 4 KiB pages scatter them.
+| State | What the frame holds | What happens to it next |
+| --- | --- | --- |
+| Active, or valid | a page of a working set or of the kernel | trimmed to standby or modified; free when its owner exits |
+| Standby | a trimmed or prefetched page that the disk has too | mapped again by a soft fault, or reused |
+| Modified | a trimmed page whose changes the disk lacks | mapped again, or written out by the modified page writer and moved to standby |
+| Modified no-write | the same, but not to be written yet; NTFS keeps metadata here until its log is on disk | written once allowed |
+| Transition | a page being read or written at this moment | active or standby when the I/O ends |
+| Free | leftovers, perhaps another process's | zeroed, or overwritten by a file read |
+| Zeroed | zeros | given to a demand-zero fault |
+| Rom | read-only memory | |
+| Bad | hardware errors | never used |
 
-> [!note]- How this was measured
-> - **Machine**: a shared cloud virtual machine, 4 vCPUs of an Intel Xeon (Granite Rapids) at 2.30 GHz, 15 GiB of RAM, no swap, Linux 6.18.44, transparent huge pages set to `madvise`. gcc 13.3.0, Valgrind 3.22.0, bzip2 1.0.8, xz 5.4.5.
-> - **Traces**: [`lackey_epochs.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/lackey_epochs.c) reads `valgrind --tool=lackey --trace-mem=yes` output and prints, for every 250,000 accesses (instruction fetches, loads, stores and modifies), the distinct 4 KiB pages touched, whether each was written and whether an instruction fetch touched it. Programs: gcc's `cc1 -O1` compiling Lua 5.4's `lzio.c` after preprocessing (112.8 million accesses), `bzip2 -9` on the first 128 KiB of Lua 5.4's C sources and headers (62.2 million), and `xz -6` on the first 32 KiB (56.1 million). The sources come from the [lupa 2.8 package on PyPI](https://pypi.org/project/lupa/2.8/). [`pack_traces.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/pack_traces.py) merges four epochs per pass and packs them for the figure; [`traces_summary.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/traces_summary.json) gives the counts.
-> - **Simulator check**: [`refsim.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/refsim.py) is a second implementation of the model in Python; [`make_fixture.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/make_fixture.py) runs it on 18 settings, and the figure's test requires identical fault counts and list sizes after every pass. [`make_pagelife_fixture.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/make_pagelife_fixture.py) records every event of gcc's pages in each of the figure's rows, and the test requires the same page lives. The counts quoted above are in [`figure_numbers.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/figure_numbers.json).
-> - **Stride timings**: [`stride.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/stride.c), built with `gcc -O2`, runs the exam's loop on $2^{28}$ 4-byte integers (1 GiB) in three modes: fresh memory with `MADV_NOHUGEPAGE`, the same with every page written once before timing, and a 2 MiB-aligned region with `MADV_HUGEPAGE` (`AnonHugePages` read 1 GiB in every huge run and 0 otherwise, [`stride_anonhugepages.txt`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/stride_anonhugepages.txt)). Each mode ran three times, each run in a fresh process pinned to two otherwise idle cores; other jobs shared the memory system. Raw results: [`stride_results.jsonl`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/stride_results.jsonl); medians and ranges: [`stride_summary.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/stride_summary.json).
-> - **Reproduction**: [`capture.sh`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/windows-memory-management-experiments/capture.sh) downloads the inputs and regenerates every file.
+Microsoft's [Working Set page](https://learn.microsoft.com/en-us/windows/win32/memory/working-set) uses *transition page* more loosely, for anything on the standby or modified list.
 
-## Related notes
+New memory is taken from the zeroed list, because a process must never see what another one left behind. A mapped file [can use a free frame](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two), whose leftovers are about to be overwritten anyway. When both lists are empty it's the turn of standby, and after that of modified pages, which have to be written out first.
 
-- [[systems/operating-systems/memory/paging|paging]]
-- [[systems/operating-systems/memory/page-faults|page faults]], for replacement policies compared on similar traces
-- [[systems/operating-systems/memory/tlb|translation lookaside buffers]]
-- [[systems/operating-systems/memory/windows-rtz|Windows RtlZeroMemory]]
-- [[systems/research/design-principles/locality-principle|The Locality Principle]]
+<details>
+<summary>Limits and thresholds</summary>
+
+A process starts with a working set [minimum of 50 pages and a maximum of 345](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex). Both are soft: the set may grow past its maximum when memory is plentiful and be trimmed below its minimum when it isn't. `SetProcessWorkingSetSizeEx` can make either one hard, with `QUOTA_LIMITS_HARDWS_MAX_ENABLE` for the maximum. Russinovich said in 2010 that Windows [pays no attention](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two) to the maximum by default.
+
+Teaching slides [from 2006](https://osm.hpi.de/bsArch/2006/Slides/Unit05/5.4_WinPhysMemManagement.pdf) describe two kernel threads behind the lists. The balance set manager wakes once a second and trims if memory is short or paging heavy. The zero page thread runs at priority 0, when nothing else wants the processor, and is woken once 8 frames are free. Today's Windows may use other numbers.
+
+</details>
+
+<span id="an-exam-question-from-2013"></span>
+
+## A question from the 2013 exam
+
+Is it still there when you come back? That can be asked of a cache line too, the 64 bytes a processor keeps at a time. This program writes every element of an array once per pass, in steps of `i`, and prints how long each pass took. `First` is 1 in the exam, the array fits in memory, and nothing else is running.
+
+<Listing id="exam" file="windows-memory-management-experiments/exam.c" lines="38-49" />
+
+A pass at stride `i` consists of `i` sweeps over the array. Each sweep, one run of the inner loop, writes every `i`-th element, and the next sweep starts one element further on.
+
+The exam ran the program twice. With 1,024 MiB and the stride doubling after every pass, the times trace the heavy curve. Below it is the same loop on a 2026 server, with two sizes of page.
+
+<ExamCurve />
+
+With 64 MiB and strides growing by one, it printed about 0.109 s a pass for strides 700 to 777, "except for an occasional blip": 0.530 s at 704, 0.748 s at 768, and lesser ones at 714, 741, 749 and 765.
+
+1. Why does the time rise and then fall as the stride doubles?
+2. Why is stride 1 slower than stride 2 on Linux, but not on Windows?
+3. What makes the blips?
+
+Each also asked what the operating system could do about it. The slides give hints and no solutions, so try them before you read on. The second comes first below, because it is still about pages.
+
+### Question 2: stride 1 pays for the zeros
+
+The pass with stride 1 is the first to touch the array, so it contains 262,144 demand-zero faults. Linux clears the frame during the fault, while the program waits. Windows takes a frame that the zero page thread cleared earlier, when the machine was idle.
+
+If every page is touched before the clock starts, stride 1 on our Linux machine falls from 0.59 s to 0.18 s, faster than the 0.34 s of stride 2. That leaves an operating system two ways out: zero frames ahead of time, as Windows does, or take fewer faults. With 2 MiB pages there are only 512, and the pass takes 0.35 s.
+
+### Question 1: how soon the program comes back
+
+An element is 4 bytes, so 16 of them share a line. From stride 2 to 16, each doubling halves the writes that every fetched line serves, and the time about doubles. The further rise up to 64 is probably the processor's prefetching, which guesses the next lines and helps less as they lie further apart.
+
+From 16 on, every write in a sweep goes to a different line, and the next sweep returns to the same lines one element over. Now it matters whether a line is still in the cache when the program comes back to it.
+
+At stride 16 a sweep goes through all of the 1 GiB before the next one returns, and nothing survives that. At stride $2^{25}$ it touches eight lines, and the next sweep finds all of them again. That is why the time falls at the right end.
+
+What is odd is how late the fall comes. At stride $2^{15}$ a sweep touches 8,192 lines, 512 KiB in all, and the level 2 cache of our machine holds 2 MiB. With 2 MiB pages this is still close to the slowest stride of all. Make the stride one line longer, 16 elements, and the pass drops from more than 7 s to 0.62 s, though a sweep touches almost as many lines.
+
+A cache doesn't put a line just anywhere. The address picks one of its [[hardware/computer-architecture/caches-virtual-memory|sets]], here one of 2,048 with 16 places each, and addresses 128 KiB apart pick the same one. Stride $2^{15}$ is exactly 128 KiB, so 8,192 lines compete for 16 places while the rest of the cache stands empty. One line more, and each write lands in the next set.<Side>For the rise past stride $2^{10}$, where each write is on a new page, the slides hint at the [[systems/operating-systems/memory/tlb|TLB]]. Larger pages remove most TLB misses, and here they make the curve higher, so misses alone can't explain it.</Side>
+
+With 4 KiB pages the operating system has a say. Part of the set number comes from the frame, so frames scattered through memory spread those lines over 32 sets. That is still far too few places, but the pass now takes 3 to 5 s, depending on the frames each run was given. The lines probably fit in the larger level 3 cache now.<Side>Level 3 has 212,992 sets of 20, which looks like 104 slices of 2,048 sets. Lines 128 KiB apart would then share 2,080 places: too few for 8,192 lines, enough for the 1,024 of stride $2^{18}$, where the curve for 2 MiB pages falls. Scattered frames open up 32 times as many.</Side>
+
+Choosing frames so that a program's pages spread evenly over the sets is called *page coloring*.
+
+### Question 3: two kinds of blip
+
+Our own run of the 64 MiB case has four blips, at 704, 730, 736 and 768. The map shows which of the 2,048 sets a sweep touches. A line's column is its place within a 4 KiB page, and its row depends on the frame that the page is in. Three of the four strides are slow for the same reason. Which one isn't?
+
+<CacheSets id="sets" />
+
+It's 730. The other three are multiples of 32 elements, two whole lines, and their sweeps skip columns: <Try on="sets" do="736 4k">736</Try> lands in every second, <Try on="sets" do="704 4k">704</Try> in every fourth and <Try on="sets" do="768 4k">768</Try> in every sixteenth. More lines crowd into those sets than they have places. <Try on="sets" do="730 4k">Stride 730</Try> reaches every set, nine tenths of its lines fit, and in nine more runs it was as fast as its neighbours.<Side>With 2 MiB pages, strides that aren't a multiple of 4 vary more, from 54 to 103 ms. This map doesn't explain that, nor the low bumps at every eighth stride with 4 KiB pages.</Side>
+
+The slides hint at page coloring for this question, and warn that a bad stride can defeat even a good mapping. These three strides do, because the operating system picks only the row, and here whole columns stay empty. Coloring helps with a stride like $2^{15}$ from before, where <Try on="sets" do="32768 2m">one set takes everything</Try> and <Try on="sets" do="32768 4k">other frames</Try> would spread the lines down its column.
+
+In the exam's list, 704 and 768 are the two slowest.<Side>736 isn't a blip there. That fits a larger cache: one of 4 MiB with 4,096 sets of 16 has room for its lines, and not for those of 704 or 768.</Side> That leaves 714, 741, 749 and 765, and none of those stood out in our runs with 4 KiB pages.
+
+The times in that list, such as 0.109, 0.171 and 0.249 s, are multiples of 15.6 ms, the usual tick of the Windows clock. The list was probably printed on Windows, where `clock()` [counts elapsed time](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/clock) and not the program's own. If something else ran for a moment, the pass would look slow. To find out, run it again: a blip that the stride causes returns every time.
+
+<details>
+<summary>The times of the first curve</summary>
+
+Seconds for one pass over 1 GiB. The first column is what the exam printed on its 4 GB Linux machine.
+
+| Stride | Exam, 2013 | 2026, 4 KiB pages | 2026, 2 MiB pages |
+| ---: | ---: | ---: | ---: |
+| $2^{0}$ | 1.92 | 0.59 | 0.35 |
+| $2^{1}$ | 1.56 | 0.35 | 0.34 |
+| $2^{2}$ | 2.78 | 0.67 | 0.66 |
+| $2^{3}$ | 5.53 | 1.17 | 1.20 |
+| $2^{4}$ | 11.45 | 2.20 | 2.17 |
+| $2^{5}$ | 16.47 | 3.10 | 2.97 |
+| $2^{6}$ | 15.00 | 4.72 | 4.75 |
+| $2^{7}$ | 13.39 | 4.84 | 4.82 |
+| $2^{8}$ | 12.31 | 4.06 | 4.60 |
+| $2^{9}$ | 11.89 | 4.11 | 4.52 |
+| $2^{10}$ | 12.19 | 5.08 | 4.42 |
+| $2^{11}$ | 12.96 | 5.60 | 6.01 |
+| $2^{12}$ | 14.28 | 5.47 | 7.21 |
+| $2^{13}$ | 16.51 | 4.64 | 7.62 |
+| $2^{14}$ | 22.07 | 3.66 | 7.67 |
+| $2^{15}$ | 22.39 | 3.11 | 7.25 |
+| $2^{16}$ | 21.51 | 2.98 | 7.76 |
+| $2^{17}$ | 20.27 | 2.12 | 7.11 |
+| $2^{18}$ | 18.25 | 2.01 | 3.77 |
+| $2^{19}$ | 14.71 | 1.94 | 2.28 |
+| $2^{20}$ | 9.81 | 1.88 | 2.08 |
+| $2^{21}$ | 5.31 | 1.44 | 1.97 |
+| $2^{22}$ | 4.10 | 1.15 | 1.91 |
+| $2^{23}$ | 3.82 | 1.20 | 2.28 |
+| $2^{24}$ | 3.76 | 1.15 | 1.15 |
+| $2^{25}$ | 2.17 | 0.19 | 0.20 |
+| $2^{26}$ | 1.17 | 0.19 | 0.17 |
+
+</details>
+
+<details>
+<summary>How this was measured</summary>
+
+The machine is a cloud virtual machine with four cores of an Intel Xeon at 2.1 GHz and Linux 6.18. Each core has a level 1 cache of 48 KiB in 64 sets of 12, and a level 2 cache of 2 MiB in 2,048 sets of 16. The processor reports a level 3 cache of 260 MiB, which the host's other guests may share. No Windows machine was measured.
+
+[`exam.c`](windows-memory-management-experiments/exam.c) is the exam's loop with a choice of page size, built with `gcc -O2`. [`exam_runs.sh`](windows-memory-management-experiments/exam_runs.sh) ran everything three times, pinned to one core with nothing else running, and the page gives [medians](windows-memory-management-experiments/stride_medians.py) of [these times](windows-memory-management-experiments/stride_times.txt). The extra runs of stride 730 are [here](windows-memory-management-experiments/stride_730.txt).
+
+The map is computed from the stride and the cache's shape, not recorded. For 4 KiB pages it draws frames at random. For 2 MiB pages it assumes that the host gave the virtual machine whole 2 MiB pages too, which fits the drop from more than 7 s to 0.62 s. We had no hardware counters, so the misses themselves weren't counted.
+
+</details>
