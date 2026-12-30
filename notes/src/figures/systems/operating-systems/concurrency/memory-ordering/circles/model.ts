@@ -45,7 +45,7 @@ export const TESTS: Test[] = [
   { id: "LB", name: "Load buffering", title: "Each thread loads, then stores what the other loads", ring: [R(0, "a", "x", 1), W(0, "y", 1), R(1, "b", "y", 1), W(1, "x", 1)] },
   { id: "S", title: "Overwrite the data after reading the flag", ring: [W(0, "x", 2), W(0, "y", 1), R(1, "a", "y", 1), W(1, "x", 1)], end: { x: 2 } },
   { id: "R", title: "Both threads write y, and one then reads x", ring: [W(0, "x", 1), W(0, "y", 1), W(1, "y", 2), R(1, "a", "x", 0)], end: { y: 2 } },
-  { id: "2+2W", title: "Two places, written in opposite orders", ring: [W(0, "x", 1), W(0, "y", 2), W(1, "y", 1), W(1, "x", 2)], end: { x: 1, y: 1 } },
+  { id: "2+2W", title: "Two locations, written in opposite orders", ring: [W(0, "x", 1), W(0, "y", 2), W(1, "y", 1), W(1, "x", 2)], end: { x: 1, y: 1 } },
   { id: "WRC", name: "Write-to-read causality", title: "Data and flag written by different threads", ring: [W(0, "x", 1), R(1, "a", "x", 1), W(1, "y", 1), R(2, "b", "y", 1), R(2, "c", "x", 0)] },
   { id: "IRIW", name: "Independent reads of independent writes", title: "Two writers, and two readers in opposite orders", ring: [W(0, "x", 1), R(2, "a", "x", 1), R(2, "b", "y", 0), W(1, "y", 1), R(3, "c", "y", 1), R(3, "d", "x", 0)] },
 ];
