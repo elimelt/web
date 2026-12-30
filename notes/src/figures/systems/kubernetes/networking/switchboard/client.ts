@@ -58,7 +58,7 @@ define("service-switchboard", (root) => {
       draw(`${address(id)} was deleted, and ${address(s.next - 1)} started in its place.`);
     } else if (what === "reconnect") {
       s = reconnect(s, rnd);
-      draw(s.moved.length ? "Every client connected again." : "Every client tried again, but the rules hold no pod.");
+      draw(s.moved.length ? "Every client connected again." : "No client could reconnect, because the rules hold no pod.");
     } else if (what === "roll") {
       roll();
     }

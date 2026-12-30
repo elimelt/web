@@ -25,7 +25,7 @@ export function podsHtml(s: State, live: boolean): string {
     .map((p) => {
       const k = load(s, p.id);
       const a = address(p.id);
-      return `<li class="sb-pod${p.listed ? "" : " sb-out"}"><div class="sb-what"><b>${a}</b> <span class="sb-odds">${p.listed ? (n === 1 ? "in the rules, alone" : `in the rules, 1 in ${n}`) : "not in the rules"}</span><div class="sb-load"><span class="sb-dots" aria-hidden="true">${"<i></i>".repeat(k)}</span>${k ? plural(k, "connection") : "idle"}</div></div><div class="sb-do"><button type="button" data-do="${p.listed ? "out" : "in"}" data-id="${p.id}" aria-label="${p.listed ? `Take ${a} out of the rules` : `Put ${a} back in the rules`}"${off}>${p.listed ? "take out" : "put back"}</button><button type="button" data-do="delete" data-id="${p.id}" aria-label="Delete ${a}"${off}>delete</button></div></li>`;
+      return `<li class="sb-pod${p.listed ? "" : " sb-out"}"><div class="sb-what"><b>${a}</b> <span class="sb-odds">${p.listed ? (n === 1 ? "the only pod in the rules" : `in the rules, 1 in ${n}`) : "not in the rules"}</span><div class="sb-load"><span class="sb-dots" aria-hidden="true">${"<i></i>".repeat(k)}</span>${k ? plural(k, "connection") : "idle"}</div></div><div class="sb-do"><button type="button" data-do="${p.listed ? "out" : "in"}" data-id="${p.id}" aria-label="${p.listed ? `Take ${a} out of the rules` : `Put ${a} back in the rules`}"${off}>${p.listed ? "take out" : "put back"}</button><button type="button" data-do="delete" data-id="${p.id}" aria-label="Delete ${a}"${off}>delete</button></div></li>`;
     })
     .join("");
 }
@@ -39,7 +39,7 @@ export const saidHtml = (what: string, s: State): string => {
 /** After a rolling update: this run's loads beside the average of many, in the order the pods started. */
 export const rolledHtml = (s: State, average: number[]): string => {
   const got = s.pods.map((p) => p.id).sort((a, b) => a - b).map((id) => load(s, id));
-  return `The update is done. In the order they started, the pods have <b>${got.join(", ")}</b> connections. Averaged over ${RUNS.toLocaleString("en-US")} such updates: <b>${average.map((x) => x.toFixed(1)).join(", ")}</b>.`;
+  return `The update is done. In starting order, the pods have <b>${got.join(", ")}</b> connections. Averaged over ${RUNS.toLocaleString("en-US")} such updates: <b>${average.map((x) => x.toFixed(1)).join(", ")}</b>.`;
 };
 
 export function render(): string {
@@ -48,5 +48,5 @@ export function render(): string {
 <ol class="sb-clients" data-part="clients">${clientsHtml(s)}</ol><div class="sb-lines" data-part="lines">${linesHtml(s)}</div><ul class="sb-pods" data-part="pods">${podsHtml(s, false)}</ul></div>
 <div class="sb-acts"><button type="button" data-do="add" disabled>Add a pod</button><button type="button" data-do="reconnect" disabled>Reconnect every client</button><button type="button" data-do="roll" disabled>Rolling update</button></div>
 <p class="sb-said" data-part="said" aria-live="polite">${saidHtml(`${address(2)} was taken out of the rules.`, s)}</p>
-<p class="sb-note">A simulation of twelve made-up clients. Connections are placed by the rules kube-proxy writes. At most ${MAX_PODS} pods.</p>`;
+<p class="sb-note">A simulation with twelve clients and at most ${MAX_PODS} pods. New connections are assigned by the rules kube-proxy writes.</p>`;
 }

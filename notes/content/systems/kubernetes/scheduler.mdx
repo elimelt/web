@@ -7,7 +7,7 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "Place fourteen pods on eight nodes yourself, then see what kube-scheduler did with the same fourteen and why it left one waiting. It answers for one pod at a time, from requests alone, and doesn't take an answer back."
+description: "How kube-scheduler filters and scores nodes for one pod at a time, why a pod can stay pending while CPUs are free, spreading and packing, preemption and gang scheduling, and node sampling in large clusters. Includes recorded runs with fourteen pods on eight nodes."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -44,25 +44,27 @@ sources:
     type: documentation
 ---
 
-Here are fourteen pods and eight nodes. Kubernetes placed thirteen of the pods and left one waiting, with 24 CPUs free on the nodes that would take it.<Side>This was the real kube-scheduler, v1.38.0, in a test cluster whose nodes are records with no machines behind them.</Side> See if you can place them all.
+kube-scheduler assigns pods to nodes one at a time and does not move a pod afterwards. A pod can therefore stay pending although the cluster has enough free capacity in total.
 
-You get the pods as the scheduler got them: one at a time, without a look at the rest, and once a pod is on a node it stays there.
+In the recorded run below, kube-scheduler v1.38.0 received fourteen pods for eight nodes.<Side>The nodes are records in a test cluster, with no machines behind them.</Side> It placed thirteen and left `huge-1` pending, with 24 CPUs free on the six nodes open to it.
 
-## Your turn
+<span id="your-turn"></span>
 
 <PodContest id="board" />
 
-The pod that Kubernetes left over is `huge-1`, the thirteenth to arrive. It asks for 10 CPUs, and among the nodes that would take it only `large-b` ever has that many free. Give more than two of its twelve to other pods, and `huge-1` has nowhere to go.
+`huge-1` was the thirteenth pod to arrive and asks for 10 CPUs. Among the nodes open to it only `large-b` ever has that many free. It starts with 12, so `huge-1` no longer fits once other pods there request more than two.
 
-Now try with <Try on="board" do="all">all fourteen in view</Try>. This time you can see `huge-1` coming and keep `large-b` for it, and the rest fit around it in at least 20,000 different ways.<Side>Counted by a [search](/systems/kubernetes/scheduler-experiments/orders.ts) that stops at 20,000.</Side> The scheduler missed all of them, and nothing in it is broken.
+Press a pod to see how the nodes were scored when it arrived. You can also place the pods by hand, in arrival order or with <Try on="board" do="all">all fourteen visible</Try>. At least 20,000 placements hold all fourteen,<Side>Counted by a [search](/systems/kubernetes/scheduler-experiments/orders.ts) that stops at 20,000.</Side> and each of them keeps `large-b` for `huge-1`.
 
-## What the scheduler saw
+<span id="what-the-scheduler-saw"></span>
 
-It never saw the fourteen together. The scheduler takes one pod from its queue, looks at the nodes as they are at that moment, picks one, and writes the choice into the pod through the [API server](/systems/kubernetes/api-server-and-etcd). Then it takes the next pod.
+## One pod at a time
 
-Two choices made at the same time could both count the same free CPUs, which is why they are made one after another, each charged to its node before the next begins.<Side>The charge is made in the scheduler's own memory, before the API server has confirmed the write. If the write fails, the charge is undone and the pod goes back to the queue.</Side>
+The scheduler takes one pod from its queue, evaluates the nodes in their current state, picks one, and writes the choice into the pod through the [API server](/systems/kubernetes/api-server-and-etcd). Each pod's requests are charged to its node before the next decision begins, because two simultaneous decisions could both count the same free CPUs.<Side>The charge is made in the scheduler's memory before the API server confirms the write. If the write fails, it is undone and the pod goes back to the queue.</Side>
 
-The first step for each pod is to strike out the nodes that can't take it, which the source calls **Filter**. When that strikes out all of them, `kubectl describe pod` shows the count. For `huge-1` it begins:
+## Filter: which nodes can take the pod
+
+The first step for each pod, **Filter**, removes the nodes that can't take it. If none is left, `kubectl describe pod` counts the reasons. For `huge-1` the message begins:
 
 ```text
 0/8 nodes are available:
@@ -71,59 +73,61 @@ The first step for each pod is to strike out the nodes that can't take it, which
 4 Insufficient memory, 6 Insufficient cpu.
 ```
 
-`gpu-a` has a taint, which keeps away pods that don't say they tolerate it. `cordoned-b` has been closed to new pods by an administrator. The other six are each short of CPU, and four of those are short of memory too, so the counts add up to more than eight.<Side>These lines follow the format in [the source](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/scheduler/framework/types.go#L1458), with counts computed from the recorded cluster. Kubernetes prints it all on one line and adds a sentence about preemption.</Side>
+`gpu-a` has a taint, which excludes pods that don't tolerate it. `cordoned-b` has been closed to new pods by an administrator. The other six are short of CPU, and four of those are short of memory too, so the counts add up to more than eight.<Side>The format follows [the source](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/scheduler/framework/types.go#L1458), and the counts are computed from the recorded cluster. The full message is one line and also mentions preemption.</Side>
 
-The message doesn't mention that those six have 24 CPUs free between them, because the scheduler never adds up what is free on different nodes: a pod has to run on one.
+A pod has to run on one node, so the scheduler never adds up the 24 CPUs free across those six.
 
-Free means not requested. The scheduler takes what a node offers, subtracts what its pods have *asked for*, and never looks at what they use, so a node whose pods reserved everything and do nothing is full. What a request buys a pod once it runs is up to [the kubelet on the node](/systems/kubernetes/resources-and-cgroups).
+"Free" means not requested. The scheduler subtracts the requests of a node's pods from what the node offers and never reads their actual use, so a node can be full while its pods use nothing. [The kubelet on the node](/systems/kubernetes/resources-and-cgroups) determines what a request guarantees once the pod runs.
 
-`huge-1` now sleeps until something happens that could change the answer: a pod leaves a node or shrinks, or a node is added, grows or loses its taint.
+`huge-1` stays pending until an event could change the result: a pod leaves a node or shrinks, or a node is added, grows or loses its taint.
 
-## Marks out of a hundred, for one pod
+<span id="marks-out-of-a-hundred-for-one-pod"></span>
 
-`web-1` came first and asked for half a CPU and 1 GiB. Six nodes could take it, among them `large-b` with 12 CPUs free and `small-a` with 4. Choosing between them is the second step, **Score**. It gave the pod to `small-a`, because it compares the *share* of each node that would be left:
+## Score: which of those nodes is best
+
+The second step, **Score**, ranks the nodes that passed. Six nodes could take the first pod, `web-1`, which asked for half a CPU and 1 GiB. It went to `small-a`, with 4 CPUs free, although `large-b` had 12, because the default score for free room compares the *share* of each node that would be left:
 
 | | `small-a`, empty | `large-b`, a quarter taken |
 | --- | --- | --- |
 | CPU left | 3.5 of 4, so 87 | 11.5 of 16, so 71 |
 | memory left | 15 of 16 GiB, so 93 | 47 of 64 GiB, so 73 |
-| mark for room, the mean | **90** | **72** |
+| room score, the mean | **90** | **72** |
 
-A second mark is for balance. It rises when the pod brings the node's CPU and memory use closer together, since a node with memory left and no CPU is of little use to anybody. These functions compute the two, and give the same marks as the real scheduler's log:
+A second score is for balance. It rises when the pod brings the node's CPU and memory use closer together, because free memory is of little use on a node with no CPU left. These functions reproduce both scores from the scheduler's log:
 
 <Listing id="score" file="scheduler-experiments/score.js" lines="5-31" />
 
-Each kind of mark is multiplied by a weight, the products are added, and the highest total wins. In <Try on="board" do="least:web-1:spot-c">the marks for `web-1`</Try>, `spot-c` is empty and gets 94 for room, the best of the six, yet it finishes last.
+Each score is multiplied by a weight, and the node with the highest sum is chosen. In <Try on="board" do="least:web-1:spot-c">the scores for `web-1`</Try>, `spot-c` is empty and has the highest room score of the six, 94, but the lowest total.
 
-It has a `PreferNoSchedule` taint, which asks pods to stay away if they can. For that it gets 0 where the other five get 100, and taints have the heaviest weight, 3. Room, balance and a cached image together can't win back the 300 points.<Side>Balance never falls below 50, so the most those three can make up is 250.</Side>
+The reason is its `PreferNoSchedule` taint, which asks pods to avoid the node if possible. `spot-c` gets 0 for it and the other five get 100. Taints have the highest weight, 3, so the difference is 300 points. Room, balance and a cached image together can make up at most 250.<Side>Each goes up to 100, and balance never falls below 50.</Side>
 
-The 0 and the 100 are relative: the node with the most such taints among those still in the running gets 0. If all six had the same taint, all six would get 0 and it would decide nothing.
-
-Preferences are scaled in the same way, against the node that meets them best. A pod's only preferred rule is therefore worth 200 points to a node that meets it, whether you gave it weight 1 or weight 100.
+Taint scores are relative: the node with the most such taints among those that passed Filter gets 0. If all six had the same taint, all six would get 0. Preferences are scaled in the same way, against the node that meets them best. A pod's only preferred rule is therefore worth 200 points to a node that meets it, whether its weight is 1 or 100.
 
 <details>
-<summary>All the marks and their default weights</summary>
+<summary>All the scores and their default weights</summary>
 
-| Plugin | Weight | A node gets more for |
+| Plugin | Weight | Scores a node higher for |
 | --- | --- | --- |
 | TaintToleration | 3 | fewer `PreferNoSchedule` taints the pod doesn't tolerate |
 | NodeAffinity | 2 | meeting the pod's preferred node rules |
 | PodTopologySpread | 2 | having fewer matching pods in its zone or on the node |
-| InterPodAffinity | 2 | having the neighbours the pod prefers |
+| InterPodAffinity | 2 | running the pods that the pod prefers to be near |
 | DynamicResources | 2 | a better match for the pod's device claims |
 | NodeResourcesFit | 1 | room left (or taken, if you choose packing) |
 | NodeResourcesBalancedAllocation | 1 | CPU and memory use drawing closer |
 | ImageLocality | 1 | already holding the pod's image |
 
-Each mark goes up to 100 before its weight. A mark that doesn't apply to a pod is left out. A container that requests nothing is counted as 100m of CPU and 200 MiB for room, though Filter counts it as nothing. If only one node survives Filter, nothing is marked.
+Each score goes up to 100 before its weight. A score that doesn't apply to a pod is left out. A container that requests nothing is counted as 100m of CPU and 200 MiB for room, though Filter counts it as nothing. If only one node passes Filter, it is not scored.
 
-Two nodes with the same total aren't drawn by lot: the order in which Filter's parallel workers finished decides. That happened to two pods in the spreading run.
+A tie between nodes is not broken at random. It depends on the order in which Filter's parallel workers finished. Two pods in the spreading run had ties.
 
 </details>
 
-## Pack or spread
+<span id="pack-or-spread"></span>
 
-Marking nodes by what would be left sends each small pod to whatever is emptiest. Mark them by what would be *taken*, and the same fourteen pods <Try on="board" do="most">pile up</Try>: thirteen on four nodes instead of seven, eight of them on `highmem-c`. It takes one setting in the scheduler's configuration:
+## Spreading and packing
+
+The default strategy, `LeastAllocated`, scores what would be left, so small pods go to the emptiest nodes. `MostAllocated` scores what would be taken. With it the same thirteen pods <Try on="board" do="most">go to four nodes</Try> instead of seven, eight of them to `highmem-c`. The scheduler's configuration selects the strategy:
 
 ```yaml
 apiVersion: kubescheduler.config.k8s.io/v1
@@ -140,50 +144,56 @@ profiles:
               - { name: memory, weight: 1 }
 ```
 
-Spreading is the default. When a node dies it takes fewer pods with it, and a busy pod finds spare CPU beside it.<Side>This spreads load, not copies: `web-1` and `web-2` share `small-a`. They were created one by one. Replicas that belong to a Deployment also get marks for being on different nodes and in different zones, PodTopologySpread in the table.</Side> Packing suits a cluster that pays by the node, because empty nodes can be given back, and it keeps large gaps whole for large pods.
+Spreading limits how many pods a node failure stops, and leaves a busy pod spare CPU on its node.<Side>It spreads load rather than copies: `web-1` and `web-2`, created one by one, share `small-a`. Replicas of a Deployment are also scored for being on different nodes and in different zones (PodTopologySpread in the table).</Side> Packing suits a cluster that is billed by the node, because empty nodes can be returned. It also leaves large gaps for large pods.
 
-That should have helped `huge-1`, and it still waits. By the time <Try on="board" do="most:big-1">`big-1` came for its 6 CPUs</Try>, `highmem-c` had 2 left, and only `large-b` and the tainted `spot-c` could take it.
+Packing did not help `huge-1`. When <Try on="board" do="most:big-1">`big-1` asked for 6 CPUs</Try>, `highmem-c` had 2 left, and only `large-b` and the tainted `spot-c` could take it.
 
-## The order was the mistake
+<span id="the-order-was-the-mistake"></span>
 
-In the spreading run, `large-b` could still have taken `huge-1` until the sixth pod came. That was <Try on="board" do="least:batch-1">`batch-1`</Try>, which wanted 2 CPUs and would have fitted on any of the six ordinary nodes. `large-b` won it with 432 points to `highmem-c`'s 428, and went from 10.5 free CPUs to 8.5.
+## The effect of arrival order
 
-Let `huge-1` arrive <Try on="board" do="sixth">just before `batch-1`</Try>, and all fourteen pods are placed by the same rules. <Try on="board" do="seventh">Just after it</Try>, `huge-1` waits. These two runs are recomputed: no scheduler was run on them. The model that produced them gives all 546 marks that the real scheduler logged in its two runs.
+In the spreading run, `large-b` had room for `huge-1` until the sixth pod, <Try on="board" do="least:batch-1">`batch-1`</Try>, was placed on it. `batch-1` asked for 2 CPUs and would have fitted on any of the six open nodes. `large-b` scored 432 points and `highmem-c` 428, so `large-b` went from 10.5 free CPUs to 8.5.
 
-Shuffle the fourteen pods 10,000 times in that model, and `huge-1` is left over in 64% of the orders when spreading and in 27% when packing. No other pod ever is. Better marks can shift those odds, but a rule that has to commit before it sees the next pod can be caught out by it.
+If `huge-1` arrives <Try on="board" do="sixth">just before `batch-1`</Try>, the same rules place all fourteen pods. If it arrives <Try on="board" do="seventh">just after</Try>, it stays pending. These two runs were computed with a model of the scheduler, which reproduces all 546 scores logged in the two real runs.
 
-## Three repairs: priority, eviction, groups
+Over 10,000 random orders of the fourteen pods, the model leaves `huge-1` pending in 64% when spreading and in 27% when packing. No other pod is ever left over. Better scoring rules can change these shares, but any rule that commits to a node before the next pod arrives can block a later pod.
 
-**Priority** changes the order. Pods wait in a queue sorted by priority and then by arrival, so if all fourteen are waiting together and `huge-1` has the highest, it goes first and gets `large-b`. If it arrives after the others have been placed, being first in an empty queue is no help.
+<span id="three-repairs-priority-eviction-groups"></span>
 
-**Eviction** takes an answer back. Kubernetes calls it preemption. When no node will have a pod, the scheduler imagines each node without its lower-priority pods, then puts back as many of them as still leave room.
+## Priority, preemption and gang scheduling
 
-If `huge-1` came late but with a higher priority than the rest, only `large-b` could be cleared for it, at the cost of `batch-1` and `big-1`.<Side>Recomputed, taking the pods to have started in the order they arrived. Among equals, the one that has run longest is kept.</Side> Those two are deleted, not moved. If a Deployment or a Job owns them, it makes new ones, which join the queue and would fit elsewhere.
+**Priority** changes the order: the queue is sorted by priority and then by arrival. If all fourteen wait together and `huge-1` has the highest priority, it goes first and gets `large-b`. Priority does not help if it arrives after the others have been placed.
 
-If several nodes would do, the scheduler prefers the one where evictions break the fewest disruption budgets, and then the one whose most important victim matters least. The freed space is kept for the newcomer against pods of lower priority while the victims shut down.
+**Preemption** evicts pods that are already placed. If no node can take a pod, the scheduler evaluates each node without its lower-priority pods, then adds back as many of them as still leave room.
 
-**Groups** change the question. A training job of 64 workers can't start with 63, yet one pod at a time the scheduler will place 63 and let them hold their GPUs while the last one waits.
+If `huge-1` arrived late with a higher priority than the rest, only `large-b` could be cleared for it, by evicting `batch-1` and `big-1`.<Side>Computed with the model, with pods started in order of arrival. Among pods of equal priority, the one that has run longest is kept.</Side> The evicted pods are deleted. If a Deployment or a Job owns them, it creates new ones, which join the queue and would fit elsewhere.
 
-Gang scheduling tries the whole group first and binds none of it unless enough members fit. It is [an old idea for threads](/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling) that wait for one another. In Kubernetes it has been beta since v1.37 and is still off by default, behind the `GenericWorkload` gate.
+If several nodes qualify, the scheduler prefers the one with the fewest violated disruption budgets, and then the one whose most important victim has the lowest priority. While the victims shut down, pods of lower priority can't take the freed space.
 
-None of the three improves a placement that merely turned out badly. For that there is a separate program, the [descheduler](https://github.com/kubernetes-sigs/descheduler), which evicts pods so that the scheduler answers for them again. Sharing a cluster fairly between teams is also [somebody else's job](/systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness).
+**Gang scheduling** evaluates a group of pods together and binds none of them unless enough members fit. Without it, a training job of 64 workers that can't start with 63 may have 63 placed, holding their GPUs while the last one waits.
 
-## Not looking at every node
+The idea comes from scheduling [threads that wait for one another](/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling). In Kubernetes it has been beta since v1.37 and is off by default (the `GenericWorkload` gate).
 
-With eight nodes, the scheduler looks at all of them for every pod. Doing that with 5,000 took 9 ms a pod on a test machine, which allows 111 pods a second, and the time grows with every node added.
+None of the three revises a placement that is merely poor. A separate program, the [descheduler](https://github.com/kubernetes-sigs/descheduler), evicts pods so that they are placed again. [Fair sharing between teams](/systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness) is also left to other components.
 
-By default it stops as soon as it has found 500 nodes that could take the pod, marks those, and starts the next pod's search where this one stopped. That took 1.8 ms, or 548 pods a second. The winner is then the best of those 500, not of the cluster.
+<span id="not-looking-at-every-node"></span>
 
-How many are enough depends on the size of the cluster. Below 100 nodes it is all of them. Above that it is 50% less one point for every 125 nodes, but at least 5% and at least 100 nodes: 420 of 1,000, 500 of 5,000, 750 of 15,000. You can set the share yourself with `percentageOfNodesToScore`.
+## Node sampling in large clusters
 
-Before you change it, check another limit. The scheduler's client is allowed 50 requests a second by default, and every placement is one request. At that limit every cluster we tried, from 100 nodes to 5,000, took the same 18 seconds to place 1,000 pods.<Side>That is 55.5 a second, not 50, because the first 100 requests may go out at once.</Side>
+Evaluating every node of a 5,000-node cluster took 9 ms per pod on a test machine, or 111 pods a second, and the time grows with the number of nodes.
+
+By default the scheduler stops searching such a cluster once it has found 500 nodes that could take the pod. It scores those, and starts the next pod's search where this one stopped. That took 1.8 ms per pod, or 548 pods a second. The chosen node is the best of those 500, not necessarily of the cluster.
+
+The number of nodes to find depends on the cluster's size. Below 100 nodes it is all of them. Above that it is 50% less one percentage point per 125 nodes, but at least 5% and at least 100 nodes: 420 of 1,000, 500 of 5,000, 750 of 15,000. `percentageOfNodesToScore` sets the share explicitly.
+
+The scheduler's API client can be the tighter limit. By default it may send 50 requests a second, and every placement is one request. At that limit every cluster tested, from 100 nodes to 5,000, took the same 18 seconds to place 1,000 pods.<Side>That is 55.5 a second instead of 50, because the first 100 requests may go out at once.</Side>
 
 <details>
-<summary>Queues, retries and the names of the steps</summary>
+<summary>Queues, retries and extension points</summary>
 
-A pod that no node could take waits in a set of its own, with a note of which plugins refused it. Each plugin has said which events could change its verdict, and only such an event wakes the pod. A pod refused for lack of CPU isn't woken by a changed label. After 5 minutes it is tried again regardless.
+A pod that no node could take waits in a separate set, with a record of which plugins rejected it. Each plugin declares which events could change its result, and only such an event returns the pod to the queue. A changed label does not return a pod that was rejected for lack of CPU. After 5 minutes the pod is tried again regardless.
 
-A pod that has failed before waits 1 second before its next try, then 2, doubling up to 10. Since v1.33 the scheduler takes a pod out of this wait early when it has nothing else to do, so on a quiet cluster you may see retries come faster than that.
+A pod that has failed before waits 1 second before its next try, then 2, doubling up to 10. Since v1.33 the scheduler ends this wait early when it has no other pod to place, so retries can be faster on an idle cluster.
 
 | Step | When it runs |
 | --- | --- |
@@ -195,7 +205,7 @@ A pod that has failed before waits 1 second before its next try, then 2, doublin
 | Reserve, Permit | after the choice; can hold the pod or give it up |
 | PreBind, Bind, PostBind | alongside the next pod's turn |
 
-Two schedulers in one cluster don't see each other's charges and can give away the same room twice. The kubelet then refuses the second pod with `OutOfcpu` or `OutOfmemory`.
+Two schedulers in one cluster don't share their records of assigned requests and can assign the same capacity twice. The kubelet then rejects the second pod with `OutOfcpu` or `OutOfmemory`.
 
 </details>
 
@@ -204,17 +214,17 @@ Two schedulers in one cluster don't see each other's charges and can give away t
 
 Since v1.35 the scheduler can keep the ranked list of nodes from one pod and use it for the next, if the two are identical and less than half a second apart ([KEP-5598](https://github.com/kubernetes/enhancements/tree/master/keps/sig-scheduling/5598-opportunistic-batching)). On 1,000 nodes that raised 683 pods a second to 1,830.
 
-With the default settings it never happened in our runs. The default rules for spreading pods over zones and hosts rule a pod out of batching, even when they have nothing to spread. We had to set those rules to an empty list.
+With the default settings batching never occurred in the tests. The default rules for spreading pods over zones and hosts exclude a pod from batching, even when they have nothing to spread. For the measurement those rules were set to an empty list.
 
 </details>
 
 <details>
-<summary>What was recorded, and how</summary>
+<summary>How the runs were recorded</summary>
 
-**The two placement runs** come from kube-scheduler v1.38.0 with a real API server and etcd. The eight nodes are objects without machines behind them, so no pod ran. Each pod was created a second after the one before it was placed. The scheduler ran at log level 10, which prints every mark: [placement.py](/systems/kubernetes/scheduler-experiments/placement.py), [placements.json](/systems/kubernetes/scheduler-experiments/placements.json).
+**The two placement runs** come from kube-scheduler v1.38.0 with a real API server and etcd. The eight nodes are objects without machines behind them, so no pod ran. Each pod was created a second after the one before it was placed. The scheduler ran at log level 10, which prints every score: [placement.py](/systems/kubernetes/scheduler-experiments/placement.py), [placements.json](/systems/kubernetes/scheduler-experiments/placements.json).
 
-**Other orders, the shuffles and the eviction** are computed by the page's model, in which ties are broken at random for the shuffles: [orders.ts](/systems/kubernetes/scheduler-experiments/orders.ts), [orders.json](/systems/kubernetes/scheduler-experiments/orders.json).
+**Other orders, the shuffles and the eviction** are computed by the figure's model, in which ties are broken at random for the shuffles: [orders.ts](/systems/kubernetes/scheduler-experiments/orders.ts), [orders.json](/systems/kubernetes/scheduler-experiments/orders.json).
 
-**Speeds** are medians of three runs, each placing 1,000 identical small pods on nodes of 32 CPUs and 128 GiB. The scheduler, API server and etcd shared a virtual machine with 4 CPUs, so expect other numbers from other machines. The client limit was raised to 5,000 requests a second except where the text says otherwise: [throughput.py](/systems/kubernetes/scheduler-experiments/throughput.py), [throughput.jsonl](/systems/kubernetes/scheduler-experiments/throughput.jsonl).
+**Speeds** are medians of three runs, each placing 1,000 identical small pods on nodes of 32 CPUs and 128 GiB. The scheduler, API server and etcd shared a virtual machine with 4 CPUs, so the numbers will differ on other machines. The client limit was raised to 5,000 requests a second except where the text says otherwise: [throughput.py](/systems/kubernetes/scheduler-experiments/throughput.py), [throughput.jsonl](/systems/kubernetes/scheduler-experiments/throughput.jsonl).
 
 </details>
