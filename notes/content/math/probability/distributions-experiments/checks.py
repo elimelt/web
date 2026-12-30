@@ -62,7 +62,8 @@ S["Hypergeometric"] = dict(
 S["Uniform on whole numbers"] = dict(
     kind="steps", at=[dict(a=3, b=9), dict(a=-2, b=5)], span=lambda a, b: (a, b),
     f=(r"1/m$ each, with $m = b-a+1", lambda k, a, b: mpf(1) / (b - a + 1)),
-    mean=("(a+b)/2", lambda a, b: mpf(a + b) / 2), var=("(m^2-1)/12", lambda a, b: mpf((b - a + 1)**2 - 1) / 12))
+    mean=("(a+b)/2", lambda a, b: mpf(a + b) / 2), var=("(m^2-1)/12", lambda a, b: mpf((b - a + 1)**2 - 1) / 12),
+    mgf=(r"\frac{e^{ta}-e^{t(b+1)}}{(b-a+1)(1-e^t)}", lambda t, a, b: (exp(t * a) - exp(t * (b + 1))) / ((b - a + 1) * (1 - exp(t)))), ts=[-2, .7])
 S["Geometric"] = dict(
     kind="steps", at=[dict(p=.25), dict(p=.6)], span=lambda p: (1, inf),
     f=("(1-p)^{k-1}p", lambda k, p: (1 - p)**(k - 1) * p),
@@ -160,7 +161,8 @@ def total(d, g, at):
 
 
 table = dict(re.findall(r"^\| ([\w ,$-]+?) \| \$(.*?)\$ \|", PAGE, re.M))
-table["Uniform on a range"] = table["Uniform, $a$ to $b$"]
+table["Uniform on a range"] = table.pop("Uniform, $a$ to $b$")
+table["Uniform on whole numbers"] = table.pop("Uniform, whole, $a$ to $b$")
 SMALL = 1e-9
 
 say(f"Python {sys.version.split()[0]}, NumPy {np.__version__}, SciPy {scipy.__version__}, seed {SEED}\n")
@@ -196,7 +198,7 @@ for name, d in S.items():
     if not d.get("none"):
         done += ["mean", "variance"] + [k for k in ("tail", "mgf") if k in d]
     say(f"   {name}: {', '.join(done)} at {len(d['at'])} settings")
-assert set(table) - {"Distribution", "Multinomial", "Uniform, $a$ to $b$"} == {k for k, d in S.items() if "mgf" in d}
+assert set(table) - {"Distribution", "Multinomial"} == {k for k, d in S.items() if "mgf" in d}
 
 # Multinomial: every outcome of 5 picks from 3 kinds.
 n, p = 5, (.5, .3, .2)
@@ -316,7 +318,8 @@ def refuses(f):
 
 r = np.random.default_rng(SEED)
 say("   rng.multinomial(10, [.1, .1]) ->", r.multinomial(10, [.1, .1]), "| [.7, .6, .1] ->", refuses(lambda: r.multinomial(10, [.7, .6, .1])))
-say("   rng.multinomial(10, [.7, .6]) ->", r.multinomial(10, [.7, .6]))
+say("   rng.multinomial(10, [.7, .6]) ->", r.multinomial(10, [.7, .6]), "| [5, 3, 2] and [.1, 5] ->",
+    refuses(lambda: r.multinomial(10, [5, 3, 2])), "|", refuses(lambda: r.multinomial(10, [.1, 5])))
 say("   rng.choice(2, p=[.1, .1]) ->", refuses(lambda: r.choice(2, p=[.1, .1])), "| [.7, .6] ->", refuses(lambda: r.choice(2, p=[.7, .6])))
 say("   stats.multinomial(10, [.1, .1]).mean() ->", stats.multinomial(10, [.1, .1]).mean())
 ints = r.integers(3, 6, DRAWS), stats.randint(3, 6).support(), {random.randint(3, 6) for _ in range(1000)}
@@ -328,6 +331,12 @@ say(f"   exponential: rng.exponential(5) mean {r.exponential(5, DRAWS).mean():.2
 say(f"   stats.gamma(3, 2) starts at {stats.gamma(3, 2).support()[0]}; stats.uniform(2, 5) runs over {tuple(map(float, stats.uniform(2, 5).support()))}")
 say(f"   rng.normal(0, 4) standard deviation {r.normal(0, 4, DRAWS).std():.2f}, stats.norm(0, 4) {stats.norm(0, 4).std()}; "
     f"Laplace b = 1: {stats.laplace(0, 1).std():.4f}")
+few = stats.binom(50, .03)
+close(few.cdf(2), sum(comb(50, k) * .03**k * .97**(50 - k) for k in range(3))); close(few.sf(2), 1 - few.cdf(2))
+assert few.cdf(few.ppf(.99)) >= .99 > few.cdf(few.ppf(.99) - 1) and len(few.rvs(1000)) == 1000
+say(f"   stats.binom(50, 0.03).cdf(2) {few.cdf(2):.4f}; x.var() of 1, 2, 4 {np.var([1, 2, 4]):.3f}, with ddof=1 {np.var([1, 2, 4], ddof=1):.3f}")
+got = Counter(random.choices(range(3), weights=[5, 3, 2], k=DRAWS))
+say("   random.choices with weights 5, 3, 2:", [round(got[i] / DRAWS, 3) for i in range(3)])
 x = r.pareto(2.5, DRAWS)
 say(f"   rng.pareto(2.5) smallest {x.min():.5f}")
 say(f"   hypergeometric: rng.hypergeometric(12, 18, 10) mean {r.hypergeometric(12, 18, 10, DRAWS).mean():.2f}, stats.hypergeom(30, 12, 10) mean {stats.hypergeom(30, 12, 10).mean():.2f}\n")
@@ -337,6 +346,8 @@ say("4. Other statements")
 for n, p in ((12, .3), (7, .85), (9, .25)):
     q = stats.binom(n, p).pmf(range(n + 1))
     assert q.argmax() == int((n + 1) * p)
+q = stats.binom(9, .5).pmf([4, 5, 6])
+close(q[0], q[1]); assert q[1] > q[2]
 close(stats.binom(5, .3).pmf(range(6)) @ np.array([stats.binom(7, .3).pmf(4 - i) for i in range(6)]), stats.binom(12, .3).pmf(4))
 say("   binomial: peak at floor((n+1)p); 5 tries and 7 tries add up to 12")
 ps = [.1, .9, .2, .4]
@@ -348,6 +359,12 @@ m, shape = 3 * .6 / .4, 3
 close(stats.nbinom(3, .4).mean(), m); close(stats.nbinom(3, .4).var(), m + m * m / 3)
 for k in range(8):
     close(quad(lambda y: exp(-y) * y**k / G(k + 1) * S["Gamma"]["f"][1](y, 3, .4 / .6), [0, inf]), stats.nbinom(3, .4).pmf(k))
+law = stats.nbinom(4**2 / (11 - 4), 4 / 11)
+close(law.mean(), 4); close(law.var(), 11)
+s2 = np.log(1 + 7 / 3**2)
+law = stats.lognorm(s2**.5, scale=np.exp(np.log(3) - s2 / 2))
+close(law.mean(), 3); close(law.var(), 7)
+say("   parameters from mean and variance: negative binomial (4, 11), lognormal (3, 7)")
 say("   failures before the 3rd success: variance mean + mean^2/r; a Poisson count with a gamma mean, shape r, rate p/(1-p)")
 close(stats.expon.median(), np.log(2)); say(f"   exponential: median {np.log(2):.3f} of the mean")
 for t in (.5, 2, 4):
@@ -362,6 +379,11 @@ for i in range(5):
     for j in range(5):
         close(stats.poisson(4).pmf(i + j) * stats.binom(i + j, .3).pmf(i), stats.poisson(1.2).pmf(i) * stats.poisson(2.8).pmf(j))
 say("   Poisson: kept and dropped events are independent Poisson counts")
+hours = [.2, 3, .5, 2.3]  # a rate that moves in the same way under every count
+total_, one = reduce(np.convolve, [stats.poisson(h).pmf(range(60)) for h in hours])[:60], stats.poisson(6).pmf(range(60))
+mix = np.mean([stats.poisson(4 * h).pmf(range(60)) for h in hours], axis=0)  # a rate that differs from count to count
+m = mix @ np.arange(60)
+say(f"   Poisson: a rate that moves within each count leaves it Poisson (gap {abs(total_ - one).max():.0e}); one that differs from count to count: mean {m:.2f}, variance {mix @ np.arange(60)**2 - m * m:.2f}")
 say("   normal within 1, 2, 3 sd:", [f"{stats.norm.cdf(z) - stats.norm.cdf(-z):.4f}" for z in (1, 2, 3)])
 grid = np.linspace(-9, 9, 2001)
 assert (stats.laplace.pdf(grid) <= stats.laplace.pdf(grid - .7) * np.exp(.7) * (1 + 1e-12)).all()
