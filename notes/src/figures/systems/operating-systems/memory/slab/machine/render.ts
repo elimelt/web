@@ -68,7 +68,7 @@ export function render(): string {
 <label class="sm-set">taking the <select name="order" disabled><option value="oldest">oldest</option><option value="newest">newest</option><option value="random">random</option></select></label>
 <button type="button" class="sm-clear" name="clear" disabled>Start empty</button>
 </div>
-<p class="sm-say" data-part="say" aria-live="polite"><b data-n="held">${f.held}</b> <span class="sm-k sm-held">held by the caller</span> <b data-n="waiting">${f.waiting}</b> <span class="sm-k sm-waiting">free, in an array</span> <b data-n="empty">${f.empty}</b> <span class="sm-k sm-none">free, on their page</span></p>
+<p class="sm-say" data-part="say" aria-live="polite"><span class="sm-n"><b data-n="held">${f.held}</b> <span class="sm-k sm-held">held by the caller</span></span> <span class="sm-n"><b data-n="waiting">${f.waiting}</b> <span class="sm-k sm-waiting">free, in an array</span></span> <span class="sm-n"><b data-n="empty">${f.empty}</b> <span class="sm-k sm-none">free, on their page</span></span></p>
 <div class="sm-body">
 <div class="sm-arrays" data-part="arrays">${arrays(c)}</div>
 <div class="sm-field"><p><b data-n="pages">${f.pages}</b> pages, ${NAMES.objects} objects each</p><div class="sm-pages" data-part="pages">${pages(c)}</div></div>
