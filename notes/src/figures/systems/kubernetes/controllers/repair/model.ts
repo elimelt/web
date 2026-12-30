@@ -49,7 +49,7 @@ export const TESTS: Test[] = [
   { id: "repeat", title: "A notice comes twice", before: 0, asked: 5, script: [{ at: 20, do: "repeat", note: "again" }] },
   { id: "asleep", title: "2 becomes 5 while it’s down", before: 2, asked: 2, script: [{ at: 20, do: "down" }, { at: 50, do: "scale", to: 5 }, { at: 80, do: "up" }] },
   { id: "burst", title: "2 becomes 5, at once 3", before: 2, asked: 2, script: [{ at: 20, do: "scale", to: 5 }, { at: 21, do: "scale", to: 3 }] },
-  { id: "dies", title: "A pod dies", before: 5, asked: 5, script: [{ at: 20, do: "kill", note: "dies" }] },
+  { id: "dies", title: "A pod is killed", before: 5, asked: 5, script: [{ at: 20, do: "kill", note: "killed" }] },
   { id: "crash", title: "A crash after two pods", before: 0, asked: 5, crashAfter: 2, script: [{ at: 60, do: "up" }] },
 ];
 

@@ -119,7 +119,7 @@ export function parse(line: string, known: { names: string[]; fields: string[] }
     verb = Object.keys(set).length ? "put" : numbers.length || typeof rv === "number" ? "watch" : names.length ? "get" : undefined;
   }
   if (!verb) {
-    return { error: `“${line.trim().slice(0, 30)}” isn’t a request. The console knows get, put, patch, post, delete, list, watch, wait and flood.`, suggest: ["get demo", "list", "watch rv=227"] };
+    return { error: `“${line.trim().slice(0, 30)}” isn’t a request. The console accepts get, put, patch, post, delete, list, watch, wait and flood.`, suggest: ["get demo", "list", "watch rv=227"] };
   }
 
   const amount = (dflt: number, max: number): number => {

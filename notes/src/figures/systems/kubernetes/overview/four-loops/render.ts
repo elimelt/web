@@ -78,6 +78,6 @@ export function render(): string {
 <p class="fl-line"><span class="fl-half">status</span><span data-part="status">${statusHtml(s, owe)}</span></p></div>
 <div class="fl-sets">${IMAGES.map((v) => `<div><p><b>ReplicaSet web-${v}</b></p><p class="fl-size" data-set="${v}">${setHtml(s, v, owe)}</p><ul class="fl-pods" data-pods="${v}" aria-label="Pods of web-${v}">${s.pods.filter((p) => p.image === v).map((p) => podItem(p, owe, false)).join("")}</ul><p class="fl-lack" data-lack="${v}">${lackHtml(s, v)}</p></div>`).join("")}</div>
 </div>
-<p class="fl-key"><span class="fl-f" data-by="any">Underlined</span> in the colour of the component that wrote it; <span class="fl-f fl-owed" data-by="any">dashed</span> where that component has yet to write. A model of the real rules, one write at a time and without their delays.</p>
+<p class="fl-key"><span class="fl-f" data-by="any">Underlined</span> in the colour of the component that wrote it; <span class="fl-f fl-owed" data-by="any">dashed</span> where that component has yet to write. A model of the components’ rules, one write at a time and without delays.</p>
 <p class="fl-say" data-part="say" aria-live="polite"></p>`;
 }
