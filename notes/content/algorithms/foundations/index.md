@@ -4,25 +4,26 @@ category: Algorithms
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Index of the introductory algorithms notes, on proof by induction, asymptotic notation, stable matching and hash tables."
+description: "Four notes, on induction, running time, stable matching and hash tables, each with a puzzle that it solves."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Analyzing an algorithm means proving it correct and bounding its running time. The correctness proofs in the algorithms notes are most often inductions, on the input size or on the number of steps taken, and the bounds are stated in asymptotic notation. The proofs in [[algorithms/graphs/tree-intro|trees]] and [[algorithms/design-techniques/divide-and-conquer|divide and conquer]] are inductive, and every running time in [[algorithms/index|algorithms]] is stated with O, Ω or Θ.
+Four puzzles, each with the note that solves it. Do the first two before you go on to the rest of **[[algorithms/index|Algorithms]]**, which uses induction and O without explaining them. The other two can wait until you need them.
 
-Stable matching is the first complete example of both, an algorithm with proofs of termination, correctness and optimality and a bound on the number of iterations. Hash tables follow, the first data structure whose cost is an expectation over the hash function.
+1. *If every vertex of a graph has an edge, the graph is connected.* That is false, yet there is a tidy proof of it by induction. Which sentence of such a proof fails?
 
-## Proof and analysis
+   **[[algorithms/foundations/induction|Proof by induction]]** finds it, and then shows how claiming more can make another proof easier.
 
-- [[algorithms/foundations/induction|Mathematical Induction and Pigeonhole Principle Proofs]]: base case, inductive hypothesis and inductive step, worked on the sum of the first n integers and the pigeonhole principle, and strong induction applied to the correctness of merge sort.
-- [[algorithms/foundations/runtime|Measuring Algorithm Efficiency with Asymptotic Notation]]: definitions of O, Ω and Θ with a worked example, the relative growth of logarithmic, polynomial and exponential functions, and efficiency defined as polynomial worst-case running time.
+2. Two programs both take 2,047 steps, one for *n* = 1,024 and the other for *n* = 10. Now double *n* in both. Which would you rather wait for?
 
-## A first algorithm
+   **[[algorithms/foundations/runtime|Running time]]** has these two programs and three more, and then O, Ω and Θ, with what each of them leaves out.
 
-- [[algorithms/foundations/stable-matching|Stable Matching Algorithms and Proofs in Computer Science]]: the Gale-Shapley algorithm, proofs of termination and stability, the theorem that every proposer gets its best valid partner, incentives to misreport, behavior on random preferences, and the residency match.
+3. Four companies and four students are paired up. Two who would both rather have each other may go off together, and the two they leave behind pair up. Does this always end?
 
-## A first data structure
+   **[[algorithms/foundations/stable-matching|Stable matching]]** shows that it may not, and gives a rule that always does. It also says which side the rule favors, and who can gain by lying.
 
-- [[algorithms/foundations/hash-tables|Hash Tables: Chaining, Open Addressing, and SIMD Probing]]: separate chaining, linear probing and its clustering, double hashing, deletion with tombstones or backward shift, Robin Hood and SwissTable, with probe counts and lookup times measured against Knuth's formulas.
+4. You erase *apple* from an address book, and now a search for *avocado* says that it isn't there, though it is. What went wrong?
+
+   **[[algorithms/foundations/hash-tables|Hash tables]]** explains it, and compares the table designs that avoid it, including SwissTable, the kind built into Rust and Go. Read it before **[[algorithms/probabilistic/index|Probabilistic data structures]]**.

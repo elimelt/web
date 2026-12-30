@@ -15,7 +15,7 @@ authors:
   - gpt-6
   - claude-opus-5-5
 status: evergreen
-description: "Which x86-64 store/load pairs forward and at what latency, from a dependency chain over every store width, load width and byte offset on a Granite Rapids VM. Some exact matches take 0.5 cycles, forwarded loads 5 to 8 and failed forwards 19 to 25; a throughput loop compares two Intel cores."
+description: "Which loads can take their bytes straight from an earlier store, and which wait for the cache: 550 recorded store and load pairs on an Intel Redwood Cove core, the rule that fits them all, and how to keep the 20-cycle stall out of your code."
 sources:
   - title: Latency measurements on a 4-vCPU Granite Rapids KVM guest (stfwd_lat.c)
     url: https://github.com/elimelt/web/tree/main/notes/content/systems/performance/microbenchmarks/store_fwd-experiments
@@ -29,153 +29,182 @@ sources:
   - title: "Jiajie Chen (2025), Intel Redwood Cove microarchitecture evaluation (in Chinese)"
     url: https://jia.je/hardware/2025/04/23/intel-redwood-cove/
     type: article
+  - title: "Intel Optimization Reference Manual, volume 2: Earlier Generations, section 2.1.5.3 (Sandy Bridge store forwarding)"
+    url: https://cdrdv2-public.intel.com/930022/356477-051-optimization-reference-manual-vol2.pdf
+    type: docs
+  - title: "Intel Optimization Reference Manual, documentation changes, sections 2.4.1.1 (Golden Cove) and 2.5.1.4 (Fast Store Forwarding Prediction)"
+    url: https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf
+    type: docs
   - title: "Moshovos and Sohi (1997), Streamlining Inter-operation Memory Communication via Data Dependence Prediction, MICRO"
     url: https://ftp1.cs.wisc.edu/sohi/papers/1997/micro.cloaking.pdf
     type: paper
-  - title: Intel 64 and IA-32 Architectures Optimization Reference Manual
-    url: https://cdrdv2-public.intel.com/821612/248966-Optimization-Reference-Manual-V1-050.pdf
+  - title: "Anton Ertl, Auto-Vectorization and store-to-load forwarding"
+    url: https://www.complang.tuwien.ac.at/anton/stwlf/
+    type: article
+  - title: "GCC 15.2 manual, Options That Control Optimization (-favoid-store-forwarding)"
+    url: https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Optimize-Options.html
     type: docs
 ---
 
-A loop that stores 8 bytes at offset 1 of a buffer and then loads 8 bytes at offset 0 runs 16 times slower on an Intel Core i9-13900HK than the same loop with both accesses at offset 0. The load overlaps the store by seven bytes and cannot take its value from the store buffer. Store-to-load forwarding supplies a load's bytes directly from the store buffer when an older store wrote them and has not yet been written to the L1 cache. A load whose bytes do not all come from one buffered store is not forwarded, and it waits until the store has been written to the cache.
+This function stores the two halves of a message header, then reads the header back as one 64-bit word:
 
-A store is written to the cache in program order and only after it retires, well after it executes. A younger load to the same address must still return the store's value and not the stale value in the cache. The load/store queue therefore compares each load's address and size with the older stores in the buffer. The queue and its speculation are part of [[hardware/computer-architecture/out-of-order-execution|out-of-order execution]].
+<Listing id="putget" file="store_fwd-experiments/putget.c" lines="6-12" />
 
-Whether a forward succeeds depends on how the two byte ranges relate. On a Redwood Cove core, a failed forward cost 19 to 25 cycles and a successful one 5. The same buffer is the reason x86 provides TSO and not sequential consistency ([[systems/operating-systems/concurrency/memory-ordering|memory ordering]]).
+GCC and clang turn it into two 4-byte stores and one 8-byte load.<Side>GCC 13.3 and clang 18.1 at `-O2`: [the instructions](store_fwd-experiments/putget-asm.txt).</Side> Nothing misses the cache, and an L1 hit takes 5 cycles. Yet on the core measured here, an Intel Redwood Cove, a value needs about 19 cycles to go through those stores and come back.
 
-## Forwarding rules
+## Two stores, one load
 
-[Henry Wong](https://blog.stuffedcow.net/2014/01/x86-memory-disambiguation/) swept an 8-byte store against a 4-byte load over every pair of low address bits on nine x86 cores. On Intel cores from Nehalem to Haswell, forwarding failed only when the load partially overlapped the store. It succeeded whenever the store contained the load, even across cache lines. Forwarding latency was 5.0 to 5.3 cycles against an L1 hit of 4. The Core 2 and AMD cores of that period compared addresses at 4- or 8-byte granularity or penalized 16-byte boundary crossings.
+A store doesn't write the cache when it executes. It joins a queue, the *store buffer*, and is written later, in program order, once [[hardware/computer-architecture/out-of-order-execution|the core has retired it]]. Until then the cache holds the old bytes, and those are what [[systems/operating-systems/concurrency/memory-ordering|other cores see]].
 
-[Jiajie Chen's measurements](https://jia.je/hardware/2025/04/23/intel-redwood-cove/) of Redwood Cove, the core in Granite Rapids, report 5 cycles for successful forwarding and 19 cycles on failure. The L1 load-to-use latency is 5 cycles, and a store and load with the same address cost little or nothing. Chen attributes the last case to a mechanism like memory renaming, in which the core predicts which store a load depends on and passes the store's data to the load without waiting for an address match ([Moshovos and Sohi, 1997](https://ftp1.cs.wisc.edu/sohi/papers/1997/micro.cloaking.pdf)). Chen also reports that two stores never forward to one load.
+A later load on the same core must not see them. It therefore looks in the store buffer as well as in the cache. If one store there holds every byte it wants, the load takes the bytes from that store. This is *store-to-load forwarding*, and for ordinary registers it takes about 5 cycles, no longer than a cache hit.
 
-## Latency on Redwood Cove
+In `putget` all eight bytes are in the buffer, but four are in one store and four in the other, and the core doesn't put a value together from two stores. The load [waits until the stores have been written](https://blog.stuffedcow.net/2014/01/x86-memory-disambiguation/) and then reads the cache.
 
-The latency harness repeats a step in which a store's data is the previous load's result and the load reads bytes at an offset from the store. When the bytes overlap, each load depends on the store before it, and cycles per step is the store-to-load latency. When they do not, the load reads unchanged memory and the chain breaks. The loop then runs at its throughput limit, and those cells measure throughput, not latency. The grid covers every store and load width from 1 to 64 bytes and every load offset $d$ from $-L$ (just below the store) to $+S$ (just above it). It has 1,827 cells, each the median of 21 runs.
+That suggests a simple rule: a load is fast if a single store contains it.
 
-| Outcome | Cells | Cycles per step (medians) |
-| --- | ---: | ---: |
-| Load inside a 1-to-8-byte store, $d = 0$, no 2-byte access | 6 | 0.5 |
-| Load inside a 1-to-8-byte store, otherwise | 27 | 5.0–5.4 |
-| Load inside a 16-to-64-byte store, forwarded | 224 | 6.0–8.0 |
-| Load inside a 16-to-64-byte store, not forwarded | 293 | 19.7–20.9 |
-| Load partly overlaps the store | 1,179 | 19.0–24.8 |
-| Load shares no byte with the store | 98 | 0.5–1.2 |
+## Every load that fits inside a store
 
-Two reference chains check the cycle scale. A dependent `imul` measured 3.0 cycles and an L1 pointer chase 5.0, matching the 3-cycle multiply and Chen's 5-cycle L1. Steps that move the chain value between a general-purpose and a vector register include one `vmovq`; a `vmovq` round trip measured 4.0 cycles.
+Here are all 550 loads that pass that test, with stores and loads of 1, 2, 4 and so on up to 64 bytes. A grey block is one store, as wide as its bytes. Each bar stands at the first byte its load reads, and is as tall as the cycles that the store and the load took together, in a chain where each store writes what the previous load read.
 
-<StoreForwardMap />
+If the rule were right, every bar would be short. The tall ones fall into patterns, and three conditions describe them, each with a number left open. Find the numbers: stalls that you explain fade, and a load that you blame wrongly turns red.
 
-For stores of 1 to 8 bytes the rule is containment, as Wong found on older cores. All 33 contained loads forwarded, and every partial overlap failed.
+<ForwardAtlas id="atlas" />
 
-Six of the contained loads showed no forwarding latency at all. They are the loads at the store's own address with widths of 1, 4 or 8 bytes. There the chain advanced every 0.5 cycles, so the step time is the loop's throughput rather than a latency. A 2-byte store or load at the same address took 5.0 cycles, like any other contained load. The zero-latency result also held when the store and load used the same base register and when the pair was unaligned (an 8-byte pair at line offset 33 measured 0.5 cycles).
+Loads that hang over an edge of the store aren't drawn. All 1,179 of them stalled, for 19 to 25 cycles.
 
-Vector stores of 16, 32 and 64 bytes forward 224 of the 517 loads they contain. From a 64-byte store, loads narrower than 16 bytes forward only from the lower 32 bytes. Within that range, a load of 8 bytes or more forwards only at an offset that is a multiple of its own size. A 16-byte load from a 32-byte store, for example, forwards at offsets 0 and 16 and fails at the other 15. A 4-byte load forwards when it lies within one 8-byte chunk of the store. A 1-byte load always forwards, and a 2-byte load forwards unless it straddles a chunk boundary other than the one at byte 8. No vector-store cell showed zero latency. These rules are narrower than the containment rule Chen reports, whose tests may not have covered vector stores.
+For stores of up to 8 bytes the rule holds. Wider stores come from vector registers, and there <Key c="orange">293 of the 517 loads</Key> wait some 20 cycles for bytes that one store holds.
 
-## Line splits, page splits and 4K aliasing
+The numbers are <Try on="atlas" do="if cross 8 start size end 32">8, the load's own size, and 32</Try>. They explain every stall and still blame three loads wrongly: the 2-byte loads at byte 7, which cross a multiple of 8 and are forwarded all the same.
 
-The named scenarios place exact-match pairs across boundaries and test loads that read two stores.
+## The rule in ten lines
 
-| Scenario | Cycles per step | IQR |
-| --- | ---: | ---: |
-| 8-byte pair at line offset 60 | 8.66 | 8.66–9.15 |
-| 16-byte pair at line offset 56 | 8.66 | 8.66–8.80 |
-| 64-byte pair at line offset 32 | 7.02 | 7.01–7.51 |
-| 8-byte pair across a 4 KiB page | 43.98 | 43.54–44.43 |
-| Two 4-byte stores, one 8-byte load | 19.18 | 18.99–19.48 |
-| Two 8-byte stores, one 16-byte load | 22.46 | 21.99–22.50 |
+<Listing id="rule" file="store_fwd-experiments/forwards.py" lines="7-19" />
 
-A cache-line split still forwards, at 8.66 cycles for an 8-byte pair compared with 0.5 inside one line. A split across a page boundary took 44 cycles per step.
+This agrees with all 1,729 pairs that were timed and share at least one byte. It also makes predictions about code that wasn't timed. Say you store a 64-byte register to pick out its sixteen floats one by one. How many of those 4-byte loads will stall?
 
-A load that needs bytes from two stores fails even when the two stores together cover it exactly, and it costs as much as a partial overlap. Loading only the upper 4 bytes, which match the second store exactly, took 1.0 cycle.
+None of them crosses a multiple of 8, but the last eight end past byte 32, so the function says eight.
 
-A load 4,096 bytes from a store shares the low 12 bits of its address, and the core compares those bits before the full address is known. The [Intel optimization manual](https://cdrdv2-public.intel.com/821612/248966-Optimization-Reference-Manual-V1-050.pdf) calls a false match on those bits 4K aliasing. In this chain such a load does not depend on the store. Loads 4,096 and 4,100 bytes above the store and 4,096 below it took 0.63 cycles per step, and loads 4,104 bytes above and 64 bytes above took 0.54. The harness does not isolate the delay of an individual aliased load.
+The function doesn't say why. Part of the pattern is old, though. For Sandy Bridge, a core from 2011, [Intel's manual](https://cdrdv2-public.intel.com/930022/356477-051-optimization-reference-manual-vol2.pdf) says that 4- and 8-byte loads can't cross a multiple of 8 within a 16- or 32-byte store, and that no load can cross the middle of a 32-byte one.<Side>Section 2.1.5.3. A 32-byte load of a whole 32-byte store is the exception, as the manual's tables show.</Side>
 
-## Throughput of an overlapping pair
+Those two limits predict every stall that 16- and 32-byte stores cause here but one, a 2-byte load at byte 23. For the stalls past byte 32 of a 64-byte store, none of the sources on this page has an explanation.
 
-A second benchmark measures the reciprocal throughput of a loop with one 8-byte `movq` store and one 8-byte `movq` load per iteration. The loop has no loop-carried dependency, so several pairs are in flight at once. It times the whole loop, including the checksum and branch.
+## Six loads that don't wait at all
 
-| Pattern | Store range | Load range | Relationship |
-| --- | --- | --- | --- |
-| `exact` | `[0, 8)` | `[0, 8)` | Exact match |
-| `partial_overlap` | `[1, 9)` | `[0, 8)` | Seven bytes overlap |
-| `independent` | `[0, 8)` | `[64, 72)` | Separate hot cache line |
+The <Key c="green">green columns</Key> took 0.5 cycles, a tenth of the time forwarding takes. That is too short for a search of the store buffer, so the core seems to have known where the data was before it looked.
 
-Medians are in nanoseconds per iteration, from 21 samples per pattern.
+It can know by guessing. For Ice Lake, Intel describes [*fast store forwarding prediction*](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf): the core predicts which store a load will read from, and lets the load finish with that store's data without a memory access.<Side>Section 2.5.1.4. [Moshovos and Sohi](https://ftp1.cs.wisc.edu/sohi/papers/1997/micro.cloaking.pdf) proposed the idea in 1997.</Side>
 
-| Pattern | Core i9-13900HK | Granite Rapids VM (3 runs) |
-| --- | ---: | ---: |
-| Exact match | 0.1935 | 0.251–0.262 |
-| Independent | 0.1933 | 0.254–0.262 |
-| Partial overlap | 3.1017 | 4.00–4.21 |
+Redwood Cove is a later core, and nothing here proves that it does the same. [Jiajie Chen](https://jia.je/hardware/2025/04/23/intel-redwood-cove/) found the same six pairs on one, and suspected a mechanism of this kind.
 
-![Store/load loop throughput on Intel Core i9-13900HK, with individual samples and median](store_fwd_bench.png)
+Intel's limits fit most of the picture. Only loads into integer registers qualify, and no vector load here is free. Registers of 16 bits don't qualify, and the manual advises `movzx` in their place. That didn't help on this core: the 2-byte loads were done with `movzx`, and took 5 cycles. On Ice Lake an address with an index register, such as `[rdi+r8*8]`, rules the prediction out as well.
 
-Partial overlap made the loop 16.0 times slower on the Core i9 and 15.9 to 16.2 times slower in the three runs on the VM. Exact and independent did not differ beyond run-to-run spread on either machine. The absolute times depend on the core clock, which neither run controlled, and the latency harness reports cycles for that reason.
+All six start at the store's own address. The pair also has to stay within one cache line:
 
-Earlier numbers, recorded before the harness existed and with no CPU model, compiler, flags or raw samples, gave 0.52 ns for exact, 0.70 ns for independent and 3.64 ns for partial overlap. They support no comparison.
+| 8-byte store, then a load of the same bytes | Cycles |
+| --- | ---: |
+| Inside a cache line, aligned or a byte off | 0.5 |
+| Across two cache lines | 8.7 |
+| Across two 4 KiB pages | 44 |
 
-> [!note]- The throughput harness
-> The [C harness](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/microbenchmarks/store_fwd_bench.c) issues the accesses with GNU inline assembly and a `memory` clobber, inside one 64-byte-aligned 128-byte buffer, and adds every loaded value to a checksum consumed after the run. Inspection of the compiled loops confirmed store/load offsets of `+0/+0`, `+1/+0` and `+0/+64`. The [runner](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/microbenchmarks/run_store_fwd_bench.sh) compiles with `-O3 -std=gnu11 -Wall -Wextra -Wpedantic`, pins the process to one logical CPU with `taskset` and checks the affinity mask, warms each pattern for 1,000,000 iterations, then takes 21 samples of 20,000,000 iterations per pattern in randomized Latin-square blocks of three, so each pattern runs first, second and third seven times. It times with `CLOCK_MONOTONIC_RAW` and subtracts no baseline.
->
-> | Field | Core i9 run | Granite Rapids runs |
-> | --- | --- | --- |
-> | Measured | 2026-10-09 | 2026-12-09 |
-> | CPU | Core i9-13900HK | Xeon, model 173 |
-> | OS | Linux 6.17.9 | Linux 6.18.44 (KVM) |
-> | Compiler | GCC 15.2.1 | GCC 13.3.0 |
->
-> The Core i9 run used logical CPU 0; the three Granite Rapids runs used vCPUs 3, 2 and 3. Raw output: [Core i9](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/microbenchmarks/store_fwd_bench-results.txt), [Granite Rapids](https://github.com/elimelt/web/tree/main/notes/content/systems/performance/microbenchmarks/store_fwd-experiments) (`throughput-run1.txt` to `throughput-run3.txt`). Frequency, thermal state and other tenants of the VM's host were not controlled.
+## Iterations that should overlap
 
-## Partial overlap in C
-
-Partial overlap requires overlapping byte ranges. Packing a struct or loading an unaligned field does not create it. These defined C operations request the same ranges as the partial-overlap case. A compiler may transform them, so the generated code must be inspected.
+In the atlas every store needed the load before it, so no wait could hide behind another. In this loop the iterations have nothing to do with each other:
 
 ```c
-#include <stdint.h>
-#include <string.h>
-
-uint8_t bytes[16] = {0};
-uint64_t stored = 42;
-uint64_t loaded;
-
-memcpy(bytes + 1, &stored, sizeof(stored));
-memcpy(&loaded, bytes, sizeof(loaded));
+for (uint64_t i = 0; i < n; i++) {
+  store8(buf + 1, i);
+  sum += load8(buf);
+}
 ```
 
-Byte-buffer code creates the same failure when it writes one field and immediately reads a wider or shifted region. A parser that stores two 4-byte fields and reloads them as one 8-byte word, and code that spills a vector register and reads a 4-byte element back across an 8-byte chunk boundary, both match failing cells in the grid.
+An out-of-order core runs independent iterations side by side, and can hide a good deal of waiting that way. How much of the 20 cycles would you expect to be left?
 
-> [!note]- How this was measured
-> - **Machine:** a shared 4-vCPU KVM guest whose CPU reports "Intel(R) Xeon(R) Processor @ 2.30GHz", family 6, model 173 (Granite Rapids, Redwood Cove cores), microcode reported as `0x1`; L1D 48 KiB and L2 2 MiB per core, L3 504 MiB, as reported by `lscpu`; kernel `6.18.44`; one thread per core. The guest exposes no performance counters.
-> - **Harness:** [`stfwd_lat.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/microbenchmarks/store_fwd-experiments/stfwd_lat.c), with one generated inline-assembly kernel per store/load width pair ([`gen_stfwd_kernels.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/microbenchmarks/store_fwd-experiments/gen_stfwd_kernels.py)). Each loop trip runs 4 steps; widths up to 8 bytes use `mov` on RAX, wider ones `vmovdqu` on XMM0, YMM0 or ZMM0. The store is naturally aligned at line offset 32 (0 for 64-byte stores), so some grid loads cross a line. Each cell times 25,000 trips with `rdtsc` between `lfence`s after a 500-trip warm-up, and converts TSC ticks to core cycles with a chain of dependent `add`s timed just before the cell. The calibration put the core clock at a median of 4.0 GHz (TSC 2.3 GHz).
-> - **Runs:** gcc 13.3.0, `-O2 -mavx512f`. `./run.sh OUTDIR 3 7` ran three processes of seven shuffled passes each, alternating between vCPUs 2 and 3, with the shared benchmark lock held: 21 samples per cell. [`summarize.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/performance/microbenchmarks/store_fwd-experiments/summarize.py) writes `summary.json` (median and quartiles per cell), from which `make_data_ts.py` generates the figure's data. Outcome thresholds: under 2.5 cycles counts as zero-latency, 12 or more as failed; no contained cell fell between 8.1 and 19.7.
-> - **Data:** [`store_fwd-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/performance/microbenchmarks/store_fwd-experiments) holds the summary, the named-scenario CSVs and the machine record. The raw grid CSVs (1.7 MB) are not committed; `run.sh` regenerates them in under a minute of benchmark time.
+The loop was timed on two machines, with the store and the load written in assembly so that the compiler couldn't drop them.
 
-## Reproduction
+| Nanoseconds per iteration | Core i9-13900HK | Redwood Cove VM |
+| --- | ---: | ---: |
+| Store at `buf`, load at `buf` | 0.19 | 0.25 to 0.26 |
+| Store at `buf + 1`, load at `buf` | 3.10 | 4.00 to 4.21 |
 
-From the benchmark directory on Linux x86-64 (the latency harness needs AVX-512):
+Moving the store by one byte makes both machines 16 times slower. On the VM, at about 4 GHz, an iteration takes some 16 cycles, so most of the wait is left.
 
-```bash
+The iterations share no data, but they do share an order. Instructions retire in program order, and a store is written only after it has retired. Follow that from one iteration to the next:<Side>Inferred from the times. Neither run recorded when instructions retired.</Side>
+
+```text
+store 1 is written to the cache
+└ load 1 reads the cache, and retires
+  └ store 2 retires
+    └ store 2 is written to the cache
+      └ load 2 reads the cache, and retires
+```
+
+Load 2 needs nothing that load 1 read, and still can't finish until load 1 has.
+
+## Join the halves in a register
+
+`putget` receives both halves in registers, so it can join them there:
+
+<Listing id="join" file="store_fwd-experiments/putget.c" lines="14-18" />
+
+The message is written as before, and the word comes from a shift and an `or`. If the value is no longer at hand, read it back in the pieces it was written in: two 4-byte loads each fit inside one store.
+
+A compiler can also create the stall. [Anton Ertl](https://www.complang.tuwien.ac.at/anton/stwlf/) timed a loop that stores one `long`, then copies it together with the `long` below it. With gcc-14 at `-O`, which loads the two one by one, an iteration took about 2 cycles on Golden Cove. At `-O3` the two become a single 16-byte load, and an iteration took 19.
+
+To look for this in a program on a recent Intel core, count the loads that were refused:<Side>Linux has the event for [Granite Rapids](https://github.com/torvalds/linux/blob/v6.12/tools/perf/pmu-events/arch/x86/graniterapids/memory.json) and [Alder Lake](https://github.com/torvalds/linux/blob/v6.12/tools/perf/pmu-events/arch/x86/alderlake/memory.json). The VM used here has no counters, so nothing on this page was checked with it.</Side>
+
+```sh
+perf stat -e ld_blocks.store_forward ./program
+```
+
+GCC 15 can also try to remove such stalls, with [`-favoid-store-forwarding`](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Optimize-Options.html). It moves the load ahead of the small stores and then puts their bytes into the loaded value. The option is off by default, and wasn't tried here.
+
+<details>
+<summary>How the atlas was measured</summary>
+
+A shared 4-vCPU KVM guest on 9 December 2026: a Granite Rapids Xeon (family 6, model 173) with Redwood Cove cores, kernel 6.18.44, GCC 13.3.0 with `-O2 -mavx512f`. The clock came out at 4.0 GHz.
+
+- **One step** stores the chain's register and loads from an offset into the same register, so each store needs the load before it. Widths up to 8 bytes use `mov`, with `movzx` for loads of 1 and 2 bytes; wider ones use `vmovdqu` on xmm, ymm or zmm registers.
+- **Where one side is a general register and the other a vector,** the step includes a `vmovq`. A `vmovq` there and back took 4.0 cycles.
+- **Each bar** is the median of 21 samples of 100,000 steps, taken in shuffled order by three processes on vCPUs 2 and 3. Time comes from `rdtsc`, turned into cycles by a chain of dependent `add`s timed just before.
+- **Checks on the scale:** a dependent `imul` took 3.0 cycles and an L1 pointer chase 5.0.
+- **Stores are aligned to their own size** and never cross a cache line. Neither does any load drawn in the atlas.
+- **Classes:** no bar's median fell between 0.5 and 5.0 cycles, nor between 8.1 and 19.7.
+- **Two stores and one load:** 4 + 4 bytes into 8 took 19.2 cycles, 8 + 8 into 16 took 22.5. Loading only the second 4-byte store took 1.0.
+- **Loads 4,096 bytes from the store,** which look alike in their low 12 address bits, took 0.63 cycles a step instead of 0.54. This test can't show the delay of a single load.
+- **Wider loads at the store's own address** all took 20 to 24.5 cycles. Golden Cove, a close relative of this core, does better: Intel's list of its changes says that it can forward part of a load in that case, and Ertl's `-O3` loop took 1.57 cycles there when the stored `long` was the lower of the two. Why this core stalled is unknown.
+
+Files: [the harness](store_fwd-experiments/stfwd_lat.c), [its kernel generator](store_fwd-experiments/gen_stfwd_kernels.py), [medians and quartiles](store_fwd-experiments/summary.json), [the machine](store_fwd-experiments/machine.txt).
+
+</details>
+
+<details>
+<summary>How the loop was measured</summary>
+
+[The harness](store_fwd_bench.c) issues an 8-byte `movq` store and load in inline assembly and adds each loaded value to a checksum. Each pattern has 21 samples of 20 million iterations, in balanced random order, pinned to one CPU and timed with `CLOCK_MONOTONIC_RAW`. The numbers are medians and include the loop's own instructions.
+
+| Nanoseconds per iteration | i9, 9 October 2026 | VM, 9 December 2026 |
+| --- | ---: | ---: |
+| Same 8 bytes | 0.1935 | 0.262, 0.251, 0.260 |
+| Store one byte higher | 3.1017 | 4.18, 4.00, 4.21 |
+| Load 64 bytes higher | 0.1933 | 0.262, 0.254, 0.260 |
+
+The i9 ran Linux 6.17.9 and GCC 15.2.1, on logical CPU 0; its clock wasn't recorded. Raw output: [i9](store_fwd_bench-results.txt), VM runs [1](store_fwd-experiments/throughput-run1.txt), [2](store_fwd-experiments/throughput-run2.txt) and [3](store_fwd-experiments/throughput-run3.txt).
+
+An older set gave 0.52 ns for the same bytes, 0.70 ns for separate lines and 3.64 ns for the overlap. Its machine, compiler and flags weren't recorded.
+
+</details>
+
+<details>
+<summary>Run it yourself</summary>
+
+On x86-64 Linux, from the benchmark directory. The first line needs AVX-512.
+
+```sh
 store_fwd-experiments/run.sh OUT 3 7
-python3 store_fwd-experiments/summarize.py OUT > summary.json
-./run_store_fwd_bench.sh 20000000 21
+python3 store_fwd-experiments/summarize.py OUT > my.json
 CPU=4 CC=gcc ./run_store_fwd_bench.sh 20000000 21
-python3 plot_store_fwd_bench.py
 ```
 
-`CPU` must name one logical CPU in the process's allowed affinity set. The throughput sample count must be an odd multiple of three from 9 through 99 so the Latin-square blocks stay balanced. `run.sh` takes the lock file in `LOCK` (default `/tmp/locks/bench.lock`) and the vCPUs in `CPUS`. The plotting script reads the checked-in Core i9 result file and needs Matplotlib 3.10 or newer.
+`run.sh` takes its two CPUs from `CPUS`, and a lock file from `LOCK`. [`forwards.py`](store_fwd-experiments/forwards.py) checks the rule against `summary.json`, so put yours in its place to test another core.
 
-## Sources
-
-- [Henry Wong, Store-to-Load Forwarding and Memory Disambiguation in x86 Processors (2014)](https://blog.stuffedcow.net/2014/01/x86-memory-disambiguation/)
-- [Jiajie Chen, Intel Redwood Cove microarchitecture evaluation (2025, in Chinese)](https://jia.je/hardware/2025/04/23/intel-redwood-cove/)
-- [Moshovos and Sohi, Streamlining Inter-operation Memory Communication via Data Dependence Prediction (MICRO 1997)](https://ftp1.cs.wisc.edu/sohi/papers/1997/micro.cloaking.pdf)
-- [Intel 64 and IA-32 Architectures Optimization Reference Manual](https://cdrdv2-public.intel.com/821612/248966-Optimization-Reference-Manual-V1-050.pdf)
-
-## Related notes
-
-- [[hardware/computer-architecture/out-of-order-execution|out-of-order execution]]
-- [[systems/operating-systems/concurrency/memory-ordering|memory ordering]]
-- [[systems/performance/microbenchmarks/branch|branch prediction]]
-- [[systems/performance/microbenchmarks/false_sharing|false sharing]]
-- [[systems/performance/microbenchmarks/mlp|memory-level parallelism]]
+</details>
