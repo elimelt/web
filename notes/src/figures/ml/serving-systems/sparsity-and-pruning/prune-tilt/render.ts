@@ -3,7 +3,7 @@
 
 import type { Cut, Layer } from "./model.ts";
 
-export const START = 0;
+export const START = 45;
 const UNIT = 122;
 const BOX = { left: 58, top: 10, x0: -3.1, x1: 0.35, y0: -1.52, y1: 0.42 };
 const W = BOX.left + (BOX.x1 - BOX.x0) * UNIT + 6;
