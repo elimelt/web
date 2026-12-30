@@ -48,9 +48,9 @@ const choice = (name: string, legend: string, values: [string, string][]): strin
 
 export function render(): string {
   return `<label class="tl-pick"><span>Closest to</span><select name="note" disabled>${options()}</select></label>
-<div class="tl-choices">${choice("score", "compared by", [["cosine", "cosine"], ["csls", "CSLS"]])}${choice("vectors", "vectors from", [["hashed", "letters"], ["words", "words, by rarity"], ["encoder", "a trained encoder"]])}</div>
-<div class="tl-head" aria-hidden="true"><span class="tl-axis">${axis()}</span><span class="tl-backhead">chosen note<br>is its</span></div>
+<div class="tl-choices">${choice("score", "ranked by", [["cosine", "cosine"], ["csls", "CSLS"]])}${choice("vectors", "vectors from", [["hashed", "letters"], ["words", "words, by rarity"], ["encoder", "a trained encoder"]])}</div>
+<div class="tl-head" aria-hidden="true"><span class="tl-axis">${axis()}</span><span class="tl-backhead">rank of<br>chosen note</span></div>
 <ol class="tl-list" data-part="list">${listHtml(START, "hashed", "cosine", false)}</ol>
-<p class="tl-key"><i></i> another note that has this one among its ten, at its place in the site’s ${N}. <span class="tl-name" data-part="name" aria-live="off"></span></p>
-<p class="tl-key"><b>linked</b>: the two already have a link. The last column is the place of the chosen note in this one’s own order of all the others.</p>`;
+<p class="tl-key"><i></i> a note that also has this one among its ten closest. Each of the site’s ${N} notes has a place in the strip. <span class="tl-name" data-part="name" aria-live="off"></span></p>
+<p class="tl-key"><b>linked</b>: the two notes already have a link. The last column is the rank of the chosen note when all others are ordered by closeness to this one.</p>`;
 }

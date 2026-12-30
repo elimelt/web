@@ -29,7 +29,7 @@ export const CASES: Case[] = [
     to: "Distributed Systems Consistency Models",
     toAt: "/systems/distributed-systems/replication-and-consistency/consistency",
     ok: { phrase: true, note: false, place: true },
-    why: "That note is about what a replica may answer. This is the C in ACID, a different idea with the same name.",
+    why: "That note is about what a replica may answer. In this sentence the word means the C in ACID, a different idea.",
   },
   {
     from: "Stragglers",
@@ -39,7 +39,7 @@ export const CASES: Case[] = [
     after: " counts as done when either execution finishes.",
     ...MAPREDUCE,
     ok: { phrase: false, note: true, place: true },
-    why: "Nobody would guess where “task” leads. “MapReduce”, at the start, says it.",
+    why: "“Task” does not say where the link leads. “MapReduce”, at the start of the sentence, does.",
   },
   {
     from: "Threads",
@@ -49,7 +49,7 @@ export const CASES: Case[] = [
     after: ", which applies one function to every piece of a partitioned dataset.",
     ...MAPREDUCE,
     ok: { phrase: true, note: true, place: true },
-    why: "A link that was missing.",
+    why: "The sentence had no link in that version.",
   },
   {
     from: "Batch processing",

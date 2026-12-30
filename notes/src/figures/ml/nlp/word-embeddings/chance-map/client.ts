@@ -56,7 +56,7 @@ define("chance-map", (root) => {
     }
     tip.hidden = !at;
     if (!at) return;
-    tip.textContent = `${at.word}: met ${count(at.met)}, chance ${expected(at.chance)}`;
+    tip.textContent = `${at.word}: observed ${count(at.met)}, expected ${expected(at.chance)}`;
     tip.style.left = `${px(at.chance)}%`;
     tip.style.top = `${py(at.met)}%`;
     tip.classList.toggle("cm-flip", px(at.chance) > 55);
