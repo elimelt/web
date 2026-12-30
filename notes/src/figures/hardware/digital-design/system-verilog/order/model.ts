@@ -35,6 +35,10 @@ export const wiring = (b: Block): Record<Reg, Sig> => edge<Sig>(b, { d: "d", q1:
 
 export const isChain = (w: Record<Reg, Sig>): boolean => REGS.every((r, i) => w[r] === FROM[i]);
 
+/** In how many of the six orders these operators describe the chain. */
+export const chainOrders = (b: Block): number =>
+  [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].filter((order) => isChain(wiring({ ...b, order }))).length;
+
 export function move(order: number[], id: number, to: number): number[] {
   const rest = order.filter((x) => x !== id);
   rest.splice(Math.max(0, Math.min(rest.length, to)), 0, id);

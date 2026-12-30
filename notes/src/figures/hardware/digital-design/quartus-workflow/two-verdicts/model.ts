@@ -1,4 +1,4 @@
-// What each tool makes of seven mistakes. The code is read from the files that
+// What each tool reports for seven mistakes. The code is read from the files that
 // check.mjs runs; the test holds these words against results.json.
 export type Quartus = "stops" | "warns" | "nothing";
 
@@ -28,7 +28,7 @@ export const rows: Row[] = [
     sim: "The same.",
     quartus: "warns", code: "Warning 10240",
     href: `${FORUM}discussions/quartus-prime/inferred-latches-for-variables/174118`,
-    text: "“inferring latch(es)”. The chip gets a memory.",
+    text: "“inferring latch(es)”. The chip gets a latch.",
   },
   {
     file: "two-blocks", name: "One signal, two blocks",
@@ -42,7 +42,7 @@ export const rows: Row[] = [
     sim: "`y` misses every change of `b` alone.",
     quartus: "warns", code: "Warning 10235",
     href: `${FORUM}discussions/quartus-prime/event-control-problem/186728`,
-    text: "`b` is read but isn't in the “Event Control”. The chip gets a proper AND gate.",
+    text: "`b` is read but isn't in the “Event Control”. The chip gets an AND gate.",
   },
   {
     file: "misspelled", name: "A misspelled name",
@@ -52,8 +52,8 @@ export const rows: Row[] = [
     text: "“created implicit net for” `cary`.",
   },
   {
-    file: "no-driver", name: "An output nobody assigns",
-    sim: "The other nine are x.",
+    file: "no-driver", name: "Unassigned outputs",
+    sim: "`LEDR[9:1]` are x.",
     quartus: "warns", code: "Warning 10034",
     href: `${FORUM}discussions/quartus-prime/quartus-message-re-output-drivers/305297`,
     text: "The output port “has no driver”.",
@@ -62,7 +62,7 @@ export const rows: Row[] = [
     file: "wrong-gate", name: "The wrong gate",
     sim: "`y` is 1 when only one input is.",
     quartus: "nothing",
-    text: "It can't know which gate you meant.",
+    text: "An OR gate is valid code.",
   },
 ];
 

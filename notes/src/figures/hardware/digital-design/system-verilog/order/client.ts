@@ -2,13 +2,12 @@
 // operator switches when pressed. The circuit is drawn again at every change.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { isChain, move, START, wiring, type Block } from "./model.ts";
+import { move, START, type Block } from "./model.ts";
 import { flopsSvg, linesHtml, sayHtml } from "./render.ts";
 
 define("sv-line-order", (root) => {
   const list = part(root, "lines");
   const flops = root.querySelector("[data-part=flops]")!;
-  const tried = new Map<string, Map<string, boolean>>(); // operators -> order -> chain?
   let block: Block = START;
   let dragging: number | null = null;
 
@@ -17,10 +16,7 @@ define("sv-line-order", (root) => {
     enable(root);
     if (dragging !== null) list.querySelector(`[data-id="${dragging}"]`)!.classList.add("so-held");
     flops.innerHTML = flopsSvg(block);
-    const key = block.ops.join(" ");
-    const orders = tried.get(key) ?? new Map<string, boolean>();
-    tried.set(key, orders.set(block.order.join(""), isChain(wiring(block))));
-    part(root, "say").innerHTML = sayHtml(block, orders.size, [...orders.values()].filter(Boolean).length);
+    part(root, "say").innerHTML = sayHtml(block);
     if (focus) list.querySelector<HTMLElement>(focus)?.focus();
   };
   const id = (event: Event): number | null => {
