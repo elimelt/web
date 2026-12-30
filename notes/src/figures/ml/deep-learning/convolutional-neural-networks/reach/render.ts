@@ -22,7 +22,7 @@ export function patch(kinds: string[]): string {
     }),
   );
   const lines = Array.from({ length: VIEW - 1 }, (_, i) => `M${i + 1} 0V${VIEW}M0 ${i + 1}H${VIEW}`).join("");
-  return `<svg viewBox="0 0 ${VIEW} ${VIEW}" role="img" aria-label="The patch one value can see, shaded by how many paths lead from each pixel to it">${heat(values, VIEW, top)}<path class="cr-grid" d="${lines}"/><path class="cr-hole" d="${holes}"/><rect class="cr-box" x="${from}" y="${from}" width="${side}" height="${side}"/></svg>`;
+  return `<svg viewBox="0 0 ${VIEW} ${VIEW}" role="img" aria-label="The receptive field of one value, shaded by how many paths lead from each pixel to it">${heat(values, VIEW, top)}<path class="cr-grid" d="${lines}"/><path class="cr-hole" d="${holes}"/><rect class="cr-box" x="${from}" y="${from}" width="${side}" height="${side}"/></svg>`;
 }
 
 export const sizes = (kinds: string[]): string[] => {
@@ -35,8 +35,8 @@ export function readout(kinds: string[]): string {
   const { side, reached } = reach(layers(kinds));
   const all = side * side;
   const cut = side > VIEW ? " It is wider than the picture." : "";
-  if (reached === all) return `One value sees ${side} × ${side} pixels.${cut}`;
-  return `One value spans ${side} × ${side} pixels and sees ${reached.toLocaleString("en-US")} of those ${all.toLocaleString("en-US")}.${cut}`;
+  if (reached === all) return `One value reads ${side} × ${side} pixels.${cut}`;
+  return `One value spans ${side} × ${side} pixels and reads ${reached.toLocaleString("en-US")} of those ${all.toLocaleString("en-US")}.${cut}`;
 }
 
 export function render(): string {
@@ -48,7 +48,7 @@ export function render(): string {
     return `<li><label><span>Layer ${i + 1}</span><select name="layer-${i}" autocomplete="off" disabled>${options}</select></label><output name="size-${i}">${said[i]}</output></li>`;
   });
   return `<div class="cr-view" data-part="view">${patch(OPENING)}</div>
-<div class="cr-list"><p class="cr-head"><span>Layers, first one first</span><span>sees</span></p><ol>${rows.join("")}</ol>
+<div class="cr-list"><p class="cr-head"><span>Layers, in order</span><span>spans</span></p><ol>${rows.join("")}</ol>
 <p class="cr-say" data-part="say" aria-live="polite">${readout(OPENING)}</p>
 <p class="cr-key"><i class="cr-many"></i> many paths <i class="cr-few"></i> few <i class="cr-none"></i> none</p></div>`;
 }

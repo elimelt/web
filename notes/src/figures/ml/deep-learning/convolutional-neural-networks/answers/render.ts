@@ -5,8 +5,8 @@ import data from "./answers.json" with { type: "json" };
 
 export const START = 9;
 export const NETS = [
-  { id: "flat", name: "The network above", more: "as it was trained" },
-  { id: "refit", name: "Only its last layer trained again", more: "on moved digits, same convolutions" },
+  { id: "flat", name: "Original network", more: "trained on centred digits" },
+  { id: "refit", name: "Last layer trained again", more: "on moved digits, same convolutions" },
 ] as const;
 
 export function right(digit: number, net: (typeof NETS)[number]["id"]): [number, number] {
@@ -53,13 +53,13 @@ export function panels(digit: number): string {
       .join("");
     const [n, of] = right(digit, id);
     const [m, among] = rightNear(digit, id);
-    return `<div><p class="ca-name">${name}<small>${more}</small></p><div class="ca-frame" style="--n:${wide}"><div class="ca-grid" role="img" aria-label="The ${digit} is read as a ${digit} at ${n} of ${of} places">${cells}</div>${dashes}</div><p class="ca-say">right at ${n} of ${of} places, ${m} of ${among} inside the dashes</p></div>`;
+    return `<div><p class="ca-name">${name}<small>${more}</small></p><div class="ca-frame" style="--n:${wide}"><div class="ca-grid" role="img" aria-label="The ${digit} is read as a ${digit} at ${n} of ${of} positions">${cells}</div>${dashes}</div><p class="ca-say">right at ${n} of ${of} positions, ${m} of ${among} inside the dashes</p></div>`;
   }).join("");
 }
 
 export function render(): string {
   const pick = data.map((_, d) => `<button type="button" name="digit" value="${d}" aria-pressed="${d === START}" disabled>${d}</button>`).join("");
-  return `<div class="ca-pick"><span>A test digit, and what each network calls it at every place in the frame:</span> <span>${pick}</span></div>
+  return `<div class="ca-pick"><span>Test digit, with each network's answer at every position in the frame:</span> <span>${pick}</span></div>
 <div class="ca-panels" data-part="panels">${panels(START)}</div>
-<p class="ca-key"><span><i class="ca-k-home"></i> its usual place</span> <span><i class="ca-k-near"></i> up to 4 pixels from there</span> <span><b class="ca-k-wrong">4</b> a wrong answer</span></p>`;
+<p class="ca-key"><span><i class="ca-k-home"></i> original position</span> <span><i class="ca-k-near"></i> up to 4 pixels away</span> <span><b class="ca-k-wrong">4</b> wrong answer</span></p>`;
 }
