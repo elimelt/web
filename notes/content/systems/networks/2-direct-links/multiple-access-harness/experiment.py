@@ -1,7 +1,7 @@
 """Runs every experiment in the multiple-access note and writes results.json.
 
     python3 experiment.py            # every section, about 10 minutes on two cores
-    python3 experiment.py csma dcf   # only these sections, merged into results.json
+    python3 experiment.py table csma # only these sections, merged into results.json
 
 Each configuration runs with five seeds; the summary gives the mean, the
 sample standard deviation and the min and max over seeds.
@@ -43,7 +43,7 @@ def aloha_job(args):
 
 def ethernet_job(args):
     n, fb, cable, seed = args
-    rng = np.random.default_rng([seed, n, fb, cable == "long"])
+    rng = np.random.default_rng([seed, n, fb, ["short", "long", "figure"].index(cable)])
     slots = 200_000  # 10.24 s of channel time at 10 Mb/s
     eff, wins, seq, drops = sims.ethernet_sim(n, fb, cable, slots, rng)
     runs = sims.run_lengths(seq)
@@ -54,6 +54,7 @@ def ethernet_job(args):
         "pps": len(seq) / seconds,
         "drops_per_s": drops / seconds,
         "mean_run": float(runs.mean()),
+        "median_run": float(np.median(runs)),
         "p99_run": float(np.percentile(runs, 99)),
         "max_run": int(runs.max()),
         "share_cov": float(share.std() / share.mean()) if n > 1 else 0.0,
@@ -96,11 +97,11 @@ def run_csma(pool):
     return rows
 
 
-def run_ethernet(pool):
+def run_ethernet(pool, cables=("short", "long"), sizes=(64, 1536), stations=(1, 2, 4, 8, 16, 24, 32, 64)):
     rows = []
-    for cable in ["short", "long"]:
-        for fb in [64, 1536]:
-            for n in [1, 2, 4, 8, 16, 24, 32, 64]:
+    for cable in cables:
+        for fb in sizes:
+            for n in stations:
                 rs = list(pool.map(ethernet_job, [(n, fb, cable, s) for s in SEEDS]))
                 row = {
                     "cable": cable,
@@ -113,6 +114,11 @@ def run_ethernet(pool):
                     row[k] = summary([r[k] for r in rs])
                 rows.append(row)
     return rows
+
+
+def run_table(pool):
+    """The table in the note: 64-byte frames, with the costs of its second figure."""
+    return run_ethernet(pool, ["figure"], [64], [2, 8, 24, 64])
 
 
 def run_dcf(pool):
@@ -133,7 +139,7 @@ def run_dcf(pool):
     return {"params": p, "rows": rows}
 
 
-SECTIONS = {"aloha": run_aloha, "csma": run_csma, "ethernet": run_ethernet, "dcf": run_dcf}
+SECTIONS = {"aloha": run_aloha, "csma": run_csma, "ethernet": run_ethernet, "table": run_table, "dcf": run_dcf}
 
 
 def main():
