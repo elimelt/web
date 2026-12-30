@@ -14,7 +14,7 @@ const FRAMES = 256;
 export const POLICIES: { value: Policy; label: string; note: string }[] = [
   { value: "lru", label: "unused for longest (LRU)", note: "LRU" },
   { value: "fifo", label: "loaded first (FIFO)", note: "FIFO" },
-  { value: "oracle", label: "needed last, seeing the future", note: "future" },
+  { value: "oracle", label: "needed last (uses future references)", note: "future" },
 ];
 
 function stretchHtml(s: Stretch): string {
@@ -55,10 +55,10 @@ export function render(): string {
     .map((j, i) => `<button type="button" name="program" value="${i}" class="lm-${j.name}" aria-pressed="${j.running}" disabled>${j.name}</button>`)
     .join("");
   const policies = POLICIES.map((p) => `<label><input type="radio" name="policy" value="${p.value}"${p.value === v.policy ? " checked" : ""} disabled>${p.label}</label>`).join("");
-  return `<div class="lm-chart"><p>Share of the time the processor works</p><ol data-part="chart">${chartHtml(v)}</ol><p class="lm-axis">programs running, one stretch of time after another</p></div>
+  return `<div class="lm-chart"><p>Share of the time the processor works</p><ol data-part="chart">${chartHtml(v)}</ol><p class="lm-axis">programs running in each stretch of time</p></div>
 <div class="lm-memory" data-part="bars">${barsHtml(v)}</div>
 <div class="lm-programs" role="group" aria-label="Programs, pressed when running">${programs}</div>
-<div class="lm-controls"><div><button type="button" name="in" disabled>Let one in</button><button type="button" name="out" disabled>Take one out</button><label><input type="checkbox" name="fast" disabled>a disk twice as fast</label></div>
-<fieldset><legend>When memory is full, give up the page</legend>${policies}</fieldset></div>
+<div class="lm-controls"><div><button type="button" name="in" disabled>Add a program</button><button type="button" name="out" disabled>Remove a program</button><label><input type="checkbox" name="fast" disabled>a disk twice as fast</label></div>
+<fieldset><legend>When memory is full, evict the page</legend>${policies}</fieldset></div>
 <p class="lm-sr" data-part="status" aria-live="polite">${statusHtml(v)}</p>`;
 }

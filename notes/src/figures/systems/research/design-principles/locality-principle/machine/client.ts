@@ -84,7 +84,7 @@ define("locality-machine", (root) => {
         }
       })
       .catch((e) => {
-        part(root, "status").textContent = "The recordings did not load, so the machine stands still. Press again to retry.";
+        part(root, "status").textContent = "The recordings did not load. Press again to retry.";
         part(root, "status").classList.remove("lm-sr");
         console.warn(e);
       })

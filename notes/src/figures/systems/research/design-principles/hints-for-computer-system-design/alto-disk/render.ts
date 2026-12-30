@@ -62,7 +62,7 @@ export function sectors(state: State): string {
     const label = smudged
       ? `<path class="ad-smudge" d="${SCRIBBLE}" fill="none" />`
       : `<text class="ad-label" y="4" text-anchor="middle">${s.label}</text>`;
-    return `<g class="ad-sector ${s.label[0] === "A" ? "ad-a" : ""}" data-sector="${i}" role="button" tabindex="0" aria-pressed="${smudged}" aria-label="Smudge the label of ${name}">
+    return `<g class="ad-sector ${s.label[0] === "A" ? "ad-a" : ""}" data-sector="${i}" role="button" tabindex="0" aria-pressed="${smudged}" aria-label="Damage the label of ${name}">
 <path class="ad-wedge" d="${wedge(i)}" />
 <g transform="translate(${x} ${y})"><g transform="translate(0 -10)"><rect class="ad-tag" x="-22" y="-9" width="44" height="18" rx="3" />${label}</g><text class="ad-data" y="17" text-anchor="middle">${esc(s.data.trim())}</text></g></g>`;
   }).join("");
@@ -77,14 +77,14 @@ export function arrows(state: State): string {
       const [hx, hy] = s === null ? polar(entryAngle(page), FROM + 6) : polar((s / DISK.length) * turn + aside, TO - 3);
       const [ex, ey] = polar(entryAngle(page), ENTRY);
       const line = s === null ? "" : `<path class="ad-line" d="${arrowPath(page, s, aside)}" fill="none" marker-end="url(#ad-tip)" />`;
-      const where = s === null ? "nowhere" : `sector ${s + 1}, ${state.smudged.has(s) ? "label smudged" : `labelled ${DISK[s].label}`}`;
+      const where = s === null ? "nowhere" : `sector ${s + 1}, ${state.smudged.has(s) ? "label damaged" : `labelled ${DISK[s].label}`}`;
       return `<g class="ad-arrow ${wrong ? "ad-wrong" : ""}" data-page="${page}" role="slider" tabindex="0" aria-label="Arrow for page ${page + 1}" aria-valuemin="1" aria-valuemax="${DISK.length}" aria-valuenow="${(s ?? 0) + 1}" aria-valuetext="${where}">
 ${line}<circle class="ad-hit" cx="${n1(hx)}" cy="${n1(hy)}" r="17" /><circle class="ad-entry" cx="${n1(ex)}" cy="${n1(ey)}" r="11.5" /><text x="${n1(ex)}" y="${n1(ey + 4)}" text-anchor="middle">${page + 1}</text></g>`;
     })
     .join("");
 }
 
-const HOW: Record<Page["how"], string> = { map: "by its arrow", scan: "by the turn", unchecked: "not checked", lost: "lost" };
+const HOW: Record<Page["how"], string> = { map: "by its arrow", scan: "by the scan", unchecked: "not checked", lost: "lost" };
 
 export function rows(r: Result): string {
   return r.pages.map((p, i) => `<li class="ad-${p.how}"><span>${i + 1}</span><code>${p.data === null ? "" : esc(p.data)}</code><span>${HOW[p.how]}</span></li>`).join("");
@@ -92,7 +92,7 @@ export function rows(r: Result): string {
 
 export function readout(r: Result): string {
   const total = r.followed + r.scanned;
-  return `<b>${total} sectors read.</b> ${r.scanned ? `${r.followed} for the arrows and ${r.scanned} for a whole turn of the disk.` : "One for each arrow."}`;
+  return `<b>${total} sectors read.</b> ${r.scanned ? `${r.followed} for the arrows and ${r.scanned} for a scan of the whole disk.` : "One for each arrow."}`;
 }
 
 export function render(): string {
@@ -109,5 +109,5 @@ export function render(): string {
 <ol data-part="rows">${rows(r)}</ol>
 <p class="ad-count" data-part="readout" aria-live="polite">${readout(r)}</p>
 <label class="ad-check"><input type="checkbox" name="check" checked disabled /> Check the label under each arrow</label>
-<p class="ad-buttons"><button type="button" data-part="scribble" disabled>Scribble over the map</button> <button type="button" data-part="rebuild" disabled>Rebuild the map from the labels</button></p></div>`;
+<p class="ad-buttons"><button type="button" data-part="scribble" disabled>Make every arrow wrong</button> <button type="button" data-part="rebuild" disabled>Rebuild the map from the labels</button></p></div>`;
 }

@@ -55,7 +55,7 @@ test("the states the text asks for", () => {
   assert.equal(read(start()).pages.filter((p) => p.how === "scan").length, 1);
   assert.deepEqual(read(parse("label")).pages.map((p) => p.how), ["map", "map", "lost", "map", "map"]);
   assert.deepEqual(scan(DISK, new Set([5]), "A", 5), [0, 2, null, 7, 10]);
-  assert.match(render(), /12 for a whole turn/);
+  assert.match(render(), /12 for a scan of the whole disk/);
   assert.match(readout(read(parse("lucky"))), /5 sectors/);
 });
 
