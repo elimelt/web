@@ -1,7 +1,7 @@
 /* Plays orders of moves on real sockets and prints what each move returned.
  * Each input line is "<mode> <moves>", mode one of level, edge, oneshot:
  *   a  3000 bytes arrive          f  the peer closes its side
- *   w  epoll_wait(ep, .., -1)     r  read(fd, buf, 1000)
+ *   w  epoll_wait(ep, .., -1)     r  read(fd, buf, 2000)
  *   d  read until EAGAIN or 0     m  epoll_ctl(EPOLL_CTL_MOD)
  * One result a move: "z" epoll_wait sleeps, "in" it returned, "in+hup" it
  * returned with EPOLLRDHUP too, "x" the program is asleep and can't make it,
@@ -35,7 +35,7 @@ static int done;
 static volatile pid_t tid;
 
 static void run(char op, char *out) {
-  char buf[1000];
+  char buf[2000];
   struct epoll_event ev;
   if (op == 'w') {
     if (epoll_wait(ep, &ev, 1, -1) != 1) err(1, "epoll_wait");

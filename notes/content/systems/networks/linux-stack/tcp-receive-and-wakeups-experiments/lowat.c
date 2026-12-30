@@ -4,7 +4,8 @@
  * 1 Gbit/s) until 65536 are out, and rests 1 ms between messages. The reader,
  * on processor 2, sleeps in epoll_wait, reads all there is and goes back. Prints
  * a JSON line: epoll_wait returns and the reader's processor time a message,
- * and the median time from the last write to the reader having it all. */
+ * the median time from the last write to the reader having it all, and the
+ * part of that which is the last read itself, copying what had piled up. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <err.h>
@@ -23,7 +24,7 @@
 
 enum { MESSAGE = 65536, PIECE = 1448 };
 static int fd, lowat;
-static atomic_long returns, whole, ended;
+static atomic_long returns, whole, ended, copied;
 
 static long now(void) {
   struct timespec t;
@@ -39,21 +40,21 @@ static void pin(int c) {
 static void *reader(void *arg) {
   static char buf[MESSAGE];
   pin(2);
-  int ep = epoll_create1(0), have = 0;
+  int ep = epoll_create1(0), have = 0, is = lowat;
   struct epoll_event ev = {.events = EPOLLIN};
   epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev);
   for (;;) {
     if (epoll_wait(ep, &ev, 1, -1) != 1) continue;
     returns++;
+    long t = now();
     ssize_t n = read(fd, buf, MESSAGE - have);
     if (n <= 0) return arg;
     have += n;
-    if (have == MESSAGE) { have = 0; ended = now(); whole++; }
+    if (have == MESSAGE) { have = 0; ended = now(); copied = ended - t; whole++; }
     /* never ask for more than the rest of this message, or nobody wakes us */
-    int want = MESSAGE - have < lowat ? MESSAGE - have : lowat, is;
-    socklen_t len = sizeof is;
-    getsockopt(fd, SOL_SOCKET, SO_RCVLOWAT, &is, &len);
+    int want = MESSAGE - have < lowat ? MESSAGE - have : lowat;
     if (is != want) setsockopt(fd, SOL_SOCKET, SO_RCVLOWAT, &want, sizeof want);
+    is = want;
   }
 }
 static int by_size(const void *a, const void *b) { return *(long *)a < *(long *)b ? -1 : 1; }
@@ -77,7 +78,7 @@ int main(int argc, char **argv) {
   pthread_getcpuclockid(t, &clock);
   pin(1);
   static char buf[PIECE];
-  long *late = calloc(messages, sizeof *late), r0 = 0;
+  long *late = calloc(messages, sizeof *late), *copy = calloc(messages, sizeof *copy), r0 = 0;
   struct timespec c0, c1;
   for (int i = -20; i < messages; i++) {
     if (i == 0) { r0 = returns; clock_gettime(clock, &c0); }
@@ -94,12 +95,13 @@ int main(int argc, char **argv) {
       usleep(20);
       if (k > 20000) errx(1, "the reader sleeps on an unfinished message");
     }
-    if (i >= 0) late[i] = ended - last;
+    if (i >= 0) { late[i] = ended - last; copy[i] = copied; }
   }
   clock_gettime(clock, &c1);
   qsort(late, messages, sizeof *late, by_size);
-  printf("{\"lowat\":%d,\"messages\":%d,\"returns\":%.2f,\"cpu_us\":%.1f,\"after_last_us\":%.1f}\n", lowat, messages,
-         (double)(returns - r0) / messages, ((c1.tv_sec - c0.tv_sec) * 1e6 + (c1.tv_nsec - c0.tv_nsec) / 1e3) / messages, late[messages / 2] / 1e3);
+  qsort(copy, messages, sizeof *copy, by_size);
+  printf("{\"lowat\":%d,\"messages\":%d,\"returns\":%.2f,\"cpu_us\":%.1f,\"after_last_us\":%.1f,\"last_read_us\":%.1f}\n", lowat, messages,
+         (double)(returns - r0) / messages, ((c1.tv_sec - c0.tv_sec) * 1e6 + (c1.tv_nsec - c0.tv_nsec) / 1e3) / messages, late[messages / 2] / 1e3, copy[messages / 2] / 1e3);
   fflush(stdout);
   _exit(0);
 }

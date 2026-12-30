@@ -4,17 +4,17 @@
 // model.test.ts replays 1,200 orders recorded from real sockets.
 
 export type Mode = "level" | "edge" | "oneshot";
-/** a: 3000 bytes arrive, f: the peer closes, w: epoll_wait, r: read(1000), d: read until EAGAIN or 0, m: EPOLL_CTL_MOD */
+/** a: 3000 bytes arrive, f: the peer closes its side, w: epoll_wait, r: read(2000), d: read until EAGAIN or 0, m: EPOLL_CTL_MOD */
 export type Move = "a" | "f" | "w" | "r" | "d" | "m";
 
 export const ARRIVAL = 3000;
-export const READ = 1000;
+export const READ = 2000;
 
 export interface State {
   mode: Mode;
   /** Bytes in the receive queue. */
   queue: number;
-  /** The peer has closed: a read of an empty queue returns 0. */
+  /** The peer has closed its side: a read of an empty queue returns 0. */
   closed: boolean;
   /** The socket is on the epoll instance's ready list. */
   listed: boolean;
@@ -30,6 +30,8 @@ export interface Step {
   move: Move;
   /** What the call returned. "z": it sleeps. "x": the thread was asleep and never got here. For an arrival, "in" if it ended the sleep. */
   result: string;
+  /** The socket was put on the list and taken off again within this one move, by the epoll_wait it woke. */
+  through: boolean;
   after: State;
 }
 
@@ -53,6 +55,7 @@ const reported = (s: State) => (s.closed ? "in+hup" : "in");
 export function step(before: State, move: Move): Step {
   const s = { ...before };
   let result = "-";
+  let through = false;
   if (move === "a" || move === "f") {
     if (move === "a") s.queue += ARRIVAL;
     else s.closed = true;
@@ -60,6 +63,7 @@ export function step(before: State, move: Move): Step {
     if (s.asleep && harvest(s)) {
       s.asleep = false;
       result = reported(s);
+      through = !s.listed;
     }
   } else if (s.asleep) {
     result = "x";
@@ -86,7 +90,7 @@ export function step(before: State, move: Move): Step {
     s.off = false;
     if (readable(s)) s.listed = true;
   }
-  return { move, result, after: s };
+  return { move, result, through, after: s };
 }
 
 export function play(mode: Mode, moves: string): Step[] {

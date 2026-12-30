@@ -28,12 +28,25 @@ test("a level-triggered socket never ends in a hang", () => {
 test("states named in the text", () => {
   const end = (mode: Mode, moves: string) => play(mode, moves).at(-1)!;
   assert.ok(hung(end("edge", "awrw").after));
+  assert.equal(end("edge", "awrw").after.queue, 1000);
   assert.equal(end("edge", "awrwa").result, "in");
-  assert.equal(end("edge", "awrwa").after.queue, 5000);
-  assert.equal(end("edge", "awrmw").result, "in");
+  assert.equal(end("edge", "awrwa").after.queue, 4000);
+  assert.ok(!hung(end("edge", "awdw").after));
   assert.equal(end("level", "awrw").result, "in");
-  assert.ok(hung(end("edge", "afwrrrw").after));
-  assert.equal(end("edge", "afwdw").after.sawEnd, true);
-  assert.equal(end("level", "afwdw").result, "in+hup");
   assert.ok(hung(end("oneshot", "awdwa").after));
+  assert.equal(end("oneshot", "awdamw").result, "in");
+  assert.equal(end("edge", "awrmw").result, "in");
+  // the read that comes back short, and the close behind it
+  assert.deepEqual(play("edge", "afwrrw").map((s) => s.result), ["-", "-", "in+hup", "2000", "1000", "z"]);
+  assert.ok(hung(end("edge", "afwrrw").after));
+  assert.equal(end("edge", "afwd").after.sawEnd, true);
+  assert.equal(end("level", "afwdwdw").result, "in+hup");
+});
+
+test("an arrival that ends a sleep passes through the list", () => {
+  assert.ok(play("edge", "wa").at(-1)!.through);
+  assert.ok(play("oneshot", "wa").at(-1)!.through);
+  const level = play("level", "wa").at(-1)!;
+  assert.ok(!level.through && level.after.listed);
+  assert.ok(!play("edge", "a").at(-1)!.through);
 });

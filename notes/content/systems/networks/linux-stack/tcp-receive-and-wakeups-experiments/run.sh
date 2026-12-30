@@ -1,12 +1,13 @@
 #!/bin/bash
 # Usage (as root, on a machine that does nothing else):
-#   ./run.sh build | wake | herd | lowat     each part takes under 90 seconds
+#   ./run.sh build | wake | herd | lowat | bursts | link     each part takes under 90 seconds
 # Raw output goes to raw/. summarize.py turns it into results.json.
 set -e
 cd "$(dirname "$0")"; B=${BUILD:-/tmp/trw}; mkdir -p $B raw
 if [ "$1" = build ]; then
   for p in wake herd lowat moves server; do gcc -O2 -Wall -Wno-unused-result -o $B/$p $p.c -lpthread; done; exit
 fi
+[ "$1" = link ] && exec python3 link.py > raw/link.jsonl
 ns=tcp-receive-and-wakeups-$1; ip netns add $ns; trap "ip netns del $ns" EXIT; ip -n $ns link set lo up
 in="ip netns exec $ns"
 case $1 in
@@ -22,12 +23,12 @@ herd) : > raw/herd.jsonl
     done
   done
   for s in accept own-level own-exclusive shared-level shared-edge; do $in $B/herd $s 8 1000 >> raw/herd.jsonl; done
-  $in $B/herd own-exclusive 8 600 3 2000 >> raw/herd.jsonl
-  $in $B/herd shared-edge-once 8 300 3 2000 >> raw/herd.jsonl || true ;;
+  $in $B/herd own-exclusive 8 600 3 2000 >> raw/herd.jsonl ;;
 lowat) : > raw/lowat.jsonl
   for r in 1 2 3 4 5; do
     order="1 8192 32768 65536"; [ $((r % 2)) = 0 ] && order="65536 32768 8192 1"
     for w in $order; do $in $B/lowat $w 400 >> raw/lowat.jsonl; done
-  done
-  $in python3 charge.py > raw/charge.json ;;
+  done ;;
+bursts) : > raw/bursts.jsonl # not timed: does one accept an event leave a client behind?
+  for r in 1 2 3 4 5 6 7 8 9 10; do $in $B/herd shared-edge-once 8 300 3 2000 >> raw/bursts.jsonl || true; done ;;
 esac

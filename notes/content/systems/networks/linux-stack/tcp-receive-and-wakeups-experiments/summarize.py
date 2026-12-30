@@ -39,14 +39,22 @@ pieces = defaultdict(list)
 for line in raw("lowat.jsonl"):
     r = json.loads(line)
     pieces[r["lowat"]].append(r)
-lowat = {str(k): {f: [round(x, 1) for x in (median(r[f] for r in rs), min(r[f] for r in rs), max(r[f] for r in rs))] for f in ("returns", "cpu_us", "after_last_us")} for k, rs in pieces.items()}
+lowat = {str(k): {f: [round(x, 1) for x in (median(r[f] for r in rs), min(r[f] for r in rs), max(r[f] for r in rs))] for f in ("returns", "cpu_us", "after_last_us", "last_read_us")} for k, rs in pieces.items()}
+
+link = defaultdict(lambda: {"requests": 0, "hung": 0, "hung_by_round": []})
+for line in raw("link.jsonl"):
+    r = json.loads(line)
+    link[r["link"]]["requests"] += r["requests"]
+    link[r["link"]]["hung"] += r["hung"]
+    link[r["link"]]["hung_by_round"].append(r["hung"])
 
 out = {
+    "link": link,
     "wake": wake,
     "herd": herd,
     "herd_by_workers": scale,
     "bursts": [r for r in rows if r.get("burst") == 3],
+    "bursts_one_accept_an_event": [json.loads(line) for line in raw("bursts.jsonl")],
     "lowat_median_min_max": lowat,
-    "charge": json.loads("\n".join(raw("charge.json"))),
 }
 json.dump(out, open(os.path.join(here, "results.json"), "w"), indent=1)
