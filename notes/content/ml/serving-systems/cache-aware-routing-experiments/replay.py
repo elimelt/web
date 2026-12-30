@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(HERE, "..", "prefix-caching-experiments"))
 from traces import load  # noqa: E402
 
-TURNS, HOME, PRICE, STICKY = range(4)
+TURNS, HOME, PRICE, FOLLOW = range(4)
 
 
 def trace(name, seed=1):
@@ -59,33 +59,40 @@ def _store(last, queue, ends, live, blocks, a, b, cap):
 
 
 @njit(cache=True)
-def replay(blocks, start, inp, t, size, distinct, n, cap, rule, price, depth, rate, old_queue, old_cache):
+def replay(blocks, start, inp, t, size, distinct, n, cap, rule, price, depth, rate, queue_every, cache_every, add_own, pairs):
     """rule TURNS: round robin. HOME: hash of the name of block `depth`.
     PRICE: most matched blocks minus price * queued blocks (inf: queue only).
-    STICKY: longest match if at least `depth` blocks, else shortest queue.
-    old_queue, old_cache: how many seconds old the router's view of each is."""
+    FOLLOW: longest match if at least `depth` blocks, else the shorter queue of
+    the two servers in pairs[r].
+    queue_every, cache_every: seconds between reports of each (0: always known).
+    add_own: the router adds what it has sent since the last report of a queue."""
     m = len(start) - 1
     last = np.full((n, distinct), -1, np.int64)
     queue = np.empty((n, len(blocks)), np.int64)
     ends = np.zeros((n, 2), np.int64)
     live = np.zeros(n, np.int64)
-    lagged = old_cache > 0
+    lagged = cache_every > 0
     last2 = np.full((n if lagged else 0, distinct), -1, np.int64)
     queue2 = np.empty((n if lagged else 0, len(blocks)), np.int64)
     ends2 = np.zeros((n, 2), np.int64)
     live2 = np.zeros(n, np.int64)
     seen = known = 0
     free = np.zeros(n)
-    free_old = np.zeros(n)
+    free_old, own = np.zeros(n), np.zeros(n)
+    reported = 0.0
     hit, wait, where, best = np.zeros(m), np.zeros(m), np.zeros(m, np.int64), np.zeros(m)
     for r in range(m):
         a, b, now = start[r], start[r + 1], t[r]
         top = (inp[r] - 1) // size  # the last token always runs
-        while lagged and t[seen] <= now - old_cache and seen < r:
+        while lagged and t[seen] <= now // cache_every * cache_every and seen < r:
             s = where[seen]
             live2[s] = _store(last2[s], queue2[s], ends2[s], live2[s], blocks, start[seen], start[seen + 1], cap)
             seen += 1
-        while t[known] <= now - old_queue and known < r:
+        report = now if queue_every == 0 else now // queue_every * queue_every
+        if report > reported:
+            own[:] = 0
+            reported = report
+        while known < r and t[known] <= report:
             free_old[where[known]] = best[known]  # when that server was due to be free, once `known` was sent
             known += 1
         if rule == TURNS:
@@ -97,9 +104,9 @@ def replay(blocks, start, inp, t, size, distinct, n, cap, rule, price, depth, ra
             to, v1, v2 = 0, -np.inf, np.inf
             for s in range(n):
                 k = min(_match((last2 if lagged else last)[s], blocks, a, b), top)
-                q = max(0.0, free_old[s] - (now - old_queue)) * rate / size
-                if rule == STICKY:
-                    v = float(k) if k >= depth else 0.0
+                q = max(0.0, free_old[s] - report) * rate / size + own[s]
+                if rule == FOLLOW:
+                    v = float(k) if k >= depth else -1 - q if s == pairs[r, 0] or s == pairs[r, 1] else -np.inf
                 else:
                     v = -q if price == np.inf else k - price * q
                 if v > v1 or (v == v1 and free_old[s] < v2):  # of equals, the one idle longest
@@ -108,6 +115,8 @@ def replay(blocks, start, inp, t, size, distinct, n, cap, rule, price, depth, ra
         free[to] = max(now, free[to]) + (inp[r] - hit[r]) / rate
         wait[r] = free[to] - now
         where[r], best[r] = to, free[to]
+        if add_own and queue_every > 0:
+            own[to] += (inp[r] - hit[r]) / size
         live[to] = _store(last[to], queue[to], ends[to], live[to], blocks, a, b, cap)
     held = np.zeros(distinct, np.int64)
     for s in range(n):
@@ -115,9 +124,10 @@ def replay(blocks, start, inp, t, size, distinct, n, cap, rule, price, depth, ra
     return hit, wait, where, held, live
 
 
-def run(tr, n=8, cap=5000, rule=PRICE, price=1.0, depth=2, rate=5000.0, old_queue=0.0, old_cache=0.0):
+def run(tr, n=8, cap=5000, rule=PRICE, price=1.0, depth=2, rate=5000.0, queue_every=0.0, cache_every=0.0, add_own=False):
+    pairs = np.random.default_rng(2).random((len(tr["inp"]), n)).argsort(1)[:, :2]
     hit, wait, where, held, live = replay(tr["blocks"], tr["start"], tr["inp"], tr["t"], tr["size"], tr["distinct"],
-                                    n, cap, rule, price, depth, rate, old_queue, old_cache)
+                                    n, cap, rule, price, depth, rate, queue_every, cache_every, add_own, pairs)
     work = np.bincount(where, tr["inp"] - hit, n)
     return dict(hit=hit, wait=wait, where=where, work=work, reuse=hit.sum() / tr["inp"].sum(), busiest=work.max() / work.mean(),
                 sent=np.bincount(where, minlength=n), kept=int((held > 0).sum()), cache=live, copies=held.sum() / max(1, (held > 0).sum()),
@@ -130,7 +140,7 @@ RULES = {
     "home after 2 blocks": dict(rule=HOME, depth=2),
     "shortest queue": dict(rule=PRICE, price=np.inf),
     "match - 0.3 queue": dict(rule=PRICE, price=0.3),
-    "follow (2 blocks matched, else shortest queue)": dict(rule=STICKY, depth=2),
+    "follow a match of 2 blocks": dict(rule=FOLLOW, depth=2),
 }
 
 

@@ -41,11 +41,13 @@ def test_home_is_the_first_blocks_and_nothing_else():
         assert home.setdefault(first, where[i]) == where[i]
 
 
-def test_an_old_view_of_age_zero_is_a_fresh_one_and_a_very_old_one_is_blind():
+def test_reports():
+    """Frequent reports are as good as none missing, and a router that never hears of any cache reuses by luck."""
     tr = replay.trace("mooncake-conversation")
     fresh = replay.run(tr, price=0.3)
-    assert (replay.run(tr, price=0.3, old_cache=1e-9)["where"] == fresh["where"]).all()
-    blind = replay.run(tr, price=0.3, old_cache=1e9)["reuse"]
+    assert (replay.run(tr, price=0.3, cache_every=1e-6)["where"] == fresh["where"]).mean() > 0.99
+    assert (replay.run(tr, price=0.3, queue_every=1e-6, add_own=True)["where"] == fresh["where"]).mean() > 0.99
+    blind = replay.run(tr, price=0.3, cache_every=1e9)["reuse"]
     assert abs(blind - replay.run(tr, price=np.inf)["reuse"]) < 0.02
 
 

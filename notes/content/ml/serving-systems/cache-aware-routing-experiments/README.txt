@@ -16,6 +16,7 @@ The traces are read by ../prefix-caching-experiments/traces.py.
 
 Published arrival times are multiples of 3 s, with about ten prompts at each. replay.trace moves each prompt to a
 random moment within its 3 s, in the same order (seed 1). results.json has the waits for ten seeds and for the times as
-published. All results are counts and simulated times, so the machine doesn't matter.
+published. A router that works from reports sees each server as it was at the last multiple of the interval.
+All results are counts and simulated times, so the machine doesn't matter.
 
-Run on 29 December 2026 with Python 3.13.18, numpy 2.5.5 and numba 0.68.1 on Linux.
+Run on 30 December 2026 with Python 3.13.18, numpy 2.5.5 and numba 0.68.1 on Linux.

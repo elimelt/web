@@ -7,7 +7,7 @@ import { test } from "node:test";
 import hour from "./route-hour/data.json" with { type: "json" };
 import { RULES, meters, rows, share } from "./route-hour/render.ts";
 import price from "./route-price/data.json" with { type: "json" };
-import { PRICES, START, moving, y } from "./route-price/render.ts";
+import { PRICES, QUEUE, moving, y } from "./route-price/render.ts";
 import queues from "./route-queues/data.json" with { type: "json" };
 import { SCALE } from "./route-queues/render.ts";
 
@@ -57,8 +57,8 @@ test("the price plot holds the measured waits, and its ends are the two plain ru
     if (!m) continue;
     near(price.home[i], m["home after 2 blocks"]);
     near(price.turns[i], m["in turn"]);
-    near(PRICES[START].waits[i], m["match - 0.3 queue"]);
-    near(PRICES.at(-1)!.waits[i], m["shortest queue"]);
+    near(PRICES.find((p) => p.price === 0.3)!.waits[i], m["match - 0.3 queue"]);
+    near(QUEUE.waits[i], m["shortest queue"]);
   }
   for (let k = 1; k < PRICES.length; k++) assert.ok(PRICES[k].reuse < PRICES[k - 1].reuse);
   assert.ok(y(1) > y(500) && y(500) > 0);
