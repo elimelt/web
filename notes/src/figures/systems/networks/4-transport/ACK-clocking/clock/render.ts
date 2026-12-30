@@ -3,20 +3,22 @@
 
 import { D_FAST, D_SLOW, MS, Path, SLOW_TX, type Hop, type Packet } from "./model.ts";
 
-export const START = 32 * MS; // the moment the page opens on
-export const START_WINDOW = 6;
+export const START = 26 * MS; // the moment the page opens on: the first burst is still in the strip
+export const START_WINDOW = 10;
+export const MOST = 14; // the largest window
 const SPAN = 36 * MS; // time shown in the strip
 const THICK = 40; // height of a fast pipe
 const THIN = THICK / 5;
+const BIN = 104; // height of the queue before the slow link: MOST - 1 packets fit
 const FLOOR = 126; // bottom of the pipes that carry data
 const LANE = 144; // top of the pipes that carry acknowledgements
 const EDGE = 5; // width of the bars that stand for the two machines
-const EXIT = 12; // width of the second router
+const EXIT = 12; // width of the router after the slow link
 export const HEIGHT = LANE + THICK + 4;
 
 export interface Size { width: number; router: number }
-export const NARROW: Size = { width: 350, router: 62 };
-export const WIDE: Size = { width: 656, router: 92 };
+export const NARROW: Size = { width: 350, router: 72 };
+export const WIDE: Size = { width: 656, router: 134 };
 
 const f = (v: number): string => String(Math.round(v * 10) / 10);
 const rect = (x: number, y: number, w: number, h: number, cls: string): string => `<rect class="${cls}" x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}"/>`;
@@ -40,8 +42,6 @@ function layout(s: Size): { pipes: Pipe[]; perNs: number; r1: number; r2: number
     ],
   };
 }
-
-const pipeY = (tall: boolean, top: number): number => (tall ? top : top + (THICK - THIN) / 2);
 
 /** The stretch of a pipe that a hop covers now, measured from where it went in. */
 function stretch(h: Hop | undefined, p: Pipe, now: number): [number, number] | null {
@@ -81,8 +81,10 @@ export function scene(path: Path, s: Size): string {
       const h = p.tall ? THICK : thin;
       out += rect(p.x, top + (THICK - h) / 2, p.length, h, "ac-pipe");
     }
-    out += rect(r1, top, s.router, THICK, "ac-router") + rect(r2, top, EXIT, THICK, "ac-router");
+    out += rect(r2, top, EXIT, THICK, "ac-router");
   }
+  out += rect(r1, FLOOR - BIN, s.router, BIN, "ac-router") + rect(r1, LANE, s.router, THICK, "ac-router");
+  out += `<text class="ac-label" x="${f(r1 + s.router / 2)}" y="${FLOOR - BIN - 7}" text-anchor="middle">queue</text>`;
   out += rect(0, FLOOR - THICK, EDGE, HEIGHT - FLOOR + THICK - 4, "ac-host") + rect(s.width - EDGE, FLOOR - THICK, EDGE, HEIGHT - FLOOR + THICK - 4, "ac-host");
   for (const p of path.packets) if (p.done > path.now) out += moving(p, pipes, path.now);
   // A waiting packet keeps its area: as wide as the router allows.
@@ -97,14 +99,20 @@ export function scene(path: Path, s: Size): string {
   return out;
 }
 
-export const STRIP = 46;
+export const STRIP = 94;
+const ROWS = [18, 62]; // where the two rows of the strip begin
+const MARKS = [36, 24, 12, 0]; // ms ago
 
 /** Two rows over the last 36 ms, which end now at the right edge: what left the sender, and what the slow link sent. */
 export function strip(path: Path, s: Size): string {
   const x = (t: number): number => ((t - path.now + SPAN) / SPAN) * s.width;
-  let out = "";
+  let out = MARKS.slice(1, -1).map((ago) => rect(x(path.now - ago * MS) - 0.5, ROWS[0], 1, 60, "ac-mark")).join("");
+  out += `<text class="ac-label" x="0" y="${ROWS[0] - 6}">left the sender</text><text class="ac-label" x="0" y="${ROWS[1] - 6}">crossed the slow link</text>`;
+  MARKS.forEach((ago, i) => {
+    out += `<text class="ac-label" x="${f(x(path.now - ago * MS))}" y="${STRIP - 2}" text-anchor="${i === 0 ? "start" : ago ? "middle" : "end"}">${i === 0 ? `${ago} ms ago` : ago || "now"}</text>`;
+  });
   for (const p of path.packets) {
-    for (const [i, y] of [[0, 0], [1, STRIP - 16]] as const) {
+    for (const [i, y] of [[0, ROWS[0]], [1, ROWS[1]]] as const) {
       const hop = p.data[i];
       if (!hop || hop.at >= path.now) continue;
       const a = Math.max(0, x(hop.at));
@@ -122,7 +130,7 @@ export function reading(path: Path): Reading {
   return {
     busy: `${Math.min(100, Math.round(busy * 100))}%`,
     waiting: String(path.waiting().length),
-    trip: `${(path.trip / MS).toFixed(1)} ms`,
+    trip: path.trip ? `${(path.trip / MS).toFixed(1)} ms` : "none yet",
   };
 }
 
@@ -137,14 +145,12 @@ const svg = (cls: string, part: string, s: Size, h: number, body: string): strin
 export function render(): string {
   const p = opening();
   const r = reading(p);
-  return `<div class="ac-path"><dl class="ac-read"><div><dt>slow link busy</dt><dd data-part="busy">${r.busy}</dd></div><div class="ac-w"><dt>waiting for it</dt><dd data-part="waiting">${r.waiting}</dd></div><div><dt>round trip</dt><dd data-part="trip">${r.trip}</dd></div></dl>
+  return `<div class="ac-path"><dl class="ac-read"><div><dt>slow link busy</dt><dd data-part="busy">${r.busy}</dd></div><div class="ac-w"><dt>waiting for it</dt><dd data-part="waiting">${r.waiting}</dd></div><div><dt>last round trip</dt><dd data-part="trip">${r.trip}</dd></div></dl>
 ${svg("ac-narrow", "scene-n", NARROW, HEIGHT, scene(p, NARROW))}${svg("ac-wide", "scene-w", WIDE, HEIGHT, scene(p, WIDE))}
 <p class="ac-ends" aria-hidden="true"><span>sender</span><span>slow link, <span data-part="rate">10</span> Mbit/s</span><span>receiver</span></p></div>
-<div class="ac-past"><p>In the last 36 ms, packets left the sender</p>
-${svg("ac-narrow", "strip-n", NARROW, STRIP, strip(p, NARROW))}${svg("ac-wide", "strip-w", WIDE, STRIP, strip(p, WIDE))}
-<p>and crossed the slow link, <span data-part="slot">1.2</span> ms each</p></div>
-<div class="ac-keys"><label class="ac-window">Window <input type="range" name="window" min="1" max="14" value="${START_WINDOW}" disabled> <output name="size">${START_WINDOW}</output></label>
+<div class="ac-past">${svg("ac-narrow", "strip-n", NARROW, STRIP, strip(p, NARROW))}${svg("ac-wide", "strip-w", WIDE, STRIP, strip(p, WIDE))}</div>
+<div class="ac-keys"><label class="ac-window">Window <input type="range" name="window" min="1" max="${MOST}" value="${START_WINDOW}" disabled> <output name="size">${START_WINDOW}</output></label>
+<button type="button" name="play" class="ac-play" disabled>Pause</button>
 <label><input type="checkbox" name="half" disabled> slow link at half its rate</label>
-<button type="button" name="hold" disabled>Hold the ACKs for 6 ms</button>
-<button type="button" name="play" class="ac-play" disabled>Pause</button></div>`;
+<button type="button" name="hold" disabled>Hold the ACKs for 6 ms</button></div>`;
 }

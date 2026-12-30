@@ -3,7 +3,7 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { Path, settled } from "./model.ts";
-import { NARROW, WIDE, opening, reading, scene, strip } from "./render.ts";
+import { NARROW, START_WINDOW, WIDE, opening, reading, scene, strip } from "./render.ts";
 
 const SLOWDOWN = 300;
 const IDLE = 45_000; // ms without an action before the clock stops
@@ -35,7 +35,6 @@ define("ack-clock", (root) => {
     set("trip", r.trip);
     set("size", String(path.window));
     set("rate", half.checked ? "5" : "10");
-    set("slot", half.checked ? "2.4" : "1.2");
     set("play", running ? "Pause" : "Play");
   };
   const frame = (t: number) => {
@@ -95,13 +94,13 @@ define("ack-clock", (root) => {
   draw();
 
   return {
-    /** A number: that window; one above ten is raised from ten. "half", "hold": that happens to a window of ten. */
+    /** "start": the first packet leaves now. A number: that window, raised or lowered from ten. "half", "hold": that happens to a window of ten, "hold14" to one of 14. */
     apply(state) {
-      const w = Number(state) || 10;
-      path = settled(Math.min(w, 10));
+      const w = state === "hold14" ? 14 : Number(state) || START_WINDOW;
+      path = state === "start" ? new Path(w) : settled(state === "hold14" ? w : START_WINDOW);
       half.checked = state === "half";
       if (half.checked) path.setHalf(true);
-      if (state === "hold") path.hold();
+      if (state.startsWith("hold")) path.hold();
       path.setWindow(w);
       windowInput.value = String(w);
       act();

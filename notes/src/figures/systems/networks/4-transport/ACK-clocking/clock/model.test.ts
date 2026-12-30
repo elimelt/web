@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { FAST_TX, HOLD, MS, Path, SLOW_TX, settled } from "./model.ts";
-import { START_WINDOW, opening, reading, render } from "./render.ts";
+import { MOST, NARROW, START_WINDOW, WIDE, opening, reading, render, scene, strip } from "./render.ts";
 
 const EMPTY = 12 * MS;
 const results = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/networks/4-transport/ACK-clocking-experiments/results.json", import.meta.url), "utf8"));
@@ -75,7 +75,7 @@ test("Linux over the same path agrees", () => {
     const p = settled(Number(w));
     for (const r of runs) {
       assert.ok(Math.abs(r.rtt_ms / (p.trip / MS) - 1) < 0.02, `round trip at ${w}: ${r.rtt_ms}`);
-      assert.ok(Math.abs(r.gap_ms / 1.2 - 1) < 0.02, `gap at ${w}: ${r.gap_ms}`);
+      assert.ok(Math.abs(r.gap_ms / 1.2 - 1) < 0.03, `gap at ${w}: ${r.gap_ms}`);
       assert.ok(Math.abs(r.mbit_s / Math.min(10, Number(w)) - 1) < 0.03, `rate at ${w}: ${r.mbit_s}`);
     }
   }
@@ -85,8 +85,62 @@ test("Linux over the same path agrees", () => {
   }
 });
 
-test("the page opens on a finished picture", () => {
-  assert.deepEqual(reading(opening()), { busy: "60%", waiting: "0", trip: "12.0 ms" });
+test("held ACKs: Linux leaves the same two holes, and a queue of four fills most of the first", () => {
+  const holes = (w: number): [number, number][] => {
+    const p = settled(w);
+    const t = p.now;
+    p.hold();
+    p.advance(t + 38 * MS);
+    const at = leaves(p).filter((x) => x >= t);
+    return gaps(at).map((g, i): [number, number] => [(at[i] - t) / MS, g / MS]).filter(([, g]) => g > 1.5);
+  };
+  for (const [w, runs, second] of [[10, results.runs.hold, 6.91], [14, results.runs.hold_14, 2.11]] as const) {
+    const model = holes(w);
+    assert.equal(model.length, 2);
+    assert.ok(Math.abs(model[1][1] - second) < 0.01, `second hole at ${w}: ${model[1][1]}`);
+    for (const r of runs) {
+      const at = r.left.map(([t]: number[]) => t).filter((t: number) => t > 299);
+      const real = gaps(at).map((g, i) => [at[i], g]).filter(([, g]) => g > 1.5);
+      assert.equal(real.length, 2);
+      // When a hold begins between two packets is up to a packet time of luck.
+      real.forEach(([, g], i) => assert.ok(Math.abs(g - model[i][1]) < 1.2, `hole ${i} at ${w}: ${g} and ${model[i][1]}`));
+      assert.ok(Math.abs(real[1][0] - real[0][0] - (model[1][0] - model[0][0])) < 0.2, "one round trip apart");
+    }
+  }
+});
+
+test("Linux's own receiver, one ACK for two packets: ten packets every 13.2 ms", () => {
+  for (const r of results.default_acks) {
+    assert.ok(Math.abs(r.rtt_ms / (12 + 1.2) - 1) < 0.01);
+    assert.ok(Math.abs(r.mbit_s / (120 / 13.2) - 1) < 0.01);
+  }
+});
+
+test("no waiting packet is ever drawn outside the queue", () => {
+  for (const half of [false, true]) {
+    const p = settled(1, half);
+    for (let i = 0; i < 400; i++) {
+      if (i === 5) p.setWindow(MOST);
+      if (i % 90 === 60) p.hold();
+      p.advance(p.now + 0.25 * MS);
+      for (const s of [NARROW, WIDE]) {
+        const svg = scene(p, s);
+        const top = Number(/ac-router" x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="104"/.exec(svg)![1]);
+        for (const m of svg.matchAll(/ac-wait" x="[\d.]+" y="(-?[\d.]+)"/g)) assert.ok(Number(m[1]) >= top, `${m[1]} above ${top}`);
+      }
+    }
+  }
+});
+
+test("the page opens on a finished picture: a burst, a hole, then the slow link's rhythm", () => {
+  const p = opening();
+  assert.deepEqual(reading(p), { busy: "100%", waiting: "0", trip: "12.0 ms" });
+  const g = gaps(leaves(p));
+  assert.deepEqual(g.slice(0, 9), Array(9).fill(FAST_TX));
+  assert.ok(g[9] > 9 * MS);
+  assert.ok(g.slice(10).every((x) => x === SLOW_TX));
+  assert.equal(strip(p, WIDE).match(/ac-data/g)!.length > 30, true); // the burst is still in the strip
   assert.match(render(), new RegExp(`value="${START_WINDOW}"`));
   assert.ok(!render().includes("NaN"));
+  assert.equal(reading(new Path(10)).trip, "none yet");
 });

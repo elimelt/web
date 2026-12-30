@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Set the window of a sender and watch where its packets are on a path with one slow link. See how acknowledgements give the sender that link's rhythm, why a window that is too large only makes packets wait, and what happens when the acknowledgements come in a bunch.
+description: Set the window of a sender and watch its packets cross a path with one slow link. See how the acknowledgements bring that link's rhythm back to the sender, why a window that is too large only makes packets wait, and what happens when the acknowledgements come in a bunch or not at all.
 sources:
   - title: "Jacobson (1988), Congestion Avoidance and Control, with Karels, revised"
     url: https://ee.lbl.gov/papers/congavoid.pdf
@@ -23,6 +23,9 @@ sources:
   - title: "RFC 5681: TCP Congestion Control"
     url: https://www.rfc-editor.org/rfc/rfc5681
     type: spec
+  - title: "RFC 3449: TCP Performance Implications of Network Path Asymmetry"
+    url: https://www.rfc-editor.org/rfc/rfc3449
+    type: spec
   - title: "RFC 8289: Controlled Delay Active Queue Management"
     url: https://www.rfc-editor.org/rfc/rfc8289
     type: spec
@@ -32,77 +35,84 @@ sources:
   - title: "Cardwell, Cheng, Gunn, Yeganeh and Jacobson (2016), BBR: Congestion-Based Congestion Control"
     url: https://queue.acm.org/detail.cfm?id=3022184
     type: paper
+  - title: "Linux v6.18, tcp_output.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c
+    type: code
   - title: "CSE 461: Computer Networks, University of Washington"
     url: https://courses.cs.washington.edu/courses/cse461/
     type: lecture
 ---
 
-Somewhere on the way to a server is a link that needs 1.2 ms for each packet. A Linux machine with a far faster link of its own starts sending a file across it. Its first ten packets leave at once. From then on, one leaves every 1.2 ms.
+Somewhere on the way to a server is a link that needs 1.2 ms for each packet. A Linux machine with a far faster link of its own starts sending a file across it, set to keep ten packets on the way. Ten leave together. For 12 ms nothing follows, and from then on one leaves every 1.2 ms.
 
-Nobody told the sender that number, and it doesn't try to match it. It follows one rule: keep a fixed number of packets on the way, its **window**. For every packet that is acknowledged, it may send one more.
+Nobody told the sender that number. It follows one rule: a new packet may go only when an old one has been acknowledged. So the number on the way stays the same, and that number is its **window**. Real TCP also changes the window as it goes. Here it stays where you set it.
 
-Here is such a path, 300 times slower than real. A thick pipe is a fast link and the thin one is slow, so the same packet is short in one and long in the other. The black bars coming back are the acknowledgements (ACKs).
+This is the path, 300 times slower than real. The thick pipes are fast links and the thin one is slow, so a packet is short in one and long in the other. The thin bars coming back are the acknowledgements (ACKs).
 
 <AckClock id="path" />
 
-Follow the gaps. The slow link lets one packet out every 1.2 ms. On the fast link behind it they could follow each other more closely, but nothing makes them catch up, so they reach the receiver 1.2 ms apart.
+Let the first ten <Try on="path" do="start">leave once more</Try> and follow the gaps. They queue before the slow link, which lets one through every 1.2 ms. On the fast link after it they keep that distance, because they all travel at the same speed.
 
-The receiver answers each one, and the ACKs come home 1.2 ms apart too. Where there was time for a packet, there is [time for its much smaller ACK](https://ee.lbl.gov/papers/congavoid.pdf), so the slow link doesn't change the gaps on the way back.
+The receiver answers each one, so the ACKs set out 1.2 ms apart too. A gap in which the slow link could send a whole packet is [long enough for an ACK](https://ee.lbl.gov/papers/congavoid.pdf), which is much smaller. No ACK has to wait for another on the way back, and the gaps survive.<Side>Unless the way back is far slower than the way out, as on some [asymmetric lines](https://www.rfc-editor.org/rfc/rfc3449#section-3.1), where that link sets the rhythm.</Side>
 
-Each ACK lets one packet go, and the sender has the slow link's rhythm. This is the **ACK clock**. Jacobson and Karels, who drew such a picture in 1988, called a protocol that works this way *self-clocking*.
+The slowest link has set the gaps, and the ACKs carry them home to the sender, where each one lets a packet go. This is the **ACK clock**. Jacobson and Karels, who drew such a picture in 1988, wrote of *self-clocking*.<Side>If the receiving program is slower still, its buffer fills, and the sender goes on only [as fast as the program reads](/systems/networks/4-transport/flow-control).</Side>
 
-The window of 6 still leaves the slow link idle 40% of the time. Raise it until the link is always busy, and then go on raising it.
+At ten, the slow link is always busy and nothing waits for it. Guess what six would change, and fourteen. Then move the slider.
 
 ## Past ten, they only wait
 
-This path holds <Try on="path" do="10">ten packets</Try>, because ten times 1.2 ms make up the 12 ms that one needs to go there and its ACK to come back. That amount is the path's [bandwidth-delay product](/systems/networks/0-foundation/3-performance). Up to there, every packet you add to the window fills a part of the idle time.
+An empty round trip on this path takes 12 ms, in which the slow link can send ten packets. Those ten are its [bandwidth-delay product](/systems/networks/0-foundation/3-performance).
 
-With <Try on="path" do="14">a window of 14</Try>, four packets <Key c="orange">wait at the slow link</Key>. They stay for as long as the transfer lasts. A packet leaves the queue every 1.2 ms, but its ACK then lets one new packet go, and that one joins the queue. This is a [standing queue](https://www.rfc-editor.org/rfc/rfc8289#section-3). It adds 4.8 ms to every round trip and gains nothing.<Side>The same holds for any system with a [fixed number of jobs](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis) in it: once its slowest part is always busy, more jobs only wait longer.</Side>
+With <Try on="path" do="6">a window of 6</Try>, the packets still leave 1.2 ms apart, but after six the sender has to wait, and the slow link stands idle for 4.8 of every 12 ms. The clock can't close that hole, because nothing on this path pushes packets closer together. Each packet you add to the window fills 1.2 ms of it.
 
-Linux on the same path does what the picture says:
+With <Try on="path" do="14">a window of 14</Try>, <Key c="orange">four packets wait</Key> before the slow link for as long as the transfer lasts. Whenever one leaves the queue, the ACK that comes back for it lets a new one go, which joins the queue at the back. Such a [standing queue](https://www.rfc-editor.org/rfc/rfc8289#section-3) makes every round trip 4.8 ms longer and the transfer no faster.<Side>The same holds for any system with a [fixed number of jobs](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis) in it.</Side>
 
-| Window | Packets leave | Hole in each trip | Round trip | Throughput |
-| --- | --- | --- | --- | --- |
-| 3 | 1.2 ms apart | 9.7 ms | 12.0 ms | 3.0 Mbit/s |
-| 6 | 1.2 | 6.0 | 12.0 | 6.0 |
-| 10 | 1.2 | none | 12.0 | 10.0 |
-| 16 | 1.2 | none | 19.2 | 10.0 |
-| 30 | 1.2 | none | 36.0 | 10.0 |
+Linux gives the same numbers on such a path:
 
-The spacing is the same in every row. The window decides how many packets are under way, and the clock how far apart they leave.
+| Window | Gap, ms | Round trip, ms | Mbit/s |
+| --- | --- | --- | --- |
+| 6 | 1.2 | 12.0 | 6.0 |
+| 10 | 1.2 | 12.0 | 10.0 |
+| 14 | 1.2 | 16.8 | 10.0 |
+| 30 | 1.2 | 36.0 | 10.0 |
+
+The window decides how many packets are on the way, and the clock how far apart they leave.
 
 ## The link slows down
 
-Now let <Try on="path" do="half">the slow link drop to half its rate</Try>, with a window of 10. No packet is lost and no message is sent. But each packet now takes 2.4 ms on the link, so the ACKs come every 2.4 ms, and so do the sender's packets. On Linux the first long gap began 10 ms after the link had slowed down.
+Now let <Try on="path" do="half">the slow link drop to half its rate</Try>, with a window of 10. Nobody tells the sender. But each packet now takes 2.4 ms on the link, so the ACKs come home 2.4 ms apart, and the sender's next packets leave the same way. On Linux this began 10 ms after the change, the time that the first wider gap needs to reach the receiver and come back.
 
-The clock corrected the speed and left the amount alone. Ten packets are still under way on a path that now holds five or six, so the rest wait, and a round trip takes 24 ms. Taking them back is the job of [congestion control](/systems/networks/4-transport/TCP), which changes the window.
-
-Idle time stays as well. With <Try on="path" do="6">a window of 6</Try>, the hole behind the sixth packet comes round again on every trip. A slow link can push packets apart, but nothing on the way pushes them together. Only a larger window fills the hole.
-
-And the clock follows links, not programs. An ACK reports that a packet arrived, even if the program it was meant for has stopped reading. How much room is left there is [another number in the ACK](/systems/networks/4-transport/flow-control).
+The sender is now as slow as the link, but it still has ten packets on the way. At the new rate an empty round trip takes 13.2 ms, in which the link can send only five or six. The others wait, and a round trip takes 24 ms. Making the window smaller is the job of [congestion control](/systems/networks/4-transport/TCP#now-you-are-the-sender).
 
 ## When the ACKs come in a bunch
 
-The rhythm lives in the gaps between ACKs, and the way back can spoil them. <Try on="path" do="hold">Hold the ACKs up</Try> for 6 ms and let them go together. The sender takes each one for permission. Packets that should have left over 6 ms go out back to back, at the speed of its own link, and pile up at the slow one.
+The rhythm exists only as gaps between ACKs, and the way back can spoil them. <Try on="path" do="hold">Hold the ACKs up</Try> for 6 ms and let them go together. Each one allows a packet, so about six packets go out back to back and pile up before the slow link. If the queue there is short, some of them are lost.
 
-It heals by itself. The slow link spaces the burst out again, and one round trip after it the packets leave 1.2 ms apart.
+One round trip later the sender pauses again. While the ACKs were held, the slow link ran out of packets, and this hole has now come home. The link itself still has the burst to work through, so it doesn't stop a second time, and then the even gaps are back.
 
-It isn't free, though. The link stood idle while the ACKs were stuck. With a window of 14, the four waiting packets would have covered most of that time. And the burst needs room: if the queue before the slow link is short, part of it is lost.
+Here a standing queue helps. With <Try on="path" do="hold14">a window of 14</Try>, the four waiting packets keep the link busy for most of that time. On Linux it stood idle for 0.9 ms instead of 5.6.
 
-This happens where ACKs share a queue with data going the other way. They wait behind the large packets, close up, and leave [one ACK's length apart](https://groups.csail.mit.edu/ana/Publications/PubPDFs/Observations%20on%20the%20Dynamics%20of%20a%20Congestion%20Control%20Algorithm.pdf) instead of one packet's. Zhang, Shenker and Clark named it *ACK compression* in 1991. Cellular, Wi-Fi and cable networks also [hold ACKs back and send several together](https://queue.acm.org/detail.cfm?id=3022184).
+Real paths have several reasons for bunches:
 
-A milder bunching is normal. Most receivers acknowledge [every second packet](https://www.rfc-editor.org/rfc/rfc5681#section-4.2), so each ACK lets two go at once, and on Linux the packets then left in pairs. A window of 10 reached only 9 Mbit/s on this path, because each ACK had to wait for the second packet of its pair.
+- **ACKs queue** behind data going the other way. They close up there, and leave [one ACK's sending time apart](https://groups.csail.mit.edu/ana/Publications/PubPDFs/Observations%20on%20the%20Dynamics%20of%20a%20Congestion%20Control%20Algorithm.pdf) (*ACK compression*).
+- **Networks collect ACKs.** Cellular, Wi-Fi and cable networks often [send several together](https://queue.acm.org/detail.cfm?id=3022184).
+- **Receivers send fewer.** The standard asks for an ACK for [at least every second full packet](https://www.rfc-editor.org/rfc/rfc5681#section-4.2), and each of those lets two packets go. A lost ACK does the same, because the next one also confirms the packet before.<Side>With Linux's default receiver, a window of 10 reached only 9 Mbit/s here. The ACK for a packet waits 1.2 ms until the next has come, and a window that only just fills the path can't cover that.</Side>
+- **Senders save work.** Linux may wait until [a third of the window](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L2366) is free and send that at once.
 
-At the start of a connection, [after a pause](https://www.rfc-editor.org/rfc/rfc5681#section-4.1) and after a timeout, there are no ACKs at all. A sender with a large window would put all of it on the path in one burst. [Slow start](/systems/networks/4-transport/TCP) begins with a few packets instead and lets two go for each ACK, so they reach the slow link at most twice as fast as it can pass them on.
+## Sending without a clock
 
-The other way out is a timer. **Pacing** sends the packets evenly, whenever the ACKs come. QUIC senders [must pace or limit their bursts](https://www.rfc-editor.org/rfc/rfc9002#section-7.7) in another way, and the suggested pace is the window spread over the measured round trip. [BBR](https://queue.acm.org/detail.cfm?id=3022184) paces every packet at the rate it has seen the slow link deliver. Both have to work out a number that the ACK clock doesn't need.
+At the start of a connection and after a long pause, no ACKs are coming. A large window would leave in one burst, so after a pause TCP should [go back to a small one](https://www.rfc-editor.org/rfc/rfc5681#section-4.1). [Slow start](/systems/networks/4-transport/TCP#each-ack-lets-more-go) then lets two packets go for each ACK. Since the ACKs come at the slow link's rate, the sender is on average [at most twice as fast](https://ee.lbl.gov/papers/congavoid.pdf) as the path can deliver.
+
+The other way to space packets is a timer. With **pacing** they leave evenly even if the ACKs come in bunches. The sender still has to find its window, and the timer needs a rate too. [QUIC's specification](https://www.rfc-editor.org/rfc/rfc9002#section-7.7) suggests the window divided by the round trip, times a little more than one. [BBR](https://queue.acm.org/detail.cfm?id=3022184) measures how fast the path delivers and paces around that rate, at times above it to look for more, then below it to empty the queue.
 
 <details>
 <summary>How this was made</summary>
 
-**The figure** is a simulation. All packets have 1,500 bytes, the fast links carry 50 Mbit/s, the slow one 10, and no queue is ever full. The window is fixed, and there is one ACK of 40 bytes per packet.
+**The figure** is a simulation. All packets have 1,500 bytes, the fast links carry 50 Mbit/s, the slow one 10, and no queue is ever full. There is one ACK of 40 bytes per packet.
 
-**The Linux runs** went over the same path, played by [a small program](/systems/networks/4-transport/ACK-clocking-experiments/wire.py) between two network namespaces on Linux 6.18. [record.py](/systems/networks/4-transport/ACK-clocking-experiments/record.py) fixes the congestion window through the route, turns segmentation offload off, and lets tcpdump note when packets leave the sender. The receiver was set to acknowledge every packet, except in the runs with Linux's default. Each number is the median of three runs, and those differed by less than 1%. [All results](/systems/networks/4-transport/ACK-clocking-experiments/results.json). The figure's tests compare it with these runs.
+**The Linux runs** went over the same path, played by [a small program](/systems/networks/4-transport/ACK-clocking-experiments/wire.py) between two network namespaces on Linux 6.18. [record.py](/systems/networks/4-transport/ACK-clocking-experiments/record.py) locks the congestion window through the route, turns segmentation offload off, and lets tcpdump note when packets leave the sender. The receiver was set to acknowledge every packet, except in the runs with Linux's default.
+
+Each number is the median of three runs, which differed by 2% at most, or by 0.5 ms for the idle times. An idle time is the sender's second pause minus one packet time. [All results](/systems/networks/4-transport/ACK-clocking-experiments/results.json). The figure's tests compare it with these runs.
 
 Not measured: a real slow link, and other traffic on the path.
 
