@@ -8,9 +8,9 @@ const GAP = 0.5; // between turns, in rows
 export const START: Core = { rule: "values", width: 2, window: 16 };
 
 export const RULES: [Rule, string][] = [
-  ["listing", "the lines above it"],
-  ["names", "registers in use"],
-  ["values", "its own inputs only"],
+  ["listing", "in order"],
+  ["names", "out of order, no renaming"],
+  ["values", "out of order, renaming"],
 ];
 export const LOOP_NAMES: [Loop, string][] = [
   ["list", "a linked list"],
@@ -18,10 +18,10 @@ export const LOOP_NAMES: [Loop, string][] = [
 ];
 const KEYS: [Reason, string][] = [
   ["value", "its input arrived"],
-  ["name", "a register came free"],
-  ["line", "the line above had started"],
-  ["window", "a place came free"],
-  ["none", "nothing was missing"],
+  ["name", "its result register came free"],
+  ["line", "the instruction before it had started"],
+  ["window", "a window entry came free"],
+  ["none", "it entered (no wait)"],
 ];
 
 const pct = (x: number) => `${+x.toFixed(3)}%`;
@@ -51,21 +51,21 @@ export function pieces(loop: Loop, core: Core) {
 
 function label(l: Life, text: string): string {
   const [, writes, reads] = text.match(/ld (x\d), 0\((x\d)\)/)!;
-  return { value: `needs ${reads}`, name: `${writes} in use`, line: "line above", window: "no room", none: "" }[l.why];
+  return { value: `needs ${reads}`, name: `${writes} in use`, line: "in order", window: "no room", none: "" }[l.why];
 }
 
 const WHY: Record<Reason, string> = {
   value: "when its address arrived",
-  name: "when the turn before it was done with <code>x1</code>",
-  line: "after every line above it",
+  name: "when the previous iteration was done with <code>x1</code>",
+  line: "after every instruction before it",
   window: "when the oldest instruction left",
-  none: "as soon as it was inside",
+  none: "as soon as it had entered",
 };
 
 export function said(loop: Loop, core: Core): string {
   const { cycles, lives } = pieces(loop, core);
   const at = 3 * LOOPS[loop].length;
-  return `<b>${cycles} cycles.</b> The load of turn four starts in cycle ${lives[at].start}, ${WHY[lives[at].why]}.`;
+  return `<b>${cycles} cycles.</b> The load of iteration four starts in cycle ${lives[at].start}, ${WHY[lives[at].why]}.`;
 }
 
 export function plotHtml(loop: Loop, core: Core, ghost: boolean): string {
@@ -97,15 +97,16 @@ const slider = (name: string, value: number) =>
 const frame = (controls: string, loop: Loop, core: Core, ghost: boolean) =>
   `<div class="og-controls">${controls}</div><p class="og-said" data-part="said" aria-live="polite">${said(loop, core)}</p><div data-part="plot">${plotHtml(loop, core, ghost)}</div><p class="og-legend" data-part="legend">${legendHtml(loop, core)}</p>`;
 
-export const readingsHtml = () => frame(radios("og-rule", "An instruction waits for", RULES, START.rule) + slider("og-window", START.window), "records", START, true);
+export const readingsHtml = () => frame(radios("og-rule", "Execution", RULES, START.rule) + slider("og-window", START.window), "records", START, true);
 
-/** The same loop once more, where the text is about the window alone. */
-export const windowHtml = () => frame(slider("ow-window", START.window), "records", START, false);
+/** The same loop with the window as the only control. It opens at 12, the largest window that delays a miss. */
+const WINDOW_START: Core = { ...START, window: 12 };
+export const windowHtml = () => frame(slider("ow-window", WINDOW_START.window), "records", WINDOW_START, false);
 
 export const CORES_START: Core = { rule: "values", width: 2, window: 8 };
 export const coresHtml = () =>
   frame(
-    radios("oc-loop", "Loop", LOOP_NAMES, "list") + radios("oc-width", "Instructions a cycle", [["2", "2"], ["4", "4"]], "2") + slider("oc-window", CORES_START.window),
+    radios("oc-loop", "Loop", LOOP_NAMES, "list") + radios("oc-width", "Instructions per cycle", [["2", "2"], ["4", "4"]], "2") + slider("oc-window", CORES_START.window),
     "list",
     CORES_START,
     false,
