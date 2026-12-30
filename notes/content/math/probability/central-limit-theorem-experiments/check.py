@@ -120,6 +120,7 @@ M = abs(ramp.deriv(3)(u)).max()
 c = (1 + 2 * sqrt(2 / pi)) / 6 * M
 d = (3 * c * sqrt(2 * pi)) ** 0.25
 print(f"error <= d/sqrt(2 pi) + {c:.1f} b/d^3, least at d = {d:.2f} b^(1/4): {d / sqrt(2 * pi) + c / d**3:.2f} b^(1/4)")
+print(f"the bound 25 b^(1/4) for 100 fair flips, b = 0.1: {25 * 0.1 ** 0.25:.1f}")
 # The exchange itself, by quadrature: parts +-1/sqrt n, h = cos (|h'''| <= 1).
 for n in (4, 16, 64):
     x = 1 / sqrt(n)
