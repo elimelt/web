@@ -38,13 +38,13 @@ add a2, a3, a2      F  D  -  X  M  W
 
 The letters are the five steps of the [[isa-datapath-control|datapath]], one cycle each: fetch the instruction, decode it and read its registers, execute, access memory, write back. Up to five instructions are in progress at once, and the clock period only has to cover the [[static-timing-analysis|slowest stage]]. The dash is a **bubble**, a cycle in which the execute stage is idle.
 
-Bubbles are caused by **hazards**. In a **data hazard**, a register value is not ready when an instruction needs it. In a **control hazard**, the address of the next instruction is not ready. In a **structural hazard**, two instructions need the same unit, such as one memory port for a fetch and a load. Separate instruction and data caches remove that one.
+Bubbles are caused by **hazards**. In a **data hazard**, a register value is not ready when an instruction needs it. In a **control hazard**, the address of the next instruction is not ready. In a **structural hazard**, two instructions need the same unit, such as one memory port for a fetch and a load. Separate instruction and data caches remove that example.
 
 <span id="ready-minus-wanted"></span>
 
 ## Counting the bubbles of a hazard
 
-For a data or control hazard, take a pair of instructions and call the cycle that fetches the first one cycle 1. Its result is *ready* in the first cycle that can use it. The second instruction starts *d* cycles later.<Side>If another bubble falls between the two, it counts toward *d*.</Side> If it needs the value in its stage *N*, the value is *wanted* in cycle *N* + *d*.
+Consider two instructions, the first fetched in cycle 1 and the second *d* cycles later.<Side>Another bubble between the two counts toward *d*.</Side> The first one's result is *ready* in the first cycle that can use it. If the second needs it in stage *N*, the result is *wanted* in cycle *N* + *d*.
 
 $$
 \text{bubbles} = \max(0,\ \text{ready} - (N + d))
@@ -56,15 +56,17 @@ $$
 | `add`, its sum forwarded | 4 | 3 + 1 | 0 |
 | `lw`, its value forwarded | 5 | 3 + 1 | 1 |
 
-Without forwarding, the sum is written back in cycle 5, and the second instruction reads it in decode during that same cycle.<Side>This assumes registers that are written in the first half of a cycle and read in the second. Without that, ready is 6.</Side> The sum already exists at the end of cycle 3. A **forwarding** path takes it directly to the input of the ALU, so it is ready one cycle earlier and wanted one stage later.
+Without forwarding, the sum is written back in cycle 5, and the second instruction reads it in decode during that same cycle.<Side>This assumes registers that are written in the first half of a cycle and read in the second. Without that, ready is 6.</Side>
 
-A loaded value is forwarded too, but it leaves memory only at the end of cycle 4. Its bubble can be removed only by a larger *d*.<Side>Writes cannot conflict here, because they happen in program order. Where instructions may finish out of order, a late write can overwrite a newer one, and the core has to [[out-of-order-execution|rename registers]].</Side>
+The sum already exists at the end of cycle 3. A **forwarding** path takes it directly to the input of the ALU, so it is ready one cycle earlier and wanted one stage later.
+
+A forwarded load still costs one bubble, which only a larger *d* removes.<Side>Writes cannot conflict here, because they happen in program order. A core that finishes instructions out of order [[out-of-order-execution|renames registers]] so that a late write cannot overwrite a newer one.</Side>
 
 <span id="fill-the-gap"></span>
 
 ## Reordering code around a load
 
-The loop in the figure sums an array and loses one cycle after the load and two after the branch. Placing the `addi` <Try on="chart" do="between 2 1">between the load and the `add`</Try> removes the first loss, because the `addi` does not use the loaded value. Clang 18 at `-O2` puts it there too. Above the load, where the load's offset becomes -4 to compensate, it saves nothing.
+The loop in the figure sums an array. It has one bubble after the load and two after the branch. Placing the `addi` <Try on="chart" do="between 2 1">between the load and the `add`</Try> removes the first, because the `addi` does not use the loaded value. Clang 18 at `-O2` puts it there too. Above the load, where the load's offset becomes -4 to compensate, it saves nothing.
 
 <ReadyWanted id="chart" />
 
@@ -74,21 +76,21 @@ With the `addi` there and <Try on="chart" do="between 2 2">two cycles in memory<
 
 ## Control hazards and pipeline depth
 
-The next instruction's address follows the same rule (the orange arrow). Every instruction needs its own address in stage 1, where it is fetched. The `bne` compares its registers in execute, so the next address is ready in cycle 4 and wanted in cycle 1 + 1, which costs two bubbles.
+The same formula applies to the next instruction's address (the orange arrow). An instruction needs its own address in stage 1, where it is fetched. The `bne` compares its registers in execute, so the next address is ready in cycle 4 and wanted in cycle 1 + 1, which costs two bubbles.
 
-Designers add stages between fetch and decode to shorten each one and raise the clock frequency. Every added stage raises the cost of a branch: with <Try on="chart" do="below 5 1">five cycles from fetch to decode</Try>, it is five bubbles. The load's cost stays at one, because the loaded value is both produced and used after the new stages.
+Designers add stages between fetch and decode to shorten each one and raise the clock frequency. Every added stage adds a bubble to each branch: with <Try on="chart" do="below 5 1">five cycles from fetch to decode</Try>, there are five. The load still costs one, because the loaded value is both produced and used after the new stages.
 
-A compiler cannot fill the bubbles after a branch as it does after a load, because every instruction needs an address.<Side>Some older instruction sets had a branch delay slot: the instruction after a branch always ran, whichever way the branch went. RISC-V [has no such slot](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc?plain=1#L391).</Side>
+A compiler cannot fill the bubbles after a branch by moving another instruction there, because that instruction's address would have to be known too.<Side>Some older instruction sets had a branch delay slot: the instruction after a branch always ran. RISC-V [has no such slot](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc?plain=1#L391).</Side>
 
-Processors therefore predict the address. Fetch continues at the predicted address, and execute checks it. A correct prediction costs nothing. After a wrong one, the instructions fetched since are cancelled before they write a register or memory, which here costs as many bubbles as waiting.<Side>Cancelled instructions can still leave traces in the caches, which [[speculative-execution|Spectre]] reads.</Side>
+Processors therefore predict the address and continue fetching there, and execute checks it. A correct prediction adds no bubbles. After a wrong one, the instructions fetched since are cancelled before they write a register or memory, which here costs as many bubbles as waiting.<Side>Cancelled instructions can still leave traces in the caches, which [[speculative-execution|Spectre]] reads.</Side>
 
-Static prediction needs no memory. A branch that jumps backwards probably closes a loop, so it is predicted taken, and the others not taken. The RISC-V manual tells compilers to [assume this scheme](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc?plain=1#L555). On the seven programs traced below it mispredicts 22 times per 1000 instructions. A kilobyte of memory reduces that to 5 (both geometric means).
+Static prediction needs no memory. A branch that jumps backwards probably closes a loop, so it is predicted taken, and the others not taken. The RISC-V manual tells compilers to [assume this scheme](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc?plain=1#L555). On the seven programs traced below it mispredicts 22 times per 1000 instructions. A 1 KB table of 2-bit counters reduces that to 5 (both geometric means).
 
 <span id="remember-what-it-did-last-time"></span>
 
 ## One-bit and two-bit predictors
 
-A 1-bit predictor keeps the last outcome of each branch and predicts the same again. For a loop that runs repeatedly, with a branch taken seven times and then not taken, two of every eight predictions are wrong. The exit is mispredicted and flips the bit, so the next run starts with another misprediction.
+A 1-bit predictor keeps the last outcome of each branch and predicts the same again. Consider a loop that runs repeatedly, with a branch taken seven times and then not taken. The exit is mispredicted and flips the bit, so the first branch of the next run is mispredicted too.
 
 A **2-bit counter** moves up when the branch is taken and down when it is not, stops at 0 and 3, and predicts taken from 2 up. The exit moves it from 3 to 2, which still predicts taken, so only the exit is mispredicted.
 
@@ -98,23 +100,23 @@ outcome    T T T T T T T N  T T T T T T T N
 2 bits                   x                x
 ```
 
-Gzip has a branch with this pattern, because it writes out a byte of flags after every eighth symbol. Over 11,485 recorded runs, the 1-bit predictor misses 25.0% and the counter 12.5%.
+Gzip has a branch with this pattern, because it writes out a byte of flags after every eighth symbol. Over 11,485 recorded runs, the 1-bit predictor mispredicts 25.0% and the counter 12.5%.
 
-The counters are kept in a table, indexed by the low bits of the branch's address. Usually nothing records which branch a counter belongs to, so two branches can share one and disturb each other's predictions. [CVA6](https://github.com/openhwgroup/cva6/tree/e4184b665b7c777224688e8973167c8c5842762a), an open RISC-V core, has a table of 128 in its usual 64-bit configuration ([[rtl-reading-lab|source walkthrough]]).
+The counters are kept in a table, indexed by the low bits of the branch's address. Usually nothing records which branch a counter belongs to, so branches that share one disturb each other's predictions. [CVA6](https://github.com/openhwgroup/cva6/tree/e4184b665b7c777224688e8973167c8c5842762a), an open RISC-V core, has 128 counters in its usual 64-bit configuration ([[rtl-reading-lab|source walkthrough]]).
 
 <span id="what-the-other-branches-did"></span>
 
 ## Global branch history
 
-The past outcomes of a branch do not always help to predict it. Gzip replaces a string that has occurred before with a reference, a *match*, and emits anything else as a *literal* byte. The function that counts them branches on which of the two it was given, and that depends on the text. A 2-bit counter mispredicts this branch 39% of the time.
+The past outcomes of a branch do not always help to predict it. Gzip replaces a string that has occurred before with a reference, a *match*, and emits anything else as a *literal* byte. The function that counts matches and literals has a branch on which of the two it was given. That depends on the text, and a 2-bit counter mispredicts the branch 39% of the time.
 
-The caller's own branches, however, have just determined the answer. A **global history** predictor records the last few outcomes of *all* branches and keeps a separate counter for each such history.
+The caller's own branches, however, have just determined the outcome. A **global history** predictor records the last few outcomes of *all* branches and keeps a separate counter for each such history.
 
 The figure groups 12,477 runs of this branch by the outcomes just before it. <Try on="piles" do="2">Two outcomes</Try> separate most literals from matches. <Try on="piles" do="1">One outcome</Try> does not, because the larger of its two groups is an even mix.
 
 <HistoryPiles id="piles" />
 
-The reason is in the caller, simplified here:
+The caller, simplified, shows why:
 
 ```c
 if (prev >= 3 && prev >= current)
@@ -123,27 +125,29 @@ else if (have_byte)
   count(0, byte);         // a literal
 ```
 
-The last test before a literal is `have_byte`, and the last before a match is mostly the comparison of lengths. Both jump when true, so both leave a T, and the history does not record which branch an outcome came from. The outcome before that usually differs. The `prev >= 3` test was compiled to jump when it fails. A match has just passed it, which leaves an N, and most literals failed it, which leaves a T.
+The last test before a literal is `have_byte`, and the last before a match is mostly the comparison of lengths. Both jump when true, so both record a T. The history does not say which branch an outcome came from.
 
-With <Try on="piles" do="7">seven outcomes</Try>, only 7 runs differ from the majority of their group. With <Try on="piles" do="12">twelve</Try>, the counters do worse than with seven. The extra outcomes add no information about this branch, but they split its runs over 138 groups instead of 29, and each new group starts with an untrained counter.
+The outcome before that usually differs. The `prev >= 3` test was compiled to jump when it fails. Before a match it has just passed, which records an N. Before most literals it failed, which records a T.
+
+With <Try on="piles" do="7">seven outcomes</Try>, only 7 runs differ from the majority of their group. With <Try on="piles" do="12">twelve</Try>, the counters do worse. The extra outcomes add no information about this branch, but they split its runs over 138 groups instead of 29, and each new group starts with an untrained counter.
 
 <span id="every-history-needs-its-own-counter"></span>
 
 ## Gshare and TAGE
 
-In hardware, the counters are entries in one table that the whole program shares. In this listing, `history = 0` lets the branch's address select the counter. Otherwise <Try on="code" do="18">the recent outcomes are combined with the address</Try> by an exclusive or, which is McFarling's [gshare](https://classes.cs.uchicago.edu/archive/2007/spring/22200-1/WRL-TN-36.pdf).
+In hardware, the counters are entries in one table that the whole program shares. With `history = 0`, the listing selects a counter by the branch's address. Otherwise <Try on="code" do="18">the recent outcomes are combined with the address</Try> by an exclusive or, which is McFarling's [gshare](https://classes.cs.uchicago.edu/archive/2007/spring/22200-1/WRL-TN-36.pdf).
 
 <Listing id="code" file="branch-prediction-lab/predictors.py" lines="14-25" />
 
-Gshare takes one entry for every history a branch is seen with. If a program keeps many branches busy, a small table can be less accurate with gshare than with plain counters.
+Gshare takes one entry for every history a branch is seen with. When many branches share a small table, gshare can be less accurate than plain counters.
 
 <MissesByStorage id="misses" />
 
-Python's interpreter is such a program. A 1 KB table has 4,096 counters, about one for each of its 3,760 branches, and gshare needs several for each. It mispredicts 13.7 times per 1000 instructions, against 11.3 for plain counters, and does not catch up until 16 KB. In bzip2 and sort, ten branches or fewer do nearly all the work, and gshare is more accurate at every size.
+Python's interpreter is an example. A 1 KB table has 4,096 counters, about one for each of its 3,760 branches, and gshare needs several for each. At that size, gshare mispredicts 13.7 times per 1000 instructions and plain counters 11.3. Gshare is more accurate only from 16 KB up. In bzip2 and sort, ten branches or fewer do nearly all the work, and gshare is more accurate at every size.
 
-**TAGE**, the blue dot, uses extra entries only for the branches that need them.<Side>An older solution is a **tournament** predictor: it keeps both tables, and a third table of counters selects between them for each branch.</Side> It has several tables, each using a longer history than the last, here up to 130 outcomes, with tags that identify an entry's owner. A branch starts in a plain table of counters and [gets an entry with a longer history only when a shorter one has just mispredicted it](https://jilp.org/cbp2014/paper/AndreSeznec.pdf).
+**TAGE**, the blue dot, uses extra entries only for the branches that need them.<Side>The older **tournament** predictor keeps both tables, and a third table of counters selects between them for each branch.</Side> It has several tables, each using a longer history than the last, here up to 130 outcomes. Tags identify the owner of each entry. A branch starts in a plain table of counters and [gets an entry with a longer history only when a shorter one has just mispredicted it](https://jilp.org/cbp2014/paper/AndreSeznec.pdf).
 
-With 8.3 KB it mispredicts 6.8 times on Python, where 8 KB of gshare does 10.3.<Side>On gzip's every-eighth-symbol branch it does no better than a 2-bit counter, because the outcomes in between depend on the text and hide the pattern.</Side>
+With 8.3 KB, TAGE mispredicts 6.8 times on Python, where 8 KB of gshare does 10.3.
 
 <span id="two-cycles-or-fifteen"></span>
 
@@ -152,34 +156,34 @@ With 8.3 KB it mispredicts 6.8 times on Python, where 8 KB of gshare does 10.3.<
 The benefit of a better predictor depends on the core. The table models two cores on GCC's trace, in which 167 of every 1000 instructions are conditional branches:
 
 - **Five stages**, as above. An instruction takes 1 cycle, plus an assumed 0.10 for loads, plus 2 for each misprediction.
-- **Wide and deep.** Four instructions start each cycle, and loads are hidden by [[out-of-order-execution|running others meanwhile]]: 0.25, plus 15 for each misprediction, the low end of what Agner Fog gives for [Intel's Haswell and Skylake](https://www.agner.org/optimize/microarchitecture.pdf).
+- **Wide and deep.** An instruction takes 0.25 cycles, because four start in each cycle and [[out-of-order-execution|others run]] while a load waits. Each misprediction adds 15, the low end of what Agner Fog gives for [Intel's Haswell and Skylake](https://www.agner.org/optimize/microarchitecture.pdf).
 
-| Predictor | Branches charged, per 1000 instructions | Cycles per instruction, five stages | Wide and deep |
+| Predictor | Branches with a penalty, per 1000 instructions | Cycles per instruction, five stages | Wide and deep |
 | --- | --- | --- | --- |
 | none, always wait | 167 | 1.434 | 2.753 |
 | 128 counters, 32 bytes | 11.89 | 1.124 | 0.428 |
 | 4096 counters, 1 KB | 6.88 | 1.114 | 0.353 |
 | TAGE, 8.3 KB | 2.98 | 1.106 | 0.295 |
 
-Going from 128 counters to TAGE raises instructions per cycle by less than 2% on the small core and by 45% on the wide one.<Side>The model charges every misprediction in full, though a real core may use part of that time to finish older work.</Side> A misprediction costs the wide core more cycles, and each of those could have started four instructions instead of one. The same arithmetic shows [[systems/performance/microbenchmarks/branch|when to remove a branch]].
+Going from 128 counters to TAGE raises instructions per cycle by less than 2% on the small core and by 45% on the wide one.<Side>The model charges every misprediction in full, though a real core may use part of that time to finish older work.</Side> The wide core loses more cycles per misprediction, and each could have started four instructions instead of one. The same arithmetic shows [[systems/performance/microbenchmarks/branch|when to remove a branch]].
 
 <span id="where-to-as-well-as-whether"></span>
 
 ## Predicting branch targets and return addresses
 
-A branch predicted taken also needs a target address. A branch or a direct jump holds its distance in its own bits, so its target is one addition away after the fetch. Larger cores cannot wait that long and look the target up by the branch's address, in a **branch target buffer**. For a jump to an address in a register, the simplest prediction is the previous target.
+A branch predicted taken also needs a target address. A branch or a direct jump encodes the distance to its target, so the target is one addition away after the fetch. Larger cores cannot wait that long and look the target up by the branch's address, in a **branch target buffer**. For a jump to an address in a register, the simplest prediction is the previous target.
 
-For a return, that prediction fails whenever a function is called from two places in turn. The return address is already known at the call, and a small stack keeps it until the return.<Side>CVA6's has two entries, so a third nested call pushes out the first, whose return is then mispredicted.</Side>
+For a return, that prediction fails whenever a function is called from two places in turn. The return address is already known at the call, and a small stack keeps it until the return.
 
 <details>
 <summary>How the traces were made</summary>
 
-Each program ran under `ptrace` on a 4-vCPU cloud VM ("Intel Xeon Processor @ 2.10GHz", Ubuntu 24.04). [`btrace.c`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/btrace.c) steps through its first 8 million user-mode instructions and records every conditional branch. For Python and GCC those are mostly start-up. The programs are gzip 1.12, bzip2 1.0.8, xz 5.4.5, GNU sort 9.4, GNU grep 3.11, CPython 3.13.18 and GCC 13.3.0's `cc1 -O2`, with this site's notes as input, or `btrace.c` for the compiler.
+Each program ran under `ptrace` on a 4-vCPU cloud VM ("Intel Xeon Processor @ 2.10GHz", Ubuntu 24.04). [`btrace.c`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/btrace.c) steps through its first 8 million user-mode instructions and records every conditional branch. For Python and GCC those are mostly start-up. The programs are gzip 1.12, bzip2 1.0.8, xz 5.4.5, GNU sort 9.4, GNU grep 3.11, CPython 3.13.18 and GCC 13.3.0's `cc1 -O2`. The input is this site's notes, or `btrace.c` for the compiler.
 
-[`predsim.c`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/predsim.c) replays a trace through each predictor. Gshare always uses as many outcomes as its table has index bits. A second implementation in Python gives the same miss counts on all seven programs, and so does the listing above on a gzip trace. Misses are means of three runs that differ only in where the program was loaded; they agree within 1.8%.
+[`predsim.c`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/branch-prediction-lab/predsim.c) replays a trace through each predictor. Gshare always uses as many outcomes as its table has index bits. A second implementation in Python gives the same counts on all seven programs, and so does the listing above on a gzip trace. Mispredictions are means of three runs that differ only in where the program was loaded, and agree within 1.8%.
 
 The simulation gives the predictor each outcome at once, whereas a real core predicts several branches ahead before the first is resolved. The TAGE here is a small one, with histories of 5, 15, 44 and 130 outcomes, so the order of the predictors is more reliable than their exact numbers.
 
-The literal-or-match figure uses a later trace of the same gzip version on newer text (12,477 runs of that branch; the counters' 25.0% and 12.5% come from the first). Each group's majority is computed from the same runs. The [lab folder](https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/branch-prediction-lab) has the scripts and the results, table by table, including tournaments of every size.
+The literal-or-match figure uses a later trace of the same gzip version on newer text; the counters' 25.0% and 12.5% come from the first. Each group's majority is computed from the same runs. The [lab folder](https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/branch-prediction-lab) has the scripts and all results, including tournaments.
 
 </details>
