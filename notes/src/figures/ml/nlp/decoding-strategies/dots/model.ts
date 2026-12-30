@@ -11,7 +11,7 @@ type Texts = [source: string, blank: number, outputs: [Packed, number, number][]
 
 export const WIDTHS = data.widths;
 export const N = data.ref.length;
-/** The sentence the page opens with. */
+/** The sentence whose three translations are compared. */
 export const byLine = (line: number): number => data.line.indexOf(line);
 export const FIRST = byLine(462);
 
