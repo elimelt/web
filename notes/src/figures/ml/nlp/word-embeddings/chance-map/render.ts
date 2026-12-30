@@ -1,5 +1,5 @@
-// The map: every neighbour of one word as a dot, across by how often chance
-// would have brought the two together, up by how often they did meet. Both
+// The map: every neighbour of one word as a dot, across by the co-occurrences
+// expected by chance, up by the co-occurrences observed. Both
 // axes are logarithmic and stay the same for every word and setting.
 
 import { count, esc } from "#lib/format.ts";
@@ -110,7 +110,7 @@ export function list(row: Row, s: State): string {
     const e = top[i];
     return e ? `<tr><th scope="row">${esc(e.word)}</th><td>${count(e.met)}</td><td>${expected(e.chance)}</td><td>${times(ratio(e))}</td></tr>` : `<tr aria-hidden="true"><th>&nbsp;</th><td></td><td></td><td></td></tr>`;
   }).join("");
-  return `<table><thead><tr><th scope="col"><i></i>near <b>${esc(row.word)}</b></th><th scope="col">met</th><th scope="col">by chance</th><th scope="col">ratio</th></tr></thead><tbody>${lines}</tbody></table>`;
+  return `<table><thead><tr><th scope="col"><i></i>near <b>${esc(row.word)}</b></th><th scope="col">observed</th><th scope="col">expected</th><th scope="col">ratio</th></tr></thead><tbody>${lines}</tbody></table>`;
 }
 
 const ticks = (values: number[], side: "x" | "y"): string =>
@@ -123,10 +123,10 @@ export function render(rows: Row[]): string {
     .join("");
   const way = (by: By, text: string) => `<label><input type="radio" name="cm-by" value="${by}"${s.by === by ? " checked" : ""} disabled><span>${text}</span></label>`;
   return `<div class="cm-pick" role="radiogroup" aria-label="Word">${pick}</div>
-<div class="cm-body"><div class="cm-plot"><p class="cm-title">times they met</p>
-<div class="cm-frame"><div class="cm-map" data-part="map" role="img" aria-label="Neighbours of the word: how often each met it, against how often chance would have brought them together. The table lists the ten strongest.">${map(rows[s.row], s)}</div>${ticks([1, 10, 100, 1000], "y")}${ticks([0.01, 0.1, 1, 10, 100, 1000], "x")}<span class="cm-zone cm-above">more often than chance</span><span class="cm-zone cm-below">less often</span><span class="cm-tip" data-part="tip" hidden></span></div>
-<p class="cm-title cm-foot">times chance would have them meet</p></div>
+<div class="cm-body"><div class="cm-plot"><p class="cm-title">co-occurrences observed</p>
+<div class="cm-frame"><div class="cm-map" data-part="map" role="img" aria-label="Neighbours of the word: observed co-occurrences against those expected by chance. The table lists the ten highest.">${map(rows[s.row], s)}</div>${ticks([1, 10, 100, 1000], "y")}${ticks([0.01, 0.1, 1, 10, 100, 1000], "x")}<span class="cm-zone cm-above">more often than chance</span><span class="cm-zone cm-below">less often than chance</span><span class="cm-tip" data-part="tip" hidden></span></div>
+<p class="cm-title cm-foot">co-occurrences expected by chance</p></div>
 <div class="cm-side" data-part="list">${list(rows[s.row], s)}</div>
-<div class="cm-way" role="radiogroup" aria-label="Which neighbours count as strongest"><span>Strongest by</span>${way("count", "times met")}${way("pmi", "ratio to chance")}</div>
-<label class="cm-least"><span>Leave out words met fewer than <output name="least">${MARKS[s.mark]}</output> times</span><input type="range" name="mark" min="0" max="${MARKS.length - 1}" step="1" value="${s.mark}" aria-valuetext="${MARKS[s.mark]}" disabled></label></div>`;
+<div class="cm-way" role="radiogroup" aria-label="Ranking"><span>Rank by</span>${way("count", "count")}${way("pmi", "ratio (PMI)")}</div>
+<label class="cm-least"><span>Minimum co-occurrences: <output name="least">${MARKS[s.mark]}</output></span><input type="range" name="mark" min="0" max="${MARKS.length - 1}" step="1" value="${s.mark}" aria-valuetext="${MARKS[s.mark]}" disabled></label></div>`;
 }

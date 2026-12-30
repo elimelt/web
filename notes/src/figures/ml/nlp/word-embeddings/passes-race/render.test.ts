@@ -1,9 +1,9 @@
-// The chart against the raw runs, and the promise that it doesn't tell early.
+// The chart against the raw runs.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import data from "../../../../../../content/ml/nlp/word-embeddings-experiments/results.json" with { type: "json" };
-import { FINAL, NAMES, WINNER, alt, chart, percent, px, py, render, verdict } from "./render.ts";
+import { FINAL, alt, caption, percent, px, py, render } from "./render.ts";
 
 const dir = new URL("../../../../../../content/ml/nlp/word-embeddings-experiments/", import.meta.url);
 const read = (name: string) => readFileSync(new URL(name, dir), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -22,17 +22,13 @@ test("every point is the mean and range of three recorded runs", () => {
   }
 });
 
-test("the end stays hidden until a pick, and is there without a script", () => {
-  const late = [...data.skipgram, ...data.cbow].filter((r) => r.passes > 5).map((r) => percent(r.analogy[0]));
-  for (const p of late) assert.ok(!alt(false).includes(p));
-  assert.ok(chart(true).length > chart(false).length);
-  assert.ok(render().includes(verdict(null)));
-});
-
-test("the winner is the largest score, whatever was picked", () => {
-  assert.equal(FINAL[WINNER], Math.max(...Object.values(FINAL)));
-  for (const k of Object.keys(FINAL)) {
-    assert.ok(verdict(k).includes(k === WINNER ? "You picked it" : `You said ${NAMES[k]}`));
-    assert.ok(verdict(k).includes(percent(FINAL[k])));
-  }
+test("the description has every run, and the caption the scores after twenty passes", () => {
+  for (const r of [...data.skipgram, ...data.cbow]) assert.ok(alt().includes(percent(r.analogy[0])));
+  assert.deepEqual(FINAL, {
+    "PPMI-SVD": data.counts.find((c) => c.vectors === "ppmi svd" && c.power === 0.5)!.analogy[0],
+    "skip-gram": data.skipgram.find((r) => r.passes === 20)!.analogy[0],
+    CBOW: data.cbow.find((r) => r.passes === 20)!.analogy[0],
+  });
+  for (const share of Object.values(FINAL)) assert.ok(caption().includes(percent(share)));
+  assert.ok(render().includes(caption()));
 });

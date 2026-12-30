@@ -41,7 +41,7 @@ export const alone = (words: string[]): string => names(words)[2];
 export function status(l: Lists, n: number): string {
   if (!("missing" in l)) return "";
   const w = l.missing.trim();
-  return w ? `“${esc(w)}” isn't among the ${n.toLocaleString("en-US")} commonest words, the only ones here.` : "Three words, please.";
+  return w ? `“${esc(w)}” is not among this model's ${n.toLocaleString("en-US")} words.` : "Enter three words.";
 }
 
 export function render(e: Embeddings, right: { barred: number; free: number; alone: number; total: number }): string {
@@ -52,6 +52,6 @@ export function render(e: Embeddings, right: { barred: number; free: number; alo
   const column = (key: "barred" | "free" | "alone", head: string, rule: string) =>
     `<div class="ol-col"><p class="ol-head"><span data-part="${key}-head">${head}</span><small>${rule}</small></p><ol data-part="${key}">${answers(e, l[key], START)}</ol><p class="ol-score"><b>${right[key]}</b> of ${right.total.toLocaleString("en-US")} test questions right</p></div>`;
   return `<p class="ol-line"><span class="ol-half">${box(0, "First word")} is to ${box(1, "Second word")}</span> <span class="ol-half">as ${box(2, "Third word")} is to …</span></p>
-<div class="ol-cols" aria-live="polite">${column("barred", sum(START), "your three words barred")}${column("free", sum(START), "any word may answer")}${column("alone", alone(START), "your three words barred, no arithmetic")}</div>
+<div class="ol-cols" aria-live="polite">${column("barred", sum(START), "question words excluded")}${column("free", sum(START), "all words allowed")}${column("alone", alone(START), "question words excluded, no arithmetic")}</div>
 <p class="ol-status" data-part="status" role="status"></p>`;
 }

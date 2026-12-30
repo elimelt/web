@@ -111,14 +111,14 @@ export function chartHtml(s: State): string {
 export function verdictHtml(s: State): string {
   const out = s.inside.filter((v) => !v).length;
   const which = out ? `${out} removed. ` : "";
-  if (out === REVIEWS.length) return "Nothing left to learn from.";
-  if (s.penalty) return `${which}<b>With the penalty there is always one best table.</b>`;
-  return s.best ? `${which}<b>Training settles.</b>` : `${which}<b>It never settles.</b> Some larger table always has a slightly lower loss.`;
+  if (out === REVIEWS.length) return "No reviews in the training set.";
+  if (s.penalty) return `${which}<b>With the penalty, exactly one table has the lowest loss.</b>`;
+  return s.best ? `${which}<b>Training converges.</b>` : `${which}<b>No minimum.</b> Some larger table always has a lower loss.`;
 }
 
 export function render(s: State = opening()): string {
   return `<div class="pair"><div data-part="plane">${planeHtml(s)}</div><div class="foot"><span data-part="verdict" aria-live="polite">${verdictHtml(s)}</span><label><input type="checkbox" name="penalty" disabled> penalty on large weights</label></div><div data-part="chart">${chartHtml(s)}</div></div>
-<p class="hint">${CLASSES.map((c, k) => `<span class="c${k}"><svg viewBox="0 0 18 18">${shape(k, 9, 9)}</svg>${c}</span>`).join("")}<span>shaded: what the trained table says</span><span>dashed: taken out</span></p>`;
+<p class="hint">${CLASSES.map((c, k) => `<span class="c${k}"><svg viewBox="0 0 18 18">${shape(k, 9, 9)}</svg>${c}</span>`).join("")}<span>shaded: the class with the highest score</span><span>dashed: removed</span></p>`;
 }
 
 export { PENALTY };

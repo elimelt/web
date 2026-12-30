@@ -1,5 +1,5 @@
 // Markup of the editable claim: where the right abstract comes, and the
-// abstracts above it, each with a bar made of the words that earned its score.
+// abstracts above it, each with a bar made of what the words contribute to its score.
 
 import { count, esc } from "#lib/format.ts";
 import { N, RIGHT, parse, parts, rankOf, scores, title, top, type Hit, type Query } from "../index/model.ts";
@@ -36,7 +36,7 @@ function rowHtml(q: Query, h: Hit, scale: number): string {
     .join("");
   const said = found.map((p) => `${esc(p.text)}${times(p.tf)}`).join(", ") || "none of these words";
   const why = right
-    ? `<p class="cs-why">“${EVIDENCE}”${missing.length ? `<span>Nothing here for ${quoted(missing)}.</span>` : ""}</p>`
+    ? `<p class="cs-why">“${EVIDENCE}”${missing.length ? `<span>No match for ${quoted(missing)}.</span>` : ""}</p>`
     : "";
   return `<li${right ? ' class="cs-right"' : ""}><span class="cs-rank">${count(h.rank)}</span><div><p class="cs-title">${esc(title(h.doc) ?? "An abstract whose title isn’t in this excerpt")}</p><div class="cs-bar" aria-hidden="true">${segments}</div><p class="cs-said">${said}</p>${why}</div><span class="cs-score">${h.score.toFixed(1)}</span></li>`;
 }
@@ -55,10 +55,10 @@ export function resultHtml(text: string): { place: string; rows: string; note: s
   const scale = Math.max(SCALE, ...list.map((h) => h.score));
   const rows = list.map((h, i) => (gap && i === list.length - 1 ? '<li class="cs-gap" aria-hidden="true">⋮</li>' : "") + rowHtml(q, h, scale)).join("");
   const place = found
-    ? `<b>${ordinal(rank)}</b> of ${count(N)} is the abstract that settles it`
-    : `<b>Not found.</b> The abstract that settles it has none of these words`;
+    ? `<b>${ordinal(rank)}</b> of ${count(N)} is the rank of the cited abstract`
+    : `<b>Not found.</b> The cited abstract has none of these words`;
   const note = q.unknown.length
-    ? `${quoted(q.unknown).replace(" or ", " and ")} ${q.unknown.length > 1 ? "aren’t" : "isn’t"} in the 141 terms this page carries, so the search leaves ${q.unknown.length > 1 ? "them" : "it"} out.`
+    ? `${quoted(q.unknown).replace(" or ", " and ")} ${q.unknown.length > 1 ? "aren’t" : "isn’t"} in the 141 terms this page carries, so the search ignores ${q.unknown.length > 1 ? "them" : "it"}.`
     : "";
   return { place, rows, note };
 }

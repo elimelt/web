@@ -1,4 +1,4 @@
-// Three merges on a handful of words: the reader's, byte-pair encoding's, and
+// Three merges on a handful of words: chosen ones, byte-pair encoding's, and
 // the fewest symbols any three can leave, found by trying them all.
 
 export const JOINS = 3;
@@ -8,6 +8,9 @@ export const MOST = { words: 4, letters: 30, word: 11 };
 
 export type Pair = [string, string];
 export type Text = string[][];
+
+/** The merges shown at first, which reach the shortest result. */
+export const FIRST: Pair[] = [["r", "e"], ["s", "i"], ["e", "s"]];
 
 export const clean = (raw: string): string[] => {
   const out: string[] = [];

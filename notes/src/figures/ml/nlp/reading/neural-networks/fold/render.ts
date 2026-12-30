@@ -139,10 +139,10 @@ const list = (g: number[]): string => {
 };
 
 export function say(v: Verdict): string {
-  if (v.kind === "split") return `<b class="nf-good">Split.</b> ${v.merged ? "Two inputs share a point, and they share an answer." : "No two inputs share a point here, and it works all the same."}`;
-  if (v.kind === "clash") return `<b class="nf-bad">No line can do it.</b> ${list(v.group)} land on one point ${v.group.length > 2 ? "but don't all need the same answer" : "and need different answers"}.`;
-  if (v.kind === "flat") return `<b class="nf-bad">No line can do it.</b> Neither unit gives 0 at a corner, so the square is slanted but still flat.`;
-  return `<b class="nf-bad">No line can do it.</b> The two dashed segments still touch.`;
+  if (v.kind === "split") return `<b class="nf-good">Separable.</b> ${v.merged ? "Two inputs with the same answer share a point." : "The four inputs land on different points."}`;
+  if (v.kind === "clash") return `<b class="nf-bad">Not separable.</b> ${list(v.group)} land on one point ${v.group.length > 2 ? "but don't all need the same answer" : "and need different answers"}.`;
+  if (v.kind === "flat") return `<b class="nf-bad">Not separable.</b> Neither unit outputs 0 for any input, so the square becomes a parallelogram.`;
+  return `<b class="nf-bad">Not separable.</b> The two dashed segments touch.`;
 }
 
 const num = (n: number, first = false): string => {
@@ -162,10 +162,10 @@ export const live = (us: Units): boolean => INPUTS.some((x) => us.some((u) => su
 
 export function render(us: Units): string {
   return `<div class="nf-pair">
-<div class="nf-panel"><p class="nf-title">Before the layer <span class="nf-hint" data-part="hint">Drag a number, or turn an arrow</span></p><div data-part="before">${before(us)}</div></div>
-<div class="nf-panel"><p class="nf-title">After it</p><div data-part="after">${after(us)}</div></div>
+<div class="nf-panel"><p class="nf-title">Inputs <span class="nf-hint" data-part="hint">drag a number or an arrow</span></p><div data-part="before">${before(us)}</div></div>
+<div class="nf-panel"><p class="nf-title">Outputs of the layer</p><div data-part="after">${after(us)}</div></div>
 </div>
 <p class="nf-say" data-part="say" aria-live="polite">${say(judge(us).verdict)}</p>
 <p class="nf-units" data-part="units">${formulas(us)}</p>
-<p class="nf-key"><span><svg viewBox="0 0 16 16"><circle class="nf-yes" cx="8" cy="8" r="6"/></svg> answer 1</span><span><svg viewBox="0 0 16 16"><rect class="nf-no" x="3" y="3" width="10" height="10"/></svg> answer 0</span><span><svg viewBox="0 0 16 16"><path class="nf-hatchkey" d="M1 15L15 1M1 8L8 1M8 15L15 8"/></svg> a unit gives 0 here</span><span><svg viewBox="0 0 16 16"><path class="nf-dashkey" d="M0 8H16"/></svg> joins inputs with the same answer</span></p>`;
+<p class="nf-key"><span><svg viewBox="0 0 16 16"><circle class="nf-yes" cx="8" cy="8" r="6"/></svg> answer 1</span><span><svg viewBox="0 0 16 16"><rect class="nf-no" x="3" y="3" width="10" height="10"/></svg> answer 0</span><span><svg viewBox="0 0 16 16"><path class="nf-hatchkey" d="M1 15L15 1M1 8L8 1M8 15L15 8"/></svg> a unit outputs 0 here</span><span><svg viewBox="0 0 16 16"><path class="nf-dashkey" d="M0 8H16"/></svg> joins inputs with the same answer</span></p>`;
 }

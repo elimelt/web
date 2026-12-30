@@ -30,13 +30,13 @@ define("missing-two-lists", (root) => {
   };
 
   const name = part(root, "name");
-  const hint = "Point at a mark, or tap it, for its name.";
+  const hint = "Point at or tap a mark to see its note.";
   const say = (event: PointerEvent) => {
     const strip = (event.target as Element).closest<HTMLElement>(".tl-strip");
     if (!strip) return;
     const box = strip.getBoundingClientRect();
     const by = listedBy(chosen("vectors") as Vectors, chosen("score") as Score)[Number(strip.closest<HTMLElement>("li")!.dataset.note)];
-    name.textContent = `Here: ${TITLES[nearest(by, (event.clientX - box.left) / box.width)]}.`;
+    name.textContent = `Marked note: ${TITLES[nearest(by, (event.clientX - box.left) / box.width)]}.`;
   };
   name.textContent = hint;
   list.addEventListener("pointermove", say);

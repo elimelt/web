@@ -37,10 +37,10 @@ export function barsSvg(t: Told): string {
 
 export function readout(t: Told): string {
   const n = t.tokens.length;
-  if (!n) return "The model ended the story at once.";
+  if (!n) return "The model ended the story at its first token.";
   const again = repeats(t.tokens).filter(Boolean).length;
   const stop = n < MOST ? ` The story ended after ${n} tokens.` : "";
-  return `<mark>${Math.round((100 * again) / n)}%</mark> of it was said before.${stop}`;
+  return `<mark>${Math.round((100 * again) / n)}%</mark> of it repeats earlier text.${stop}`;
 }
 
 export const temperature = (t: number): string => (t === 0 ? "0 (greedy)" : t.toFixed(1));
@@ -56,5 +56,5 @@ export function render(): string {
 </div>
 <p class="ds-text" data-part="text" lang="en">${textHtml(told)}</p>
 <p class="ds-read" data-part="read">${readout(told)}</p>
-<div class="ds-strip" aria-hidden="true"><p>Each token’s probability, <mark>blue</mark> where it was said before</p><div class="ds-bars"><svg viewBox="0 0 ${MOST} 100" preserveAspectRatio="none" data-part="bars">${barsSvg(told)}</svg><i>1</i><i>0</i></div></div>`;
+<div class="ds-strip" aria-hidden="true"><p>Each token’s probability, <mark>blue</mark> where the text repeats</p><div class="ds-bars"><svg viewBox="0 0 ${MOST} 100" preserveAspectRatio="none" data-part="bars">${barsSvg(told)}</svg><i>1</i><i>0</i></div></div>`;
 }

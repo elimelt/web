@@ -38,13 +38,13 @@ test("scores over all questions match NumPy", () => {
   }
 });
 
-test("the reader's words: barred, allowed, unknown, empty", () => {
+test("typed words: excluded, allowed, unknown, empty", () => {
   const l = solve(e, ["man", " King ", "woman"]);
   assert.ok(!("missing" in l));
   const own = ["man", "king", "woman"].map((w) => e.index.get(w));
   assert.ok(l.barred.every((s) => !own.includes(s.idx)) && l.alone.every((s) => !own.includes(s.idx)));
   assert.equal(e.words[l.free[0].idx], "king");
   assert.match(status(solve(e, ["man", "zyzzyva<", "woman"]), e.n), /zyzzyva&lt;/);
-  assert.match(status(solve(e, ["man", "", "woman"]), e.n), /Three words/);
+  assert.match(status(solve(e, ["man", "", "woman"]), e.n), /three words/);
   assert.ok(!("missing" in solve(e, ["man", "man", "man"])));
 });

@@ -1,8 +1,8 @@
-// Markup of the merge game: two boards with the same words, the reader's and
-// byte-pair encoding's. A symbol takes the room of its letters, so nothing moves.
+// Markup of two boards with the same words: merges chosen by hand beside byte-pair
+// encoding's. A symbol takes the room of its letters, so nothing moves.
 
 import { esc } from "#lib/format.ts";
-import { JOINS, WORDS, clean, greedy, pairs, play, size, type Game } from "./model.ts";
+import { FIRST, JOINS, WORDS, clean, fewest, greedy, pairs, play, size, type Game } from "./model.ts";
 
 const width = (s: string): number => Array.from(s).length;
 
@@ -43,15 +43,16 @@ export function totalHtml(game: Game, best?: number): string {
 
 export function render(): string {
   const words = clean(WORDS);
-  const you = play(words, []);
+  const chosen = play(words, FIRST);
+  const best = fewest(words);
   const bpe = greedy(words);
   return `<div class="mg-boards">
-<section aria-label="Your merges"><h4>You <i data-part="hint"></i></h4><div class="mg-board" data-part="you">${boardHtml(you, false)}</div>
-<ol class="mg-joins" data-part="your-joins">${joinsHtml(you)}</ol>
-<p class="mg-total" data-part="your-total" aria-live="polite">${totalHtml(you)}</p></section>
+<section aria-label="Chosen merges"><h4>Chosen merges <i data-part="hint"></i></h4><div class="mg-board" data-part="chosen">${boardHtml(chosen, false)}</div>
+<ol class="mg-joins" data-part="chosen-joins">${joinsHtml(chosen)}</ol>
+<p class="mg-total" data-part="chosen-total" aria-live="polite">${totalHtml(chosen, best)}</p></section>
 <section aria-label="Byte-pair encoding's merges"><h4>Byte-pair encoding <i data-part="turn"></i></h4><div class="mg-board" data-part="bpe">${boardHtml(bpe, false)}</div>
 <ol class="mg-joins" data-part="bpe-joins">${joinsHtml(bpe)}</ol>
 <p class="mg-total" data-part="bpe-total">${totalHtml(bpe)}</p></section>
 </div>
-<div class="mg-foot"><label>Words <input type="text" name="words" value="${WORDS}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" disabled></label><button type="button" name="undo" disabled>Undo</button></div>`;
+<div class="mg-foot"><label>Words <input type="text" name="words" value="${WORDS}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" disabled></label><button type="button" name="undo" disabled>Undo last merge</button></div>`;
 }
