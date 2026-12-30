@@ -36,7 +36,8 @@ static void spin_barrier(int *local) {
     atomic_store(&count, 0);
     atomic_store(&sense, *local);
   } else {
-    while (atomic_load_explicit(&sense, memory_order_acquire) != *local) _mm_pause();
+    while (atomic_load_explicit(&sense, memory_order_acquire)
+           != *local) _mm_pause();
   }
 }
 

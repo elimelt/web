@@ -8,300 +8,225 @@ tags:
 date: 2026-12-11
 updated: 2026-12-22
 status: evergreen
-description: How the Linux 6.18 fair scheduler picks a task under EEVDF, and how a requested slice changes wakeup latency without changing a task's share. Lag across sleeps, cgroup weights, CPU bandwidth control, the fair deadline server, load balancing and sched_ext are covered too, with measurements on a 6.18 kernel compared against a simulation of the pick rules.
+description: How Linux decides which task runs next. You make eight choices beside a recorded 6.18 kernel, read the rule that agrees with it, and find out how short a time slice is worth asking for. Then what to suspect when the rule isn't the reason.
 sources:
   - title: "Stoica and Abdel-Wahab (1995), Earliest Eligible Virtual Deadline First: A Flexible and Accurate Mechanism for Proportional Share Resource Allocation, Old Dominion University TR-95-22"
     url: https://people.eecs.berkeley.edu/~istoica/papers/eevdf-tr-95.pdf
     type: paper
-  - title: "Corbet (2023), An EEVDF CPU scheduler for Linux, LWN"
-    url: https://lwn.net/Articles/925371/
-    type: article
-  - title: "Corbet (2024), Completing the EEVDF scheduler, LWN"
-    url: https://lwn.net/Articles/969062/
-    type: article
-  - title: "Linux v6.18, kernel/sched/fair.c"
-    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c
-    type: source
   - title: "Linux v6.18.44 (stable), kernel/sched/fair.c"
     url: https://github.com/gregkh/linux/blob/v6.18.44/kernel/sched/fair.c
     type: source
-  - title: "Linux v6.18, kernel/sched/features.h"
-    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/features.h
+  - title: "Linux v7.3, kernel/sched/fair.c"
+    url: https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c
     type: source
-  - title: "Linux v6.18, kernel/sched/deadline.c"
-    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/deadline.c
-    type: source
-  - title: "Linux v6.18, kernel/sched/topology.c"
-    url: https://github.com/torvalds/linux/blob/v6.18/kernel/sched/topology.c
-    type: source
-  - title: "Linux kernel documentation, EEVDF Scheduler"
-    url: https://docs.kernel.org/scheduler/sched-eevdf.html
-    type: documentation
-  - title: "Linux kernel documentation, CFS Bandwidth Control"
-    url: https://docs.kernel.org/6.15/scheduler/sched-bwc.html
-    type: documentation
   - title: "Linux kernel documentation, Extensible Scheduler Class (6.18)"
     url: https://docs.kernel.org/6.18/scheduler/sched-ext.html
     type: documentation
   - title: "Linux kernel documentation, Core Scheduling"
     url: https://docs.kernel.org/admin-guide/hw-vuln/core-scheduling.html
     type: documentation
-  - title: "Corbet (2023), Deadline servers as a realtime throttling replacement, LWN"
-    url: https://lwn.net/Articles/934415/
-    type: article
-  - title: "Bristot de Oliveira (2024), sched/deadline: Deferrable dl server, tip commit"
-    url: https://lkml.iu.edu/hypermail/linux/kernel/2407.3/04945.html
-    type: mailing-list
-  - title: "Guittot (2026), sched/eevdf: Improve scheduling latency of short slice task, LKML"
-    url: https://lkml.rescloud.iu.edu/hypermail/linux/kernel/2606.1/15109.html
-    type: mailing-list
-  - title: "Zijlstra (2026), sched: Flatten the pick, v2, LKML"
-    url: https://lkml.iu.edu/2605.1/04674.html
-    type: mailing-list
-  - title: "Phoronix (2026), Linux 7.3 scheduler improvements"
-    url: https://www.phoronix.com/news/Linux-7.3-Scheduler
-    type: article
-  - title: "Phoronix (2026), Sched_ext's sub-scheduler support now feature complete with Linux 7.3"
-    url: https://phoronix.com/news/Linux-7.3-sched-ext
-    type: article
-  - title: "Corbet (2024), The extensible scheduler class is merged, LWN"
-    url: https://lwn.net/Articles/991301/
-    type: article
-  - title: "Corbet (2026), sched_ext sub-schedulers in 7.1, LWN"
-    url: https://lwn.net/Articles/1067785/
-    type: article
-  - title: "Corbet (2025), A proxy-execution baby step, LWN"
-    url: https://lwn.net/Articles/1030842/
-    type: article
-  - title: "LWN (2026), 7.1 merge window: proxy-execution donor migration"
-    url: https://lwn.net/Articles/1067250/
-    type: article
-  - title: "LWN (2026), Proxy execution v30"
-    url: https://lwn.net/Articles/1080966/
-    type: article
-  - title: "LWN (2025), Cache-aware scheduling, v4 RFC"
-    url: https://lwn.net/Articles/1033190/
-    type: article
-  - title: "LWN (2026), Cache-aware scheduling, v3"
-    url: https://lwn.net/Articles/1058288/
-    type: article
-  - title: "LWN (2026), 7.2 merge window: cache-aware load balancing merged"
-    url: https://lwn.net/Articles/1078068/
-    type: article
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-A process that wakes every 10 to 15 ms and needs 0.5 ms of CPU each time shared one CPU with two CPU-bound processes on a Linux 6.18 kernel. With the default slice it was running within 150 µs of its target time on 71.5% of wakeups. After it requested a 0.1 ms slice with `sched_setattr()`, that rose to 97.2%. A requested slice changes how soon a task runs after it wakes, while the task's share of the CPU stays the same.
+Each time a task's turn ends or another one wakes up, Linux has to choose who gets the CPU next. Here three tasks want one CPU, and each is entitled to a third of it. The kernel goes by two numbers per task: how far the task is ahead of its share or behind it, and the deadline of what it asked for next.
 
-The Linux fair scheduling class, which runs every `SCHED_NORMAL`, `SCHED_BATCH` and `SCHED_IDLE` thread, keeps share and latency apart because it implements **Earliest Eligible Virtual Deadline First** (EEVDF; [Stoica and Abdel-Wahab, 1995](https://people.eecs.berkeley.edu/~istoica/papers/eevdf-tr-95.pdf)). On each run queue it maintains a virtual time $V$, the weighted average of the queued tasks' virtual runtimes. Among the tasks whose virtual runtime does not exceed $V$, it runs the one whose virtual deadline is earliest.
+These are eight choices in a row, recorded on Linux 6.18. Click the task you would run.
 
-Weights and virtual runtime are the stride-scheduling half of the design, and they set the share. They are treated, with measured CPU shares, in [[systems/scheduling/1-single-resource/uniprocessor-scheduling#weights-in-linux-nice-vruntime-and-eevdf|uniprocessor scheduling]]. The deadline half sets latency, since of two tasks with the same weight the one that asks for shorter slices can be scheduled sooner after it wakes.
+<NextTask id="next" />
 
-## Virtual time, lag and eligibility
+## Ahead or behind
 
-Let task $i$ have weight $w_i$ (1024 at nice 0) and virtual runtime $v_i$, which advances by $\Delta t \cdot 1024 / w_i$ while the task runs. For the set of tasks queued on a run queue, including the running one,
+The first choice rules out two sensible guesses. The editor has the first deadline, but it is ahead of its share, so it isn't considered. Build is the furthest behind, and still loses to encode, whose deadline is earlier.
 
-$$
-V = \frac{\sum_i w_i v_i}{\sum_i w_i}, \qquad \text{lag}_i = w_i\,(V - v_i).
-$$
+The kernel decides in two steps. Tasks that are ahead of their share wait. Of the others, the one with the earliest deadline runs.
 
-In an ideal fluid system every queued task would receive service at rate $w_i / \sum_j w_j$, and all virtual runtimes would equal $V$. Lag is the service a task is owed relative to that ideal. The lags of the queued tasks sum to zero, and a task is **eligible** when $\text{lag}_i \ge 0$, that is, $v_i \le V$.
+<Listing id="code" file="linux-scheduler-internals-experiments/eevdf_pick.py" />
 
-Each task also asks for service in requests of length $r_i$, its slice. Its **virtual deadline** is
+A task's `v` is where its dot stands. While the task runs, `v` grows by the CPU time used, divided by the task's weight. At nice 5 a task weighs a third of what it does at nice 0, so its `v` grows three times as fast, and beside a nice 0 task it gets [[systems/scheduling/1-single-resource/uniprocessor-scheduling|a quarter of the CPU]].
 
-$$
-d_i = v_i + r_i \cdot \frac{1024}{w_i},
-$$
+The even share is the weighted average of all `v`, called `V`. It is where every task would stand if the CPU could be divided among all of them at once, the same ideal that [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]] uses for packets. The smallest `v` can't be above the average, so there is always a task to pick.
 
-the virtual time at which the fluid system would have finished the request. EEVDF runs the eligible task with the smallest $d_i$. Eligibility alone gives fairness, since a task that is ahead of $V$ waits. The deadline then orders the tasks that are owed service. For requests that are served without preemption, Stoica and Abdel-Wahab bound every task's lag by $-r_{\max} < \text{lag}_i < \max(r_{\max}, q)$, with $q$ the scheduling quantum.
+The rule is applied only when there is a choice to make: when the running task has used up its request, when it goes to sleep or, with an exception below, when another task wakes. In between, the running task keeps the CPU, even past its share.
 
-The kernel avoids floating point and the cost of recomputing a weighted average. [`fair.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c) keeps $\sum_i w_i (v_i - v_0)$ and $\sum_i w_i$ for a reference point $v_0$ close to the queued values, and adds the running task's term when it needs $V$. Eligibility is tested as $\sum_i w_i (v_i - v_0) \ge (v - v_0) \sum_i w_i$, without dividing. In v6.18, $v_0$ is `min_vruntime`. In the 6.18 stable series (the measured 6.18.44, [source](https://github.com/gregkh/linux/blob/v6.18.44/kernel/sched/fair.c)) it is `zero_vruntime`, which tracks $V$ itself.
+In the kernel `v` is called `vruntime`, and `V` minus `v` is the lag. A task that isn't ahead is *eligible*, and the rule is [earliest eligible virtual deadline first](https://people.eecs.berkeley.edu/~istoica/papers/eevdf-tr-95.pdf), EEVDF. [`pick_eevdf()`](https://github.com/gregkh/linux/blob/v6.18.44/kernel/sched/fair.c#L1010) finds the same task as the listing without looking at all of them: they sit in a tree sorted by deadline, and a branch in which everyone is ahead is skipped whole.
 
-Queued tasks are kept in a red-black tree ordered by deadline. Each node is augmented with the minimum $v$ of its subtree, so the earliest eligible deadline is found in $O(\log n)$ by descending left whenever the left subtree contains an eligible task.
+Over 7,922 recorded changes of task, the kernel chose as the listing does 99.5% of the time. Always running the task furthest behind would have matched 92%, and always the one with the first deadline 81%.<Side>Deadlines aren't in the log and are rebuilt from the slices, and unclear cases are left out. The 36 mismatches are unexplained.</Side>
 
-When the running task's $v$ reaches its deadline, `update_deadline()` issues a new request, $d = v + r \cdot 1024/w$, and asks for a reschedule. The kernel checks for this in `update_curr()`, which runs at the scheduler tick, at wakeups on the same CPU and when the task blocks. The `HRTICK` feature is off by default ([`features.h`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/features.h)), and with it off no timer fires at the deadline itself. On a `HZ=250` kernel a CPU-bound task's request thus ends at the first tick after its deadline, up to 4 ms late.
+## Asking for less at a time
 
-## Lag across sleeps
+The amount a task asks for is its slice. The new deadline is `v` plus the slice, divided by weight as `v` is. Nice decides how much CPU a task gets, and the slice decides only when.
 
-A task that blocks leaves the run queue, and when it returns the scheduler has to place it in virtual time. Placing it at $V$ would erase its lag. A task could then gain service by sleeping briefly whenever it was behind, and lose nothing when it was ahead.
+By default the slice is 2.1 ms on the 4-CPU machine used here, and 2.8 ms from 8 CPUs up. Since Linux 6.12 a task may ask for something else, between 0.1 and 100 ms:
 
-With `PLACE_LAG`, `update_entity_lag()` stores $V - v$ when the task leaves. In 6.18.44 the stored value is clamped to the largest slice on the queue plus one tick, and in v6.18 to $\max(2r, \text{TICK})$, both scaled by $1024/w$. On wakeup, `place_entity()` puts the task at
+<Listing id="ask" file="linux-scheduler-internals-experiments/ask.c" lines="17-24" />
 
-$$
-v = V - \text{vlag}\cdot\frac{W + w}{W},
-$$
+A shorter slice costs the other tasks no CPU time. Its deadline is earlier, but it is also used up sooner, and then the task goes on only if it isn't ahead. Two tasks that never sleep, one asking for 0.1 ms and the other for 20, each got 50.0% of a CPU.
 
-where $W$ is the weight already queued. Adding a task with lag $\text{vlag}$ moves $V$ toward it by $w\,\text{vlag}/(W+w)$. The factor $(W+w)/W$ inflates the stored lag to offset that shift, so the lag after placement equals the lag before the sleep. A newly forked task gets half a request for its first deadline (`PLACE_DEADLINE_INITIAL`).
+A task that sleeps and wakes can gain from one. Here an editor wakes every 10 to 15 ms and needs half a millisecond of CPU, beside two tasks that never sleep. Each row is one wakeup. How short a slice is worth asking for?
 
-Negative lag is carried across a sleep, and positive lag is limited to zero when a task has been sleeping on the queue, so a task cannot accumulate credit by sleeping ([Corbet, 2024](https://lwn.net/Articles/969062/)). `DELAY_DEQUEUE` and `DELAY_ZERO` act on a task that blocks while it is not eligible, that is, with negative lag. Under `DELAY_DEQUEUE` the task stays on the run queue, marked as delayed. It stays queued while $V$ advances toward its virtual runtime, so its negative lag decays, and it leaves the queue only when the pick selects it. Under `DELAY_ZERO`, a delayed task's positive lag is discarded when it finally leaves or when it is woken while still delayed.
+<SliceWaits id="waits" />
 
-## Requested slices and wakeup preemption
+With the default, the work is done 1.56 ms after waking, on average. The editor needs 0.52 ms of CPU, counting 0.02 for waking up and going back to sleep. It is entitled to a third of the time while it competes with two others, and 3 × 0.52 = 1.56.
 
-The default request is the base slice, $0.7\,\text{ms} \times (1 + \log_2 \min(\text{ncpus}, 8))$, which is 2.1 ms on the 4-CPU machine used for the measurements. Since Linux 6.12 a thread can request its own slice with `sched_setattr()`, passing the length in `sched_runtime` with policy `SCHED_OTHER`. `__setparam_fair()` clamps it to 0.1 to 100 ms ([Corbet, 2024](https://lwn.net/Articles/969062/)). The original EEVDF proposal derived the slice from a *latency-nice* value ([Corbet, 2023](https://lwn.net/Articles/925371/)); the merged interface takes a time instead.
+Asking for <Try on="waits" do="1">1 ms</Try> brings that down to 1.31. At <Try on="waits" do="0.6">0.6 ms</Try>, just enough for the work, it is 1.05. Asking for less than that, down to <Try on="waits" do="0.1">0.1 ms</Try>, gains almost nothing more: 0.97 to 1.00. The two others still get all the CPU time they are due. How can the editor be done before its fair share allows?
 
-The slice affects latency through these rules, all on by default in 6.18:
+## The wait moves into the sleep
 
-- **Placement.** A task that wakes gets a fresh request, so its deadline is $v + r\cdot 1024/w$ with its own $r$. A shorter slice gives an earlier deadline at the same lag.
-- **Slice protection (`RUN_TO_PARITY`).** When a task is picked, it records a protected virtual time $v_\text{prot} = \min(d, v + r_{\min} \cdot 1024/w)$, where $r_{\min}$ is the shortest slice among the other queued tasks. Until $v$ passes $v_\text{prot}$, a pick that respects protection keeps the running task, even if another task now has an earlier eligible deadline. Once $v$ passes $v_\text{prot}$, the next `update_curr()` requests a reschedule.
-- **Short-slice preemption (`PREEMPT_SHORT`).** When the woken task's slice is shorter than the running task's, the wakeup check ignores the protection. The woken task preempts if it is the eligible task with the earliest deadline, running task included. If it is not, the running task's protection is shortened to $v + r_{\min} \cdot 1024/w$.
+Take a wakeup at which the editor is level with its share and starts at once. When its 0.52 ms are over it is 0.35 ahead, since only a third of that time was its own. If it had more to do, the others would now get 1.04 ms to catch up. But it has nothing more to do, and goes to sleep.
 
-A woken task without a shorter slice preempts only when the running task's protection has expired and the woken task has the earliest eligible deadline. Otherwise it waits for the tick at which the running task's protection or request runs out, and then competes with the other waiting tasks.
+If sleeping cleared that debt, every task would take a tiny nap whenever it got ahead. So Linux [leaves such a sleeper in the queue](https://github.com/gregkh/linux/blob/v6.18.44/kernel/sched/fair.c#L5470). It doesn't run, but it counts in `V` until `V` has caught up with it, and if it wakes before then it is still ahead and waits. The editor sleeps far longer than that. It serves its 1.04 ms while it has nothing to run, and its work is done after 0.52 instead of 1.56.
 
-### A periodic probe beside two CPU-bound tasks
+At <Try on="waits" do="2.1">2.1 ms</Try> only 1% of wakeups end ahead like that. The deadline is so far off that others often go first. In the fourth row the editor waits 3.5 ms and falls asleep 2.0 ms behind. When it wakes, the kernel puts it 2.0 behind `V` again, so it starts at once. Each such wakeup uses up 0.35 of the credit. After five of them it is nearly spent, and the tenth row waits again.
 
-Whether a switch that the scheduler requests can happen while the running task is in the kernel depends on the preemption model ([[systems/operating-systems/kernels-and-processes/kernel-preemption|kernel preemption]]). The tasks in the experiments all run in user space, where every preemption model preempts.
+So for this editor waits and quick starts average out at the fair share. An even longer slice starts more wakeups at once, <Try on="waits" do="8">78% at 8 ms</Try>, only because each wait is longer and leaves more credit. The credit doesn't grow during the sleep, so nobody saves up time by staying away.<Side>What is remembered is capped at the longest slice in the queue plus one clock tick, which is 6.1 ms with the default slices.</Side>
 
-The probe experiment ran on one CPU of a 4-vCPU virtual machine running Linux 6.18.44 with `HZ=250`. Two CPU-bound processes ran there with the default slice. A probe process slept until a target time drawn 10 to 15 ms after the previous one, recorded how late it woke, and burned a fixed amount of CPU time. Each setting ran three times for 20 s, about 4,790 wakeups in total.
+## A request that ends too late
 
-On an idle CPU the median wakeup latency was 143 µs, most of it the virtual CPU leaving its halted state. With the CPU busy, a probe that preempted at once was running 23 to 29 µs after its target (median), so a wakeup within 150 µs means the probe took the CPU at the wakeup.
+A slice of 0.1 ms is used up long before the work is done. The editor is soon ahead, and a new choice would go to someone else. Yet in the rows it nearly always runs on, because no choice is made.
 
-| Probe's slice | Work per wakeup | Within 150 µs | 90th percentile | 99th percentile |
+Linux 6.18 notices a used-up request only when a task wakes on that CPU, or at the clock tick, every 4 ms on this machine. A 2.1 ms slice can last 6 that way, and many waits in the rows end exactly at a tick. At 0.1 ms one wakeup in seven still has to wait or is cut off, for 3.4 ms on average, and that keeps the mean near 1 ms.
+
+Now <Try on="waits" do="0.1!">end the editor's requests at once</Try>. Nearly every wakeup still starts immediately, but the editor has to stop as soon as it is ahead. Only credit from an earlier wait carries it to the end in one go. Its work is done after 1.56 ms again, and the wait has moved into the middle of it.
+
+On 6.18 that happens to a task that keeps reading its own CPU clock, because [each reading](https://github.com/gregkh/linux/blob/v6.18.44/kernel/sched/core.c#L5529) makes the kernel bring its accounts up to date.<Side>In 948 recorded wakeups such a task was stopped midway 331 times when it asked for 0.1 ms, and 3 times in as many with the default.</Side> Since 7.1 it can happen to any task on x86 and some other architectures, where [a timer](https://github.com/torvalds/linux/blob/v7.1/kernel/sched/features.h#L68) ends the request.
+
+So ask for a little more than a wakeup needs. Less can be faster on 6.18, but gains nothing where requests end on time. How much it helps depends on the work, as the tables at the end show. With 0.5 ms of work it saved a third of the time and with 1 ms a quarter. With 2 ms, as long as the others' slice, it saved nothing, and with 0.05 ms almost nothing except in the slowest 1%.
+
+`/proc/PID/sched` has the numbers: `se.sum_exec_runtime` divided by `nr_voluntary_switches` is the CPU time per wakeup, and `se.slice` is what the task asks for now.
+
+## When it isn't the rule
+
+A woken task can be behind, have the first deadline, and still wait for milliseconds. A running task that isn't ahead may first finish its request, which saves switches, and the end of that request may be noticed only at a tick. Only a newcomer with a [shorter slice](https://github.com/gregkh/linux/blob/v6.18.44/kernel/sched/fair.c#L8939) than the running task's gets past that. And if the running task is inside a system call, the switch may have to [[systems/operating-systems/kernels-and-processes/kernel-preemption|wait for that too]].
+
+Beyond that, the rule only chooses among the ordinary tasks queued on one CPU. Here are six things it doesn't explain. Guess the cause before you open one.
+
+<details>
+<summary>A task that wants to run gets nothing for 950 ms, then 50 ms in one go.</summary>
+
+A [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|real-time task]] has the CPU, and its class always comes first. Since Linux 6.12 a [small server](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/deadline.c#L1613) reserves 50 ms of every second for ordinary tasks, given out as late as possible. Beside a real-time task that never slept, an ordinary one got one block of 52 to 54 ms each second.
+
+To check: `ps -eLo cls,pcpu,comm` marks real-time threads `FF` or `RR`.
+
+</details>
+
+<details>
+<summary>All threads of a container stop for tens of milliseconds, though on average it uses 60% of its CPU limit.</summary>
+
+The limit is a budget of CPU time per period, also called bandwidth. A limit of 2 CPUs means 200 ms in every 100 ms, for all threads together. Eight threads that get busy at once spend it in 25 ms, and then all eight stand still for 75. If they do that in six periods of ten and rest in the others, the average is 60%.
+
+Measured with three busy threads on 4 CPUs and this limit, a request needing 1 ms took 42 ms at the 99th percentile, against 4 without it.
+
+To check: `nr_throttled` in the cgroup's `cpu.stat` counts the periods cut short. [[systems/kubernetes/resources-and-cgroups|CPU limits]] have their own note.
+
+</details>
+
+<details>
+<summary>Two terminals each run a busy program on the same CPU. You give one of them nice 19, and nothing changes.</summary>
+
+Weights count only against tasks of the same group. With autogroup on, every terminal session is a group of its own, and all of these weigh the same. In 6.18 the pick starts at the top, chooses a group, and repeats inside it.
+
+To check: `/proc/sys/kernel/sched_autogroup_enabled`. Writing a nice value to `/proc/PID/autogroup` sets the weight of that task's whole session.
+
+Containers are groups too. By default one weighs 1024, as a nice 0 task does, but spread over the CPUs it uses. Busy on 64 of them, it weighs 16 on each, about as much as one task at nice 19.
+
+</details>
+
+<details>
+<summary>One CPU has three busy tasks and its neighbour has one.</summary>
+
+Moving tasks is a separate job, [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|load balancing]], and it is slower. A CPU that runs dry usually looks for work at once, but one that is busy looks only every 60 ms on this machine. Eight busy tasks let loose from one CPU took a median of 375 ms to spread evenly over four.
+
+</details>
+
+<details>
+<summary>Half of a core idles while tasks wait.</summary>
+
+Someone has turned on [core scheduling](https://docs.kernel.org/admin-guide/hw-vuln/core-scheduling.html), which sorts tasks into groups that trust each other. The kernel then tries to keep tasks of different groups off the two hyperthreads of one core.
+
+</details>
+
+<details>
+<summary>Nothing you see fits any of this.</summary>
+
+The rule may have been replaced. Since 6.12 a [[systems/operating-systems/ebpf/hooks|BPF program]] can take over the choice for all ordinary tasks, which is called sched_ext. If the program fails, or leaves a task waiting too long, the kernel [throws it out](https://docs.kernel.org/6.18/scheduler/sched-ext.html) and goes back to the rule above.
+
+To check: `cat /sys/kernel/sched_ext/state`.
+
+</details>
+
+## After 6.18
+
+Linux 7.3 still decides in the same two steps, with one exception, the first row. None of this was measured here.
+
+| Since | Change |
+| --- | --- |
+| 7.3 | A woken task that is behind and has a shorter slice than the running one [goes next](https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L10261), even if another deadline is earlier. |
+| 7.3 | All tasks of a CPU are in [one queue](https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L8259). Groups only scale their weights, so nice still counts only within a group. |
+| 7.2 | The balancer can keep the threads of one process near [one shared cache](https://github.com/torvalds/linux/blob/v7.2/init/Kconfig). |
+| 7.1 | A [timer](https://github.com/torvalds/linux/blob/v7.1/kernel/sched/fair.c#L7043) ends a request when it is used up, on x86, s390, RISC-V and LoongArch. Arm still waits for the tick. |
+| 7.0 | On x86, Arm and most others, a kernel [can't be built](https://github.com/torvalds/linux/blob/v7.0/kernel/Kconfig.preempt) any more without preemption inside system calls, so a switch waits less for them. |
+
+<details>
+<summary>When the work is done, for other amounts of work</summary>
+
+Mean time from waking to the end of the work, in ms, simulated beside the same two tasks with the default slice. At 2.02 ms the work is about as long as their slice, and asking for a little more than that is as good as asking for nothing.
+
+| CPU per wakeup | Default slice | Slice 0.1 ms longer than the work | Slice of 0.1 ms, noticed late | Slice of 0.1 ms, ended at once |
 | --- | --- | --- | --- | --- |
-| 2.1 ms (default) | 0.5 ms | 71.5% | 3.90 ms | 5.82 ms |
-| 0.1 ms | 0.5 ms | 97.2% | 39 µs | 2.60 ms |
-| 0.5 ms | 0.5 ms | 93.3% | 53 µs | 3.52 ms |
-| 1 ms | 0.5 ms | 75.5% | 3.51 ms | 5.06 ms |
-| 2.1 ms (set explicitly) | 0.5 ms | 71.8% | 3.91 ms | 5.84 ms |
-| 8 ms | 0.5 ms | 76.8% | 4.29 ms | 9.47 ms |
-| 2.1 ms (default) | 0.05 ms | 94.9% | 49 µs | 3.86 ms |
-| 0.1 ms | 0.05 ms | 94.4% | 50 µs | 2.96 ms |
-| 2.1 ms (default) | 2 ms | 16.9% | 5.59 ms | 7.47 ms |
-| 0.1 ms | 2 ms | 96.4% | 39 µs | 2.63 ms |
+| 0.52 | 1.56 | 1.08 | 1.00 | 1.56 |
+| 1.02 | 2.98 | 2.23 | 1.93 | 3.06 |
+| 1.52 | 4.27 | 3.72 | 2.90 | 4.56 |
+| 2.02 | 5.45 | 5.46 | 4.13 | 6.06 |
 
-The 99th percentiles of the three runs of each setting differed by at most 0.8 ms ([`summary.json`](linux-scheduler-internals-experiments/summary.json)).
+</details>
 
-With the default slice, 28% of wakeups waited. The waits are spread over 0 to 4 ms because each one ends at the next tick. The probe needs 0.5 ms every 12.5 ms on average, 4% of the CPU, far below its one-third share. The delay comes from the order of requests and the tick rather than from a shortage of service.
+<details>
+<summary>How soon a woken task starts, measured</summary>
 
-Requesting 0.1 ms also cut the 99th percentile from 5.8 to 2.6 ms, while a 1 ms slice changed little. `PREEMPT_SHORT` applies whenever the probe's slice is shorter than the running task's, but the deadline comparison that follows still favors a running task that is near the end of its request.
+A task woke every 10 to 15 ms, then worked, on one CPU with two tasks that never sleep. Each row is about 4,800 wakeups in three runs of 20 s. "At once" is within 150 µs of the time it had set, which includes 23 to 29 µs for the wakeup itself.
 
-With 2 ms of work per wakeup and the default slice, only 17% of wakeups were served at once, because the probe's work spans a whole request and it often wakes while protection is in force or while the other CPU-bound task has the earlier deadline. A 0.1 ms slice restored 96%.
-
-An 8 ms slice gave the probe no protection against the other tasks and a later deadline, and the 99th percentile doubled to 9.5 ms.
-
-Two CPU-bound processes on one CPU, one requesting 0.1 ms and the other the default or 20 ms, each received 50.0% of the CPU in three 10-s runs, so the slice did not change the share. Both were switched out about 1,240 times per run, once per 4 ms tick. The 0.1 ms task's request ends at every tick, and after a tick of running it is no longer eligible.
-
-The figure runs the same experiment in the browser through a simulation of the 6.18 pick rules. For one wakeup at a time, its upper panels show who ran in the 24 ms around it and the run queue in virtual time at that moment, with each task at its $v$ (filled when eligible), its deadline and, for the running task, its protection mark. Under the panels is the reason the probe did or did not get the CPU, and a plot compares the distribution of 60 simulated seconds with the kernel's 60 seconds.
-
-<EevdfQueue slice="0" work="500" />
-
-For the default, 1 ms and 8 ms slices and for 0.05 ms of work, the simulation reproduces the kernel within 3 percentage points on the fraction served at once and within 10% on the 99th percentile. For short slices it serves fewer wakeups at once than the kernel did, 92.7% at 0.1 ms where the kernel served 97.2%, and 83.7% at 0.5 ms where it served 93.3%. With 2 ms of work at the default slice the simulation served 11.1% and the kernel 16.9%.
-
-Every extra wait in the simulation is a case in which the running task is still eligible and has the earlier deadline. The simulation does not model the kernel's integer rounding, the autogroup level above the three tasks, or the kernel threads that share the CPU.
-
-A second copy of the figure opens on 2 ms of work per wakeup. With the default slice, most waits are caused by protection or by the other CPU-bound task's earlier deadline. With the 0.1 ms slice, `PREEMPT_SHORT` removes most of them, leaving 4% of wakeups waiting in the kernel and 11% in the simulation.
-
-<EevdfQueue slice="0" work="2000" caption="The same experiment with 2 ms of CPU per probe wakeup. Select the 0.1 ms slice to compare." />
-
-Vincent Guittot posted a six-patch series in June 2026 ([LKML](https://lkml.rescloud.iu.edu/hypermail/linux/kernel/2606.1/15109.html)) aimed at the waits that remain with a short slice. Among other changes, it cancels the running task's protection when an eligible short-slice task wakes, and it accounts for the running task's lag when it updates the protection. Guittot reported the 99th-percentile `cyclictest` latency beside an `rt-app` load falling from 10,414 to 2,454 µs with 8 ms slices, and no measurable change in `hackbench`. The series went into Linux 7.3 ([Phoronix, 2026](https://www.phoronix.com/news/Linux-7.3-Scheduler)).
-
-## Group scheduling
-
-With `CONFIG_FAIR_GROUP_SCHED`, each cgroup with the CPU controller enabled has a run queue on every CPU. On its parent's run queue the group appears as a single scheduling entity, and the pick descends the hierarchy, choosing an entity by EEVDF at each level.
-
-A group entity's weight differs from CPU to CPU. It is the group's `cpu.weight` (or `cpu.shares` in cgroup v1) scaled by the fraction of the group's load on that CPU; `calc_group_shares()` computes
-
-$$
-w_{\text{group},c} = \text{shares} \cdot \frac{\text{load}_c}{\sum_{c'} \text{load}_{c'}},
-$$
-
-with a floor of 2. A group whose tasks are spread over many CPUs therefore has a small weight on each of them. Zijlstra's cover letter for the "flatten the pick" series ([LKML, May 2026](https://lkml.iu.edu/2605.1/04674.html)) puts the per-CPU weight of a group spread over 64 CPUs at about that of a nice-19 task.
-
-The series keeps the hierarchical load tracking but places all runnable entities of a CPU on one run queue. Each task's effective weight is recomputed at enqueue, pick and tick, and the pick no longer walks the levels. It went into Linux 7.3 ([Phoronix, 2026](https://www.phoronix.com/news/Linux-7.3-Scheduler)).
-
-Autogroup is enabled on the measurement machine (`sched_autogroup_enabled=1`) and places each session in an implicit group. All processes in the experiments belong to one session and share one group run queue. Except when a kernel thread ran, the group entity was the only fair entity on the CPU's top-level queue.
-
-## CPU bandwidth control
-
-Bandwidth control caps a group's CPU time at `quota` per `period` (`cpu.max` in cgroup v2, `cpu.cfs_quota_us` and `cpu.cfs_period_us` in v1). A global pool is refilled with `quota` each period, and CPUs draw from it in slices of `sched_cfs_bandwidth_slice_us`, 5 ms by default. When a CPU's local runtime is exhausted and the pool is empty, the group's run queue on that CPU is throttled until the next refill ([kernel documentation](https://docs.kernel.org/6.15/scheduler/sched-bwc.html)). A slice assigned to a CPU does not expire, and a CPU on which the group becomes idle returns all but 1 ms of it.
-
-In 6.18, throttling removes each task from the run queue when it next returns to user space (`throttle_cfs_rq_work()`). A task that holds a kernel lock is thus not stopped while holding it.
-
-The benchmark placed three CPU-bound threads and one request thread in a group on the 4-CPU machine. The request thread woke at intervals drawn uniformly from 5 to 15 ms, burned 1 ms of CPU and recorded the time from its target to the end of the work. The group demanded slightly more than 3 CPUs. Under both limits it was allowed 2, so it was throttled for about a third of every period. Each setting ran three times for 30 s, about 9,000 requests.
-
-| Limit | Throttled periods | Median | 90th percentile | 99th percentile |
+| Slice, ms | Work, ms | At once | 90th percentile, ms | 99th percentile, ms |
 | --- | --- | --- | --- | --- |
-| none | 0 | 1.12 ms | 1.22 ms | 3.56 ms |
-| 200 ms per 100 ms (2 CPUs) | every period | 1.23 ms | 31.8 ms | 41.7 ms |
-| 20 ms per 10 ms (2 CPUs) | every period | 4.18 ms | 8.12 ms | 9.88 ms |
+| 0.1 | 0.5 | 97.2% | 0.04 | 2.60 |
+| 0.5 | 0.5 | 93.3% | 0.05 | 3.52 |
+| 1 | 0.5 | 75.5% | 3.51 | 5.06 |
+| 2.1 | 0.5 | 71.5% | 3.90 | 5.82 |
+| 8 | 0.5 | 76.8% | 4.29 | 9.47 |
+| 0.1 | 0.05 | 94.4% | 0.05 | 2.96 |
+| 2.1 | 0.05 | 94.8% | 0.05 | 3.86 |
+| 0.1 | 2 | 96.4% | 0.04 | 2.63 |
+| 2.1 | 2 | 16.9% | 5.59 | 7.47 |
 
-With a 100 ms period, a request that arrives in the throttled third of the period waits up to about 33 ms, and one that arrives earlier is served at once. The median stays near the unthrottled value while the 99th percentile reaches 41.7 ms.
+This task kept reading its own CPU clock to know when its work was done, so its requests ended at once. With that box ticked and 0.02 ms added for each wakeup, [the simulation](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals-experiments/probe_model.txt) comes within 1.5 points of the "at once" column, except in the last row, where it says 11.1%. That gap is unexplained, so take the simulated times for 2 ms of work with more doubt than the others.
 
-A 10 ms period makes the throttled interval a tenth as long, and the 99th percentile fell to 9.9 ms, the "consistent latency response at the expense of burst capacity" that the kernel documentation describes for a short period. The median rose to 4.2 ms. A 20 ms quota fills the pool with four 5-ms slices, and the three CPU-bound threads can draw most of it early in each period. The higher median is consistent with the request thread often finding its CPU's local runtime and the pool both empty.
+</details>
 
-## The fair deadline server
+<details>
+<summary>A CPU limit, measured</summary>
 
-The class order is fixed at link time ([`vmlinux.lds.h`](https://github.com/torvalds/linux/blob/v6.18/include/asm-generic/vmlinux.lds.h)): stop, deadline, real-time, fair, ext, idle. A runnable `SCHED_FIFO` task thus always runs before any fair task on its CPU. Real-time throttling (`sched_rt_runtime_us`, 950,000 µs per second by default) used to reserve the remaining 5% for lower classes, even when no fair task needed it.
+Three busy threads and one that wakes every 5 to 15 ms for 1 ms of work, in one cgroup on 4 CPUs. Together they want slightly more than 3 CPUs and may use 2. About 9,000 requests per row, from the set time to the end of the work.
 
-Daniel Bristot de Oliveira replaced it with a **deadline server** ([Corbet, 2023](https://lwn.net/Articles/934415/)), a `SCHED_DEADLINE` entity on each CPU that runs fair tasks when it is selected. `sched_init_dl_servers()` in [`deadline.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/deadline.c) gives each CPU's `fair_server` 50 ms of runtime per 1,000 ms period, with `dl_defer` set.
+| Limit | Periods cut short | Median | 90th percentile | 99th percentile |
+| --- | --- | --- | --- | --- |
+| none | none | 1.12 ms | 1.22 ms | 3.56 ms |
+| 200 ms per 100 ms | all | 1.23 ms | 31.8 ms | 41.7 ms |
+| 20 ms per 10 ms | all | 4.18 ms | 8.12 ms | 9.88 ms |
 
-A deferred server does not run as soon as fair tasks are waiting. It is armed to start at $(\text{period} - \text{runtime})$ after its period begins, and fair tasks that get their time anyway never trigger it ([tip commit, 2024](https://lkml.iu.edu/hypermail/linux/kernel/2407.3/04945.html)). The server's bandwidth counts against `SCHED_DEADLINE` admission control, as described in [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|real-time scheduling]].
+A shorter period makes each stop shorter and lets more requests run into one.
 
-Under a `SCHED_FIFO` spinner on its CPU, a CPU-bound fair process received 5.00 to 5.02% of the CPU in four runs. The fair process started first, and the spinner started on the same CPU 1 s later and ran for 10 s; every interval in which the fair process ran was recorded. Two runs kept `sched_rt_runtime_us` at its default of 950,000, and two set it to −1 (no real-time throttling).
+</details>
 
-In all four runs the fair process ran in blocks of 52 to 54 ms, the first starting 950 to 955 ms after the spinner took the CPU and the rest 1.004 s apart. These are the server's 50 ms of runtime and its 950 ms deferral, and the runs without real-time throttling gave the same result. The blocks are 2 to 4 ms longer than 50 ms because the server's runtime is charged at the tick.
+<details>
+<summary>How this was made</summary>
 
-## Load balancing and scheduling domains
+**Machine.** A virtual machine with 4 CPUs (Intel Xeon, 2.1 GHz), Linux 6.18.44, a tick every 4 ms, autogroup on, no preemption inside the kernel. It has one cache domain, no hyperthreads, and a kernel without sched_ext or core scheduling, so those two are described from documentation.
 
-Each CPU belongs to a hierarchy of **scheduling domains** that mirror the topology: SMT siblings, CPUs sharing a last-level cache, a package, NUMA nodes. Load balancing runs per domain, from the bottom up, and moves tasks between the domain's groups of CPUs. A CPU balances when it becomes idle (newly idle balancing) and periodically from the tick. For idle CPUs that have stopped their tick, a designated CPU balances on their behalf.
+**The recording.** [`picklog.c`](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals-experiments/picklog.c) runs three tasks on one CPU in a group of their own. Whichever gets the CPU writes down what `/proc/PID/sched` says about all three. [`replay.py`](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals-experiments/replay.py) feeds that to the listing above. The recordings hold 9,139 changes in three set-ups, one of them the figure's. Left out are 1,217 where a deadline can't be rebuilt with certainty or the choice hangs on under 20 µs. A moment when the kernel kept the running task against the rule leaves no trace. Other work was running on the machine at the time, so the recordings are used for who ran, never for how long anything took. The eight choices were picked for their variety, and so were the simulation's twenty rows for being typical: their shares match those of all 4,800 wakeups at every slice.
 
-The periodic interval starts at the domain's weight in milliseconds (`sd_weight`, the number of CPUs in the domain). It is multiplied by `busy_factor`, 16, when the balancing CPU is busy, may grow to `2 * sd_weight` after failed attempts, and is capped at `HZ/10` jiffies, 100 ms ([`topology.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/topology.c), [`fair.c`](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c)). Load is moved only when a busy group exceeds the local group's load by `imbalance_pct`, 117% in an LLC domain and 110% among SMT siblings.
+**The simulation** follows the source of 6.18.44 for one CPU and one group. It is tested against a second implementation in Python, run by run, on 80 random schedules. It gives the kernel's share of wakeups that run at once, but when the work is *done* was never measured on the kernel, only simulated.
 
-The measurement machine has a single 4-CPU domain. There an idle CPU balances every 4 ms and a busy one every 60 ms (16 ticks minus one, to keep domains from balancing in lockstep).
+**The measurements** of waits, limits, shares and balancing are from December 2026, with the machine otherwise idle. [Scripts, logs and results](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals-experiments/results.log).
 
-To time the spread, $n$ CPU-bound processes started pinned to CPU 0 and were all unpinned at once after 0.5 s. Each process's CPU was sampled every millisecond until every CPU held exactly $n/4$, and each $n$ ran ten times.
-
-| Processes | Time to an even spread, median | Range |
-| --- | --- | --- |
-| 4 | 26.5 ms | 17 to 61 ms |
-| 8 | 375 ms | 261 to 501 ms |
-
-With four processes, three CPUs are idle, and newly idle and idle balancing pull a task within a few balance intervals of 4 ms. With eight, the first three moves are made the same way. The last ones are between busy CPUs (for example, three tasks on one CPU and one on another), and only the 60-ms busy balance performs them. The spread took six or more busy intervals, and the sampler itself, a ninth runnable process, perturbed the counts.
-
-Placement across NUMA nodes, through automatic NUMA balancing's page-fault scanning and task migration toward memory, is the subject of [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling]].
-
-### Cache-aware load balancing
-
-Linux 7.2 merged cache-aware load balancing ([LWN, 2026](https://lwn.net/Articles/1078068/)), which is designed to keep the threads of one process within one last-level cache domain when they share data. In the v4 RFC ([LWN, 2025](https://lwn.net/Articles/1033190/)) the scheduler aggregates a process's threads into one LLC only when the process's resident memory fits in the LLC and its active threads do not outnumber the LLC's cores. The feature is disabled when no NUMA node contains more than one LLC.
-
-In the v3 postings ([LWN, 2026](https://lwn.net/Articles/1058288/)), Tim Chen reported `hackbench` throughput in a threads-and-pipes configuration 29% higher on a Sapphire Rapids system and 47% higher on an AMD Genoa system. A ChaCha20 benchmark ran 20% and 45% slower on the same machines, where the slowdown from crowding threads into one LLC exceeded the gain from the shared cache.
-
-## sched_ext
-
-The extensible scheduler class (`CONFIG_SCHED_CLASS_EXT`, merged in Linux 6.12; [Corbet, 2024](https://lwn.net/Articles/991301/)) lets a BPF program, loaded as a set of `STRUCT_OPS` programs ([[systems/operating-systems/ebpf/hooks|eBPF program types and hooks]]), implement the policy for fair-class tasks. While a BPF scheduler is loaded, it schedules every `SCHED_NORMAL`, `SCHED_BATCH`, `SCHED_IDLE` and `SCHED_EXT` task, or only `SCHED_EXT` tasks if it sets `SCX_OPS_SWITCH_PARTIAL` ([kernel documentation](https://docs.kernel.org/6.18/scheduler/sched-ext.html)).
-
-Tasks move through **dispatch queues**. There is a global FIFO (`SCX_DSQ_GLOBAL`) and one local queue per CPU (`SCX_DSQ_LOCAL`), from which that CPU always takes its next task. The program can also create custom queues, either FIFO or ordered by a virtual time. On wakeup, `ops.select_cpu()` suggests a CPU (the suggestion is not binding) and may insert the task into a queue directly; otherwise `ops.enqueue()` places it. A CPU whose local and the global queues are empty calls `ops.dispatch()` to fill its local queue.
-
-The BPF scheduler is aborted when the program ends, on an internal error, when a runnable task is not run for too long, or on SysRq-S. Every task then returns to the fair class and is scheduled by EEVDF.
-
-Since 7.1, sched_ext supports **sub-schedulers**, in which a root BPF scheduler hands a cgroup subtree to a nested BPF scheduler. Linux 7.1 delegated dispatching only ([Corbet, 2026](https://lwn.net/Articles/1067785/)). In 7.3 the parent can grant and revoke per-CPU rights to enqueue, preempt and set the CPU frequency, and a task whose scheduler has no CPU it may use runs on a small bandwidth budget instead of aborting the scheduler ([Phoronix, 2026](https://phoronix.com/news/Linux-7.3-sched-ext)).
-
-## Core scheduling and proxy execution
-
-**Core scheduling** restricts which tasks may run at the same time on the SMT siblings of one core, as a mitigation for attacks across hyperthreads ([kernel documentation](https://docs.kernel.org/admin-guide/hw-vuln/core-scheduling.html)). Each task carries a cookie, set with `prctl(PR_SCHED_CORE, ...)` and inherited across `fork()` and `exec()`. Only tasks with equal cookies share a core, and a sibling with no compatible task is forced idle. The scheduler picks for the whole core, from the highest-priority task among the siblings' run queues.
-
-The overhead is forced idle time, since a core with one runnable trusted task and one untrusted task runs only one of them. The documentation states that core scheduling does not protect kernel code on one sibling from user code on the other, and that only disabling SMT is a full mitigation.
-
-**Proxy execution** addresses priority inversion for tasks blocked on a mutex. The scheduler keeps the blocked high-priority task (the *donor*) on the run queue instead of removing it. When the donor is picked, the kernel runs the mutex owner in its place and charges the donor's scheduling context. The 6.18 code already separates the two contexts; `check_preempt_wakeup_fair()` compares against `rq->donor` rather than `rq->curr`.
-
-The part that handles an owner on the same CPU went into 6.17 ([Corbet, 2025](https://lwn.net/Articles/1030842/)). Migrating the donor to the owner's CPU was merged in 7.1 ([LWN, 2026](https://lwn.net/Articles/1067250/)). Owners that are themselves asleep are handled by the remaining series, whose version 30 was posted in July 2026 ([LWN, 2026](https://lwn.net/Articles/1080966/)).
-
-> [!note]- How this was measured
-> - **Machine.** A Firecracker virtual machine with 4 vCPUs (Intel Xeon @ 2.10 GHz), one socket, one NUMA node, no SMT, Linux 6.18.44 built with `PREEMPT_DYNAMIC` running as `none`, `HZ=250`, autogroup enabled, `sched_rt_runtime_us` 950,000 except where stated. Ubuntu 24.04.5, gcc 13.3.0 with `-O2`, Python 3.13. No CPU was isolated, so kernel threads and other processes could run on the measured CPU.
-> - **Harness.** [`schedlab.c`](linux-scheduler-internals-experiments/schedlab.c) implements each experiment; [`run_all.sh`](linux-scheduler-internals-experiments/run_all.sh) runs them in sequence as root and appends one line per run to [`results.log`](linux-scheduler-internals-experiments/results.log); [`analyze.py`](linux-scheduler-internals-experiments/analyze.py) pools the raw samples into [`summary.json`](linux-scheduler-internals-experiments/summary.json) and writes the figure's data.
-> - **Probe latency** (`slicelat`). Two CPU-bound child processes and the probe are pinned to CPU 3; the probe sets its slice with `sched_setattr()` (`SCHED_OTHER`, `sched_runtime` in ns, 0 for the default), sets its timer slack to 1 ns, sleeps with `clock_nanosleep(TIMER_ABSTIME)` to a target 10 ms plus a uniform 0 to 5 ms after the previous target, records the wake time minus the target, and spins on `CLOCK_THREAD_CPUTIME_ID` for the work. The `se.slice` field of `/proc/PID/sched` confirmed the slices. Ten settings, three rounds of 20 s, each round running every setting in turn.
-> - **CPU share** (`share`). Two pinned CPU-bound processes with different slices for 10 s; CPU time from `/proc/PID/stat`, switches from `nonvoluntary_ctxt_switches`.
-> - **Bandwidth** (`bwlat`). A cgroup v1 `cpu` group with the given period and quota holding three CPU-bound threads and the request thread, none pinned; 30 s per run, three runs per setting; `nr_throttled` from `cpu.stat`.
-> - **Deadline server** (`dlserver`). A fair process on CPU 3 records every interval in which it runs (a gap of more than 50 µs between clock reads ends an interval); a `SCHED_FIFO` priority-50 child pinned to the same CPU spins from 1 s to 11 s; fractions are over 1.2 to 10.8 s.
-> - **Spreading** (`spread`). $n$ processes pinned to CPU 0 for 0.5 s, then allowed on all four CPUs; the parent samples field 39 of `/proc/PID/stat` every millisecond and records the first time every CPU holds $n/4$.
-> - **Figure.** The browser simulation follows the 6.18.44 rules above with the default features on one run queue, without group levels, wakeup cost or other tasks. The tests check it against an independent Python implementation ([`eevdf_sim.py`](linux-scheduler-internals-experiments/eevdf_sim.py), 60 random scenarios of 2 to 4 tasks with mixed weights, slices and wakeup patterns, compared run by run), check that CPU-bound tasks receive shares proportional to their weights, and check the measured data against `summary.json`. [`probe_model.py`](linux-scheduler-internals-experiments/probe_model.py) runs the probe experiment through the Python implementation.
-> - **Limits.** The kernel was built without `CONFIG_SCHED_CLASS_EXT`, `CONFIG_SCHED_CORE`, `CONFIG_UCLAMP_TASK` and `CONFIG_SCHEDSTATS`, and debugfs was not available, so sched_ext, core scheduling and utilization clamping could not be run, scheduler features could not be toggled (for example `RUN_TO_PARITY` or `HRTICK`), and the run-queue state could not be traced. The machine has one NUMA node and one last-level cache, so NUMA balancing and cache-aware load balancing have nothing to act on, and its CPUs have equal capacity, so energy-aware placement does not apply. No 7.x kernel could be booted to measure the short-slice changes of 7.3. The cause of the remaining gap between the simulation and the kernel for short slices is unexplained; tracing `sched_switch` and the wakeup path on a kernel with tracing enabled would show which rule the simulation misses.
-
-## Related notes
-
-- [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor scheduling]]: nice weights, virtual runtime, stride and lottery scheduling, and measured CPU shares under EEVDF and autogroup.
-- [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|Multiprocessor scheduling]]: per-CPU run queues, affinity and migration cost.
-- [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling and locality]]: automatic NUMA balancing and placement across nodes.
-- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|Real-time scheduling]]: EDF, rate-monotonic analysis and `SCHED_DEADLINE` admission control.
-- [[systems/operating-systems/kernels-and-processes/kernel-preemption|Kernel preemption]]: when a reschedule that EEVDF requests takes effect while the running task is in the kernel.
+</details>

@@ -4,7 +4,7 @@ raw/*.json (plus pcaps of the runs the figure replays).
     flock /tmp/locks/bench.lock taskset -c 2,3 \
         unshare -nm --propagation private python3 run_all.py
 
-Needs root, nsenter and pyroute2. About six minutes.
+Needs root, nsenter and iproute2. About six minutes.
 """
 
 import json
@@ -41,8 +41,8 @@ def snmp(node):
     return out
 
 
-def fresh(sysctls=None):
-    t = Topology()
+def fresh(sysctls=None, narrow=1400):
+    t = Topology(narrow)
     for (node, key), val in (sysctls or {}).items():
         sysctl(node, key, val)
     return t
@@ -109,6 +109,23 @@ def ratelimit():
     return out
 
 
+def shared():
+    """Default limits: 50, 200 and 1000 probes from one address, then one from a second."""
+    runs = []
+    for n in (50, 200, 1000):
+        for rep in range(REPS):
+            t = fresh()
+            try:
+                sh("h1", "ip addr add 10.0.1.2/24 dev h1r1")
+                o = probe("h1", "two-sources", "--dst", H2, "--src", H1, "10.0.1.2", "--n", n)
+                snmp1 = snmp("r1")
+                o["r1"] = {k: snmp1[f"Icmp.{k}"] for k in ("OutTimeExcds", "OutRateLimitHost", "OutRateLimitGlobal")}
+                runs.append(o)
+            finally:
+                t.close()
+    return runs
+
+
 def ping_vs_traceroute():
     """Echo Requests are answered without limit (type 0 is not in
     icmp_ratemask); five traceroutes in a row are not."""
@@ -134,11 +151,14 @@ def ping_vs_traceroute():
 
 
 def tcp():
+    """One 4 MB transfer down the note's path A, and two down its path B, whose
+    narrow link takes 1240 bytes and whose router 2 sends no ICMP."""
     out = {}
     for mode in ("pmtud", "blackhole-probing0", "blackhole-probing1"):
         runs = []
         for rep in range(REPS):
-            t = fresh({("h1", "net.ipv4.tcp_mtu_probing"): 1 if mode.endswith("1") else 0})
+            t = fresh({("h1", "net.ipv4.tcp_mtu_probing"): 1 if mode.endswith("1") else 0},
+                      narrow=1240 if mode.startswith("blackhole") else 1400)
             if mode.startswith("blackhole"):
                 t.black_hole_icmp("r2")
             srv = subprocess.Popen(["nsenter", f"--net={nspath('h2')}", "python3",
@@ -149,10 +169,11 @@ def tcp():
                 r = sh("h1", f"python3 {os.path.join(HERE, 'tcpxfer.py')} client --dst {H2} --limit 20",
                        capture_output=True, text=True)
                 o = json.loads(r.stdout)
-                # keep only the samples where something changed, to stay small
+                # keep only the samples where the segment size, the path MTU or
+                # the number of retransmissions changed, and the last
                 keep, prev = [], None
                 for s in o["samples"]:
-                    if prev is None or s[1:] != prev[1:]:
+                    if prev is None or s[2:] != prev[2:] or s is o["samples"][-1]:
                         keep.append(s)
                     prev = s
                 o["samples"] = keep
@@ -184,7 +205,7 @@ def env():
 
 if __name__ == "__main__":
     os.makedirs(RAW, exist_ok=True)
-    parts = sys.argv[1:] or ["env", "traceroutes", "pmtud", "ratelimit", "ping_vs_traceroute", "tcp"]
+    parts = sys.argv[1:] or ["env", "traceroutes", "pmtud", "ratelimit", "shared", "ping_vs_traceroute", "tcp"]
     for name in parts:
         t0 = time.time()
         res = globals()[name]()
