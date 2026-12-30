@@ -1,5 +1,4 @@
-// Browser side: the line moves by pointer or arrow keys. The curve of machine
-// time appears where the line has been.
+// Browser side: the line moves by pointer or arrow keys.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { NARROW, START, TOP, WIDE, drawing, readout } from "./render.ts";
@@ -8,18 +7,16 @@ define("copy-stage", (root) => {
   const area = part(root, "drawing");
   const rule = part<HTMLInputElement>(root, "rule");
   let line = START;
-  let seen: [number, number] = [START, START];
   let held = false;
 
   const draw = eachFrame(() => {
     const focused = area.contains(document.activeElement);
-    area.innerHTML = drawing(line, Number(rule.checked), seen);
+    area.innerHTML = drawing(line, Number(rule.checked));
     part(root, "readout").innerHTML = readout(line, Number(rule.checked));
     if (focused) for (const g of area.querySelectorAll<SVGGElement>("[role=slider]")) if (g.getClientRects().length) g.focus({ preventScroll: true });
   });
   const set = (m: number) => {
     line = Math.max(0, Math.min(TOP, Math.round(2 * m) / 2));
-    seen = [Math.min(seen[0], line), Math.max(seen[1], line)];
     draw();
   };
   const at = (event: PointerEvent) => {
@@ -63,7 +60,6 @@ define("copy-stage", (root) => {
     /** "12", or "rule 2" to copy only where the rule says so. */
     apply(state) {
       rule.checked = state.startsWith("rule");
-      seen = [0, TOP];
       set(Number(state.replace("rule", "")));
     },
   };

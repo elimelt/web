@@ -49,7 +49,7 @@ export function svgFor(places: Places, picked: number): string {
     out += taskSvg(i, x, TRAY, i === picked, "waiting");
     x += TASKS[i].size[0] * U + 8;
   }
-  return `${out}<text x="0" y="${TRAY - 7}">${waiting.length ? "waiting" : "nothing waits"}</text>`;
+  return `${out}<text x="0" y="${TRAY - 7}">${waiting.length ? "waiting" : "none waiting"}</text>`;
 }
 
 export function readout(places: Places): string {
@@ -66,5 +66,5 @@ export function readout(places: Places): string {
 export function render(): string {
   return `<svg viewBox="0 0 ${W} ${H}" data-part="svg" role="group" aria-label="Three machines, each as a square: its width is 8 CPUs and its height 32 GB">${svgFor(OPENING, nextWaiting(OPENING))}</svg>
 <p class="dm-readout" data-part="readout" aria-live="polite">${readout(OPENING)}</p>
-<p class="dm-foot"><span class="dm-key"><i class="dm-t0"></i> builds <i class="dm-t1"></i> search <i class="dm-free"></i> free. Width is CPUs, height is memory.</span> <button type="button" name="again" disabled>Put them back</button></p>`;
+<p class="dm-foot"><span class="dm-key"><i class="dm-t0"></i> builds <i class="dm-t1"></i> search <i class="dm-free"></i> free. Width is CPUs, height is memory.</span> <button type="button" name="again" disabled>Reset</button></p>`;
 }

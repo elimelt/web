@@ -1,5 +1,5 @@
-// The five tasks as buttons. Before a press a row shows what the master is
-// told; after it, how long both runs would still take.
+// The five tasks as buttons, with what the master is told and how long both
+// runs would still take. The pressed one is copied.
 
 import { TASKS, fresh, left, stageEnd, wins, type Running } from "./model.ts";
 
@@ -14,24 +14,25 @@ const runs = (t: Running): string => {
   return bar("pk-first", l, "first run") + bar(wins(t) ? "pk-won" : "pk-lost", n, "a copy");
 };
 
-export const verdict = (name?: string): string => {
-  if (!name) return "One machine is idle. Which task would you copy onto it?";
+export const START = "D";
+
+export const verdict = (name: string): string => {
   const t = TASKS.find((x) => x.name === name)!;
-  const ends = `The five are done in <strong>${stageEnd(name)} minutes</strong>`;
-  if (!wins(t)) return `The copy of ${name} finishes after the first run and is thrown away. ${ends}, as they would without it.`;
+  const ends = `All five tasks are done in <strong>${stageEnd(name)} minutes</strong>`;
+  if (!wins(t)) return `The copy of ${name} finishes after the first run and is discarded. ${ends}, as without the copy.`;
   return stageEnd(name) < stageEnd()
     ? `${name} is done ${left(t) - fresh(t)} minutes sooner. ${ends} instead of ${stageEnd()}.`
-    : `${name} is done ${left(t) - fresh(t)} minutes sooner, but D still takes ${left(TASKS[3])}. ${ends}, as they would without it.`;
+    : `${name} is done ${left(t) - fresh(t)} minutes sooner, but D still takes ${left(TASKS[3])}. ${ends}, as without the copy.`;
 };
 
 export function render(): string {
   const rows = TASKS.map(
-    (t) => `<li><button type="button" name="pick" value="${t.name}" aria-pressed="false" disabled>
+    (t) => `<li><button type="button" name="pick" value="${t.name}" aria-pressed="${t.name === START}" disabled>
 <span class="pk-name">${t.name}</span>
 <span class="pk-told"><span class="pk-size" style="width:${pct(t.gb, MOST_GB)}"><i style="width:${pct(t.done, t.gb)}"></i></span>
 <span>${t.done} of ${t.gb} GB read in ${t.minutes} min</span></span>
 <span class="pk-runs">${runs(t)}</span></button></li>`,
   ).join("");
-  return `<p data-part="verdict" class="pk-verdict" aria-live="polite">${verdict()}</p><ul>${rows}</ul>
-<p class="pk-foot">A normal machine reads 1 GB a minute.</p>`;
+  return `<p data-part="verdict" class="pk-verdict" aria-live="polite">${verdict(START)}</p><ul>${rows}</ul>
+<p class="pk-foot">Bars show the minutes until the first run or a copy started now would finish. A normal machine reads 1 GB per minute. Select a task to copy it to the idle machine.</p>`;
 }
