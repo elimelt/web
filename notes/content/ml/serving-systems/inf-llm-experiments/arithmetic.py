@@ -23,6 +23,11 @@ for model in ("mistral", "llama3"):
     for name, row in RESULTS[model].items():
         print(f"  {name:10} mean of the last four tasks {mean(row['scores'][3:]):.1f}")
 
+# Llama-1M reads the whole input, and does no better on the last four.
+whole, looked = (mean(r["scores"][3:]) for r in (RESULTS["llama1m"], RESULTS["llama3"]["infllm"]))
+print(f"last four: Llama-1M {whole:.1f}, Llama-3 with InfLLM {looked:.1f}")
+assert (round(whole, 1), round(looked, 1)) == (25.5, 27.8)
+
 # One attention step with Mistral's settings, for an input of 128,000 tokens.
 FIRST, WINDOW, BLOCK, LOADED, SIGNS = 128, 4096, 128, 96, 4
 read = FIRST + LOADED * BLOCK + WINDOW

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import data from "../../../../../../content/ml/serving-systems/inf-llm-experiments/infinitebench.json" with { type: "json" };
 import { HIDDEN, mean, rows, shareOfGain } from "./model.ts";
 import { render } from "./render.ts";
 
@@ -18,6 +19,8 @@ test("the note's sentences about the figure hold", () => {
   const rest = rows("mistral").slice(HIDDEN);
   assert.equal(mean(rest.map((r) => r.infllm)).toFixed(1), "27.7");
   assert.equal(mean(rest.map((r) => r.cut)).toFixed(1), "26.0");
+  assert.equal(mean(rows("llama3").slice(HIDDEN).map((r) => r.infllm)).toFixed(1), "27.8");
+  assert.equal(mean(data.llama1m.scores.slice(HIDDEN)).toFixed(1), "25.5");
 });
 
 test("every task is drawn once for each model", () => {
