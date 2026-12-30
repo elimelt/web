@@ -169,7 +169,7 @@ say(f"Python {sys.version.split()[0]}, NumPy {np.__version__}, SciPy {scipy.__ve
 say("1. Total chance 1, mean, variance, tail and MGF, against sums and integrals of the formula on the page")
 for name, d in S.items():
     rows = entry(name)
-    chance = rows.get("Chance") or rows["Density"]
+    chance = rows.get("PMF") or rows["Density"]
     assert "$" + d["f"][0] + "$" in chance, (name, chance)
     done = ["total"]
     for at in d["at"]:
@@ -213,7 +213,7 @@ for i in range(3):
 t = (.4, -1, .2)
 close(sum(exp(sum(a * b for a, b in zip(t, c))) * q for c, q in w.items()), sum(q * exp(a) for q, a in zip(p, t))**n)
 rows = entry("Categorical and multinomial")
-assert "$np_i$" in rows["Mean"] and "$np_i(1-p_i)$" == rows["Variance"] and "-np_ip_j" in rows["Know"]
+assert "$np_i$" in rows["Mean"] and "$np_i(1-p_i)$" == rows["Variance"] and "-np_ip_j" in rows["Facts"]
 say("   Multinomial: total, means, variances, covariances, mgf over all outcomes of 5 picks from 3 kinds\n")
 
 
@@ -341,7 +341,7 @@ x = r.pareto(2.5, DRAWS)
 say(f"   rng.pareto(2.5) smallest {x.min():.5f}")
 say(f"   hypergeometric: rng.hypergeometric(12, 18, 10) mean {r.hypergeometric(12, 18, 10, DRAWS).mean():.2f}, stats.hypergeom(30, 12, 10) mean {stats.hypergeom(30, 12, 10).mean():.2f}\n")
 
-# ---- What the page says under Know and Mistake
+# ---- What the page says under Facts and Mistake
 say("4. Other statements")
 for n, p in ((12, .3), (7, .85), (9, .25)):
     q = stats.binom(n, p).pmf(range(n + 1))
