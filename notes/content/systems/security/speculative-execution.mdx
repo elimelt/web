@@ -7,7 +7,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "Why processors run the code behind a check before the check is decided, and how masks, fences, retpolines and page table isolation prevent the resulting leaks. With the measured cost of each software mitigation and a reading of the kernel's vulnerability report."
+description: "Why processors run the code behind a check before the check is decided, and how index masks, fences, retpolines and page table isolation prevent the resulting leaks. With measured costs of masks, fences and retpolines, and an explanation of the kernel's vulnerability report."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -47,9 +47,9 @@ sources:
     type: source
 ---
 
-A bounds check does not stop the processor from executing the guarded load speculatively, before the comparison is decided. If the check then fails, the processor discards the result, but the change to the cache remains, and other programs can detect it by timing. Attacks of this kind are called Spectre.
+A processor may execute a load before the bounds check that guards it is decided. If the check then fails, the processor discards the loaded value, but the change to the cache remains, and other programs can detect it by timing. Attacks of this kind are called Spectre.
 
-Where a user program can choose an index, Linux therefore repeats the comparison in a form that is not predicted. These lines run at [every system call](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c#L59-L61) on 64-bit x86:
+Where a user program can choose an index, Linux therefore also limits the index with arithmetic, which is not predicted. These lines run at [every system call](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c#L59-L61) on 64-bit x86:
 
 ```c
 if (likely(nr < NR_syscalls)) {
@@ -57,51 +57,51 @@ if (likely(nr < NR_syscalls)) {
     regs->ax = x64_sys_call(regs, (unsigned int)nr);
 ```
 
-The first line decides whether the system call runs. The second limits the number that the processor uses if it mispredicts the first.
+The first line rejects invalid system call numbers. The second limits the number that the processor uses if it mispredicts the first.
 
 <span id="cache-timing-flushreload"></span>
 <span id="work-done-on-a-guess"></span>
 
 ## Speculative execution and the cache
 
-A comparison needs both of its operands. Fetching one from memory takes a hundred nanoseconds or more, enough time for hundreds of instructions. The processor instead [predicts the branch](/hardware/computer-architecture/pipelining-hazards-branch-prediction#remember-what-it-did-last-time) from its earlier outcomes and [executes ahead](/hardware/computer-architecture/out-of-order-execution). It does so even when both operands are available, as with the system call number, because the next instructions can start before the comparison is done.
+A comparison may have to wait a hundred nanoseconds or more for an operand from memory, enough time for hundreds of instructions. Instead of waiting, the processor [predicts the branch](/hardware/computer-architecture/pipelining-hazards-branch-prediction#remember-what-it-did-last-time) from its earlier outcomes and [executes ahead](/hardware/computer-architecture/out-of-order-execution). It does the same when both operands are available, as with the system call number, because later instructions can start before the comparison is done.
 
-After a misprediction, no register or memory location shows the discarded results, but the cache is not restored. If a speculatively read value is used to compute the next address, the cache line that is loaded depends on that value. A program that shares the cache can then learn, by timing its own reads, about data that it was [never allowed to read](https://spectreattack.com/spectre.pdf).
+After a misprediction, the registers are restored, but the cache is not. If a speculatively read value was used to compute another address, the cache line that was loaded depends on that value. By timing its own reads, a program that shares the cache can then learn about data that it was [not allowed to read](https://spectreattack.com/spectre.pdf).
 
 <span id="spectre-variant-1-bounds-check-bypass"></span>
 <span id="a-check-that-isnt-a-guess"></span>
 
 ## Index masks and fences
 
-Speculation past a bounds check is Spectre variant 1. An index mask or a fence prevents it in software.
+Speculation past a bounds check is Spectre variant 1. An index mask limits what the speculative load can read, and a fence prevents the load.
 
-A mask is computed from the index and the size by arithmetic. An x86 processor predicts branches but not the result of a subtraction, so the mask exists only once both numbers have arrived.
+A mask is computed from the index and the size by subtraction. An x86 processor doesn't predict the result of a subtraction, so any load that uses the mask waits for both numbers.
 
 <Listing id="mask" file="speculative-execution-experiments/checks.c" lines="28-36" name="the lookup with a mask, from the test" />
 
-<Try on="mask" do="31-32">Two instructions</Try> subtract the size from the index and spread the borrow over a whole register, which gives all ones if the index is in range and zero if it isn't. <Try on="mask" do="33">The load</Try> then uses the index ANDed with the mask. If the branch was mispredicted, it reads entry 0, which the program may read anyway.
+<Try on="mask" do="31-32">Two instructions</Try> subtract the size from the index and copy the borrow to every bit of a register. The result is all ones if the index is in range and zero if it isn't. <Try on="mask" do="33">The load</Try> then uses the index ANDed with the mask. If the index is out of range, a speculative load reads entry 0, which the program may read anyway.
 
-`array_index_nospec` does this, and Linux 7.4 uses it in some 320 places. Each was added by hand, after someone found an index that a user can choose.
+`array_index_nospec` does this in Linux. Version 7.4 uses it in some 320 places, each added by hand.
 
-A fence (`lfence` on x86) makes the processor finish everything before it and start nothing after it. It is used where there is no index to mask. One stands [where interrupts enter the kernel](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h#L353-L362). A branch there decides whether to switch a base register from the program's value to the kernel's, and after a misprediction the kernel would run ahead with the program's.
+A fence (`lfence` on x86) prevents later instructions from starting until all earlier ones have finished. Linux uses one where there is no index to mask, for example [where interrupts enter the kernel](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h#L353-L362). A branch there decides whether to switch a base register from the program's value to the kernel's. Without the fence, the kernel could speculatively run with the program's value after a misprediction.
 
 <span id="the-price-when-nothing-is-wrong"></span>
 
 ## Cost of masks and fences
 
-The figure models four lookups in a row, each in its own table. The sizes come from memory. The entries are in the cache, and each is the index for the next lookup. All indexes are in range.
+The figure models four lookups in a row, each in its own table. The sizes come from memory, and the entries are in the cache. Each entry is the index for the next lookup, and all indexes are in range.
 
-Without a mitigation, all four entries are read before their checks are decided (hatched). The requests for sizes overlap, so the lookups together take one trip to memory.
+Without a mitigation, all four entries are read before their checks are decided (hatched). The requests for sizes overlap, so all four lookups take about one trip to memory.
 
 <Lookups id="lookups" />
 
-With <Try on="lookups" do="fence">a fence</Try>, no entry is read early, but each request for a size also waits for the lookup before it, so the trips no longer overlap.
+With <Try on="lookups" do="fence">a fence</Try>, no entry is read early, but each request for a size also waits for the previous lookup, so the trips don't overlap.
 
-With <Try on="lookups" do="mask">a mask</Try>, only the entries wait. The sizes are still requested at once, and the lookups take slightly more than one trip.
+With <Try on="lookups" do="mask">a mask</Try>, only the entries wait. The requests for sizes still overlap, and the lookups take slightly more than one trip.
 
-A mask loses this advantage when <Try on="lookups" do="mask linked">each entry selects the next table</Try>, as in a linked list or a tree. The next request then waits for the entry's check, and the mask costs about as much as the fence. <Try on="lookups" do="none linked">Without a mitigation</Try>, speculation avoids this wait: the reads that can leak are also the ones that make the program fast.
+A mask costs about as much as a fence when <Try on="lookups" do="mask linked">each entry selects the next table</Try>, as in a linked list or a tree, because each request for a size then waits for the previous check. <Try on="lookups" do="none linked">Without a mitigation</Try>, speculation avoids this wait.
 
-The measurement below uses valid indexes and correctly predicted branches, so the differences are overhead.
+The measurements use valid indexes and correctly predicted branches, so the differences are overhead.
 
 | One lookup, in ns | No mitigation | Mask | Fence |
 | --- | ---: | ---: | ---: |
@@ -109,17 +109,17 @@ The measurement below uses valid indexes and correctly predicted branches, so th
 | size in memory | 15 | 19 | 210 |
 | size in memory, each entry selects the next table | 16 | 201 | 226 |
 
-A trip to memory takes some 200 ns on this machine. An unmitigated lookup takes 15 ns because about a dozen trips overlap.
+A trip to memory takes some 200 ns on this machine, and an unmitigated lookup takes 15 ns because about a dozen trips overlap.
 
-A compiler can also add a mask to every load. In LLVM's test on a large server at Google, this [cost 29% of the throughput](https://llvm.org/docs/SpeculativeLoadHardening.html), and fences cost 62%.
+A compiler can also add masks to all loads. In LLVM's test on a large server at Google, this [cost 29% of the throughput](https://llvm.org/docs/SpeculativeLoadHardening.html), and fences cost 62%.
 
 <span id="other-things-a-processor-doesnt-wait-for"></span>
 
 ## Variant 2, variant 4 and Meltdown
 
-Processors also run ahead of other checks, and Linux mitigates each differently.
+Processors also speculate past other checks, and Linux mitigates each differently.
 
-| What the processor assumes | What can run too early | What Linux does | Where the cost falls |
+| What the processor assumes | What can run too early | What Linux does | What becomes slower |
 | --- | --- | --- | --- |
 | an indirect call goes where such calls went before (variant 2) | code that this call never leads to | keeps the user's branches out of the kernel's predictions | every indirect call, or every kernel entry |
 | a load doesn't overlap an earlier store whose address isn't known yet (variant 4) | work on the value from before the store | switches the prediction off for programs that ask | the programs that ask |
@@ -129,13 +129,13 @@ Processors also run ahead of other checks, and Linux mitigates each differently.
 
 ### Page table isolation
 
-Fences and masks cannot prevent Meltdown, because the late check is the processor's own permission check, inside [the attacker's own load](https://meltdownattack.com/meltdown.pdf). With page table isolation, that load finds nothing: the page table in force while a program runs has no entries for the kernel's data.
+The kernel can't prevent Meltdown with fences or masks, because the late check is the processor's own permission check on [a load in the attacker's program](https://meltdownattack.com/meltdown.pdf). With page table isolation, the page table used while a program runs has no entries for the kernel's data, so that load finds nothing.
 
-It costs [two writes to CR3](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst), the register that selects the page table, for every trip into the kernel, at about a hundred cycles each. Newer processors don't have the fault, and on them Linux leaves the kernel mapped.
+Every trip into the kernel then takes [two writes to CR3](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst), the register that selects the page table, at about a hundred cycles each. Newer processors don't have the fault, and on them Linux leaves the kernel mapped.
 
 ### Retpolines
 
-The [retpoline](https://support.google.com/faqs/answer/7625886), a software mitigation for variant 2, preceded the hardware ones. It turns a call to the address in `rax` into a call to this routine:
+The [retpoline](https://support.google.com/faqs/answer/7625886) is a software mitigation for variant 2. It replaces a call to the address in `rax` with a call to this routine:
 
 ```asm
     call  2f
@@ -146,15 +146,15 @@ The [retpoline](https://support.google.com/faqs/answer/7625886), a software miti
     ret
 ```
 
-A processor predicts that a `ret` returns to the instruction after the last `call`. Here that is label 1, a loop that does nothing until the misprediction is detected. Earlier indirect branches don't influence the prediction, and the real target is on the stack. Every such call is mispredicted, which raises the time of an indirect call from 1.1 to 14.6 ns.
+A processor predicts that a `ret` returns to the instruction after the last `call`. Here that is label 1, a loop that does nothing until the misprediction is detected. The real target is on the stack, and earlier indirect branches don't influence the prediction. Every such call is mispredicted, which raises the time of an indirect call from 1.1 to 14.6 ns.
 
-On some processors, retpolines are not sufficient, because a `ret` can be [predicted like any indirect jump](https://comsec.ethz.ch/research/microarch/retbleed/): on AMD's Zen 1 to Zen 2 whatever was called before, and on Intel's sixth to eighth generation when calls are nested too deeply. Such mitigations have needed further fixes. Page table isolation doesn't depend on how the processor predicts.
+On some processors, retpolines are not sufficient, because a `ret` can be [predicted like any indirect jump](https://comsec.ethz.ch/research/microarch/retbleed/). This happens on AMD's Zen 1 to Zen 2 whatever was called before, and on Intel's sixth to eighth generation when calls are nested too deeply.
 
 <span id="what-your-kernel-decided"></span>
 
 ## The kernel's vulnerability report
 
-Linux has one file for each of these problems. On the test machine, all but three say `Not affected`. The other three, with their long lines broken:
+Linux reports the state of each known vulnerability in its own file. On the test machine, all but these three say `Not affected` (long lines broken):
 
 ```text
 $ cd /sys/devices/system/cpu/vulnerabilities
@@ -172,43 +172,43 @@ spectre_v2:Mitigation:
   BHI: Vulnerable
 ```
 
-- **`spec_store_bypass`** is variant 4. A program can ask to have the prediction about stores switched off.
+- **`spec_store_bypass`** is variant 4. A program can switch the prediction about stores off for itself with `prctl`.
 - **`spectre_v1`** is variant 1, mitigated with fences and masks.
 - **`spectre_v2`** is variant 2. `Enhanced IBRS` is the hardware's own way to keep a program's branches out of the kernel's predictions. `IBPB: conditional` clears the predictions between two programs if one of them asked for it. `PBRSB` concerns hosts of virtual machines.
 
-The last line is a missing mitigation. BHI, found in 2022, is [a way around Enhanced IBRS](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/spectre.rst): the predictions are kept apart, but the history of recent branches that selects among them is shared. Linux has a mitigation, inactive here because of the kernel's command line:
+`BHI: Vulnerable` means that a mitigation is missing. BHI, found in 2022, [bypasses Enhanced IBRS](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/spectre.rst): programs and the kernel have separate predictions, but share the history of recent branches that selects among them. Linux's mitigation is inactive here because of the kernel's command line:
 
 ```text
 mitigations=auto,no_guest_host,no_guest_guest
 ```
 
-These options turn off mitigations against virtual machines, because this machine runs none. Mitigations against ordinary programs should stay on, and [the kernel's documentation](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/attack_vector_controls.rst) lists BHI among them. Linux 6.18, however, [selects the BHI mitigation](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cpu/bugs.c#L2213) only if the host has to be protected from virtual machines. [Linux 7.4 selects it](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/cpu/bugs.c#L2083) against ordinary programs too. On 6.18, `spectre_bhi=on` turns it on explicitly.
+These options turn off mitigations against virtual machines, because this machine runs none. Mitigations against ordinary programs should stay on, and [the documentation](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/attack_vector_controls.rst) lists BHI among them. Linux 6.18, however, [selects this one](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cpu/bugs.c#L2213) only if the host has to be protected from virtual machines. [Linux 7.4 selects it](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/cpu/bugs.c#L2083) against ordinary programs too. On 6.18, `spectre_bhi=on` turns it on explicitly.
 
-A machine's exposure therefore depends on its kernel version and command line as well as its processor. In a virtual machine, the report depends on what the host reveals about the processor.
+In a virtual machine, the report also depends on what the host reveals about the processor.
 
 <span id="whether-your-code-needs-any-of-this"></span>
 
 ## Which programs need their own mitigations
 
-An attack requires an untrusted party that chooses an index or supplies code, and data in the same address space that this party must not read. A server that keeps one customer's data in each process needs only an up-to-date kernel and a look at its report.
+A program needs its own mitigations if an untrusted party can choose an index or supply code, and the same address space holds data that this party must not read. A server that keeps one customer's data in each process needs only an up-to-date kernel whose report shows no missing mitigation.
 
-A server that parses untrusted requests with every customer's data in one process meets both conditions. The risk is smaller than from running clients' code, because clients can only time the answers from outside.
+A server that parses untrusted requests with every customer's data in one process meets both conditions. Its risk is smaller than if it ran clients' code, because clients can only time its replies.
 
-- **Separate the data first.** No check inside the process then has to be found and changed. In a server, start with the most sensitive data, such as private keys. Chrome on desktops gives [every site a process of its own](https://www.chromium.org/Home/chromium-security/site-isolation/), partly for this reason, and uses about 10 to 13% more memory as a result.
-- **In kernel code**, use `array_index_nospec` after the check on any index from user space. The [documentation](https://github.com/torvalds/linux/blob/v7.4/Documentation/staging/speculation.rst) has a ten-line example.
-- **If a process runs untrusted code**, let the compiler add the masks, because people will miss some. In Clang the option is `-mspeculative-load-hardening`. [The eBPF verifier](/systems/operating-systems/ebpf/verifier#speculative-execution) does the same for untrusted programs in the kernel.
+- **Separate the data first**, starting with the most sensitive, such as private keys. The checks inside each process then don't have to be found and changed. Chrome on desktops gives [every site a process of its own](https://www.chromium.org/Home/chromium-security/site-isolation/), partly for this reason, and uses about 10 to 13% more memory as a result.
+- **In kernel code**, use `array_index_nospec` after the check on any index from user space ([example](https://github.com/torvalds/linux/blob/v7.4/Documentation/staging/speculation.rst)).
+- **If a process runs untrusted code**, let the compiler add the masks, because manual review misses some. In Clang the option is `-mspeculative-load-hardening`. [The eBPF verifier](/systems/operating-systems/ebpf/verifier#speculative-execution) does the same for untrusted programs in the kernel.
 
 <details>
 <summary>How the costs were measured</summary>
 
 [`checks.c`](/systems/security/speculative-execution-experiments/checks.c) does millions of lookups in random order, in 8 tables whose sizes stay in the cache or in 4 million whose sizes don't. Every result is the index for the next lookup.
 
-The table shows the median of [five runs](/systems/security/speculative-execution-experiments/checks.jsonl). They lie within 13% of the median where sizes come from memory, and within 2% where they don't. [`jumps.c`](/systems/security/speculative-execution-experiments/jumps.c) makes 100 million calls through a pointer, built once with default options and once with GCC's `-mindirect-branch=thunk`. Its two times are also medians of [five runs](/systems/security/speculative-execution-experiments/jumps.json).
+The table shows the median of [five runs](/systems/security/speculative-execution-experiments/checks.jsonl). All runs are within 13% of the median where sizes come from memory, and within 2% where they don't. [`jumps.c`](/systems/security/speculative-execution-experiments/jumps.c) makes 100 million calls through a pointer, built once with default options and once with GCC's `-mindirect-branch=thunk`. Both times are medians of [five runs](/systems/security/speculative-execution-experiments/jumps.json).
 
 Everything ran on one core of a virtual machine with 4 vCPUs of an Intel Xeon at 2.10 GHz (family 6, model 207), Linux 6.18.44, GCC 13.3 at `-O2`.
 
-Memory was in pages of 4 KiB, so most of the 200 ns trips include a walk through the page tables. Other processors have other costs. The cost of page table isolation wasn't measured, since this processor doesn't need it.
+Memory was in pages of 4 KiB, so most of the 200 ns trips include a page table walk. Page table isolation wasn't measured, since this processor doesn't need it.
 
-The figure is a model with one trip to memory for each size, no limit on how many overlap, and entries drawn wider than they are. The times under it are measured.
+The figure is a model with one trip to memory for each size, no limit on how many overlap, and entries drawn wider than to scale. The times under it are measured.
 
 </details>
