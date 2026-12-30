@@ -22,7 +22,7 @@ export function render(): string {
     row,
     text([4, FLOOR + 14], "device", { anchor: "start", size: 12.5 }),
     text([4, FLOOR + 30], "1 cm³", { anchor: "start", size: 12.5, role: "dim" }),
-    text([mid, FLOOR + 14], "its cells for a year at 10 mW", { size: 12.5 }),
+    text([mid, FLOOR + 14], "cells for a year at 10 mW", { size: 12.5 }),
     text([mid, FLOOR + 30], `${Math.round(cm3)} cm³, ${Math.round(grams)} g`, { size: 12.5, role: "dim" }),
   );
 }

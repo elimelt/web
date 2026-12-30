@@ -44,7 +44,7 @@ export function render(): string {
   const [l1, r1, l2, r2] = [26, 154, 218, 338];
   return drawing(
     [360, 224],
-    "Two loops side by side. Left: a pump lifts the pressure of water, which flows round a pipe and through a narrow stretch. Right: a battery lifts the voltage of charge, which flows round a wire and through a bulb. The current arrow leaves the battery's plus end; the electrons drift the other way.",
+    "Two loops side by side. Left: a pump raises the pressure of water, which flows round a pipe and through a narrow stretch. Right: a battery raises the voltage of charge, which flows round a wire and through a bulb. The current arrow leaves the battery's plus end; the electrons move the other way.",
     water(l1, r1),
     text([(l1 + r1) / 2, T + 19], "high pressure", { size: 12, role: "volts" }),
     text([(l1 + r1) / 2, B - 19], "low pressure", { size: 12, role: "volts" }),

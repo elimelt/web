@@ -23,7 +23,7 @@ export function render(): string {
   const line = yWatts(AVERAGE);
   return drawing(
     [360, 268],
-    "Above, an outlet's voltage swings between plus and minus 170 volts, past the 120 volts it is named for. Below, the heat it makes in a 10 ohm heater swings between 0 and 2880 watts, twice as often. Its average is 1440 watts, and the tops above that line are as large as the gaps below it.",
+    "Above, an outlet's voltage swings between plus and minus 170 volts, with its RMS value of 120 volts marked. Below, the heat it makes in a 10 ohm heater swings between 0 and 2880 watts, twice as often. Its average is 1440 watts, and the tops above that line are as large as the gaps below it.",
     across(yVolts(0), "hs-axis"),
     across(yVolts(RMS), "hs-steady hs-volts"),
     `<path class="hs-volts" d="${path(times.map((t): Point => [x(t), yVolts(volts(t))]))}"/>`,
