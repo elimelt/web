@@ -13,7 +13,7 @@ import numpy as np
 
 from nb_bench import load, vectorize
 
-QUOTED = "boring mess good not never jackie chan shrek seagal steven nbsp".split()
+QUOTED = "boring mess good not never kung fu shrek seagal steven nbsp".split()
 
 
 def main(data, out):
@@ -38,7 +38,7 @@ def main(data, out):
     at = v.vocabulary_
     res["quoted"] = {q: {k: [int(t[0][at[q]]), int(t[1][at[q]]), round(float(t[2][at[q]]), 3)] for k, t in table.items()} for q in QUOTED}
     B = (X > 0).toarray()
-    for a, b in (("jackie", "chan"), ("steven", "seagal")):
+    for a, b in (("kung", "fu"), ("steven", "seagal")):
         res["together"][f"{a} {b}"] = int((B[:, at[a]] & B[:, at[b]]).sum())
     Path(out).write_text(json.dumps(res, indent=1) + "\n")
 

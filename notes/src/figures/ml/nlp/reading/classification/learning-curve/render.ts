@@ -1,7 +1,9 @@
 // A still: accuracy on new reviews against the number of labelled ones, with
-// one standard deviation either side. Data: results-learning-curve.json.
+// one standard deviation either side. Both models have their one setting chosen
+// inside each training set. Data: results-learning-curve.json and tuned.json.
 
 import data from "../../../../../../../content/ml/nlp/reading/classification-experiments/results-learning-curve.json" with { type: "json" };
+import tuned from "../../../../../../../content/ml/nlp/reading/classification-experiments/tuned.json" with { type: "json" };
 
 interface Runs {
   mean: number;
@@ -20,12 +22,16 @@ const at = (n: number, p: number) => `${f((x(n) * W) / 100)},${f((y(p) * H) / 10
 const f = (v: number) => v.toFixed(2);
 
 export const series = [
-  { key: "lr_binary", name: "Logistic regression", tone: "lc-lr" },
-  { key: "binary_mnb", name: "Naive Bayes", tone: "lc-nb" },
-].map((s) => {
-  const runs = (curve as unknown as Record<string, Record<string, Runs>>)[s.key];
-  return { ...s, points: sizes.map((n) => ({ n, mean: runs[n].mean * 100, sd: runs[n].std * 100 })) };
-});
+  { runs: curve.lr_binary, name: "Logistic regression", tone: "lc-lr" },
+  { runs: tuned.binary_mnb_tuned, name: "Naive Bayes", tone: "lc-nb" },
+].map(({ runs, name, tone }) => ({
+  name,
+  tone,
+  points: sizes.map((n) => {
+    const { mean, std } = (runs as Record<string, Runs>)[n];
+    return { n, mean: mean * 100, sd: std * 100 };
+  }),
+}));
 
 export function render(): string {
   const grid = [50, 60, 70, 80, 90];
@@ -33,15 +39,15 @@ export function render(): string {
     .map(({ points, tone }) => {
       const up = points.map((p) => at(p.n, p.mean + p.sd));
       const down = points.map((p) => at(p.n, p.mean - p.sd)).reverse();
-      return `<svg class="${tone}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polygon fill="currentColor" fill-opacity="0.13" points="${[...up, ...down].join(" ")}"/><polyline fill="none" stroke="currentColor" stroke-width="2" points="${points.map((p) => at(p.n, p.mean)).join(" ")}"/></svg>`;
+      return `<svg class="lc-band ${tone}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polygon fill="currentColor" fill-opacity="0.13" points="${[...up, ...down].join(" ")}"/><polyline fill="none" stroke="currentColor" stroke-width="2" points="${points.map((p) => at(p.n, p.mean)).join(" ")}"/></svg>`;
     })
     .join("");
-  const dots = series.map(({ points, tone }) => points.map((p) => `<i class="${tone}" style="left:${f(x(p.n))}%;top:${f(y(p.mean))}%"></i>`).join("")).join("");
-  const label = (p: { n: number; mean: number }, tone: string, text: string, where: string) => `<span class="lc-label ${tone} ${where}" style="left:${f(x(p.n))}%;top:${f(y(p.mean))}%">${text}</span>`;
+  const dots = series.map(({ points, tone }) => points.map((p) => `<i class="lc-dot ${tone}" style="left:${f(x(p.n))}%;top:${f(y(p.mean))}%"></i>`).join("")).join("");
+  const label = (s: (typeof series)[number], where: string, line: number) => `<span class="lc-label ${s.tone} ${where}" style="left:100%;top:${f(y(line))}%">${s.name} <b>${s.points.at(-1)!.mean.toFixed(1)}%</b></span>`;
   const [lr, nb] = series;
   return `<div class="lc-plot">
-${drawn}${grid.map((g) => `<hr style="top:${f(y(g))}%"><span class="lc-y" style="top:${f(y(g))}%">${g}%</span>`).join("")}${dots}
-${label(lr.points.at(-1)!, lr.tone, `${lr.name} <b>${lr.points.at(-1)!.mean.toFixed(1)}%</b>`, "lc-above")}${label(nb.points.at(-1)!, nb.tone, `${nb.name} <b>${nb.points.at(-1)!.mean.toFixed(1)}%</b>`, "lc-below")}
+${drawn}${grid.map((g) => `<span class="lc-grid" style="top:${f(y(g))}%"></span><span class="lc-y" style="top:${f(y(g))}%">${g}%</span>`).join("")}${dots}
+${label(lr, "lc-above", 90)}${label(nb, "lc-below", 80)}
 </div>
 <div class="lc-x">${sizes.map((n) => `<span style="left:${f(x(n))}%">${n.toLocaleString("en-US")}</span>`).join("")}</div>
 <p class="lc-note">New reviews called right, by the number of labelled reviews trained on. Shaded: one standard deviation over 50 random subsets, or ten folds at 1,800.</p>`;
