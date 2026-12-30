@@ -31,7 +31,7 @@ function range(id: string): string {
 export function verdictHtml(id: string): string {
   const bad = miss(id);
   const lead = bad ? "Not safe" : "Safe";
-  const leaves = /gt15|double/.test(id) ? ", or the program has left" : "";
+  const leaves = /gt15|double/.test(id) ? ", or the program exits before the read" : "";
   const truth = bad ? `${lead}: ${where(id, bad)}` : `${lead}: ${range(id)}${leaves}.`;
   const p = programs[id];
   const no = KERNELS.filter((k) => !p[k].loads);
