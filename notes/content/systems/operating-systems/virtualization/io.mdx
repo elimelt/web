@@ -66,7 +66,7 @@ The other three disks fetch the request from memory, and the driver writes a reg
 
 ## Virtqueues
 
-Virtio is an interface for devices with no hardware behind them. Rusty Russell [proposed it in 2008](https://doi.org/10.1145/1400097.1400108) so that every hypervisor could share one set of drivers. All its devices take their requests from a **virtqueue**, three arrays in the guest's memory. After 51 requests the disk's held:
+Virtio is an interface for devices that need not exist as hardware. Rusty Russell [proposed it in 2008](https://doi.org/10.1145/1400097.1400108) so that every hypervisor could share one set of drivers. All its devices take their requests from a **virtqueue**, three arrays in the guest's memory. After 51 requests the disk's virtqueue held:
 
 | Written by | Where | Contents |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ In C, the device's main loop does the first look, and calls `wait_for_work` when
 
 <Listing id="pair" file="io-experiments/sleep_race.c" lines="49-62" name="sleep_race.c" />
 
-Each version ran on two CPUs with two million requests, timed to arrive just as the device goes to sleep:
+Each version ran on two CPUs with two million requests, timed to arrive around the moment when the device goes to sleep:
 
 | Version | Requests left behind |
 | --- | ---: |
@@ -161,7 +161,7 @@ The more reads are in flight, the fewer interrupts each needs. A program kept a 
 | 32 | 167,000 | 0.046 |
 | 64 | 164,000 | 0.016 |
 
-With one read in flight, the driver has to be woken for each result. With 64, [one interrupt finds many results waiting](/systems/networks/linux-stack/interrupts-and-polling), and more arrive while the handler is still running. The program also replaces all the reads that have come back at once, so they stay in groups. An IDE disk doesn't benefit, because it takes one read at a time.
+With one read in flight, the driver has to be woken for each result. With 64, [one interrupt finds many results waiting](/systems/networks/linux-stack/interrupts-and-polling), and more arrive while the handler is still running. The program also replaces all finished reads immediately, in one group, so they tend to stay together. An IDE disk doesn't benefit, because it takes one read at a time.
 
 Kicks can't be counted from inside this machine. In the emulated guest that produced the register logs, there was one per read with a single read in flight and one per 32 reads with 64.
 
@@ -191,7 +191,7 @@ The card reads and writes memory by itself, using the guest's addresses. An IOMM
 Reads and writes no longer pass through the host, which restricts what it can do with the guest:
 
 - **Reclaiming memory.** The card may write to any page at any time, and most cards can't wait while a missing one is brought back, so all of the guest's memory [stays pinned](https://github.com/torvalds/linux/blob/v7.4/drivers/vfio/vfio_iommu_type1.c#L18).
-- **Migration.** The host can [move the guest to another machine](/systems/operating-systems/virtualization/live-migration) only if the card hands over its state and reports which pages it has written. VFIO [has an interface for that](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/vfio.h#L1423), and not every card supports it.
+- **Migration.** The host can [move the guest to another machine](/systems/operating-systems/virtualization/live-migration) only if the card hands over its state. The card or the IOMMU should also report which pages the card has written. VFIO [has an interface for both](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/vfio.h#L1423), and not every card supports it.
 
 vDPA avoids the second restriction. The card moves the data, but the queue is an ordinary virtqueue, whose state the host can read and transfer.
 
@@ -200,7 +200,7 @@ vDPA avoids the second restriction. The card moves the data, but the queue is an
 
 - **Registers and the virtqueue:** Linux 7.4 in QEMU 8.2.2 without KVM. QEMU's trace events logged every access. Each would exit under KVM, but no exits were timed here. All 50 reads on a disk made the same number of accesses. An access to the interrupt controller after each interrupt, the same for all four, isn't counted. The queue was copied out of the guest's memory after the last read ([script](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/registers.py), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/registers.json)).
 - **The orders in the sleep figure:** two orders count as one if every read and write takes effect in the same place in both. Late stores follow the x86 rules: they leave the buffer in order, and before a barrier or a sleep. A test compares every routine of up to six lines with a second model that shares no code with the figure.
-- **Requests left behind:** four runs of 500,000 requests on two CPUs, with an eventfd as the kick and requests timed to arrive as the device goes to sleep. The device looks again after 5 ms and counts a request if the driver has finished posting it and sent no kick. The rates hold only for this timing ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.jsonl)).
+- **Requests left behind:** four runs of 500,000 requests on two CPUs, with an eventfd as the kick and requests timed to arrive around the moment when the device goes to sleep. The device looks again after 5 ms and counts a request if the driver has finished posting it and sent no kick. The rates hold only for this timing ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.jsonl)).
 - **Interrupts per read:** 2.5 seconds at each depth, three times, medians, with `O_DIRECT` at random places of a 1 GiB file ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.jsonl)). In an earlier run with fio, 64 reads in flight took 0.04 to 0.08 interrupts each ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/io.jsonl)).
 - **Kicks:** the emulated guest again, half a second at each depth, three times. With two reads in flight nearly every read still had its own kick, because there the device's work runs on the guest's only processor.
 - **The machine:** a virtual one with 4 CPUs (Xeon at 2.10 GHz, Linux 6.18.44). What serves its disk on the host isn't visible from inside.
