@@ -123,7 +123,7 @@ export function overview(): { svg: string; count: number; sections: number } {
     return { k, text: `<text x="${Math.round(free.x)}" y="${Math.round(free.y + px * 0.3)}" font-size="${px}">${text(r.name)}</text>` };
   });
   const name = new Map(names.map((n) => [n.k, n.text]));
-  const svg = `<svg viewBox="${left} ${top} ${w} ${h}" role="group" aria-label="Map of the notes">
+  const svg = `<svg viewBox="${left} ${top} ${w} ${h}" role="img" aria-label="Map of the notes">
 ${map.regions.map((r, k) => {
     const dots = map.places.filter((p) => p.region === k);
     const at = (list: typeof dots) => list.map((p) => `M${p.x} ${p.y}h0`).join("");
