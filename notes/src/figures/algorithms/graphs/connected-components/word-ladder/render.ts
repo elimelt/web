@@ -19,18 +19,18 @@ const input = (which: "from" | "to", word: string): string =>
 export function homeHtml(end: End): string {
   if (end.word.length < 5) return "five letters";
   if (!end.name) return "not in the list";
-  if (end.size === 1) return "alone, no word is one letter away";
-  return `one of ${count(end.size!)} words, the first is <b>${esc(end.name)}</b>`;
+  if (end.size === 1) return "a component of one word";
+  return `component <b>${esc(end.name)}</b>, ${count(end.size!)} words`;
 }
 
 export function wayHtml({ ends, way }: Answer): string {
-  if (!way) return ends.every((e) => e.name) ? `<p class="wl-none">No way across, in any number of steps.</p>` : `<p class="wl-none">&nbsp;</p>`;
+  if (!way) return ends.every((e) => e.name) ? `<p class="wl-none">No path, because the words are in different components.</p>` : `<p class="wl-none">&nbsp;</p>`;
   const steps = way.length - 1;
   const words = way.map((w, i) => {
     const at = i ? [...w].findIndex((c, k) => c !== way[i - 1][k]) : -1;
     return `<li>${at < 0 ? w : `${w.slice(0, at)}<b>${w[at]}</b>${w.slice(at + 1)}`}</li>`;
   });
-  return `<ol class="wl-way" aria-label="${steps} ${steps === 1 ? "step" : "steps"}">${words.join("")}</ol><p class="wl-steps">${steps ? `${steps} ${steps === 1 ? "step" : "steps"}, and no way is shorter` : "The same word"}</p>`;
+  return `<ol class="wl-way" aria-label="${steps} ${steps === 1 ? "step" : "steps"}">${words.join("")}</ol><p class="wl-steps">${steps ? `${steps} ${steps === 1 ? "step" : "steps"}, a shortest path` : "The same word"}</p>`;
 }
 
 export function render(): string {

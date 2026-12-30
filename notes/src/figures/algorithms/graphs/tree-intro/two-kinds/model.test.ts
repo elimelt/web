@@ -100,6 +100,6 @@ test("no line runs closer than 25 units to a third dot, so any two can be told a
 
 test("the page opens on one loop and two pieces", () => {
   const html = render();
-  assert.match(html, /There is a loop, but the dots are in 2 pieces\./);
+  assert.match(html, /The graph has a cycle and 2 components, so it is not a tree\./);
   assert.equal(html.match(/class="tk-line/g)!.length, 5);
 });
