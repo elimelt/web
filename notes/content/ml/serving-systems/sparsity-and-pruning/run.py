@@ -30,10 +30,10 @@ import t5  # noqa: E402
 
 import prune  # noqa: E402
 
-MODEL_DIR = os.environ.get("MODEL_DIR", "/home/claude/pwork")
-TEXT_DIR = os.environ.get("TEXT_DIR", "/home/claude/pwork/text")
-SPM = os.environ.get("SPM", "/home/claude/pwork/ckpt/spm.model")
-OUT = os.environ.get("OUT_DIR", "/home/claude/pwork/out")
+MODEL_DIR = os.environ.get("MODEL_DIR", "work")
+TEXT_DIR = os.environ.get("TEXT_DIR", "work/text")
+SPM = os.environ.get("SPM", "work/ckpt/spm.model")
+OUT = os.environ.get("OUT_DIR", "work/out")
 BATCH = 16
 N_CAL = 128  # calibration windows (128 x 193 tokens), drawn from the 41 calibration posts
 SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "0,1,2").split(","))

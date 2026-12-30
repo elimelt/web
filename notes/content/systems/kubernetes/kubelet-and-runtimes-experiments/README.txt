@@ -10,10 +10,15 @@ bench/              Go harness (p5bench): `pod` creates pods through the API ser
                     Build: cd bench && go build -o p5bench .   (Go 1.27, client-go v0.38.0)
 runall.sh           runs all three, one exclusive flock on /tmp/k8s-bench.lock per run
 extract_logs.py     copies the kubelet and containerd log lines for the benchmark pods into data/
-analyze.py          joins harness output and log lines; prints every number quoted in the note;
+analyze.py          joins harness output and log lines; prints the numbers quoted in the note;
                     --json writes pods.json (one row of phase timestamps per pod)
-gen_figure_data.py  writes the figure's data.ts and the test fixture from pods.json
-pods.json           per-pod phase timestamps (ms) replayed by the PodStartTimeline figure
+looks.py            infers when the kubelet looked from its ContainerDied lines, and prints the numbers about
+                    deletes, the token volume and the 100 ms volume loops; --json writes what the kill clock
+                    and the three deletions draw (their recorded.json files)
+gen_figure_data.py  wrote the data of an earlier figure, no longer on the page
+pid1/               pid1.sh runs any command as PID 1 and stops it as StopContainer does;
+                    table.sh runs it on common entry points, results.txt is its output
+pods.json           per-pod phase timestamps (ms)
 data/               raw results; see data/README.txt
 runc/               runc create/start/kill/delete timings taken before the cluster existed:
                     run.py (harness), pause.c (the container's program), config.json (the bundle's

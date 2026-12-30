@@ -1,0 +1,154 @@
+---
+title: Hardware Modes
+aliases:
+  - operating-systems/lecture-notes/kernel-abstraction
+  - systems/operating-systems/lecture-notes/kernel-abstraction
+category: Operating Systems
+tags:
+  - system-calls
+  - interrupts
+date: 2024-01-08
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: Twelve x86 instructions, tried by an ordinary program, and the one comparison that decides which of them run, which fault and which are quietly ignored. Then where that comparison's two sides are kept on x86 and MIPS.
+sources:
+  - title: Operating systems course lecture notes
+    type: lecture
+  - title: "x86 instruction reference, POPF (from the Intel SDM)"
+    url: https://www.felixcloutier.com/x86/popf:popfd:popfq
+    type: spec
+  - title: "x86 instruction reference, INT n (from the Intel SDM)"
+    url: https://www.felixcloutier.com/x86/intn:into:int3:int1
+    type: spec
+  - title: "x86 instruction reference, IRET (from the Intel SDM)"
+    url: https://www.felixcloutier.com/x86/iret:iretd:iretq
+    type: spec
+  - title: "Linux v7.4, arch/x86/kernel/idt.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/idt.c
+    type: source
+  - title: "Linux v7.4, arch/x86/kernel/umip.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/umip.c
+    type: source
+  - title: "Linux v7.4, arch/x86/kernel/traps.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/traps.c
+    type: source
+  - title: "Linux v7.4, arch/x86/entry/entry_fred.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/entry_fred.c
+    type: source
+  - title: "Linux v7.4, arch/x86/mm/fault.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/fault.c
+    type: source
+  - title: "MIPS32 Privileged Resource Architecture, revision 0.95"
+    url: https://courses.cs.washington.edu/courses/cse378/resources/mips32v3.pdf
+    type: spec
+---
+
+Here are twelve x86 instructions. An ordinary program, with no special rights, executes each one on Linux: which will the processor refuse?
+
+Sort them into three piles. An instruction *runs* if it does what it asks for. It is *refused* if the processor stops it with an exception, which hands control to the kernel. And it is *ignored* if the program goes on, but what it asked for didn't happen.
+
+<TwelveInstructions id="twelve" />
+
+A few of these look backwards. Kernels use `iretq` to leave an interrupt, and yet <Try on="twelve" do="iretq_3">a program may execute it</Try>. <Try on="twelve" do="int3">`int3`</Try> and <Try on="twelve" do="int14">`int $14`</Try> ask for the same kind of thing, and only one gets it. One rule accounts for all twelve.
+
+## Two bits and a number
+
+The processor doesn't know which program it is running. What it has is a *mode*, kept in the low two bits of the code segment register `cs`: 3 for a user program, 0 for the kernel. That is why reading `cs` gave `0x33`, which ends in the bits `11`.<Side>Intel calls this value the current privilege level, or CPL, and its four possible values are the *rings*. Linux and Windows use only 0 and 3.</Side>
+
+An instruction that needs permission compares the mode with a number, and goes ahead if the mode is no greater. If it is greater, the processor refuses, except that `popfq` goes on and leaves the guarded flags as they were.
+
+Below are the numbers as Linux sets them. One of them, the I/O privilege level, guards the interrupt flag. Suppose Linux set it to 3 instead: which rows would change, and what could a program then do to the machine?
+
+<RingNumbers id="numbers" />
+
+<Try on="numbers" do="iopl=3">At level 3</Try>, `cli` would run, and so would the `popfq` that turns interrupts off. A program could turn interrupts off and loop for ever, and the timer's interrupt is what the kernel relies on to [[systems/operating-systems/kernels-and-processes/kernel-preemption|take the processor back]].
+
+`hlt` and `rdmsr` are what manuals call *privileged* instructions: their number is a 0 that nobody can change. The next four numbers were written down by the kernel, in the flags register, the interrupt table and the [[systems/operating-systems/memory/paging|page table]].<Side>The page's bit failed once, on Intel processors with the Meltdown flaw: the load was refused, but [[systems/security/speculative-execution|too late]] to keep the byte secret.</Side>
+
+A program can't begin by rewriting them, because they are behind comparisons too. The tables lie in the kernel's memory, and pointing the processor at other tables, with `lidt` for instance, is privileged. Raising the I/O privilege level takes mode 0, as <Try on="twelve" do="popf_iopl">the last of the twelve</Try> found out.
+
+The two `int` instructions fare differently because of their entries in the interrupt table, which are called gates. Linux [opens entry 3](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/idt.c) to programs so that debuggers can plant breakpoints in them, and entry `0x80` for the older kind of system call. It keeps 14 for itself. A real page fault still gets through: [only `int` instructions are compared](https://www.felixcloutier.com/x86/intn:into:int3:int1) with the gate's level, not the processor's own exceptions or the devices' interrupts.<Side>Processors with FRED, an event mechanism that Linux 7.4 uses where it finds it, have no gates. There every `int` instruction enters the kernel, and [Linux itself refuses](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/entry_fred.c) the ones it doesn't offer, with the same error code.</Side>
+
+Now <Try on="numbers" do="mode=0">set the mode to 0</Try>, and all twelve run. Kernel mode is the same comparisons with a smaller number on the left.<Side>One check points the other way. With SMAP, which Linux turns on where the processor has it, kernel mode is refused a page that programs may use, unless it lifts the check first. The figure leaves it out.</Side>
+
+## What a refusal tells you
+
+Here is `hlt` as a whole program:
+
+<Listing file="kernel-abstraction-experiments/hlt.c" name="hlt.c" />
+
+The shell reports a segmentation fault, after the signal that Linux sends. The kernel's log is more exact (one line, broken here to fit):
+
+```log
+traps: hlt[24592] general protection fault ip:55a54e02d131 sp:7ffec42a9d20
+  error:0 in hlt[1131,55a54e02d000+1000]
+```
+
+The `1131` is where in the file `hlt` the instruction stands. The error code comes from the processor, and it can say which comparison failed:
+
+| Exception | Error code | Cause | How to read it |
+| --- | --- | --- | --- |
+| 13, general protection | `0` | `hlt`, `cli`, `rdmsr` | no table entry was involved |
+| 13 | `0x72` | `int $14` | 14 × 8 + 2: entry 14, and the 2 means the interrupt table |
+| 13 | `0x10` | `iretq` into kernel mode | the value it wanted in `cs` |
+| 14, page fault | `0x5` | reading the kernel's memory | 4 for “in user mode”, 1 for “there is a page, but not for you” |
+| 14 | `0x4` | reading address 8 | 4 for “in user mode”, and no page there |
+
+In a page fault's code, the 4 is the mode itself, noted at the moment of the access. When the kernel follows a bad pointer of its own, the 4 is missing.<Side>Linux [always adds the 1](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/fault.c) when it tells a program about a kernel address. Otherwise the code would give away which kernel pages exist.</Side>
+
+A general protection fault with code 0 need not come from a forbidden instruction. Reading through a pointer that no address space can contain, such as `0x8000000000000000`, gives exactly the same exception and code.
+
+## When nobody is told
+
+The fourth of the twelve, the `popfq` that asks for interrupts off, looks like this in C:
+
+<Listing id="popf" file="kernel-abstraction-experiments/twelve.c" lines="34-41" name="twelve.c" />
+
+```text
+IF was 1, asked for 0, is 1
+```
+
+Bit 9 is the interrupt flag. `popfq` loads all the flags at once, and [the manual](https://www.felixcloutier.com/x86/popf:popfd:popfq) lets a program load the harmless ones. For the others, “an exception does not occur”: the old values stay. An ordinary program loses nothing by that.
+
+A hypervisor can lose a great deal. Suppose it runs a guest's kernel in user mode and waits for refusals. The guest's `cli` is refused, so the hypervisor learns that this guest wants no interrupts for now. A `popfq` that should turn them on again is ignored, so the hypervisor keeps holding interrupts back while the guest waits for them. [[systems/operating-systems/virtualization/overview|Virtualization on x86]] had to work around this for years.
+
+A refusal, by contrast, always reaches the kernel, and the kernel may decide not to pass it on:
+
+- `sidt` asks where the interrupt table is. Newer processors can refuse it in user mode, and Linux then [makes up an answer](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/umip.c). The program here was told `0xffffffffffff0000`, a constant in Linux's source and not the table's address.
+- A privileged process can ask Linux for I/O rights with `iopl(3)`. It gets the ports, but the level in its flags stays 0, so `cli` is still refused. Linux [steps over the instruction](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/traps.c) and writes in its log that it is “pretending it's a NOP”.
+
+## How the two bits change
+
+No instruction sets the mode alone. It changes only together with the address of the next instruction, and the rules for the two directions are different.
+
+**Down to 0**, by an interrupt, an exception or `syscall`. The new mode and the new address both come from where the kernel stored them, in the interrupt table or in registers that only mode 0 can write. A program may enter the kernel whenever it likes, and never chooses where. After a `syscall`, the kernel's first job there is to [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|find a stack of its own]], because the program's stack pointer is still in place.
+
+**Back to 3**, by `iretq` or `sysretq`. `iretq` takes the address, `cs` and the flags from the stack, where a program can put anything. It is safe all the same, because it [compares the mode with the one in the new `cs`](https://www.felixcloutier.com/x86/iret:iretd:iretq) and refuses a lower one. For the flags it follows the rules of `popfq`. So all a program gets from it is a jump. `sysretq` makes no such comparison and is privileged instead.
+
+## The same bits on MIPS
+
+MIPS32 keeps the mode in the Status register of coprocessor 0, the part of the processor that manages the rest. Debugging aside, [its manual](https://courses.cs.washington.edu/courses/cse378/resources/mips32v3.pdf) puts the processor in kernel mode if the KSU field is `00`, or if either of the bits EXL and ERL is 1.
+
+An exception sets EXL and leaves KSU alone. The handler therefore starts in kernel mode whatever KSU says, and KSU still holds the mode to go back to when `eret` clears EXL.
+
+The stored numbers have counterparts as well. In user mode every coprocessor 0 instruction is refused unless the kernel has set a bit called CU0, and `eret` is one of them, unlike `iretq`. Memory is guarded by address: a program that touches the kernel's segments, which start at `0x80000000`, gets an address error before any page table is consulted.
+
+## Mode switch, context switch
+
+A system call changes the mode, and the same thread carries on inside the kernel. A *context switch* changes which thread the processor runs, and the kernel does it while in mode 0. If the new thread belongs to another process, the page table changes too.
+
+The difference shows in the time. On one machine, a `sched_yield` that found nobody to switch to took [209 ns](/systems/operating-systems/concurrency/4-concurrency-and-threads), and one that switched to another thread took 553 ns. A system call that has nothing to wait for is usually of the first kind: into the kernel, and back to the thread that was there.
+
+<details>
+<summary>How this was measured</summary>
+
+**The twelve** are in [`twelve.c`](kernel-abstraction-experiments/twelve.c), which runs each in a child process and reads the exception and its error code from the signal's saved registers ([output](kernel-abstraction-experiments/twelve.tsv), the same in three runs). The machine was a virtual one, an Intel Xeon at 2.10 GHz with Linux 6.18.44. The Linux code described is 7.4.
+
+**The other settings of the numbers** can't be had from Linux, so a small kernel tried them: the twelve instructions under all 32 combinations of the mode, the I/O privilege level, the two gates and the user bit, 384 cases in one boot of QEMU's software emulation ([source](kernel-abstraction-experiments/rings/rings.c), [output](kernel-abstraction-experiments/rings/rings.tsv)). The comparison in the figure gives the recorded exception, error code and flags in every case, and with Linux's settings it agrees with the real processor.
+
+**Not run:** the `iopl(3)` case, because this kernel was built without it, and everything about MIPS, which is from the manual.
+
+</details>

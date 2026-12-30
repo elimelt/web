@@ -165,13 +165,14 @@ def summary(tr):
         reuse_age_s={q: float(np.percentile(a, q)) for q in (10, 50, 80, 90, 99)},
     )
     res["tokens_per_s_second_half"] = float(tr["inp"][warm].sum() / (tr["t"][-1] / 2))
+    res["answer_tokens_per_s_second_half"] = float(tr["out"][warm].sum() / (tr["t"][-1] / 2))
     res["half_life_64_gib_s"] = lifetime(tr, dist, 64 * 2 ** 20 // (KIB_PER_TOKEN * size), warm)
     res["common_opening"] = common_opening(tr)
     # Reuse of a parent turn's own prompt, against anything longer or from elsewhere.
     if (tr["parent"] >= 0).any():
         index = {c: i for i, c in enumerate(tr["chat"])}
         own = np.zeros(len(tr["inp"]), np.int64)
-        lost = 0
+        lost = np.zeros(len(tr["inp"]))
         for r, p in enumerate(tr["parent"]):
             j = index.get(p, -1) if p >= 0 else -1
             if j < 0:
@@ -181,11 +182,12 @@ def summary(tr):
             d = np.nonzero(x[:m] != y[:m])[0]
             own[r] = (d[0] if len(d) else m) * size
             if not len(d) and len(x) > m:  # the prompt continues the parent's: its answer could be cached too
-                lost += max(0, min(tr["inp"][r] - 1, tr["inp"][j] + tr["out"][j]) // size * size - max(hits[r], own[r]))
+                lost[r] = max(0, min(tr["inp"][r] - 1, tr["inp"][j] + tr["out"][j]) // size * size - max(hits[r], own[r]))
         fu = tr["parent"] >= 0
         res["follow_ups"] = dict(share_of_requests=float(fu.mean()), share_of_prompt_tokens=float(tr["inp"][fu].sum() / tokens),
                                  hit=float(hits[fu].sum() / tr["inp"][fu].sum()), first_turn_hit=float(hits[~fu].sum() / tr["inp"][~fu].sum()),
-                                 extra_if_answers_cached=float(lost / tokens))
+                                 extra_if_answers_cached=float(lost.sum() / tokens),
+                                 extra_if_answers_cached_second_half=float(lost[warm].sum() / tr["inp"][warm].sum()))
         # The second hour, by turn: what more memory does for each.
         turn = {}
         for g in caps:

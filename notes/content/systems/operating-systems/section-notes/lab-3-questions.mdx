@@ -12,97 +12,112 @@ authors:
   - claude-opus-5-5
 status: needs-review
 archive: true
-description: Partial answers and debugging notes for an operating systems lab on allocation, shell pipelines, and page faults.
+description: Answers to the questions of lab 3 of CSE 451 on malloc, pipes and page faults, with three corrections, and a debugging log explained.
 sources:
-  - https://pdos.csail.mit.edu/6.1810/2023/xv6/book-riscv-rev3.pdf
-  - https://www.kea.nu/files/textbooks/ospp/osppv3.pdf
+  - https://github.com/mit-pdos/xv6-public/blob/master/umalloc.c
+  - https://github.com/mit-pdos/xv6-public/blob/master/sh.c
+  - https://courses.cs.washington.edu/courses/cse451/23au/sections/section6.pdf
+  - https://courses.cs.washington.edu/courses/cse451/24wi/sections/Section7_24wi.pdf
+  - https://courses.cs.washington.edu/courses/cse451/25wi/sections/section6_25wi.pdf
 ---
 
-Lab 3 of an xv6-based operating systems course (the `xk` kernel) treats user-level memory allocation with `malloc`, `free` and `sbrk`, shell pipelines, and page faults, including stack growth on demand. Questions 7 through 10 have no answers yet, and [Debugging](#debugging) is an unedited debugging log from the lab.
+These are answers from February 2024 to the lab 3 questions of CSE 451, whose kernel, `xk`, descends from xv6. Answers 1, 3 and 6 were wrong or incomplete: they stand as they were, each with a marked correction beneath it. Questions 7 and 8 were blank and are answered now. The new text was checked against xv6's source and the course's slides, not against `xk` itself.
 
-## Question #1
+## 1. Why `malloc` and not `sbrk`?
 
-*Q:* Why might an application prefer using `malloc` and `free` instead of using `sbrk` directly?
+> Why might an application prefer using `malloc` and `free` instead of using `sbrk` directly?
 
-*A:* `malloc` and `free` provide a higher-level interface that hides the details of the heap. The allocator tracks the current top of the heap and the contiguous layout of the requested memory, so the program manages neither. Programs also get allocation strategies such as first fit and best fit, and coalescing of free blocks to reduce fragmentation, without implementing them.
+`malloc` and `free` provide a higher-level interface that hides the details of the heap. The allocator tracks the current top of the heap and the contiguous layout of the requested memory, so the program manages neither. Programs also get allocation strategies such as first fit and best fit, and coalescing of free blocks to reduce fragmentation, without implementing them.
 
-## Question #2
+**Corrected.** The kernel tracks the top of the heap, called the break. What the allocator keeps is a list of free blocks below it. That list is the main reason to prefer `malloc`: `sbrk` can only move one end of the heap, so a program using it alone can't release a block in the middle. Each `sbrk` is also a system call, while most calls to `malloc` never enter the kernel.
 
-*Q:* What is the relationship between `malloc`/`free` and `sbrk`?
+## 2. How do `malloc` and `free` use `sbrk`?
 
-*A:* When `malloc` lacks the space necessary to fulfill an allocation request, it calls `sbrk` to expand its heap region and increase the memory available to the process. With the current implementation of `malloc` in `umalloc.c`, `sbrk` only expands the heap through `morecore`, and never shrinks it. A production allocator would also need a way to return unused pages once the process holds free space that it is unlikely to reuse soon.
+> What is the relationship between `malloc`/`free` and `sbrk`?
 
-The figure below runs a port of xv6's `umalloc.c` on a simulated heap. `malloc` calls `sbrk` only when its first-fit search finds no free block large enough, and then asks for at least 4096 units of 16 bytes. A freed block returns to the free list and never to the kernel, and the starting heap holds more free bytes than a 24,000-byte request needs, in two blocks that are each too small, so that request grows the heap.
+When `malloc` lacks the space necessary to fulfill an allocation request, it calls `sbrk` to expand its heap region and increase the memory available to the process. With the current implementation of `malloc` in `umalloc.c`, `sbrk` only expands the heap through `morecore`, and never shrinks it. A production allocator would also need a way to return unused pages once the process holds free space that it is unlikely to reuse soon.
 
-<UmallocHeap />
+In xv6's [`umalloc.c`](https://github.com/mit-pdos/xv6-public/blob/master/umalloc.c), "lacks the space" means that no single free block is large enough. Below, more than 24,000 bytes are free, and a request for 24,000 still grows the heap. Which one block would you free first to prevent that?
 
-## Question #3:
+<HeapGap id="heap" />
 
-*Q:* How many child processes are created by the shell program in order to run the command `ls | wc`? (This mirrors real OSes.)
+Freeing <Try on="heap" do="20000">E, the largest</Try>, isn't enough. <Try on="heap" do="2000">C, the smallest</Try>, is, because it has a free neighbour on each side and `free` joins all three into one piece of 26,048 bytes.
 
+## 3. How many processes run `ls | wc`?
+
+> How many child processes are created by the shell program in order to run the command `ls | wc`? (This mirrors real OSes.)
+>
 > Hint: the shell will go into the `case PIPE` case in `user/sh.c:runcmd` when it receives a cmd with the pipe operator `|`.
+>
+> The `|` operator behaves this way in most UNIX shells, which is why the fork bomb `:(){ :|:& };:` forks repeatedly. [Fork bomb](https://en.wikipedia.org/wiki/Fork_bomb) describes the command further.
 
-> The `|` operator behaves this way in most UNIX shells, which is why the fork bomb `:(){ :|:& };:` _[[systems/operating-systems/kernels-and-processes/handle-tables|forks]]_ repeatedly. [Fork bomb](https://en.wikipedia.org/wiki/Fork_bomb) describes the command further.
+The shell will create two child processes, one for `ls` and one for `wc`. The `ls` process will write to the pipe, and the `wc` process will read from the pipe.
 
-*A:* The shell will create two child processes, one for `ls` and one for `wc`. The `ls` process will write to the pipe, and the `wc` process will read from the pipe.
+**Corrected.** Two is the number created in `case PIPE`, where the hint points. The whole command takes three. In xv6's [`sh.c`](https://github.com/mit-pdos/xv6-public/blob/master/sh.c#L167), `main` first forks a child for the command line, and that child calls `runcmd`, reaches `case PIPE` and forks the other two.
 
-## Question #4:
+## 4. Who closes which end of the pipe?
 
-*Q:* The shell will call `pipe()` when the command `ls | wc` is run. What does the shell do with the read end? What does the shell do with the write end? (~1-2 sentences).
-
+> The shell will call `pipe()` when the command `ls | wc` is run. What does the shell do with the read end? What does the shell do with the write end? (~1-2 sentences).
+>
 > Hint: once again look at `case PIPE` in `user/sh.c:runcmd`.
 
-*A:* The shell's process (the parent) closes both ends of the pipe. The child process created for `ls` closes its own stdout and then immediately duplicates the write end of the pipe, which replaces its stdout with the write end. The child process created for `wc` closes its own stdin and duplicates the read end in the same way. Both children then close both of the pipe's original file descriptors and execute their commands, which read and write the pipe through stdin and stdout.
+The shell's process (the parent) closes both ends of the pipe. The child process created for `ls` closes its own stdout and then immediately duplicates the write end of the pipe, which replaces its stdout with the write end. The child process created for `wc` closes its own stdin and duplicates the read end in the same way. Both children then close both of the pipe's original file descriptors and execute their commands, which read and write the pipe through stdin and stdout.
 
-## Question #5:
+**Added later.** "The parent" here is the child that `main` forked, not the process that prints the prompt. The closing matters because `wc` counts until end of file, and a pipe reports end of file only when [every copy of its write end is closed](/systems/operating-systems/kernels-and-processes/3-the-programming-interface). One forgotten copy, even `wc`'s own, and `wc` waits forever.
 
-*Q:* When a syscall completes, user-level execution resumes with the instruction immediately after the syscall. When a [[systems/operating-systems/memory/page-faults|page fault]] exception completes, where does user-level execution resume? (~1 sentence).
+## 5. Where does the program resume after a page fault?
 
-It resumes at the instruction that caused the page fault. The processor exception saves the state of the program, and then the kernel handles the page fault. Once the kernel has resolved the page fault, it restores the state of the program and resumes execution at the instruction that caused the page fault (not the one after it).
+> When a syscall completes, user-level execution resumes with the instruction immediately after the syscall. When a page fault exception completes, where does user-level execution resume? (~1 sentence).
 
-## Question #6:
+It resumes at the instruction that caused the page fault. The processor exception saves the state of the program, and then the kernel handles the [[systems/operating-systems/memory/page-faults|page fault]]. Once the kernel has resolved the page fault, it restores the state of the program and resumes execution at the instruction that caused the page fault (not the one after it).
 
-*Q:* How should your `xk` implementation decide whether an unmapped reference is a normal stack operation versus a stray pointer dereference that should cause the application to halt?
+## 6. Stack growth or stray pointer?
 
+> How should your `xk` implementation decide whether an unmapped reference is a normal stack operation versus a stray pointer dereference that should cause the application to halt?
+>
 > Hint: keep in mind that your stack grower in `xk` should allow the user stack to grow to 10 pages, and no more than 10 pages.
 
 The faulting address needs to be within `stack->va_base >= addr >= stack->va_base - (PGSIZE * 10)`. If the faulting address is within the stack region, then it is a normal stack operation. If the faulting address is outside the stack region, then it is a stray pointer dereference and the application should halt.
 
-## Question #7:
+**Corrected.** The upper end is off by one. The stack is built [from 2 GiB down](https://courses.cs.washington.edu/courses/cse451/25wi/sections/section6_25wi.pdf), so `va_base` is the first address above it and doesn't belong to it:
 
-*Q:* Is it possible to reduce the user stack size at run-time (i.e., to deallocate the user stack when a procedure with a large number of local variables goes out of scope)? If not, explain why. If so, sketch how that might work. (~1-3 sentences).
+```c
+addr >= va_base - 10 * PGSIZE && addr < va_base
+```
 
-## Question #8:
+The test looks only at distance. A stray pointer that happens to land in those 40 KiB is taken for stack growth, and the program gets a zeroed page where it should have been stopped.
 
-*Q:*  The TLB caches the page table entries of recently referenced pages. When you modify the page table entry to allow write access, which function in `vspace.c` should you use to ensure that the TLB does not have a stale version of the page table entry you modified?
+## 7. Can the stack shrink while the program runs?
 
+> Is it possible to reduce the user stack size at run-time (i.e., to deallocate the user stack when a procedure with a large number of local variables goes out of scope)? If not, explain why. If so, sketch how that might work. (~1-3 sentences).
+
+**Not answered at the time; added later.** Yes. Once the procedure has returned, the pages wholly below the stack pointer hold nothing the program needs, apart from the 128 bytes just under the pointer that x86-64 code may still use.
+
+The kernel isn't told, because a return is no system call. At a later trap it can compare the saved `rsp`, less those 128 bytes, with the bottom of the stack, unmap the whole pages in between, flush their translations and free the frames. If the program calls deeply again, the stack grows back as in question 6.
+
+## 8. Which function flushes the TLB?
+
+> The TLB caches the page table entries of recently referenced pages. When you modify the page table entry to allow write access, which function in `vspace.c` should you use to ensure that the TLB does not have a stale version of the page table entry you modified?
+>
 > Hint: in x86-64 modifying the `CR3` register changes what page table the CPU uses and flushes the TLB. Look for a function that modifies the `CR3` register.
 
-## Question #9
+**Not answered at the time; added later.** `vspaceinstall`, which [sets `CR3` to the process's page table](https://courses.cs.washington.edu/courses/cse451/23au/sections/section6.pdf). It comes after `vspaceupdate`, which writes the changed mapping into that page table. The same flush is needed in the parent after a copy-on-write `fork`, where a [[systems/operating-systems/memory/tlb|stale entry]] would still allow writes to a frame that the child now shares.
 
-*Q:* For each member of the project team, how many hours did you spend on this lab?
+## 9. How many hours did it take?
 
-## Question #10
+> For each member of the project team, how many hours did you spend on this lab?
 
-*Q:* What did you like or dislike about this lab? Is there anything you wish you knew earlier?
+Left blank.
 
-## Related notes
+## 10. What did you like or dislike?
 
-- [[systems/operating-systems/kernels-and-processes/3-the-programming-interface|Syscall API Reference]]
-- [[systems/operating-systems/kernels-and-processes/handle-tables|Handle Tables]]
-- [[systems/operating-systems/memory/page-faults|page faults]]
-- [[systems/operating-systems/section-notes/section-1|C and GDB Review]]
-- [[systems/operating-systems/memory/windows-rtz|Hard Lessons Learned: Windows RtlZeroMemory]]
+> What did you like or dislike about this lab? Is there anything you wish you knew earlier?
 
+Left blank.
 
+## The log: a fault at address 24
 
-
-
-
-
-
-
-## Debugging
+These lines were written while debugging the lab, and are unedited. First, a copy-on-write fault after `fork`:
 
 - fork (user) triggers trap to call fork (kernel)
 - return to fork_ret, which returns to trap, which returns to trap_ret
@@ -111,9 +126,23 @@ The faulting address needs to be within `stack->va_base >= addr >= stack->va_bas
 - allocate seperate copy for COW page and return from trap to trapret
 - iretq from trapret returns to bad_mem_access, reading pid which has &pid == 0x7fffff52
 
-
+Then the test's child reads kernel memory:
 
 - child runs user/lab3test.c:83    printf(stdout, "bad_mem_access: oops could read kernel addr %lp = %lx\n", a, *a);
 - traps with page fault addr == 0xffffffff80000000
 - struct vpage_info* vpi = va2vpage_info(vr, addr) in trap causes another page fault trap, this time with addr == 24
 - infinite loop on above line with addr == 24
+
+Three addresses fault in the two halves of the log. Where each one lies hints at the kind of access, and the log says whose it was.
+
+| Address | Where it lies | Whose access |
+| --- | --- | --- |
+| `0x7fffff52` | 174 bytes below the stack base, `0x80000000` | The program's, and normal: the child stores `fork`'s result in `pid`, on a page it still shares. |
+| `0xffffffff80000000` | in the kernel's half of the address space | The program's, on purpose: the test expects to be killed. |
+| `24` | 24 bytes above zero | The kernel's, inside its own fault handler. |
+
+An address just above zero is what comes out of reading a field of a structure through a null pointer: zero plus the field's offset, here 24. The only pointer passed to `va2vpage_info` is `vr`, the region that contains the faulting address. No user region contains a kernel address, so `vr` was almost certainly null. Printing it in [[systems/operating-systems/section-notes/section-1|GDB]] would settle it.
+
+The handler then faults on 24, looks for a region that contains 24, finds none, and reads through null again. So the fix is to test `vr` before using it.
+
+Null alone doesn't mean a bad access: a stack page that hasn't been added yet is in no region either, so the test of question 6 comes first. If the address isn't stack growth, [bit 2 of `tf->err`](https://courses.cs.washington.edu/courses/cse451/24wi/sections/Section7_24wi.pdf) says who made the access. Kill the process if it was user code. If it was the kernel, panic: a system call should have checked the program's pointers before using them, so what is left is a kernel bug, and a panic stops it at the first fault.
