@@ -1,0 +1,162 @@
+---
+title: "Injection"
+category: Security
+tags:
+  - attacks
+  - web
+date: 2026-12-30
+authors:
+  - elimelt
+status: evergreen
+description: "Text joined to a query is read by the query's grammar, whoever typed it. One input, two parse trees: why passing values beside a program prevents injection in SQL, shells, pages, logs and paths, why filters don't, and what language models still lack."
+sources:
+  - title: "MITRE (2026), CWE Top 25 Most Dangerous Software Weaknesses"
+    url: https://cwe.mitre.org/top25/archive/2026/2026_cwe_top25.html
+    type: report
+  - title: "OWASP, SQL Injection Prevention Cheat Sheet"
+    url: https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
+    type: guide
+  - title: "OWASP, Cross Site Scripting Prevention Cheat Sheet"
+    url: https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html
+    type: guide
+  - title: "PostgreSQL 18 documentation, PREPARE"
+    url: https://www.postgresql.org/docs/18/sql-prepare.html
+    type: documentation
+  - title: "PostgreSQL 18 documentation, Row Security Policies"
+    url: https://www.postgresql.org/docs/18/ddl-rowsecurity.html
+    type: documentation
+  - title: "PostgreSQL 18 documentation, Error Reporting and Logging"
+    url: https://www.postgresql.org/docs/18/runtime-config-logging.html
+    type: documentation
+  - title: "PostgreSQL 18 documentation, Error Codes"
+    url: https://www.postgresql.org/docs/18/errcodes-appendix.html
+    type: documentation
+  - title: "Python documentation, subprocess: Security Considerations"
+    url: https://docs.python.org/3/library/subprocess.html#security-considerations
+    type: documentation
+  - title: "W3C, Content Security Policy Level 3"
+    url: https://www.w3.org/TR/CSP3/
+    type: specification
+  - title: "UK Information Commissioner's Office, TalkTalk cyber attack: how the ICO's investigation unfolded"
+    url: https://ico.org.uk/about-the-ico/media-centre/talktalk-cyber-attack-how-the-ico-investigation-unfolded
+    type: report
+  - title: "UK National Cyber Security Centre (8 December 2025), Prompt injection is not SQL injection (it may be worse)"
+    url: https://www.ncsc.gov.uk/blog-post/prompt-injection-is-not-sql-injection
+    type: article
+  - title: "OWASP Top 10 for LLM Applications 2026, LLM01 Prompt Injection"
+    url: https://github.com/GenAI-Security-Project/GenAI-LLM-Top10/blob/main/2026/final/LLM01_PromptInjection.md
+    type: guide
+---
+
+A cooking club's website shows its members their own recipes and nobody else's. `mira` is signed in, and this is the code behind the search box:
+
+<Listing id="joined" file="injection-experiments/recipes.py" lines="23-25" name="recipes.py" />
+
+The store understands a small query language, made up for this note. Text stands in square brackets, and `and` binds more tightly than `or`, the way multiplication goes before addition. For the word `soup`, the function builds `owner is [mira] and title has [soup]`.
+
+Somebody signed in as `mira` has typed more than a word here, and their characters are orange and underlined. The first tree is what the function above makes of them. The second comes from another function, printed further down, that passes the input beside the query. Type anything you like.
+
+<TwoTrees id="trees" start="title joined soup] or owner is [tove" />
+
+## The parser can't tell who typed what
+
+The program and the visitor wrote the joined query together, and the parser receives it as one row of characters. The first `]` ends the text, whoever it came from. What follows is read as more of the query.
+
+With <Try on="trees" do="title joined soup">an ordinary word</Try>, the condition on the owner holds for every result, because `and` ties it to the title. The longer input puts an `or` above that. The check for `mira` is still in the query and still correct, but it now guards only one branch of the tree, and the other branch asks for the recipes of `tove`.
+
+This is *injection*: input that was meant to be a value changes the structure of a command. It also happens by accident. One of the recipes that belong to `mira` is called “Bean soup [old]”, and <Try on="trees" do="title joined soup [old]">a search for “soup [old]”</Try> fails, because its closing bracket ends the text early and the function's own bracket is left over.
+
+## Parse first, fill in the value later
+
+The second query has a *placeholder*, `?`, where the title belongs. It is parsed once, when the program starts:
+
+<Listing id="passed" file="injection-experiments/recipes.py" lines="126-132" name="recipes.py" />
+
+By the time a visitor types something, the tree is finished. The input goes into a leaf that already exists and is compared with titles. It can't add a branch, because nothing parses it, and a bracket in it is only a bracket.
+
+Databases offer this as *bound parameters* or *prepared statements*. In PostgreSQL, `PREPARE` [parses a statement](https://www.postgresql.org/docs/18/sql-prepare.html) whose placeholders are written `$1` and `$2`, and a later `EXECUTE` supplies the values.<Side>Some client libraries quote the values and join them into the text themselves, as Psycopg 2 did for Python. [Psycopg 3](https://www.psycopg.org/psycopg3/docs/basic/from_pg2.html#server-side-binding) sends the two separately.</Side>
+
+A placeholder can stand for a value but not for a part of the structure, such as a column's name or the direction of a sort. If visitors may order the list by newest or oldest, the program should [map each choice](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html) to a piece of query that it wrote itself, and refuse every other input.
+
+Binding keeps the query's owner check in force, but somebody has to have written that check, which is the subject of [[systems/security/red-and-blue/broken-access-control|borrowed authority]].
+
+## No character is bad everywhere
+
+The tempting repair is to remove the characters that did the harm. <Try on="trees" do="title cleaned soup] or owner is [tove">Take the brackets out</Try>, and the planned tree is back. But the honest <Try on="trees" do="title cleaned soup [old]">search for “soup [old]”</Try> is still broken, and the fault is harder to notice. Without the filter it caused an error that somebody could look into. Now the site searches for “soup old” and finds nothing.
+
+The club's second search box asks for a year, and there the function joins the input to `year >` with no brackets around it. <Try on="trees" do="year cleaned 2020 or year > 0">The same filter</Try> is on, it has nothing to remove, and the search returns the recipes of all three members. Ordinary letters and a space were enough.
+
+Which characters are dangerous depends on the program that will read them, and a filter at the entrance can't know which one that will be. The same title may go into a query today, and into a page, a log line and a file name later. When it comes back out of your own database it needs to be bound like any other input, because somebody typed it once.
+
+Checking input is still useful where the check has a meaning of its own. A year has to be a number, so the second version refuses this input before any query runs.
+
+## The same mistake in other grammars
+
+Browsers, shells and file systems also read text by rules of their own, so the weakness comes back wherever a program joins text for one of them. The numbers come from CWE, a public catalogue of weaknesses kept by MITRE. The first three rows are the first three of [its 2026 list](https://cwe.mitre.org/top25/archive/2026/2026_cwe_top25.html) of the most dangerous.
+
+| Text joined into | Is read by | Name | Pass this instead |
+| --- | --- | --- | --- |
+| an HTML page | the visitor's browser, which runs any script it finds | cross-site scripting, CWE-79 | a template that escapes each value for its position |
+| a shell command | the shell, which splits it into words and commands | command injection, CWE-78 | a program and a list of arguments, with no shell |
+| an SQL query | the database | SQL injection, CWE-89 | a query with placeholders, and the values beside it |
+| a file path | the file system, where `/` and `..` are structure | path traversal, CWE-22 | a file name that the program chose itself, or else a path that is checked first |
+| a log | a person or program that takes each line for one event | log injection, CWE-117 | one structured record for each event |
+
+Python's standard library has what each repair needs.<Side>Python's `subprocess` [starts no shell unless asked to](https://docs.python.org/3/library/subprocess.html#security-considerations), but Windows may start one for a batch file. The `--` matters because many programs read an argument that starts with a dash as an option.</Side> For a path, `resolve` follows every `..` and every link first, so the comparison sees the file that would really be opened:
+
+<Listing id="places" file="injection-experiments/places.py" lines="12-37" name="places.py" />
+
+We sent one recipe title through all five. It had quotes, `<`, `&`, a semicolon, brackets and a line break in it, and each gave it back as it went in.<Side>The path check assumes that nobody else can change the folder between the check and the opening. On Linux, `openat2` with [`RESOLVE_BENEATH`](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/openat2.h#L39-L41) does both in one step.</Side>
+
+HTML sent by a server has no placeholder. A value has to be written into the page's text, so it is *escaped*: `<` becomes `&lt;`, which the browser shows as a character and doesn't read as the start of a tag. The rules [differ by position](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html), between tags, in an attribute, in a link or in a script, so leave them to a template engine.
+
+Script that is already running in the page can pass a value. Assigning to an ordinary element's `textContent` puts characters into the page without parsing them, while assigning to `innerHTML` parses them as HTML.
+
+## If one join is missed
+
+A large program builds text for other programs in many places. To find yours, look for a string being joined or formatted on its way into a database call, a shell, a page or a path. Look also for a query library's “raw” call, a template's switch for not escaping, and a stored procedure that [joins text inside the database](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html), where binding the call doesn't help.
+
+One will still be missed, and then it matters what the program that reads the text is allowed to do. The search page's database account needs to read recipes, but not to delete them or to read the table of passwords.
+
+PostgreSQL can also attach the owner rule [to the table itself](https://www.postgresql.org/docs/18/ddl-rowsecurity.html) and apply it to each row before the query's own conditions, so an added `or` doesn't lift it. For that, the site must not sign in as the table's owner or as a superuser, because the rule normally skips both. It must also tell the database with each request which member is asking, since they all share the site's one account. Input that manages to run a whole statement of its own may be able to change that too, so the rule limits the damage and doesn't replace binding.
+
+For pages, a *content security policy* tells the browser which scripts it may run. It helps against injected markup if it refuses scripts written into the page itself, except those that carry a random value made afresh for each response. The specification calls it [“not intended as a first line of defense”](https://www.w3.org/TR/CSP3/#intro).
+
+## Wrong guesses leave errors
+
+Somebody who can't see the query has to guess what surrounds their input, and nearly every guess that reaches the grammar is an error. We let a program type every row of one to six words into the title search, made of the brackets and eight words from such queries. About half of the rows had no `]` and were searched for as plain text. Of the 513,240 that had one, 152 changed the tree, and all the others were syntax errors.
+
+That was blind guessing, and a person who thinks about each answer needs far fewer tries. But whoever runs the site can see the errors. The site's own queries are written in advance, so its database account should cause no syntax errors at all. One that appears means that a release is broken or that somebody's input has reached the grammar, even if it was an honest “[old]”.
+
+PostgreSQL [logs every statement that fails](https://www.postgresql.org/docs/18/runtime-config-logging.html) unless told otherwise, but statements fail for ordinary reasons as well, such as a name that is already taken. Add the error code and the account to each log line (`%e` and `%u`), and raise the alarm for three [codes](https://www.postgresql.org/docs/18/errcodes-appendix.html) from the site's account: 42601, a syntax error, and 42703 and 42P01, a column or a table that doesn't exist. People who type queries by hand cause them every day, but the site shouldn't, so [[systems/security/red-and-blue/alerts-and-base-rates|few of these alerts are false]].
+
+When one arrives, repair the query that failed, and then look at what the same visitor asked next. Keep the database's message in the log and [[systems/security/red-and-blue/attack-surface|show the visitor a plain one]], since its wording helps with the next guess.
+
+The attempt that worked caused no error, and PostgreSQL doesn't log successful statements by default. The site has to have kept its own record: who searched, for what, and how many rows came back. A search that returned more rows than the member has recipes is the trace.
+
+In October 2015 somebody used SQL injection to reach the personal details of 156,959 customers of the British phone company TalkTalk, with bank account numbers for 15,656 of them. The way in was old web pages that had come with a company it bought. The [Information Commissioner's Office](https://ico.org.uk/about-the-ico/media-centre/talktalk-cyber-attack-how-the-ico-investigation-unfolded), which fined TalkTalk £400,000, found two earlier injection attacks from July and September. TalkTalk had done nothing about them “due to a lack of monitoring of the webpages”, and noticed the third when its network became slow.
+
+## A language model has only the joined text
+
+A prompt is joined text as well: the application's instructions, a question, and perhaps a mail to summarise. But a language model builds no tree in which a value could have its place. It reads one stream of tokens, which are pieces of words, and a sentence in the mail can act as an instruction. That is *prompt injection*.
+
+OWASP, a foundation that publishes guidance on the security of web applications, puts it first in [its 2026 list](https://github.com/GenAI-Security-Project/GenAI-LLM-Top10/blob/main/2026/final/LLM01_PromptInjection.md) for programs built on such models, and says that “there is no clean equivalent to parameterized queries”. The UK's National Cyber Security Centre [wrote in December 2025](https://www.ncsc.gov.uk/blog-post/prompt-injection-is-not-sql-injection) that there is a good chance it “will never be properly mitigated in the same way”. Marking which part of a prompt is data makes the mistake rarer but doesn't rule it out.
+
+Without binding, limited rights are the main defence, and ordinary code has to decide what may happen after the model has spoken. The Centre passes on a simple rule: while the model handles somebody's text, it has no more rights than that person.
+
+Suppose that a stranger's mail is being summarised. The model may show the reader a summary. If it asks to forward the mailbox, the code around it refuses, or waits for the reader's own yes, since the stranger could never have done that. Whatever the model writes is input again, and the table above applies before it goes into a query, a shell or a page.
+
+Failures tend to come first here as well. The Centre thinks it likely that an attacker will have to refine the text, and advises watching for failed tool calls, which are the model's requests to other programs.
+
+<details>
+<summary>How the numbers and the figure were checked</summary>
+
+[`recipes.py`](injection-experiments/recipes.py) holds the language, the six recipes and both ways to search, and [`recipes.txt`](injection-experiments/recipes.txt) is its output. The figure has a parser of its own, written another way. It is tested against 700 random inputs whose trees, answers and error positions came from the Python one ([`cases.py`](injection-experiments/cases.py)).
+
+[`tally.py`](injection-experiments/tally.py) types every row of one to six out of `soup`, `tove`, `owner`, `title`, `is`, `has`, `or`, `and`, `[` and `]`, with spaces between them, into the title search ([`tally.json`](injection-experiments/tally.json)). That makes 1,111,110 inputs. An input counts as a change when it parses to any tree but the planned one with the input as its title, which happened 152 times. There were 513,088 errors, and the other 597,870 inputs are exactly those without a `]`. The counts belong to this toy and to blind guessing, and say nothing about the number of tries in a real case.
+
+[`places.py`](injection-experiments/places.py) sends the title through SQLite, a child process, an HTML parser, JSON and a temporary folder, with Python 3.13 on Linux ([`places.txt`](injection-experiments/places.txt)).
+
+What PostgreSQL does comes from its documentation. We also tried it on a private PostgreSQL 16 with default settings. Its log held the three statements that failed, with no codes, and none of those that succeeded. The row rule held against an added `or`, and it didn't bind a superuser.
+
+</details>

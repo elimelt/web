@@ -1,0 +1,146 @@
+---
+title: "Log analysis and correlation"
+category: Security
+tags:
+  - incident-response
+  - observability
+date: 2026-12-30
+authors:
+  - elimelt
+status: evergreen
+description: "Four services wrote down one staged intrusion, and none of them saw it whole. Following shared values from log to log, setting a wrong clock right, saying what no log recorded, and what a line has to hold to be of use."
+sources:
+  - title: "Cyber Safety Review Board (2024), Review of the Summer 2023 Microsoft Exchange Online Intrusion"
+    url: https://www.cisa.gov/sites/default/files/2024-04/CSRB_Review_of_the_Summer_2023_MEO_Intrusion_Final_508c.pdf
+    type: report
+  - title: "ASD's ACSC, CISA, NCSC and others (August 2024), Best practices for event logging and threat detection"
+    url: https://www.ic3.gov/CSA/2024/240822.pdf
+    type: documentation
+  - title: "NIST SP 800-92, Guide to Computer Security Log Management, 2006"
+    url: https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-92.pdf
+    type: documentation
+  - title: "OWASP, Logging Cheat Sheet"
+    url: https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
+    type: documentation
+  - title: "Microsoft, Use MailItemsAccessed to investigate compromised accounts (June 2026)"
+    url: https://learn.microsoft.com/en-us/purview/audit-log-investigate-accounts
+    type: documentation
+---
+
+```text
+login 20:13:42Z req=r-a72367 by=10.20.0.5
+  user=tove ok=yes ses=s-552285
+web   20:13:42Z req=r-a72367
+  from=203.0.113.58 do=sign-in status=200
+files 20:08:49Z client=10.20.0.17
+  read=/survey/sheet-001.tif bytes=608323
+proxy 20:22:50Z client=10.20.0.17
+  to=tallow.example up=221 down=870 secs=1
+```
+
+One visitor to a map archive caused all four of these entries, and no entry says so. The login service wrote down a name, but not where its owner was. The web server wrote down an address on the internet, but no name. The file server and the proxy, which passes on every connection from the archive's computers to the internet, knew only which computer was asking.
+
+None of the four is badly kept. A program can write down only what it sees, and each of them saw one side of the visit. What joins them is a value that two of them share, like the request `r-a72367` in the first two.
+
+The archive is a toy, played by a script for this note: four small services, eight members of staff with their computers, and one visitor who shouldn't be there. Its website has pages and files, and lets staff who are at home open the desk of their office computer, which means to see its screen and work on it. The people are made up. The lines are what the services really recorded in that run.
+
+## Follow a value from log to log
+
+Next morning somebody lists the evening's largest uploads. The first, 73 MB, is the file server's nightly copy. The second is 61 MB to `tallow.example`, and nobody at the archive has heard of it. The figure starts there. Press any value in a line to see every line that holds it, in all four logs, and work back to how it began.
+
+<Evening id="evening" />
+
+One computer made all twenty calls to `tallow.example`: nineteen small ones, five minutes apart, and the large one. A regular beat alone isn't odd, since every computer here fetches its mail once in a quarter of an hour. But only this one calls that place, and only from 20:22 on.
+
+Who works at <Try on="evening" do="10.20.0.17">10.20.0.17</Try>? The web server has a sign-in from it at 18:31, without a name. The login service has the same request, with the name: tove. The last page opened from there is from 18:53.
+
+Then, at 20:14, the web server opened that computer's desk for 203.0.113.58, an address outside the archive. The line also has `ses=s-552285`, which stands for everything done after one sign-in. The login service knows <Try on="evening" do="s-552285">that session</Try>: it began with tove's name and the right password. And <Try on="evening" do="203.0.113.58">that address</Try> had been refused 64 times in the 25 minutes before. The login service has those 64 requests too, all for tove.
+
+The proxy's log gave the computer, the web server's the address outside, and the login service's the account. The file server's says what was taken.
+
+| Log | What its lines say | What they can't say |
+| --- | --- | --- |
+| login | which account, and whether the password was right | where the person is, because only the web server ever talks to it |
+| web | the address outside, and what was asked for | which account a session belongs to, and what is done on a desk once it is open |
+| files | which file, how much of it, and by which computer | who sat at that computer, and where the copy went |
+| proxy | which computer called which place, when, and how much went out | which program called, and what was inside, if the connection is encrypted |
+
+Two other kinds are common, and the archive has neither. Each computer can record who signs in on it, which programs run and who started them. A log of DNS lookups shows which places a computer meant to call, also those that the proxy never sees.
+
+## Two clocks, seven minutes apart
+
+Look again at <Try on="evening" do="10.20.0.17">the lines of that computer</Try>. By the file server's log, it read 96 survey sheets from 20:08:49 on. The right password was typed at 20:13:42. If both are true, the sheets were copied before the visitor got in, and the person with a question to answer is tove.
+
+The two times come from two clocks, and those can be compared. When somebody downloads a file from the website, the web server fetches it from the file server and passes the request's number on, so the download is in both logs. There are 28 such pairs that evening. In every one the file server's line is 7 minutes and 11 or 12 seconds behind.
+
+<Try on="evening" do="10.20.0.17 right">On the web server's clock</Try> the sheets were read from 20:16 to 20:20, after the visitor had opened the desk. That order holds whichever of the two clocks is right. The wrong one is most likely the file server's, because the web server and the login service agree to within a second on all 82 requests they share.
+
+One number will do here, since the pairs run through the whole evening and all say the same. A clock that drifts, or that somebody sets in between, needs pairs from both sides of the time in question.
+
+That a wrong clock can turn the order of two events around was already a warning in NIST's [guide of 2006](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-92.pdf). The remedy is to have all machines [[systems/distributed-systems/foundations/clocks|follow one time source]], and to raise an alarm when one drifts.
+
+If you find a wrong clock afterwards, note how far off it is before anybody sets it right and the best evidence is gone. Leave the log as it was written, and keep the difference beside it, with how you know it. The proxy's clock should be read off as well. It shares no request with any other log, so nothing in these lines says whether it is right.
+
+## Write the gap down too
+
+At 20:14 the desk was opened. Some minutes later something on that computer made its first call to `tallow.example`. No line says what that was or who started it, because nobody kept a log of started programs.
+
+That silence isn't evidence of anything. [[systems/security/runtime-monitoring#What a quiet log means|A quiet log]] can mean that nothing happened or that nobody was listening, and an account of the evening should show the hole:
+
+| Time | What happened | How we know |
+| --- | --- | --- |
+| 19:48 to 20:13 | 64 wrong passwords for tove from 203.0.113.58, then the right one | Recorded by web and login. Whether it was guessed or already known, the logs can't say |
+| 20:14 | The desk of 10.20.0.17 is opened from there | Recorded by web |
+| 20:16 to 20:20, corrected | The computer reads 96 sheets, 61.4 MB | Recorded by files. That it was the visitor and not tove is inferred, from the open desk |
+| unknown | A program is started | Not recorded |
+| 20:22 to 21:52, unchecked | A call to `tallow.example` every five minutes | Recorded by proxy |
+| 21:29, unchecked | 61.4 MB go to the same place | Recorded by proxy. That these are the sheets is inferred, because the sizes agree to within 0.1% |
+
+<Try on="evening" do="story right">Seven kept lines</Try> mark the steps, and the counts need all the others. The words matter when the account is passed on. "Something on tove's computer called tallow.example" will still be true next week. "Tove's computer had a virus" may not be.
+
+What isn't certain still has to be acted on. The sheets count as gone, and the visitor may hold more than one way back in. So whoever leads incidents hears of it before anybody touches the computer, whose memory may hold the missing step. [[systems/security/red-and-blue/containment-and-eviction|What to cut, and when]], is their decision. Meanwhile the logs are copied before they are due to be deleted, and `tallow.example` and 203.0.113.58 are looked up in last month's lines, in case this wasn't the first evening.
+
+The steps also show which defences were missing. A [[systems/security/red-and-blue/password-storage|limit]] of ten wrong passwords would have shut this address out at 19:52, though somebody with many addresses gets ten from each, unless the account is counted too. With a [[systems/security/red-and-blue/phishing-and-passkeys|passkey]] there would have been no password to try. A proxy that lets computers call [[systems/security/red-and-blue/lateral-movement|only known places]] would have stopped the calls and this upload. It wouldn't have kept the sheets in, because the website would have handed each of them to the visitor as tove.
+
+## A log has to exist before it's needed
+
+In June 2023 the US State Department noticed that somebody was reading its mail at Microsoft. It saw this in `MailItemsAccessed`, a log of who opens which mailbox, which Microsoft gave only to customers with a more expensive licence. The [report of the Cyber Safety Review Board](https://www.cisa.gov/sites/default/files/2024-04/CSRB_Review_of_the_Summer_2023_MEO_Intrusion_Final_508c.pdf) of March 2024 counts 22 organisations and more than 500 people whose mailboxes were entered.
+
+Microsoft then switched the log on for victims who hadn't had it, and they could see what happened from that day. The earlier lines had never been collected for them, and nothing could bring those back. By June 2026 the log was [on by default](https://learn.microsoft.com/en-us/purview/audit-log-investigate-accounts) for users with an E3 licence as well as the dearer E5.
+
+Somebody also has to read it. The department had written a rule of its own that searched the log for unusual access. It had raised false alarms before, and this alarm was followed up all the same. The Board heard that few organisations analysed that log in detail.
+
+## What a line needs, and what stays out of it
+
+For anything that matters, a line should answer five questions:
+
+- **When**, in UTC, with the year first, and to the millisecond if possible.
+- **Who**, as an account, and **from where**. A service behind another sees only its neighbour: `by=10.20.0.5` in the login log is the web server. The one in front has to pass the first address on, and replace any that the visitor sent along, or visitors can choose what is logged.
+- **What** was asked for, with the name of the file or page.
+- **Whether it worked.** Refusals count too: this story began with 64 of them.
+- **Which larger thing it belongs to.** Give each request an id where it first comes in, and have each of your services hand it to the next. A program on somebody's computer won't, so the file server and the proxy should at least ask which account is calling.
+
+A log is read by more people than the database is, so some things stay out. OWASP's [list](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) has passwords and session ids on it, because whoever reads one can use it. A hash is enough for following a session, and `s-552285` is one. That is safe because the id behind it is long and random. A hashed customer number can be found by trying them all.
+
+Passwords also arrive in the wrong box. At 18:36 someone at the archive typed one where the name goes, and the login service wrote `(unknown)`, as it does for every name that isn't an account. The price is that an address trying hundreds of names no longer looks like one, so count the different names as well.
+
+What a visitor typed goes into a log only with every character escaped that the format uses for itself. Here that is the line break, the space and `=`. Otherwise a visitor [[systems/security/red-and-blue/injection|can add lines or fields of their own]]. A format that quotes its values, such as JSON, does this for you.
+
+Send every line to another machine as it is written, and let the accounts that run the web server neither change nor delete it there, because [[systems/security/red-and-blue/trust-boundaries|whoever takes over the server]] gets their rights. The [joint advice](https://www.ic3.gov/CSA/2024/240822.pdf) of Australian, American, British and other agencies of 2024 wants that store on a separate part of the network.
+
+How long to keep it depends on how late you may notice. The same paper calls the usual default periods "often insufficient", since it can take up to 18 months to discover an intrusion. The law may set limits too, because names and addresses are data about people. If storage is short, the paper says, keep longest the logs that would confirm an intrusion and show how far it went.
+
+Then rehearse. Pick one line from last week, a download or a sign-in, and try to say who it was, from where, and what they did next. Where you get stuck is the field that's missing.
+
+<details>
+<summary>How the evening was staged</summary>
+
+[`evening.py`](log-analysis-experiments/evening.py) runs the four services and everyone who uses them in one process, inside a network namespace that has a loopback device and nothing else. The addresses in the logs are the ones that the connections really came from, taken from [ranges reserved for examples](https://www.rfc-editor.org/rfc/rfc5737) and for private networks, and no packet could leave. The services speak a one-line protocol of their own, and their log format escapes nothing. `tallow.example` is a listener that counts bytes and forgets them, the files are all zeros, and the visitor is a script that sends the word "wrong" 64 times and is then handed the right password. The clocks ran 180 times fast, so that the time from 18:30 to 22:00 took 70 seconds.
+
+The file server was told to run 432 seconds behind. The other clocks were exact, the proxy's too, which nobody could tell from the logs.
+
+The recording is in [`login.txt`](log-analysis-experiments/evening/login.txt), [`web.txt`](log-analysis-experiments/evening/web.txt), [`files.txt`](log-analysis-experiments/evening/files.txt) and [`proxy.txt`](log-analysis-experiments/evening/proxy.txt), 547 lines of 19 November 2026, a date picked for the story. The figure leaves the date out, and the four entries at the top have the log's name in its place and are broken in two. [`read_logs.py`](log-analysis-experiments/read_logs.py) counts [every number](log-analysis-experiments/facts.json) used above. A new run gives new ids and times that can differ by half a minute.
+
+In the figure, lines count as alike if they differ only in their time, request, file name and size, and follow each other within half an hour. In the proxy's row a tick is taller the more bytes went out, on a logarithmic scale.
+
+</details>
