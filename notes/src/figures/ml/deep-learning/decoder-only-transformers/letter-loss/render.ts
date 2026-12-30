@@ -1,7 +1,6 @@
 // Markup of the letter figure: the text in the middle, above each letter the
 // loss of the model with the mask, below it that of the model without. The
-// opening state is recorded from NumPy
-// (opening.json); the client recomputes it.
+// opening state is recorded from NumPy (opening.json); the client recomputes it.
 
 import { esc } from "#lib/format.ts";
 import opening from "./opening.json" with { type: "json" };
