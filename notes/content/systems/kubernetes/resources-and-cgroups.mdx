@@ -9,7 +9,7 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "What each line of a pod's requests and limits makes the kernel do: a request is a weight that counts only when others want the CPU too, and a limit is a budget that can run out on an idle machine. Edit a pod and read the cgroup files a node would write."
+description: "How a pod's requests and limits become cgroup files on a node, and how the kernel enforces them: CPU weights, CPU quota and throttling, memory limits, eviction and OOM kill order, and in-place resize."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -46,60 +46,70 @@ sources:
     type: source
 ---
 
-Edit the resources of this pod. Beside them are the cgroup files that a node writes to enforce them. Put the cursor on a quantity, and the files show what they would hold without it.
+The kernel enforces a CPU request as a weight and a CPU limit as a quota of CPU time. The weight matters only while other cgroups compete for the CPU. The quota applies on an idle machine too, where it can stall a multi-threaded process for 75 ms. A memory limit is a hard cap, and a memory request sets nothing in the cgroup by default.
+
+The figure shows the files that a node writes for a pod with two containers. Edit the YAML to change them. For the quantity under the cursor, the figure also shows what the files would hold without it.
 
 <PodFiles id="pod" />
 
-Two of the eight quantities can be deleted without changing any of these files, apart from `oom_score_adj`. Another two leave a larger number behind. Which are they?
+Of these files, deleting a memory request changes only `oom_score_adj`. Deleting a CPU request raises the container's `cpu.weight`.
 
-## What each line becomes
+<span id="what-each-line-becomes"></span>
 
-To the kernel a container is a group of processes, a cgroup, whose weights and limits are kept in a directory of small files. The kubelet makes one cgroup for the pod, and the [container runtime](/systems/kubernetes/kubelet-and-runtimes) makes one inside it for each container. Apart from `oom_score_adj`, which is set on each process, a quantity reaches the running processes only through those files.
+## From pod spec to cgroup files
 
-The units change on the way. A <Key c="blue">CPU request</Key> becomes a weight, which means nothing until it is compared with another weight. A <Key c="orange">CPU limit</Key> becomes microseconds of CPU time per 100,000 microseconds.
+A cgroup is a group of processes whose weights and limits are kept in a directory of small files. The kubelet creates one for the pod, and the [container runtime](/systems/kubernetes/kubelet-and-runtimes) creates one inside it for each container. Requests and limits reach the processes only through these files and through `oom_score_adj`, which is set per process.
 
-The two whose absence raises a number are the CPU requests. <Try on="pod" do="opening web.requests.cpu">Without a CPU request</Try>, web gets a weight of 100 instead of 35, because the API server fills in a missing request with the limit. The scheduler then sets aside 1050m for this pod, not 300m. A spec that contains only limits reserves every one of them in full.
+A <Key c="blue">CPU request</Key> becomes `cpu.weight`, which is meaningful only relative to other weights. A <Key c="orange">CPU limit</Key> becomes `cpu.max`, in microseconds of CPU time per 100,000 microseconds.
 
-The pod’s own cgroup gets the sum of its containers. For a limit, every container has to have one: <Try on="pod" do="opening -logger.limits.cpu">delete logger’s CPU limit</Try> and the pod has no cap either. Web keeps its own, and logger may use every CPU of the node. To cap the two together, <Try on="pod" do="shared pod.limits.cpu">give the limit to the pod itself</Try>, which is stable since v1.38. Either container can then use what the other leaves.
+If a container has a limit and no request, the API server sets the request to the limit. <Try on="pod" do="opening web.requests.cpu">Without its CPU request</Try>, web therefore gets a weight of 100 instead of 35, and the scheduler reserves 1050m for the pod instead of 300m. A spec that contains only limits reserves all of them in full.
 
-The kubelet and runc both start from an older unit, <Try on="code" do="2-3">shares</Try>, and turn it into a weight by different formulas.<Side>The kubelet’s straight line gives a 1-CPU pod the weight 39, where runc’s curve gives 100, the kernel’s default. Weights are compared only between siblings, so pods stay fair to each other. But all pods together compete with the system’s services, and on a 4-CPU node they do it with 157 where the curve would give 303.</Side>
+The pod's own cgroup gets the sum of its containers' values. A limit is summed only if every container has one. <Try on="pod" do="opening -logger.limits.cpu">Without logger's CPU limit</Try>, the pod has no cap either, and logger may use every CPU of the node. A <Try on="pod" do="shared pod.limits.cpu">pod-level limit</Try>, stable since v1.38, caps the two together and lets either container use what the other leaves.
 
-<Listing id="code" file="resources-and-cgroups-experiments/convert.ts" name="convert.ts, tested against the kubelet’s and runc’s own functions" />
+The kubelet and runc both start from an older unit, <Try on="code" do="2-3">shares</Try>, and convert it to a weight with different formulas.<Side>The kubelet's linear formula gives a 1-CPU pod the weight 39, and runc's curve gives 100, the kernel's default. Weights are compared only between siblings, so pods still share in proportion to their requests. All pods together compete with the system's services, and on a 4-CPU node they do so with a weight of 157, where the curve would give 303.</Side>
 
-## Lines that write nothing
+<Listing id="code" file="resources-and-cgroups-experiments/convert.ts" name="convert.ts, tested against the kubelet's and runc's own functions" />
 
-The two that change no cgroup file are the memory requests. The kernel has a file for such a promise, `memory.min`: an amount below which it [won’t take a group’s memory away](/systems/operating-systems/memory/limits-and-oom#what-each-limit-does). The kubelet writes 0 to it whatever you request.<Side>Unless the node’s kubelet is configured otherwise. With [`memoryReservationPolicy: TieredReservation`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/kubelet/config/v1beta1/types.go#L968-L997), Guaranteed pods get their request in `memory.min` and Burstable ones in the weaker `memory.low`. The default is `None`.</Side>
+<span id="lines-that-write-nothing"></span>
 
-A memory request still counts twice. The [scheduler](/systems/kubernetes/scheduler) subtracts it from what the node has left, and it lowers `oom_score_adj`, which decides who is killed first once the node has run out.
+## Memory requests write no cgroup file
 
-In <Try on="pod" do="guaranteed web.requests.cpu">a pod whose requests all equal its limits</Try>, no request matters to the files. Delete any of the four requests and the API server puts it back, copied from the limit.
+`memory.min` sets an amount of a cgroup's memory that the kernel [does not reclaim](/systems/operating-systems/memory/limits-and-oom#what-each-limit-does). By default the kubelet writes 0 to this file, whatever the pod requests.<Side>With [`memoryReservationPolicy: TieredReservation`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/kubelet/config/v1beta1/types.go#L968-L997) in the kubelet's configuration, Guaranteed pods get their request in `memory.min` and Burstable ones in the weaker `memory.low`. The default is `None`.</Side>
 
-## A weight is only for a fight
+The [scheduler](/systems/kubernetes/scheduler) subtracts a memory request from the node's free capacity. The request also lowers `oom_score_adj`, which affects which process the kernel kills when the node runs out of memory.
 
-Two cgroups with the weights of a 250m pod and a 500m pod each ran four endless loops on a machine with four CPUs. Then the smaller one ran alone.
+In a pod <Try on="pod" do="guaranteed web.requests.cpu">whose requests all equal its limits</Try>, deleting any of the four requests changes no file, because the API server copies the value back from the limit.
+
+<span id="a-weight-is-only-for-a-fight"></span>
+
+## CPU requests as weights
+
+A CPU request does not cap a pod's use. In this test, two cgroups with the weights of a 250m pod and a 500m pod each ran four endless loops on four CPUs. The smaller one then ran alone.
 
 | CPUs used | 250m | 500m |
 | --- | --- | --- |
 | both running | 1.3 | 2.5 |
 | one running | 3.9 | |
 
-Neither group was held to its request. When several groups want a CPU, the kernel [divides it in proportion to their weights](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals), and a group that wants it alone gets all of it.
+When several cgroups compete for a CPU, the kernel [divides it in proportion to their weights](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals). A cgroup without competition gets all of it.
 
-A request still works as a floor, thanks to the scheduler. It never places pods whose requests add up to more than the node has, so a proportional share comes to at least the request even when every pod is busy. That holds as long as the system’s own services stay within what the node keeps back for them.
+A request also acts as a minimum. The scheduler never places pods whose requests add up to more than the node has, so the proportional share is at least the request, provided that the system's own services stay within the capacity reserved for them.
 
-## A budget that runs out in 25 milliseconds
+<span id="a-budget-that-runs-out-in-25-milliseconds"></span>
 
-A limit doesn’t ask who else wants the CPU. A limit of 1 is 100 ms of CPU time in every 100 ms, for all threads of the container together. Below, four threads start on four idle CPUs just after the budget was refilled, and each has 30 ms of work.
+## CPU limits and throttling
+
+A CPU limit of 1 allows 100 ms of CPU time in every period of 100 ms, summed over all threads of the container. When this quota is used up, the threads are throttled: they wait for the next period, even if CPUs are idle.
+
+In the figure, four threads with 30 ms of work each start on four idle CPUs just after a refill. They use up the 100 ms quota in 25 ms. Each thread has 5 ms of work left and waits 75 ms to do it.
 
 <QuotaBurst id="burst" />
 
-Four CPUs spend 100 ms of budget in 25 ms. Each thread has 5 ms of work left, and waits 75 ms to do it, on a machine with nothing else to do.
+The measured bursts started at random points in the period. Those that start in the last 25 ms before a refill get a second quota in time and are not throttled.
 
-The real bursts started at any moment of the period, which is why they spread out. One that starts in the last 25 ms before a refill gets a second budget in time and never waits.
+A burst can be throttled if its number of threads times the work of each exceeds the limit times 100 ms. With <Try on="burst" do="2/1">two threads</Try>, 60 ms of work fits in the quota.
 
-With <Try on="burst" do="2/1">two threads</Try> the same limit does no harm, because 60 ms fits into the budget. To predict a wait, compare threads times work with the limit times 100 ms.
-
-A graph of CPU use hides the wait. These bursts came a few times a second and used less than half a CPU on average, so a limit of 1 would have looked generous. The cgroup’s own counters show it:
+Average CPU use does not show throttling: these bursts used less than half a CPU on average under a limit of 1. The cgroup's own counters show it:
 
 ```sh
 $ kubectl exec shop -c web -- \
@@ -109,46 +119,52 @@ nr_throttled 71
 throttled_usec 9402341
 ```
 
-The numbers here are what the 90 bursts in the figure left behind, run under the same limit but outside Kubernetes. The budget ran out in 71 of 234 periods, and the last line adds up the waiting on all four CPUs.
+The numbers are from the 90 bursts in the figure, which ran under the same limit outside Kubernetes. The quota ran out in 71 of 234 periods, and `throttled_usec` sums the waiting time on all four CPUs.
 
-Thread pools make this common, because many runtimes start a thread for each CPU of the node. Each CPU [draws on the budget 5 ms at a time](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/fair.c#L131), so with a limit of 1 on a 64-CPU node, the first 20 busy threads take all of it and the other 44 wait for the refill. Go sizes its pool from the limit [since version 1.25](https://pkg.go.dev/runtime#GOMAXPROCS), though never below two threads.
+Throttling is common with thread pools, because many runtimes start one thread per CPU of the node. Each CPU [takes quota in slices of 5 ms](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/fair.c#L131). With a limit of 1 on a 64-CPU node, the first 20 busy threads take the entire quota and the other 44 wait for the refill. Go sizes its pool from the limit [since version 1.25](https://pkg.go.dev/runtime#GOMAXPROCS), with a minimum of two threads.
 
-## Room to burst
+<span id="room-to-burst"></span>
 
-The limit has to hold the burst, not the average. Four times 30 ms is all that a limit of 1200m allows, so 1500m leaves some room. If the request is written out, raising the limit reserves nothing more on the node, because the scheduler counts requests and never looks at limits.
+## Avoiding CPU throttling
 
-A <Try on="burst" do="4/1/short">shorter period</Try> looks like a cure and makes this burst slower. With 10 ms of budget every 10 ms it is held to the rate of the limit from the start, and the median went from 59 ms to 115.
+The limit has to cover the burst rather than the average. Four threads of 30 ms just fit in a limit of 1200m, and 1500m leaves some margin. With an explicit request, a higher limit reserves nothing more on the node, because the scheduler counts only requests.
 
-Linux can also <Try on="burst" do="4/1/burst">let a group save</Try>. With `cpu.max.burst`, what one period leaves over may be spent in the next, and the bursts ran as if there were no limit, while the average can’t pass 1 CPU for long. Kubernetes has no field for it.
+A <Try on="burst" do="4/1/short">shorter period</Try> makes this burst slower. With 10 ms of quota every 10 ms, it is held to the rate of the limit from the start, and the median rose from 59 ms to 115 ms.
 
-The other choice is to set no CPU limit at all. Weights still protect the neighbours in a fight, if their requests are honest. The price is that a pod can come to depend on idle CPUs, and gets slower on the day that they are busy.
+Linux can also <Try on="burst" do="4/1/burst">carry unused quota over</Try> to the next period, through `cpu.max.burst`. The bursts then ran as they did without a limit, while the long-run average stays at or below 1 CPU. Kubernetes has no field for this setting.
+
+Without a CPU limit, weights still protect the other pods under contention, provided that requests reflect real use. A pod can then come to depend on idle CPUs and slow down when they become busy.
 
 <details>
-<summary>With short requests, a limit of 2 beat two CPUs of one’s own</summary>
+<summary>Tail latency of a server held to two CPUs</summary>
 
-A server with 8 worker threads got requests of 5 ms of CPU each at random times. The load is a share of two CPUs, and the server was held to two CPUs in four ways, or not at all. These are 99th percentiles of the response time, medians of three runs:
+A server with 8 worker threads received requests of 5 ms of CPU each at random times. It was held to two CPUs in four ways, or not at all, and the load is given as a share of two CPUs. The table shows the 99th percentile of the response time, as the median of three runs:
 
 | Held to two CPUs by | 50% load | 80% load |
 | --- | --- | --- |
 | nothing: four CPUs, no limit | 8.7 ms | 9.9 ms |
 | a limit, 100 ms period | 8.3 ms | 12.8 ms |
-| the same, with up to 100 ms saved | 8.2 ms | 9.7 ms |
+| the same, with up to 100 ms carried over | 8.2 ms | 9.7 ms |
 | a limit, 10 ms period | 11.1 ms | 34.6 ms |
 | only two CPUs to run on, no limit | 18.8 ms | 42.1 ms |
 
-The last row is what a Guaranteed container that requests whole CPUs gets from a node with the static CPU manager policy: CPUs of its own, and no budget. When requests arrive together, the other rows can use four CPUs for a moment and this one can’t. [Fewer servers mean a longer tail](/systems/scheduling/0-foundations/queueing-models-and-tail-latency) at the same load. What such a container gains, [caches and memory that nobody else disturbs](/systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality), this test did not measure.
+The last row is what a Guaranteed container that requests whole CPUs gets under the static CPU manager policy: exclusive CPUs and no quota. It had the longest tail, because the other configurations can briefly use four CPUs when requests arrive together. [Fewer servers have a longer tail](/systems/scheduling/0-foundations/queueing-models-and-tail-latency) at the same load. The benefit of exclusive CPUs, [undisturbed caches and local memory](/systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality), was not measured.
 
 </details>
 
-## Memory has no such budget
+<span id="memory-has-no-such-budget"></span>
 
-CPU time that is refused now can be given later, and the thread has only waited. A page in use can’t be taken for 75 ms and handed back. When a container reaches `memory.max`, the kernel first drops [what it can read from disk again](/systems/operating-systems/memory/reclaim), and if that isn’t enough, [it kills](/systems/operating-systems/memory/limits-and-oom) every process in the container. The kubelet then starts the container again, if the pod’s restart policy allows it.
+## Memory limits and OOM kills
 
-The gap between a memory request and a memory limit is therefore a bet that the pods of a node won’t all want it at the same time. A container whose two numbers are equal takes no part in it.
+CPU time that is denied now can be given later, but a page in use cannot be taken away and returned. When a container reaches `memory.max`, the kernel first [reclaims pages that it can read from disk again](/systems/operating-systems/memory/reclaim). If that isn't enough, its [out-of-memory (OOM) killer](/systems/operating-systems/memory/limits-and-oom) kills every process in the container. The kubelet then restarts the container if the pod's restart policy allows it.
 
-## Two judges, two verdicts
+Memory limits above the requests overcommit the node: its pods may together use more than it has. A container whose request equals its limit does not contribute.
 
-When the bet is lost, the node itself runs short, and either the kubelet or the kernel picks a victim. Here are three pods on a node with 16 GiB. Guaranteed pods hold the rest of its memory, within their requests. Which of the three goes first?
+<span id="two-judges-two-verdicts"></span>
+
+## Eviction order and OOM kill order
+
+When an overcommitted node runs short of memory, the kubelet evicts a pod or the kernel kills a process, by different criteria. In this example, Guaranteed pods within their requests hold the rest of a 16 GiB node:
 
 | Pod | Priority | Memory request | In use |
 | --- | --- | --- | --- |
@@ -156,11 +172,11 @@ When the bet is lost, the node itself runs short, and either the kubelet or the 
 | web | 0 | 1 GiB | 900 MiB |
 | cache | 0 | 512 MiB | 700 MiB |
 
-The kubelet evicts cache, then db, then web. Every 10 seconds it checks whether less than 100 MiB is available. Pods that use more than they requested go first, among those the lower priority, and only then [whoever is furthest over](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/eviction/helpers.go#L817-L822).
+**The kubelet evicts cache, then db, then web.** Every 10 seconds it checks whether less than 100 MiB is available. It ranks pods that use more than they requested first, then by lower priority, then by [how far they exceed their request](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/eviction/helpers.go#L817-L822).
 
-The kernel kills db first. It knows nothing of priorities. To each process’s share of the node’s memory, in thousandths, it [adds `oom_score_adj`](https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c), and the largest sum loses: 313 + 750 for db, 43 + 969 for cache, 55 + 938 for web.
+**The kernel kills db first.** Pod priority is not an input. The kernel takes each process's share of the node's memory in thousandths, [adds `oom_score_adj`](https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c), and kills the process with the largest sum: 313 + 750 for db, 43 + 969 for cache, 55 + 938 for web.
 
-The pod’s quality-of-service class, which Kubernetes works out from its requests and limits, reaches this sum only through `oom_score_adj`:
+`oom_score_adj` depends on the pod's quality-of-service class, which Kubernetes derives from its requests and limits:
 
 | Class | The pod | `oom_score_adj` |
 | --- | --- | --- |
@@ -168,13 +184,15 @@ The pod’s quality-of-service class, which Kubernetes works out from its reques
 | Burstable | anything in between | 3 to 999, <Try on="code" do="19-22">lower for a larger request</Try> |
 | BestEffort | no requests and no limits | 1000 |
 
-The kubelet usually gets to a slow leak in time. A fast one can use up the node between two checks, and then a high priority doesn’t help, while a memory request does.
+The kubelet usually acts in time on a slow leak. A fast leak can exhaust the node between two checks, and then a high priority has no effect, while a larger memory request does.
 
-For the CPU, the class picks the parent of the pod’s cgroup. All Burstable pods of the node share one parent, weighted by the sum of their requests, and Guaranteed pods sit beside it. All BestEffort pods share another, whose weight is [always the smallest there is](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/cm/qos_container_manager_linux.go#L313-L320), 1. In a fight they divide that one small share, however many they are.
+For the CPU, the class determines the parent of the pod's cgroup. Burstable pods share one parent, weighted by the sum of their requests, and Guaranteed pods are its siblings. BestEffort pods share another parent with [the minimum weight](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/cm/qos_container_manager_linux.go#L313-L320), 1. Under contention, all BestEffort pods of the node divide that one share.
 
-## Changing it while it runs
+<span id="changing-it-while-it-runs"></span>
 
-Files can be rewritten while the processes run. A container’s requests and limits can be changed without a restart, unless its `resizePolicy` asks for one. The feature is stable since v1.35:
+## In-place resize
+
+Cgroup files can be rewritten while the processes run. A container's requests and limits can therefore change without a restart, unless its `resizePolicy` requires one. The feature is stable since v1.35:
 
 ```sh
 kubectl patch pod shop --subresource resize -p '
@@ -185,18 +203,18 @@ spec:
       limits: {cpu: 1500m}'
 ```
 
-The pod’s cgroup grows before its containers do and shrinks after them, so it is never tighter than what is inside it. A change that would move the pod to another class is refused, and a memory limit below what is in use waits until the use has fallen.
+The pod's cgroup is enlarged before its containers and reduced after them, so it is never smaller than what it contains. A change that would move the pod to another class is rejected. A memory limit below current use is applied only after use has fallen.
 
 <details>
 <summary>What was measured, and how</summary>
 
-The conversions and the pod’s sums follow the source of Kubernetes v1.38.0 and runc’s cgroup library. They give the values that a kubelet of that version [wrote for three pods](/systems/kubernetes/resources-and-cgroups-experiments/cgroup-readback.txt). That node had cgroup v1, so the weights themselves were computed and never read back. The figure takes a node with default settings, 4 CPUs and 16 GiB, and leaves out init containers, swap and pod overhead.
+The conversions and the pod's sums follow the source of Kubernetes v1.38.0 and runc's cgroup library. They give the values that a kubelet of that version [wrote for three pods](/systems/kubernetes/resources-and-cgroups-experiments/cgroup-readback.txt). That node had cgroup v1, so the weights themselves were computed and never read back. The figure assumes a node with default settings, 4 CPUs and 16 GiB, and leaves out init containers, swap and pod overhead.
 
-Everything timed ran on a virtual machine with 4 CPUs of an Intel Xeon at 2.1 GHz and Linux 6.18.44, under the cgroup v1 files of the same controller.
+All timings come from a virtual machine with 4 CPUs of an Intel Xeon at 2.1 GHz and Linux 6.18.44, under the cgroup v1 files of the same controller.
 
-- Bursts: [burst.c](/systems/kubernetes/resources-and-cgroups-experiments/burst.c), started by [run.py](/systems/kubernetes/resources-and-cgroups-experiments/run.py): 90 per setting, 100 to 300 ms apart. The drawn run is computed with the kernel’s rule, always serving CPU 0 first, and agrees with [a second simulation](/systems/kubernetes/resources-and-cgroups-experiments/sim.py). [All times](/systems/kubernetes/resources-and-cgroups-experiments/cfs.jsonl).
-- Weights: [weights.py](/systems/kubernetes/resources-and-cgroups-experiments/weights.py), three runs of 5 seconds, medians. Other work on the machine took the 0.2 CPUs that are missing from the sum. [Results](/systems/kubernetes/resources-and-cgroups-experiments/weights.jsonl).
-- Server: [serve.c](/systems/kubernetes/resources-and-cgroups-experiments/serve.c) and [serve_run.py](/systems/kubernetes/resources-and-cgroups-experiments/serve_run.py), 15 seconds per run, first tenth dropped. [Results](/systems/kubernetes/resources-and-cgroups-experiments/serve.jsonl).
-- Victims: [victims.ts](/systems/kubernetes/resources-and-cgroups-experiments/victims.ts), one process per pod.
+- **Bursts**: [burst.c](/systems/kubernetes/resources-and-cgroups-experiments/burst.c), started by [run.py](/systems/kubernetes/resources-and-cgroups-experiments/run.py), 90 per setting, 100 to 300 ms apart. The drawn run is computed with the kernel's rule, always serving CPU 0 first, and matches [a second simulation](/systems/kubernetes/resources-and-cgroups-experiments/sim.py). [All times](/systems/kubernetes/resources-and-cgroups-experiments/cfs.jsonl).
+- **Weights**: [weights.py](/systems/kubernetes/resources-and-cgroups-experiments/weights.py), three runs of 5 seconds, medians. Other work on the machine took the 0.2 CPUs that are missing from the sum. [Results](/systems/kubernetes/resources-and-cgroups-experiments/weights.jsonl).
+- **Server**: [serve.c](/systems/kubernetes/resources-and-cgroups-experiments/serve.c) and [serve_run.py](/systems/kubernetes/resources-and-cgroups-experiments/serve_run.py), 15 seconds per run, first tenth dropped. [Results](/systems/kubernetes/resources-and-cgroups-experiments/serve.jsonl).
+- **Kill order**: [victims.ts](/systems/kubernetes/resources-and-cgroups-experiments/victims.ts), one process per pod.
 
 </details>

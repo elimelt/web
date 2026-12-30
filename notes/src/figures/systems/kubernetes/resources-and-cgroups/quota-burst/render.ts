@@ -32,7 +32,7 @@ export function plotHtml(s: Setting): string {
   const end = finish(runs);
   const summary = `Drawn: ${s.threads} ${s.threads === 1 ? "thread" : "threads"} of ${WORK} ms each, limit ${s.limit}, done after ${ms(end)}. Measured: ${sentence(s)}`;
   return `<div class="qb-plot${s.kernel === "short" ? " qb-short" : ""}" role="img" aria-label="${summary}"><div class="qb-refills" aria-hidden="true">${refills}</div>${rows}
-<div class="qb-row qb-real"><span>90 real bursts</span><div>${dots}</div></div>
+<div class="qb-row qb-real"><span>90 timed bursts</span><div>${dots}</div></div>
 <div class="qb-row qb-axis"><span></span><div>${axis}</div></div></div>`;
 }
 
@@ -51,8 +51,8 @@ export function wordsHtml(s: Setting): string {
   const { quota, period, burst } = limitOf(s);
   const need = s.threads * WORK;
   const needs = `${s.threads > 1 ? `${s.threads} × ${WORK} = ` : ""}${need} ms of CPU needed`;
-  const allowed = !Number.isFinite(quota) ? "no budget" : `a budget of ${quota} ms every ${period} ms${burst ? `, and up to ${burst} ms saved` : ""}`;
-  return `<b>${needs}, ${allowed}.</b> Each dot is a real burst, at the time it took: ${sentence(s)}`;
+  const allowed = !Number.isFinite(quota) ? "no quota" : `a quota of ${quota} ms every ${period} ms${burst ? `, and up to ${burst} ms carried over` : ""}`;
+  return `<b>${needs}, ${allowed}.</b> Each dot is one measured burst, placed at its duration: ${sentence(s)}`;
 }
 
 export function render(): string {
