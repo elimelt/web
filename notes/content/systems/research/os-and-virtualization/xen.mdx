@@ -1,0 +1,137 @@
+---
+title: Xen and the Art of Virtualization
+aliases:
+  - systems-research/xen
+  - systems/research/xen
+category: Virtualization and Containers
+tags:
+  - virtualization
+  - papers
+date: 2025-01-26
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: evergreen
+description: "How Xen (SOSP 2003) let a guest kernel manage the processor's real page tables: attack its four checks one at a time, then see what they cost and which of its ideas are still in use."
+sources:
+  - title: Xen and the Art of Virtualization (SOSP 2003)
+    url: https://www.cl.cam.ac.uk/research/srg/netos/papers/2003-xensosp.pdf
+    type: paper
+  - title: Xen and the Art of Repeated Research (USENIX 2004)
+    url: https://www.usenix.org/legacy/event/usenix04/tech/freenix/full_papers/clark/clark_html/index.html
+    type: paper
+  - title: "XSA-148: Uncontrolled creation of large page mappings by PV guests"
+    url: https://xenbits.xen.org/xsa/advisory-148.html
+    type: documentation
+  - title: "Xen 4.6.0, xen/arch/x86/mm.c"
+    url: https://github.com/xen-project/xen/blob/RELEASE-4.6.0/xen/arch/x86/mm.c
+    type: source
+  - title: "Linux v7.4, arch/x86/xen/mmu_pv.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/mmu_pv.c
+    type: source
+  - title: "Pre-Virtualization with Compiler Afterburning"
+    url: https://os.itec.kit.edu/3640.php
+    type: article
+  - title: Paravirt_ops (Linux kernel documentation)
+    url: https://docs.kernel.org/virt/paravirt_ops.html
+    type: documentation
+---
+
+You rent a virtual machine on a shared host in 2003, and you'd like to read your neighbour's memory. The host runs [Xen](https://www.cl.cam.ac.uk/research/srg/netos/papers/2003-xensosp.pdf), which gives you real page tables with real frame numbers in them.
+
+The processor follows [those tables](/systems/operating-systems/memory/paging) to turn every address into a frame, one 4 KB piece of the machine's memory. A single entry with your neighbour's frame number in it would be enough. Xen lets you read your tables freely, but to change one you have to ask, and Xen runs up to four checks before it does what you want.
+
+On this host, one of the four has been switched off.
+
+<FrameUses id="board" />
+
+With check 2 off, <Try on="board" do="writable">two steps get you in</Try>. Ask for a writable mapping of a frame that is yours, namely your page table, and then write the entry yourself. Xen never hears about the second step, because an ordinary store to memory you may write doesn't involve it.
+
+The next two checks guard the moment when an ordinary frame becomes a page table. You could <Try on="board" do="table">register a frame that you still have mapped writable</Try>, and edit it after Xen has looked. Or you could <Try on="board" do="scan">fill the frame first</Try>, give up the mapping, and hand over a table with the entry already inside.
+
+Only <Try on="board" do="owner">the attack on check 1</Try> ever asks Xen for a frame that isn't yours. In the other three, every request is about your own memory. That's why it isn't enough to check who owns what: an entry you wrote yourself, before or after the frame became a table, never met the ownership check at all.
+
+Put <Try on="board" do="none">all four back</Try> and there is no way in. A search through every possible sequence of moves reaches 341,542 different boards, and frame 3 is mapped in none of them. That holds for this model, which has one level of tables, one processor and no TLB.<Side>A real hypervisor must also [flush old translations](https://github.com/xen-project/xen/blob/RELEASE-4.20.0/xen/arch/x86/mm.c#L3047-L3051) when a frame changes use. Otherwise a processor could go on writing through a mapping that is no longer in any table.</Side>
+
+## A table or writable, never both
+
+The paper doesn't list four checks. It gives every frame one of five types, such as <Key c="blue">page table</Key> or <Key c="orange">writable</Key>, and counts how often the frame is in use as that type. The type can change only when the count is down to zero.
+
+Checks 2 and 3 are that one rule, met from two sides. In the program behind the board, both come down to <Try on="code" do="32">the `if` in `take`</Try>:
+
+<Listing id="code" file="xen-experiments/frames.ts" lines="28-60" name="frames.ts, the rules the board runs on" />
+
+<Try on="code" do="48-50">Registering a table</Try> means looking at all of it, 1,024 entries on the x86 of 2003. After that, a word of the table can change only <Try on="code" do="57-59">through a request</Try>, and Xen looks at that one entry. So a registered table is a checked table for as long as it stays registered, however often the processor starts using it.
+
+That makes switching cheap. When the guest moves from one process to another, Xen only has to see that the new process's table is registered.
+
+## Why let a guest near the page tables at all?
+
+The usual way is to keep the guest away from them. The guest edits a table that the processor never sees, and the hypervisor copies each change into [a second, "shadow" table](/systems/operating-systems/virtualization/memory) with the real frame numbers. The guest runs unmodified, because it never finds out that its own table isn't the real one. VMware worked like this, and paid for it whenever a guest built a new address space.
+
+Xen has one table instead of two, but the guest must know that its frame numbers are real and that changes go through *hypercalls*, which are system calls from a kernel to the hypervisor. Somebody has to rewrite the kernel for that. The authors changed or added 2,995 lines of Linux, 1.36% of its x86 code without drivers, and left the programs that run on it alone. This is *paravirtualization*. A port of Windows XP stood at 4,620 lines and wasn't finished.
+
+The rewrite also got round a second problem. The x86 has four levels of privilege, from ring 0 with full control to ring 3 for programs. Xen needs ring 0 for itself and moved the guest kernel to ring 1, where some privileged instructions [do nothing, without even a trap](/systems/operating-systems/virtualization/overview) that a hypervisor could catch. In a ported kernel those instructions are gone, replaced in the source by calls to Xen.
+
+System calls follow the same plan as page tables. The guest registers its handler, Xen checks it once, and from then on the processor jumps from the program straight into the guest kernel. The authors say they use the same basic approach as the [Exokernel](/systems/research/os-and-virtualization/exokernel): the lowest layer decides who may use a resource, and leaves how to the system above.
+
+## What the checks cost
+
+The authors timed Linux on the bare machine, inside Xen, and inside VMware Workstation. All times are in microseconds, from Tables 3 to 5 of the paper:
+
+| | Bare | Xen | VMware | What Xen does |
+| --- | ---: | ---: | ---: | --- |
+| empty system call | 0.45 | 0.46 | 0.73 | nothing: the guest's handler is entered directly |
+| `exec` | 530 | 768 | 2,300 | checks the new tables |
+| `fork` | 110 | 198 | 874 | checks the child's tables |
+| page fault | 1.42 | 2.73 | 12.4 | passes on the fault, checks one entry |
+| `mmap` | 68 | 139 | 620 | a page fault's work for every page |
+| process switch | 0.77 | 1.97 | 18.1 | loads a registered table |
+
+`fork` takes 1.8 times as long as on the bare machine, because a child needs page tables of its own and Xen checks every entry in them. It would be far worse with one hypercall per entry. The guest collects up to 2,048 changes and sends them together, enough to map 8 MB.
+
+A process switch costs one hypercall, about 1.2 microseconds, and no reading of entries. The trip itself is kept short: Xen lives in the top 64 MB of every address space, so entering it doesn't [empty the TLB](/systems/operating-systems/memory/tlb).
+
+Whole programs spend most of their time outside these operations. Compiling a kernel took 271 seconds on Xen and 263 on the bare machine. A web server benchmark scored 514 on Xen and 518 without it, and a database with many small transactions lost 5%.
+
+## What the benchmarks leave out
+
+VMware Workstation runs on top of an ordinary Linux or Windows. The company's server product, ESX, replaces that system and is the fairer rival. The authors did test it, but its licence forbade publishing the numbers. They say that ESX equals or beats Workstation and that Xen "noticeably" outperforms ESX.
+
+The VMware column therefore shows what one hosted product cost in 2003, and can't tell you the price of shadow page tables as such.
+
+The guests also had a single processor, since Xen couldn't yet give them more. With two, one processor may be changing a table while the other still uses it, and the times above don't show what it costs to make that safe.
+
+The comparison with bare Linux has held up better. A year later another group bought a nearly identical machine and [got within a few percent](https://www.usenix.org/legacy/event/usenix04/tech/freenix/full_papers/clark/clark_html/index.html) of the published results. They left VMware out.
+
+## The check that was missing until 2015
+
+Real page tables have levels. An entry one level up normally points to a page table, but if its page-size bit is set, the same entry maps 2 MB of memory directly. When a guest changed such an entry, Xen 4.6.0 [first looked for a shortcut](https://github.com/xen-project/xen/blob/RELEASE-4.6.0/xen/arch/x86/mm.c#L1841-L1848):
+
+```c
+/* Fast path for identical mapping and presence. */
+if ( !l2e_has_changed(ol2e, nl2e, _PAGE_PRESENT) )
+```
+
+If the frame number and the "present" bit were the same as before, there was nothing new to check, and the update went in. The comparison left out the page-size bit and the write bit. A guest could turn those on in an entry that Xen had already accepted, and get 2 MB of writable memory that no check had seen, whatever it contained. If it contains page tables, that's the attack on check 2.
+
+[The advisory](https://xenbits.xen.org/xsa/advisory-148.html) lists every version from 3.4 on as vulnerable, and says that a malicious guest could "control the whole system". The fix refuses the page-size bit unless the host has allowed it, and in that case [compares both bits as well](https://github.com/xen-project/xen/blob/RELEASE-4.6.1/xen/arch/x86/mm.c#L1844-L1848).
+
+## What is left of the design
+
+Processors can now follow [two sets of tables](/systems/operating-systems/virtualization/memory), one for the guest and one for the hypervisor. The guest may write whatever it likes into its own, because every address it produces goes through the other. With that, and [a processor mode for guests](/systems/operating-systems/virtualization/cpu), Xen runs kernels that nobody has ported.
+
+Ported ones still work. Linux 7.4 can be built as such a guest on 64-bit x86, and [the comment at the top of its code](https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/mmu_pv.c#L26-L38) describes the rule from both sides, as the board does. Ring 1 didn't survive. 64-bit mode ignores the segment limits that had kept it out of Xen's memory, so the guest's kernel [now shares ring 3 with its programs](https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/mmu_pv.c#L1445-L1450).
+
+The part you're most likely to meet is the I/O. Xen didn't imitate a disk or a network card. Guest and hypervisor shared a ring of descriptors in memory: the guest posted requests, Xen posted answers, and either could take several before waking the other. The queues of [virtio](/systems/operating-systems/virtualization/io) work the same way.
+
+## Open questions
+
+**Could guest OSes be ported to hypervisor-awareness automatically or programmatically? Could new OS implementations conform to an interface that makes them hypervisor-compliant by construction?**
+
+Largely, yes to both. [Pre-virtualization](https://os.itec.kit.edu/3640.php) finds the sensitive instructions while the kernel is being assembled and leaves room around them, so they can be replaced when it starts. One kernel file ran on two versions of Xen, on another hypervisor and on the bare machine. Its authors call preparing a system "semi-automatic", and report [about the speed of a hand-made port](https://os.itec.kit.edu/3640_811.php). Linux took the second route: its low-level operations go through [a table of functions](https://docs.kernel.org/virt/paravirt_ops.html) that is filled in at boot, for the bare machine or for a hypervisor.
+
+**Can a hypervisor detect hot spots, routines a guest calls constantly, and register fast handlers for them automatically?**
+
+The paper doesn't try, but it shows what such a routine would need. System calls could skip Xen because one check of the handler settles its safety for good. Page faults, the other frequent case, couldn't, because the faulting address sits in a register that only ring 0 can read. So a hypervisor that found a hot routine by itself would still have to know that checking it once is enough.
