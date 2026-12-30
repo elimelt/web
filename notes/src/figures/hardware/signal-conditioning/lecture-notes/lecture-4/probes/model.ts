@@ -127,6 +127,8 @@ export const START: State = {
 export const EVERY: Reading[] = ["v1", "v2", "vL", "i1", "i2", "iL"];
 /** Everything read, and the switch not closed yet. */
 export const ALL_OPEN: State = { ...START, taken: new Set(EVERY) };
+/** Everything read in both positions, and the switch closed. */
+export const ALL_CLOSED: State = { ...ALL_OPEN, closed: true, seenClosed: true };
 
 const PAIR: [Volt, Node, Node][] = [["v1", "A", "B"], ["v2", "B", "0"], ["vL", "D", "0"]];
 /** Notes the reading the probes stand on, whichever way round they are. */

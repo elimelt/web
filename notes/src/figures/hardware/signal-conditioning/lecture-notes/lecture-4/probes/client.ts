@@ -1,12 +1,12 @@
 // Browser side: tap a part or a wire to read it, drag a probe, work the switch.
 
 import { define, eachFrame, part } from "#lib/figure.ts";
-import { ACROSS, ALL_OPEN, EVERY, HOMES, START, note, snap, type Amp, type State, type Volt } from "./model.ts";
+import { ACROSS, ALL_CLOSED, ALL_OPEN, EVERY, HOMES, note, snap, type Amp, type State, type Volt } from "./model.ts";
 import { schematic, spoken, table } from "./render.ts";
 
 define("circuit-probes", (root) => {
   const drawing = part(root, "drawing");
-  const first = root.hasAttribute("data-all") ? ALL_OPEN : START;
+  const first = root.hasAttribute("data-closed") ? ALL_CLOSED : ALL_OPEN;
   let state: State = first;
   let held: "plus" | "minus" | null = null;
 

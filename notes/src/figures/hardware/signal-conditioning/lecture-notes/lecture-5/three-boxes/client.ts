@@ -10,6 +10,7 @@ define("three-boxes", (root) => {
   const slider = part<HTMLInputElement>(root, "load");
   const lids = part<HTMLButtonElement>(root, "lids");
   let state: State = { ...START, open: root.hasAttribute("data-open") };
+  if (root.hasAttribute("data-unloaded")) state = { ...state, load: Infinity, tried: [Infinity] };
 
   const set = (next: State): void => {
     state = next;
@@ -19,7 +20,7 @@ define("three-boxes", (root) => {
     part(root, "spoken").textContent = spoken(state);
     slider.value = String(LOADS.indexOf(state.load));
     slider.setAttribute("aria-valuetext", name(state.load));
-    lids.textContent = state.open ? "Close the lids" : "Open the lids";
+    lids.textContent = state.open ? "Hide the circuits" : "Show the circuits";
   };
   const act = (what: string): void => {
     if (what === "open" || what === "closed") set({ ...state, open: what === "open" });
