@@ -1,4 +1,4 @@
-// Browser side: each joint of the prompt bar is a button that cuts or mends it.
+// Browser side: each joint of the prompt bar is a button that splits or rejoins it.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { every } from "./model.ts";

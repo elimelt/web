@@ -1,5 +1,5 @@
-// The simulated waits of waits.py as points: the typical wait across, the
-// worst 1% up, both on log scales whose lines are about three times apart.
+// The simulated waits of waits.py as points: the median across, the
+// p99 up, both on log scales whose lines are about three times apart.
 
 import waits from "../../../../../../../content/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving/waits.json" with { type: "json" };
 
@@ -18,13 +18,13 @@ const point = (label: string, name: string): Point => {
 };
 
 export const START = point("arrival order", "whole");
-/** Shortest answer first; then nobody waits longer than the limit before going first. */
+/** Shortest answer first; then with a limit: requests that have waited that long go first. */
 export const ORDER: Point[] = [
   point("no limit", "whole, shortest first"),
   point("2 min", "whole, shortest first, limit 120"),
   point("30 s", "whole, shortest first, limit 30"),
 ];
-/** Arrival order, prompts cut into pieces. */
+/** Arrival order, prompts split into chunks. */
 export const CUT: Point[] = [
   point("2,048", "pieces of 2048"),
   point("512", "pieces of 512"),

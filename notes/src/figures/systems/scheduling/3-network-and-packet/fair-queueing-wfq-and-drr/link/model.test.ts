@@ -103,7 +103,7 @@ test("what the text says of the quantum", () => {
   assert.equal(roundRobin(SMALL, 1000).turns.length, 8);
 });
 
-test("the burst of the flow that pays for half", () => {
+test("the burst of the flow with half the weight", () => {
   const f = fluid(HALF, HALF_WEIGHTS);
   const n = numbers(HALF, {}, HALF_WEIGHTS);
   const order = (out: number[]) => HALF.slice().sort((a, b) => out[a.id] - out[b.id]).map((p) => p.flow).join("");

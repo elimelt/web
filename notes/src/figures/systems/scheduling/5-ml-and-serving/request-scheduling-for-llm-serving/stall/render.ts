@@ -68,16 +68,16 @@ export function render(): string {
   const edges = [0, ...PLACES, PROMPT];
   const cells = edges
     .slice(1)
-    .map((e, i) => `<i style="flex:${e - edges[i]}"></i>${e < PROMPT ? `<button type="button" data-cut="${e}" aria-pressed="false" aria-label="Cut after ${count(e)} tokens" disabled></button>` : ""}`)
+    .map((e, i) => `<i style="flex:${e - edges[i]}"></i>${e < PROMPT ? `<button type="button" data-cut="${e}" aria-pressed="false" aria-label="Split after ${count(e)} tokens" disabled></button>` : ""}`)
     .join("");
   const rows = v.rows
     .map((r, i) => `<span class="ls-name${i === LONG ? " ls-long" : ""}">${i + 1}</span><svg viewBox="0 0 ${W} 16" preserveAspectRatio="none" data-row="${i}" aria-hidden="true">${r}</svg>`)
     .join("");
   const ticks = [0, 0.5, 1].map((t) => `<span style="left:${(((t - FROM) / (TO - FROM)) * 100).toFixed(2)}%">${t ? `${t} s` : "9 arrives"}</span>`).join("");
-  return `<p class="ls-lead"><span>Request 9’s prompt, ${count(PROMPT)} tokens. <span class="ls-how">Click it to cut it. The other nine stay whole.</span></span></p>
+  return `<p class="ls-lead"><span>Request 9’s prompt, ${count(PROMPT)} tokens. <span class="ls-how">Click the bar to split it into chunks. The other nine prompts stay whole.</span></span></p>
 <div class="ls-prompt">${cells}</div>
 <p class="ls-score" aria-live="polite"><span>Longest gap between tokens <output name="gap">${v.gap}</output></span><span>First token of request 9 after <output name="first">${v.first}</output>, of 10 after <output name="tenth">${v.tenth}</output></span></p>
 <div class="ls-plot"><div class="ls-rows">${rows}</div><div class="ls-over"><div class="ls-band" data-part="band" style="left:${v.left}%;width:${v.width}%;height:${bandHeight(v.frozen)}"></div></div>
 <div class="ls-axis" aria-hidden="true">${ticks}</div></div>
-<p class="ls-key"><span><i class="ls-kw"></i> writes a token</span> <span><i class="ls-kr"></i> reads its prompt</span> <span><i class="ls-kd"></i> reads the long prompt</span> <span><i class="ls-kq"></i> waits</span> <span><i class="ls-kg"></i> longest gap</span></p>`;
+<p class="ls-key"><span><i class="ls-kw"></i> decode, one token</span> <span><i class="ls-kr"></i> prefill</span> <span><i class="ls-kd"></i> prefill of request 9</span> <span><i class="ls-kq"></i> waiting</span> <span><i class="ls-kg"></i> longest gap</span></p>`;
 }

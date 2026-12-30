@@ -1,4 +1,4 @@
-// A fourth flow turns up at 3.1 ms. Where should the count of its bytes begin?
+// A fourth flow arrives at 3.1 ms. Where should the count of its bytes begin?
 import { ABCD, D_AT } from "../link/cases.ts";
 import { clockAt, fluid, lateness, lowest, numbers, wire, type Packet } from "../link/model.ts";
 
