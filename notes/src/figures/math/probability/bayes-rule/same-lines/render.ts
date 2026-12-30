@@ -41,7 +41,7 @@ export function render(): string {
   }).join("");
   const ticks = [0, 25, 50, 75, 100].map((x) => `<span style="left:${x}%">${x}%</span>`).join("");
   return `<p class="sl-under">Treatment succeeded, on a scale from 65% to 95%</p>
-<p class="sl-key"><span><i class="sl-dot"></i>with the patients it had</span><span><i class="sl-ring"></i>with the mix of all 700 patients</span></p>
+<p class="sl-key"><span><i class="sl-dot"></i>with its own patients</span><span><i class="sl-ring"></i>with the mix of all 700 patients</span></p>
 <div class="sl-plot" role="img" aria-label="Two rising lines, open surgery above keyhole everywhere. The mark for all open surgery patients sits near the left end of its line, the one for all keyhole patients near the right end of its own, and that one is higher: 83% against 78%. At the mix of all 700 patients, open surgery has 83% and keyhole 78%."><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="sl-mix" fill="none" stroke="currentColor" d="M${(MIX * 100).toFixed(2)} 0V100"/>${lines}</svg>${marks}</div>
 <div class="sl-ticks" aria-hidden="true">${ticks}</div>
 <p class="sl-under sl-x">Share of small stones among the patients treated</p>`;

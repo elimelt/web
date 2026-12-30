@@ -4,7 +4,7 @@
 import { count } from "#lib/format.ts";
 import { CALLS, COLS, RECORDED, ROWS, SLOW, WALLS, slowPages, type Placing, type Size } from "./model.ts";
 
-export const START: { placing: Placing; size: Size } = { placing: "scattered", size: 16 };
+export const START: { placing: Placing; size: Size } = { placing: "scattered", size: 64 };
 
 const W = 10; // one call
 const H = 5;
@@ -40,17 +40,17 @@ export const calls = (size: Size): string => `${size} ${size === 1 ? "call" : "c
 export function stateHtml(placing: Placing, size: Size): string {
   const slow = slowPages(WALLS[placing], size).length;
   const pages = CALLS / size;
-  let how = `The ${SLOW} slow calls lie where chance put them.`;
+  let how = `The ${SLOW} slow calls are placed at random.`;
   if (placing === "together") {
     const share = `${(RECORDED * 100).toFixed(1)}%`;
-    how = `The same ${SLOW} slow calls, arranged to match a recorded share: ${share} of pages with 64 calls. Which calls were slow together was not kept.`;
+    how = `The same ${SLOW} slow calls, clustered to match the Redis measurement, in which ${share} of 64-call pages were slow. The exact placement was not recorded.`;
   }
   return `<strong>${slow} of ${count(pages)} pages are slow: ${share(slow, pages)}</strong> <span>${how}</span>`;
 }
 
-export const buttonText = (placing: Placing): string => (placing === "scattered" ? "Put the slow calls together" : "Scatter them again");
+export const buttonText = (placing: Placing): string => (placing === "scattered" ? "Cluster the slow calls" : "Scatter the slow calls");
 
-export const edgeText = (placing: Placing, size: Size): string => `${calls(size)} a page, ${slowPages(WALLS[placing], size).length} of ${count(CALLS / size)} pages slow`;
+export const edgeText = (placing: Placing, size: Size): string => `${calls(size)} per page, ${slowPages(WALLS[placing], size).length} of ${count(CALLS / size)} pages slow`;
 
 export function render(): string {
   const { placing, size } = START;
