@@ -33,7 +33,7 @@ export function billHtml(cuts: number[]): string {
   const least = BEST[n].cost;
   const mine = cost(cut);
   const run = Math.max(...l.map((v) => v.bytes)) / 4096;
-  const note = mine === least ? `Nothing with ${n === 1 ? "1 read" : `${n} reads`} is smaller.` : `The least possible with ${n} reads is ${size(least)}.`;
+  const note = mine === least ? `This is the smallest size with ${n === 1 ? "1 read" : `${n} reads`}.` : `The smallest size with ${n} reads is ${size(least)}.`;
   return `<b>${n} ${n === 1 ? "read" : "reads"}, ${size(mine)}</b> of tables <span class="ac-sum">= ${l.map(term).join(" + ")}</span><br>${note}${run > 1 ? ` The largest table needs ${Math.round(run).toLocaleString("en-US")} frames in a row.` : " Every table fits in one frame."}`;
 }
 

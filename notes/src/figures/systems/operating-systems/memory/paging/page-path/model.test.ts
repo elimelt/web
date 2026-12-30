@@ -105,8 +105,8 @@ test("what the figure says matches the mapping, not only the entry", () => {
   assert.match(says(0x7f6a74500000n), /first write would fault/);
   assert.match(says(MALLOC), /read it and run it/);
   assert.match(says(0x7fff48e40a10n), /read and write it/);
-  assert.match(says(0x7f6a7453b000n), /may have nothing to put/);
-  assert.match(says(0x7f6a74510000n), /fill in the path/);
-  assert.match(says(0x7f6a74534000n), /is 0\. This is a page that has lost all its permissions/);
+  assert.match(says(0x7f6a7453b000n), /may have left this one empty/);
+  assert.match(says(0x7f6a74510000n), /fill in the missing entries/);
+  assert.match(says(0x7f6a74534000n), /is 0\. This is a page whose permissions were all taken away/);
   assert.doesNotMatch(rowsHtml(walk(0xffffffff81000000n), false), /no table to read/);
 });

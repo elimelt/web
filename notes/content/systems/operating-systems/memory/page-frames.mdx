@@ -9,7 +9,7 @@ date: 2026-12-29
 authors:
   - elimelt
 status: evergreen
-description: "Why Linux can refuse 64 KB with a gigabyte free, and kill a process with whole 4 MB blocks unused. How free pages merge, what the watermarks keep back, and how to read both from your own machine."
+description: "How Linux's buddy allocator merges free page frames, why fragmentation makes contiguous requests fail, and what watermarks, compaction and per-CPU page lists do, with two recorded allocation failures."
 sources:
   - title: Linux 7.4 source, mm/page_alloc.c
     url: https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c
@@ -21,7 +21,7 @@ sources:
     type: experiment
 ---
 
-This is Linux refusing a program 64 KB, with 1,027 MB free:
+Linux can refuse a request for 64 KB while a gigabyte of memory is free. The request needs 16 contiguous page frames, and *external fragmentation* can leave the free frames scattered between frames in use. In this report 1,027 MB are free, and no free block is larger than 32 KB:
 
 ```text
 page allocation failure: order:4
@@ -31,7 +31,7 @@ free:1051944kB min:22528kB
 0*1024kB 0*2048kB 0*4096kB
 ```
 
-And this is the same kernel about to kill a process, because it won't give out one page of 4 KB. It has two free blocks of 4 MB:
+A request can also fail while large blocks are free. Here the same kernel can't serve one page of 4 KB and is about to kill a process, although two blocks of 4 MB are free:
 
 ```text
 invoked oom-killer: order=0
@@ -41,31 +41,35 @@ free:16664kB min:22528kB
 1*1024kB 3*2048kB 2*4096kB
 ```
 
-The kernel asks two questions about every request for memory. Are enough pages free? Is there one free block as large as the request? The first machine has the pages and no block. The second has the blocks and too few pages.<Side>Linux 7.4 in a virtual machine with 1.2 GB. The full reports: [the first](page-frames-experiments/refused-64kB.txt), [the second](page-frames-experiments/killed-4kB.txt). An *order* is a size in doublings of a page: order 0 is one page, order 4 is sixteen.</Side>
+Every request has to pass two checks: enough pages must be free, and one free block must be at least as large as the request. The first machine has no such block, and the second has too few pages.<Side>Linux 7.4 in a virtual machine with 1.2 GB. The full reports: [the first](page-frames-experiments/refused-64kB.txt), [the second](page-frames-experiments/killed-4kB.txt). A block of *order* n has 2<sup>n</sup> pages.</Side>
 
-## A free page has one partner
+<span id="a-free-page-has-one-partner"></span>
 
-[[systems/operating-systems/memory/paging|Page tables]] let a program use any 16 pages as if they lay side by side. That doesn't help everyone. The kernel reaches most of its own memory at a fixed distance from the physical address, many devices know only physical addresses, and [a huge page](/systems/operating-systems/memory/huge-pages) is a single mapping of 512 frames.
+## The buddy allocator
 
-They all need frames that are true neighbours, so the kernel keeps free frames in blocks of 1, 2, 4 and so on up to 1,024.
+[[systems/operating-systems/memory/paging|Page tables]] make any 16 pages look contiguous to a program, but some uses need physically contiguous frames. The kernel reaches most of its own memory at a fixed distance from the physical address, many devices use only physical addresses, and [a huge page](/systems/operating-systems/memory/huge-pages) is a single mapping of 512 frames.
 
-Here are 32 frames of the machine that said no. The two filled ones are in use, and each bar is a block the kernel could hand out. Press a frame to use it or give it back. How many have to come back before 64 KB can be served? And can you leave 64 KB free without a gap and still have it refused?
+Free frames are therefore kept in blocks of 1, 2, 4 and so on up to 1,024 pages. A block can merge with only one other, its *buddy*: the block of the same size at `frame ^ size`, with the size in pages.
+
+When a page is freed and its buddy is free too, the two become a block of twice the size, and the check repeats. [Freeing a page](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L935) needs no search and at most ten steps, however much memory there is.
+
+The figure shows 32 frames of the first machine, with two in use (filled) and a bar for each free block. The largest is 32 KB. Press a frame to allocate or free it.
 
 <FrameBoard id="frames" />
 
-<Try on="frames" do="3,19>3">One page is enough.</Try> When it comes back, the kernel looks at a single other place: the frame whose number differs in the last bit. That one is free, so the two become a block of 8 KB. This block has one partner too, whose number differs in the next bit. Four merges make 64 KB.
+Freeing <Try on="frames" do="3,19>3">page `1a3c3`</Try> makes a block of 64 KB through four merges.
 
-Free pages side by side can still be useless. <Try on="frames" do="0,1,2,3,4,5,6,7,24,25,26,27,28,29,30,31">These sixteen</Try> have no gap, but their two halves aren't partners. Each half could only grow with the eight frames on its far side.
+Contiguous free pages don't always form one block. <Try on="frames" do="0,1,2,3,4,5,6,7,24,25,26,27,28,29,30,31">These sixteen free pages</Try> are adjacent, but a 64 KB request is still refused because their two halves aren't buddies. Each half could merge only with the eight frames beyond it.
 
-The rule gives up some good blocks and gets speed for it. A partner's number is `frame ^ size`, with the size in pages, so [freeing a page](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L935) never searches. It takes at most ten steps, however much memory there is. This is the *buddy allocator*.
+<span id="what-the-four-numbers-say"></span>
 
-## What the four numbers say
+## Free lists under fragmentation
 
-Go back to the first report. Why are the counts for 4, 8, 16 and 32 KB nearly the same?
+In the first report the counts for 4, 8, 16 and 32 KB are nearly the same because each stretch of 64 KB has one page in use. The other 15 form one block each of 1, 2, 4 and 8 pages, and the machine has about 17,500 such stretches.
 
-Each stretch of 64 KB has one page in use. The 15 others can only be blocks of 1, 2, 4 and 8 pages, as in the picture, and the machine has about 17,500 such stretches. It was made that way: a program filled memory with pages that the kernel can't move, then gave back all but every sixteenth.<Side>The pages are data waiting in pipes. [The program](page-frames-experiments/holes.c) then used up the few large blocks left over, 57 MB, and asked for 64 KB by way of `sendmsg`, which copies its control data into one block.</Side>
+A test program produced this layout by filling memory with pages that the kernel can't move and freeing all but every sixteenth.<Side>The pages are data waiting in pipes. [The program](page-frames-experiments/holes.c) then used up the few large blocks left over, 57 MB, and asked for 64 KB by way of `sendmsg`, which copies its control data into one block.</Side>
 
-The counts follow from the frames alone. Given only the numbers of the free ones, a short loop gets the kernel's whole list:<Side>The map was read a moment before the refusal, so its counts differ a little from the report's.</Side>
+This loop computes the kernel's whole list from the numbers of the free frames:<Side>The map was read a moment before the refusal, so its counts differ a little from the report's.</Side>
 
 <Listing id="lists" file="page-frames-experiments/free_lists.py" lines="12-20" />
 
@@ -75,61 +79,67 @@ from the frames 17474 17506 17532 17536 0 0 0 0 0 0 0
 from the kernel 17474 17506 17532 17536 0 0 0 0 0 0 0
 ```
 
-Now guess: in a gigabyte, how much memory has to stay in use so that no block of 2 MB is left?
+One page in use out of every 512 leaves no block of 2 MB. With 545 pages out of 278,628 kept and 1,098 MB free, the kernel refused 2 MB.<Side>Each row of the table came out the same in three runs. The first two leave out some 55 MB that the program took to use up the last large blocks. Linux 6.18 also refused the 64 KB.</Side>
 
-Two megabytes: one page in every 512. With 545 pages out of 278,628 kept, and 1,098 MB free, the kernel refused 2 MB.<Side>Each row of the table came out the same in three runs. The first two leave out some 55 MB that the program took to use up the last large blocks. Linux 6.18 also refused the 64 KB.</Side>
-
-| Pages kept | Free | Largest block | The request | What happened |
+| Pages kept | Free | Largest block | Request | Result |
 | --- | ---: | ---: | ---: | --- |
 | 1 in 512, 2 MB | 1,098 MB | 1 MB | 2 MB | refused |
 | 1 in 16, 68 MB | 1,027 MB | 32 KB | 64 KB | refused |
 | 1 in 2, 543 MB | 543 MB | 4 KB, and five of 16 KB | 32 KB | processes killed |
 
-## The smaller request ends worse
+<span id="the-smaller-request-ends-worse"></span>
 
-In the last row the kernel killed the shell and then the program itself, with 543 MB free. It treats a request of up to 32 KB as one it has to serve, unless the caller says it can take no for an answer. It frees memory, moves pages, tries again, and if nothing helps it [calls the OOM killer](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L4104). A [kill](/systems/operating-systems/memory/limits-and-oom) frees memory, though here memory wasn't what was missing.
+## Requests up to 32 KB can trigger the OOM killer
 
-From 64 KB up a request may fail, and the code that made it needs a second plan. The usual one is [`kvmalloc`](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L7128): ask for a block, and if there is none, take single pages and map them next to each other.
+In the last row of the table, the kernel killed the shell and then the program, with 543 MB free. Unless the caller allows a failure, the kernel has to serve any request of up to 32 KB. It frees memory, moves pages and retries, and if that fails it [calls the OOM killer](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L4104). A [kill](/systems/operating-systems/memory/limits-and-oom) frees memory, but here blocks were missing.
 
-## Pages that can move
+A larger request may fail, and its caller needs a fallback, usually [`kvmalloc`](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L7128), which takes single pages and maps them next to each other if there is no block.
 
-Those pipe pages were a worst case. In another test every sixteenth page of a process's own memory was kept instead, and then blocks of 64 KB to 4 MB were asked for. In each of three runs the kernel served more than 400. To make them it copied between 5,000 and 11,000 pages to other places.
+<span id="pages-that-can-move"></span>
 
-It can do that because a process finds its pages through the page table. The kernel copies a page, changes the entry, and the process never knows. This is [*compaction*](/systems/operating-systems/memory/huge-pages#512-free-neighbours). Most of the kernel's own pages can't be moved like that, because pointers to their addresses may be anywhere.
+## Compaction and page mobility
 
-One such page spoils 2 MB for as long as it lives, so the kernel tries to keep them together. Every stretch of 2 MB is marked for unmovable pages, for movable ones, or for [kernel objects that can be dropped](/systems/operating-systems/memory/slab), with free lists for each. The full reports show them as `U`, `M` and `E`. When unmovable requests run out of room, they try to [take over a whole stretch](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L2382) of another kind before they scatter.
+Unmovable pages are the worst case. Another test kept every sixteenth page of a process's own memory instead and then asked for blocks of 64 KB to 4 MB. In each of three runs the kernel served more than 400, and copied between 5,000 and 11,000 pages elsewhere to make them.
 
-## How many pages must stay
+This is [*compaction*](/systems/operating-systems/memory/huge-pages#512-free-neighbours): the kernel copies a page to another frame and updates the page table entry. Most of the kernel's own pages can't be moved, because pointers to them may be anywhere.
 
-The second machine failed the first question. It had 16,664 KB free, and `min` in its report is 22,528 KB. Below that an ordinary request gets nothing, whatever blocks there are.
+One unmovable page prevents a 2 MB block for as long as it is in use, so the kernel groups pages by mobility. Every stretch of 2 MB is marked for unmovable pages (`U` in the full reports), movable pages (`M`) or [kernel objects that can be dropped](/systems/operating-systems/memory/slab) (`E`), with free lists for each. When unmovable requests run out of room, they try to [take over a whole stretch](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L2382) of another kind before they scatter.
 
-The rest is kept for those who can't wait. An interrupt handler isn't allowed to wait while memory is freed, and freeing memory can itself take some.
+<span id="how-many-pages-must-stay"></span>
 
-| Free pages fall to | What happens |
+## Watermarks
+
+The second machine had 16,664 KB free, less than the `min` *watermark* of 22,528 KB in its report. Below `min` an ordinary request gets nothing, whatever blocks are free. The rest is reserved for interrupt handlers, which aren't allowed to wait while memory is freed, and for freeing memory, which can itself require some.
+
+| Free pages fall to | Effect |
 | --- | --- |
 | `low` | a kernel thread, `kswapd`, starts to [free pages in the background](/systems/operating-systems/memory/reclaim#who-does-the-work) |
 | `min` | an ordinary request has to free pages itself before it gets one |
 | 3/8 of `min` | even requests from interrupts are refused |
-| the last page | nobody but a task that is freeing memory gets this far |
+| the last page | only a task that is freeing memory can take pages down to this point |
 
-[Both questions are asked](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L3609) of one *zone* at a time, a range of memory with its own lists and its own `min`. On x86 these are DMA, the first 16 MB, DMA32, up to 4 GB, and Normal, the rest. An ordinary request tries Normal first and then the lower ones. There it has to leave more behind, because some devices can reach nothing else.
+[Both checks](https://github.com/torvalds/linux/blob/v7.4/mm/page_alloc.c#L3609) apply to one *zone* at a time, a range of memory with its own free lists and its own `min`. On x86 the zones are DMA (the first 16 MB), DMA32 (up to 4 GB) and Normal (the rest). An ordinary request tries Normal first and then the lower zones, where it has to leave more pages free because some devices can use no other memory.
 
-## The list is seldom consulted
+<span id="the-list-is-seldom-consulted"></span>
 
-A zone's lists have one lock. To keep the CPUs out of each other's way, each has a stock of free pages of its own. A request that passes the first question takes a page from there and goes to the zone's lists only when the stock is empty.
+## Per-CPU page lists
 
-A compile of the kernel's `mm` directory with four jobs made 1.8 million such requests. Guess how many had to take the lock.
+One lock protects a zone's free lists. To reduce contention, each CPU has its own stock of free pages, and a request goes to the zone's lists only when that stock is empty.
 
-In three runs it was between 1,371 and 1,726, about one in 1,100. Three pages in four had been given back on the same CPU not long before, and never saw the zone. The others came from it about 300 at a time: a trip brings 63 pages, and more, up to 2,016, when the CPU keeps asking.<Side>[Counted](page-frames-experiments/compile.jsonl) at the kernel's trace points on Linux 6.18 with four CPUs. Other programs were running and used the same stocks. Blocks above 32 KB, except huge pages, always come from the zone.</Side>
+A compile of the kernel's `mm` directory with four jobs made 1.8 million requests. In three runs, between 1,371 and 1,726 of them had to take the lock, about one in 1,100.
 
-No program is using the pages in these stocks, but they can't merge, and `MemFree` leaves them out. At the time of the reading below, the four CPUs held 211 MB of the Normal zone, on top of the 690 MB it called free. Before the kernel refuses a request it usually calls them in.<Side>Usually: only once it has managed to free something. On the second machine there was nothing to free. 15 MB lay in the two CPUs' stocks, enough to lift it over `min`, when the kernel started killing.</Side>
+Three pages in four had been freed on the same CPU shortly before and never returned to the zone. The others came from the zone about 300 at a time. A refill brings 63 pages, or up to 2,016 when the CPU keeps asking.<Side>[Counted](page-frames-experiments/compile.jsonl) at the kernel's trace points on Linux 6.18 with four CPUs. Other programs were running and used the same stocks. Blocks above 32 KB, except huge pages, always come from the zone.</Side>
 
-## Ask your own machine
+The pages in these stocks are unused, but they can't merge, and `MemFree` leaves them out. In the reading below, the four CPUs held 211 MB of the Normal zone, on top of the 690 MB counted as free. Before the kernel refuses a request, it usually returns them to the zone.<Side>It does so only after freeing something. The second machine had nothing to free. Its two CPUs held 15 MB, enough to lift it over `min`, when the kernel started killing.</Side>
 
-This is a machine with 16 GB after two hours of compiling and running virtual machines. There is a column for each request size, as high as the part of the zone's free memory that lies in blocks of at least that size.
+<span id="ask-your-own-machine"></span>
+
+## Reading `/proc/buddyinfo`
+
+The figure applies both checks to a machine with 16 GB, after two hours of compiling and running virtual machines. Each column is a request size, and its height is the share of the zone's free memory in blocks of at least that size.
 
 <TwoQuestions id="machine" />
 
-Normal has 690 MB free and not one block of 2 MB, so a huge page has to come from DMA32. DMA has nearly all its 15 MB in large blocks and gives an ordinary request nothing, because of what must stay.<Side>The 174 MB that must stay in Normal are 54 MB as a rule. The kernel had just raised its `min` for a while, as it does when one kind of page has to take over another kind's stretch of 2 MB.</Side>
+Normal has 690 MB free and no block of 2 MB, so a huge page has to come from DMA32. DMA has nearly all its 15 MB in large blocks but serves no ordinary request, because its reserve is larger.<Side>Normal's reserve of 174 MB is 54 MB as a rule. The kernel had just raised `min` for a while, as it does when one kind of page takes over another kind's stretch of 2 MB.</Side>
 
-Put <Try on="machine" do="shape">the first refusal</Try> into the same picture, then <Try on="machine" do="count">the second</Try>. They fail in different ways and need different help. If pages are missing, something has to be freed. If blocks are missing, freeing more helps only by luck, and `echo 1 > /proc/sys/vm/compact_memory` makes the kernel move together what it can move. Paste your own to see which one you have.
+<Try on="machine" do="shape">The first refusal</Try> and <Try on="machine" do="count">the second</Try> need different remedies. If pages are missing, memory has to be freed. If blocks are missing, freeing more helps only if it frees the right frames, and `echo 1 > /proc/sys/vm/compact_memory` makes the kernel compact what it can move. To check another machine, paste the output of the command above the text box.
