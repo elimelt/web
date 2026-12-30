@@ -4,8 +4,10 @@
 // The vector add from the note, one float per thread per iteration.
 __global__ void add(const float *__restrict__ a, const float *__restrict__ b,
                     float *__restrict__ c, int n) {
-    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n;
-         i += gridDim.x * blockDim.x)
+    int me = blockIdx.x * blockDim.x
+        + threadIdx.x;
+    for (int i = me; i < n;
+        i += gridDim.x * blockDim.x)
         c[i] = a[i] + b[i];
 }
 

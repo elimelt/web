@@ -1,14 +1,13 @@
 // Interleaving trials. Two replicas start from the same random text, each
 // types a random word at the same random index while offline, then they sync.
 // A trial interleaves if the merged text around that index is not one word
-// followed by the other. Runs the figure's three list CRDTs and two libraries.
+// followed by the other. Runs the three list CRDTs of list-crdt.ts and two libraries.
 //
 //   node interleave.mjs [trials]  > interleave-results.json
 import * as Y from "yjs";
 import * as Am from "@automerge/automerge";
-import { load } from "../../../../../quartz-site/plugins/mdx/test/load.mjs";
 
-const m = await load("components/list-crdt/model.ts");
+const m = await import("./list-crdt.ts");
 const TRIALS = Number(process.argv[2] ?? 1000);
 
 function rng(seed) {
