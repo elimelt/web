@@ -6,7 +6,7 @@ import { FAMILIES, MARRIAGES, STATES, floor, groups, missed, sentence, type Stat
 
 const claimLabel = (s: State, i: number): string => {
   const [a, b] = MARRIAGES[i];
-  return `${a} and ${b}, ${s.claims.includes(i) ? "claimed" : "not claimed"}${missed(s.picked).includes(i) ? ", neither picked" : ""}`;
+  return `${a} and ${b}, ${s.claims.includes(i) ? "in the bound" : "not in the bound"}${missed(s.picked).includes(i) ? ", neither picked" : ""}`;
 };
 const pickLabel = (s: State, f: string): string => `${f}, ${s.picked.includes(f) ? "picked" : "not picked"}`;
 
@@ -50,7 +50,7 @@ export function scale(s: State): string {
   const gap = !out && !met ? `<i class="fl-gap" style="left:${place(low)};width:${place(n - low)}"></i>` : "";
   const ticks = [0, 5, 10, 15].map((t) => `<i class="fl-tick${t ? "" : " fl-first"}${t === 15 ? " fl-last" : ""}" style="left:${place(t)}">${t}</i>`).join("");
   const flag = (cls: string, at: number, text: string) => `<span class="fl-flag ${cls}${at > 7 ? " fl-left" : ""}" style="left:${place(at)}">${text}</span>`;
-  return `<div class="fl-top">${flag(`fl-n${out ? " fl-open" : ""}`, n, `<b>${n}</b> picked${out ? `, ${out} missed` : ""}`)}</div>
+  return `<div class="fl-top">${flag(`fl-n${out ? " fl-open" : ""}`, n, `<b>${n}</b> picked${out ? `, ${out} uncovered` : ""}`)}</div>
 <div class="fl-track${met ? " fl-met" : ""}">${gap}${ticks}</div>
 <div class="fl-below">${flag("fl-low", low, `<b>${low}</b> needed`)}</div>`;
 }
@@ -58,8 +58,8 @@ export function scale(s: State): string {
 export const LAYOUTS = [WIDE, NARROW];
 export { claimLabel, pickLabel };
 
-export function render(s: State = STATES.opening): string {
+export function render(s: State = STATES.met): string {
   return `${LAYOUTS.map((l) => map(l, s)).join("")}
-<div class="fl-foot"><div class="fl-scale" data-part="scale">${scale(s)}</div><span class="fl-again"><button type="button" data-part="reset" aria-disabled="true">Start over</button></span></div>
+<div class="fl-foot"><div class="fl-scale" data-part="scale">${scale(s)}</div><span class="fl-again"><button type="button" data-part="reset" aria-disabled="true">Reset</button></span></div>
 <p class="fl-say" data-part="say" aria-live="polite">${sentence(s)}</p>`;
 }

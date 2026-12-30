@@ -3,7 +3,7 @@
 
 import { BEST, MOST, PROFIT, RULES, mix, third, type Mix } from "./model.ts";
 
-export const OPENING = [6, 0, 0];
+export const OPENING = [4, 1, 0];
 
 const U = 34, LEFT = 26, TOP = 24, WIDE = 7.5, HIGH = 8.5;
 const px = (x: number) => (LEFT + U * x).toFixed(1);
@@ -120,24 +120,24 @@ export function verdictHtml(m: Mix): string {
   if (m.ceiling === null) {
     const has = [m.shortX && `${third(m.x)}<i>x</i>`, m.shortY && `${third(m.y)}<i>y</i>`].filter(Boolean).join(" and ");
     const needs = [m.shortX && `${PROFIT.x}<i>x</i>`, m.shortY && `${PROFIT.y}<i>y</i>`].filter(Boolean).join(" and ");
-    return `The sum has ${has} where the profit has ${needs}, so it proves no ceiling.`;
+    return `The sum has ${has} where the profit has ${needs}, so it gives no bound.`;
   }
-  const top = `The profit can’t pass <b>${third(m.ceiling)}</b>.`;
-  return m.ceiling === BEST.value * 3 ? `${top} Three trays of bread and two of buns earn 13.` : top;
+  const top = `The profit is at most <b>${third(m.ceiling)}</b>.`;
+  return m.ceiling === BEST.value * 3 ? `${top} The best plan, 3 trays of bread and 2 of buns, reaches this bound.` : top;
 }
 
 export function render(): string {
   const m = mix(OPENING);
   const rows = RULES.map((r, i) => {
     const cell = (n: number, v: string, plus = "") => `<span>${n ? `${plus}${n === 1 ? "" : n}<i>${v}</i>` : ""}</span>`;
-    return `<label class="lc-row"><span class="lc-name">${r.name}</span><input type="range" name="m${i}" min="0" max="${MOST}" step="1" value="${OPENING[i]}" aria-label="Multiplier of the ${r.name} rule" aria-valuetext="${third(OPENING[i])}" disabled><output data-part="v${i}">${third(OPENING[i])}</output><span class="lc-times">×</span>${cell(r.x, "x")}${cell(r.y, "y", r.x ? "+ " : "")}<span>≤ ${r.limit}</span></label>`;
+    return `<label class="lc-row"><span class="lc-name">${r.name}</span><input type="range" name="m${i}" min="0" max="${MOST}" step="1" value="${OPENING[i]}" aria-label="Multiplier of the ${r.name} constraint" aria-valuetext="${third(OPENING[i])}" disabled><output data-part="v${i}">${third(OPENING[i])}</output><span class="lc-times">×</span>${cell(r.x, "x")}${cell(r.y, "y", r.x ? "+ " : "")}<span>≤ ${r.limit}</span></label>`;
   }).join("");
   const ticks = [2, 4, 6].map((n) => text(n, -0.5, `${n}`, "lc-tick", "middle")).join("") + [2, 4, 6, 8].map((n) => text(-0.2, n - 0.12, `${n}`, "lc-tick", "end")).join("");
   return `<div class="lc-sheet">${rows}
 <div class="lc-row lc-total"><span class="lc-name">sum</span><span data-part="sum" class="lc-cells">${sumHtml(m)}</span></div>
 <div class="lc-row lc-goal"><span class="lc-name">profit</span><span class="lc-cells"><span>3<i>x</i></span><span>+ 2<i>y</i></span><span></span></span></div>
 <p class="lc-verdict" data-part="verdict" aria-live="polite">${verdictHtml(m)}</p></div>
-<svg class="lc-plane" viewBox="0 0 ${LEFT + U * WIDE + 6} ${TOP + U * HIGH + 38}" role="img" aria-label="The plans that obey all rules, the added-up rule as a line, and the line on which the profit equals the ceiling">
+<svg class="lc-plane" viewBox="0 0 ${LEFT + U * WIDE + 6} ${TOP + U * HIGH + 38}" role="img" aria-label="The feasible plans, the sum of the constraints as a line, and the line on which the profit equals the bound">
 <polygon class="lc-region" points="${[[0, 0], [4, 0], [3, 2], [1, 3], [0, 3]].map(([x, y]) => `${px(x)},${py(y)}`).join(" ")}"/>
 <path class="lc-axes" d="M${px(0)} ${py(HIGH)}V${py(0)}H${px(WIDE)}"/>
 ${ticks}${text(WIDE, -0.95, "trays of bread, x", "lc-axis", "end")}${text(-0.2, HIGH + 0.3, "trays of buns, y", "lc-axis")}

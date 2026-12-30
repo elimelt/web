@@ -87,7 +87,7 @@ test("from the opening, two changes to the proof and four to the cover make them
   for (const [a, b] of [["Acciaiuoli", "Medici"], ["Barbadori", "Castellani"]]) c = toggleClaim(c, at(a, b));
   assert.equal(floor(c), 8);
   const picked = STATES.opening.picked.filter((f) => !["Ginori", "Lamberteschi", "Pazzi", "Ridolfi"].includes(f));
-  assert.match(sentence({ picked, claims: c }), /^They meet\. Eight/);
+  assert.match(sentence({ picked, claims: c }), /^The two numbers meet: eight/);
 });
 
 test("busiest first finds eight however ties are broken", () => {
@@ -109,8 +109,8 @@ test("busiest first finds eight however ties are broken", () => {
 test("the two hints towards a triangle", () => {
   const at = (a: string, b: string) => MARRIAGES.findIndex((m) => m.includes(a) && m.includes(b));
   const say = (claims: number[]) => sentence({ picked: STATES.opening.picked, claims }, claims.at(-1));
-  assert.equal(say([at("Peruzzi", "Strozzi"), at("Bischeri", "Peruzzi")]), "Peruzzi is in both marriages, so one pick can settle both. Claim Bischeri–Strozzi too, and these three families need two.");
-  assert.match(say([at("Albizzi", "Medici"), at("Medici", "Salviati")]), /^Medici is .* The second adds nothing\.$/);
-  assert.match(sentence(STATES.seven), /at most seven\.$/);
+  assert.equal(say([at("Peruzzi", "Strozzi"), at("Bischeri", "Peruzzi")]), "Peruzzi is in both marriages, so one pick can cover both. With Bischeri–Strozzi as well, these three families need two.");
+  assert.match(say([at("Albizzi", "Medici"), at("Medici", "Salviati")]), /^Medici is .* The second doesn’t raise the bound\.$/);
+  assert.match(sentence(STATES.seven), /at most seven pairs\.$/);
   assert.doesNotMatch(sentence(STATES.four), /at most/);
 });
