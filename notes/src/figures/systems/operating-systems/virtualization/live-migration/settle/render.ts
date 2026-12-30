@@ -37,7 +37,7 @@ export function drawing(s: Setting): string {
   // Under the axis: what is left comes from the right and ends here.
   const lane = Y0 + 34;
   const arrow = X1 - stop < 14 ? "" : `<path class="st-go" d="M${X1} ${lane}H${n(stop + 8)}"/><path class="st-tip" d="M${n(stop + 1)} ${lane}l9 -4.5v9z"/>`;
-  return `${rates}<rect class="st-band" x="${X0}" y="${Y1}" width="${n(band)}" height="${Y0 - Y1}"><title>Little enough for the limit</title></rect>${ticks}
+  return `${rates}<rect class="st-band" x="${X0}" y="${Y1}" width="${n(band)}" height="${Y0 - Y1}"><title>Within the limit</title></rect>${ticks}
 <text x="0" y="12">pages a second</text><text x="${X1}" y="${Y0 + 54}" text-anchor="end">MiB still to send, from 256 down</text>
 <line class="st-send" x1="${X0}" x2="${X1}" y1="${n(y(o.send))}" y2="${n(y(o.send))}"/><text class="st-send-name" x="${X1}" y="${n(y(o.send) - 7)}" text-anchor="end">sent</text>
 <line class="st-stale" x1="${X0}" x2="${X1}" y1="${n(y(s.writes))}" y2="${Y0}"/><text class="st-stale-name" x="${n(nameX)}" y="${n(nameY)}">written again</text>
@@ -49,10 +49,10 @@ const mib = (pages: number): string => String(Math.round(pages / PER_MIB));
 export function verdict(s: Setting): string {
   const o = outcome(s);
   if (o.after !== null) {
-    const floor = o.shortest > 0.05 ? ` It could never have been shorter than ${s1(o.shortest)} s.` : "";
-    return `<b>Finishes.</b> ${o.after < 0.05 ? "From the first moment" : `After ${o.after < 10 ? s1(o.after) : Math.round(o.after)} s of copying,`} what is left fits in a stop of ${s1(s.limit)} s.${floor}`;
+    const floor = o.shortest > 0.05 ? ` The shortest possible stop is ${s1(o.shortest)} s.` : "";
+    return `<b>Finishes.</b> ${o.after < 0.05 ? "From the start," : `After ${o.after < 10 ? s1(o.after) : Math.round(o.after)} s of copying,`} what is left fits in a stop of ${s1(s.limit)} s.${floor}`;
   }
-  return `<b>Never finishes.</b> It settles with ${mib(o.settles)} MiB to send, a stop of ${s1(o.shortest)} s, and the limit is ${s1(s.limit)} s.`;
+  return `<b>Never finishes.</b> The amount left settles at ${mib(o.settles)} MiB, a stop of ${s1(o.shortest)} s. The limit is ${s1(s.limit)} s.`;
 }
 
 export function label(s: Setting): string {
@@ -75,5 +75,5 @@ export function render(): string {
     })
     .join("");
   return `<svg viewBox="0 0 ${W} ${H}" data-part="drawing" role="img" aria-label="${label(FIRST)}">${drawing(FIRST)}</svg>
-<div class="st-side"><div class="st-sliders">${sliders}</div><p class="st-key"><i></i>little enough for the longest stop allowed</p><p class="st-verdict" data-part="verdict" aria-live="polite">${verdict(FIRST)}</p></div>`;
+<div class="st-side"><div class="st-sliders">${sliders}</div><p class="st-key"><i></i>amounts that fit in the longest stop allowed</p><p class="st-verdict" data-part="verdict" aria-live="polite">${verdict(FIRST)}</p></div>`;
 }

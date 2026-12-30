@@ -39,5 +39,5 @@ export function render(): string {
 <line class="rm-enough" x1="${X0}" x2="${X1}" y1="${n(y(ENOUGH))}" y2="${n(y(ENOUGH))}"/>
 <polyline points="${shown.map((r) => `${n(x(r[0]))},${n(y(r[1]))}`).join(" ")}"/>
 <text x="${X1}" y="${H - 6}" text-anchor="end">seconds of migration</text></svg>
-<p class="rm-caption"><i></i>10 MB, little enough for a stop of 300 ms. Recorded from <code>query-migrate</code> after the first pass over memory, at 12,000 writes a second.</p>`;
+<p class="rm-caption"><i></i>10 MB, which the link sends in 300 ms. Recorded from <code>query-migrate</code> after the first pass over memory, at 12,000 writes a second.</p>`;
 }

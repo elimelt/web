@@ -1,4 +1,4 @@
-// Browser side: a card goes in after the marked line, × takes a line out, and every change runs all orders again.
+// Browser side: a line goes in after the marked line, × takes a line out, and every change runs all orders again.
 
 import { define, part } from "#lib/figure.ts";
 import { MAX, every, type Line, type Result, type Setup } from "./model.ts";

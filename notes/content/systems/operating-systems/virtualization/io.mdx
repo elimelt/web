@@ -9,7 +9,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "Why one disk read takes 26 register accesses on an emulated IDE disk and one on virtio, with the recorded logs. Write the routine that puts a device to sleep without losing a request, then see who can stand at the other end of the queue: QEMU, vhost, vDPA or a real card."
+description: "Register accesses per read on emulated IDE, AHCI, NVMe and virtio disks, with the recorded logs. How a virtqueue works, how a device sleeps without losing a request, and what can serve the queue: QEMU, vhost, vDPA or an assigned card."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -46,71 +46,75 @@ sources:
     type: dataset
 ---
 
-To read one 4 KiB block, Linux reads and writes the registers of an IDE disk 26 times. For an AHCI disk it takes 8, for NVMe 2, and for a virtio disk 1.
+Reading one 4 KiB block takes Linux 26 register accesses on an IDE disk, 8 on AHCI, 2 on NVMe and 1 on virtio. In a virtual machine every such access stops the guest, because the disk is a program, usually QEMU, and its registers are functions in it.
 
-With a real disk the 26 hardly matter, because [moving the arm takes far longer](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage). In a virtual machine the disk is a piece of software, usually QEMU, and its registers are functions in that program.
+KVM has the processor trap I/O ports, and leaves [nothing mapped](/systems/operating-systems/virtualization/memory) where a register is a memory address. Either way the guest waits until QEMU has done what the register would have done.
 
-So every access has to stop the guest. Some registers are I/O ports, and KVM has the processor trap those. Others are memory addresses, and there KVM leaves [nothing mapped](/systems/operating-systems/virtualization/memory). Either way the guest waits until QEMU has done what the register would have done.
+On the machine used here, even an exit that KVM answers by itself takes [5.7 µs](/systems/operating-systems/virtualization/cpu#from-a-rate-to-a-share). At that rate 26 take 0.15 ms, more than three times what its virtio disk needs for the whole read.<Side>Exits here are slow. [A paper of 2010](https://www.cs.princeton.edu/courses/archive/fall10/cos597B/papers/nestedvirt-osdi10.pdf) measured 2,600 cycles, about 1 µs. Even then the 26 take more than half as long as the read, before QEMU has done anything.</Side> On a real disk the 26 hardly matter, because [moving the arm takes far longer](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage).
 
-On the machine used here, even an exit that KVM answers by itself takes [5.7 µs](/systems/operating-systems/virtualization/cpu#from-a-rate-to-a-share). At that price, 26 of them are 0.15 ms, more than three times what its virtio disk needs for the whole read.<Side>Exits here are slow. [A paper of 2010](https://www.cs.princeton.edu/courses/archive/fall10/cos597B/papers/nestedvirt-osdi10.pdf) measured 2,600 cycles, about 1 µs. Even at that price the 26 take more than half as long as the read, before QEMU has done anything.</Side>
+<span id="one-read-four-disks"></span>
 
-## One read, four disks
+## Register accesses for one read
+
+The IDE driver writes the request into registers one byte wide, and the block number alone takes four writes. Half of the 26 accesses are reads.
 
 <RegisterLogs />
 
-The IDE driver spells the request out in registers one byte wide, and the block number alone takes four writes. Half of the 26 are questions, and the guest stands still until each is answered.
+The other three disks fetch the request from memory, and the driver uses a register only to announce it. AHCI then needs six more accesses to handle the interrupt, while NVMe and virtio return the result in memory as well. NVMe was designed for fast disks in real machines and has nearly the same interface as virtio.<Side>NVMe's second access reports that the answer has been taken. Virtio doesn't need it, because the used ring has room for every request that can be in the queue.</Side>
 
-The other three disks fetch the request from memory. The driver writes it down there and uses a register to say that something is waiting. AHCI then needs six more accesses to sort out the interrupt, while NVMe and virtio leave the answer in memory as well.
+<span id="leave-the-request-in-memory"></span>
 
-NVMe was designed for fast disks in real machines, and it came to nearly the same shape as virtio.<Side>NVMe's second access tells the disk that the answer has been taken. With virtio there is no need to, because the used ring has room for every request that can be in the queue.</Side>
+## Virtqueues
 
-## Leave the request in memory
+Virtio describes devices that need no hardware. Rusty Russell [proposed it in 2008](https://doi.org/10.1145/1400097.1400108) so that every hypervisor could share one set of drivers. All its devices take their requests from a **virtqueue**, three arrays in the guest's memory. The disk's looked like this after its 51st request:
 
-Virtio describes devices that nobody has to build. Rusty Russell [proposed it in 2008](https://doi.org/10.1145/1400097.1400108) so that every hypervisor could share one set of drivers. All its devices, disks and network cards alike, take their requests from a **virtqueue**, three arrays in the guest's memory. This is what the disk’s held after its 51st request:
-
-| Written by | Where | What it says |
+| Written by | Where | Contents |
 | --- | --- | --- |
 | <Key c="orange">driver</Key> | descriptor 0 | 16 bytes at `0x13a4bf0`: read, from sector 22,160 |
 | <Key c="orange">driver</Key> | descriptor 1 | 4,096 bytes at `0x39ec000`, to be filled by the device |
-| <Key c="orange">driver</Key> | descriptor 2 | 1 byte at `0x13a4c00`, for the device to say how it went |
+| <Key c="orange">driver</Key> | descriptor 2 | 1 byte at `0x13a4c00`, for the status from the device |
 | <Key c="orange">driver</Key> | available ring | 51 requests posted, the last starts at descriptor 0 |
 | <Key c="blue">device</Key> | used ring | 51 requests done, the last wrote 4,097 bytes: the data and the status |
 
-Every word has a single writer, so the two sides never need a lock. The driver fills in the descriptors first and raises the count of posted requests, `avail_idx`, last. A device that sees the new count can [rely on finding the request](/systems/operating-systems/concurrency/memory-ordering) behind it.<Side>A newer layout, the packed ring, folds the three arrays into one. The signals work the same way.</Side>
+Every word has a single writer, so the two sides need no lock. The driver fills in the descriptors first and raises the count of posted requests, `avail_idx`, last. A device that reads the new count can [rely on finding the request](/systems/operating-systems/concurrency/memory-ordering) behind it.<Side>A newer layout, the packed ring, folds the three arrays into one. The signals work the same way.</Side>
 
-As long as both sides are awake, that is all they need. The device finds new requests by looking at the available ring, and the driver finds answers in the used ring. No register is touched and nothing exits.
+While both sides are running, this needs no register access and no exit. A side that sleeps has to be woken by a signal. The **kick** goes from driver to device and is the one register write in the log above. The **interrupt** goes from device to driver. Both have a cost, so each side should signal only if the other is asleep, and must not fail to do so then.
 
-What memory can't do is wake somebody up. For that there are two signals. The **kick** goes from driver to device and is the one register write in the log above. The **interrupt** goes the other way. Each costs something, so each side should send one only if the other is asleep, and has to be sure to send it then.
+<span id="falling-asleep-without-missing-one"></span>
 
-## Falling asleep without missing one
+## Going to sleep without losing a request
 
-A device is out of work: it has taken `last` requests so far, and knows of no more. Before it goes to sleep it sets `wake_me`, and on waking it clears that again. The driver checks `wake_me` each time it has posted something. Below, the page runs the device's routine against a driver that posts one request, in every order in which the two can meet. Change the routine until no order leaves the request behind.
+A device that runs out of work must first ask for a kick and then look at the queue once more before it sleeps. If it looks only before asking, a request that arrives in between gets no kick (a lost wakeup).
+
+In the figure, the device has taken `last` requests so far. It sets `wake_me` to ask for a kick and clears it on waking. The driver checks `wake_me` after posting. The two run in every order in which they can interleave, and one of the eight leaves the request behind.
 
 <SleepRoutine id="routine" lines="look ask sleep" />
 
-The three lines lose when the request comes between the look and the ask. The device has already seen an empty queue, and the driver sees that nobody wants a kick. For a program in the guest that is a read that never returns, or not until some later request happens to kick.
+In that order the device has already found the queue empty, and the driver finds `wake_me` unset. In the guest, a program's read then returns only when some later request causes a kick, or never.
 
-<Try on="routine" do="look ask look sleep">Looking again after asking</Try> closes the gap. Now each side writes first and reads second: the device sets `wake_me` and then reads `avail_idx`, the driver raises `avail_idx` and then reads `wake_me`. One of the two writes comes last. The side that made it reads after both, so it sees what the other one wrote. Either the device finds the request or the driver sends a kick.
+<Try on="routine" do="look ask look sleep">Looking again after asking</Try> closes the race. Each side now writes first and reads second: the device sets `wake_me` and then reads `avail_idx`, the driver raises `avail_idx` and then reads `wake_me`. The side whose write comes last reads after both writes, so it sees the other's. Either the device finds the request or the driver sends a kick.
 
-Sometimes both happen, and a kick arrives for a device that is awake. That wastes an exit and does no harm. A kick that comes just before the sleep is kept, and the sleep ends at once.
+In some orders both happen, which costs an extra exit and does no harm. A kick that comes just before the sleep is kept, and the sleep ends at once.
 
-The routine would <Try on="routine" do="ask look sleep">also be right without its first look</Try>. That one saves work: a device that still finds requests never has to touch `wake_me`. You can even <Try on="routine" do="look">leave out the sleep</Try>. Nothing is ever missed then, and one processor does nothing but look.
+The routine is <Try on="routine" do="ask look sleep">also correct without its first look</Try>, which only saves work: a device that still finds requests never has to touch `wake_me`. <Try on="routine" do="look">Without the sleep</Try>, the device polls: it misses nothing and keeps one processor busy.
 
-## When the write is late
+<span id="when-the-write-is-late"></span>
 
-All this rests on writing first and reading second, and processors don't keep to that. A store goes into the processor's [store buffer](/systems/operating-systems/concurrency/memory-ordering) and reaches memory a little later, while the reads behind it go ahead. Here is the repaired routine again, with stores that may be late.
+## Store buffers and memory barriers
+
+A processor may complete a read before an earlier write is visible. The store waits in the processor's [store buffer](/systems/operating-systems/concurrency/memory-ordering) while the reads behind it go ahead. With such delays, the corrected routine fails in one of 18 orders.
 
 <SleepRoutine id="late" lines="look ask look sleep" late />
 
-The second look is there, but `wake_me = true` is still in the buffer when the driver checks, so the driver sees nobody asking. A <Try on="late" do="look ask mb look sleep">barrier between the ask and the look</Try> makes the processor wait until its store is out.
+There `wake_me = true` is still in the buffer when the driver checks, so no kick is sent. A <Try on="late" do="look ask mb look sleep">barrier between the ask and the look</Try> makes the processor wait until the store has reached memory.
 
-The driver needs one in the same place. <Try on="late" do="look ask mb look sleep driver-late">Without it</Try>, the new `avail_idx` can sit in the driver's buffer while the driver finds `wake_me` still unset. The device then asks, looks, finds nothing new and sleeps, though it did everything right.
+The driver needs a barrier in the same place. <Try on="late" do="look ask mb look sleep driver-late">Without it</Try>, the new `avail_idx` can stay in the driver's buffer while the driver finds `wake_me` still unset. The device then finds nothing new and sleeps, although its own routine is correct.
 
-In C, the two halves look like this. The first look isn't there because the device calls this only after its main loop has found nothing. `store` and `load` are atomics that x86 runs as plain moves, so only `smp_mb` holds a read back.
+In C, the first look is left out because the device calls `wait_for_work` only after its main loop has found nothing. `store` and `load` are atomics that x86 runs as plain moves, so only `smp_mb` holds a read back.
 
 <Listing id="pair" file="io-experiments/sleep_race.c" lines="49-62" name="sleep_race.c" />
 
-Then the same code ran on two CPUs, with two million requests timed to land near the gap:
+The same code ran on two CPUs, with two million requests timed to land near the gap:
 
 | The routine | Requests left behind |
 | --- | ---: |
@@ -119,36 +123,33 @@ Then the same code ran on two CPUs, with two million requests timed to land near
 | no <Try on="pair" do="59">barrier in the driver</Try> | 0 |
 | as printed | 0 |
 
-The third row is the uncomfortable one. Leaving out that barrier is a mistake, as the figure shows, and two million tries didn't find it.
+Omitting the driver's barrier is an error, as the figure shows, but two million requests didn't expose it.
 
-Linux has both halves. In [`vhost_enable_notify`](https://github.com/torvalds/linux/blob/v7.4/drivers/vhost/vhost.c#L3392), the device's side of it, the barrier comes with the comment “They could have slipped one in as we were doing that: make sure it's written, then check again.” The driver's barrier is in [`virtqueue_kick_prepare_split`](https://github.com/torvalds/linux/blob/v7.4/drivers/virtio/virtio_ring.c#L855), and the [VIRTIO standard](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html) demands it.<Side>In virtio the flag says the opposite of `wake_me`. It is called [`VRING_USED_F_NO_NOTIFY`](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/virtio_ring.h#L51-L54), and a device clears it to ask for a kick.</Side>
+Linux has both barriers. In [`vhost_enable_notify`](https://github.com/torvalds/linux/blob/v7.4/drivers/vhost/vhost.c#L3392), the device's side, the barrier comes with the comment “They could have slipped one in as we were doing that: make sure it's written, then check again.” The driver's barrier is in [`virtqueue_kick_prepare_split`](https://github.com/torvalds/linux/blob/v7.4/drivers/virtio/virtio_ring.c#L855), and the [VIRTIO standard](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html) requires it.<Side>In virtio the flag has the opposite meaning of `wake_me`. It is called [`VRING_USED_F_NO_NOTIFY`](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/virtio_ring.h#L51-L54), and a device clears it to ask for a kick.</Side>
 
-## Wake me at entry 51
+<span id="wake-me-at-entry-51"></span>
 
-A flag has one more fault: it stays set until the device gets to run and clears it. A driver that posts three requests one after another kicks three times, though the first kick was enough.
+## Fewer kicks with an event index
 
-So the device can leave a number instead. When the queue above was recorded, the device had taken entries 0 to 50 and had written 51 into a word called `avail_event`: kick me when you post entry 51. Once that entry is posted the wish is used up, and nobody has to take it back. The driver only has to work out whether the entries it has just posted, from `old` up to but not including `new`, contain that one:
+A flag stays set until the device runs and clears it. A driver that posts three requests one after another therefore kicks three times, though one kick is enough.
+
+With an event index, the device instead writes the number of the entry at which it needs a kick into a word called `avail_event`. When the queue above was recorded, it had taken entries 0 to 50 and written 51. This expires once entry 51 is posted, so nothing has to be cleared. The driver only tests whether the entries it has just posted, from `old` up to but not including `new`, contain that one:
 
 <Listing file="io-experiments/need_event.c" lines="8-10" name="need_event.c, the test from Linux’s virtio_ring.h" />
 
-If the driver posts entries 51 to 53, then `new` is 54 and `old` is 51. The left side is 2 and the right side 3, so it kicks. When it then posts entry 54 alone, the sides are 3 and 1, and it stays quiet.
+If the driver posts entries 51 to 53, `new` is 54 and `old` is 51. The left side is 2 and the right side 3, so it kicks. For entry 54 alone the sides are 3 and 1, and it doesn't.
 
-The counters have 16 bits and start over at 65,536. Suppose the device asked for entry 65,535 and the driver goes from 65,534 to 2. Does it kick?
+The test also holds when the 16-bit counters wrap around at 65,536. Suppose the device asked for entry 65,535 and the driver goes from 65,534 to 2. The left side is 2 − 65,535 − 1, which is 2 in 16 bits, and the right side is 2 − 65,534, or 4. The driver kicks, correctly, because it posted entries 65,534, 65,535, 0 and 1.
 
-<details>
-<summary>Work it out first</summary>
+Interrupts are reduced in the same way. The driver's interrupt handler ends with the [same routine, with the roles exchanged](https://github.com/torvalds/linux/blob/v7.4/drivers/virtio/virtio_ring.c#L1114). It writes the next entry it is waiting for into `used_event`, puts a barrier after it and looks at the used ring once more.
 
-The left side is 2 − 65,535 − 1, which is 2 in 16 bits. The right side is 2 − 65,534, or 4. So it kicks, and it should: the driver posted entries 65,534, 65,535, 0 and 1, and the second is the one.
+NVMe has since adopted the event index for virtual disks. If the disk offers it, the driver writes the new count to memory and touches the register only when [the same test](https://github.com/torvalds/linux/blob/v7.4/drivers/nvme/host/pci.c#L558-L593) says so.
 
-</details>
+<span id="busy-queues-are-quiet"></span>
 
-The driver sleeps as well, in a sense: it does other work until an interrupt tells it that answers have come. Its interrupt handler ends with the [same routine turned around](https://github.com/torvalds/linux/blob/v7.4/drivers/virtio/virtio_ring.c#L1114). It writes the next entry it is waiting for into `used_event`, puts a barrier after it and looks at the used ring once more.
+## Interrupts per read at different queue depths
 
-NVMe has since adopted the same number for virtual disks. If the disk offers it, the driver leaves the new count in memory and touches the register only when [the same test](https://github.com/torvalds/linux/blob/v7.4/drivers/nvme/host/pci.c#L558-L593) says so.
-
-## Busy queues are quiet
-
-A program keeps a fixed number of 4 KiB reads in flight on this machine's own virtio disk. With one at a time, each read costs one interrupt. Guess what it is with 64.
+The more reads are in flight, the fewer interrupts each needs. A program kept a fixed number of 4 KiB reads in flight on this machine's own virtio disk:
 
 | Reads in flight | Reads per second | Interrupts per read |
 | ---: | ---: | ---: |
@@ -160,48 +161,48 @@ A program keeps a fixed number of 4 KiB reads in flight on this machine's own vi
 | 32 | 167,000 | 0.046 |
 | 64 | 164,000 | 0.016 |
 
-With one read in flight, the driver has nothing to do until the answer comes, and has to be woken for each. With 64, [one interrupt finds many answers waiting](/systems/networks/linux-stack/interrupts-and-polling), and more arrive while the handler is still at work and needs no waking. The program helps a little: it sends new reads the moment answers come back, so they travel in groups.
+With one read in flight, the driver has to be woken for each result. With 64, [one interrupt finds many results waiting](/systems/networks/linux-stack/interrupts-and-polling), and more arrive while the handler is still running. The program also sends new reads as soon as results come back, so they travel in groups. An IDE disk doesn't benefit, because it takes one read at a time and each needs its 26 accesses.
 
-The number of signals depends on how often somebody falls asleep, and the more there is to do, the less often that happens. An IDE disk gains nothing from being busy: it takes one read at a time, and each needs its 26 accesses.
+Kicks can't be counted from inside this machine. In the emulated guest that produced the register logs, they fell from one per read with a single read in flight to one per 32 reads with 64.
 
-Kicks can't be counted from inside this machine. In the small emulated guest that made the logs above they can, and there they fell in the same way, from one kick per read with a single read in flight to one per 32 reads with 64.
+<span id="who-is-at-the-other-end"></span>
 
-## Who is at the other end
+## Back ends: QEMU, vhost, vhost-user and vDPA
 
-The guest's driver sees some memory and two signals. It can't tell who answers, and the host is free to choose.
+The guest's driver deals only with shared memory and two signals, so the host can choose what serves the queue. KVM turns both signals into file descriptors. With [`KVM_IOEVENTFD`](https://github.com/torvalds/linux/blob/v7.4/Documentation/virt/kvm/api.rst), a kick still causes an exit, but KVM only signals an eventfd, which wakes its waiter, and resumes the guest. `KVM_IRQFD` does the reverse for interrupts. Anything that can read the guest's memory and wait on a file descriptor can then act as the device:
 
-KVM makes that easy by turning both signals into file descriptors. With [`KVM_IOEVENTFD`](https://github.com/torvalds/linux/blob/v7.4/Documentation/virt/kvm/api.rst), a kick still leaves the guest, but KVM only signals an eventfd and lets the guest go on, while whoever waits on that descriptor wakes up. `KVM_IRQFD` does the reverse for interrupts. Anything that can read the guest's memory and wait on a file descriptor can now play the device:
-
-| At the other end | Where it runs | What becomes of the kick |
+| Back end | Where it runs | Effect of a kick |
 | --- | --- | --- |
 | a thread of QEMU or Firecracker | in the hypervisor's own process | wakes the thread, which makes system calls to do the work |
 | **vhost** | in a thread of the host's kernel | wakes that thread, which passes packets on without going through a process |
-| **vhost-user** | in another process, such as a software switch or a storage server | usually none: the process never sleeps, and pays with whole processors |
+| **vhost-user** | in another process, such as a software switch or a storage server | usually none: the process never sleeps, and occupies whole processors |
 | **vDPA** | on the card, which reads virtqueues itself | reaches the card, without an exit if the host [maps its doorbell into the guest](https://github.com/torvalds/linux/blob/v7.4/drivers/vhost/vdpa.c#L1623) |
 
 The first two go to sleep by the routine above. The third runs it without the sleep.
 
-## Give the guest the real card
+<span id="give-the-guest-the-real-card"></span>
 
-The host can also step aside altogether. With [VFIO](https://github.com/torvalds/linux/blob/v7.4/Documentation/driver-api/vfio.rst), QEMU maps the registers of a physical card into the guest, and the guest runs the driver made for that card.<Side>VFIO's older interface hands out groups of devices. New programs should open the single device and use [IOMMUFD](https://github.com/torvalds/linux/blob/v7.4/Documentation/driver-api/vfio.rst) to manage its memory.</Side> Its register accesses no longer leave the guest, so their number stops mattering.
+## Device assignment with VFIO
 
-The card reads and writes memory by itself, using the guest's addresses. An IOMMU, which does for devices what [page tables](/systems/operating-systems/memory/paging) do for programs, translates them and keeps the card out of everybody else's memory. With [SR-IOV](https://github.com/torvalds/linux/blob/v7.4/Documentation/PCI/pci-iov-howto.rst), one card shows up as many, and each guest gets its own. On processors with posted interrupts, the card's interrupts reach a running guest without an exit too.
+With [VFIO](https://github.com/torvalds/linux/blob/v7.4/Documentation/driver-api/vfio.rst), QEMU maps a physical card's registers into the guest, and the guest runs the driver made for that card.<Side>VFIO's older interface hands out groups of devices. New programs should open the single device and use [IOMMUFD](https://github.com/torvalds/linux/blob/v7.4/Documentation/driver-api/vfio.rst) to manage its memory.</Side> Its register accesses then no longer exit, so their number stops mattering.
 
-But the host no longer sees what is read and written, and that takes two things from it:
+The card reads and writes memory by itself, using the guest's addresses. An IOMMU translates them, as [page tables](/systems/operating-systems/memory/paging) do for programs, and keeps the card out of all other memory. With [SR-IOV](https://github.com/torvalds/linux/blob/v7.4/Documentation/PCI/pci-iov-howto.rst), one card appears as many, and each guest gets its own. On processors with posted interrupts, the card's interrupts also reach a running guest without an exit.
 
-- It can't take memory back from the guest unnoticed. The card may write to any page of the guest at any time, and most cards can't wait while a missing one is brought back, so all of the guest's memory [stays pinned](https://github.com/torvalds/linux/blob/v7.4/drivers/vfio/vfio_iommu_type1.c#L18).
-- It can't [move the guest to another machine](/systems/operating-systems/virtualization/live-migration) unless the card helps, by handing over its state and reporting which pages it has written. VFIO [has an interface for that](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/vfio.h#L1423), and not every card supports it.
+The host no longer sees what is read and written, which restricts it:
 
-vDPA sits in between for this reason. The card moves the data, but the queue is an ordinary virtqueue, whose state the host knows how to read and carry over.
+- **Reclaiming memory.** The card may write to any page at any time, and most cards can't wait while a missing one is brought back, so all of the guest's memory [stays pinned](https://github.com/torvalds/linux/blob/v7.4/drivers/vfio/vfio_iommu_type1.c#L18).
+- **Migration.** The host can [move the guest to another machine](/systems/operating-systems/virtualization/live-migration) only if the card hands over its state and reports which pages it has written. VFIO [has an interface for that](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/vfio.h#L1423), and not every card supports it.
+
+vDPA avoids the second restriction: the card moves the data, but the queue is an ordinary virtqueue, whose state the host can read and carry over.
 
 <details>
 <summary>How this was measured</summary>
 
-- **Registers and the virtqueue:** Linux 7.4 in QEMU 8.2.2 without KVM. All registers are then functions in QEMU, whose trace events logged every access. Each would exit under KVM, but no exits were timed here. All 50 reads on a disk made the same number of accesses. An access to the interrupt controller after each interrupt isn't counted; it's the same for all four. The queue was copied out of the guest's memory after the last read ([script](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/registers.py), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/registers.json)).
-- **The orders:** two orders count as one if every read and write takes effect in the same place in both. Late stores follow the x86 rules: they leave the buffer in order, and before a barrier or a sleep. A test compares every routine of up to six lines with a second machine that shares no code with the figure.
-- **Requests left behind:** four runs of 500,000 requests on two CPUs, with an eventfd as the kick and requests timed to land near the gap. The device looks again after 5 ms and counts a request if the driver is through with posting it and sent no kick; a real one would sleep on. The rates belong to this timing and to no real disk ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.jsonl)).
-- **Interrupts per read:** 2.5 seconds at each depth, three times, medians, with `O_DIRECT` at random places of a 1 GiB file ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.jsonl)). The program reads again at once whatever has come back, which keeps its reads together. In an earlier run with fio, 64 reads in flight took 0.04 to 0.08 interrupts each ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/io.jsonl)).
+- **Registers and the virtqueue:** Linux 7.4 in QEMU 8.2.2 without KVM. All registers are then functions in QEMU, whose trace events logged every access. Each would exit under KVM, but no exits were timed here. All 50 reads on a disk made the same number of accesses. An access to the interrupt controller after each interrupt, the same for all four, isn't counted. The queue was copied out of the guest's memory after the last read ([script](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/registers.py), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/registers.json)).
+- **The orders in the sleep figure:** two orders count as one if every read and write takes effect in the same place in both. Late stores follow the x86 rules: they leave the buffer in order, and before a barrier or a sleep. A test compares every routine of up to six lines with a second model that shares no code with the figure.
+- **Requests left behind:** four runs of 500,000 requests on two CPUs, with an eventfd as the kick and requests timed to land near the gap. The device looks again after 5 ms and counts a request if the driver has finished posting it and sent no kick. A real one would sleep on. The rates belong to this timing and to no real disk ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.jsonl)).
+- **Interrupts per read:** 2.5 seconds at each depth, three times, medians, with `O_DIRECT` at random places of a 1 GiB file ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.jsonl)). The program at once replaces all the reads that have come back, which keeps its reads together. In an earlier run with fio, 64 reads in flight took 0.04 to 0.08 interrupts each ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/io.jsonl)).
 - **Kicks:** the emulated guest again, half a second at each depth, three times. With two reads in flight nearly every read still had its own kick, because there the device's work runs on the guest's only processor.
-- **The machine:** a virtual one with 4 CPUs (Xeon at 2.10 GHz, Linux 6.18.44). What serves its disk on the host can't be seen from inside.
+- **The machine:** a virtual one with 4 CPUs (Xeon at 2.10 GHz, Linux 6.18.44). What serves its disk on the host isn't visible from inside.
 
 </details>

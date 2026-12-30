@@ -30,10 +30,10 @@ export function render(): string {
   const grid = [0, 40, 80].map((k) => `<line class="cr-grid" x1="${X0}" x2="${X1}" y1="${n(y(k))}" y2="${n(y(k))}"/><text x="${X0 - 6}" y="${n(y(k) + 4)}" text-anchor="end">${k ? `${k}k` : 0}</text>`).join("");
   const ticks = [-2, 0, 2, 4, 6, 8].map((t) => `<text x="${n(x(t))}" y="${Y0 + 17}" text-anchor="middle">${String(t).replace("-", "−")}</text>`).join("");
   const label = `Writes done against time. 12,000 a second until the switch, then ${c.writes} in ${c.seconds.toFixed(1)} seconds, then a jump of ${Math.round(c.burst / 1000)} thousand and 12,000 a second again.`;
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}"><text x="0" y="11">writes the program has done since the switch</text>${grid}${ticks}
-<line class="cr-due" x1="${n(x(0))}" y1="${n(y(0))}" x2="${n(x(c.seconds))}" y2="${n(y(c.due / 1000))}"/><text class="cr-name" x="${n(x(3.5))}" y="${n(y(58))}" text-anchor="end">had it not moved</text>
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}"><text x="0" y="11">writes since the switch</text>${grid}${ticks}
+<line class="cr-due" x1="${n(x(0))}" y1="${n(y(0))}" x2="${n(x(c.seconds))}" y2="${n(y(c.due / 1000))}"/><text class="cr-name" x="${n(x(3.5))}" y="${n(y(58))}" text-anchor="end">without the move</text>
 <polyline points="${shown.map((r) => `${n(x(r[0]))},${n(y(r[1] / 1000))}`).join(" ")}"/>
 <text class="cr-name cr-real" x="${n(x(c.seconds / 2))}" y="${n(y(0) + 18)}" text-anchor="middle">${c.writes} writes in ${c.seconds.toFixed(1)} s</text>
 <text x="${X1}" y="${H - 6}" text-anchor="end">seconds since the switch</text></svg>
-<p class="cr-caption">Recorded inside the guest, which writes at 12,000 a second by its own clock.</p>`;
+<p class="cr-caption">Recorded by the program in the guest, whose schedule is 12,000 writes a second.</p>`;
 }

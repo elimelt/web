@@ -101,8 +101,8 @@ test("each fault names what a repair changes", () => {
 });
 
 test("without a sleep it polls, and an empty routine is said to see nothing", () => {
-  assert.match(sayHtml(setup("look"), every(setup("look"))), /never asleep/);
-  assert.match(sayHtml(setup(""), every(setup(""))), /never seen/);
-  assert.match(sayHtml(setup("ask"), every(setup("ask"))), /never seen/);
-  assert.match(sayHtml(setup("sleep"), every(setup("sleep"))), /never asked/);
+  assert.match(sayHtml(setup("look"), every(setup("look"))), /by polling/);
+  assert.match(sayHtml(setup(""), every(setup(""))), /never found/);
+  assert.match(sayHtml(setup("ask"), every(setup("ask"))), /never found/);
+  assert.match(sayHtml(setup("sleep"), every(setup("sleep"))), /never sets/);
 });
