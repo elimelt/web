@@ -56,7 +56,7 @@ sources:
 
 Servers *quantize* a language model, storing its weights and sometimes its inputs in fewer bits, to save memory and the time spent reading it. In INT8, numbers become 8-bit integers that share a *scale*, the value of one integer step. The largest sets the scale, and an outlier can make it so coarse that the others round to zero.
 
-The figure shows 49,152 inputs, or *activations*, of a layer in the language model T5: 2,048 for each of 24 tokens, one per *channel*. “The” and the comma each have one very large input, both in channel 888. With a single scale, all but one of the other 22 tokens' 45,056 inputs round to zero.
+The figure shows 49,152 inputs, or *activations*, of a layer in the language model T5: 2,048 for each of 24 tokens, one per *channel*. Two tokens, “the” and the comma, each have one very large input, both in channel 888. With a single scale, all but one of the other 22 tokens' 45,056 inputs round to zero.
 
 The layer multiplies each row by its weights. The red bars give the relative error of the result, on average 99% for the 22 tokens.<Side>The layer is encoder layer 8 of Google's [T5 v1.1 base](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md) on Go blog text. The inputs enter the last matrix of its feed-forward block.</Side> Clicking the largest input stores it separately.
 
@@ -67,17 +67,17 @@ The layer multiplies each row by its weights. The red bars give the relative err
 
 ## Outliers and the step size
 
-An 8-bit integer ranges from −127 to 127, so the largest number fixes the step:
+INT8 here uses the integers from −127 to 127, so the largest number fixes the step:
 
 $$
 \text{step} = \frac{\text{largest}}{127}, \qquad |\text{error}| \le \frac{\text{step}}{2}
 $$
 
-The largest here is 7,784, a step of 61. Numbers below half a step round to zero; half of the inputs are below 0.18.
+The largest here is 7,784, a step of 61. Numbers smaller than half a step round to zero, and the median input is 0.18 in absolute value.
 
 Storing <Try on="grid" do="24 2048 int8 2">the two outliers</Try> separately in 16 bits reduces the 22 tokens' error to 39%. With <Try on="grid" do="24 2048 int8 8">the next six</Try> also separate, 169 down to 32 in the same two tokens, it is 9%.
 
-Clipping every number at 100 reduces the 22 tokens' error to 26% but raises the comma's from 30% to 121%, because the outlier contributes most of the comma's output.<Side>In Llama-2-7B, [Sun et al.](https://arxiv.org/abs/2402.17762) found such numbers always in the same two channels, at the first word and the first full stop.</Side>
+Clipping every number at 100 reduces the 22 tokens' error to 26% but raises the comma's from 30% to 121%, because the outlier's term in the comma's sum is 1.2 times the size of the whole result.<Side>In the hidden state of Llama-2-7B, [Sun et al.](https://arxiv.org/abs/2402.17762) found such numbers always in the same two channels, at the first word and the first full stop.</Side>
 
 <span id="who-shares-a-scale"></span>
 
@@ -115,7 +115,7 @@ Without outliers in the block, FP8 is less precise than INT8. In blocks of 16, t
 
 These methods keep one scale per token.
 
-**Separate 16-bit path.** [LLM.int8()](https://arxiv.org/abs/2208.07339) computes every channel that holds a number above 6 in 16 bits, and the rest in INT8. This slower path took 5.7% of the channels on T5 base.
+**Separate 16-bit path.** [LLM.int8()](https://arxiv.org/abs/2208.07339) computes every channel that holds a number above 6 in 16 bits, and the rest in INT8. The 16-bit path is slower, and took 5.7% of the channels over a run on T5 base.
 
 **Rescaling.** Dividing a channel's inputs by some $s_j$ and multiplying its weights by it leaves the product unchanged. [SmoothQuant](https://arxiv.org/abs/2211.10438) computes each $s_j$ from the channel's largest weight and its largest input on sample text, a step called *calibration*.
 
@@ -132,9 +132,9 @@ The table, unlike the figure, has 8-bit weights too. Its last column is the rise
 | LLM.int8() | 2% | 0.3% | +0.00% |
 | FP8, a scale per matrix | 4% | 3% | +0.21% |
 
-Rotation reduces the comma's error to 7% with exact weights. With rounded ones it has little effect, because the 7,784 multiplies their error either way.
+Rotation reduces the comma's error to 7% with exact weights. With rounded ones it has little effect on the comma, because the 7,784 multiplies their error either way.
 
-The model tolerates large errors in a few tokens, as the second row shows. The 38% rise comes from the figure's kind of layer, 24 of the 216 matrices: with their inputs left unrounded, it is 0.56%. These inputs reach 14,273 on the calibration text, and no other matrix has one above 29.
+The model tolerates large errors in a few tokens, as the second row shows. The 38% rise comes from the figure's kind of layer, 24 of the 216 matrices: with their inputs left unrounded, it is 0.56%. Each of these inputs is the product of two others. They reach 14,273 on the calibration text, and no other matrix has one above 29.
 
 <span id="weights-four-bits-and-how-many-scales"></span>
 
@@ -150,7 +150,7 @@ Weights have no such outliers, and servers often store them in four bits while t
 | INT4 | 32 weights | 4.6 | +0.9% |
 | INT3 | 16 weights | 4.2 | +4.0% |
 
-Model cards call these per-tensor, per-channel, and a group size of 128, 32 or 16. At 4.2 bits a weight, INT4 is more accurate than INT3. [Dettmers and Zettlemoyer](https://arxiv.org/abs/2212.09720) found 4 bits best for almost any total size of the weights.
+Model cards call these per-tensor, per-channel, and a group size of 128, 32 or 16. At 4.2 bits a weight, INT4 is more accurate than INT3. [Dettmers and Zettlemoyer](https://arxiv.org/abs/2212.09720) found that 4 bits gave the best zero-shot accuracy at almost any total size of the weights.
 
 ### Input-aware scaling in AWQ
 
@@ -237,7 +237,7 @@ A scale per matrix is set anew for each batch of 16 windows, by the largest numb
 <details>
 <summary>How this was made</summary>
 
-**The figure** runs in the page on a recorded layer: 24 rows of inputs and 16 of the 768 output columns. The output error is the size of the difference between a token's rounded and exact output, divided by the size of the exact one. Bits a number count a 16-bit scale for each tile. The figure matches [numpy](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/quantization/shared_scales.py) to six digits.
+**The figure** runs in the page on a recorded layer: 24 rows of inputs and 16 of the 768 output columns. The output error is the size of the difference between a token's rounded and exact output, divided by the size of the exact one. Bits a number count a 16-bit scale for each tile. MX scales are powers of two, which raises the worst token's error in blocks of 32 from 4.0% to 4.7%. The figure matches [numpy](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/quantization/shared_scales.py) to six digits.
 
 **The whole-model results** are simulated: every number is rounded, then multiplied in 32 bits, which gives a real kernel's accuracy. The model reads 128 tokens and is scored on the next 64. AWQ and GPTQ are short reimplementations, so the table doesn't rank them. The speeds come from the cited sources; nothing was run on a GPU.
 
