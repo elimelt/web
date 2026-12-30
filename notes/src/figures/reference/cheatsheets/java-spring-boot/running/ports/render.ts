@@ -1,8 +1,8 @@
 import { DEV, PLACES, START, port, status, type Place } from './model.ts';
 
 const GROUPS = [
-  ['start', 'Typed when you start it'],
-  ['dir', 'In the directory you start it from'],
+  ['start', 'Given at startup'],
+  ['dir', 'In the directory where Java is started'],
   ['jar', 'Inside the jar'],
 ] as const;
 
