@@ -17,13 +17,13 @@ export const lateness = (sLate: number): string => (sLate ? `${sLate} ns after a
 
 export function readout(sLate: number, dropS: boolean): string {
   const { t, via, says } = outcome(sLate, dropS);
-  const how = via.join(" ") === FALSE_ROUTE ? "by the crossed-out route from a" : dropS ? "by a route from s, now crossed out" : "by the route from s";
-  return `y moved at ${t}, ${how}. ${t > says ? `<b>The report promised ${says}.</b>` : `The report says ${says}, and it holds.`}`;
+  const how = via.join(" ") === FALSE_ROUTE ? "by the excluded path from a" : dropS ? "by a path from s, now excluded" : "by the path from s";
+  return `y moves at ${t} ns, ${how}. ${t > says ? `<b>The report says ${says}, which is too early.</b>` : `The report says ${says}, which holds.`}`;
 }
 
 export function render(): string {
-  return `<div data-part="drawing">${drawing(START, false)}</div>
+  return `<div data-part="drawing">${drawing(START, true)}</div>
 <div class="sc-controls"><label class="sc-slider"><span>s changes <output name="lateness">${lateness(START)}</output></span><input type="range" name="late" min="0" max="${MOST}" step="0.5" value="${START}" aria-valuetext="${lateness(START)}" disabled></label>
-<label class="sc-drop"><input type="checkbox" name="drop" disabled> cross out the routes from s too</label></div>
-<p class="sl-readout" data-part="readout" aria-live="polite">${readout(START, false)}</p>`;
+<label class="sc-drop"><input type="checkbox" name="drop" checked disabled> exclude the paths from s too</label></div>
+<p class="sl-readout" data-part="readout" aria-live="polite">${readout(START, true)}</p>`;
 }

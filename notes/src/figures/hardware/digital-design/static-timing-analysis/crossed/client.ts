@@ -17,7 +17,7 @@ define("sta-crossed", (root) => {
   draw();
 
   return {
-    /** How late s is in ns, then "drop" if its routes are crossed out: "3.5 drop". */
+    /** How late s is in ns, then "drop" if its paths are excluded: "3.5 drop". */
     apply(state) {
       const [by, dropped] = state.split(" ");
       late.value = by;
