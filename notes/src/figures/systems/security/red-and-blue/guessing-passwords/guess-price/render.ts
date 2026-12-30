@@ -25,7 +25,7 @@ export function rowsHtml(s: State): string {
 
 export function footHtml(s: State): string {
   const { seconds, memory } = price(s.way);
-  return `One card tries ${s.way === "sha256" ? "about 10 billion" : "at most about 10,000"} passwords a second. Each login costs the server ${cost(seconds)} on one core${memory ? ` and ${bytes(memory)} of memory` : ""}.`;
+  return `One card tries ${s.way === "sha256" ? "about 10 billion" : "about 10,000"} passwords a second. Each login costs the server ${cost(seconds)} on one core${memory ? ` and ${bytes(memory)} of memory` : ""}.`;
 }
 
 export function render(): string {

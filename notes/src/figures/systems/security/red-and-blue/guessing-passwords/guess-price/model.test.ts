@@ -48,7 +48,7 @@ test("claims in the text", () => {
   assert.equal(other.pbkdf2_a_second_from_fast, 8333);
   assert.ok(other.argon2id_a_second_from_bandwidth < rate("argon2id"));
   assert.equal(Math.round(other.argon2id_bytes_moved / 1e6), 100);
-  assert.equal(other.leaked_passwords_per_start, 808);
+  assert.equal(other.leaked_passwords_per_start, 1240);
 });
 
 test("words for times and sizes", () => {

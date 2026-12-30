@@ -30,5 +30,6 @@ print(json.dumps({
     # Argon2id with t passes moves (3t - 1) times its memory; a card of 2022 moved 960 GB a second.
     "argon2id_bytes_moved": 19456 * 1024 * 5,
     "argon2id_a_second_from_bandwidth": 960 * 10**9 // (19456 * 1024 * 5),
-    "leaked_passwords_per_start": round(847_000_000 / 16**5),
+    # What Have I Been Pwned loaded in November 2025 alone, spread over all five-digit starts.
+    "leaked_passwords_per_start": round(1_300_000_000 / 16**5),
 }, indent=1))
