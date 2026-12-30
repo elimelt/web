@@ -69,20 +69,18 @@ export function sumOf(weights: readonly number[], n: number): Sum | null {
 /** The bars as [left edge, right edge, height], in standard deviations from the mean. Their area is 1. */
 export const bars = ({ chance, mean, sd }: Sum): [number, number, number][] => chance.map((p, k) => [(k - 0.5 - mean) / sd, (k + 0.5 - mean) / sd, p * sd]);
 
-/** The largest difference, over all lines, of the bars' area and the curve's area left of the line. */
-export function gap(sum: Sum): number {
-  let left = 0;
+/**
+ * The largest error, over all x, in taking the curve's area left of x for the
+ * chance that the sum is at most x. That chance is a staircase, so the error is
+ * largest at one of the possible totals, just before the step or on it.
+ */
+export function gap({ chance, mean, sd }: Sum): number {
+  let below = 0;
   let worst = 0;
-  const look = (x: number, area: number) => (worst = Math.max(worst, Math.abs(area - normal(x))));
-  for (const [a, b, height] of bars(sum)) {
-    look(a, left);
-    // Inside a bar the difference turns where bar and curve are equally high.
-    if (height > 0 && height < density(0)) {
-      const z = Math.sqrt(-2 * Math.log(height * SQRT_2PI));
-      for (const x of [-z, z]) if (x > a && x < b) look(x, left + height * (x - a));
-    }
-    left += height * (b - a);
-    look(b, left);
-  }
+  chance.forEach((p, k) => {
+    const area = normal((k - mean) / sd);
+    worst = Math.max(worst, Math.abs(below - area), Math.abs(below + p - area));
+    below += p;
+  });
   return worst;
 }

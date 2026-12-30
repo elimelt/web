@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bars, density, reduce, sumOf } from "../draw/model.ts";
-import { PART, PARTS, mixed, render } from "./render.ts";
+import { PART, PARTS, averageSine, mixed, render } from "./render.ts";
 
 const moments = (f: (v: number) => number): number[] => {
   const m = [0, 0, 0];
@@ -28,4 +28,13 @@ test("three normal parts and one drawn, by direct integration over the drawn one
     assert.ok(Math.abs(f(v) - want) < 1e-12);
   }
   assert.doesNotMatch(render(), /NaN|undefined/);
+});
+
+test("the average of sin S agrees with Python, and with integrating the density", () => {
+  [-0.0816, -0.0612, -0.0408, -0.0204, 0].forEach((want, k) => assert.ok(Math.abs(averageSine(k) - want) < 5e-5, `${k}: ${averageSine(k)}`));
+  for (let k = 1; k <= PARTS; k++) {
+    let sum = 0;
+    for (let v = -12; v <= 12; v += 0.002) sum += mixed(k)(v) * Math.sin(v) * 0.002;
+    assert.ok(Math.abs(sum - averageSine(k)) < 1e-9);
+  }
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { COUNTS, SHAPES, TOP, VALUES, bars, density, gap, normal, reduce, sumOf } from "./model.ts";
+import { COUNTS, SHAPES, TOP, VALUES, density, gap, normal, reduce, sumOf } from "./model.ts";
 import { panels } from "./render.ts";
 
 const root = new URL("../../../../../../", import.meta.url);
@@ -31,15 +31,16 @@ test("the sum of four agrees with going through every outcome", () => {
   assert.ok(Math.abs(Math.sqrt(by.reduce((s, q, k) => s + q * (k - mean) ** 2, 0)) - sum.sd) < 1e-12);
 });
 
-test("the gap is what a fine search over lines finds", () => {
+test("the gap is the largest error of Pr[S <= x] that a fine search over x finds", () => {
   for (const shape of Object.values(SHAPES)) {
     const s = sumOf(shape, 4)!;
+    const totals = s.chance.map((p, k) => [(k - s.mean) / s.sd, p]);
     let best = 0;
     for (let x = -6; x <= 6; x += 0.001) {
-      const area = bars(s).reduce((t, [a, b, h]) => t + h * Math.max(0, Math.min(b, x) - a), 0);
-      best = Math.max(best, Math.abs(area - normal(x)));
+      const chance = totals.reduce((t, [z, p]) => t + (z <= x ? p : 0), 0);
+      best = Math.max(best, Math.abs(chance - normal(x)));
     }
-    assert.ok(Math.abs(best - gap(s)) < 1e-3 * density(0) && best <= gap(s) + 1e-12);
+    assert.ok(best <= gap(s) + 1e-12 && gap(s) - best < 1e-3 * density(0));
   }
 });
 
@@ -53,7 +54,7 @@ test("every shape with two values or more tends to the curve, and nothing breaks
     const w = Array.from({ length: VALUES }, () => (random() < 0.5 ? 0 : Math.ceil(random() * TOP)));
     if (w.filter(Boolean).length < 2) continue;
     const big = gap(sumOf(w, 256)!);
-    assert.ok(big < 0.025, `${w}: ${big}`);
+    assert.ok(big < 0.075 && big < gap(sumOf(w, 16)!), `${w}: ${big}`);
     assert.doesNotMatch(panels(w).map((p) => p.path).join(""), /NaN|Infinity/);
   }
 });

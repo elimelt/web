@@ -1,6 +1,6 @@
 """Every number of the central limit theorem note that isn't from a source.
 
-    python3 check.py > check.txt        (about half a minute; writes shapes.json too)
+    python3 check.py > check.txt        (about a minute; writes shapes.json too)
 
 Exact unless a line says "simulated"; those give their standard error.
 """
@@ -14,6 +14,7 @@ from scipy import optimize, stats
 
 Phi = lambda x: (1 + erf(x / sqrt(2))) / 2
 phi = lambda x: exp(-x * x / 2) / sqrt(2 * pi)
+Phi_all = stats.norm.cdf
 
 
 def head(s):
@@ -24,6 +25,11 @@ head("The normal distribution")
 for z in (1, 1.96, 2, 3):
     print(f"within {z} sd: {2 * Phi(z) - 1:.4%}   above +{z}: {1 - Phi(z):.4%}")
 print(f"400 calls of 20 ms, sd 15: total sd {15 * 20} ms; above 8.6 s: {1 - Phi(2):.4f}")
+for q in (500, 1000, 4000):
+    extra = 15 / sqrt((1 / q) * (1 - 1 / q))
+    base = 20 - extra / q
+    need = int(np.ceil((8600 - 400 * base) / extra))
+    print(f"the same mean and sd, but each call takes {base:.2f} ms, plus {extra:.0f} ms once in {q}: above 8.6 s with {need} or more such calls, chance {stats.binom.sf(need - 1, 400, 1 / q):.4f}; one is {extra / 300:.2f} sd of the total")
 
 head("Shapes of the first figure: sums of whole-number draws, by exact fractions")
 SHAPES = {
@@ -48,7 +54,7 @@ def power(p, n):
 
 
 def gap(shape, n):
-    """Largest difference of area left of a line, bars (as wide as the spacing) against the normal curve."""
+    """Largest error over x if Phi(x) is taken for Pr[S <= x], S the standardized sum: just before or at one of the totals."""
     total = sum(shape)
     first = next(i for i, w in enumerate(shape) if w)
     step = 0
@@ -59,25 +65,11 @@ def gap(shape, n):
     mean = Fraction(sum(i * w for i, w in enumerate(q)), total)
     var = Fraction(sum(i * i * w for i, w in enumerate(q)), total) - mean**2
     sd = sqrt(n * var)
-    worst, left = 0.0, 0
-    coeff = power(q, n)
-    whole = total**n
-    edges = [Phi((float(-Fraction(1, 2) - n * mean)) / sd)]
-    worst = edges[0]
-    for k, c in enumerate(coeff):
-        a = (k - 0.5 - float(n * mean)) / sd
-        b = (k + 0.5 - float(n * mean)) / sd
-        F0 = left / whole
-        left += c
-        F1 = left / whole
-        worst = max(worst, abs(F1 - Phi(b)))
-        # Inside a bar the area grows in a straight line; the curve can be furthest off where its height equals the bar's.
-        slope = (F1 - F0) / (b - a)
-        if 0 < slope < phi(0):
-            z = sqrt(-2 * log(slope * sqrt(2 * pi)))
-            for x in (-z, z):
-                if a < x < b:
-                    worst = max(worst, abs(F0 + slope * (x - a) - Phi(x)))
+    worst, left, whole = 0.0, 0, total**n
+    for k, c in enumerate(power(q, n)):
+        area = Phi(float(k - n * mean) / sd)
+        before, left = left, left + c
+        worst = max(worst, abs(before / whole - area), abs(left / whole - area))
     return worst
 
 
@@ -89,16 +81,26 @@ for name, shape in SHAPES.items():
     print(f"{name:10s} {shape}  " + "  ".join(f"n={n}: {x:.4f}" for n, x in zip(NS, g)))
 
 
-def binom_gap(n, p):
-    k = np.arange(-1, n + 1)
+def binom_error(n, p, approx=Phi_all, shift=0.0):
+    """Largest error over x of an approximation to Pr[count <= x]; with shift 0.5 it is read half a step further on, at whole counts only."""
+    k = np.arange(n + 1)
     s = sqrt(n * p * (1 - p))
-    return np.abs(stats.binom.cdf(k, n, p) - stats.norm.cdf((k + 0.5 - n * p) / s)).max()
+    F = stats.binom.cdf(k, n, p)
+    a = approx((k + shift - n * p) / s)
+    err = np.abs(F - a).max()
+    return err if shift else max(err, np.abs(np.r_[0, F[:-1]] - a).max())
 
 
-print("rare shape, 1 in 21: first n (from 64) with a gap below 2%, at bar edges:",
-      next(n for n in range(64, 20000) if binom_gap(n, 1 / 21) < 0.02),
-      " below 1%:", next(n for n in range(64, 20000) if binom_gap(n, 1 / 21) < 0.01))
-print("the coin: n=1..64 gap at bar edges", [round(binom_gap(n, .5), 5) for n in (1, 2, 4, 16, 64)])
+bad = [n for n in (*range(64, 14000, 100), *range(14000, 16001)) if binom_error(n, 1 / 21) >= 0.01]
+print(f"rare shape, 1 in 21: error {binom_error(64, 1 / 21):.4f} at n=64, {binom_error(800, 1 / 21):.4f} at 800; still 1% or more at n={bad[-1]}, below from there")
+print("the coin: n=64 without and with the half step", round(binom_error(64, 0.5), 5), round(binom_error(64, 0.5, shift=0.5), 5))
+big = 11 * sqrt(1 / 21 * 20 / 21)
+print(f"rare shape, 64 draws: {64 / 21:.2f} big ones on average; one is {11 / (big * 8):.3f} sd of the sum")
+for lam in (3, 10):
+    k = np.arange(80)
+    F = stats.poisson.cdf(k, lam)
+    z = Phi_all((k - lam) / sqrt(lam))
+    print(f"Poisson with mean {lam}, the limit if the big one comes {lam} times on average for every n: error {max(np.abs(F - z).max(), np.abs(np.r_[0, F[:-1]] - z).max()):.4f}, with the half step {np.abs(F - Phi_all((k + 0.5 - lam) / sqrt(lam))).max():.4f}; one part is {1 / sqrt(lam):.3f} sd of the sum")
 json.dump(ref, open("shapes.json", "w"), indent=1)
 
 head("100 fair flips")
@@ -124,6 +126,24 @@ for n in (4, 16, 64):
     # E cos of a sum of independent symmetric parts is the product of the parts' averages.
     stages = [np.cos(x) ** (n - k) * exp(-x * x / 2) ** k for k in range(n + 1)]
     print(f"h = cos, {n} coin parts: E h(S) = {stages[0]:.6f}, E h(Z) = {stages[-1]:.6f}, largest single swap {max(abs(np.diff(stages))):.2e}, bound for all {0.4327 * x:.4f}")
+
+# The figure: four parts that are low four times out of five, h = sin.
+out = []
+for k in range(5):
+    j = np.arange(5 - k)
+    x = (j - 0.2 * (4 - k)) / 0.8
+    out.append(exp(-k / 8) * (stats.binom.pmf(j, 4 - k, 0.2) * np.sin(x)).sum())
+print("four lopsided parts, E sin(S) with 0 to 4 of them normal:", " ".join(f"{v:.4f}" for v in out), f"; the skew term predicts {-0.75 / 6 * exp(-0.5):.4f} for the first")
+print("Lindeberg's counterexample, X_k = +-1 but +-k with chance 1/k^2: var -> 2, limit variance 1 of 2; Pr[S/sd <= 1] -> Phi(sqrt 2) =", round(Phi(sqrt(2)), 4), "not", round(Phi(1), 4))
+rng = np.random.default_rng(5)
+n, hits, total = 5000, 0, 0
+k = np.arange(1, n + 1)
+sd = sqrt(sum(1 - 1 / k**2.0 + 1))
+for _ in range(20):
+    size = np.where(rng.random((500, n)) < 1 / k**2.0, k, 1) * rng.choice([-1, 1], size=(500, n))
+    hits += (size.sum(1) / sd <= 1).sum()
+    total += 500
+print(f"  simulated with n = {n}: {hits / total:.3f} (se {sqrt(hits / total * (1 - hits / total) / total):.3f})")
 
 head("Skew: 30 waiting times (exponential), total standardized")
 
@@ -157,27 +177,38 @@ for n, runs, batch in ((30, 1_000_000, 50_000), (355 * 4, 200_000, 5_000)):
     lo, hi = t_tails(n, runs, batch)
     print(f"simulated, sd estimated from the same {n} waits, {runs} runs: interval wholly below the mean {lo:.4f} (se {sqrt(lo * (1 - lo) / runs):.4f}), wholly above {hi:.4f} (se {sqrt(hi * (1 - hi) / runs):.4f})")
 
+n, hi, lo = 30, 0, 0
+for _ in range(20):
+    x, y = rng.exponential(size=(50_000, n)), rng.exponential(size=(50_000, n))
+    z = (x.mean(1) - y.mean(1)) / np.sqrt((x.var(1, ddof=1) + y.var(1, ddof=1)) / n)
+    lo += (z < -1.96).sum()
+    hi += (z > 1.96).sum()
+print(f"simulated, difference of two groups of 30 waits, 1000000 runs: tails {lo / 1e6:.4f} and {hi / 1e6:.4f} (se {sqrt(.026 / 1e6):.4f})")
+n, p = 1000, 0.01
+skew = (1 - 2 * p) / sqrt(n * p * (1 - p))
+edge = lambda x: Phi_all(x) + skew / 6 * (1 - x * x) * stats.norm.pdf(x)
+print(f"counts, 1,000 requests at 1%: largest error of the curve {binom_error(n, p):.4f}, with the skew term {binom_error(n, p, edge):.4f}, with the half step {binom_error(n, p, shift=.5):.4f}, with both {binom_error(n, p, edge, .5):.4f}")
+
 head("The pager: 1,000 requests at 5%, 100 failures or more")
 s = sqrt(47.5)
 ex = stats.binom.sf(99, 1000, .05)
 print(f"sd {s:.3f}; exact {ex:.2e}; normal at 100 {stats.norm.sf(50 / s):.2e} ({ex / stats.norm.sf(50 / s):.0f} times too small); at 99.5 {stats.norm.sf(49.5 / s):.2e} ({ex / stats.norm.sf(49.5 / s):.0f} times)")
 b = .95 / s
 sup = max(max(abs(stats.binom.cdf(k, 1000, .05) - Phi((k - 50) / s)), abs(stats.binom.cdf(k - 1, 1000, .05) - Phi((k - 50) / s))) for k in range(1001))
-print(f"b = {b:.3f}, bound 0.56 b = {0.56 * b:.3f}; true largest error {sup:.4f}, {binom_gap(1000, .05):.4f} at half counts")
+print(f"b = {b:.3f}, bound 0.56 b = {0.56 * b:.3f}; true largest error {sup:.4f}, {binom_error(1000, .05, shift=.5):.4f} at half counts")
 
-head("Heavy tails: 1,000 Pareto parts, P[X > x] = x^-a for x > 1")
-runs = 20_000
-for name, a in (("exponential", None), ("3", 3), ("1.5", 1.5), ("0.69", .69)):
-    share = []
-    for _ in range(runs // 1000):
-        U = 1 - rng.random((1000, 1000))
-        x = -np.log(U) if a is None else U ** (-1 / a)
-        share.append(x.max(1) / x.sum(1))
-    share = np.concatenate(share)
-    print(f"simulated, {name}: largest part is {np.median(share):.4f} of the sum (median), mean {share.mean():.4f} (se {share.std() / sqrt(runs):.4f}), 5% to 95%: {np.quantile(share, .05):.4f} to {np.quantile(share, .95):.4f}")
-for n, runs in ((100, 20_000), (10_000, 4_000)):
-    share = np.concatenate([(lambda x: x.max(1) / x.sum(1))((1 - rng.random((200, n))) ** (-1 / .69)) for _ in range(runs // 200)])
-    print(f"simulated, 0.69 with {n} parts: largest part is {np.median(share):.3f} of the sum (median of {runs})")
+head("Heavy tails: Pareto draws, P[X > x] = x^-a for x > 1")
+print("share of the sum of squared distances from the average that belongs to the furthest draw, simulated: median (5% to 95%)")
+for name, a in (("exponential", None), ("1.5", 1.5), ("0.69", 0.69)):
+    for n, runs in ((100, 20_000), (1000, 10_000), (10_000, 2_000)):
+        share = []
+        for _ in range(runs // 200):
+            U = 1 - rng.random((200, n))
+            x = -np.log(U) if a is None else U ** (-1 / a)
+            d = (x - x.mean(1, keepdims=True)) ** 2
+            share.append(d.max(1) / d.sum(1))
+        q = np.quantile(np.concatenate(share), (0.5, 0.05, 0.95))
+        print(f"  {name}, {n} draws, {runs} runs: {q[0]:.4f} ({q[1]:.4f} to {q[2]:.4f})")
 for a in (1.5, .69):
     print(f"a = {a}: chance that the largest of n beats 3 sqrt(n): " + ", ".join(f"n=10^{e}: {1 - (1 - (3 * 10 ** (e / 2)) ** -a) ** (10 ** e):.3f}" for e in (2, 4, 6, 8, 10)))
 
@@ -206,11 +237,23 @@ def coverage(n, p):
     return stats.binom.pmf(k, n, p)[(q - half <= p) & (p <= q + half)].sum()
 
 
+def wilson(k, n, z=1.96):
+    q = k / n
+    middle = (q + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * sqrt(q * (1 - q) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return middle - half, middle + half
+
+
+def wilson_coverage(n, p):
+    return sum(stats.binom.pmf(k, n, p) for k in range(n + 1) if wilson(k, n)[0] <= p <= wilson(k, n)[1])
+
+
 for n, p in ((1068, .5), (1068, .4), (1068, .52), (200, .01), (300, .01), (1000, .001)):
-    print(f"interval p^ +- 1.96 sqrt(p^(1-p^)/n), n={n}, p={p}: covers p with probability {coverage(n, p):.4f}; no success at all: {(1 - p)**n:.4f}")
+    print(f"interval p^ +- 1.96 sqrt(p^(1-p^)/n), n={n}, p={p}: covers p with probability {coverage(n, p):.4f}; no success at all: {(1 - p)**n:.4f};  Wilson covers {wilson_coverage(n, p):.4f}")
+print(f"Wilson's interval for 0 of 200: {wilson(0, 200)[0]:.4f} to {wilson(0, 200)[1]:.4f};  for 2 of 200: {wilson(2, 200)[0]:.4f} to {wilson(2, 200)[1]:.4f}")
 sd1 = 100 * sqrt(.25 / 1068)
 sb = 2 * sqrt(pi / 2)
-print(f"sampling sd of one poll of 1,068: {sd1:.2f} points; a normal shared error of 2 points on average has sd {sb:.2f}")
+print(f"sampling sd of one poll of 1,068: {sd1:.2f} points; a normal shared error of 2 points on average has sd {sb:.2f}; E|G| = {sqrt(2 / pi):.3f} sd")
 for m in (1, 10, 100):
     r = sqrt(sd1**2 / m + sb**2)
-    print(f"average of {m} polls: sampling alone {sd1 / sqrt(m):.2f}, with the shared error {r:.2f}; 1.96 sampling sd covers {2 * Phi(1.96 * sd1 / sqrt(m) / r) - 1:.3f}")
+    print(f"average of {m} polls: sampling alone {sd1 / sqrt(m):.2f}, with the shared error {r:.2f}; 1.96 sampling sd is {1.96 * sd1 / sqrt(m) / r:.2f} of the real sd and covers {2 * Phi(1.96 * sd1 / sqrt(m) / r) - 1:.3f}")

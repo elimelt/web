@@ -1,13 +1,14 @@
-// 1,000 independent parts laid end to end: how much of the sum is the largest
-// one, the next nine, and all the others. Seeded, so the page always opens alike.
+// n independent draws, and how much of their spread is due to the one furthest
+// out, the next nine, and all the others. Seeded, so the page always opens alike.
 
-export const PARTS = 1000;
+export const COUNTS = [100, 1000, 10000] as const;
+export const START = 1000;
 export const DRAWS = 4;
 
 export interface Law {
   key: string;
   name: string;
-  /** One part from a number u in (0, 1]. */
+  /** One draw from a number u in (0, 1]. */
   draw: (u: number) => number;
 }
 
@@ -31,17 +32,19 @@ export function random(seed: number): () => number {
   };
 }
 
-/** Shares of the sum: the largest part, and the nine after it. */
-export function shares(law: Law, next: () => number): [number, number] {
-  const parts = Float64Array.from({ length: PARTS }, () => law.draw(next())).sort();
-  const sum = parts.reduce((a, b) => a + b, 0);
+/** Shares of the sum of squared distances from the average: the largest square, and the nine after it. */
+export function shares(law: Law, n: number, next: () => number): [number, number] {
+  const draws = Float64Array.from({ length: n }, () => law.draw(next()));
+  const mean = draws.reduce((a, b) => a + b, 0) / n;
+  const squares = draws.map((x) => (x - mean) ** 2).sort();
+  const sum = squares.reduce((a, b) => a + b, 0);
   let nine = 0;
-  for (let i = 2; i <= 10; i++) nine += parts[PARTS - i];
-  return [parts[PARTS - 1] / sum, nine / sum];
+  for (let i = 2; i <= 10; i++) nine += squares[n - i];
+  return [squares[n - 1] / sum, nine / sum];
 }
 
-/** For each law, the shares in a few sums. */
-export function draws(seed: number): [number, number][][] {
+/** For each law, the shares in a few sums of n draws. */
+export function draws(seed: number, n: number): [number, number][][] {
   const next = random(seed);
-  return LAWS.map((law) => Array.from({ length: DRAWS }, () => shares(law, next)));
+  return LAWS.map((law) => Array.from({ length: DRAWS }, () => shares(law, n, next)));
 }

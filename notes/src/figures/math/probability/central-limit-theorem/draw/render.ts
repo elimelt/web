@@ -22,7 +22,7 @@ export function outline(columns: readonly [number, number, number][]): string {
 
 export const CURVE = Array.from({ length: 73 }, (_, i) => -SPAN + i * 0.1).map((v, i) => `${i ? "L" : "M"}${x(v)} ${y(density(v))}`).join("");
 
-const percent = (g: number): string => `${(g * 100).toFixed(1)}%`;
+const points = (g: number): string => `${(g * 100).toFixed(1)} points`;
 
 export interface Panel {
   path: string;
@@ -34,8 +34,8 @@ export function panels(weights: readonly number[]): Panel[] {
   return COUNTS.map((n) => {
     const sum = sumOf(weights, n);
     if (!sum) return { path: "", gap: "no spread", label: `Sum of ${n} draws: every draw is the same, so there is no spread` };
-    const g = percent(gap(sum));
-    return { path: outline(bars(sum)), gap: g, label: `Sum of ${n} draws against the normal curve: off by at most ${g}` };
+    const g = points(gap(sum));
+    return { path: outline(bars(sum)), gap: g, label: `Sum of ${n} draws against the normal curve: a chance read off the curve is off by at most ${g}` };
   });
 }
 
@@ -57,5 +57,5 @@ export function render(): string {
 <div class="cd-values" aria-hidden="true">${labels}</div>
 <p class="cd-buttons">${buttons}</p></div>
 <div class="cd-panels">${plots}</div>
-<p class="cd-key"><span><i class="cd-line"></i>the normal curve</span> <span>ticks at the mean and 2 standard deviations either side</span> <span><b>off by</b>: the largest difference between bars and curve in the area left of any vertical line</span></p>`;
+<p class="cd-key"><span><i class="cd-line"></i>the normal curve</span> <span>ticks at the mean and 2 standard deviations either side</span> <span><b>off by</b>: the largest error in percentage points, over every <i>x</i>, if the area under the curve left of <i>x</i> is taken for the chance that the sum is at most <i>x</i></span></p>`;
 }
