@@ -88,7 +88,7 @@ def runs_mean(ms):
     n = sum(ms); return n - F(sum(m * (m - 1) for m in ms), n)
 small = [1 + sum(a != b for a, b in zip(w, w[1:])) for w in permutations("aaabbcd")]
 say("small case aaabbcd, all orders", F(sum(small), len(small)), "formula", runs_mean([3, 2, 1, 1]))
-say("the column", float(runs_mean([900_000, 90_000, 10_000])))
+say("the column", float(runs_mean([900_000, 90_000, 10_000])), "; a rarer row has the common value on both sides", round(900_000 * 899_999 / (999_999 * 999_998), 4))
 
 title(10, "Four backups a day")
 say("average number that meet a busy minute", F(4 * 5, 24))
@@ -116,10 +116,13 @@ def before(p, a, b): return F(1) if a == 0 else F(0) if b == 0 else p * before(p
 for p in (F(1, 2), F(3, 4)):
     say("p", p, "step by step", before(p, 2, 3), "; at least 2 of 4", sum(comb(4, k) * p**k * (1 - p)**(4 - k) for k in (2, 3, 4)), round(float(before(p, 2, 3)), 4))
 
-title(14, "Seven in the sample")
-total = np.arange(7, 200); w = stats.poisson.pmf(total, 40) * stats.binom.pmf(7, total, .1)
-m = (total * w).sum() / w.sum()
-say("mean of the total, given 7", round(m, 6), "sd", round(sqrt((total**2 * w).sum() / w.sum() - m * m), 4), "; chance of 7 or more kept", round(stats.poisson.sf(6, 4), 4))
+title(14, "Four crashes, then twelve")
+total = lambda q: sum(comb(16, k) * q**k * (1 - q)**(16 - k) for k in range(12, 17))
+say("12 or more of 16 in the second week", total(F(1, 2)), round(float(total(F(1, 2))), 4), "; with twice the traffic", round(float(total(F(2, 3))), 4))
+for m in (4, 8):                      # from the two Poisson counts themselves, whatever their mean
+    joint = [stats.poisson.pmf(16 - k, m) * stats.poisson.pmf(k, m) for k in range(17)]
+    say(f"mean {m}: {sum(joint[12:]) / sum(joint):.4f}")
+say("Poisson with mean 4 reaches 12:", round(stats.poisson.sf(11, 4), 6), "; ratio", round(float(total(F(1, 2))) / stats.poisson.sf(11, 4), 1))
 
 title(15, "Three disks of ten")
 ex, po = stats.binom.sf(2, 10, .01), stats.poisson.sf(2, .1)
@@ -211,7 +214,7 @@ say("by average length", round(25 * 50 / 70, 1), "; chance of 25 or more over", 
 title(27, "A longer block with a lower alarm")
 for n, a in ((1000, 100), (2000, 180)):
     say(f"n={n}, alarm at {a}: exponent {n * D(a / n, .05):.2f}, bound {exp(-n * D(a / n, .05)):.3g}, exact {stats.binom.sf(a - 1, n, .05):.3g}; seen at 10%: {stats.binom.sf(a - 1, n, .1):.4f}")
-say("ratio of false alarms", round(stats.binom.sf(99, 1000, .05) / stats.binom.sf(179, 2000, .05)))
+say("ratio of false alarms", round(stats.binom.sf(99, 1000, .05) / stats.binom.sf(179, 2000, .05)), "; at least one of two short blocks sees it", round(1 - stats.binom.cdf(99, 1000, .1)**2, 4))
 
 title(28, "Ten requests that never came back")
 ll = lambda m: -30 * log(m) - 110 / m - 10 * 10 / m
@@ -233,6 +236,8 @@ say("if p is really 2% or 0.5%: information against the best g then", [round(inf
 title(30, "As long again")
 s = rng.random(4_000_000); a = rng.binomial(99, s); b = rng.binomial(99, s)
 say(F(100, 199), round(100 / 199, 4), share((b[a == 99] == 99).sum(), (a == 99).sum()))
+
+say("n passes, then n more", {n: str(F(n + 1, 2 * n + 1)) for n in (1, 5, 99)})
 
 title(31, "Is there a difference at all?")
 def odds(kA, nA, kB, nB):
@@ -290,10 +295,11 @@ say("formula", formula, round(float(formula), 4), "; from the chain", round(walk
 title(36, "Scrambling a register")
 say("64 H_64 =", round(64 * sum(1 / k for k in range(1, 65)), 1), "; bound after 400 and 600 steps", round(64 * (63 / 64)**400, 4), round(64 * (63 / 64)**600, 4), "; below 1% from step", next(t for t in range(2000) if 64 * (63 / 64)**t < .01))
 B = np.zeros(65); B[0] = 1; u = np.array([comb(64, k) for k in range(65)]) / 2**64
-k = np.arange(65)
+k = np.arange(65); below = False
 for step in range(1, 601):
     half = B / 2; B = half.copy()     # the chosen bit keeps its value half of the time, else it turns
     B[1:] += (half * (64 - k) / 64)[:-1]; B[:-1] += (half * k / 64)[1:]
+    if not below and .5 * abs(B - u).sum() < .01: below = True; say("exact distance first below 1% after step", step)
     if step in (200, 400, 600): say("exact distance after", step, "steps", f"{.5 * abs(B - u).sum():.3g}")
 
 title(37, "A fair crawl")
@@ -330,7 +336,8 @@ say("a row of four", (v / v[0]).round(3))
 title(39, "What a histogram costs")
 say("counts of 'over 20' ... 'over 90':", len(range(20, 91, 10)), "; variance of one noisy count at 1/2:", round(2 * exp(-.5) / (1 - exp(-.5))**2, 3), "sd", round(sqrt(2 * exp(-.5)) / (1 - exp(-.5)), 3))
 sd = lambda e: sqrt(2 * exp(-e)) / (1 - exp(-e))
-say("eight added up, sd", round(sqrt(8) * sd(.5), 2), "; each count with noise for 1/16, sd", round(sd(1 / 16), 2))
+say("eight added up, sd", round(sqrt(8) * sd(.5), 2), "; each count with noise for 1/8, sd", round(sd(1 / 8), 2))
+say("one changed record: counts moved in the table", max(sum((a == g) != (b == g) for g in range(9)) for a in range(9) for b in range(9)), ", of the eight", max(sum((a >= t) != (b >= t) for t in range(1, 9)) for a in range(9) for b in range(9)))
 
 title(40, "Terms that only one person typed")
 for tau in (14, 15): say(f"print from {tau}: chance that 1 + Z reaches it {exp(-(tau - 1)) / (1 + exp(-1)):.4g}; summed", f"{sum((1 - exp(-1)) / (1 + exp(-1)) * exp(-z) for z in range(tau - 1, 200)):.4g}")
