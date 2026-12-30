@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: What each step of entering a kernel is for, shown by taking the steps out of a small bootable kernel and watching which hostile programs get in. Then the same rule in Linux, in signals and in virtual machines, with the measured cost of a crossing and answers to the exercises of OSPP chapter 2.
+description: "What a kernel must replace, check, copy and restore when a program enters it, shown on a small bootable kernel with five removable protections. Also how Linux does it on x86-64, signal frames, the measured cost of a mode transfer, trap-and-emulate virtualization, and answers to the exercises of OSPP chapter 2."
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 2"
     url: https://ospp.cs.washington.edu/
@@ -45,55 +45,62 @@ sources:
     type: paper
 ---
 
-When a program executes `syscall`, the processor starts running the kernel with the program's stack pointer still in `rsp`. The first thing the kernel does must therefore not touch the stack. A push at that moment would write wherever the program last pointed `rsp`, and with the kernel's rights.
+On x86-64, `syscall` starts the kernel with the program's stack pointer still in `rsp`. A push at that moment would write, with the kernel's rights, to whatever address the program last put there. The kernel must therefore switch to its own stack first. The program also controls the flags, the call number and every address it passes, and the kernel cannot trust those either.
 
-The stack pointer is only the first case. The program also chose the flags, the call's number and every address it passes, and none of them can be trusted yet. Anderson and Dahlin, in chapter 2 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP), say what is at stake:
+Anderson and Dahlin, in chapter 2 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP), state the purpose of these precautions:
 
 > "A central role of operating systems is protection - the isolation of potentially misbehaving applications and users so that they do not corrupt other applications or the operating system itself."
 
 <a id="dual-mode-operation"></a>
+<span id="what-the-program-still-controls"></span>
 
-## What the program still controls
+## Processor state at a system call
 
-On x86-64, `syscall` is a jump that also raises the [[systems/operating-systems/kernels-and-processes/kernel-abstraction|privilege level]]. It writes nothing to memory. This is what the kernel's first instruction finds:
+`syscall` raises the [[systems/operating-systems/kernels-and-processes/kernel-abstraction|privilege level]] and jumps to an address that the kernel set at boot. It writes nothing to memory. The kernel's first instruction finds this state:
 
-| State | Who chose it |
+| State | Set by |
 | --- | --- |
 | `rip`, `cs`, `ss` | the kernel, at boot, in registers only it can write |
 | `rcx`, `r11` | the processor: the return address and the old flags |
 | `rflags` | the program, except for the bits in a mask that the kernel set at boot |
-| `rsp` and the other 13 registers | the program, and the call's number and arguments are among them |
+| `rsp` and the other 13 registers | the program, including the call number and arguments |
 | the program's memory | the program, whose other threads keep running |
 
-The kernel may use nothing in the last three rows until it has replaced it, checked it or copied it.
+The kernel must replace, check or copy anything in the last three rows before it relies on it.
 
-## Take a line out
+<span id="take-a-line-out"></span>
 
-Below is a kernel small enough to take apart. Where Linux has hundreds of system calls, it has three: one says whether you are the administrator, `write` prints some bytes, and `exit` stops the machine. It holds two things worth attacking, a variable `admin` that is 0 and an 8-byte key.
+## Five protections in a small kernel
 
-Somebody has removed its switch of stacks. Put that back, then take out other parts and see who gets in. One of the five programs takes two parts to stop.
+The kernel below has three system calls: one reports whether the caller is the administrator, `write` prints bytes, and `exit` stops the machine. It holds two targets, a variable `admin` that is 0 and an 8-byte key.
+
+Together, its five protections stop five attacking programs. Unticking a protection removes it. The figure starts without the stack switch, and two of the programs overwrite `admin`.
 
 <BreakTheKernel id="kernel" />
 
-The second program is the one that takes two parts to stop: the kernel has to switch stacks and clear the flags. The program loads `rsp` and the single-step flag together, then makes a system call. <Try on="kernel" do="-FLAGS 2">Without the mask</Try>, the flag is still set in kernel mode, so the processor raises a trap before the kernel has run a single instruction.
+**Stack switch.** The first program points `rsp` at `admin` and makes a system call. Without the switch, the kernel's first push overwrites `admin`.
 
-A fault or an interrupt that arrives in *user* mode is harmless here, because the processor loads a kernel stack pointer from a table before it pushes anything. In kernel mode it assumes that this has been done, and keeps the stack it has. So the trap's five words go to an address the program picked, and the damage is done before the switch of stacks.
+**Flag mask.** The second program is stopped only if the kernel both switches stacks and clears the flags. It loads `rsp` and the single-step flag together, then makes a system call. <Try on="kernel" do="-FLAGS 2">Without the mask</Try>, the flag is still set in kernel mode, so the processor raises a trap before the kernel's first instruction.
 
-The third program needs no stack. The kernel finds a call by adding eight times its number to the address of a table, and <Try on="kernel" do="-BOUNDS 3">a large enough number</Try> reaches the program's own memory.<Side>Processors with SMEP refuse to run code from user pages in kernel mode, which would stop this jump. It is off here. The number would still let the program choose which kernel code runs.</Side>
+When a fault or an interrupt arrives in *user* mode, the processor loads a kernel stack pointer from a table before it pushes anything. In kernel mode it keeps the current stack. The trap's five words therefore go to the address the program put in `rsp`.
 
-The fourth can't read the key, so it <Try on="kernel" do="-POINTER 4">passes the key's address</Try> to `write`. The kernel may read all of memory. Unless it checks whose address it was given, it fetches the key on the program's behalf.
+**Call number check.** The kernel finds a call by adding eight times its number to the address of a table. Without the check, <Try on="kernel" do="-BOUNDS 3">a large enough number</Try> reaches the program's own memory, and the kernel calls the address it finds there.<Side>Processors with SMEP fault when kernel mode runs code from user pages, which would stop this jump. It is off here, and the number would still let the program choose which kernel code runs.</Side>
 
-<Try on="kernel" do="-REGS 5">The last program</Try> does nothing wrong. It makes an honest call and looks at what comes back, which is the rule seen from the other side: whatever the kernel neither restores nor clears, the program gets to read.
+**Address check.** The fourth program can't read the key, so it <Try on="kernel" do="-POINTER 4">passes the key's address</Try> to `write`. The kernel can read all of memory, so without the check it prints the key.
 
-OSPP asks three things of a safe transfer:
+**Register restore.** <Try on="kernel" do="-REGS 5">The fifth program</Try> makes a valid call and then reads its registers. Any register that the kernel neither restores nor clears exposes what the kernel left there, in this case the key in `r8`.
 
-- **Limited entry.** The program enters only where the kernel says. The processor jumps to the address set at boot, and the kernel has to check the number.
-- **Atomic change.** Mode, program counter, stack and memory protection should change together. `syscall` changes the first two, and protection with them, because kernel pages open up with the mode. It leaves the stack for later, and the second program lives in that gap.
-- **Transparent restart.** The program goes on with [[systems/operating-systems/memory/windows-rtz|exactly the registers it had]], whether it asked to stop or was interrupted. The pops before `sysretq` are there for that.
+OSPP lists three requirements for a safe transfer:
 
-## The same rule in Linux
+- **Limited entry.** The program enters only where the kernel allows. The processor jumps to the address set at boot, and the kernel checks the call number.
+- **Atomic change.** Mode, program counter, stack and memory protection should change together. `syscall` changes the first two, and protection with them, because kernel pages become accessible with the mode. It doesn't change the stack, and the second program exploits that gap.
+- **Transparent restart.** The program resumes with [[systems/operating-systems/memory/windows-rtz|exactly the registers it had]], whether it made a call or was interrupted. The pops before `sysretq` restore them.
 
-Linux begins with the same switch, plus a step before it and one in the middle ([entry_64.S](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/entry_64.S)):
+<span id="the-same-rule-in-linux"></span>
+
+## System call entry and exit in Linux
+
+Linux also switches stacks first, with a step before the switch and one in the middle ([entry_64.S](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/entry_64.S)):
 
 ```asm
 swapgs
@@ -102,56 +109,58 @@ SWITCH_TO_KERNEL_CR3 scratch_reg=%rsp
 movq  PER_CPU_VAR(cpu_current_top_of_stack), %rsp
 ```
 
-With many processors there are many kernel stacks, and this one has to be found without a free register. Linux keeps each processor's own data at the address in `gs`. But a program can set `gs` as well, so `swapgs` first exchanges it for a value that only the kernel can write.
+Each thread has its own kernel stack, and the code has to find the current one without a free register. Linux keeps each processor's own data at the address in `gs`. A program can set `gs` as well, so `swapgs` first exchanges it for a value that only the kernel can write.
 
-The third line changes page tables. It runs on processors open to Meltdown, where Linux keeps most of the kernel [out of the program's address space](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) until a program enters it. The other parts of the small kernel have counterparts too:
+The third line changes page tables. It runs on processors affected by Meltdown, where Linux keeps most of the kernel [out of the program's address space](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) until the program enters it. The small kernel's other protections have counterparts in Linux:
 
 | Small kernel | Linux 7.4 |
 | --- | --- |
 | one kernel stack | one of 16 KiB for each thread, so a thread can wait inside a call while others run |
 | masks 6 flags | masks those and [8 more](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/cpu/common.c) |
 | checks the number | checks it, then clamps it, because a [[systems/security/speculative-execution\|mispredicted branch]] can run past the check |
-| checks the address | checks it at every copy, and survives a page that isn't there |
-| puts four registers back | saves all of them, 168 bytes with the call's number, and clears most before running any C |
+| checks the address | checks it at every copy, and handles a page that isn't there |
+| restores four registers | saves all of them, 168 bytes with the call's number, and clears most before running any C |
 
-The way out has the same gap as the way in. `sysretq` takes the return address from `rcx`, and by then `rsp` is the program's again. If that address is one that no program can have, an Intel processor faults *before* it leaves kernel mode, and pushes six words wherever the program's `rsp` points. To get such an address into `rcx`, a program can put a `syscall` in the last two bytes of its address range.
+The exit has a similar gap. `sysretq` takes the return address from `rcx`, and by then `rsp` holds the program's value again. If that address is one no program can have, an Intel processor faults *before* it leaves kernel mode and pushes six words to the address in the program's `rsp`. A program can cause this by placing a `syscall` in the last two bytes of its address range.
 
-In 2012 this attack [worked against](https://xenproject.org/blog/the-intel-sysret-privilege-escalation/) 64-bit Windows 7, FreeBSD, NetBSD and [[systems/research/os-and-virtualization/xen|Xen]]. Linux had closed the hole in 2006. It leaves the [last page](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64.h) of that range unmapped, and before each return it [checks the saved registers](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c).
+In 2012 this attack [worked against](https://xenproject.org/blog/the-intel-sysret-privilege-escalation/) 64-bit Windows 7, FreeBSD, NetBSD and [[systems/research/os-and-virtualization/xen|Xen]]. Linux, which had closed the hole in 2006, leaves the [last page](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64.h) of that range unmapped, and before each return it [checks the saved registers](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c).
 
-If the address is out of range, or `sysretq` couldn't restore the rest exactly, Linux uses the slower `iretq`. That instruction loads the address, the flags and `rsp` together from the kernel's stack, so when the address is bad, it faults with the kernel's stack still in place.
+If the address is out of range, or `sysretq` couldn't restore the rest exactly, Linux uses the slower `iretq`. That instruction loads the address, the flags and `rsp` together from the kernel's stack, so a bad address faults while the kernel's stack is still in use.
 
-The newest processors close both gaps in hardware. Under [FRED](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/x86_64/fred.rst), a system call arrives with the stack and `gs` already switched and the return state saved, and one instruction undoes it all. Linux uses it by default on processors that have it.
+Processors with [FRED](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/x86_64/fred.rst) close both gaps in hardware. A system call arrives with the stack and `gs` already switched and the return state saved, and one instruction reverses all of it. Linux uses FRED by default where the processor has it.
 
-## Arguments that change after the check
+<span id="arguments-that-change-after-the-check"></span>
 
-A number in a register can be checked where it is, because by then the kernel has its own copy. A file name can't. The register holds only its address, and the letters are in the program's memory, where another thread can change them after the check and before the use.
+## Copying arguments before checking them
 
-So the kernel copies first and checks the copy. That is the order in OSPP's stub for `open`, and in Linux, where [`getname`](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c) reads the path once and everything after it works on what was read. Checking the original and then reading it a second time is the bug, however short the time between.
+A number in a register can be checked in place, because the kernel already has its own copy. For a file name the register holds only an address, and another thread of the program can change the characters between the check and the use.
 
-A monitor that reads the path for itself makes that second read. One that watched 100,000 calls to `open` while a thread kept changing the name [[systems/security/runtime-monitoring|logged the wrong file]] for more than 40% of them.
+The kernel therefore copies the name first and checks the copy. OSPP's stub for `open` does this, and so does Linux, where [`getname`](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c) reads the path once and later code uses what was read. Checking the original and then reading it again is a time-of-check to time-of-use (TOCTOU) bug, however short the time between. A monitor that reads the path separately has the same bug. During 100,000 calls to `open`, while a thread kept changing the name, one [[systems/security/runtime-monitoring|logged the wrong file]] for more than 40% of them.
 
-## Signals cross the other way
+<span id="signals-cross-the-other-way"></span>
 
-A signal is the kernel calling the program. OSPP's word is upcall. The kernel stops a thread wherever it is, saves its registers and starts the program's handler. It saves them on the *program's* stack, where the handler can read them and change them.
+## Signal handlers and saved registers
 
-Often that is the point. This handler steps over an illegal instruction by adding its length to the saved `rip`. Three variants ask for more than they should get:
+A signal is a call from the kernel into the program, which OSPP terms an upcall. The kernel stops a thread, saves its registers on the *program's* stack and starts the program's handler. The handler can read the saved registers and change them.
+
+This handler steps over an illegal instruction by adding its length to the saved `rip`. Three variants also make an edit that the kernel must not accept:
 
 <Listing id="forge" file="2-the-kernel-abstraction-experiments/sigforge.c" lines="15-28" name="sigforge.c" />
 
-When the handler returns, `rt_sigreturn` asks the kernel to load the registers back from that stack. They have been in the program's hands, so they are its choice again. What should the kernel do with each?
+When the handler returns, the `rt_sigreturn` call makes the kernel load the registers back from that stack. The program could have changed any of them, so the kernel cannot trust them:
 
-| Edit | What happened |
+| Edit | Result |
 | --- | --- |
-| only the step | the program ran on |
-| <Try on="forge" do="19-21">1: interrupts off, I/O ports open</Try> | it ran on, with both flags as they were |
+| only the step | the program continued |
+| <Try on="forge" do="19-21">1: interrupts off, I/O ports open</Try> | it continued, with both flags unchanged |
 | <Try on="forge" do="22-24">2: ring 0 in `cs`</Try> | killed with `SIGSEGV` |
 | <Try on="forge" do="25-27">3: an impossible address</Try> | killed with `SIGSEGV` |
 
-Linux takes [ten harmless flags](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/sighandling.h) from the frame and ignores the rest, and it [forces ring 3](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/signal_64.c) into `cs` whatever the frame says. The second variant is then in ring 3 with a code segment that belongs to the kernel, which the processor refuses.
+Linux takes [ten harmless flags](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/sighandling.h) from the frame and ignores the rest, and it [forces ring 3](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/signal_64.c) into `cs` whatever the frame says. The second variant then combines ring 3 with a kernel code segment, and the processor faults.
 
-The third has the kind of address that `sysretq` can't be trusted with. Either edit fails the check before the return, so the kernel leaves through `iretq`. That faults on the kernel's own stack, and Linux turns the fault into a signal for the program.
+The third variant has an address that is unsafe for `sysretq`. Both edits fail the check before the return, so the kernel uses `iretq`. The fault then arrives on the kernel's own stack, and Linux sends the program a signal.
 
-[[systems/operating-systems/kernels-and-processes/3-the-programming-interface|A new program starts]] the same way, by [[systems/operating-systems/concurrency/4-concurrency-and-threads#A stack for a thread that has never run|a return to a place it never left]]. The kernel fills in a set of registers that nobody saved and goes “back” to them. The small kernel's last act at boot is a `sysretq` to a program that has not yet made a call.
+[[systems/operating-systems/kernels-and-processes/3-the-programming-interface|A new program starts]] with the same kind of return. The kernel [[systems/operating-systems/concurrency/4-concurrency-and-threads#A stack for a thread that has never run|fills in a set of registers]] that were never saved and returns to them. The small kernel does this with a `sysretq` at the end of its boot.
 
 <details>
 <summary>What programs use upcalls for</summary>
@@ -164,45 +173,47 @@ The third has the kind of address that `sysretq` can't be trusted with. Either e
 | User-level exception handling | A language runtime handles processor exceptions itself. |
 | User-level resource allocation | A garbage collector is told when its memory allocation changes. |
 
-Unix signals resemble interrupts in the details too. There is a fixed set of types, each with a handler or a default action. A handler can have a stack of its own (`sigaltstack`). Its own type is blocked while it runs, and a program can mask others.
+Unix signals resemble interrupts in other details. There is a fixed set of types, each with a handler or a default action. A handler can have its own stack (`sigaltstack`). Its own type is blocked while it runs, and a program can mask others.
 
 </details>
 
 <a id="what-a-mode-transfer-costs"></a>
+<span id="what-a-crossing-costs"></span>
 
-## What a crossing costs
+## Cost of a mode transfer
 
-How many calls to an empty function fit in the cheapest call to the kernel? These are medians from one virtual machine with Linux 6.18.
+A minimal system call takes about as long as sixty calls to an empty function. These are medians from one virtual machine with Linux 6.18:
 
-| Operation | Ways in | Time |
+| Operation | Kernel entry | Time |
 | --- | --- | --- |
 | Call to an empty function | none | 1.0 ns |
 | `clock_gettime`, in user mode | none | 21 ns |
 | `getpid` | `syscall` | 61 ns |
 | `read` of 1 byte from `/dev/zero` | `syscall` | 91 ns |
 | `clock_gettime`, forced into the kernel | `syscall` | 105 ns |
-| First read of a new page | page fault | 384 ns |
+| First read of a new page | [[systems/operating-systems/memory/page-faults\|page fault]] | 384 ns |
 | Breakpoint, caught by an empty handler | trap, then `rt_sigreturn` | 959 ns |
 | `cpuid` | exit to the hypervisor | 6.96 µs |
 | `getpid`, the 32-bit way | `int $0x80` | 7.44 µs |
 
-About sixty fit. `getpid` does almost nothing once inside, so nearly all of its 61 ns is the crossing. Hence the second row: Linux maps a [small library](https://man7.org/linux/man-pages/man7/vdso.7.html) into every program that reads the clock without entering the kernel, in a fifth of the time.
+`getpid` does almost nothing in the kernel, so nearly all of its 61 ns is the transfer. To avoid this cost, Linux maps a [small library](https://man7.org/linux/man-pages/man7/vdso.7.html) into every program. The library reads the clock in user mode, in a fifth of the time.
 
-A signal costs much more than a call, because it enters the kernel twice and copies the saved registers, the wide vector ones too, out to the program's stack and back. [[systems/operating-systems/memory/page-faults|Page faults]] have a price list of their own.
+A signal costs more because it enters the kernel twice and copies the saved registers, including the wide vector ones, to the program's stack and back.
 
-The last two rows belong to the virtual machine, and their times to this one host. On Intel, `cpuid` always [[systems/operating-systems/virtualization/cpu|exits to the hypervisor]]. On `int $0x80`, Linux [asks the interrupt controller](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_32.c) whether the interrupt was a real one, and a hypervisor may have to answer that too. The similar times suggest it, but this wasn't checked.
+The last two rows are specific to this virtual machine and host. On Intel, `cpuid` always [[systems/operating-systems/virtualization/cpu|exits to the hypervisor]]. On `int $0x80`, Linux [queries the interrupt controller](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_32.c) whether the interrupt was a real one, and a hypervisor may have to handle that query. The similar times suggest that it does, but this wasn't checked.
 
-A loop also hides part of the cost, because it keeps the caches warm. After one `pwrite`, [a program took up to 14,000 cycles](http://www.usenix.org/events/osdi10/tech/full_papers/Soares.pdf) to get back to full speed on a Core i7 in a 2010 study.
+The measuring loops keep the caches warm, which hides part of the cost. In a 2010 study, [a program took up to 14,000 cycles](http://www.usenix.org/events/osdi10/tech/full_papers/Soares.pdf) to return to full speed on a Core i7 after one `pwrite`.
 
 <a id="virtual-machines"></a>
+<span id="a-kernel-under-a-kernel"></span>
 
-## A kernel under a kernel
+## Trap-and-emulate virtualization
 
-To run a second operating system as a guest, put its kernel in user mode. Now that kernel is the program, and the host must not trust it. When it tries to mask interrupts or change page tables, the instruction traps, and the host does the equivalent for the guest alone.
+A second operating system can run as a guest with its kernel in user mode, where the host treats it as an untrusted program. When the guest's kernel tries to mask interrupts or change page tables, the instruction traps, and the host performs the equivalent for the guest alone.
 
-This works only if every such instruction does trap, the condition that [Popek and Goldberg](https://doi.org/10.1145/361011.361073) stated in 1974. On the Pentium, [seventeen](https://www.usenix.org/legacy/events/sec2000/full_papers/robin/robin.pdf) did not. Ask `popf` to turn interrupts off in user mode and it leaves them on without a word, so the guest believes something false and the host never hears of it. `iret` ignores that flag in the same way.
+This works only if every such instruction traps, the condition that [Popek and Goldberg](https://doi.org/10.1145/361011.361073) stated in 1974. On the Pentium, [seventeen](https://www.usenix.org/legacy/events/sec2000/full_papers/robin/robin.pdf) did not. `popf` and `iret` ignore a change to the interrupt flag without an exception, so the host never handles it.
 
-Intel and AMD later gave the guest a ring 0 of its own. There `popf` changes the guest's interrupt flag and not the host's, and the processor exits to the host only for what the host must handle, as it does for `cpuid`. Before that, the silent instructions [[systems/operating-systems/virtualization/overview|had to be rewritten]], by the hypervisor as the guest ran or in the guest's own source.
+Intel and AMD later gave the guest its own ring 0. There `popf` changes the guest's interrupt flag instead of the host's, and the processor exits to the host only for what the host must handle, such as `cpuid`. Before that, the instructions that did not trap [[systems/operating-systems/virtualization/overview|had to be rewritten]], by the hypervisor as the guest ran or in the guest's own source.
 
 ## Exercises, chapter 2
 
@@ -211,7 +222,7 @@ Intel and AMD later gave the guest a ring 0 of its own. There `popf` changes the
 
 1. **Kernel stack on interrupt.** The processor switches to a kernel stack before it saves anything, so the program can neither misdirect the saved state nor change it.
 2. **Screen buffer protection.** A program that can write any pixel can imitate another program's window. One that can read any pixel sees what the others show.
-3. **Dropping one mechanism.** Without privileged instructions a program could turn off the other two. Without memory protection it could rewrite the kernel. Without a timer it could keep the processor for ever.
+3. **Dropping one mechanism.** Without privileged instructions a program could turn off the other two. Without memory protection it could rewrite the kernel. Without a timer it could keep the processor indefinitely.
 4. **Browser scripts.** Sandboxing, validation of the code before it runs, limits on resources, and a separate process with few rights.
 5. **From user to kernel.** Interrupts, exceptions and system calls.
 6. **From kernel to user.** Return from any of those three, start of a new process, switch to another process, delivery of an upcall.
@@ -220,7 +231,7 @@ Intel and AMD later gave the guest a ring 0 of its own. There `popf` changes the
 9. **x86 virtualization holes.** Some instructions act differently in user mode where they should trap. `popf` with the interrupt flag is the usual example.
 10. **Initial program counter.** The kernel writes it into the saved state that it “returns” to. For the kernel itself, the processor starts at a fixed address in the firmware.
 11. **Safe I/O for guests.** An I/O MMU [[systems/operating-systems/virtualization/io#Give the guest the real card|limits which memory a device can reach]]. Otherwise the hypervisor emulates the device or passes on each request.
-12. **System call against procedure call.** 61 ns against 1.0 ns, [measured above](#what-a-crossing-costs).
+12. **System call against procedure call.** 61 ns against 1.0 ns, [measured above](#cost-of-a-mode-transfer).
 13. **No trap instruction.** Any instruction that reliably raises an exception will do, such as an illegal one, with the call's number in a register.
 14. **No interrupts.** The kernel would run only when a program calls it or faults. A loop that does neither keeps the processor, so programs or their compiler would have to give it back.
 15. **Handling an interrupt.** Save the state, find the source, run its handler, restore the state.

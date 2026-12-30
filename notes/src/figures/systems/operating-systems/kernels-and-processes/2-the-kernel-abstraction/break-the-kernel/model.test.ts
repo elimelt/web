@@ -75,6 +75,6 @@ test("states from the text", () => {
 
 test("the built markup shows a kernel without its stack switch", () => {
   const html = render(kernel, tsv);
-  assert.match(html, /2 of 5 programs break in/);
+  assert.match(html, /2 of 5 attacks succeed/);
   assert.match(html, /admin=000000000020000b/);
 });
