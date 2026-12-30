@@ -1,5 +1,5 @@
 ---
-title: What a Llama-style model computes
+title: What a Llama-style model computes and what it costs
 aliases:
   - llm-serving-systems/transformers
 category: Machine Learning Systems
@@ -43,7 +43,7 @@ sources:
     type: code
 ---
 
-Llama 3 8B is 16 GB of numbers and a short text file, its config. From the file alone you can tell how many numbers there are, how much memory a conversation takes, and how much a GPU has to read to write one more token.
+Llama 3 8B is 16 GB of numbers and a short text file, its config. From the file alone you can tell how many numbers there are, how much memory a conversation takes, and how much a GPU has to read to write one more token, which limits how fast an answer can come.
 
 These are twelve of its lines.<Side>From [a public copy](https://huggingface.co/NousResearch/Meta-Llama-3-8B/blob/main/config.json), as Meta's own page asks for a login. The lines left out name the code that runs the model, the special tokens and settings that change nothing here.</Side> The width of the model (`hidden_size`), its number of layers and the format of its numbers (`torch_dtype`) scale nearly everything. Of the other nine lines, one sets the size of 70% of the weights. Change some numbers and find it.
 
@@ -53,7 +53,7 @@ These are twelve of its lines.<Side>From [a public copy](https://huggingface.co/
 
 It is `intermediate_size`. <Try on="file" do="intermediate_size=28672">Double it</Try>, and the model grows from 16.1 to 27.3 GB.
 
-The model keeps a vector of 4,096 numbers for each token, and each of its 32 layers adds to that vector twice. Attention adds something taken from earlier tokens. Then a feed-forward network adds something worked out from the token's own vector alone, with three matrices of 4,096 by 14,336:
+The model keeps a vector of 4,096 numbers for each token, and each of its 32 layers adds to that vector twice. Attention adds something taken from this token and the ones before it. Then a feed-forward network adds something worked out from the token's own vector alone, with three matrices of 4,096 by 14,336:
 
 $$
 \text{FFN}(x) = W_\text{down}\big(\text{SiLU}(W_\text{gate}\,x) \odot W_\text{up}\,x\big)
@@ -61,19 +61,21 @@ $$
 
 $W_\text{up}$ widens the vector to 14,336 numbers. $W_\text{gate}$ makes 14,336 more, which decide how much of each gets through, and $W_\text{down}$ brings the result back to 4,096. The arrangement is called SwiGLU.<Side>$\text{SiLU}(z) = z/(1+e^{-z})$ is close to $z$ for large $z$ and to 0 for very negative $z$. The [2017 transformer](/ml/deep-learning/encoder-decoder-transformers) had two matrices with ReLU between them.</Side>
 
-The three hold 176 million weights in each layer, where attention's four matrices hold 42 million. Attention comes to 17% of the model. The vocabulary takes the last 13%: one table gives each of the 128,256 tokens a vector to start from, and a second rates each token as the next one by the last layer's vector. With `tie_word_embeddings` set to true, <Try on="file" do="tie_word_embeddings=true">one table does both jobs</Try>.
+The three hold 176 million weights in each layer. Attention's four matrices hold 42 million, 17% of the model. The vocabulary takes the last 13%: one table gives each of the 128,256 tokens a vector to start from, and a second rates each token as the next one by the last layer's vector. With `tie_word_embeddings` set to true, one table does both jobs.
 
 ## Self-attention
 
-Attention multiplies a token's vector by three matrices to make a query, a key and a value. The query is compared with the key of every token so far, [but of none that comes later](/ml/deep-learning/decoder-only-transformers), and each dot product is a score. [Softmax](/ml/serving-systems/attention-kernels) turns the scores into shares that add up to 1. The values, mixed in those shares, are what attention adds to the token. A key that scores higher takes from the others.
+Three matrices turn each token's vector into a query, a key and a value. The dot product of a query and a key is a score. A token's query gets one with its own key and with that of every token before it, [but with none that comes later](/ml/deep-learning/decoder-only-transformers).
 
-Several heads do this side by side, each with its own part of the numbers, and a fourth matrix combines their results. Llama 3 8B splits its 4,096 numbers into 32 query heads of 128, but makes only 8 heads of keys and values. Each of those serves four query heads, which is called [grouped-query attention](https://arxiv.org/abs/2305.13245).
+[Softmax](/ml/serving-systems/attention-kernels) turns the scores into shares that add up to 1. The result is the average of the values, weighted by those shares.
+
+Several heads do this side by side, each with shorter queries, keys and values of its own. Their results are put end to end, and a fourth matrix turns them into what attention adds to the token's vector. Llama 3 8B has 32 query heads but only 8 heads of keys and values, each serving four of the queries. This is called [grouped-query attention](https://arxiv.org/abs/2305.13245).
 
 ## KV cache
 
-A token's key and value never change once they are made, because no token looks ahead. They are also all that later tokens take from it. A server therefore keeps them, and each new token computes only its own.
+A token's key and value never change once they are made, because no token looks ahead. They are also all that later tokens take from it, which is why a server keeps them.
 
-What it keeps for one token follows from four numbers, times two for a key and a value:
+Four numbers, times two for a key and a value, give the size for one token. The width of a head has no line in the file: it is `hidden_size` / `num_attention_heads`, here 4,096 / 32 = 128.
 
 $$
 \begin{aligned}
@@ -82,29 +84,29 @@ $$
 \end{aligned}
 $$
 
-The last 2 is `torch_dtype`: a bfloat16 number takes two bytes. A conversation of 4,096 tokens holds 0.54 GB, and only [the part where two conversations begin alike](/ml/serving-systems/prefix-caching) can serve both.
+The last 2 is `torch_dtype`: a bfloat16 number takes two bytes. A conversation of 4,096 tokens holds 0.54 GB. Where two conversations [begin alike](/ml/serving-systems/prefix-caching), one copy of that part can serve both.
 
-Suppose every query head had its own keys and values again, as in Llama 2 7B. Would that cost more in weights, or in cache?
+Give every query head its own keys and values, as in Llama 2 7B. Does that cost more in weights, or in cache?
 
-<Try on="file" do="num_key_value_heads=32">With 32 key-value heads</Try> the weights grow by 10%. The keys and values of the eight conversations grow four times, from 4.3 to 17.2 GB, about as much as the weights. Sharing them costs little: a large T5 model converted to eight groups averaged [47.1 over seven language tasks](https://arxiv.org/abs/2305.13245), and the original 47.2.
+<Try on="file" do="num_key_value_heads=32">With 32 key-value heads</Try> the weights grow by 10%. The keys and values of the eight conversations grow four times, from 4.3 to 17.2 GB, about as much as the weights.
+
+Sharing them costs little quality. A T5 model cut to eight key-value heads, then trained for another 5% of its pre-training steps, averaged [47.1 out of 100 over seven language tasks](https://arxiv.org/abs/2305.13245). Before the cut it had 47.2.
 
 ## The lines that weigh nothing
 
-Double `max_position_embeddings`, the longest text the model was made for, and no square moves. The same goes for `rope_theta` and `rms_norm_eps`. Like `hidden_act`, which names the SiLU above, they say how to compute and not how much to store.
+Double `max_position_embeddings`, the longest text the model was made for, and no square moves. Like `rope_theta`, `rms_norm_eps` and `hidden_act`, which names the SiLU above, it says how to compute and not how much to store.
 
-`rms_norm_eps` is the $\epsilon$ of a step before each attention and each feed-forward network. It scales a copy of the vector to a standard size, so that only the direction of the vector matters and not its length:
+`rms_norm_eps` is the $\epsilon$ of a step before each attention and each feed-forward network. It scales a copy of the vector to a standard size, so that only its direction matters, and multiplies it by learned gains $g$:
 
 $$
 \text{RMSNorm}(x) = \frac{x}{\sqrt{\tfrac{1}{n}\sum_i x_i^2 + \epsilon}} \odot g
 $$
 
-The gains $g$ are learned: 65 vectors, two for each layer and one after the last, make half a megabyte.
-
 ### Rotary positional encoding
 
 Nothing so far tells attention how far back a token stands. RoPE, rotary position encoding, turns each query and key by an angle that grows with the position. The 128 numbers of a head are taken as 64 pairs, and each pair is a point on a plane, like the tip of a clock hand. Every hand has its own speed, and `rope_theta` sets how slow the slowest ones are.
 
-Here are four of the 64. The query and the key start as the same vector, with all hands equally long. Any angle between the <Key c="green">key's hand</Key> and the query's comes from their distance.
+Here are four of the 64, for a query and a <Key c="green">key</Key> that are the same vector. Before turning, their hands point the same way, and all are equally long.
 
 <RopeHands id="hands" />
 
@@ -117,21 +119,30 @@ q_m \cdot k_n = \sum_{j=0}^{63} |q_j|\,|k_j| \cos\big(\varphi_j + (m - n)\,\thet
 \end{gathered}
 $$
 
-Here $\varphi_j$ is the angle before turning. The positions, $m$ of the query and $n$ of the key, appear only as $m - n$.<Side>Meta's code pairs neighbouring numbers. Hugging Face's pairs number $j$ with $j + 64$, and the weights it publishes have their rows reordered to match.</Side>
+Here $\varphi_j$ is the angle between the two hands before turning, which was zero in the figure. The positions, $m$ of the query and $n$ of the key, appear only as $m - n$.<Side>Meta's code pairs neighbouring numbers. Hugging Face's pairs number $j$ with $j + 64$, and the weights it publishes have their rows reordered to match.</Side>
 
-<Try on="hands" do="key=100, query=101">A distance of one token</Try> puts the fastest hands 57 degrees apart and those of pair 16 only 2 degrees. The slowest seem to stand still at every distance drawn here, as they are for telling apart far longer ones. Llama 2 had a `rope_theta` of 10,000, and its slowest hand took 54,000 tokens for a turn. Meta raised it to 500,000 [to support longer texts](https://arxiv.org/abs/2407.21783).
+<Try on="hands" do="key=100, query=101">A distance of one token</Try> puts the fastest hands 57 degrees apart and those of pair 16 only 2 degrees. Slower hands tell longer distances apart, and the last ones hardly turn at all within the 8,192 tokens this model was made for. In Llama 2, with a `rope_theta` of 10,000, the slowest hand took 54,000 tokens for a turn and not 2.6 million. Meta raised it to 500,000 [to support longer texts](https://arxiv.org/abs/2407.21783).
 
-A key's angle depends on its own position alone, so a key can be stored already turned, and turned further if its text moves. Even so, [a cache](/ml/serving-systems/prefix-caching) can't reuse a sentence in a new place and get the same result. From the second layer on, its keys and values were made with the text that stood before it.
+A key's angle depends on its own position alone, so a key can be stored already turned. It could be turned further if its text moved, but [a cache](/ml/serving-systems/prefix-caching) still can't reuse a sentence in a new place and get the same result. From the second layer on, its keys and values were made with the text that stood before it.
 
 ## Shared or private
 
-To write one more token, a GPU reads the weights and that conversation's keys and values. Of the 16.1 GB of weights it reads 15.0, because from the first vocabulary table it needs a single row. At the 3.35 TB/s of [an H100's memory](/ml/serving-systems/performance-modeling), the weights alone take at least 4.5 ms.
+To write one more token, a GPU reads the weights, all but the first vocabulary table, and that conversation's keys and values. The reading sets the time. While an H100 reads one weight from [its memory](/ml/serving-systems/performance-modeling), it could do about 590 multiplications and additions, and a token needs two.
 
-<Try on="file" do="conversations=1">One conversation</Try> needs 15.5 GB read for its next token. <Try on="file" do="conversations=8">Eight</Try> need 19.3 GB for eight tokens, or 2.4 GB each. The GPU reads a weight once and multiplies the vectors of all eight by it, which is why servers [batch](/ml/serving-systems/batching). Keys and values are never shared this way: a query only meets those of its own conversation.
+When several conversations take the step together, each weight is still read once and used for all of them. These have 4,096 tokens each and nothing in common:
 
-At <Try on="file" do="conversations=28">28 conversations</Try> of 4,096 tokens, 115,000 tokens in all, half of what is read is keys and values, and a new token costs 1.07 GB. More conversations can't bring that below 0.54 GB, the token's own cache. They also have to fit: <Try on="file" do="conversations=119">119</Try> fill the H100's 80 GB, with [no room left to work in](/ml/serving-systems/memory-management).
+| Conversations | GB of weights | GB of keys and values | GB read for each token | Time in ms, at least |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 15.0 | 0.5 | 15.5 | 4.6 |
+| 8 | 15.0 | 4.3 | 2.4 | 5.8 |
+| 28 | 15.0 | 15.0 | 1.1 | 9.0 |
+| 119 | 15.0 | 63.9 | 0.7 | 23.6 |
 
-[Speculative decoding](/ml/serving-systems/speculative-decoding) gets several tokens out of one reading, of weights and cache alike. [Quantization](/ml/serving-systems/quantization) can make either one smaller. The number of key-value heads was settled when the model was trained.
+Eight tokens take only a quarter more time than one, which is why servers [batch](/ml/serving-systems/batching). Keys and values gain nothing from it, as each query meets only those of its own conversation.
+
+Beyond 115,000 tokens in all, about the 28 conversations here, more keys and values are read than weights. A larger batch then helps less and less, as no token gets below the 0.54 GB of its own conversation. With the weights, 119 conversations fill the H100's 80 GB, with [no room left to work in](/ml/serving-systems/memory-management).
+
+[Speculative decoding](/ml/serving-systems/speculative-decoding) can get several tokens out of one reading, and [quantization](/ml/serving-systems/quantization) stores weights, or keys and values, in fewer bits. Fewer key-value heads would shrink the cache too, but as with T5, that takes more training.
 
 ## A program that reads the file
 
@@ -142,8 +153,6 @@ The file names the code that runs the model, `LlamaForCausalLM`, but doesn't con
 <Try on="code" do="38-43">Keys are turned and then stored</Try>, and <Try on="code" do="45">each key-value head is repeated</Try> for the query heads that share it. <Try on="code" do="46">The first `einsum`</Try> takes every query `q` and key `k` of a head `h`, multiplies their `n` numbers and adds them up. <Try on="code" do="47">The division</Try> keeps the scores of wide heads from being larger than those of narrow ones, and <Try on="code" do="48-49">what lies ahead is hidden</Try> when several tokens run at once.
 
 On random weights in six shapes, the scores agree with those of Hugging Face's code to five decimal places. With stories260K, a tiny model that writes children's stories, the program writes the same words as [llama2.c](https://github.com/karpathy/llama2.c).
-
-To run Llama 3 8B itself, first convert its weights to float32, as NumPy has no bfloat16. You also need the tokenizer, a third file, to turn text into token numbers and back. A config with something in `rope_scaling`, such as Llama 3.1's, asks for a step that this program doesn't have.
 
 <details>
 <summary>The rest of the program</summary>
@@ -165,10 +174,10 @@ To run Llama 3 8B itself, first convert its weights to float32, as NumPy has no 
 | Key-value heads | 32 | 8 | 8 | 8 |
 | Feed-forward width | 11,008 | 28,672 | 14,336 | 28,672 |
 | Vocabulary | 32,000 | 32,000 | 128,256 | 128,256 |
-| Parameters, millions | 6,738 | 68,977 | 8,030 | 70,554 |
+| Weights, millions | 6,738 | 68,977 | 8,030 | 70,554 |
 | Share in feed-forward | 64% | 82% | 70% | 80% |
-| Weights, 2 bytes each | 13.5 GB | 138.0 GB | 16.1 GB | 141.1 GB |
-| Keys and values for a token | 512 KiB | 320 KiB | 128 KiB | 320 KiB |
+| GB of weights, 2 bytes each | 13.5 | 138.0 | 16.1 | 141.1 |
+| Keys and values for a token, KiB | 512 | 320 | 128 | 320 |
 | Tokens whose keys and values equal the weights read | 25,205 | 419,400 | 114,516 | 424,213 |
 
 </details>

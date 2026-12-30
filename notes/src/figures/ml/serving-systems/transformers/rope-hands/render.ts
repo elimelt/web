@@ -12,6 +12,13 @@ export const turnsIn = (j: number): string => {
   return p < 10 ? p.toFixed(1) : p < 1e6 ? count(Math.round(p)) : `${(p / 1e6).toFixed(1)} million`;
 };
 
+/** The smaller angle between the two hands of pair j, in degrees. */
+export const apart = (j: number, s: State): number => {
+  const turns = ((s.query - s.key) * theta(j)) / (2 * Math.PI);
+  return Math.abs(turns - Math.round(turns)) * 360;
+};
+const degrees = (x: number): string => (x === 0 ? "0" : x < 0.1 ? "&lt;0.1" : x < 10 ? x.toFixed(1) : `${Math.round(x)}`);
+
 function dial(j: number, s: State): string {
   const k = s.key * theta(j);
   const q = s.query * theta(j);
@@ -24,7 +31,7 @@ function dial(j: number, s: State): string {
 }
 
 export const dials = (s: State): string =>
-  SHOWN.map((j) => `<div class="rh-dial">${dial(j, s)}<span><i>j</i> = ${j}<br>a turn in<br><b>${turnsIn(j)}</b> tokens</span></div>`).join("");
+  SHOWN.map((j) => `<div class="rh-dial">${dial(j, s)}<span><i>j</i> = ${j}<br><b>${degrees(apart(j, s))}°</b> apart<br>a turn in<br>${turnsIn(j)} tokens</span></div>`).join("");
 
 export const readout = (s: State): string =>
   `Distance <b>${s.query - s.key}</b>, score <b>${match(s.query - s.key).toFixed(2)}</b> <span class="rh-of">where 1 is all ${HALF} pairs of hands in line</span>`;

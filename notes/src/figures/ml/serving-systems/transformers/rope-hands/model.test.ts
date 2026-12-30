@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HALF, LAST, OPENING, match, moveBoth, moveKey, moveQuery, period, turn, type State } from "./model.ts";
-import { dials, readout, render, turnsIn } from "./render.ts";
+import { apart, dials, readout, render, turnsIn } from "./render.ts";
 
 const dot = (a: number[], b: number[]) => a.reduce((s, x, i) => s + x * b[i], 0);
 // Any vector whose 64 hands have length 1.
@@ -17,6 +17,16 @@ test("the text: moving both keeps the score, periods, where the score goes", () 
   assert.deepEqual([0, 16, 32, 63].map(turnsIn), ["6.3", "167", "4,443", "2.6 million"]);
   assert.equal(Array.from({ length: HALF }, (_, j) => j).filter((j) => period(j) < 8192).length, 35);
   assert.equal(match(0), 1);
+  const one = [0, 16].map((j) => Math.round(apart(j, { key: 100, query: 101 })));
+  assert.deepEqual(one, [57, 2]);
+});
+
+test("the angle on a dial is the one the cosine sees", () => {
+  for (const query of [101, 140, 333, 511]) {
+    const s = { key: 100, query };
+    const sum = Array.from({ length: HALF }, (_, j) => Math.cos((apart(j, s) * Math.PI) / 180)).reduce((a, b) => a + b);
+    assert.ok(Math.abs(sum / HALF - match(query - 100)) < 1e-9);
+  }
 });
 
 test("a query never stands before its key, and nothing leaves the line", () => {

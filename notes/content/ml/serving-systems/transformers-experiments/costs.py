@@ -25,8 +25,10 @@ PUBLISHED = {
     "Llama 3 8B": 16_060_522_496,
     "Llama 3 70B": 141_107_412_992,
 }
-# NVIDIA's data sheet for the SXM module: bytes read a second, bytes held.
+# NVIDIA's data sheet for the SXM module: bytes read a second, 16-bit
+# operations a second (dense, half of the 1,979 trillion it lists), bytes held.
 H100_BYTES = 3.35e12
+H100_OPS = 989e12
 H100_HOLDS = 80e9
 
 
@@ -75,9 +77,10 @@ def main():
         print(f"   {what}: {r['total'] / 1e9:.1f} GB ({r['total'] / cost(*base)['total'] - 1:+.1%}), {r['kv'] / 1024:g} KiB a token")
     r = cost(*base)
     print("\nOne step of Llama 3 8B, 4,096 tokens in each conversation")
-    for n in (1, 8, 28, 64):
+    for n in (1, 8, 28, 119):
         kv = n * 4096 * r["kv"]
         print(f"   {n} conversations: weights {r['read'] / 1e9:.1f} GB + K,V {kv / 1e9:.2f} GB = {(r['read'] + kv) / 1e9:.1f} GB, {(r['read'] + kv) / n / 1e9:.2f} GB a token, at least {(r['read'] + kv) / H100_BYTES * 1e3:.2f} ms")
+    print(f"   while it reads one 2-byte weight, an H100 could do {2 / H100_BYTES * H100_OPS:.0f} operations")
     print(f"   weights and K,V fill {H100_HOLDS / 1e9:.0f} GB at {(H100_HOLDS - r['total']) / (4096 * r['kv']):.1f} conversations")
     c = cost(4096, 32, 32, 32, 14336, 128256, False)
     print(f"   8 conversations, 32 key-value heads: weights {c['total'] / 1e9:.1f}, K,V {8 * 4096 * c['kv'] / 1e9:.1f} GB")
