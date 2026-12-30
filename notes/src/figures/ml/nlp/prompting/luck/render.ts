@@ -15,10 +15,10 @@ function row(which: "old" | "new", fixed: number, broke: number): string {
   return `<svg viewBox="0 0 ${QUESTIONS * 12} 22" aria-hidden="true">${marks}</svg>`;
 }
 
+const head = (name: string, right: number): string => `<p class="pl-head"><span>${name} prompt</span><b>${right} right</b></p>`;
+
 export function rowsHtml(fixed: number, broke: number): string {
-  const after = RIGHT_BEFORE + fixed - broke;
-  return `<span class="pl-name">Old</span>${row("old", fixed, broke)}<b>${RIGHT_BEFORE} right</b>
-<span class="pl-name">New</span>${row("new", fixed, broke)}<b>${after} right</b>`;
+  return head("Old", RIGHT_BEFORE) + row("old", fixed, broke) + row("new", fixed, broke) + head("New", RIGHT_BEFORE + fixed - broke);
 }
 
 // The plot runs from MOST broken to MOST fixed; stacks of three dots a row.
@@ -44,24 +44,30 @@ export function dotsHtml(fixed: number, broke: number): string {
   const left = x(net - 1);
   const side = net > 9 ? "pl-flip" : "";
   return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="pl-zero" d="M${x(0)} 0V${H}"/><path class="pl-mark" d="M${left} 0V${H}"/><path class="pl-base" d="M0 ${H - 0.5}H${W}"/>${dots}</svg>
-<span class="pl-here ${side}" style="left:${((left / W) * 100).toFixed(2)}%">yours, ${signed(net)}, or better</span>`;
+<span class="pl-here ${side}" style="left:${((left / W) * 100).toFixed(2)}%">${signed(net)} like yours, or better</span>`;
 }
 
 export function verdict(fixed: number, broke: number): string {
   if (!fixed && !broke) return "The prompts never disagree, so these questions can't tell them apart.";
   const p = 100 * luck(fixed, broke);
   const often = p >= 99.5 ? "Nearly all" : p < 0.5 ? "Fewer than 1 in 200" : `<b class="pl-n">${Math.round(p)}</b> of the 100`;
-  return `${often} come out at least as good as yours, by luck alone.`;
+  return `${often} replays do at least as well as yours, by luck alone.`;
 }
 
 const counter = (name: string, word: string, value: number): string =>
-  `<span class="pl-count pl-c-${name}"><button type="button" data-step="${name} -1" aria-label="One fewer ${word}" disabled>−</button><output data-part="${name}">${value}</output><button type="button" data-step="${name} 1" aria-label="One more ${word}" disabled>+</button> ${word}</span>`;
+  `<span class="pl-count pl-c-${name}">${word} <button type="button" data-step="${name} -1" aria-label="${word}: one fewer" disabled>−</button><output data-part="${name}">${value}</output><button type="button" data-step="${name} 1" aria-label="${word}: one more" disabled>+</button></span>`;
+
+// Net changes under the plot, each below its own stack of dots.
+const TICKS = [-20, -10, 0, 10, 20];
+const axis = TICKS.map((t) => `<span style="left:${((x(t) / W) * 100).toFixed(2)}%">${signed(t)}</span>`).join("");
 
 export function render(fixed = 12, broke = 7): string {
-  return `<div class="pl-rows" data-part="rows">${rowsHtml(fixed, broke)}</div>
-<div class="pl-counts">${counter("broke", "broken", broke)}${counter("fixed", "fixed", fixed)}</div>
-<p class="pl-ask">A hundred replays with two equally good prompts, where a coin decides each question they disagree on:</p>
+  return `<div data-part="rows">${rowsHtml(fixed, broke)}</div>
+<p class="pl-key">Each column is one of 50 questions: filled if answered right, empty if wrong.</p>
+<div class="pl-counts">${counter("broke", "Broken", broke)}${counter("fixed", "Fixed", fixed)}</div>
+<p class="pl-ask">Now suppose the prompts are equally good, and a coin decides each question they disagree on. Here are 100 such replays, one dot each:</p>
 <div class="pl-plot" data-part="dots">${dotsHtml(fixed, broke)}</div>
-<div class="pl-axis"><span>more broken</span><span style="left:50%">no change</span><span>more fixed</span></div>
+<div class="pl-axis" aria-hidden="true">${axis}</div>
+<p class="pl-unit">Right answers gained or lost</p>
 <p class="pl-verdict" data-part="verdict" aria-live="polite">${verdict(fixed, broke)}</p>`;
 }

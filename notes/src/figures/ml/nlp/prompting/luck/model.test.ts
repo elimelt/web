@@ -15,6 +15,7 @@ test("luck agrees with counting every sequence of tosses", () => {
 });
 
 test("the numbers in the text", () => {
+  assert.ok(2 * luck(11, 3) > 0.05 && 2 * luck(12, 3) < 0.05);
   assert.equal(luck(12, 7).toFixed(2), "0.18");
   assert.equal(luck(5, 0), 1 / 32);
   assert.ok(luck(9, 3) > 0.05 && luck(10, 3) < 0.05);

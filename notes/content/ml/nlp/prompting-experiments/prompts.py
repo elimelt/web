@@ -7,53 +7,60 @@ from math import comb
 
 
 def few_shot(instruction, examples, query):
-    parts = [f"<instructions>\n{instruction}\n</instructions>"]
+    parts = [f"<instructions>\n{instruction}\n"
+             "</instructions>"]
     for x, y in examples:
-        parts.append(
-            f"<example>\nInput: {x}\nOutput: {y}\n</example>")
+        parts.append(f"<example>\nInput: {x}\n"
+                     f"Output: {y}\n</example>")
     parts.append(f"Input: {query}\nOutput:")
     return "\n\n".join(parts)
 
 
 REVIEWS = few_shot(
-    "Classify the sentiment of the review"
-    " as positive or negative.",
+    "Classify the sentiment of the review\n"
+    "as positive or negative.",
     [("The battery lasts two days.", "positive"),
-     ("It stopped charging after a week.", "negative")],
+     ("It died after a week.", "negative")],
     "The screen scratches easily.",
 )
 
 
 ONLY_THESE = (
-    "Answer using only the passages above and cite them"
-    " by number. If they do not contain the answer, say so.")
+    "Answer using only the passages above"
+    " and cite them by number. If they do"
+    " not contain the answer, say so.")
 
 
-def with_passages(question, passages, rule=ONLY_THESE):
-    numbered = [f"[{i}] {p}" for i, p in enumerate(passages, 1)]
-    return "\n\n".join(
-        [*numbered, f"Question: {question}\n{rule}\nAnswer:"])
+def with_passages(question, passages):
+    numbered = [f"[{i}] {p}" for i, p
+                in enumerate(passages, 1)]
+    ask = (f"Question: {question}\n"
+           f"{ONLY_THESE}\nAnswer:")
+    return "\n\n".join([*numbered, ask])
 
 
 TENNIS = """\
-Q: Roger has 5 tennis balls. He buys 2 more cans of
-tennis balls. Each can has 3 tennis balls. How many
-tennis balls does he have now?
-A: Roger started with 5 balls. 2 cans of 3 tennis
-balls each is 6 tennis balls. 5 + 6 = 11.
-The answer is 11."""
+Q: Roger has 5 tennis balls. He buys 2 more
+cans of tennis balls. Each can has 3 tennis
+balls. How many tennis balls does he have
+now?
+A: Roger started with 5 balls. 2 cans of 3
+tennis balls each is 6 tennis balls.
+5 + 6 = 11. The answer is 11."""
 
 
 def worked_steps(problem, exemplars=(TENNIS,)):
-    return "\n\n".join([*exemplars, f"Q: {problem}\nA:"])
+    ask = f"Q: {problem}\nA:"
+    return "\n\n".join([*exemplars, ask])
 
 
 def step_by_step(problem, generate):
-    prompt = f"Q: {problem}\nA: Let's think step by step."
+    prompt = (f"Q: {problem}\n"
+              "A: Let's think step by step.")
     steps = generate(prompt)
     return generate(
-        f"{prompt} {steps}\n"
-        "Therefore, the answer (arabic numerals) is")
+        f"{prompt} {steps}\nTherefore, the"
+        " answer (arabic numerals) is")
 
 
 DEMO = """\
@@ -65,26 +72,27 @@ Follow up: At what age did Alan Turing die?
 Intermediate answer: Alan Turing died at age 41.
 So the final answer is: Muhammad Ali"""
 
+LOOKUP = "Intermediate answer:"
 FINAL = "So the final answer is:"
 
 
 def self_ask(question, generate, search, hops=4):
     text = (f"{DEMO}\n\nQuestion: {question}\n"
             "Are follow up questions needed here:")
-    for _ in range(hops):
-        out = generate(text, stop=["Intermediate answer:"])
+    for hop in range(hops + 1):
+        out = generate(text, stop=[LOOKUP])
         text += out
         if FINAL in out:
-            return out.split(FINAL)[-1].strip()
-        if "Follow up:" not in out:
+            rest = out.split(FINAL, 1)[1]
+            return rest.strip().split("\n")[0]
+        if "Follow up:" not in out or hop == hops:
             return None
         asked = out.split("Follow up:")[-1].strip()
-        text += f"Intermediate answer: {search(asked)}\n"
-    return None
+        text += f"{LOOKUP} {search(asked)}\n"
 
 
 def critique(prompt, failures):
-    # failures: (input, output, expected), all wrong
+    # failures: (input, output, expected)
     shown = "\n\n".join(
         f"Input: {x}\nOutput: {y}\nExpected: {e}"
         for x, y, e in failures)
@@ -96,12 +104,13 @@ It produced these incorrect outputs:
 
 {shown}
 
-List the weaknesses of the prompt that could explain
-these errors. Then write an improved prompt that fixes
-them."""
+List the weaknesses of the prompt that
+could explain these errors. Then write an
+improved prompt that fixes them."""
 
 
 def luck(fixed, broke):
-    # Chance that a fair coin does at least this well.
+    # How often a fair coin does as well.
     n = fixed + broke
-    return sum(comb(n, k) for k in range(fixed, n + 1)) / 2**n
+    ways = range(fixed, n + 1)
+    return sum(comb(n, k) for k in ways) / 2**n
