@@ -5,20 +5,22 @@ python3 chain.py > chain.txt      (about two minutes; also writes chain.json, wh
 import json
 from hashlib import sha1
 from math import sqrt
+from statistics import mean, stdev
 
 calls = 0
 
 
-def name(text, digits):
+def cut(text, digits):
     global calls
     calls += 1
     return sha1(b"blob %d\0%s" % (len(text), text.encode())).hexdigest()[:digits]
 
 
-def walk(start, digits):
+def walk(start, digits, prefix=""):
     """The program collide.py, with its steps counted."""
     global calls
     calls = 0
+    name = lambda text, digits: cut(prefix + text, digits)
     slow = name(start, digits)
     fast = name(slow, digits)
     first = 1
@@ -38,7 +40,7 @@ def walk(start, digits):
 
 # The drawing: every name of the chain, found by storing them all.
 chain = ["notes"]
-while (x := name(chain[-1], 2)) not in chain:
+while (x := cut(chain[-1], 2)) not in chain:
     chain.append(x)
 entrance = chain.index(x)
 small = walk("notes", 2)
@@ -49,9 +51,30 @@ print(small)
 with open("chain.json", "w") as f:
     json.dump({"chain": chain, "entrance": entrance, "met": small["met"]}, f)
 
-runs = [walk(f"seed-{i}!", 5)["hashes"] for i in range(1500)]
-mean = sum(runs) / len(runs)
-print(f"five digits, 1,500 starts: {mean:,.0f} hashes on average, {mean / 4**5:.2f} sqrt N; for 12 digits that makes {mean / 4**5 * 4**12 / 1e6:.0f} million")
+
+def average_hashes(N):
+    """Exact average for a random map: the chain has m different names, and the next one equals the t-th."""
+    total, differ = 0.0, 1.0
+    for m in range(1, N + 1):
+        differ *= (N - m + 1) / N
+        if differ < 1e-15:
+            break
+        for t in range(1, m + 1):
+            loop = m - t + 1
+            meet = -(-t // loop) * loop  # the first whole number of rounds that is at least t
+            total += differ / N * (2 + 3 * (meet - 1) + 2 * t)
+    return total
+
+
+for N in (256, 4096, 16**4):
+    print(f"N = {N:,}: {average_hashes(N) / sqrt(N):.4f} sqrt N hashes on average, exactly")
+share = average_hashes(16**4) / 16**2
+print(f"for 12 digits that makes {share * 4**12 / 1e6:.0f} million")
+
+# The same by running it. Starts that share one map fall into the same few loops,
+# so each run gets a map of its own: every file begins with the number of the run.
+runs = [walk("start!", 4, f"{i}:")["hashes"] / 4**4 for i in range(20000)]
+print(f"four digits, 20,000 maps: {mean(runs):.2f} +- {stdev(runs) / sqrt(len(runs)):.2f} sqrt N")
 
 big = walk("birthday-problem", 12)
 print("twelve digits from 'birthday-problem':", big)

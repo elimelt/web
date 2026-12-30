@@ -178,6 +178,13 @@ for squares in (43, 100):
     sim = (counts * (counts - 1) // 2).sum(1)
     print(f"simulated {N}, 43 aimed at {squares} squares: more than 2 sd above in {np.mean(sim - e > 2 * s):.3f}")
 
+# half of all bombs within 12.5 km (Evans and Delaney): a circular normal with that median radius, Clarke's 12 by 12 km in its middle
+sigma = 12.5 / sqrt(2 * log(2))
+side = np.arange(24) * 0.5 - 5.75
+gx, gy = np.meshgrid(side, side)
+w = np.exp(-(gx**2 + gy**2) / (2 * sigma**2))
+print(f"normal scatter: standard deviation {sigma:.1f} km, corner against center {exp(-72 / (2 * sigma**2)):.3f}, expected pairs {comb(bombs, 2) * ((w / w.sum()) ** 2).sum():.1f} instead of {e:.1f}")
+
 head("java.util.HashMap")
 print("comment, load 0.5:", [f"{poi(k, 0.5):.8f}" for k in range(9)])
 L = 75344 / 131072
@@ -187,6 +194,7 @@ print("expected bins:", [round(bins * poi(k, L), 1) for k in range(8)])
 print("8 or more at load 0.5, 0.575, 0.75:", [f"{stats.poisson.sf(7, x):.2e}" for x in (0.5, L, 0.75)])
 print("9 or more at load 0.5, 0.575, 0.75:", [f"{stats.poisson.sf(8, x):.2e}" for x in (0.5, L, 0.75)])
 print(f"some bin of 9+ among 2^20 bins at load 0.75: {1 - exp(-(2**20) * stats.poisson.sf(8, 0.75)):.3f}")
+print(f"some bin of 9+ among 2^10 bins at load 0.75: {1 - exp(-(2**10) * stats.poisson.sf(8, 0.75)):.5f}")
 print("expected bins of 9+ in this table", f"{bins * stats.poisson.sf(8, L):.5f}")
 print("P(fullest bin holds k), bins taken as independent:", {k: round(exp(-bins * stats.poisson.sf(k, L)) - exp(-bins * stats.poisson.sf(k - 1, L)), 3) for k in range(5, 9)})
 print("ratio 9+ at 0.75 to 0.5", round(stats.poisson.sf(8, 0.75) / stats.poisson.sf(8, 0.5), 1))

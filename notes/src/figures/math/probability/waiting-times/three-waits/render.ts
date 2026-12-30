@@ -15,7 +15,7 @@ export function path(curve: number[][]): string {
 }
 
 const curves = [
-  { key: "repeat", cls: "blue", name: "two hashes that begin alike", at: [2.85, 0.0032] },
+  { key: "repeat", cls: "blue", name: "two hashes that begin alike", at: [2.5, 0.0032] },
   { key: "zeros", cls: "ink", name: "a hash with ten zero bits", at: [3.2, 0.0045] },
   { key: "commits", cls: "orange", name: "the next commit to CPython", at: [3.15, 0.125] },
 ] as const;
