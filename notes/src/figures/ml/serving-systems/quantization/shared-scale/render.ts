@@ -1,4 +1,4 @@
-// Markup for the shared-scale figure: one row a word, one cell for every 8
+// Markup for the shared-scale figure: one row a token, one cell for every 8
 // channels, blue for what rounding kept and blank for what it turned into zero.
 
 import { count, esc } from "#lib/format.ts";
@@ -7,7 +7,7 @@ import { CHANNELS, LOUD, MAX_OUT, WORDS, type Layer, type View } from "./model.t
 const BIN = 8;
 const ROW = 10;
 const LEVELS = 6;
-const FLOOR = 0.4;
+const FLOOR = 0.6;
 const LOUD_WIDTH = 22;
 
 /** 0 to 1, how dark a number is drawn: its size on a log scale from 1/32 to 32. */
@@ -81,7 +81,7 @@ export function bars(v: View): string {
 export function readout(v: View): string {
   const n = v.scales;
   const per = v.bits < 8.05 ? "8" : v.bits.toFixed(1).replace(/\.0$/, "");
-  return `<b>${count(n)} ${n === 1 ? "scale" : "scales"}</b>, ${per} bits a number. The 22 other words are <b>${percent(v.quiet)}</b> wrong on average, “the” ${percent(v.error[LOUD[0]])} and the comma ${percent(v.error[LOUD[1]])}.${v.taken.length ? ` ${v.taken.length === 1 ? "One number is" : `${v.taken.length} numbers are`} kept apart in full. <button type="button" name="back">Put back</button>` : ""}`;
+  return `<b>${count(n)} ${n === 1 ? "scale" : "scales"}</b>, ${per} bits a number. The 22 other tokens are <b>${percent(v.quiet)}</b> wrong on average, “the” ${percent(v.error[LOUD[0]])} and the comma ${percent(v.error[LOUD[1]])}.${v.taken.length ? ` ${v.taken.length === 1 ? "One number is" : `${v.taken.length} numbers are`} kept apart in full. <button type="button" name="back">Put back</button>` : ""}`;
 }
 
 export const wordsLabel = (n: number): string => (n === 24 ? "all 24" : String(n));
@@ -90,10 +90,10 @@ export const channelsLabel = (n: number): string => (n === 2048 ? "all 2,048" : 
 export function render(L: Layer, v: View): string {
   const slider = (name: string, label: string, stops: number[], value: string) =>
     `<label><span>${label} <output name="${name}-out">${value}</output></span><input type="range" name="${name}" min="0" max="${stops.length - 1}" step="1" value="0" aria-valuetext="${value}" disabled></label>`;
-  return `<div class="ss-controls">${slider("words", "Words that share a scale", WORDS, wordsLabel(24))}${slider("channels", "Channels that share a scale", CHANNELS, channelsLabel(2048))}<fieldset aria-label="Number format"><label><input type="radio" name="format" value="int8" checked disabled>INT8</label><label><input type="radio" name="format" value="fp8" disabled>FP8</label></fieldset></div>
-<div class="ss-grid"><p class="ss-head">word <span>largest</span></p><p class="ss-head">2,048 channels, 8 to a cell</p><p class="ss-head">output wrong by</p>
+  return `<div class="ss-controls">${slider("words", "Tokens that share a scale", WORDS, wordsLabel(24))}${slider("channels", "Channels that share a scale", CHANNELS, channelsLabel(2048))}<fieldset aria-label="Number format"><label><input type="radio" name="format" value="int8" checked disabled>INT8</label><label><input type="radio" name="format" value="fp8" disabled>FP8</label></fieldset></div>
+<div class="ss-grid"><p class="ss-head">token <span>largest</span></p><p class="ss-head">2,048 channels, 8 to a cell</p><p class="ss-head">output wrong by</p>
 <div class="ss-names" data-part="names">${names(L, v, false)}</div>
-<svg viewBox="0 0 ${L.N} ${L.T * ROW}" preserveAspectRatio="none" role="img" aria-label="The numbers of 24 words. Blank ones were rounded to zero."><g transform="translate(0 ${ROW / 2}) scale(${BIN} ${ROW})"><g data-part="kept">${keptField(L, v)}</g></g><g data-part="cuts">${borders(L, v)}</g><g data-part="loud">${loudMarks(L, v)}</g></svg>
+<svg viewBox="0 0 ${L.N} ${L.T * ROW}" preserveAspectRatio="none" role="img" aria-label="The numbers of 24 tokens. Blank ones were rounded to zero."><g transform="translate(0 ${ROW / 2}) scale(${BIN} ${ROW})"><g data-part="kept">${keptField(L, v)}</g></g><g data-part="cuts">${borders(L, v)}</g><g data-part="loud">${loudMarks(L, v)}</g></svg>
 <div class="ss-bars" data-part="bars">${bars(v)}</div></div>
 <p class="ss-key"><span><i class="ss-kept"></i> kept, stronger if larger</span> <span><i class="ss-lost"></i> blank: rounded to zero</span> <span><i class="ss-loud"></i> the two huge numbers</span></p>
 <p class="ss-readout" data-part="readout" aria-live="polite">${readout(v)}</p>`;
