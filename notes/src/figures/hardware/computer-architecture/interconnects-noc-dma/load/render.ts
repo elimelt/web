@@ -10,7 +10,7 @@ export function gauge(l: Loads): string {
   const link = l.most > l.port;
   return `<p class="nl-row"><b>${Math.round(l.most)} flits</b>Busiest link</p><i class="nl-bar" style="width:${pc(l.most)}"></i>
 <p class="nl-row"><b>${Math.round(l.port)} flits</b>A controller’s port</p><i class="nl-bar nl-port" style="width:${pc(l.port)}"></i>
-<p class="nl-sum">The ${link ? "link" : "port"} sets the pace: at best, every tile moves one line in <b>${Math.round(Math.max(l.most, l.port))} cycles</b>.</p>`;
+<p class="nl-sum">The ${link ? "link" : "port"} is the bottleneck. Moving one line per tile takes at least <b>${Math.round(Math.max(l.most, l.port))} cycles</b>.</p>`;
 }
 
 export const title = (l: Loads): string => `Eight by eight tiles with eight memory controllers. The busiest link carries ${Math.round(l.most)} flits.`;

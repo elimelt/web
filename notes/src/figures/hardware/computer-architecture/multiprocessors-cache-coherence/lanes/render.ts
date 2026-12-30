@@ -50,6 +50,6 @@ export function render(start = OPENING): string {
 <div class="ln-grid" data-part="grid">${lanesHtml(trace, withE, beat, false)}</div>
 <p class="ln-name">core 1</p>
 <div class="ln-foot"><div data-part="say" aria-live="polite">${sayHtml(trace, withE, beat)}</div>
-<label class="ln-e"><input type="checkbox" name="withE"${withE ? " checked" : ""} disabled> E: a lone reader may write</label></div>
-<p class="ln-key"><span class="ln-band ln-S"></span> may read <span class="ln-band ln-E"></span><span class="ln-band ln-M"></span> may write <i class="ln-wire"></i> leaves the core and waits. Press a word or a dot to change it.</p>`;
+<label class="ln-e"><input type="checkbox" name="withE"${withE ? " checked" : ""} disabled> E: a sole reader may write</label></div>
+<p class="ln-key"><span class="ln-band ln-S"></span> may read <span class="ln-band ln-E"></span><span class="ln-band ln-M"></span> may write <i class="ln-wire"></i> leaves the core and waits. Press a word or a dot to change the access.</p>`;
 }
