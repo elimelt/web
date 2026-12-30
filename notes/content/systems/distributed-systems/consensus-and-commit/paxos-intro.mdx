@@ -13,168 +13,156 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How single-decree Paxos chooses one value despite crashes and lost messages, within the limits the FLP result sets, why proposing the highest-numbered reported value preserves agreement, why two proposers can prevent progress, and how a replicated log follows. An exhaustive check covers a small instance, and a simulation measures duelling proposers."
+description: "How three servers that crash and lose messages can agree on one answer and never on two. You run every proposer in a table of ballots, try to sell one airline seat twice, and find out which server stops you, what happens when it forgets, and why nothing forces the protocol to finish."
 sources:
-  - title: "Fischer, Lynch, Paterson (1985), Impossibility of Distributed Consensus with One Faulty Process, JACM 32(2)"
-    url: https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf
-    type: paper
-  - title: "Dwork, Lynch, Stockmeyer (1988), Consensus in the Presence of Partial Synchrony, JACM 35(2)"
-    url: https://groups.csail.mit.edu/tds/papers/Lynch/jacm88.pdf
-    type: paper
-  - title: "Chandra, Hadzilacos, Toueg (1996), The Weakest Failure Detector for Solving Consensus, JACM 43(4)"
-    url: https://www.cs.utexas.edu/~lorenzo/corsi/cs380d/papers/p685-chandra.pdf
+  - title: "Lamport (2001), Paxos Made Simple"
+    url: https://lamport.azurewebsites.net/pubs/paxos-simple.pdf
     type: paper
   - title: "Lamport (1998), The Part-Time Parliament, ACM TOCS 16(2)"
     url: https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf
     type: paper
-  - title: "Lamport (2001), Paxos Made Simple"
-    url: https://lamport.azurewebsites.net/pubs/paxos-simple.pdf
+  - title: "Fischer, Lynch, Paterson (1985), Impossibility of Distributed Consensus with One Faulty Process, JACM 32(2)"
+    url: https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf
     type: paper
-  - title: "Lamport, Paxos.tla (TLA+ specification of Paxos, tlaplus/Examples)"
-    url: https://github.com/tlaplus/Examples/tree/master/specifications/Paxos
-    type: code
   - title: "Chandra, Griesemer, Redstone (2007), Paxos Made Live: An Engineering Perspective, PODC"
     url: https://research.google.com/archive/paxos_made_live.pdf
-    type: paper
-  - title: "van Renesse, Paxos Made Moderately Complex"
-    url: https://www.cs.cornell.edu/home/rvr/Paxos/paxos.pdf
     type: paper
   - title: "Howard, Malkhi, Spiegelman (2016), Flexible Paxos: Quorum Intersection Revisited"
     url: https://arxiv.org/abs/1608.06696
     type: paper
-  - title: "Ongaro, Ousterhout (2014), In Search of an Understandable Consensus Algorithm, USENIX ATC"
-    url: https://raft.github.io/raft.pdf
+  - title: "Michael, Ports, Sharma, Szekeres (2017), Recovering Shared Objects Without Stable Storage, extended version"
+    url: https://www.drkp.net/papers/recovery-tr17.pdf
     type: paper
 ---
 
-Paxos is a protocol by which a set of processes that communicate by messages agree on a single value. Only a value that some process proposed can be chosen, and at most one value is chosen. Both properties hold when any number of processes crash and restart and when messages are delayed, reordered, duplicated or lost.
+Ada, Bo and Cleo all press Buy on the last seat of a flight. The airline records the sale on three servers, so that losing one machine doesn't lose the answer. Messages can be late or vanish, and a server that says nothing may be dead or only slow. Whatever happens, the seat must not be sold to two people.
 
-A value is chosen once a majority of the $2f + 1$ acceptors have accepted it in the same round, so the protocol makes progress with up to $f$ acceptors crashed, provided that a single proposer can communicate with a majority of acceptors for long enough to finish a round.
+Suppose a buyer has the seat once two of the three servers have accepted them. If a server may accept only one buyer, ever, a double sale is impossible, because any two pairs out of three share a server. But S1 may take Ada, S2 Bo and S3 Cleo, and then nobody can reach two.
 
-A round consists of two exchanges with the acceptors. The first reserves a round number and finds out whether some value might already have been chosen. The second asks the acceptors to accept a value, which must be that earlier value if one was found. Each acceptor records its promises and acceptances on stable storage, so a crash followed by a restart does not erase them.
+A server therefore has to be able to accept again, in a later attempt. Paxos, a protocol for this kind of agreement, numbers the attempts and calls each one a *ballot*. A ballot is run by one *proposer*, on behalf of one buyer: ballot 1 for Ada, 2 for Bo, 3 for Cleo. From now on, a buyer has the seat once two servers have accepted them *in the same ballot*. The danger is now a later ballot that sells the seat again.
 
-Lamport described the protocol in [The Part-Time Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf) (ACM TOCS, 1998) and restated it without the parliamentary allegory in [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) (2001). [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Notes on Paxos Made Simple]] follow that paper's derivation step by step. The main use of Paxos is [state machine replication](#from-one-value-to-a-replicated-log), in which one instance of Paxos chooses each entry of a replicated log.
+## Bo's ballot sells to Ada
 
-## Consensus and the FLP result
+In ballot 1, S1 and S2 accepted Ada, and then her proposer crashed. The seat is hers, and nobody knows it: each server knows only what it accepted itself.
 
-In the consensus problem each process starts with a proposed value. A correct protocol satisfies the following properties.
+Bo's proposer now opens ballot 2. Before it may offer the seat, it has to ask two servers whom they have accepted, as ballot 1 did. S3 has already answered “nobody”, and by answering it closed itself to ballot 1: it will accept nothing from there any more. Ask one of the other two.
 
-- **Agreement:** no two processes decide different values.
-- **Validity:** a decided value was proposed by some process.
-- **Termination:** every process that does not crash eventually decides.
+<BallotTable id="sold" start="11 12 11 12 23" ballots={2} label="The seat is sold to Ada in ballot 1, and ballot 2 needs one more answer" />
 
-[Fischer, Lynch and Paterson](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf) (1985) proved that "no completely asynchronous consensus protocol can tolerate even a single unannounced process death". In an asynchronous system, message delays and relative process speeds have no bound, so a process cannot distinguish a crashed peer from a slow one. For any deterministic protocol, the proof constructs an infinite execution in which every message is eventually delivered, at most one process fails, and no process ever decides.
+Whichever you asked, the answer was Ada. Two servers sold the seat and two were asked, and there are only three, so at least one was in both pairs. Ballot 2 has to offer the buyer that this server names. Ada has the seat already, so that changes nothing, and Bo is told that he was too late.
 
-A protocol for an asynchronous network can guarantee agreement and validity in every execution, but termination only under additional assumptions. Under partial synchrony, bounds on delay exist but are unknown or hold only after some unknown time. [Dwork, Lynch and Stockmeyer](https://groups.csail.mit.edu/tds/papers/Lynch/jacm88.pdf) (1988) showed that in this model, consensus tolerating $t$ crash failures among $N$ processes is possible if and only if $N \geq 2t + 1$. [Chandra, Hadzilacos and Toueg](https://www.cs.utexas.edu/~lorenzo/corsi/cs380d/papers/p685-chandra.pdf) (1996) showed that the eventually weak failure detector $\Diamond\mathcal{W}$ is the weakest failure detector with which consensus is solvable when a majority of processes are correct.
+Bo's proposer still can't tell whether the seat was sold. Say S1 stays silent. “Ada, in 1” from S2 and “nobody” from S3 fit two histories: S1 accepted Ada and she has the seat, or the offer never reached S1 and she doesn't. S1 may never answer. Offering Ada is safe in both histories, and offering Bo is safe in only one.<Side>Lamport drew such a table too: [The Part-Time Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf), figure 1.</Side>
 
-Paxos follows this pattern, since its safety does not depend on timing and its progress depends on electing a single proposer. [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) (section 2.4) notes that the election must use "either randomness or real time". The mechanisms used for that election are described in [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|failure detectors, leases and leader election]].
+## Two rules for a server, one for a proposer
 
-## Roles and rounds
+In code, the question is `prepare` and the offer is `accept`. A reply that never comes is `None`, just like a refusal.
 
-A single process may play every Paxos role, as each server does in a [replicated log](#from-one-value-to-a-replicated-log).
+<Listing id="code" file="paxos-intro-experiments/paxos.py" name="paxos.py, its server and pick checked under every order of messages" />
 
-- **Proposers** start rounds and propose values.
-- **Acceptors** promise and accept; any majority of acceptors forms a quorum.
-- **Learners** find out which value was chosen.
+1. A server <Try on="code" do="9-13">answers a question</Try> only from a higher ballot than any it has dealt with. The answer names the last buyer it accepted, and promises to refuse every lower ballot.
+2. A server <Try on="code" do="16-21">accepts an offer</Try> unless it has promised a higher ballot. The ballot that it promised may still make its own offer, hence `<` here and `<=` above.
+3. A proposer needs answers from a majority. Then it offers every server, asked or not, <Try on="code" do="23-26">the buyer from the highest ballot</Try> that any answer names, or its own if none names one.
 
-Each round carries a proposal number, also called a ballot or round number. Proposal numbers must be totally ordered, and no two proposers may use the same one. Pairing a counter with the proposer's identifier arranges this, and with two proposers one can take the odd numbers and the other the even numbers. Each acceptor keeps on stable storage the highest proposal number it has promised and the highest-numbered proposal $(n, v)$ it has accepted, if any.
+Without the promise, an answer could go stale: S3 says “nobody” to ballot 2, then accepts a delayed offer from ballot 1, and ballot 2 goes on believing “nobody”.<Side>The papers call servers *acceptors*, a majority a *quorum*, asking and offering *phase 1* and *phase 2*, and a sold value *chosen*. [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Lamport's derivation]] gets to these rules from the requirement alone.</Side>
 
-### Phase 1: prepare and promise
+No number may ever be used twice, or one ballot could offer two buyers. Three proposers can count 1, 4, 7 and 2, 5, 8 and 3, 6, 9, and each keeps its last number on disk. A real server refuses with the number it has promised, so that the proposer knows what to beat.
 
-- **1a.** A proposer selects a proposal number $n$ and sends `prepare(n)` to the acceptors.
-- **1b.** An acceptor that receives `prepare(n)` with $n$ greater than every proposal number it has promised records the promise. It replies `promise(n, (n', v'))`, where $(n', v')$ is the highest-numbered proposal it has accepted, or nothing if it has accepted none. The promise is not to accept any proposal numbered less than $n$. An acceptor that has already promised a higher number may ignore the request, or reply with that number so that the proposer can abandon the round.
+Ask, answer, offer: after three message delays the seat is sold. The proposer knows after the fourth, when the replies arrive. If too few do, `run_ballot` returns `None`, which means *don't know*, never *not sold*. To find out, run a higher ballot. If the seat was sold, that ballot can only offer the same buyer.
 
-### Phase 2: accept and accepted
+## Try to sell the seat twice
 
-- **2a.** A proposer that has received promises for round $n$ from a majority of acceptors sends `accept(n, v)`. The value $v$ is the value of the highest-numbered proposal reported in those promises. If none of them reported a proposal, $v$ may be any value, normally the proposer's own.
-- **2b.** An acceptor that receives `accept(n, v)` accepts the proposal unless it has promised a number greater than $n$. It records the proposal and replies `accepted(n, v)` to the proposer and to the learners.
+Here you are all three proposers, and the network too. A tap lets one request and its reply through. A lost message is a cell you leave alone, a slow one is a cell you come back to, and a crashed proposer is a row you abandon.
 
-The value $v$ is chosen when a majority of acceptors have accepted $(n, v)$ for a single $n$. A learner learns this by receiving `accepted` from a majority. With three acceptors and no failures, one round exchanges 12 messages, three each of `prepare`, `promise`, `accept` and `accepted`. The value is chosen after three one-way message delays, and the proposer learns it after four.
+Four of these five things can happen, and each ticks itself when it does. Which one can't?
 
-<PaxosStepper preset="basic" />
+<BallotTable id="game" goals label="An empty table of three ballots and three servers" />
 
-The acceptor rules are also the actions `Phase1b` and `Phase2b` of Lamport's [TLA+ specification of Paxos](https://github.com/tlaplus/Examples/tree/master/specifications/Paxos). The specification models the network as a set of messages that only grows, so a message can be received any number of times, in any order, or never.
+Two buyers never both get a majority, in any of the 21,952 tables that taps can lead to. Letting messages arrive late or twice adds no new outcome.
 
-## Why the phase 2 rule preserves agreement
+A single server does change its mind: <Try on="game" do="11 12 11 22 23 21">S1 accepts Ada and then Bo</Try>. And when <Try on="game" do="11 12 11 22 23 22 31 33 33">two servers have accepted Ada</Try>, S1 in ballot 1 and S3 in ballot 3, with S2 accepting Bo in between, does she have the seat? No. The next ballot may hear from S1 and S2, and the later of their two answers is Bo.
 
-One invariant keeps the chosen value from changing: **if a value $v$ has been chosen in round $m$, then every `accept(n, w)` with $n > m$ has $w = v$.** Phase 2a enforces it through quorum intersection.
+## The server in both majorities
 
-Suppose $v$ was chosen in round $m$ by a majority $C$, and a proposer is choosing a value for round $n > m$ after receiving promises from a majority $Q$. Since $C$ and $Q$ are both majorities of the same acceptors, they share at least one acceptor $a$. That acceptor accepted $(m, v)$ before it promised $n$. Had it promised $n$ first, it would have rejected $\text{accept}(m, v)$ because $m < n$. Its promise therefore reports a proposal numbered at least $m$. By induction on the rounds between $m$ and $n$, every proposal numbered from $m$ to $n - 1$ that any acceptor accepted has value $v$.
+Why should the later answer win? Below, S1 has told ballot 3 “Ada, in 1”. Decide whom ballot 3 has to offer before you ask S2.
 
-The highest-numbered proposal reported in $Q$ therefore has value $v$, and the proposer sends `accept(n, v)`.
+<BallotTable id="later" start="11 12 11 22 23 22 31" label="S1 accepted Ada in ballot 1, S2 accepted Bo in ballot 2, and ballot 3 has asked S1" />
 
-The rule binds a proposer to a reported value even when that value was not chosen. A minority of promises cannot reveal whether the acceptors outside the quorum completed a majority. In the figure, P1 gets $x$ accepted by A1 and A2 and crashes before anyone learns that $x$ was chosen. P2 then reaches A2 and A3. A2 reports $(1, x)$, so P2 proposes $x$ in round 2. With the rule switched off, P2 proposes its own value $y$, A2 and A3 accept it, and a second value is chosen.
+Once S2 has answered, it has to be Bo. Ada can't have the seat: S2 and S3 both said “nobody” to ballot 2, and in saying so closed themselves to ballot 1, so she never gets her second server there. Bo may have it. Ballot 3 hasn't heard from S3, which for all it knows has accepted him too.
 
-<PaxosStepper preset="takeover" />
+Had S3 answered instead, ballot 3 would have to offer Ada. That is safe too: S1 and S3 are now both closed to ballot 2, so Bo can't get his second server.
 
-The other rules are necessary too, as an exhaustive breadth-first search of a small instance shows. The search visits all 185,369 reachable states of the protocol and finds none in which two values are chosen. The instance has three acceptors, two values, proposal numbers 0 to 2, and the network of the TLA+ specification. Weakening one rule at a time produces a violation, and the search returns the shortest execution that reaches it.
+For any number of ballots, suppose Ada was sold the seat in ballot $m$, and let $n$ be the first later ballot to offer someone else.
 
-| Rule weakened | Shortest execution with two chosen values |
-| --- | --- |
-| Phase 2a proposes the proposer's own value, ignoring reported proposals | 12 steps |
-| Phase 2b accepts a proposal numbered below the acceptor's promise | 12 steps |
-| Phase 1b replies without recording the promise (an acceptor that loses its promise in a restart) | 12 steps |
-| Quorums are $\{A_1, A_2\}$ and $\{A_3\}$, which do not intersect | 9 steps |
+- Ballot $n$ has promises from a majority, so one of them comes from a server that accepted Ada in ballot $m$. It did so before it promised $n$, because afterwards it was closed to $m$.
+- So the highest ballot named in the answers is $m$ or later. It is also below $n$, because a server that had accepted anything higher would not have answered.
+- Every offer from $m$ to $n-1$ was Ada, since $n$ is the first that wasn't. So the highest answer names Ada, and `pick` returns her.
 
-The third row corresponds to a failure reported by [Paxos Made Live](https://research.google.com/archive/paxos_made_live.pdf) (section 5.1). Replicas occasionally saw their disks corrupted, and a replica that has lost its state "may renege on promises it has made to other replicas in the past". In Google's implementation a replica with a corrupted disk rebuilds its state as a non-voting member, sending no promises or acknowledgments. It stays non-voting until it observes a complete instance of Paxos that started after it began rebuilding.
+Ballot $n$ offers Ada after all, so there is no first ballot to offer someone else.
 
-The last row is the reason that quorums are majorities. [Flexible Paxos](https://arxiv.org/abs/1608.06696) (Howard, Malkhi and Spiegelman, 2016) showed that the requirement is weaker. Every phase 1 quorum must intersect every phase 2 quorum, but two phase 2 quorums need not intersect, so a deployment can use larger phase 1 quorums in exchange for smaller phase 2 quorums.
+With five servers, any two groups of three share one, so two machines can be down. In general, $2f+1$ servers keep working with $f$ of them gone. Lose more and every ballot stalls, but no sale is undone, provided that no server comes back with an empty disk. None of this covers servers that lie.<Side>The argument needs only that the servers asked overlap with those that accept. [Flexible Paxos](https://arxiv.org/abs/1608.06696) asks more, so that fewer have to accept.</Side>
 
-> [!note]- Deep dive: the safety argument as Lamport states it
-> [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) derives the protocol by strengthening the requirement that only one value is chosen into a sequence of conditions, each implied by the next:
->
-> - **P2.** If a proposal with value $v$ is chosen, every higher-numbered proposal that is chosen has value $v$.
-> - **P2a.** If a proposal with value $v$ is chosen, every higher-numbered proposal accepted by any acceptor has value $v$.
-> - **P2b.** If a proposal with value $v$ is chosen, every higher-numbered proposal issued by any proposer has value $v$.
-> - **P2c.** For any $v$ and $n$, if a proposal $(n, v)$ is issued, there is a majority $S$ such that either no acceptor in $S$ has accepted a proposal numbered less than $n$, or $v$ is the value of the highest-numbered proposal among all proposals numbered less than $n$ accepted by the acceptors in $S$.
->
-> P2c can be enforced by a proposer alone if it learns the relevant acceptances and prevents future ones below $n$, and phase 1 does both. The promise is P1a ("an acceptor can accept a proposal numbered $n$ iff it has not responded to a prepare request having a number greater than $n$"), and the reported proposal is the information P2c needs.
+## A server that forgets
 
-## Progress and duelling proposers
+The shared server has to remember. Now you can also wipe a disk. The seat is Ada's. Sell it to Bo.
 
-Agreement holds for any number of concurrent proposers, but progress does not. [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) (section 2.4) describes an execution in which no proposer finishes. Proposer P1 completes phase 1 for round 1. Before its `accept` requests arrive, P2 completes phase 1 for round 2, so the acceptors reject P1's requests. P1 then completes phase 1 for round 3, so P2's `accept` requests are rejected, and the sequence can continue indefinitely, although no message is lost and no process crashes.
+<BallotTable id="wipe" start="11 12 11 12" ballots={2} wipe label="The seat is sold to Ada, and any server's disk can be wiped" />
 
-The figure follows that schedule. Whenever one proposer's `accept` requests could succeed, the other proposer's timer fires and its `prepare` requests arrive first.
+One wipe of S1 or S2 is enough, because that server and S3 then both say “nobody”.
 
-<PaxosStepper preset="duel" />
+Forgetting a promise is just as bad. <Try on="wipe" do="11 12 21 w1">Here</Try> S1 answered ballot 2 and then lost its disk, so it no longer refuses ballot 1. Sell the seat to Ada. Ballot 2 still counts S1's old “nobody”, and needs only S3's to sell it to Bo.
 
-This execution is an instance of what the FLP result permits. The remedy in Paxos Made Simple is to elect a distinguished proposer, the only one that issues proposals. If it can communicate with a majority of acceptors and no other proposer interferes, its round completes.
+A crash alone does no harm. The server <Try on="code" do="12">writes to disk</Try> before each reply, so after a restart it still knows everything it ever told anyone. An empty machine started under the old one's name doesn't.
 
-Elections are themselves unreliable under asynchrony, so implementations combine a leader election with randomized retry delays to make repeated collisions unlikely.
+Chubby, Google's lock service, [had a rule for such a server](https://research.google.com/archive/paxos_made_live.pdf): it stays out of every vote until it has watched one whole decision that began after its return. In a log of many decisions, [that isn't enough](https://www.drkp.net/papers/recovery-tr17.pdf). Say S1 promises ballot 5, and its “nobody” is slow to arrive. S1 loses its disk, watches ballot 4 decide something else, and may vote again. It helps ballot 4 sell the seat to Ada. Then the old “nobody” reaches ballot 5, which sells it to Bo.
 
-In a discrete-event simulation, which models the protocol rather than a deployed system, two proposers compete for one value. Acceptors reply to a rejected request with the number they have promised. A proposer that receives such a reply abandons its round and retries with a higher number. Each one-way message delay is $0.5 + \text{Exp}(\text{mean } 0.5)$ time units, so the mean delay is one unit. P1 starts at time 0 and P2 at a uniformly random time in $[0, 2)$. Results cover five batches of 20,000 runs, with ranges giving the minimum and maximum over batches.
+The server should come back as a new member, under a new name.
 
-| Policy | Rounds, mean | Rounds, 99th percentile | Rounds, maximum | Time to choose, median | Time to choose, 99th percentile |
+## Nothing forces a ballot to finish
+
+Every ballot closes servers to the ones before it. So if two servers answer ballot 2 before ballot 1's offers reach them, and two answer ballot 3 before ballot 2's do, <Try on="game" do="11 12 21 22 31 32">neither ballot can sell the seat</Try>. Two proposers can overtake each other like this for as long as their timing is unlucky.
+
+No cleverer rule can prevent it for certain. [Fischer, Lynch and Paterson](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf) proved that if messages can take arbitrarily long, no deterministic protocol that survives even one crash can guarantee an end. Paxos never sells the seat to two people, but it may never sell it.
+
+A random pause before each retry breaks up most duels. In a simulation of two proposers, it cut the share that took six or more ballots from 4% to none in 100,000.
+
+Better still, one proposer is elected leader and the others stay quiet. The election has to [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|guess from silence that a leader is dead]], and it can guess wrong. Two leaders cost time but can't sell a seat twice, because a leader is still only a proposer.
+
+## One promise for a whole log
+
+The servers of a database keep [[systems/distributed-systems/replication-and-consistency/primary-backup|the same data]] by applying the same numbered log of commands. Each slot is a sale of its own, but four message delays for each would be slow.
+
+The question “whom have you accepted?” doesn't mention a buyer, so a new leader can [ask it once for all slots](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf). Suppose the leader of ballot 7 knows what was decided in slots 1 to 40, and hears this about the rest:
+
+| Slot | S2 has accepted | S3 has accepted |
+| --- | --- | --- |
+| 41 | `x = 1`, in 4 | nothing |
+| 42 | nothing | nothing |
+| 43 | `y = 2`, in 4 | `z = 3`, in 6 |
+| 44 and up | nothing | nothing |
+
+What should it offer in each?
+
+In 41 it must offer `x = 1`, and in 43 `z = 3`, by the same `pick`. Slot 42 is free, but no server can apply 43 until 42 is settled, so the leader fills it with a command that does nothing.
+
+From 44 on, it offers whatever clients send, and knows the outcome after two message delays, until someone asks with a higher ballot. This is called Multi-Paxos. [[systems/distributed-systems/consensus-and-commit/raft|Raft]] relies on the same overlap, but leaves no gaps in the log and elects only a leader that already holds every decided command.
+
+<details>
+<summary>What was checked, and how</summary>
+
+**The code.** [check_paxos.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/check_paxos.py) runs `prepare`, `accept` and `pick` under every order of messages, for three servers and three ballots, with no lost disks. Requests and replies stay in the network for good, so each may arrive late, repeatedly or never. None of the 71,104 states has two buyers with a majority. `run_ballot` was run only under 5,000 random schedules, three at a time, with 15% of requests and 15% of replies lost.
+
+**The rules.** [paxos_check.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/paxos_check.py) transcribes Lamport's TLA+ specification and then breaks one rule at a time: answers ignored, promises ignored, promises not saved, groups that don't overlap. Each of the four [leads to two chosen values](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/check-results.txt).
+
+**The figure** has its own model in TypeScript. A test visits every table that taps can reach. Its 806 different sets of acceptances are the ones the Python search finds.
+
+**The lost disk.** [rejoin.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/rejoin.py) plays the failure of Chubby's rule on the listing above, with two slots.
+
+**The duel** is a [simulation](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/duel_sim.py), not a measured network, with 100,000 runs of each kind. A message takes 1 time unit on average, half fixed and half exponential. The second proposer starts at a random moment within 2 units of the first, and a refusal carries the promised number. Time runs until the second server accepts, before any proposer hears of it. It can be under 3 units because the fastest two of three servers are enough.
+
+| | Mean ballots | 6 or more | Most | Median time | 99th percentile |
 | --- | --- | --- | --- | --- | --- |
-| Single proposer | 1.00 | 1 | 1 | 2.75 to 2.76 | 4.34 to 4.41 |
-| Two proposers, retry immediately | 3.04 to 3.06 | 7 | 13 to 16 | 3.68 to 3.69 | 10.96 to 11.21 |
-| Two proposers, retry after a delay uniform in $[0, 4)$ | 2.14 | 3 | 5 | 3.52 to 3.53 | 6.27 to 6.45 |
+| One proposer | 1.00 | 0% | 1 | 2.75 | 4.38 |
+| Two, retry at once | 3.05 | 3.8% | 16 | 3.68 | 11.12 |
+| Two, wait 0 to 4 units | 2.14 | 0% | 5 | 3.52 | 6.38 |
 
-Every run chose a value, since random delays eventually separate the proposers. The adversarial schedule in the figure never separates them. With immediate retries, the 99th percentile of the time to choose is 2.5 times that of a single proposer. A randomized retry delay reduces it to 1.5 times.
-
-## From one value to a replicated log
-
-Single-decree Paxos chooses one value. State machine replication runs one instance per log entry. The value chosen by instance $i$ is the $i$th command, and every replica applies the commands in log order, so all replicas pass through the same states. ([[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-backup replication]] is a design with weaker fault tolerance.) Running both phases for every entry would cost two round trips per command.
-
-The construction usually called Multi-Paxos, described in section 3 of Paxos Made Simple, avoids that cost. A newly elected leader runs phase 1 at once for every log entry it has not learned, including all entries beyond the end of its log. It uses "the same proposal number for all instances" and "a single reasonably short message". It re-proposes, under the phase 2a rule, any values that the promises report for those entries. While it remains leader, each command needs only phase 2, one round trip from the leader to a majority of acceptors.
-
-Engineering accounts describe what the protocol leaves out. [Paxos Made Live](https://research.google.com/archive/paxos_made_live.pdf) (Chandra, Griesemer and Redstone, 2007) describes the Paxos library behind Google's Chubby lock service, where "a typical Chubby cell consists of five replicas". It discusses disk corruption, master leases that let the leader serve reads without running Paxos, group membership changes, and snapshots of the log.
-
-[Paxos Made Moderately Complex](https://www.cs.cornell.edu/home/rvr/Paxos/paxos.pdf) (van Renesse) gives complete pseudocode for Multi-Paxos with replicas, leaders and acceptors. A leader runs phase 1 in a "scout" and phase 2 in a "commander". The paper notes that tolerating $f$ crashes needs at least $f + 1$ replicas and $2f + 1$ acceptors.
-
-[Raft](https://raft.github.io/raft.pdf) (Ongaro and Ousterhout, 2014) is a leader-based log replication protocol with the same majority quorums, designed to be easier to understand and implement. Its election, commitment rule and membership changes are described in [[systems/distributed-systems/consensus-and-commit/raft|Raft]]. [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Distributed architectures with Paxos]] compares message costs with other replication schemes and runs Paxos only for lease changes. [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two-phase commit]], unlike Paxos, blocks when its coordinator fails.
-
-> [!note]- How this was measured
-> The code is in [paxos-intro-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments), beside the note. It ran with Python 3.13.18 on a shared cloud VM (4-vCPU Intel Xeon x86-64).
->
-> - **Exhaustive check:** `paxos_check.py` transcribes the actions `Phase1a`, `Phase1b`, `Phase2a` and `Phase2b` of Lamport's [Paxos.tla](https://github.com/tlaplus/Examples/tree/master/specifications/Paxos) into Python, with three acceptors, values $\{1, 2\}$, majority quorums and the specification's message set, and searches every reachable state breadth first, checking that at most one value is chosen. `python3 paxos_check.py 2` (proposal numbers 0 to 2) visits 185,369 states in about 5 seconds; with proposal numbers 0 and 1 it visits 3,921. `python3 paxos_check.py 2 MUTANT`, for each of `ignore_votes`, `accept_below_promise`, `no_persist` and `minority_quorum`, stops at the first violation, so the step counts in the table are shortest counterexamples; the traces are in `check-results.txt`. The search is a transcription, not the TLC model checker run on the specification itself.
-> - **Duelling proposers:** `python3 duel_sim.py 5 20000` writes `duel-results.txt`. Seeds are the run indices 0 to 99,999, so the output is reproducible. A run that chose nothing by time 1,000 would count as undecided; none did.
-> - **Figure:** `quartz-site/plugins/mdx/src/components/paxos-stepper/model.ts` implements the same acceptor and proposer rules in TypeScript with message-by-message delivery. Its test searches every interleaving of the instance with rounds 1 and 2 (174,892 states) and finds no state with two chosen values, finds one when the phase 2a rule is switched off, checks 1,500 random runs with crashes, losses and reordering, and checks the three presets.
-
-## Related notes
-
-- [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]]
-- [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Distributed architectures with Paxos]]
-- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
-- [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two-phase commit]]
-- [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Ordering events in distributed systems]]
+</details>
