@@ -9,11 +9,11 @@ const JOB: Record<Job, string> = {
 const CAUSE: Record<Cause, string> = { read: "read the clock", send: "send an interrupt", done: "mark it handled", halt: "halt", timer: "set a timer", arrive: "be interrupted" };
 
 export const SAY: Record<"usual" | Thing, string> = {
-  usual: "The usual configuration of Linux on KVM. Press an item to move it to the other side, one at a time.",
-  clock: "The guest has to read a timer chip that QEMU emulates, so every clock read exits as far as QEMU. The threads that take turns never read the clock, but their kernel does when it switches between them.",
-  eoi: "The guest marks each interrupt it has handled in the interrupt controller. KVM emulates the controller, so each mark now takes an exit.",
+  usual: "The usual configuration of Linux on KVM. Press an item to move it to the other side.",
+  clock: "The guest has to read a timer chip that QEMU emulates, so every clock read exits to QEMU. The kernel reads the clock each time it switches between the two threads.",
+  eoi: "The guest marks each interrupt it has handled in the interrupt controller. KVM emulates the controller, so each of these writes now takes an exit.",
   wait: "An idle processor now loops for a while before it halts. Almost all halts are gone, but the total hardly changes, because the timer’s interrupt now has to stop a running guest.",
-  cpuid: "This item can’t be moved. The processor leaves the guest at every cpuid, whatever the two sides share.",
+  cpuid: "This item can’t be moved. The processor leaves the guest at every cpuid, even if both sides share memory.",
 };
 
 export function board(moved: Thing | null): string {
@@ -42,5 +42,5 @@ export function render(): string {
 <ul class="cs-board" data-part="board">${board(null).replaceAll("<button ", "<button disabled ")}</ul>
 <p class="cs-say" data-part="say" aria-live="polite">${SAY.usual}</p>
 <ul class="cs-bars" data-part="bars">${bars("usual")}</ul>
-<p class="cs-key"><span><i class="cs-kvm"></i> exits that KVM dealt with</span><span><i class="cs-out"></i> went on to QEMU</span><span><i class="cs-was"></i> the usual count</span></p>`;
+<p class="cs-key"><span><i class="cs-kvm"></i> exits handled by KVM</span><span><i class="cs-out"></i> exits handled by QEMU</span><span><i class="cs-was"></i> the usual count</span></p>`;
 }

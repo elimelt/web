@@ -44,15 +44,15 @@ sources:
     type: documentation
 ---
 
-Trap-and-emulate, the simplest way to build a hypervisor, needs every instruction that reads or changes the state of the machine to stop when it runs in user mode. On x86, several such instructions don't. `popf`, which a kernel can use to turn interrupts back on, [has no effect on the interrupt flag in user mode and raises no exception](/systems/operating-systems/kernels-and-processes/kernel-abstraction#when-nobody-is-told).
+Trap-and-emulate, the simplest way to build a hypervisor, relies on every instruction that reads or changes machine state, such as the interrupt flag, raising an exception in user mode. On x86, several of them don't. `popf`, which a kernel can use to turn interrupts back on, [has no effect on that flag in user mode and raises no exception](/systems/operating-systems/kernels-and-processes/kernel-abstraction#when-nobody-is-told).
 
-A guest kernel in user mode therefore continues as if interrupts were on, and the hypervisor is not informed. Binary translation, changes to the guest's source and hardware support each solve this problem.
+A guest kernel in user mode therefore continues as if interrupts were on, while the hypervisor still has them recorded as off. Binary translation, changes to the guest's source and hardware support each solve this problem.
 
 <span id="which-instructions-stop"></span>
 
 ## Trap-and-emulate and sensitive instructions
 
-Under trap-and-emulate, the guest's additions, loads and jumps run directly on the processor at full speed. When the guest runs an instruction that only a kernel may use, the processor [raises an exception](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction), also called a trap. The hypervisor catches it, makes the change in its own record of the guest's machine, and resumes the guest.
+Under trap-and-emulate, the guest's kernel runs in user mode, and its additions, loads and jumps run directly on the processor at full speed. When it runs an instruction that only a kernel may use, the processor [raises an exception](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction), also called a trap. The hypervisor catches it, makes the change in its own record of the guest's machine, and resumes the guest.
 
 In 1974 Popek and Goldberg called an instruction **sensitive** if it changes the state of the machine or reveals it, and **privileged** if it traps in user mode. They [proved](https://doi.org/10.1145/361011.361073) that a hypervisor of this kind can be built if every sensitive instruction is privileged.<Side>Their example of a machine that failed is the PDP-10. `JRST 1` returned to user mode, and in user mode it did so without a trap.</Side>
 
@@ -94,14 +94,14 @@ push rax
 popf                ; flags as before
 ```
 
-The guest then waits for the next interrupt and starts again. The timer fires a hundred times. `heard` counts the interrupts that reached the guest's handler, and `mid-section` those that did so during a critical section:
+The guest then waits for the next interrupt and starts again, until the timer has fired a hundred times. `heard` counts the interrupts that reached the guest's handler, and `mid-section` those that did so during a critical section:
 
 ```text
 $ ./trap popf
 fired 100, heard 0, mid-section 0
 ```
 
-`cli` trapped, so the record says “off”. `popf` didn't trap, so the record stays “off” and the hypervisor holds back every interrupt. Only a `sti` could end this, and this guest runs none.
+`cli` trapped, so the record says “off”. `popf` didn't trap, so the record stays “off” and the hypervisor holds back every interrupt.
 
 Since version 5.12, Linux doesn't use `popf` for this. It [tests the saved flag and runs `sti`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/irqflags.h) if interrupts were on. `sti` traps, and the hypervisor works:
 
@@ -110,14 +110,14 @@ $ ./trap sti
 fired 100, heard 100, mid-section 0
 ```
 
-Nested critical sections still fail. A function that turns interrupts off may call another that does the same, so a kernel saves the flag instead of always turning interrupts on at the end.
+Nested critical sections still fail. A function that turns interrupts off may call another that does the same. Each one therefore saves the flag, and turns interrupts on at the end only if they were on before.
 
 ```text
 $ ./trap nested
 fired 100, heard 100, mid-section 100
 ```
 
-The hypervisor changed only its record, and the real interrupts stayed on. `pushf` reads the real flag, so the inner section saves “on” and ends by running `sti`. The hypervisor then delivers every interrupt during the outer section, while its data is half changed.<Side>The guest's outer section lasts until the timer has fired, so that every interrupt arrives during it.</Side> A guest that receives no interrupts hangs visibly, whereas this one continues with corrupted data.
+The hypervisor changed only its record, and the real interrupts stayed on. `pushf` reads the real flag, so the inner section saves “on” and ends by running `sti`. The hypervisor then delivers every interrupt during the outer section, whose shared data may be half changed.<Side>The guest's outer section lasts until the timer has fired, so that every interrupt arrives during it.</Side> This can corrupt data without a visible failure, whereas a guest that receives no interrupts hangs.
 
 <span id="three-owners-for-one-flag"></span>
 
@@ -131,15 +131,15 @@ In the figure, each lane runs the same critical section from top to bottom, and 
 
 Trap-and-emulate delivers <Try on="ways" do="2 popf">an interrupt that arrives before `cli`</Try> and loses every later one, <Try on="ways" do="6 popf">even after the section</Try>. <Try on="ways" do="3 sti">With `sti`</Try> it delivers all of them as long as sections aren't nested, but the hypervisor is entered twice for every section, and once more for the interrupt.
 
-The bottom row counts these entries. Kernels run such sections all the time, and <Try on="ways" do="none popf">in most of them no interrupt arrives</Try>. Trap-and-emulate still needs an entry at every `cli` and every `sti`. The three lanes on the right need none in that case, because the guest's own code changes the flag that counts.
+The bottom row counts these entries. <Try on="ways" do="none popf">In most critical sections no interrupt arrives</Try>, but trap-and-emulate still needs an entry at every `cli` and every `sti`. The three lanes on the right then need none, because the guest's own code changes the flag.
 
 <span id="rewrite-the-code-as-it-runs"></span>
 
 ### Binary translation in VMware Workstation
 
-VMware Workstation, released in 1999, didn't run the guest's kernel code directly. Shortly before each stretch of kernel code was due, a translator wrote a copy to run instead. Harmless instructions were copied unchanged, and sensitive ones were replaced by code that works on the hypervisor's record.
+VMware Workstation, released in 1999, didn't run the guest's kernel code directly. A translator copied each stretch of it shortly before it was needed, and the copy ran instead. Sensitive instructions were replaced by code that works on the hypervisor's record, and most others were copied unchanged.
 
-For the lane above, a small translator turned `popf` into this:
+The lane above uses a small translator, which turns `popf` into this:
 
 ```asm
   test  byte [rsp+1], 2  ; saved flag on?
@@ -150,7 +150,7 @@ For the lane above, a small translator turned `popf` into this:
   je    done
   cmp   byte gs:[WAITING], 0
   je    done
-  ...                    ; hand it over
+  ...                    ; deliver it
 done:
   popf
 ```
@@ -163,7 +163,7 @@ One instruction becomes nine, and a few more when an interrupt is waiting. None 
 
 [Xen](/systems/research/os-and-virtualization/xen), in 2003, required changes to the guest's source, an approach called **paravirtualization**. The interrupt flag is a byte of memory that guest and hypervisor share. In [Linux's code for Xen](https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/xen-asm.S), turning interrupts off is `movb $1`. Turning them on is `movb $0`, followed by a check of a second byte that says whether an interrupt is waiting. If one is, the guest calls Xen, which is <Try on="ways" do="4 popf">the one extra entry</Try> in its lane.
 
-Nothing is translated while the guest runs, but the method needs the guest's source and couldn't run an unmodified Windows.
+Nothing is translated while the guest runs, but an unmodified guest such as Windows can't run this way.
 
 <span id="give-the-processor-a-second-flag"></span>
 
@@ -171,7 +171,7 @@ Nothing is translated while the guest runs, but the method needs the guest's sou
 
 Intel's VT-x (2005) and AMD's AMD-V (2006) add a guest mode to the processor. The guest's kernel runs in kernel mode there, with its own interrupt flag, control registers and table addresses. `cli`, `popf` and `pushf` act on the guest's flag and need no hypervisor.
 
-The hypervisor chooses which events make the processor leave guest mode, which is called a **VM exit**. If an interrupt is waiting while the guest's flag is off, it requests an exit for when the flag comes on.
+The hypervisor chooses which events make the processor leave guest mode, which is called a **VM exit**. If an interrupt is waiting while the guest's flag is off, the hypervisor requests an exit for the moment when the flag is turned on.
 
 Part 2 [follows such exits through KVM](/systems/operating-systems/virtualization/cpu), the hypervisor in the Linux kernel. With a small program like Firecracker for the devices, KVM can [run every pod of a cluster in its own virtual machine](/systems/kubernetes/vms-and-sandboxes).<Side>Hypervisors that run on the bare machine, like Xen, are often called type 1, and those that run as a program on another system, like VMware Workstation, type 2. KVM turns Linux itself into the hypervisor and fits neither.</Side>
 
@@ -181,7 +181,7 @@ None of the three methods makes `popf` trap. Popek and Goldberg's condition is s
 
 ## Costs of translation and of the first VT-x
 
-In 2006 VMware [compared](https://doi.org/10.1145/1168857.1168860) its mature translator with a version that used the new hardware:
+In 2006 VMware [compared](https://doi.org/10.1145/1168857.1168860) its translator with a version that used the new hardware:
 
 | | No hypervisor | Translator | First VT-x |
 | --- | ---: | ---: | ---: |
@@ -191,17 +191,17 @@ In 2006 VMware [compared](https://doi.org/10.1145/1168857.1168860) its mature tr
 
 System calls are faster under VT-x because a guest program can enter the guest's kernel without leaving guest mode. With translation the hypervisor has to switch from the program, which runs directly, to the translated kernel.
 
-For `in`, translated code is faster than the bare machine, which has to query a slow physical chip. The guest's device exists only in the hypervisor's memory, and the translator puts the code that reads it in place of the `in`. Under VT-x, `in` causes an exit, and entering the guest again took up to 2,409 cycles by itself. Drivers written for guests [avoid such reads](/systems/operating-systems/virtualization/io).
+For `in`, translated code is faster than the bare machine, which has to query a slow physical chip. The guest's device is only data in the hypervisor's memory, and the translator replaces the `in` with code that reads it. Under VT-x, `in` causes an exit, and entering the guest again took up to 2,409 cycles by itself. Drivers written for guests [avoid such reads](/systems/operating-systems/virtualization/io).
 
-Starting a process writes page tables. The addresses in a guest's tables differ from where the hypervisor put its memory, so the processor used a corrected copy, and the hypervisor had to intercept every write to the original. Under the first VT-x each such write took an exit. The translator detected the instructions that kept writing there and replaced them with a direct call.
+Starting a process writes page tables. The addresses in a guest's tables differ from where the hypervisor put its memory, so the processor used a corrected copy, a shadow page table. The hypervisor had to intercept every write to the original. Under the first VT-x each such write took an exit, while the translator detected the instructions that kept writing there and replaced them with a direct call.
 
-Hardware overtook translation when processors, from 2007 and 2008 on, let the guest [change its own page tables](/systems/operating-systems/virtualization/memory) without an exit. Exits themselves also became faster.
+VT-x and AMD-V overtook translation when processors, from 2007 and 2008 on, let the guest [change its own page tables](/systems/operating-systems/virtualization/memory) without an exit. Exits themselves also became faster.
 
 <span id="why-not-emulate-everything"></span>
 
 ## The cost of full emulation
 
-An emulator processes every instruction, so it handles `popf` correctly but adds overhead to all of them. [QEMU's](https://www.qemu.org/docs/master/devel/tcg.html) is a translator that runs no guest code directly. It can translate a single program, and leave system calls to the real kernel, or a whole machine with its own kernel. These are the times to compress 18.5 MB of text:
+An emulator processes every instruction, so it handles `popf` correctly but adds overhead to all of them. [QEMU's emulator](https://www.qemu.org/docs/master/devel/tcg.html) translates all guest code. It can translate a single program and leave system calls to the real kernel, or translate a whole machine with its own kernel. These are the times to compress 18.5 MB of text:
 
 | | On the processor | Program translated | Whole machine translated |
 | --- | ---: | ---: | ---: |
@@ -217,6 +217,6 @@ The [experiments folder](overview-experiments/ways.c) has the programs and their
 
 - **The table of instructions** is [`probe.txt`](overview-experiments/probe.txt). `mov` from `cr0` and `lgdt` trap as well.
 - **The lanes** follow a model tested against [56 recorded runs](overview-experiments/ways.jsonl). [`ways.c`](overview-experiments/ways.c) contains the trap-and-emulate hypervisor, the translator and a guest changed in Xen's manner. [`ways-kvm.c`](overview-experiments/ways-kvm.c) runs the section as a KVM guest, on Linux 7.4 in an AMD machine emulated by QEMU. A breakpoint, or `hlt` under KVM, marks the moment when the interrupt arrives. The lane without a hypervisor follows the processor's documentation.
-- **The compression times** are medians of five runs with QEMU 8.2.2 and BusyBox 1.36.1 ([script](overview-experiments/bench.sh), [script for the whole machine](overview-experiments/bench-guest.sh), [data](overview-experiments/dbt.jsonl)). In each group the slowest run took at most a quarter longer than the fastest. The `sha256sum` rows in the data aren't used, because the script made it print errors for most of its time.
+- **The compression times** are medians of five runs with QEMU 8.2.2 and BusyBox 1.36.1 ([script](overview-experiments/bench.sh), [script for the whole machine](overview-experiments/bench-guest.sh), [data](overview-experiments/dbt.jsonl)). In each group the slowest run took at most a quarter longer than the fastest. The `sha256sum` rows aren't used, because the script made it spend most of its time printing errors.
 
 </details>
