@@ -52,7 +52,7 @@ export function barsHtml(joined: Joined): string {
 export function render(): string {
   const joined = usual();
   return `<div class="ks-chain" data-part="chain">${chainHtml(joined, false)}</div>
-<div class="ks-tools"><button type="button" name="none" disabled>Split all</button><button type="button" name="usual" disabled>Join the usual six</button></div>
+<div class="ks-tools"><button type="button" name="none" disabled>Split all</button><button type="button" name="usual" disabled>Common joins</button></div>
 <div data-part="bars" aria-live="polite">${barsHtml(joined)}</div>
-<p class="ks-key">Least times, at an H100’s peak rates</p>`;
+<p class="ks-key">Lower bounds, at an H100’s peak rates</p>`;
 }
