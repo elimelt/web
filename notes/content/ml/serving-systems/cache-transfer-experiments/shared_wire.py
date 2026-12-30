@@ -69,13 +69,13 @@ def added_wait(start, compute, wire, layers):
     return end[:, -1] - (start + compute)
 
 
-def run(stamp, tokens, kind, servers=SERVERS, busy=SERVERS_BUSY, seed=0):
+def run(stamp, tokens, kind, servers=SERVERS, busy=SERVERS_BUSY, seed=0, shares=SHARES):
     t = arrivals(stamp, kind, np.random.default_rng(seed))
     span = stamp[-1] + 3
     compute = tokens * (servers * busy * span / tokens.sum())
     start = prefill(t, compute, servers)
     rows = []
-    for share in SHARES:
+    for share in shares:
         wire = tokens * (share * span / tokens.sum())
         whole = added_wait(start, compute, wire, 1)
         layer = added_wait(start, compute, wire, LAYERS)
@@ -106,6 +106,14 @@ def main():
            "poisson": run(stamp, tokens, "poisson"),
            "even_2_servers": run(stamp, tokens, "even", servers=2),
            "even_half_busy": run(stamp, tokens, "even", busy=0.5)}
+    # From one share of the wire: send by layer, or send a fifth fewer bytes.
+    out["fifth_fewer"] = []
+    for share in (0.75, 0.8, 0.85, 0.9, 0.95):
+        now, less = run(stamp, tokens, "even", shares=[share, 0.8 * share])["rows"]
+        out["fifth_fewer"].append({"busy": share, "whole": now["whole"],
+                                   "by_layer": now["layer"], "fewer_bytes": less["whole"]})
+    seeds = [run(stamp, tokens, "poisson", seed=s, shares=[0.95])["rows"][0] for s in range(12)]
+    out["poisson_95_seeds"] = [[r["whole"], r["layer"]] for r in seeds]
     here = Path(__file__).parent
     (here / "shared_wire.json").write_text(json.dumps(out, indent=1) + "\n")
     if FIGURE.is_dir():
@@ -119,6 +127,11 @@ def main():
         for x in r["rows"]:
             print(f"{x['busy']:5.0%} {x['speed']:5.1f}x | {x['whole']:5.2f}  {x['layer']:5.2f} |"
                   f" {x['whole_alone']:12.2f}  {x['layer_alone']:5.3f} | {x['whole_p99']:10.1f} {x['layer_p99']:5.1f}")
+    print("\nbusy: whole | by layer | whole, a fifth fewer bytes")
+    for x in out["fifth_fewer"]:
+        print(f"{x['busy']:.0%}: {x['whole']:.2f} | {x['by_layer']:.2f} | {x['fewer_bytes']:.2f}")
+    w = [a for a, _ in out["poisson_95_seeds"]]
+    print(f"random arrivals at 95%, 12 seeds: {min(w):.1f} to {max(w):.1f} s sent whole")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MEASURED, onWire, production, schedule, wait } from "./model.ts";
+import { MEASURED, gigabits, onWire, production, schedule, wait } from "./model.ts";
 import { MAX, speedAt, stepOf } from "./render.ts";
 
 const near = (a: number, b: number, tol: number) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -27,13 +27,20 @@ test("no layer is sent before it is computed, and no two at once", () => {
 test("the numbers in the text", () => {
   near(MEASURED.bytes / 2 ** 30, 4.5, 1e-9);
   near(MEASURED.prefill, 718, 0.1);
-  near(production(MEASURED), 6.7, 0.05);
+  near(gigabits(production(MEASURED)), 54, 0.5);
+  // At 1,024 tokens the table gives about a third of that.
+  near((1024 * 147456 * 8) / (67.29 - 1.5) / 1e6 / gigabits(production(MEASURED)), 0.34, 0.01);
   // One 100 Gb/s card.
   near(wait(MEASURED, 12.5, false), 387, 0.5);
   near(wait(MEASURED, 12.5, true), 11, 0.5);
+  // Space held from the first layer's end to the last byte.
+  near(MEASURED.prefill * (35 / 36) + wait(MEASURED, 12.5, true), 709, 0.5);
+  // Four chunks, and nothing sent before the last one.
+  near(wait({ ...MEASURED, prefill: MEASURED.prefill / 4 }, 12.5, true), 212, 0.5);
   // One 25 Gb/s card.
   near(wait(MEASURED, 3.125, false), 1546, 0.5);
   near(wait(MEASURED, 3.125, true), 848, 0.5);
+  near(MEASURED.prefill / 36, 20, 0.1);
   // The speed the benchmark reached gives back the time it measured: it
   // divides GiB by the time and prints GB/s.
   near(onWire(MEASURED, 142.25 * 1.073741824), 31.65, 0.02);

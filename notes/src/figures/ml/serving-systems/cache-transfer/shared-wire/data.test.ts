@@ -31,5 +31,11 @@ test("the numbers in the text", () => {
   assert.ok(Math.abs(at(0.5).whole - 0.35) < 0.01 && at(0.5).layer <= 0.012);
   assert.ok(Math.abs(at(0.95).layer_alone - 0.009) < 0.001);
   assert.ok(Math.abs(all.even.mean_prefill - 1.65) < 0.01);
+  const [three, , , , last] = all.fifth_fewer;
+  assert.deepEqual([three.busy, three.whole, three.by_layer, three.fewer_bytes].map((v) => v.toFixed(2)), ["0.75", "1.14", "0.18", "0.54"]);
+  assert.deepEqual([last.busy, last.whole, last.by_layer, last.fewer_bytes].map((v) => v.toFixed(2)), ["0.95", "6.41", "5.03", "1.20"]);
+  const random = all.poisson_95_seeds.map((r: number[]) => r[0] / at(0.95).whole);
+  assert.equal(Math.round(Math.min(...random)), 2);
+  assert.equal(Math.round(Math.max(...random)), 6);
   assert.deepEqual(all.shorter_than["4000"], [0.335, 0.048]);
 });

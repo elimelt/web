@@ -11,11 +11,14 @@ shared_wire.py         Simulation: eight prefill servers send into one link,
                        with prompts and arrival times of the Mooncake
                        conversation trace.
 shared_wire.json       Its results for five settings. The figure shows "even".
+                       "fifth_fewer" compares sending by layer with sending a
+                       fifth fewer bytes; "poisson_95_seeds" repeats the random
+                       arrivals with 12 seeds (whole, by layer).
 
     python paced_transfer.py paced_transfer.json    # about 5 minutes, needs an
                                                     # idle machine with 4 cores
     python summarize_transfer.py paced_transfer.json
-    python shared_wire.py conversation_trace.jsonl  # 2 seconds
+    python shared_wire.py conversation_trace.jsonl  # 5 seconds
 
 The trace is conversation_trace.jsonl from
 https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release/traces

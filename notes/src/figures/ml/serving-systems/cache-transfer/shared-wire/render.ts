@@ -24,7 +24,7 @@ export function render(): string {
 ${[2, 4, 6].map((s) => `<i class="sw-grid" style="top:${(y(s) / 4).toFixed(1)}%"></i>`).join("")}<i class="sw-full" style="left:${data.full * 100}%"></i>
 ${curve("sw-line", line("whole"))}${curve("sw-line", line("layer"))}
 ${dots("whole")}${dots("layer")}${grid}
-${at(0.84, 2.6, "right", "sw-label", "sent whole")}${at(0.88, 1.2, "left", "sw-label", "by layer")}${at(data.full, 6.9, "right", "sw-note", "eight servers together<br>make K,V as fast as<br>the wire carries it")}</div>
+${at(last.busy, last.whole, "left", "sw-label", `sent whole<br>${last.whole.toFixed(1)} s`)}${at(last.busy, last.layer, "left", "sw-label", `by layer<br>${last.layer.toFixed(1)} s`)}${at(data.full, 6.9, "right", "sw-note", "eight servers together<br>make K,V as fast as<br>the wire carries it")}</div>
 <div class="sw-axis" aria-hidden="true">${axis}</div>
-<p class="sw-foot">Share of the time the wire is busy. A simulation with ${data.requests.toLocaleString("en-US")} prompts of a real trace.</p>`;
+<p class="sw-foot">Share of the time the wire is busy: the same prompts on slower and slower wires. A simulation with ${data.requests.toLocaleString("en-US")} prompts of a conversation trace.</p>`;
 }

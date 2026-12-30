@@ -19,6 +19,9 @@ export const onWire = (m: Move, speed: number): number => m.bytes / speed / 1e6;
 /** GB/s at which reading makes K,V. */
 export const production = (m: Move): number => m.bytes / m.prefill / 1e6;
 
+/** Decimal gigabits per second. */
+export const gigabits = (speed: number): number => speed * 8;
+
 /** Milliseconds from the end of reading to the last byte. */
 export function wait(m: Move, speed: number, byLayer: boolean): number {
   const wire = onWire(m, speed);

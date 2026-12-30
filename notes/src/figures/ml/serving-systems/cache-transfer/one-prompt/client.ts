@@ -22,8 +22,9 @@ define("cache-transfer-one", (root) => {
   slider.addEventListener("input", () => set(speedAt(Number(slider.value))));
   return {
     apply(state) {
-      slider.value = String(stepOf(Number(state)));
-      set(Number(state));
+      const to = Number(state) / 8; // the text speaks in Gb/s
+      slider.value = String(stepOf(to));
+      set(to);
     },
   };
 });
