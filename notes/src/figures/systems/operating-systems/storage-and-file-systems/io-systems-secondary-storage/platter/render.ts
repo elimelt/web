@@ -41,15 +41,15 @@ export function plot({ arm, depth }: State): string {
     Array.from({ length: TURNS }, (_, k) => {
       const t = (k + r.angle) * TURN;
       const hit = (v: Served) => v.read === i && Math.abs(arm.t + v.total - t) < 1e-6;
-      const cls = hit(s) ? 'soon' : hit(n) ? 'near' : t < arm.t + seek(arm.track, r.track) - 1e-9 ? 'gone' : '';
-      return `<circle class="${cls}" cx="${x(t)}" cy="${y(r.track)}" r="${cls === 'soon' || cls === 'near' ? 6 : depth > 8 ? 2.5 : 4}"/>`;
+      const cls = hit(s) ? 'soon' : hit(n) ? 'by-track' : t < arm.t + seek(arm.track, r.track) - 1e-9 ? 'gone' : '';
+      return `<circle class="${cls}" cx="${x(t)}" cy="${y(r.track)}" r="${cls === 'soon' || cls === 'by-track' ? 6 : depth > 8 ? 2.5 : 4}"/>`;
     }),
   );
   const [nt, st] = [reads[n.read].track, reads[s.read].track];
   return `${tooEarly(arm)}<svg class="reads">${Array.from({ length: TURNS - 1 }, (_, k) => `<line class="turn" x1="${x((k + 1) * TURN)}" y1="0" x2="${x((k + 1) * TURN)}" y2="100%"/>`).join('')}${
     depth > 8 ? '' : reads.map((r) => `<line class="track" x1="0" x2="100%" y1="${y(r.track)}" y2="${y(r.track)}"/>`).join('')
-  }${same ? '' : way('near', arm, nt, n)}${way('soon', arm, st, s)}${dots.join('')}</svg>${
-    same ? label('soon', `nearest and first, ${ms(s.total)}`, arm, st, s, true) : label('near', `nearest, ${ms(n.total)}`, arm, nt, n, nt < st) + label('soon', `first, ${ms(s.total)}`, arm, st, s, st < nt)
+  }${same ? '' : way('by-track', arm, nt, n)}${way('soon', arm, st, s)}${dots.join('')}</svg>${
+    same ? label('soon', `nearest and first, ${ms(s.total)}`, arm, st, s, true) : label('by-track', `nearest, ${ms(n.total)}`, arm, nt, n, nt < st) + label('soon', `first, ${ms(s.total)}`, arm, st, s, st < nt)
   }`;
 }
 
@@ -58,7 +58,7 @@ export function says({ arm, depth }: State): string {
   const [n, s] = [nearest(arm, reads), soonest(arm, reads)];
   const row = (cls: string, what: string, v: Served) =>
     `<tr class="${cls}"><th scope="row">${what}</th><td>${ms(v.seek)}</td><td>${ms(v.wait)}</td><td>${ms(v.total)}</td></tr>`;
-  return `<table><thead><tr><td></td><th scope="col">moving</th><th scope="col">waiting</th><th scope="col">in all</th></tr></thead><tbody>${row('near', 'nearest track', n)}${row('soon', 'first to come round', s)}</tbody></table>`;
+  return `<table><thead><tr><td></td><th scope="col">moving</th><th scope="col">waiting</th><th scope="col">in all</th></tr></thead><tbody>${row('by-track', 'nearest track', n)}${row('soon', 'first to come round', s)}</tbody></table>`;
 }
 
 export const rate = (depth: number): string => {
