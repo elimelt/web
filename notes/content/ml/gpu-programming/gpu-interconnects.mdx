@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: How the delay of each hop and the bytes on the busiest link determine the time of an AllReduce. Ring order, trees and hierarchical AllReduce, NCCL's protocols and its estimates from 8 to 1,024 GPUs, tensor-parallel inference, nccl-tests, and slow or hung collectives.
+description: How the delay of each hop and the bytes on the busiest link determine the time of an AllReduce. Ring order, trees, hierarchical AllReduce, NCCL's algorithm selection, tensor-parallel inference, nccl-tests, and slow or hung collectives.
 sources:
   - title: NCCL tuner cost model (src/graph/tuning.cc, v2.28.9-1)
     url: https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc
@@ -49,37 +49,37 @@ sources:
     type: docs
 ---
 
-With the same algorithm, an AllReduce of 500 MB over two machines of four GPUs takes between 17.6 and 70.2 ms, depending on the order in which the GPUs are connected. An AllReduce gives every GPU the sum of all their buffers, such as gradients. Its time depends on the delays of successive hops and on the bytes that cross the busiest link.
+With the same algorithm, an AllReduce of 500 MB over two machines of four GPUs takes between 17.6 and 70.2 ms, depending on the order in which the GPUs are connected. An AllReduce gives every GPU the sum of all their buffers, such as gradients. Its time depends on the delays of successive hops and the bytes on the busiest link.
 
 ## Ring order
 
 In a **ring** AllReduce over $N$ GPUs, each GPU divides its buffer into $N$ pieces and sends one piece per step to the next GPU. In the first $N-1$ steps (ReduceScatter) the receiver adds its own values, and in the next $N-1$ (AllGather) it copies finished sums. Eight GPUs need 14 steps.<Side>[[ml/training-systems/distributed-training|Distributed Training]] goes through those steps one at a time.</Side>
 
-One network cable joins the two machines. All hops send at the same time, so hops that cross in the same direction share its bandwidth. A ring that <Try on="ring" do="dealt">changes machine at every hop</Try> crosses four times in each direction, so each hop gets a quarter of the cable, and the ring takes 70.2 ms. The fastest orders cross once each way, the minimum, and take 17.6 ms: <Try on="ring" do="grouped">all four GPUs of one machine, then all four of the other</Try>.
+One network cable joins the two machines. All hops send at the same time, so hops that cross in the same direction share its bandwidth. A ring that <Try on="ring" do="dealt">changes machine at every hop</Try> crosses four times in each direction. Each crossing hop gets a quarter of the cable, and the ring takes 70.2 ms. An order that <Try on="ring" do="grouped">finishes one machine before the other</Try> crosses once each way, the minimum, and takes 17.6 ms.
 
 <RingRoute id="ring" />
 
-The slowest order results when a launcher assigns ranks, the numbers of the GPUs, to the machines in turn and rank $r$ sends to rank $r+1$. NCCL, NVIDIA's library for these operations, groups the GPUs that share a machine, whatever their ranks.
+The slowest order results when a launcher numbers the GPUs of the two machines alternately and each GPU, or **rank**, sends to the next number. NCCL, NVIDIA's library for these operations, groups GPUs by machine whatever their ranks.
 
 <span id="the-same-ring-with-8-kb"></span>
 
 ## Small messages, trees and hierarchies
 
-With <Try on="ring" do="8 KB">8 KB per GPU</Try>, the fastest ring takes 99 µs, and all but 0.3 µs of that is delay. A hop's first byte arrives after 3.4 µs inside a machine and 14 µs over the network. A GPU can't pass on a sum until its last part has arrived, so all 14 hops follow one another.
+With <Try on="ring" do="8 KB">8 KB per GPU</Try>, the fastest ring takes 99 µs, and all but 0.3 µs of that is delay. A hop's first byte arrives after 3.4 µs inside a machine and 14 µs over the network. A GPU can't pass on a sum until it has received the piece, so all 14 hops follow one another.
 
-They go almost twice around the ring, so even the best order crosses the cable four times. The delays are $4 \times 14 + 10 \times 3.4$ µs, plus 8.4 to start the call.
+The 14 hops go almost twice around the ring, so even the best order crosses the cable four times. The delays are $4 \times 14 + 10 \times 3.4$ µs, plus 8.4 to start the call.
 
-A **tree** needs six successive hops for eight GPUs. The GPUs add up in pairs, then pairs of pairs, until one GPU has the total after three hops. Three more distribute it.
+A **tree** needs six successive hops for eight GPUs. The GPUs add up in pairs, then pairs of pairs, and after three hops one GPU has the total. Three more hops distribute it.
 
 In a **hierarchical** AllReduce, the four GPUs of a machine first add up their data so that each holds the machine's sum for one quarter. Each then exchanges its quarter with one GPU of the other machine, and the machine shares the results.
 
 <FourWays />
 
-At 8 KB the tree is almost twice as fast as the best ring, with 6 successive hops instead of 14.<Side>These are the delays of NCCL's protocol for large messages. With its lowest-latency protocol, described below, the ring would take about 28 µs and the tree 20.</Side>
+At 8 KB the tree is almost twice as fast as the best ring.<Side>These are the delays of NCCL's protocol for large messages. With its lowest-latency protocol, described below, the ring would take about 28 µs and the tree 20.</Side>
 
-At 500 MB the bytes on the cable determine the time. The best ring sends 14 pieces of an eighth in each direction, 875 MB. The tree sends the whole buffer across and later the sum back, 1,000 MB in sequence. The hierarchical method sends 500 MB each way at the same time.
+At 500 MB the bytes on the cable determine the time. The best ring sends 14 pieces of an eighth in each direction, 875 MB. The tree sends the whole buffer across and then the sum back, 1,000 MB. The hierarchical method sends 500 MB each way at the same time.
 
-With more machines, the parts go around a ring of machines, and the saving shrinks to 6% for 16 machines of eight GPUs. There are still far fewer successive hops: 14 inside a machine and 30 between machines, against 254 for one ring through all 128 GPUs.
+With more machines, the parts go around a ring of machines. For 16 machines of eight GPUs, this sends only 6% fewer bytes than one ring through all 128 GPUs, but has 44 successive hops instead of 254: 14 inside a machine and 30 between machines.
 
 <a id="the-αβ-cost-model"></a>
 <span id="steps-against-bytes"></span>
@@ -92,7 +92,7 @@ $$
 T = k\,\alpha + \frac{V}{B}
 $$
 
-When the hops differ, $k\,\alpha$ becomes the sum of their delays. All the times above come from this formula. Some delays overlap with the transfer of other bytes, so where the two terms are about equal it is too high, by up to 40% for the rings above.
+When the hops differ, $k\,\alpha$ becomes the sum of their delays. All the times above come from this formula. It ignores that delays overlap with the transfer of other bytes, so it is too high where the two terms are about equal, by up to 40% for the rings above.
 
 If all links are alike, $N$ GPUs that hold $S$ bytes each need:
 
@@ -102,21 +102,21 @@ If all links are alike, $N$ GPUs that hold $S$ bytes each need:
 | Tree, whole buffer at each hop | $2\log_2 N$ | $2S\log_2 N$ |
 | Two trees, in chunks | about $2\log_2 N$ | $2S$ |
 
-The last row describes NCCL's trees. A GPU forwards each chunk as soon as it arrives, so all levels transfer at once and their bytes don't add up. In a single tree the leaves forward nothing, while interior GPUs send to two others. NCCL therefore runs [two trees](https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4) with half the data each, and a leaf of one is an interior node of the other.
+The last row describes NCCL's trees. A GPU forwards each chunk as soon as it arrives, so all levels transfer at once. In a single tree the leaves forward nothing, while interior GPUs send to two others. NCCL therefore runs [two trees](https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4) with half the data each, and a leaf of one is an interior node of the other.
 
-[No method](https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf) that only sends between GPUs needs fewer bytes than the ring. However, it needs two more hops for every added GPU, and a tree only two more for every doubling. If an algorithm's delays sum to $D$ and each byte of the message costs it $c$, the ring is faster above the message size
+[No method](https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf) that only sends between GPUs needs fewer bytes than the ring. However, a ring needs two more hops for every added GPU, a tree two more for every doubling. If an algorithm's delays sum to $D$ and each byte of the message adds time $c$, the ring is faster above the message size
 
 $$
 S^* = \frac{D_\text{ring} - D_\text{tree}}{c_\text{tree} - c_\text{ring}}
 $$
 
-With more GPUs the numerator grows almost in proportion and the denominator far less, so $S^*$ rises.
+$S^*$ rises with the number of GPUs, because the numerator grows almost in proportion to it and the denominator far less.
 
 <span id="what-a-hop-costs"></span>
 
-## Delay and bandwidth of each link
+## Links and protocols
 
-NCCL's [source](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc) gives the delay of a ring step on each kind of link, including the software at both ends. It depends on the protocol, the way in which the receiver is told that data has arrived.<Side>NVLink is NVIDIA's own link between GPUs. NVIDIA's pages count both directions, 900 GB/s for the H100. Blackwell has twice that, with the same delays.</Side>
+NCCL's [source](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc) gives the delay of a ring step on each kind of link, including the software at both ends. It depends on the protocol, which determines how the receiver detects that data has arrived.<Side>NVLink is NVIDIA's own link between GPUs. NVIDIA's pages count both directions, 900 GB/s for the H100. Blackwell has twice that, with the same delays.</Side>
 
 | Link | GB/s, one way | LL, µs | LL128, µs | Simple, µs |
 | --- | --- | --- | --- | --- |
@@ -125,56 +125,56 @@ NCCL's [source](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.c
 | Network, 400 Gb/s | 50 | 2.7 | 4.0 | 14 |
 
 - **Simple** sends large chunks and synchronizes after each, so nearly all traffic is data.
-- **LL** (low latency) puts a 4-byte flag [beside every 4 bytes of data](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/include/device.h). The receiver sees at once what has arrived, but half of the bandwidth carries flags.
+- **LL** (low latency) puts a 4-byte flag [beside every 4 bytes of data](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/include/device.h). The receiver detects each piece as it arrives, but half of the bandwidth carries flags.
 - **LL128** has 8 bytes of flag in every 128 and relies on all 128 arriving together, which not all hardware guarantees.
 
-A [DGX H100](https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html) has one 400 Gb/s network adapter for each of its eight GPUs, so a GPU's bandwidth falls by a factor of 9 at the edge of the machine, from 450 GB/s to 50. In a [GB200 NVL72](https://www.nvidia.com/en-us/data-center/gb200-nvl72/), NVLink connects 72 GPUs, and the drop is at the edge of the rack.
+A [DGX H100](https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html) has one 400 Gb/s network adapter per GPU, so a GPU has 450 GB/s inside the machine and 50 outside. In a [GB200 NVL72](https://www.nvidia.com/en-us/data-center/gb200-nvl72/), NVLink connects 72 GPUs, and the drop is at the edge of the rack.
 
 <span id="how-nccl-decides"></span>
 
 ## Algorithm selection in NCCL
 
-For each call, NCCL estimates the time of every algorithm under every protocol with the same formula and selects the smallest. Some clouds install a tuner plugin that changes the estimates.
+For each call, NCCL estimates the time of every algorithm under every protocol with the α–β formula and selects the smallest. Some clouds install a tuner plugin that changes the estimates.
 
-The map shows the estimates for DGX H100 machines of eight GPUs, at first without additions in the NVLink switch (`NCCL_NVLS_ENABLE=0`). On 128 GPUs the tree is faster up to 0.84 GB, and the ring above that.
+The map shows the estimates for DGX H100 machines of eight GPUs, at first with addition in the NVLink switch turned off (`NCCL_NVLS_ENABLE=0`). On 128 GPUs the tree is faster up to 0.84 GB, and the ring above that.
 
 <TunerMap id="map" />
 
-The tree's delays sum to 0.18 ms. The ring's 224 hops inside machines and 30 between them take 1.19 ms with the start, which NCCL multiplies by 1.4 to get 1.67 ms.<Side>The source calls the factor the "plateau effect of ring" and doesn't explain it. On the H100 it applies to AllReduce alone, under Simple and on more than one machine.</Side>
+The tree's delays sum to 0.18 ms. The ring's 224 hops inside machines and 30 between them take 1.19 ms with the start, which NCCL multiplies by 1.4 to get 1.67 ms.<Side>The source calls the factor the "plateau effect of ring" and doesn't explain it. On the H100 it applies only to AllReduce under Simple on several machines.</Side>
 
-NCCL runs eight rings or trees side by side, one per network adapter. It estimates 194 GB of message a second for the rings and 144 for the trees, so the ring saves 1.78 ms per GB. The border is at $1.49 / 1.78 = 0.84$ GB.<Side>On 16 to 64 GPUs the border is lower, because NCCL takes up to 60% off a tree's bandwidth for messages below 512 MiB.</Side>
+NCCL runs eight rings or trees side by side, one per network adapter. It estimates that the rings process 194 GB of message a second and the trees 144, so the ring saves 1.78 ms per GB. The delays differ by 1.49 ms, which puts the border at $1.49 / 1.78 = 0.84$ GB.<Side>On 16 to 64 GPUs the border is lower, because NCCL takes up to 60% off a tree's bandwidth for messages below 512 MiB.</Side>
 
-With 1,024 GPUs the same calculation gives 7.6 GB, so <Try on="map" do="1024 4294967296">at 4 GiB the tree is still faster</Try>.
+With 1,024 GPUs the border is 7.6 GB, so <Try on="map" do="1024 4294967296">at 4 GiB the tree is still faster</Try>.
 
-On <Try on="map" do="8 1048576">a single machine</Try> the ring is always faster. NCCL's trees branch only between machines and form a chain inside one, so with eight GPUs they have the ring's 14 hops and send more bytes.
+On <Try on="map" do="8 1048576">one machine</Try> the ring is always faster. NCCL's trees form a chain inside a machine, so on eight GPUs they have as many hops as the ring and send more bytes.
 
-By default, NCCL also adds in the NVLink switch. Each GPU then sends its data once, about half of what a ring sends, and receives the sum. <Try on="map" do="128 1073741824 switch">The switch is fastest for most large messages</Try>. It needs 25 µs to start, so small messages still use the tree, or the ring on a single machine.
+By default, NCCL can also have the NVLink switch add. Each GPU then sends its data once, about half of what a ring sends, and receives the sum. <Try on="map" do="128 1073741824 switch">The switch is fastest for most large messages</Try>. It needs 25 µs to start, so small messages still use the tree, or the ring on one machine.
 
 <span id="an-allreduce-for-every-token"></span>
 
 ### AllReduce in tensor-parallel inference
 
-Tensor parallelism splits each layer over several GPUs, with two AllReduces per layer. Suppose a model as wide as Llama 2 70B generates a token for each of 64 users on eight GPUs. Each AllReduce has $64 \times 8192$ values of 2 bytes, 1 MiB.
+Tensor parallelism splits each layer over several GPUs and needs two AllReduces per layer. Suppose a model as wide as Llama 2 70B generates a token for each of 64 users on eight GPUs. Each AllReduce has $64 \times 8192$ values of 2 bytes, 1 MiB.
 
-NCCL's estimate is 28 µs with LL, 15 of them delays. For a single user the message is 16 KiB and takes 15.2 µs. With 80 layers, every token needs 160 calls: 4.5 ms with 64 users, 2.4 ms with one. Faster links would not reduce the 2.4 ms, which is delay.
+NCCL's estimate is 28 µs with LL, 15 of them delays. For a single user the message is 16 KiB and takes 15.2 µs. With 80 layers, each token needs 160 calls: 4.5 ms with 64 users, 2.4 ms with one. The 2.4 ms is delay, so more bandwidth would not reduce it.
 
-Over the network each hop would take several times longer. Serving therefore [[ml/training-systems/distributed/composing-parallelism#The heaviest messages stay inside a machine|keeps tensor parallelism inside one NVLink domain]], a machine or an NVL72 rack. Training messages are large, and the limit there is how little [[ml/training-systems/distributed/tensor-and-sequence-parallelism|each GPU has left to compute]]. Some other ways of splitting a model [[ml/training-systems/parallelism#Which cut on which link|can cross the network]].
+Over the network each hop would take several times longer. Serving therefore [[ml/training-systems/distributed/composing-parallelism#The heaviest messages stay inside a machine|keeps tensor parallelism inside one NVLink domain]], a machine or an NVL72 rack. In training the messages are large, and tensor parallelism is limited by how little [[ml/training-systems/distributed/tensor-and-sequence-parallelism|each GPU has left to compute]]. Some other ways of splitting a model [[ml/training-systems/parallelism#Which cut on which link|can cross the network]].
 
 <span id="reading-nccl-tests"></span>
 
 ## Measuring with nccl-tests
 
-[nccl-tests](https://github.com/NVIDIA/nccl-tests) measures collectives on real machines. For eight GPUs in one machine:
+[nccl-tests](https://github.com/NVIDIA/nccl-tests) measures collectives. For eight GPUs in one machine:
 
 ```sh
 ./all_reduce_perf -g 8 -b 8 -e 4G -f 2 -n 50
 ```
 
-This doubles the size from 8 bytes to 4 GiB and runs each size 50 times. To include the network, start it on several machines with MPI.
+This runs sizes from 8 bytes to 4 GiB, each double the last, 50 times each. To include the network, start it on several machines with MPI.
 
-At small sizes the time is mostly delay. At large sizes, `algbw` is the message size divided by the time, little over half of the link's rate even for a perfect ring. `busbw` [multiplies that](https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md) by $2(N-1)/N$, the bytes a ring sends for each byte of message, so it is comparable with the link's rate.
+`algbw` is the message size divided by the time. Even for a perfect ring of eight it reaches little over half of the link's rate. `busbw` [multiplies that](https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md) by $2(N-1)/N$, the bytes a ring sends for each byte of message, so at large sizes it is comparable with the link's rate.
 
-When the switch does the adding, each GPU sends less than `busbw` counts, which can then exceed the link's rate: 480 GB/s on eight H100s in the estimates behind the map.
+When the switch adds, each GPU sends less than `busbw` counts, which can then exceed the link's rate: 480 GB/s on eight H100s in the map's estimates.
 
 `NCCL_ALGO=Tree` or `NCCL_PROTO=LL` overrides NCCL's choice.
 
@@ -182,43 +182,43 @@ When the switch does the adding, each GPU sends less than `busbw` counts, which 
 
 ## Slow and hung collectives
 
-A collective finishes when its last GPU does. One that overheats or has a bad cable slows all the others, and all appear equally slow. If one rank regularly *enters* the call late, the cause is in its computation. If all enter together, it is in the links.
+A collective finishes when its last GPU does, so one GPU that overheats or has a bad cable slows all of them. If one rank regularly *enters* the call late, the cause is in its computation. If all enter together, it is in the links.
 
-If a rank never enters, because it took another branch or died with an exception, the others wait and none reports an error. PyTorch times out [after 10 minutes](https://github.com/pytorch/pytorch/blob/v2.10.0/torch/csrc/distributed/c10d/ProcessGroupNCCL.hpp#L155) by default. With `TORCH_FR_BUFFER_SIZE=2000` set, its flight recorder keeps each rank's last collectives and [writes them to a file](https://github.com/pytorch/pytorch/blob/v2.10.0/torch/csrc/distributed/c10d/ProcessGroupNCCL.cpp#L1691-L1694) at the timeout, which shows which rank is at a different call.
+If a rank never enters, because it took another branch or died with an exception, the others wait and none reports an error. PyTorch times out [after 10 minutes](https://github.com/pytorch/pytorch/blob/v2.10.0/torch/csrc/distributed/c10d/ProcessGroupNCCL.hpp#L155) by default. With `TORCH_FR_BUFFER_SIZE=2000` set, its flight recorder keeps each rank's last collectives and [writes them to a file](https://github.com/pytorch/pytorch/blob/v2.10.0/torch/csrc/distributed/c10d/ProcessGroupNCCL.cpp#L1691-L1694) at the timeout, which shows the rank at a different call.
 
 <details>
 <summary>Ring and tree measured with processes over TCP, without GPUs</summary>
 
-With more processes, the ring becomes faster only at larger messages, and the size rises more than a fixed delay predicts. In December 2026, a ring and a whole-buffer tree ran among 2, 4 and 8 processes on one machine, over local TCP connections paced to 100 MB/s, with messages of 256 B to 4 MiB.
+In December 2026, a ring and a whole-buffer tree ran among 2, 4 and 8 processes on one machine, over local TCP paced to 100 MB/s, with messages of 256 B to 4 MiB. The size above which the ring is faster rises more than a fixed delay predicts.
 
-| Processes | Ring faster above, measured | Formula, delays of 2 | Delay per hop, ring and tree, µs |
+| Processes | Ring faster above, measured | Formula, fitted on 2 processes | Delay per hop, ring and tree, µs |
 | --- | --- | --- | --- |
 | 2 | 3.6 KiB | 6.1 KiB | 99, 65 |
 | 4 | 23 KiB | 12 KiB | 197, 91 |
 | 8 | 63 KiB | 21 KiB | 312, 134 |
 
-The third column keeps the delays and bandwidth fitted on two processes. The measured delays grew, because the processes share two cores and a hop waits until the receiver is scheduled.
+The delays grow because the processes share two cores and a hop waits until the receiver is scheduled.
 
-Fitting the delays anew for each count still puts the border 19 to 68% too high, since a hop's delay also changes with the message size: the ring of eight is faster at 32 KiB than at 8. These are delays of Python and the scheduler, and don't apply to GPUs.
+With the delays fitted anew for each count, the formula's size is still 19 to 68% too high, because a hop's delay also changes with the message size: the ring of eight takes less time at 32 KiB than at 8. These are delays of Python and the scheduler and don't apply to GPUs.
 
-[`collective_bench.py`](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-interconnects-experiments) forks the processes and connects every pair by loopback TCP with `TCP_NODELAY`. One thread per rank sends in slices of 64 KiB, no faster than 100 MB/s. The ring runs $N-1$ ReduceScatter and $N-1$ AllGather steps, the tree a binomial Reduce to rank 0 and a binomial Broadcast back. Buffers are float32, and in all 1,800 runs every rank held the exact sum.
+[`collective_bench.py`](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-interconnects-experiments) forks the processes and connects every pair by loopback TCP with `TCP_NODELAY`. One thread per rank sends in slices of 64 KiB. The tree is a binomial Reduce to rank 0 and a binomial Broadcast back. In all 1,800 runs every rank held the exact sum.
 
-A timed run does up to 64 AllReduces back to back between two barriers and records the slowest rank's time divided by the count. Every point is the median of 15 runs: 5 in each of 3 launches, after 2 warm-up runs. `summarize.py` fits the medians by least squares weighted by $1/T$, with a root-mean-square error of 7 to 14% and a worst point 37% off. Below 8 KiB the median of one launch can be three times another's; from 256 KiB up the launches are within 15% of each other.
+A timed run does up to 64 AllReduces back to back between two barriers and records the slowest rank's time divided by the count. Every point is the median of 15 runs, 5 in each of 3 launches. `summarize.py` fits the medians by least squares weighted by $1/T$, with a root-mean-square error of 7 to 14%. Below 8 KiB the median of one launch can be three times another's; from 256 KiB up launches agree within 15%.
 
-The hardware was a 4-vCPU Intel Xeon (Granite Rapids, 2.3 GHz) VM with 15 GB of RAM, Linux 6.18.44, shared with other jobs. Every launch ran on cores 2 and 3, with no other benchmark at the same time, under Python 3.13.18 and NumPy 2.5.3. `sh run_all.sh` repeats everything.
+The machine was a 4-vCPU Intel Xeon (Granite Rapids, 2.3 GHz) VM with 15 GB of RAM, shared with other jobs, with Linux 6.18.44, Python 3.13.18 and NumPy 2.5.3. Every launch ran on cores 2 and 3.
 
 </details>
 
 <details>
 <summary>How the figures were computed</summary>
 
-**Two machines of four GPUs.** Delays are the tuner's for Simple: 3.4 µs per ring hop and 4.0 per tree hop on NVLink, 14 on the network, and 8.4 µs to start. Bandwidths are 450 and 50 GB/s in each direction. Nothing here ran on a GPU.
+**Two machines of four GPUs.** Delays are the tuner's for Simple: 3.4 µs per ring hop and 4.0 per tree hop on NVLink, 14 on the network, and 8.4 µs to start. Bandwidths are 450 and 50 GB/s in each direction. No GPU was used.
 
-For each of the 5,040 rings, the formula was compared with a simulation of every send, in which pieces queue for the cable. They differ by at most 0.5% at 8 KB and at 500 MB, and by at most 40% at 1 MB.
+For each of the 5,040 rings, the formula was compared with a simulation of every send. They differ by at most 0.5% at 8 KB and 500 MB, and 40% at 1 MB.
 
-**Map of NCCL's estimates.** NCCL's own `tuning.cc`, version 2.28.9, was compiled for the CPU and asked for its estimates. The number of rings and trees that NCCL runs side by side depends on the hardware and is assumed here: 12 of 30 GB/s on one machine and 8 of 48 GB/s, one per adapter, on several, with Intel CPUs and without SHARP in the network switches. "Switch" is NVLS on one machine and NVLS Tree on several.
+**Map of NCCL's estimates.** NCCL's own `tuning.cc`, version 2.28.9, was compiled for the CPU. The number of rings and trees side by side depends on the hardware and is assumed here: 12 of 30 GB/s on one machine and 8 of 48 GB/s, one per adapter, on several, with Intel CPUs and without SHARP in the network switches. "Switch" is NVLS on one machine and NVLS Tree on several.
 
-Other hardware moves the borders. The delays, the limits on tree bandwidth and the 1.4 for the H100 are the same in version 2.32.
+The delays, the limits on tree bandwidth and the 1.4 for the H100 are the same in version 2.32.
 
 [Scripts, results and raw data](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-interconnects-experiments)
 
