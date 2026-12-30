@@ -122,7 +122,7 @@ test("the opening picture and the words under it", () => {
   assert.match(status(c).text, /was lost/);
   const sips = opening();
   sips.recv(200);
-  assert.match(status(sips).text, /says nothing/);
+  assert.match(status(sips).text, /no window update is sent/);
   // A trickle is not rounded down to nothing.
   for (let i = 0; i < 30; i++) {
     sips.recv(200);
@@ -168,7 +168,7 @@ test("a program that reads on arrival gets one window a round trip, as the text 
   const seen = c.packets.filter((p) => p.kind === "data" && p.due > c.now - SPAN && p.due <= c.now);
   const mbit = (seen.length * MSS * 8) / SPAN / 1000;
   assert.ok(Math.abs(mbit - (OFFER * 8) / 600 / 1000) < 0.01, `${mbit}`);
-  assert.match(tally(c), /0\.2[456] Mbit\/s, on a link that carries 10\./);
+  assert.match(tally(c), /0\.2[456] Mbit\/s on a 10 Mbit\/s link\./);
   assert.equal(c.free, ROOM);
   // One window is on the link for about 16 of every 600 ms.
   assert.equal(Math.round((13 * (MSS + HEADER)) / 1250), 16);

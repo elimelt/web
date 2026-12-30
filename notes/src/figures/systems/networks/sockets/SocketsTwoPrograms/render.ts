@@ -59,7 +59,7 @@ const MEANS = {
   FIN_WAIT2: "this side has closed",
   TIME_WAIT: "over, kept for 60 s",
   CLOSE: `<em class="s2-bad">reset</em>`,
-  "": "gone",
+  "": "closed",
 };
 /** The bytes sent to this side that no program there read or can still read. */
 export function lost(s: State, side: Side): string {
@@ -74,7 +74,7 @@ function kernel(s: State, side: Side): string {
   const gone = lost(s, side);
   const rows = [
     `<dt>Connection</dt><dd>${end ? MEANS[end.tcp] + name : "none"}</dd>`,
-    gone ? `<dt>Thrown away</dt><dd class="s2-lost">${bytes(gone)}</dd>` : `<dt>Unread</dt><dd>${end?.unread ? bytes(end.unread) : "nothing"}</dd>`,
+    gone ? `<dt>Discarded</dt><dd class="s2-lost">${bytes(gone)}</dd>` : `<dt>Unread</dt><dd>${end?.unread ? bytes(end.unread) : "nothing"}</dd>`,
   ];
   if (side === "server") {
     const over = s.server.status === "ended" || s.server.status === "killed";
@@ -105,13 +105,13 @@ export function readout(v: View, act: string): string {
   // The other program, if this move let its waiting call return.
   const woke = before[peer].status === "blocked" && now[peer].status !== "blocked" ? now[peer].results[before[peer].pc] : null;
   const wokeCall = woke === null ? "" : waiting(before, peer);
-  const wokeText = woke === null ? "" : wokeCall === "accept" ? " The server’s <code>accept</code> had been waiting for it, and returns." : woke === 'b""' ? ` The ${peer}’s <code>recv</code> returns no bytes: the end.` : isError(woke) ? ` The ${peer}’s <code>recv</code> fails.` : ` The ${peer}’s <code>recv</code> had been waiting for them, and returns.`;
+  const wokeText = woke === null ? "" : wokeCall === "accept" ? " The server’s <code>accept</code> had been waiting for it, and returns." : woke === 'b""' ? ` The ${peer}’s <code>recv</code> returns no bytes, which marks the end of the stream.` : isError(woke) ? ` The ${peer}’s <code>recv</code> fails.` : ` The ${peer}’s <code>recv</code> had been waiting for them, and returns.`;
 
   if (act === act.toUpperCase()) {
-    if (before.queue && side === "server") return `Nobody can accept the connection now, so the kernel resets it.${before.client.status === "killed" ? "" : " The client finds out when it next uses the connection."}`;
-    if (rst) return `The kernel closes what the ${side} held. Bytes were still unread, so it sends a reset.${wokeText}`;
-    if (fin) return `The kernel closes what the ${side} held, with the same FIN that <code>close</code> would send.${wokeText}`;
-    return `The ${side} is gone, and it held no connection that could tell the other side.`;
+    if (before.queue && side === "server") return `No program can accept the connection now, so the kernel resets it.${before.client.status === "killed" ? "" : wokeText || " The client’s next <code>send</code> or <code>recv</code> fails."}`;
+    if (rst) return `The kernel closes the ${side}’s connection. Bytes were still unread, so it sends a reset.${wokeText}`;
+    if (fin) return `The kernel closes the ${side}’s connection, with the same FIN that <code>close</code> would send.${wokeText}`;
+    return `The ${side} has ended. It held no open connection, so nothing is sent.`;
   }
   const line = LINES[side][before[side].pc];
   const name = callOf(line);
@@ -121,21 +121,21 @@ export function readout(v: View, act: string): string {
   const dead = " The program doesn’t catch that, and ends.";
   switch (name) {
     case "socket":
-      return `${call} makes a descriptor. It has no address and no peer yet.`;
+      return `${call} creates a descriptor. It has no address and no peer yet.`;
     case "bind":
-      return `The port belongs to this socket now, but nobody can connect to it before <code>listen</code>.`;
+      return `The port now belongs to this socket, but connections are refused until <code>listen</code>.`;
     case "listen":
-      return `From here on the kernel answers clients by itself.`;
+      return `The kernel now completes handshakes without the program.`;
     case "connect":
       if (isError(r)) return `No socket listens on that port, so the server’s kernel refuses.${dead}`;
       return woke === null ? `The server’s kernel completed the handshake by itself and put the connection in the queue.` : `The two kernels completed the handshake.${wokeText}`;
     case "accept":
-      return `${call} took the connection out of the queue. Nothing was sent, so the client can’t tell.${before.client.status === "killed" ? " It is dead already." : ""}`;
+      return `${call} took the connection out of the queue. Nothing was sent, so the client isn’t notified.${before.client.status === "killed" ? " It has already been killed." : ""}`;
     case "send": {
-      if (isError(r)) return `The kernel knows that the connection was reset, so ${call} fails.${dead}`;
-      if (rst) return `${call} returned ${r}, as if all were well. The other side has closed, so that kernel threw the bytes away and answered with a reset.`;
+      if (isError(r)) return `The connection was reset, so ${call} fails.${dead}`;
+      if (rst) return `${call} returned ${r}, but the other side has closed. Its kernel discarded the bytes and answered with a reset.`;
       if (woke !== null) return `${call} returned ${r}.${wokeText}`;
-      const program = side === "server" ? "the client hasn’t asked for them" : now.queue ? "no program there has accepted the connection" : "the server hasn’t asked for them";
+      const program = side === "server" ? "the client hasn’t called <code>recv</code> yet" : now.queue ? "no program there has accepted the connection" : "the server hasn’t read them yet";
       return `${call} returned ${r} once the ${side}’s own kernel had the bytes. By now they have reached the ${peer}’s kernel, and ${program}.`;
     }
     case "recv":
@@ -143,7 +143,7 @@ export function readout(v: View, act: string): string {
       if (r === 'b""') return `${call} returned no bytes: the other side has finished sending.`;
       return `${call} took what had arrived${r === 'b"hello world"' ? ", the bytes of two sends" : ""}. Nothing was sent.${now.ends[side]?.tcp === "CLOSE" ? " Bytes that came before a reset can still be read." : ""}`;
     default:
-      if (rst) return `${bytes(before.ends[side]!.unread)} was still unread. The kernel threw it away and sent a reset in place of a FIN.${wokeText}`;
+      if (rst) return `${bytes(before.ends[side]!.unread)} was still unread. The kernel discarded it and sent a reset in place of a FIN.${wokeText}`;
       if (fin) return `${call} returns at once, and the kernel sends the FIN by itself.${wokeText}`;
       return `The connection had been reset already, so ${call} sends nothing.`;
   }

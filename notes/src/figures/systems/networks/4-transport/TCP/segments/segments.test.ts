@@ -115,4 +115,6 @@ test("every line has its words, and the markup holds them all", () => {
     for (const k of ties(i).keys()) assert.ok(k !== i && ROWS[k]);
   });
   assert.equal(render().match(/role="option"/g)!.length, 44);
+  assert.equal(render().match(/ts-lost/g)!.length, 2);
+  assert.match(render(), /Lines 10 and 31 were lost/);
 });

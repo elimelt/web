@@ -89,7 +89,7 @@ define("tcp-steer", (root) => {
     hand.hidden = true;
     say.setAttribute("aria-live", "polite");
     for (const k of ["role", "tabindex", "aria-label", "aria-orientation", "aria-valuemin", "aria-valuemax", "aria-valuenow"]) plot.removeAttribute(k);
-    drive.textContent = "Drive again";
+    drive.textContent = "Run again";
     enable(root);
     const done = s.points.length >= SECONDS / TICK;
     if (done) {
@@ -100,8 +100,8 @@ define("tcp-steer", (root) => {
       for (const b of rows) b.querySelectorAll("[data-cell]").forEach((c, i) => (c.textContent = cells(score(run(b.dataset.driver as Driver)!))[i]));
       const more = Math.round(score(s).share * 100) - Math.round(score(run("reno")!).share * 100);
       const by = `${Math.abs(more)} ${Math.abs(more) === 1 ? "point" : "points"}`;
-      say.textContent = `${more > 0 ? `You used ${by} more of the link than Reno did` : more < 0 ? `Reno used ${by} more of the link than you did` : "You used as much of the link as Reno did"}. ${pathWords(path)}`;
-    } else say.textContent = "Stopped before the minute was over, so there is no score.";
+      say.textContent = `${more > 0 ? `You used ${by} more of the link than Reno` : more < 0 ? `Reno used ${by} more of the link than you` : "You used as much of the link as Reno"}. ${pathWords(path)}`;
+    } else say.textContent = "The run was stopped before the end, so it has no results.";
     show(done ? "hand" : shown === "hand" && !runs.hand ? "reno" : shown);
     drive.focus({ preventScroll: true });
   };

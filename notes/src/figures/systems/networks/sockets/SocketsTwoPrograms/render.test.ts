@@ -78,11 +78,11 @@ test("when both programs have finished, the figure says how it went", () => {
 
 test("bytes thrown away stay on the drawing, and unread ones aren't called lost", () => {
   assert.equal(lost(view("ssscccssscscc").now, "server"), "world");
-  assert.match(strip(body("ssscccssscscc")), /Thrown awayworld/);
+  assert.match(strip(body("ssscccssscscc")), /Discardedworld/);
   assert.equal(lost(view("ssscccssssc").now, "server"), "world");
   assert.equal(lost(view("ssscccS").now, "server"), "hello ");
   assert.equal(lost(view("sssccccss").now, "server"), "");
-  assert.doesNotMatch(strip(body(OPENING)), /Thrown away/);
+  assert.doesNotMatch(strip(body(OPENING)), /Discarded/);
 });
 
 test("the port closes because the server has ended, not because of its close", () => {

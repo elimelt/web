@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Edit a recorded UDP datagram byte by byte and see what the receiving machine does with it, then see what a few lines of Python add to turn UDP into questions that get answered, and what goes wrong without each part.
+description: The UDP header, checksum and pseudo-header, spoofed source addresses, datagram size and fragmentation, and what a request-response protocol over UDP has to add, measured on a path that loses, delays and duplicates datagrams.
 sources:
   - title: "RFC 768: User Datagram Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc768
@@ -33,55 +33,63 @@ sources:
     type: textbook
 ---
 
+UDP adds eight bytes to an [IP](/systems/networks/3-network/internetworking) packet: a source port, a destination port, a length and a checksum. The destination port selects the program on the receiving machine, and the checksum detects most damage. Lost, duplicated and reordered datagrams are left to the program.
+
+This header preceded a recorded query to a DNS server, whose port, 53, is `0035` in hex:
+
 ```text
 cb91 0035 0025 5dd1
 ```
 
-These eight bytes are everything that UDP adds to an IP packet: the port it came from, the port it is for, its length and a checksum. They were recorded in front of a question to a DNS server, whose port, 53, is `0035` in hex.
-
-[IP](/systems/networks/3-network/internetworking) brings a packet to the right machine, or loses it. UDP finds the right program there and throws away most of what was damaged. Datagrams that go missing, come twice or overtake each other are left to the program.
-
-Here is the whole datagram. Change `0035` to `0036`, port 54, where nobody listens, and see what goes back. Then let the network make that change instead of the sender.
+The figure shows how the receiving machine handles this datagram after the sender or the network changes any of its bytes.
 
 <UdpBytes id="gram" />
 
-A sender who <Try on="gram" do="port">asks for the wrong port</Try> is told so, by an [ICMP](/systems/networks/3-network/ICMP) message from the receiving machine. When <Try on="gram" do="damage">the network changes the port</Try>, the checksum no longer fits, and the datagram disappears without a word. The receiver has nobody it could tell: the address to write to may be among the damaged bytes.
+If the sender <Try on="gram" do="port">uses port 54</Try> (`0036`), which no program has open, the receiving machine answers with an [ICMP](/systems/networks/3-network/ICMP) "port unreachable" message. If <Try on="gram" do="damage">the network changes the port</Try>, the checksum no longer matches and the datagram is dropped without a message, because the source address may be damaged too.
 
 <span id="the-checksum"></span>
 
-## Checked together with its addresses
+<span id="checked-together-with-its-addresses"></span>
 
-The checksum is a [sum](/systems/networks/2-direct-links/errors) over the header, the data and also the two IP addresses.<Side>And the protocol number, and the length once more. RFC 768 calls these the pseudo-header.</Side> UDP doesn't carry those addresses, but it counts them in, so that the datagram fails the check when it <Try on="gram" do="astray">reaches the wrong machine</Try> or <Try on="gram" do="moved">seems to come from the wrong one</Try>.<Side>IPv4's header has a checksum of its own, so there the next router usually notices first.</Side>
+## Checksum and pseudo-header
 
-A sum is a weak check, because changes can cancel out. If <Try on="gram" do="swapped">two words change places</Try>, it stays the same, and the server is asked for a name that nobody typed. Data that matters needs a stronger check, like those in TLS and QUIC.
+The checksum is a [ones' complement sum](/systems/networks/2-direct-links/errors) over the header, the data and the two IP addresses.<Side>It also covers the protocol number, and the length a second time. RFC 768 calls these fields the pseudo-header.</Side> Covering the addresses makes the check fail when a datagram <Try on="gram" do="astray">reaches the wrong machine</Try> or <Try on="gram" do="moved">carries a damaged source address</Try>.<Side>The IPv4 header has its own checksum, so there the next router usually detects such damage first.</Side>
 
-The check is also optional. If the sender writes zeros instead, <Try on="gram" do="blank">any change to the data</Try> gets through. IPv6 [allows this only for tunnels](https://datatracker.ietf.org/doc/html/rfc8200#section-8.1), because its own header has no checksum and not even the addresses would be checked.
+A sum is a weak check, because changes can cancel out. If <Try on="gram" do="swapped">two words change places</Try>, the sum stays the same, and the server receives a query for a different name. TLS and QUIC use stronger checks.
 
-## Anyone can write a return address
+Over IPv4 the checksum is optional. If the sender writes zero in its place, <Try on="gram" do="blank">any change to the data</Try> goes undetected. IPv6 [allows this only for tunnels](https://datatracker.ietf.org/doc/html/rfc8200#section-8.1), because its own header has no checksum to cover the addresses.
 
-A checksum says nothing about who sent the bytes. <Try on="gram" do="forged">Write another machine's address</Try> as the source, and the server's answer goes there. Attackers flood a victim this way, sending small questions in its name to servers with large answers.
+<span id="anyone-can-write-a-return-address"></span>
 
-This fails against a TCP server, because the client first has to [repeat a number](/systems/networks/4-transport/TCP) that the server sent to the claimed address, and a forger elsewhere never sees it. Over UDP, the first datagram can be the whole question. [QUIC](/systems/networks/5-application/quic-http2-http3), which runs over UDP, limits the harm: until a client has proved its address, a server may send it [at most three times](https://datatracker.ietf.org/doc/html/rfc9000#section-8) the bytes it got.
+## Spoofed source addresses
 
-Calling `connect` on a UDP [socket](/systems/networks/sockets) sends nothing. It tells the kernel to pass on only what comes from one address and port, so <Try on="gram" do="taken">port 41873 turns you away</Try> although it is open. That stops strays, but a forger can write the expected address too.
+The checksum doesn't authenticate the sender. The server's answer goes to the source address, even if that is <Try on="gram" do="forged">another machine's</Try>. Amplification attacks send small queries with the victim's address to servers that give large answers.
 
-## Whole or not at all
+This fails against a TCP server, which first requires the client to [repeat a number](/systems/networks/4-transport/TCP) sent to the claimed address. An attacker elsewhere doesn't receive that number. Over UDP, the first datagram can hold the whole request. [QUIC](/systems/networks/5-application/quic-http2-http3), which runs over UDP, limits the amplification. Until a client has proved its address, a server may send [at most three times](https://datatracker.ietf.org/doc/html/rfc9000#section-8) the bytes it received.
 
-Unless a program asks for batches, every send makes one datagram and every receive returns one. The program never gets two messages run together, or half of one now and the rest later, as it can [over TCP](/systems/networks/4-transport/transport-overview). But if its buffer is too small, the rest of the datagram is thrown away without an error.
+Calling `connect` on a UDP [socket](/systems/networks/sockets) sends nothing. It restricts the socket to datagrams from one address and port. Port 41873 in the figure belongs to such a socket, and <Try on="gram" do="taken">a datagram from another source</Try> is refused. An attacker can still forge the expected address.
 
-Over IPv4 a datagram can hold 65,507 bytes, far more than most networks carry in one packet. IP can cut it [into fragments](/systems/networks/3-network/internetworking), but if one of them is lost, the whole datagram is. On Ethernet the largest takes 45 fragments, so a path that randomly loses 1 packet in 100 loses more than a third of such datagrams.
+<span id="whole-or-not-at-all"></span>
 
-So keep a datagram within one packet. Ethernet has room for 1,472 bytes, but a tunnel on the way takes some of it for headers of its own. Linux marks a datagram that fits its own link "don't fragment", so a router with less room drops it instead of cutting it. About 1,200 bytes is safer, the least that QUIC [needs a path to carry](https://datatracker.ietf.org/doc/html/rfc9000#section-14).
+## Message boundaries and datagram size
 
-## Asking until somebody answers
+Each send creates one datagram and each receive returns one, unless a program asks for batches. [TCP](/systems/networks/4-transport/transport-overview) can merge or split messages. If the program's buffer is too small, the rest of the datagram is discarded without an error.
 
-For one question with one answer, a few lines cope with the losses. The client starts each question with a new number, which the server repeats in its answer. In [DNS](/systems/networks/5-application/DNS) that is the first two bytes of the data, `1a2b` above. Real clients pick it at random, like the port they ask from, so that a forger has to guess both.
+Over IPv4 a datagram can hold 65,507 bytes. IP can split it [into fragments](/systems/networks/3-network/internetworking) that fit the network's packets, but losing one fragment loses the whole datagram. The largest takes 45 fragments on Ethernet, so a path that randomly loses 1 packet in 100 loses more than a third of such datagrams.
+
+A datagram should therefore fit in one packet. Ethernet has room for 1,472 bytes, but a tunnel on the path uses some of that for its headers. Linux marks a datagram that fits its own link "don't fragment", so a router whose next link has less room drops it. About 1,200 bytes is safer; it is the smallest size that QUIC [requires a path to carry](https://datatracker.ietf.org/doc/html/rfc9000#section-14).
+
+<span id="asking-until-somebody-answers"></span>
+
+## Retries and request numbers
+
+A client recovers from loss by repeating a request that gets no answer. It gives each request a new number, which the server repeats in the answer. In [DNS](/systems/networks/5-application/DNS) the number is the first two bytes of the data, `1a2b` above. Real clients choose it and their source port at random, so a forger has to guess both.
 
 <Listing id="ask" file="UDP-experiments/ask.py" lines="19-34" />
 
-If nobody listens on the server's port, `recv` fails with "connection refused", because the kernel passes the ICMP message on to a connected socket. If a firewall swallows that message, the caller waits 15 seconds for all four tries.
+If no program listens on the server's port, `recv` fails with "connection refused", because the kernel reports the ICMP message to a connected socket. If a firewall drops that message, `ask` fails after four tries and 15 seconds.
 
-Eight clients asked 250 questions each, one after another on the same socket. The path lost 1 datagram in 5 in each direction, and held 1 answer in 10 back until the first wait was over. Then we took parts out. Which would you miss more, the <Try on="ask" do="21">repeated tries</Try> or the <Try on="ask" do="30">comparison</Try>?
+In a test, eight clients, each with its own socket, sent 250 questions each, one at a time. The path lost 1 datagram in 5 in each direction and held 1 answer in 10 back until the first wait was over. The table compares the code above with versions that lack the <Try on="ask" do="21">repeated tries</Try> or the <Try on="ask" do="30">comparison of numbers</Try>.
 
 | | Right | Wrong | No answer |
 | --- | ---: | ---: | ---: |
@@ -89,30 +97,32 @@ Eight clients asked 250 questions each, one after another on the same socket. Th
 | Only one try | 1,181 | 0 | 819 |
 | Without the comparison | 1,383 | 604 | 13 |
 
-In 36% of the tries the question or its answer is lost, so all four fail for about 1 question in 60. With one try far more goes unanswered, but the program knows which.
+In 36% of tries the question or its answer is lost, so all four fail for about 1 question in 60.
 
-Without the comparison it is wrong and doesn't notice. A late answer to one question is taken as the answer to the next, whose own answer then waits in the socket for the question after that. Fewer stay unanswered only because any datagram counts as an answer.
+Without the comparison, `ask` returns wrong answers without an error. It takes a late answer to one question as the answer to the next, whose own answer then stays in the socket for the question after that. Fewer questions go unanswered because any datagram counts as an answer.
 
-The <Try on="ask" do="32">doubled wait</Try> helps the other traffic on the path. If answers are missing because a link is full, asking again at the same pace [keeps it full](https://datatracker.ietf.org/doc/html/rfc8085#section-3.1).
+The <Try on="ask" do="32">wait doubles after each try</Try> to protect other traffic. When a link is congested, retrying at a constant rate [keeps it congested](https://datatracker.ietf.org/doc/html/rfc8085#section-3.1).
 
-The server may still do the work twice. It gets a question again when its answer was lost or late, or when the path delivers a copy, as happened to about 600 of the 2,000 in the first row. Looking up a name twice is harmless. For a payment, the server has to [remember the numbers it has dealt with](/systems/distributed-systems/foundations/RPC#make-her-pay-twice), as [every protocol that repeats itself](/systems/networks/2-direct-links/retransmission) must.
+The server receives a request more than once when its answer was lost or late, or when the path duplicates a datagram. This happened to about 600 of the 2,000 questions in the first row. Repeating a DNS lookup is harmless. For a payment, the server has to [record the request numbers it has handled](/systems/distributed-systems/foundations/RPC#make-her-pay-twice), as in [every protocol that retransmits](/systems/networks/2-direct-links/retransmission).
 
 <span id="when-to-use-it"></span>
 
-## Who builds on UDP
+<span id="who-builds-on-udp"></span>
 
-- **One question, one answer.** DNS needs two datagrams. Over TCP, opening the connection would take as long as that whole exchange.
-- **Data that is worthless when late.** In a call, a lost piece of sound [often can't be sent again in time](/systems/networks/5-application/overview), and waiting for it would hold up what comes after.
-- **A transport of your own.** QUIC does its own resending, and uses UDP because most firewalls and home routers let that through.
+## When to use UDP
 
-All of them have to hold themselves back, because UDP never slows a sender down. What a full network can't carry is dropped on the way, and what a slow program hasn't read is [dropped by its own kernel](/systems/networks/linux-stack/skipping-the-stack#the-exit-that-nobody-chose) once the socket's buffer is full. With TCP, the kernel [does the holding back](/systems/networks/4-transport/TCP).
+- **Short exchanges.** A DNS lookup takes two datagrams. Opening a TCP connection first would take as long as the lookup itself.
+- **Data with a deadline.** In a call, lost audio [often can't be retransmitted in time](/systems/networks/5-application/overview), and waiting for it would delay the audio that follows.
+- **New transport protocols.** QUIC does its own retransmission, and runs over UDP because most firewalls and home routers let UDP through.
+
+Programs that use UDP have to limit their own sending rate, which [TCP does in the kernel](/systems/networks/4-transport/TCP). A full network drops the excess, and so does [the receiving kernel](/systems/networks/linux-stack/skipping-the-stack#the-exit-that-nobody-chose) once the socket's buffer is full.
 
 <details>
-<summary>How this was made</summary>
+<summary>How this was measured</summary>
 
-The datagram holds the question that `ask.py` builds, captured between two network namespaces on Linux 6.18. The figure models Linux's receive path, and was tested against what the kernel did with 461 altered copies. It leaves out firewalls, the IP header's checksum and the kernel's limit on ICMP messages.
+The datagram holds the query that `ask.py` builds, captured between two network namespaces on Linux 6.18. The figure models Linux's receive path, tested against the kernel's handling of 461 altered copies. It leaves out firewalls, the IP header's checksum and the kernel's limit on ICMP messages.
 
-The lossy path was a relay on one machine, which also sent 1 datagram in 20 twice. The first wait was 50 ms, not one second, and held-back answers took 60 to 400 ms. Each row is the mean of three runs, which differed by up to 95 questions.
+The lossy path was a relay on one machine, which also sent 1 datagram in 20 twice. The first wait was 50 ms instead of one second, and held-back answers took 60 to 400 ms. Each row is the mean of three runs, which differed by up to 95 questions.
 
 [Scripts, recorded packets and results](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/4-transport/UDP-experiments)
 

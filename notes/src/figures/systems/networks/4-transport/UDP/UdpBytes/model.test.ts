@@ -72,7 +72,7 @@ const says = (p: number[]) => [verdict(p, receive(p)), back(p, receive(p))].join
 
 test("another machine checks the length and the source too", () => {
   const away = put(sent(), DST + 2, 0x6436);
-  assert.match(says(fill(away)), /nothing in it looks wrong.* \| not known here/);
+  assert.match(says(fill(away)), /its checks pass.* \| not known here/);
   for (const n of [0, 7, 38, 0xffff]) assert.match(says(fill(put(away, LEN, n))), /finds the length wrong.* \| nothing$/);
   assert.match(says(fill(put(away, SRC, 0x7f00))), /finds the source address wrong/);
 });
@@ -86,6 +86,6 @@ test("some addresses belong to no machine", () => {
 
 test("a DNS response, or a message without a question, isn't asked anything", () => {
   assert.match(says(sent()), /asked for .*example.com.* \| the answer, to 192.0.2.10, port 52113/);
-  assert.match(says(fill(put(sent(), DATA + 2, 0x8180))), /aren’t a question.* \| up to the name server/);
-  assert.match(says(fill(put(sent(), DATA + 4, 0))), /aren’t a question/);
+  assert.match(says(fill(put(sent(), DATA + 2, 0x8180))), /aren’t a valid query.* \| decided by the name server/);
+  assert.match(says(fill(put(sent(), DATA + 4, 0))), /aren’t a valid query/);
 });
