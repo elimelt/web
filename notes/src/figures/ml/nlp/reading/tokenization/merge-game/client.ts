@@ -1,31 +1,31 @@
 // Browser side: a press between two symbols joins that pair everywhere.
 
 import { define, part } from "#lib/figure.ts";
-import { JOINS, WORDS, clean, fewest, greedy, play, type Pair } from "./model.ts";
+import { FIRST, JOINS, WORDS, clean, fewest, greedy, play, type Pair } from "./model.ts";
 import { boardHtml, joinsHtml, over, totalHtml } from "./render.ts";
 
 define("bpe-merge-game", (root) => {
-  const board = part(root, "you");
+  const board = part(root, "chosen");
   const field = part<HTMLInputElement>(root, "words");
   const undo = part<HTMLButtonElement>(root, "undo");
   let words = clean(WORDS);
   let best = fewest(words);
-  let chosen: Pair[] = [];
+  let chosen: Pair[] = [...FIRST];
 
   const draw = () => {
-    const you = play(words, chosen);
-    const done = over(you);
-    // It answers each merge with one of its own.
+    const made = play(words, chosen);
+    const done = over(made);
+    // The other board shows as many merges as this one.
     const bpe = greedy(words, done ? JOINS : chosen.length);
-    board.innerHTML = boardHtml(you, !done);
-    part(root, "your-joins").innerHTML = joinsHtml(you);
-    part(root, "your-total").innerHTML = totalHtml(you, best);
+    board.innerHTML = boardHtml(made, !done);
+    part(root, "chosen-joins").innerHTML = joinsHtml(made);
+    part(root, "chosen-total").innerHTML = totalHtml(made, best);
     part(root, "bpe").innerHTML = boardHtml(bpe, false);
     part(root, "bpe-joins").innerHTML = joinsHtml(bpe);
     part(root, "bpe-total").innerHTML = totalHtml(bpe);
     undo.disabled = !chosen.length;
-    part(root, "hint").textContent = done ? "" : "press between two symbols";
-    part(root, "turn").textContent = chosen.length ? "" : "moves when you do";
+    part(root, "hint").textContent = done ? "" : "press between two symbols to merge them";
+    part(root, "turn").textContent = done ? "" : "after as many merges";
   };
   const use = (raw: string) => {
     words = clean(raw);

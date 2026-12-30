@@ -1,4 +1,4 @@
-// Markup: one line of text, cut by two tokenizers that read different things.
+// Markup: one line of text, cut by two tokenizers trained on different texts.
 
 import { count, esc } from "#lib/format.ts";
 import data from "./vocab.json" with { type: "json" };
@@ -6,8 +6,8 @@ import { encode, readable, vocabulary } from "./model.ts";
 
 export const OPENING = "Call me Ishmael.";
 export const READERS = [
-  { id: "book", name: "Has read Moby-Dick", vocab: vocabulary(data.book) },
-  { id: "python", name: "Has read as much Python", vocab: vocabulary(data.python) },
+  { id: "book", name: "Trained on Moby-Dick", vocab: vocabulary(data.book) },
+  { id: "python", name: "Trained on as much Python", vocab: vocabulary(data.python) },
 ] as const;
 
 const visible = (s: string): string => esc(s).replace(/ /g, "<i>␣</i>").replace(/\n/g, "<i>↵</i>");
@@ -21,5 +21,5 @@ export function render(): string {
     const tokens = encode(OPENING, vocab);
     return `<section><div class="tr-head"><h4>${name}</h4><p class="tr-count" data-part="${id}-count">${countHtml(tokens.length)}</p></div><div class="tr-tokens" data-part="${id}">${tokensHtml(tokens)}</div></section>`;
   }).join("");
-  return `<label>Type a line to cut <input type="text" name="line" value="${esc(OPENING)}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="140" disabled></label>${rows}`;
+  return `<label>Text to tokenize <input type="text" name="line" value="${esc(OPENING)}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="140" disabled></label>${rows}`;
 }

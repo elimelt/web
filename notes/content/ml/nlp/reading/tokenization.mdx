@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Shorten three words by merging letters and try to beat byte-pair encoding at it. Then see where its joins may not go, whose text they were learned from, and why Hindi once cost nine times the tokens of English. Then tokenize by rule, and measure the distance between two words.
+description: Byte-pair encoding, the rule that splits text before merging, and how the training text changes token counts, measured across languages and on Python code. Also rule-based tokenization and edit distance.
 sources:
   - title: Jurafsky & Martin, Speech and Language Processing (3rd ed. draft)
     url: https://web.stanford.edu/~jurafsky/slp3/
@@ -53,33 +53,39 @@ sources:
     type: code
 ---
 
-Take the words *resides*, *pansies* and *relaxes*. Written in single letters they are 21 symbols. You may add three new symbols, each made by merging two that stand next to each other, and a merge joins that pair everywhere it occurs in the three words. How short can you make them?
+GPT-2 needs 1,944 tokens for the Universal Declaration of Human Rights in English and 17,771 in Hindi. `o200k_base`, the tokenizer of GPT-4o, needs 1,984 and 3,364.<Side>The two texts open with slightly different front matter, so the ratios are rough.</Side>
+
+Tokens are entries in a fixed vocabulary, and a language model represents text as a sequence of them. The model keeps [a vector for each entry](/ml/nlp/word-embeddings), so the vocabulary is built before training and is hard to change later. The vocabularies of GPT-2 and GPT-4o were built with byte-pair encoding (BPE). Their Hindi counts differ because of the rule that splits text before BPE is applied, and because of the text that BPE was trained on.
+
+<span id="the-count-that-misleads"></span>
+
+## Byte-pair encoding
+
+BPE repeatedly merges the most frequent pair of adjacent symbols into a new symbol, in every place where the pair occurs. [Gage](https://drdobbs.com/a-new-algorithm-for-data-compression/184402829) published it in 1994 to compress files, and [Sennrich, Haddow and Birch](https://aclanthology.org/P16-1162/) used it in 2016 to build the vocabulary of a translation model.
+
+The initial symbols and the merged ones form the vocabulary. GPT-2's has 50,257 entries: 256 initial symbols, 50,000 merges, and an entry that marks the end of a text.
+
+### Effect of merge order
+
+Merging the most frequent pair first does not always give the shortest result. The words *resides*, *pansies* and *relaxes* have 21 letters. Three BPE merges shorten them to 15 symbols, but another set of three reaches 14:
 
 <MergeGame id="game" />
 
-The other player is byte-pair encoding (BPE), the method that built the vocabularies of GPT-2 and GPT-4o. It ends with 15 symbols, and you can beat it.
+BPE merges *es* first, because it occurs four times. In *resides*, that takes the *e* from *re* and the *s* from *si*, two pairs that each occurred twice. Every remaining pair then occurs once, so the other two merges save one symbol each.
 
-## The count that misleads
+If <Try on="game" do="r e, s i, e s">*re* and *si* are merged first</Try>, *es* still occurs in three places, and the merges save 2, 2 and 3 symbols. The same three merges <Try on="game" do="e s, r e, s i">with *es* first</Try> give 15 again.
 
-BPE has one rule: merge the pair that occurs most often, count again, repeat. [Gage](https://drdobbs.com/a-new-algorithm-for-data-compression/184402829) published it in 1994 to compress files, and [Sennrich, Haddow and Birch](https://aclanthology.org/P16-1162/) used it in 2016 to give a translation model a vocabulary. Here the most frequent pair is *es*, which occurs four times.
+The three words were chosen to produce this effect. In 1,000 random draws of three words, five to eight letters long, from old novels and poems, merging the most frequent pair could always reach the shortest result. In five of them, this depended on the choice between equally frequent pairs. For text of any length, BPE provably removes at least a third as many symbols as the best merges would.
 
-One of the four is near the front of *resides*. Merging it takes the *e* away from *re* and the *s* away from *si*, two pairs that each occurred twice. Afterwards every pair left occurs once, and the other two merges save one symbol each.
+<span id="new-words-old-merges"></span>
 
-<Try on="game" do="r e, s i, e s">Merge *re* and *si* first</Try>, and *es* still finds three of its four places. That saves 2, 2 and 3 symbols instead of 4, 1 and 1, and leaves 14.
+## Tokenizing a new word
 
-Now make <Try on="game" do="e s, r e, s i">the same three symbols in the other order</Try>. It is 15 again, because *es* reached the letters first. So the order of the merges is part of what BPE learns.
-
-The three words were picked to make that happen. In 1,000 random draws of three words from old novels and poems, the count never misled: merging a most frequent pair each time could always reach the shortest result.<Side>The draws were of words with five to eight letters. Which of several equally frequent pairs goes first still mattered in five of them. For a text of any length, it is proved that BPE always removes at least a third as many symbols as the best merges would.</Side>
-
-A language model's vocabulary is such a list made long. GPT-2's has 50,257 entries: the 256 symbols it started from, 50,000 merges, and an entry that marks the end of a text. Text is written as a row of these entries, and each one in the row is a token. The model keeps [a vector for each entry](/ml/nlp/word-embeddings), so the list is fixed before training begins and is hard to change later.
-
-## New words, old merges
-
-A new word gets no merges of its own. It is split into letters, and the old merges are replayed on it in the order they were learned, each wherever it fits.
+A new word is split into letters, and the learned merges are applied to it in the order in which they were learned.
 
 <Listing id="code" file="tokenization/bpe.py" lines="6-38" name="bpe.py" />
 
-From the six words *low, lowest, newer, wider, new, width* the first six merges are *lo*, *low*, *ne*, *new*, *er* and *wi*. The word *lower* wasn't among them, and three of the merges fit it:
+From the six words *low, lowest, newer, wider, new, width*, the first six merges are *lo*, *low*, *ne*, *new*, *er* and *wi*. Three of them apply to *lower*, which is not one of the six:
 
 ```text
 l o w e r
@@ -88,15 +94,17 @@ low e r       2. lo + w
 low er        5. e  + r
 ```
 
-Keeping the order matters most when two merges want the same letter. Suppose *es*, *re* and *si* were learned in that order. Then *resides* comes out as r·es·i·d·es, and replaying *re*, *si*, *es* instead would give re·si·d·es. The second is one token shorter, but a model trained on the first spelling has never seen the second.
+The order matters when two merges need the same letter. If *es*, *re* and *si* were learned in that order, *resides* becomes r·es·i·d·es. Applying them as *re*, *si*, *es* would give re·si·d·es, which is one token shorter. The learned order is still used, because the model was trained on text split that way.
 
-So a replay can miss the shortest spelling. The loss is small in practice: a tokenizer that learned 3,840 merges from *Moby-Dick* wrote *Alice in Wonderland* with 0.7% more tokens than its own symbols allowed.
+The result can therefore be longer than necessary. A tokenizer that learned 3,840 merges from *Moby-Dick* encoded *Alice in Wonderland* with 0.7% more tokens than the shortest split into its symbols.
 
-The listing stores a word as symbols with spaces between them, and <Try on="code" do="9">the two tests around the pair</Try>, `(?<!\S)` and `(?!\S)`, keep a merge from starting or ending inside a symbol. Without them, merging *i* and *t* in `e i the r` gives `e ithe r`, which tears the *t* out of *the*.<Side>Encoders in use don't walk the whole list. GPT-2's and [tiktoken](https://github.com/openai/tiktoken) look at the pairs the word has and merge the one learned earliest, until none is in the list. The result is the same: a merge can only create pairs that contain its new symbol, and those were all learned later.</Side>
+The code separates symbols with spaces. The <Try on="code" do="9">tests on either side of the pair</Try>, `(?<!\S)` and `(?!\S)`, prevent a merge from starting or ending inside a symbol. Without them, merging *i* and *t* in `e i the r` gives `e ithe r`.<Side>GPT-2's encoder and [tiktoken](https://github.com/openai/tiktoken) don't go through the whole list. They repeatedly merge the pair in the word that was learned earliest. The result is the same, because a merge can only create pairs that contain its new symbol, and those were all learned later.</Side>
 
-## Where a merge may not go
+<span id="where-a-merge-may-not-go"></span>
 
-Left alone, BPE would learn *dog* with a comma and *dog* with a full stop as separate symbols. So before anything is counted, a regular expression cuts the text into pieces, and no merge crosses a cut. This is GPT-2's:
+## Pre-tokenization
+
+On raw text, BPE would learn *dog* with a comma and *dog* with a full stop as separate symbols. Pre-tokenization therefore splits the text into pieces with a regular expression, and no merge crosses a split. This is GPT-2's rule:
 
 ```python
 # for the regex package: re has no \p
@@ -107,29 +115,33 @@ r"| ?[^\s\p{L}\p{N}]+"      # others
 r"|\s+(?!\S)|\s+"           # spaces
 ```
 
-A space before a word goes with the word, which is why *whale* at the start of a line and *whale* in the middle are two different tokens. Then each piece is turned into its UTF-8 bytes, and the merges start from the 256 possible bytes instead of from letters. Text in any script, and any emoji, can be written with those 256.
+A space before a word belongs to the word, so *whale* at the start of a line and *whale* in the middle are different tokens.
 
-A piece needs at least one token. Under a given rule no vocabulary, however large, can use fewer tokens than there are pieces.<Side>[SuperBPE](https://arxiv.org/abs/2503.13423) (2025) changes the rule instead: its later merges may cross spaces. With 200,000 entries it needed up to a third fewer tokens than BPE.</Side> Here is the same phrase in English and in Hindi:
+Each piece is then encoded as UTF-8, and merging starts from the 256 possible bytes instead of from letters. Bytes can represent any script and any emoji.
+
+Every piece takes at least one token, so the number of pieces is a lower bound on the number of tokens, however large the vocabulary.<Side>[SuperBPE](https://arxiv.org/abs/2503.13423) (2025) lets its later merges cross spaces. With 200,000 entries it needed up to a third fewer tokens than BPE.</Side> The figure splits one phrase in English and in Hindi, where GPT-2's rule makes many more pieces:
 
 <CutMarks />
 
-Hindi writes a vowel that follows a consonant as a sign attached to it. Unicode counts these signs as marks (`\p{M}`) and not as letters (`\p{L}`), so GPT-2's rule cuts the word before and after each one. The rule of `o200k_base`, which GPT-4o uses, lets marks into a run of letters.<Side>The full rule is in [tiktoken's source](https://github.com/openai/tiktoken/blob/main/tiktoken_ext/openai_public.py). It also cuts digits into groups of at most three.</Side>
+Hindi writes a vowel that follows a consonant as a sign attached to it. Unicode classes these signs as marks (`\p{M}`) and not as letters (`\p{L}`), so GPT-2's rule splits the word before and after each one. The rule of `o200k_base` allows marks in a run of letters.<Side>The full rule is in [tiktoken's source](https://github.com/openai/tiktoken/blob/main/tiktoken_ext/openai_public.py). It also splits digits into groups of at most three.</Side>
 
-On the whole Universal Declaration of Human Rights, GPT-2 needs 1,944 tokens for the English text and 17,771 for the Hindi one. Its rule alone makes 7,693 pieces of the Hindi, so even a perfect vocabulary would have left it at four times the English. `o200k_base` cuts 2,300 pieces and uses 3,364 tokens.<Side>English takes 1,984 there. The two texts open with slightly different front matter, so read the ratios as rough.</Side>
+GPT-2's rule splits the Hindi Declaration into 7,693 pieces, about four times the token count of the English text. The rule of `o200k_base` makes 2,300.
 
-The rule explains the first 7,693 of GPT-2's 17,771 Hindi tokens. The other ten thousand come from the vocabulary: GPT-2's makers had [taken the non-English pages out](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) of its training text, and a pair that hardly occurs is never merged.
+The other ten thousand of GPT-2's Hindi tokens come from its vocabulary. Non-English pages had been [removed from its training text](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf), and a pair that hardly occurs there is not merged.
 
-## Whose text it was
+<span id="whose-text-it-was"></span>
 
-Two tokenizers were trained the same way until each had 4,096 symbols. One has read *Moby-Dick* and nothing else. The other has read as much source code from Python's standard library. Here they cut the sentence that opens the novel's first chapter.
+## Effect of the training text
+
+The figure compares two tokenizers of 4,096 symbols each. One was trained on *Moby-Dick* and the other on about as much source code from Python's standard library.
 
 <TwoReaders id="readers" />
 
-*Ishmael* is one symbol to the first and four to the second. But the first has to spell *Call*, though this very sentence is in its book. With a capital and no space in front, *Call* never comes up again in the novel, and one occurrence doesn't earn a merge. In the Python it comes up 11 times.
+*Ishmael* is one token for the first tokenizer and four for the second. *Call* is two tokens for the first, although the sentence is from the novel. With a capital and no preceding space, *Call* occurs only once in the novel, which is not enough for a merge. In the Python code it occurs 11 times and is one token.
 
-Some plain English is shorter for the one that has read only Python: <Try on="readers" do="He returned an empty string">*He returned an empty string*</Try> takes it 6 tokens, and the other 7. Common English words like <Try on="readers" do="some coffee, some bananas">*coffee* and *bananas*</Try> are broken up by both, because neither text had much use for them.
+The tokenizer trained on Python encodes <Try on="readers" do="He returned an empty string">*He returned an empty string*</Try> in 6 tokens, and the other needs 7. Both split words such as <Try on="readers" do="some coffee, some bananas">*coffee* and *bananas*</Try>, which are rare in both texts.
 
-The next three learned 32,768 entries each. The figures are UTF-8 bytes per token on text they hadn't read, so a higher number means fewer tokens.
+The table compares three tokenizers with 32,768 entries each. It gives UTF-8 bytes per token on held-out text, so a higher number means fewer tokens.
 
 | 8 MB of training text | on older English books | on Python |
 | --- | ---: | ---: |
@@ -137,17 +149,19 @@ The next three learned 32,768 entries each. The figures are UTF-8 bytes per toke
 | half books, half Python | 4.02 | 3.60 |
 | European Parliament, 11 languages | 3.12 | 1.70 |
 
-With Python in place of half the books, new books cost 3% more tokens and new Python 28% fewer.
+With Python in place of half the books, held-out books take 3% more tokens and held-out Python 28% fewer. A vocabulary should therefore be trained on a sample of every kind of text that the model will read.
 
-A second run split the loss on books in two. It had half as many entries, where mixing costs more. Taking away half the books cost 1.4%, and putting Python in their place another 3.3%, because its symbols take entries that the books would have used.
+Mixing costs more in a smaller vocabulary. In a separate run with half as many entries, removing half of the books raised the token count on books by 1.4%. Putting Python in their place added another 3.3%, because its symbols take entries that the books would have used.
 
-That is a reason to train a vocabulary on some of everything the model will read. The Parliament's row shows what happens otherwise: one language in eleven was English, and it was the English of speeches.
+The European Parliament vocabulary does worst on books because only one of its eleven languages is English, and that English is from speeches.
 
-A good cutting rule doesn't make up for missing text. In Amharic `o200k_base` cuts the Declaration into 1,183 pieces and then needs 10,829 tokens for them, nine for each piece. In English it needs one for each. The 200,000 entries hold so little Amharic that a letter still takes about two tokens, and with GPT-2's 50,000 it took three.<Side>On another set of translations, [Petrov et al.](https://arxiv.org/abs/2305.15425) found that the same content can take up to 15 times as many tokens in one language as in another.</Side>
+A suitable splitting rule does not compensate for missing training text. `o200k_base` splits the Amharic Declaration into 1,183 pieces and needs 10,829 tokens for them, nine per piece, while English takes one per piece. The 200,000 entries of `o200k_base` hold so little Amharic that a letter takes about two tokens.<Side>On another set of translations, [Petrov et al.](https://arxiv.org/abs/2305.15425) found that the same content can take up to 15 times as many tokens in one language as in another.</Side>
 
-## Tokenizing by rule
+<span id="tokenizing-by-rule"></span>
 
-When the tokens are for counting or for [a search index](/ml/nlp/reading/information-retrieval), whole words are often what you want, and a rule finds them without any training. The shortest one is a line of Unix:
+## Rule-based tokenization
+
+Whole words are often suitable tokens for counting or for [a search index](/ml/nlp/reading/information-retrieval), and a rule finds them without training. This Unix pipeline counts the words of a file:
 
 ```bash
 # one word a line, then count, most frequent first
@@ -155,23 +169,25 @@ tr -sc 'A-Za-z' '\n' < input.txt |
   tr A-Z a-z | sort | uniq -c | sort -nr
 ```
 
-It breaks *don't* at the apostrophe and *naïve* at the *ï*.
+It splits *don't* at the apostrophe and *naïve* at the *ï*.
 
-A regular expression can say more. This one follows [the NLTK book](https://www.nltk.org/book/ch03.html), but with two lines swapped: the book puts words before prices. What happens to *82%* in the book's order?
+This regular expression handles more cases. It follows [the NLTK book](https://www.nltk.org/book/ch03.html), except that prices come before words:
 
 <Listing id="rules" file="tokenization/rule_tokenizer.py" lines="4-15" name="rule_tokenizer.py" />
 
-The alternatives are tried in order, and `\w` matches digits too. With words first, *82* is taken as a word and the *%* is left over. The book's pattern has no line for it, and `findall` skips what nothing matches without a complaint.
+The alternatives are tried in order, and `\w` also matches digits. In the book's order, *82%* gives the word *82*. The *%* is lost, because no alternative matches it and `findall` skips unmatched characters without an error.
 
-The last line here takes any character that is left, so nothing typed can disappear. It can still be cut badly: *3.5-inch* becomes *3*, a full stop and *5-inch*.
+The last alternative here matches any other character, so only white space is dropped. Some splits are still wrong: *3.5-inch* becomes *3*, a full stop and *5-inch*.
 
-Sentences are harder, because the full stop in *Dr.* doesn't end one. NLTK's `sent_tokenize` uses Punkt ([Kiss and Strunk 2006](https://aclanthology.org/J06-4003/)), which learns from plain text, without labels, which words are abbreviations and which ones tend to start a sentence.
+Sentence segmentation is harder, because the full stop in *Dr.* doesn't end a sentence. NLTK's `sent_tokenize` uses Punkt ([Kiss and Strunk 2006](https://aclanthology.org/J06-4003/)). From unlabeled text, Punkt learns which words are abbreviations and which ones tend to start a sentence.
 
-## A word that isn't in the list
+<span id="a-word-that-isnt-in-the-list"></span>
 
-A program that knows whole words will meet one it doesn't know. It can break the word into tokens it does know, which is what BPE does. Or it can take the nearest word in its list, which is what a spelling corrector does.
+## Edit distance
 
-Nearest is usually measured by edit distance: the fewest letters to insert, delete or replace to get from one word to the other. From *intention* to *execution*, the example in [Jurafsky and Martin](https://web.stanford.edu/~jurafsky/slp3/), it takes five:
+BPE handles an unknown word by breaking it into known tokens. A spelling corrector replaces it with the nearest word in its list.
+
+Nearness is usually measured by edit distance, the fewest letters to insert, delete or replace to turn one word into the other. The distance from *intention* to *execution*, the example in [Jurafsky and Martin](https://web.stanford.edu/~jurafsky/slp3/), is five:
 
 ```text
 i n t e - n t i o n
@@ -179,11 +195,11 @@ i n t e - n t i o n
 d r r   i r
 ```
 
-That is one deletion, three replacements and one insertion. If a replacement costs 2, as a deletion and an insertion would, the distance is 8.
+The alignment has one deletion (d), three replacements (r) and one insertion (i). If a replacement costs 2, as a deletion plus an insertion would, the distance is 8.
 
-The last column can only be a letter over a letter, over a gap, or under one. Whichever it is, the columns before it are a best alignment of the letters that remain. So the distance is the least of three sums, each a shorter distance plus the cost of the last column, and [dynamic programming](/algorithms/design-techniques/dynamic-programming) fills a table of them.
+The last column of an alignment holds two letters, or one letter and a gap in either row. The columns before it must be a best alignment of the remaining letters. The distance is therefore the least of three sums, one for each kind of last column. Each sum is the distance between the remaining letters plus the cost of that column. [Dynamic programming](/algorithms/design-techniques/dynamic-programming) fills a table of these distances.
 
-Correction assumes that the writer meant a word on the list, so it damages names and new words. Byte-level tokens keep every letter that was typed, mistakes included, and leave it to the model to work out what was meant.
+Correction assumes that the writer meant a word on the list, so it changes names and new words that aren't on the list. Byte-level tokens preserve every typed letter, mistakes included.
 
 <details>
 <summary>The first six merges, with their counts</summary>
@@ -204,32 +220,32 @@ The *er* that ends *newer* is the same symbol as one in the middle of a word. Se
 </details>
 
 <details>
-<summary>Other ways to choose the tokens</summary>
+<summary>Other tokenization methods</summary>
 
-| | How it builds its list | How it cuts new text |
+| | How it builds its list | How it splits new text |
 | --- | --- | --- |
-| BPE (GPT, Llama) | merges the most frequent pair | replays the merges |
+| BPE (GPT, Llama) | merges the most frequent pair | applies the merges in order |
 | [WordPiece](https://arxiv.org/abs/1609.08144) (BERT) | merges the pair that most raises the likelihood of the training text | takes the longest entry that fits, from the left |
-| [Unigram](https://aclanthology.org/P18-1007/) (T5) | starts from many substrings and drops those whose loss lowers that likelihood least | finds the most probable cut, given how often each entry was used |
+| [Unigram](https://aclanthology.org/P18-1007/) (T5) | starts from many substrings and drops those whose loss lowers that likelihood least | finds the most probable split, given how often each entry was used |
 | Bytes ([ByT5](https://aclanthology.org/2022.tacl-1.17/)) | has none | one token for each byte |
 | Patches ([Byte Latent Transformer](https://arxiv.org/abs/2412.09871)) | has none | starts a new group where the next byte is [[systems/networks/0-foundation/information-theory#From guesses to bits\|hard to predict]] |
 
-[SentencePiece](https://aclanthology.org/D18-2012/), which often turns up in such lists, is a library that trains BPE or unigram vocabularies. It writes the space as one more symbol, `▁`, so it needs no rule that finds words first, which suits languages without spaces. By default its tokens still [don't cross a space](https://github.com/google/sentencepiece/blob/master/doc/options.md).
+[SentencePiece](https://aclanthology.org/D18-2012/) is a library that trains BPE or unigram vocabularies. It writes the space as one more symbol, `▁`, so it needs no rule that finds words first and suits languages without spaces. By default its tokens still [don't cross a space](https://github.com/google/sentencepiece/blob/master/doc/options.md).
 
 [Bostrom and Durrett (2020)](https://aclanthology.org/2020.findings-emnlp.414/) pretrained models with BPE and with unigram vocabularies, in English and Japanese, and found that unigram “matches or outperforms BPE” on later tasks.
 
 </details>
 
 <details>
-<summary>How fast, and how far from the best</summary>
+<summary>Training time and approximation bounds</summary>
 
-The listing counts every pair again after each merge, which takes O(NM) for M merges on N symbols. Real trainers remember which pieces hold each pair, update only what a merge changes, and take the next pair from a priority queue. [Zouhar et al. (2023)](https://aclanthology.org/2023.findings-acl.38) do it in O(N log M).
+The code above counts every pair again after each merge, which takes O(NM) for M merges on N symbols. Production trainers record which pieces hold each pair, update only what a merge changes, and take the next pair from a priority queue. [Zouhar et al. (2023)](https://aclanthology.org/2023.findings-acl.38) do it in O(N log M).
 
-They also prove a floor under what BPE removes, as a share of what the best merges would. It depends on the text, and was about 0.37 on the ones they measured. [Kozma and Voderholzer](https://arxiv.org/abs/2411.08671) (2024, revised 2026) show that it is at least 1/3 for every text, and no more than about 0.43 for some.
+They also prove a lower bound on the number of symbols BPE removes, as a share of what the best merges would remove. It depends on the text, and was about 0.37 on the ones they measured. [Kozma and Voderholzer](https://arxiv.org/abs/2411.08671) (2024, revised 2026) show that it is at least 1/3 for every text, and no more than about 0.43 for some.
 
-There is no such bound on what is left. In one of their examples the best merges end with a single symbol, and BPE, with as many merges, ends with a number of them that grows with the text.
+No such bound exists for the number of symbols left. In one of Kozma and Voderholzer's examples the best merges leave a single symbol. BPE, with as many merges, leaves a number of symbols that grows with the text.
 
-Finding the best merges is APX-complete: unless P = NP, no [[algorithms/foundations/runtime#Why polynomial counts as fast|polynomial algorithm]] gets [[algorithms/optimization/approximation-algorithms#Where the factor stops falling|arbitrarily close]].
+Finding the best merges is APX-complete, so unless P = NP, no [[algorithms/foundations/runtime#Why polynomial counts as fast|polynomial algorithm]] gets [[algorithms/optimization/approximation-algorithms#Where the factor stops falling|arbitrarily close]].
 
 </details>
 
@@ -274,7 +290,7 @@ UTF-8 bytes per token on held-out text, mean and standard deviation over three r
 | Amharic | 2.97 | 1.00 | 1.01 | 1.50 |
 | Chinese, simplified | 2.87 | 1.47 | 2.48 | 3.63 |
 
-The most that any vocabulary could reach under each rule, which is the number of bytes per piece:
+The number of bytes per piece is the most that any vocabulary could reach under each rule:
 
 | Language | ceiling, `r50k` rule | ceiling, `cl100k` | ceiling, `o200k` |
 | --- | --- | --- | --- |
@@ -296,7 +312,7 @@ The most that any vocabulary could reach under each rule, which is the number of
 
 **Training.** Hugging Face `tokenizers` 0.23.3 with GPT-2's rule, bytes, and pairs that occur at least twice. Smaller vocabularies are the first merges of the largest. Text was encoded line by line. The two in the figure are separate runs of the same trainer, stopped at 4,096 entries: 1.24 MB of *Moby-Dick* and 1.30 MB of Python, 84 files.
 
-**Half the books.** The run that takes away half the books leaves out the Bible and compares 5.6 MB of books, 2.8 MB of them, and those with 2.8 MB of Python: 3.977, 3.922 and 3.796 bytes per token at 16,384 entries, means over three orders of the books, standard deviations up to 0.03.
+**Half the books.** The run that removes half of the books leaves out the Bible. It compares 5.6 MB of books, 2.8 MB of them, and those 2.8 MB with 2.8 MB of Python: 3.977, 3.922 and 3.796 bytes per token at 16,384 entries, means over three orders of the books, standard deviations up to 0.03.
 
 **OpenAI's encodings.** tiktoken 0.14.0, with rank files rebuilt from `js-tiktoken` 1.0.21 and checked against the hashes in tiktoken.
 

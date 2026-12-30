@@ -50,7 +50,7 @@ ${drawn.map((l) => (l.note ? `<span class="sc-note" style="left:${x(l.note[0])}%
 }
 
 const OPTIONS = [
-  { value: "full", label: "all of it", kind: "" },
+  { value: "full", label: "complete", kind: "" },
   { value: "cut", label: "cut short", kind: "short", at: "under" },
   { value: "blank", label: "blank", kind: "blank" },
 ] as const;
@@ -58,11 +58,11 @@ const OPTIONS = [
 export function threeHtml(): string {
   const rows = OPTIONS.map((o) => {
     const t = pilot[o.value] as Text;
-    return `<label><input type="radio" name="sc-guess" value="${o.value}" disabled><span class="sc-line" lang="de">${t.text || "<i>(blank)</i>"}</span><b class="sc-answer">${minus(sum(t.logp))}</b></label>`;
+    return `<li><small>${o.label}</small><span class="sc-line" lang="de">${t.text || "<i>(no text)</i>"}</span><b class="sc-answer">${minus(sum(t.logp))}</b></li>`;
   }).join("");
   const lines = OPTIONS.map((o) => ({ kind: o.kind, label: o.label, at: "at" in o ? o.at : undefined, logp: (pilot[o.value] as Text).logp }));
-  return `<fieldset><legend>Which does the model think most likely?</legend>${rows}</fieldset>
-<div class="sc-after"><p class="sc-title">Total score as each token is added</p>${chart(lines, 0, -14, 40, 2, "Three falling lines. Blank ends at −10.7 after one token, cut short at −10.5 after 14, all of it at −12.6 after 25.")}</div>`;
+  return `<ul>${rows}</ul>
+<p class="sc-title">Total score as each token is added</p>${chart(lines, 0, -14, 40, 2, "Three falling lines. Blank ends at −10.7 after one token, cut short at −10.5 after 14, complete at −12.6 after 25.")}`;
 }
 
 export function copyHtml(): string {
