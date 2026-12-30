@@ -1,11 +1,11 @@
 import { date, deletable, GUARDS, KEEPS, kept, OLDEST, run, says, short, WEEKS, words, type Guard, type Keep, type State } from "./model.ts";
 
-const KEEP: Record<Keep, string> = { nights: "every night, for 14 days", weeks: "and each Sunday, for 8 weeks", months: "and one Sunday a month, for half a year" };
+const KEEP: Record<Keep, string> = { nights: "daily for 14 days", weeks: "plus Sundays for 8 weeks", months: "plus one Sunday a month for half a year" };
 const GUARD: Record<Guard, string> = {
   none: "any administrator",
   lock30: "nobody for 30 days, then any administrator",
-  safe: "any administrator, but each Sunday’s own disk is in a safe",
-  lock: "nobody, until the copy’s time is up",
+  safe: "any administrator, except offline Sunday copies",
+  lock: "nobody until the retention period ends",
 };
 
 const C = 12;
@@ -32,7 +32,7 @@ export function calendar(s: State): string {
     const [w, d] = [Math.floor((OLDEST - age) / 7), (OLDEST - age) % 7];
     const day = date(age);
     if (day.getUTCDate() === 1 && w - at > 1 && w < WEEKS - 1) {
-      months.push(`<span style="left:${pc(w, WEEKS)}">${day.toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" }).slice(0, 3)}</span>`);
+      months.push(`<span style="left:${pc(w, WEEKS)}">${day.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }).slice(0, 3)}</span>`);
       at = w;
     }
     const [x, y] = [w * C, d * C];
@@ -45,7 +45,7 @@ export function calendar(s: State): string {
   }
   const w = Math.floor((OLDEST - s.stay) / 7);
   const first = w < WEEKS / 2 ? `left:${pc(w, WEEKS)}` : `right:${pc(WEEKS - 1 - w, WEEKS)}`;
-  return `<div class="cal" aria-hidden="true"><div class="months">${months.join("")}</div><div class="names"><span>Mon</span><span>Sun</span></div><svg viewBox="-1 -1 ${WEEKS * C + 2} ${7 * C + 2}">${under.join("")}${marks.join("")}${over.join("")}${hits.join("")}</svg><div class="first"><span style="${first}">first day inside: ${short(s.stay)}</span></div></div>`;
+  return `<div class="cal" aria-hidden="true"><div class="months">${months.join("")}</div><div class="names"><span>Mon</span><span>Sun</span></div><svg viewBox="-1 -1 ${WEEKS * C + 2} ${7 * C + 2}">${under.join("")}${marks.join("")}${over.join("")}${hits.join("")}</svg><div class="first"><span style="${first}">entry: ${short(s.stay)}</span></div></div>`;
 }
 
 const sample = (cls: string) => `<svg viewBox="0 0 10 10" width="13" height="13">${mark(cls, 5, 5)}</svg>`;
@@ -64,8 +64,8 @@ export function render(s: State, off = false): string {
   const dis = off ? " disabled" : "";
   return `<p class="says" role="status" data-part="verdict">${verdict(s)}</p>
 <div data-part="calendar">${calendar(s)}</div>
-<p class="signs" aria-hidden="true"><span>${sample("clean")}older than the intruder</span><span>${sample("doubt")}made with the intruder inside</span><span>${sample("gone")}deleted by the intruder</span><span><svg viewBox="0 0 10 10" width="13" height="13"><circle class="none" cx="5" cy="5" r="1.8"/></svg>copy thrown away by the rule</span><span><svg viewBox="0 0 10 10" width="13" height="13"><circle class="now" cx="5" cy="5" r="3.6"/></svg>noticed</span></p>
-<label class="stay"><span>Unnoticed for <output data-part="days">${stay(s.stay)}</output></span><input type="range" name="stay" min="0" max="${OLDEST - 1}" value="${s.stay}"${dis}></label>
-<div class="row" role="group" aria-label="Copies are kept"><span>Copies are kept</span><div>${KEEPS.map((k) => choice("keep", k, s.keep, KEEP[k], dis)).join("")}</div></div>
-<div class="row" role="group" aria-label="Who can delete them"><span>Who can delete them</span><div>${GUARDS.map((g) => choice("guard", g, s.guard, GUARD[g], dis)).join("")}</div></div>`;
+<p class="signs" aria-hidden="true"><span>${sample("clean")}made before the entry</span><span>${sample("doubt")}made after the entry</span><span>${sample("gone")}deleted by the intruder</span><span><svg viewBox="0 0 10 10" width="13" height="13"><circle class="none" cx="5" cy="5" r="1.8"/></svg>removed by the retention rule</span><span><svg viewBox="0 0 10 10" width="13" height="13"><circle class="now" cx="5" cy="5" r="3.6"/></svg>today, intruder detected</span></p>
+<label class="stay"><span>Dwell time: <output data-part="days">${stay(s.stay)}</output></span><input type="range" name="stay" min="0" max="${OLDEST - 1}" value="${s.stay}"${dis}></label>
+<div class="row" role="group" aria-label="Retention rule"><span>Copies are kept</span><div>${KEEPS.map((k) => choice("keep", k, s.keep, KEEP[k], dis)).join("")}</div></div>
+<div class="row" role="group" aria-label="Who can delete copies early"><span>Who can delete them</span><div>${GUARDS.map((g) => choice("guard", g, s.guard, GUARD[g], dis)).join("")}</div></div>`;
 }

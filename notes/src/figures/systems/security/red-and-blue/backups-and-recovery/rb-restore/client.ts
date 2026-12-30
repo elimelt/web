@@ -1,4 +1,4 @@
-// Browser side: how long the intruder stayed (slider, or a click on a day), what is kept, who can delete it.
+// Browser side: the dwell time (slider, or a click on a day), the retention rule, who can delete copies.
 import { define, eachFrame, part } from "#lib/figure.ts";
 import { parse, start, type Guard, type Keep, type State } from "./model.ts";
 import { calendar, render, stay, verdict } from "./render.ts";

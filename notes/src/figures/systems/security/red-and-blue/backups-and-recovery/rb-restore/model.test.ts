@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { date, GUARDS, KEEPS, OLDEST, parse, run, says, start, TODAY, type Guard, type Keep, type State } from "./model.ts";
 import { render } from "./render.ts";
 
-// A second version that shares no code: a shelf that lives through 400 days. Every evening a copy is put
-// on it and whatever is too old for every rule comes off. On the last day the intruder takes what they can.
+// A second version that shares no code: a simulation of 400 days. Every evening a copy is added and every
+// copy too old for all rules is removed. On the last day the intruder deletes what they can.
 function shelf(keep: Keep, guard: Guard, stay: number) {
   const end = Date.UTC(2026, 11, 16) / 86_400_000;
   let on: { day: number; dirty: boolean; week: number; month: number }[] = [];
@@ -31,7 +31,7 @@ function shelf(keep: Keep, guard: Guard, stay: number) {
   };
 }
 
-test("every state agrees with a shelf that lives through the days", () => {
+test("every state agrees with a simulation day by day", () => {
   for (const keep of KEEPS)
     for (const guard of GUARDS)
       for (let stay = 0; stay < OLDEST; stay++) {
@@ -54,7 +54,9 @@ test("what the page says about the figure", () => {
   // A lock of 30 days saves a clean copy for a visit of 23 days, and for no longer one.
   for (let stay = 0; stay < OLDEST; stay++) assert.equal(run({ ...start, stay }).last !== undefined, stay <= 23);
   assert.equal(at("23/months/lock30").last, 24);
-  // Eight weeks of Sundays: the oldest is 52 days old, too young.
+  assert.deepEqual([at("57/months/safe").left, at("57/months/none").left], [12, 0]);
+  assert.deepEqual([at("57/weeks/lock").left, at("57/weeks/lock").copies.length], [20, 20]);
+  // Eight weeks of Sundays: the oldest is 52 days old, made after the entry.
   assert.equal(at("57/weeks/lock").last, undefined);
   assert.equal(Math.max(...at("57/weeks/lock").copies.map((c) => c.age)), 52);
   // Fourteen days unnoticed, fourteen nights kept: every copy is from after the entry.
@@ -67,7 +69,7 @@ test("what the page says about the figure", () => {
   assert.equal((Date.UTC(2021, 4, 14) - Date.UTC(2021, 2, 18)) / 86_400_000, 57);
 });
 
-test("a longer lock or a longer shelf never makes things worse", () => {
+test("a longer lock or longer retention never makes the result worse", () => {
   const worth = (s: State) => run(s).last ?? Infinity;
   for (let stay = 0; stay < OLDEST; stay++) {
     for (const guard of GUARDS) assert.ok(worth({ stay, keep: "months", guard }) <= worth({ stay, keep: "weeks", guard }) && worth({ stay, keep: "weeks", guard }) <= worth({ stay, keep: "nights", guard }));
@@ -78,7 +80,7 @@ test("a longer lock or a longer shelf never makes things worse", () => {
 test("sentences and markup", () => {
   assert.match(says({ ...start, guard: "none" }).head, /No copy is left/);
   assert.match(says(parse("57/months/lock")!).tail, /Orders up to yesterday .* 20 later copies/);
-  assert.match(says(parse("57/months/safe")!).tail, /Orders up to Sunday 13 December/);
+  assert.match(says(parse("57/months/safe")!).tail, /Orders up to Sunday December 13/);
   for (const keep of KEEPS)
     for (const guard of GUARDS)
       for (const stay of [0, 1, 2, 3, 16, 57, OLDEST - 1]) {
