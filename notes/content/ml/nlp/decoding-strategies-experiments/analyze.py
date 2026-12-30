@@ -66,7 +66,8 @@ for rule in RULES:
 # How often the empty translation outscores what raw-score beam search returned.
 out["empty_beats_beam"] = {str(k): int(sum(1 for l in lines if by[l][k]["lp_empty"] > by[l][k]["raw"]["logp"])) for k in widths}
 # Search quality: how often a wider beam returns a lower raw score than greedy decoding.
-out["raw_below_greedy"] = {str(k): int(sum(1 for l in lines if by[l][k]["raw"]["logp"] < by[l][1]["raw"]["logp"] - 1e-6)) for k in widths}
-out["raw_above_greedy"] = {str(k): int(sum(1 for l in lines if by[l][k]["raw"]["logp"] > by[l][1]["raw"]["logp"] + 1e-6)) for k in widths}
+# The totals are sums in float32: one text found at two widths can differ by 1e-5.
+out["raw_below_greedy"] = {str(k): int(sum(1 for l in lines if by[l][k]["raw"]["logp"] < by[l][1]["raw"]["logp"] - 1e-3)) for k in widths}
+out["raw_above_greedy"] = {str(k): int(sum(1 for l in lines if by[l][k]["raw"]["logp"] > by[l][1]["raw"]["logp"] + 1e-3)) for k in widths}
 out["signature"] = str(bleu.get_signature())
 json.dump(out, sys.stdout, indent=1)

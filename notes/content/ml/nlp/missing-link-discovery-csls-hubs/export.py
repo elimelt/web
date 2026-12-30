@@ -12,8 +12,8 @@ rounded to float16 and base64-encoded, with each note's id and title.
       ../content/ml/nlp/missing-link-discovery-csls-hubs/csls-hubs.json
 
 The artifact-store package is not needed for these stages and is stubbed, so
-the script runs without it. CSLS itself is computed by the figure and by
-check.py from this matrix with the generator's formula:
+the script runs without it. CSLS itself is computed by
+compare.py, and again by the figure's test, from this matrix with the generator's formula:
 csls(a, b) = 2 cos(a, b) - r(a) - r(b), r(x) the mean cosine of x to its ten
 nearest other notes.
 """

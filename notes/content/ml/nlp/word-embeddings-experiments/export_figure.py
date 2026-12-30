@@ -75,13 +75,15 @@ def accuracy(M, exclude):
     per = [[int(ok[qs[:, 4] == j].sum()), int((qs[:, 4] == j).sum())] for j in range(len(sec_names))]
     sc = M[qs[:, 2]] @ M.T
     r = np.arange(len(qs))
-    for j in range(3):
+    sc[r, qs[:, 2]] = -np.inf
+    only_c_free = int((sc.argmax(1) == qs[:, 3]).sum())
+    for j in range(2):
         sc[r, qs[:, j]] = -np.inf
     only_c = int((sc.argmax(1) == qs[:, 3]).sum())
     isq = (top_in == qs[:, 0]) | (top_in == qs[:, 1]) | (top_in == qs[:, 2])
     return dict(correct=int(ok.sum()), total=len(qs), sections=per,
                 top_is_query=int(isq.sum()), top_is_c=int((top_in == qs[:, 2]).sum()),
-                top_is_b=int((top_in == qs[:, 1]).sum()), only_c=only_c)
+                top_is_b=int((top_in == qs[:, 1]).sum()), only_c=only_c, only_c_free=only_c_free)
 
 probe = [w for w in ["good", "king", "cheap", "bank", "monday", "france", "london", "water",
                      "red", "said", "computer", "mother", "small", "money", "oil", "god"] if w in idx]
