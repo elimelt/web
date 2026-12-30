@@ -31,7 +31,7 @@ for version, serve in ("first", first.serve), ("mended", mended.serve):
         log.append((who, name, first.ROWS[name]["owner"], status))
     print(f"{version}.py")
     for who, name, owner, status in log[start + 10:start + 14]:
-        print(f"  who={who} read={name} owner={owner} status={status}")
+        print(f"  {who} read {name} owner={owner} {status}")
     owners = {p: len({o for w, _, o, s in log if w == p and s == 200})
               for p in people}
     refused = {p: sum(w == p and s != 200 for w, _, _, s in log) for p in people}
