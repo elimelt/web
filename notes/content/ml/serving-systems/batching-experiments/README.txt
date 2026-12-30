@@ -3,7 +3,7 @@
 | File | What it is |
 | --- | --- |
 | `serve.py` | The loop printed in the note. |
-| `replay.py` | Runs that loop, as printed and with either or both `if` lines deleted, on the Azure conversation trace of 2023, and prices each pass with Splitwise's H100 times and with our CPU times. Also the time to read the prompts, the memory formula and the reading floors. Writes `replay.json`, and the figure's `data.json` and `replayed.json`. |
+| `replay.py` | Runs that loop, as printed and with either or both `if` lines deleted, on the Azure conversation trace of 2023, and prices each pass with Splitwise's H100 times and with our CPU times. Also the time to read the prompts, the memory formula, and the floors that the GPUs' peaks set. Writes `replay.json`, and the figure's `data.json` and `replayed.json`. |
 | `putback.py`, `putback.json` | How many requests run at once in a full memory, and how often one is put back, with the block-by-block replay in `../memory-management/kvsim.py`. |
 | `decode_bench.py`, `skinny.c`, `raw/` | Times of one pass of a 294M-parameter model on two CPU cores, five runs. |
 | `summarize.py`, `cost_model.json` | Medians of those runs, the cost per cached token, and its fit. |

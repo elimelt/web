@@ -46,6 +46,11 @@ WINDOW_S, SHOWN = 120, 900   # the figure: seconds drawn, requests it carries
 
 # Llama-3-8B on one 80 GB H100, as in the memory management and performance modeling notes.
 WEIGHTS_B, KV_B, SLOTS, HBM = 16e9, 128 * 1024, 458_752, 3.35e12
+PARAMS, FLOPS = 8e9, 989e12   # two operations a parameter for each token read; the H100's dense 16-bit peak
+
+# Llama-2-70B on the four H100s of the table: 80 layers, 8 key-value heads of 128 numbers, 16 bits each.
+GPUS, WEIGHTS_70B, KV_70B = 4, 138e9, 80 * 2 * 8 * 128 * 2
+PROFILE_CONTEXT = 512 + 64   # the profile's prompt, and half of the 128 tokens it writes
 
 
 def loop(deleted):
@@ -199,6 +204,22 @@ def fits(pairs, slots):
                 mean_answer=d, mean_answer_in_batch=sum(a * a for _, a in pairs) / n / d)
 
 
+def floors(f):
+    """What memory and the GPU's peaks allow: the 8B model on one H100, full, and the 70B model on the table's four."""
+    per_request = f["mean_context"] * KV_B
+    full = (WEIGHTS_B + SLOTS * KV_B) / HBM
+    newcomers = f["weighted"] / f["mean_answer"]   # that many leave, and join, at each pass
+    prompt = 2 * PARAMS * f["mean_prompt"] / FLOPS
+    kept_free = 80e9 - WEIGHTS_B - SLOTS * KV_B    # on each GPU, as in the 8B example
+    room = GPUS * (80e9 - kept_free) - WEIGHTS_70B
+    return dict(request_bytes=per_request, requests_equal_to_weights=WEIGHTS_B / per_request,
+                weights_ms=1e3 * WEIGHTS_B / HBM, request_ms=1e3 * per_request / HBM, full_ms=1e3 * full,
+                prompt_ms=1e3 * prompt, full_ms_with_prompts=1e3 * (full + newcomers * prompt),
+                four_gpus=dict(request_bytes=f["mean_context"] * KV_70B, requests_that_fit=room / f["mean_context"] / KV_70B,
+                               weights_ms=1e3 * WEIGHTS_70B / GPUS / HBM,
+                               kv_ms_of_64=1e3 * 64 * PROFILE_CONTEXT * KV_70B / GPUS / HBM))
+
+
 def typical_start(answers, table, whole):
     """Where to cut the figure's two minutes: the start whose share of useful seats is nearest the whole trace's."""
     def miss(s):
@@ -257,6 +278,7 @@ def check():
     # The lecture's example: prompts of 1K, answers uniform on 0 to 4K, 512K tokens of cache.
     lecture = fits([(1024, d) for d in range(4097)], 512 * 1024)
     assert (round(lecture["weighted"]), round(lecture["plain"])) == (219, 256), lecture
+    assert 2650 < lecture["mean_answer_in_batch"] / 1.024 < 2680, lecture   # 2.7K, against 2K for all requests
     print("ok")
 
 
@@ -283,10 +305,7 @@ def main(work, through_loop=False):
             print(seats, name, {a: round(b, 3) for a, b in out["runs"][f"{seats} {name}"].items()}, flush=True)
     out["prompts"] = with_prompts(pairs, reading(rows, pairs), points, out["runs"])
     f = out["fits"] = fits(pairs, SLOTS)
-    per_request = f["mean_context"] * KV_B
-    out["floor"] = dict(request_bytes=per_request, requests_equal_to_weights=WEIGHTS_B / per_request,
-                        weights_ms=1e3 * WEIGHTS_B / HBM, request_ms=1e3 * per_request / HBM,
-                        full_ms=1e3 * (WEIGHTS_B + SLOTS * KV_B) / HBM)
+    out["floor"] = floors(f)
     out["cpu_context_ms_per_request"] = 1e3 * k * f["mean_context"]
     out["max_answer"] = max(d for _, d in pairs)
     print(json.dumps({a: out[a] for a in ("prompts", "fits", "floor", "cpu_context_ms_per_request", "h100_ms", "max_answer")}, indent=1))

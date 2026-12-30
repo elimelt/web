@@ -62,3 +62,8 @@ test("joining alone changes nothing, and the figure says so", () => {
   assert.deepEqual(paths(join), paths(chartHtml({ join: false, leave: false }, 64)));
   assert.match(join, /No change/);
 });
+
+test("whoever comes just after the second batch has started waits 48 seconds, as the text says", () => {
+  const { stays } = serve(data.answers, 64, { join: false, leave: false }, data.ms, SERVED);
+  assert.equal(Math.round(stays[128].from - stays[64].from), 48);
+});
