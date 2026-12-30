@@ -32,6 +32,6 @@ const radio = (value: Stage, label: string) => `<label><input type="radio" name=
 
 export function render(): string {
   return `<div class="sp-set"><label class="sp-slide"><span data-part="packets">${START} packets</span><input type="range" name="n" min="1" max="${MOST}" value="${START}" aria-label="Packets merged" disabled></label><div class="sp-stage" role="radiogroup" aria-label="Who has the buffer"><span>now read by</span>${radio("ip", "IP")}${radio("tcp", "TCP")}${radio("program", "recv")}</div></div>
-<div class="sp-parts" data-part="parts">${partsHtml(START, "ip")}</div>
-<p class="sp-facts" data-part="facts" aria-live="polite">${factsHtml(START, "ip")}</p>`;
+<p class="sp-facts" data-part="facts" aria-live="polite">${factsHtml(START, "ip")}</p>
+<div class="sp-parts" data-part="parts">${partsHtml(START, "ip")}</div>`;
 }

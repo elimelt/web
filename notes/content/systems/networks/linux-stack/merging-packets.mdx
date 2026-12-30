@@ -35,24 +35,27 @@ Eight packets of one TCP connection arrive together, and Linux glues them into a
 
 <GroLab id="gro" />
 
-The top row is what arrived, the first packet on the left. Each bar below is a buffer, drawn for as long as it was held open, with the reason why it was closed. Drag 5 back to its place, and all eight travel together. Then find out how few packets you have to move until every one travels alone.
+The top row is what arrived, the first packet on the left. Each bar below is a buffer, drawn for as long as it was held open. Drag 5 back to its place, and all eight travel together. Then find out how few packets you have to move until every one travels alone.
 
-This is generic receive offload, GRO. The kernel does it where it takes packets from the network card, before IP has seen any of them.<Side>These are the rules for TCP. UDP packets are merged only on request.</Side>
+This is generic receive offload, GRO. The kernel does it as it takes packets from the network card, before IP has seen any of them.<Side>These are the rules for TCP. UDP packets are merged only on request.</Side>
 
 ## One header for all of them
 
-A merged buffer keeps the headers of its first packet and drops the rest. That must not lose anything, because a router gets merged buffers too, and has to cut them into [an identical sequence of frames](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/segmentation-offloads.rst#generic-receive-offload) before it sends them on.<Side>An older scheme, large receive offload, "merges everything in sight", as Herbert Xu, who wrote GRO, [put it in 2009](https://lwn.net/Articles/358910/). Routers and bridges passed on what it had changed.</Side>
+A merged buffer keeps the headers of its first packet and drops the rest. Nothing may get lost that way. A router merges packets too, and [on the way out](/systems/networks/linux-stack/the-way-out) each buffer has to be cut up again into [an identical sequence of frames](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/segmentation-offloads.rst#generic-receive-offload).<Side>An older scheme, large receive offload, "merges everything in sight", as GRO's author Herbert Xu [put it](https://lwn.net/Articles/358910/). Routers and bridges passed on what it had changed.</Side>
 
-So a packet may join only if its headers could be worked out from the first one's. Its sequence number can, if the packet starts where the buffer ends. A different time to live can't: after the cut, the packet would leave with the first one's. So the time to live has to be equal, and with it the acknowledgement number, the window and every TCP option.<Side>The IP identification may go up by one each time or stay the same.</Side>
+So a packet may join only if its headers can be worked out from the first one's. Its sequence number can, if the packet starts where the buffer ends. A different time to live can't: after the cut, the packet would leave with the first one's. It has to be equal, and with it the acknowledgement number, the window and every TCP option.<Side>The IP identification may go up by one each time or stay the same.</Side>
 
-Most packets that arrive together were sent together, and are that much alike. Even the TCP timestamp is usually the same, since Linux counts it in [whole milliseconds](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L900).
+Packets sent in one go rarely differ in any of these. Even their TCP timestamps are usually equal, since Linux counts them in [whole milliseconds](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L900).
 
-[In the kernel](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_offload.c#L330-L354), every such difference ends up in one variable, and the packet is merged if that stays zero. `a ^ b` is zero only when the two are equal:
+[In the kernel](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_offload.c#L330-L354), every such difference sets a bit in `flush`, and the packet is merged only if `flush` is still zero at the end. `a ^ b` is zero when the two are equal:
 
 ```c
-/* th: the packet's TCP header
-   th2: the buffer's, p: the buffer itself
-   Trimmed; the comments are mine. */
+/* Trimmed; the comments are mine.
+   th:  the packet's TCP header
+   th2: the buffer's TCP header
+   p:   the buffer
+   len: bytes of data in the packet
+   mss: bytes of data in the first one */
 
 /* the same acknowledgement number? */
 flush |= th->ack_seq ^ th2->ack_seq;
@@ -70,7 +73,7 @@ flush |= (ntohl(th2->seq) +
 
 Some packets are taken in and close the buffer behind them. One is a <Try on="gro" do="1 2 3 4h* 5 6 7 8 |">packet shorter than the first</Try>: the buffer is later cut into equal pieces, and a remainder can only come out last. The other is a <Try on="gro" do="1 2 3 4p* 5 6 7 8 |">packet with the push flag</Try>, or with FIN, because the cut gives these flags to the last piece alone.
 
-To test this, I sent 11,442 packets in random rows through a machine that forwards them, with sizes, flags and headers changed at random. Each left as it had come, except for the time to live and the checksum, which a router has to change.
+To test this, I had a machine forward 11,442 packets with sizes, flags and headers changed at random. Each left as it had come, except for the time to live and the checksum, which a router has to change.
 
 ## One late packet closes three buffers
 
@@ -86,52 +89,52 @@ GRO could put 5 aside until 4 comes. But 4 may be lost, and a gap is how [TCP fi
 
 Packets of other connections do no harm in between, because they leave the buffer open. <Try on="gro" do="1 2b* 3 4b 5 6b 7 8b |">Give every second packet to another connection</Try>, and both get theirs.
 
-There is only so much room, though. The network card's hash of the addresses and ports sorts connections into eight lists, and [a list holds at most eight buffers](https://github.com/torvalds/linux/blob/v6.18/net/core/gro.c#L541). For a ninth, the oldest has to go. When nine connections took turns in one list, each arrival pushed out the buffer that was needed next, and none of their 36 packets was merged.<Side>My test device computes no hash, and so has only one list.</Side>
+Too many connections are a different matter. A hash of the addresses and ports sorts them into eight lists, and [a list holds at most eight buffers](https://github.com/torvalds/linux/blob/v6.18/net/core/gro.c#L541). For a ninth, the oldest has to go. If nine connections in one list take turns, each arrival pushes out the buffer that is needed next, and nothing is merged.<Side>Tested on a device that has only one list.</Side>
 
 ## It waits only while it's busy
 
-Holding a packet back delays it, so GRO does it only within a batch. The kernel empties the card in polls of up to 64 packets. When a poll finds no more, it sends everything up, full or not.<Side>A poll that stops at 64 does the same, except where the kernel's timer runs at 1,000 Hz. There, buffers less than a tick old stay open for the next poll. `gro_flush_timeout` holds them for longer, at the price of delay.</Side> Drag the mark in the figure <Try on="gro" do="1 2 3 4 | 5 6 7 8">into the middle</Try>.
+GRO doesn't hold a packet back for one that may never come. [The kernel empties the card in polls](/systems/networks/linux-stack/interrupts-and-polling) of up to 64 packets, and each poll is a batch. When it ends, every buffer goes up, full or not.<Side>With one exception: where the kernel's timer runs at 1,000 Hz, a poll that stops at 64 packets leaves the newest buffers open for the next.</Side> In the first figure, let the batch end <Try on="gro" do="1 2 3 4 | 5 6 7 8">in the middle</Try>.
 
-So a lone packet on a quiet link isn't held for a companion that may never come. Under load, more packets are waiting when a poll begins, and the buffers grow just when the kernel has the most to save.
+On a quiet link, a packet therefore goes up alone and at once. Under load, more are waiting when a poll begins, and the buffers grow just when the kernel has the most to save.
 
-They stop growing when a merged buffer can no longer pass for an IPv4 packet, whose length field has 16 bits. With 1,448 bytes of data in each, 45 packets fit.<Side>`gro_ipv4_max_size` can raise this limit. The length field is then zero.</Side> `tcpdump` on a receiver reads packets after GRO, and therefore lists some of 65,000 bytes that were never on the wire.
+They stop growing when a merged buffer can no longer pass for an IPv4 packet, whose length field has 16 bits. With 1,448 bytes of data in each, 45 packets fit.<Side>`gro_ipv4_max_size` can raise this limit.</Side> On a receiver, `tcpdump` reads packets after GRO, and therefore lists some of 65,000 bytes that were never on the wire.
 
 ## Glued, not copied
 
-A packet in Linux is an `sk_buff`, a [small structure that points to the memory](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L735) where the bytes are. The card wrote them there, and there they stay until the program reads them. On the way up, only pointers change.
+A packet in Linux is an `sk_buff`, a [small structure that points to the bytes](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L735) in memory. They stay where the card wrote them until the program reads them. On the way up, only pointers change.
 
 <SkbParts id="skb" />
 
-One of the pointers, `data`, says where the current reader begins. Hand the buffer from IP <Try on="skb" do="45 tcp">to TCP</Try> and then <Try on="skb" do="45 program">to recv</Try>: to finish with a header, the kernel adds its length to `data`.
+The pointer `data` says where the current reader begins. Hand the buffer <Try on="skb" do="45 tcp">to TCP</Try> and then <Try on="skb" do="45 program">to recv</Try>: to finish with a header, the kernel adds its length to `data`.
 
-Merging is just as light. GRO writes the address of the packet's payload into the next free entry of `frags`, and frees its `sk_buff`. After 17 entries the array is full. <Try on="skb" do="19">Packet 19</Try> therefore keeps its `sk_buff`, which is hung behind the first and brings an array of its own.<Side>Offsets and sizes are recorded ones, from a TAP device. Where a driver keeps payloads apart from headers, the first packet uses an entry too. Memory that can't be shared as pages stays with its `sk_buff` from the start.</Side> The payload is copied once, by `recv`, into the program's own memory.
+Merging moves no bytes either. GRO writes the address of the packet's payload into the next free entry of `frags`, and frees its `sk_buff`. After 17 entries the array is full. <Try on="skb" do="19">Packet 19</Try> therefore keeps its `sk_buff`, which is hung behind the first and brings an array of its own.<Side>Offsets and sizes are recorded ones, from a TAP device. Where a driver keeps payloads apart from headers, the first packet uses an entry too. A payload that isn't in shareable pages keeps its `sk_buff` from the start.</Side> The payload is copied once, by `recv`, into the program's own memory.
 
 ## What a buffer costs
 
-Above GRO, work is done for each buffer. IP checks one header, and TCP looks up one socket and updates one connection, whether the buffer holds one packet or 45.
+Above GRO, IP checks one header and TCP looks up one socket, whether the buffer holds one packet or 45.
 
-To see what that is worth, I sent a real socket the same 45 packets again and again, and made GRO pass them up in anything from 1 to 45 buffers.<Side>To close a buffer, I skipped a number in the IP identification, which nothing above GRO looks at.</Side>
+To see what that is worth, I sent a socket the same 45 packets again and again, and made GRO pass them up in 1 to 45 buffers.<Side>To close a buffer, I skipped a number in the IP identification, which nothing above GRO looks at.</Side>
 
 <BufferPrice id="price" />
 
-In one buffer they cost 9 µs, and in 45 buffers 21 µs. Copying the payload is about 2.5 µs of both.<Side>Measured by letting `recv` throw the bytes away, with `MSG_TRUNC`.</Side> The difference is the work for each buffer: a quarter of a microsecond on average, and more for the first few. With GRO switched off the packets cost 20 µs, so trying in vain is cheap.
+In one buffer they cost 9 µs, and in 45 buffers 21 µs. About 2.5 µs of either is the copying of the payload. The difference is the work for each buffer: a quarter of a microsecond on average, and more for the first few. With GRO switched off they cost 20 µs, so trying in vain is cheap.
 
-The orange points are batches in which neighbours were exchanged. From three pairs on they lie above the line, because disorder costs more than the extra buffers. TCP sets aside each packet that came too early, acknowledges it at once, and sends another acknowledgement when the gap is closed. With 15 pairs, that makes 30 acknowledgements instead of one, and 28 µs.
+For the orange points, I exchanged pairs of neighbours. From three pairs on they lie above the line, because disorder costs more than the extra buffers. TCP sets aside each packet that came too early, acknowledges it at once, and sends another acknowledgement when the gap is closed. With 15 pairs, that makes 30 acknowledgements instead of one.
 
-On a fast link, this can decide the throughput. [Geng and others](https://people.csail.mit.edu/alizadeh/papers/juggler-eurosys16.pdf) sent 20 Gbit/s through a data center network that spread each connection over several paths. On an ordinary kernel, TCP got 15 times as many buffers, one core of the receiver was full, and 35% of the throughput was lost. Their own kernel, Juggler, held early packets back for up to 50 µs, and kept up.
+On a fast link, this can decide the throughput. [Geng and others](https://people.csail.mit.edu/alizadeh/papers/juggler-eurosys16.pdf) sent 20 Gbit/s through a data center network that spread each connection over several paths, so that packets overtook each other. An ordinary kernel could merge little. It filled one core of the receiver and lost 35% of the throughput. Their own kernel, Juggler, held early packets back for up to 50 µs, and kept up.
 
-The times belong to one virtual machine, and on another day it was a quarter slower. The shape should carry over, because it follows from where the work is done: a fixed part for the batch, with the copying, GRO itself and waking the reader, and a part for every buffer. Each firewall rule or tracing program above GRO adds to the second.
+The times belong to one virtual machine, and on another day it was a quarter slower. The shape should carry over, because everything above GRO is paid for once per buffer, firewall rules and tracing programs included.
 
 <details>
 <summary>How this was measured</summary>
 
-Linux 6.18.44 in a virtual machine with 4 CPUs. A program wrote the packets into a TAP device with NAPI, at a higher priority than the receiving side, so that each poll found all 45. The poll and the reader shared one CPU, and the plot shows the sum of their CPU time. With the reader on another CPU, waking it costs more and the ratio is smaller.
+Linux 6.18.44 in a virtual machine with 4 CPUs. A program wrote the packets into a TAP device with NAPI, at a higher priority than the receiving side, so that each poll found all 45. The poll and the reader shared one CPU, and the plot shows their CPU time together. The 9 µs for a single buffer include GRO's work on 45 packets and one wakeup of the reader. With the reader on another CPU, that wakeup costs more, and the ratio is smaller than 21 to 9.
 
-Each point is the median of 18 runs in six sessions. One buffer ranged from 7.7 to 10.5 µs, 45 buffers from 18.8 to 23.5 µs. The copying was measured on the slower day, also 18 runs each: one buffer cost 10.6 µs with it and 8.1 µs without, 45 buffers 26.7 and 24.0 µs.
+Each point is the median of 18 runs in six sessions. One buffer ranged from 7.7 to 10.5 µs, 45 buffers from 18.8 to 23.5 µs. The copying was measured on the slower day, by letting `recv` throw the bytes away (`MSG_TRUNC`), also in 18 runs each: one buffer cost 10.6 µs with it and 8.1 µs without, 45 buffers 26.7 and 24.0 µs.
 
-Not included is the `sk_buff` that a driver allocates for each packet before GRO, the same at every point. The checksums were marked as verified, as most cards do. The sender waited until each batch was read, which is why 45 buffers in order got only one acknowledgement.
+Not included is the `sk_buff` that a driver allocates for each packet before GRO, the same at every point. The checksums were marked as verified, as most cards do. The sender waited until each batch was read, so 45 buffers in order got only one acknowledgement.
 
-The first figure's rules gave the same buffers as the kernel, in the same order, for 600 random rows and 400 random states of the figure. The router test used the 600 rows, and left out one field that GRO doesn't compare: the urgent pointer of packets without the URG flag, where it means nothing.
+The first figure's rules gave the same buffers as the kernel for 600 random rows and 400 random states of the figure. The router test used the 600 rows. One field was left out, because GRO doesn't compare it: the urgent pointer of packets without the URG flag, where it means nothing.
 
 The scripts, the recorded rows and the raw times are in [the experiments folder](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/linux-stack/merging-packets-experiments).
 
