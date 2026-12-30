@@ -1,5 +1,5 @@
-// Markup: the nine people from top to bottom in the order they are answered, and
-// beside them one strip per leftover, blue at everyone who is still open.
+// Markup: the nine requests from top to bottom in the order they are decided, and
+// beside them one strip per subproblem, blue at every request that remains.
 
 import { esc } from "#lib/format.ts";
 import { FEWEST, FROM, MOST, REQUESTS, TO, clock, leftovers, routes, type Leftover, type Request } from "./model.ts";
@@ -7,7 +7,7 @@ import { FEWEST, FROM, MOST, REQUESTS, TO, clock, leftovers, routes, type Leftov
 const pct = (t: number): string => `${(((t - FROM) / (TO - FROM)) * 100).toFixed(2)}%`;
 
 export const placeLabel = (q: Request, i: number): string =>
-  `${q.name}, ${clock(q.start)} to ${clock(q.end)}, offers ${q.price}. Place ${i + 1} of ${REQUESTS.length}. Arrow keys move it.`;
+  `${q.name}, ${clock(q.start)} to ${clock(q.end)}, price ${q.price}. Place ${i + 1} of ${REQUESTS.length}. Arrow keys move it.`;
 
 export function peopleHtml(order: Request[], live: boolean): string {
   return order
@@ -40,30 +40,30 @@ export function stripsHtml(all: Leftover[]): string {
 }
 
 export function scoreHtml(all: Leftover[]): string {
-  return `<b>${all.length}</b> different groups can be left`;
+  return `<b>${all.length}</b> distinct subproblems`;
 }
 
-/** What the line below says while no group is picked out. */
+/** What the line below says while no subproblem is picked out. */
 export function allText(all: Leftover[]): string {
   const n = all.length;
   const series = all.reduce((sum, l) => sum + l.ways, 0);
-  return `${series} ways of answering lead to these ${n} groups.${n === FEWEST ? " No order leaves fewer." : n === MOST ? " No order leaves more." : ""}`;
+  return `${series} sequences of decisions lead to these ${n} subproblems.${n === FEWEST ? " No order gives fewer." : n === MOST ? " No order gives more." : ""}`;
 }
 
-/** Where the strips ended in the order they wrote in, once there are far fewer. */
+/** Where the strips ended in order of arrival, once there are far fewer. */
 export function beforeHtml(all: Leftover[]): string {
   const was = leftovers(REQUESTS).length;
   if (all.length > was - 14) return "";
-  return `<span class="ao-was" style="left:${((all.length / MOST) * 100).toFixed(2)}%;right:${((1 - was / MOST) * 100).toFixed(2)}%">${was} in the order they wrote in</span>`;
+  return `<span class="ao-was" style="left:${((all.length / MOST) * 100).toFixed(2)}%;right:${((1 - was / MOST) * 100).toFixed(2)}%">${was} in order of arrival</span>`;
 }
 
-/** How the answers can lead to one group: two ways written out if they are short, else one. */
+/** How decisions can lead to one subproblem: two sequences written out if they are short, else one. */
 export function detailText(order: Request[], l: Leftover): string {
   const all = routes(order, l.open);
-  if (!all[0]) return "Nobody has been answered yet.";
-  if (all.length === 1) return `Only one way leads to this group: “${all[0]}”.`;
-  if (all[0].length + all[1].length > 60) return `${all.length} ways lead to this group, such as “${all[0]}”.`;
-  return `${all.length} ways lead to this group${all.length === 2 ? ":" : ", such as"} “${all[0]}” and “${all[1]}”.`;
+  if (!all[0]) return "No request has been decided yet.";
+  if (all.length === 1) return `Reached by one sequence of decisions: “${all[0]}”.`;
+  if (all[0].length + all[1].length > 60) return `Reached by ${all.length} sequences of decisions, such as “${all[0]}”.`;
+  return `Reached by ${all.length} sequences of decisions${all.length === 2 ? ":" : ", such as"} “${all[0]}” and “${all[1]}”.`;
 }
 
 export function render(): string {
@@ -72,6 +72,6 @@ export function render(): string {
   const hours = [2, 6, 10, 12, 14, 18, 22].map((t) => `<span${t === 12 ? ' class="ao-few"' : t % 20 === 2 ? "" : ' class="ao-many"'} style="left:${pct(t)}">${9 + t / 2}</span>`).join("");
   return `<div class="ao-head"><span class="ao-hours" aria-hidden="true">${hours}</span><span class="ao-what" data-part="score" aria-live="polite">${scoreHtml(all)}</span></div>
 <div class="ao-main"><ol data-part="people">${peopleHtml(REQUESTS, false)}</ol>
-<div class="ao-strips"><svg data-part="strips" viewBox="0 0 ${MOST} ${REQUESTS.length}" preserveAspectRatio="none" role="img" aria-label="${all.length} strips, one for every set of people the answers can leave open">${stripsHtml(all)}</svg><div data-part="before">${beforeHtml(all)}</div></div></div>
+<div class="ao-strips"><svg data-part="strips" viewBox="0 0 ${MOST} ${REQUESTS.length}" preserveAspectRatio="none" role="img" aria-label="${all.length} strips, one for every set of requests that can remain">${stripsHtml(all)}</svg><div data-part="before">${beforeHtml(all)}</div></div></div>
 <p class="ao-foot" data-part="detail">${allText(all)}</p>`;
 }

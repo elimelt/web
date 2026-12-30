@@ -75,8 +75,8 @@ export function routes(order: Request[], target: number): string[] {
     const i = 31 - Math.clz32(open & -open);
     const rest = open & ~(1 << i);
     const kept = order.reduce((m, q, j) => (clash(q, order[i]) ? m : m | (1 << j)), 0);
-    go(rest & kept, [...said, `yes to ${order[i].name}`]);
-    go(rest, [...said, `no to ${order[i].name}`]);
+    go(rest & kept, [...said, `accept ${order[i].name}`]);
+    go(rest, [...said, `reject ${order[i].name}`]);
   };
   go((1 << order.length) - 1, []);
   return found.sort((a, b) => a.length - b.length).map((said) => said.join(", "));

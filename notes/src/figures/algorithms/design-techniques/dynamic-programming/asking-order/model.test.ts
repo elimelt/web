@@ -56,6 +56,6 @@ test("a yes to Ines and three noes leave the same five people", () => {
   const met = leftovers(order).find((l) => order.every((q, i) => !!(l.open & (1 << i)) === MEET.includes(q.id)))!;
   const ways = routes(order, met.open);
   assert.equal(ways.length, met.ways);
-  assert.ok(ways.includes("no to Cleo, yes to Ines"));
-  assert.ok(ways.includes("no to Cleo, no to Ines, no to Gia, no to Dev"));
+  assert.ok(ways.includes("reject Cleo, accept Ines"));
+  assert.ok(ways.includes("reject Cleo, reject Ines, reject Gia, reject Dev"));
 });
