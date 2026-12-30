@@ -57,7 +57,7 @@ export function render(l: Layer, c: Cut): string {
   const line = ends(START, c.level);
   const [ox, oy] = point(START, c.off);
   return [
-    `<div class="pt-plot"><svg class="pt-svg" viewBox="0 0 ${r1(W)} ${r1(H)}" role="img" aria-label="Each of ${l.n} weights is a dot: its size across, the usual size of its input up. Most lie in one flat cloud at the lower right. A few inputs lie far above it.">`,
+    `<div class="pt-plot"><svg class="pt-svg" viewBox="0 0 ${r1(W)} ${r1(H)}" role="img" aria-label="Each of ${l.n} weights is a dot: its size across, the usual size of its input up. Most are at the lower right. A few have much larger inputs.">`,
     ...xs.map((e, i) => `<line class="pt-grid" x1="${r1(px(e))}" x2="${r1(px(e))}" y1="${BOX.top}" y2="${r1(FLOOR)}"/><text x="${r1(px(e))}" y="${r1(FLOOR + 17)}" text-anchor="middle">${ticks(xs)[i]}</text>`),
     ...ys.map((e, i) => `<line class="pt-grid" x1="${BOX.left}" x2="${r1(W - 6)}" y1="${r1(py(e))}" y2="${r1(py(e))}"/><text x="${BOX.left - 7}" y="${r1(py(e) + 4)}" text-anchor="end">${ticks(ys)[i]}</text>`),
     `<text class="pt-axis" x="${r1((BOX.left + W) / 2)}" y="${r1(H - 6)}" text-anchor="middle">size of the weight</text>`,
@@ -68,7 +68,7 @@ export function render(l: Layer, c: Cut): string {
     `<g data-part="line"><line class="pt-cut" x1="${line[0]}" y1="${line[1]}" x2="${line[2]}" y2="${line[3]}"/><circle class="pt-reach" cx="${line[0]}" cy="${line[1]}" r="26"/><circle class="pt-knob" cx="${line[0]}" cy="${line[1]}" r="8"/></g>`,
     `</svg><p class="pt-key"><i class="pt-k-gone"></i>removed <i class="pt-k-kept"></i>kept</p></div>`,
     `<div class="pt-side">`,
-    `<p class="pt-off">The output is off by <output data-part="off">${percent(c.off)}</output></p>`,
+    `<p class="pt-off">Error of the output: <output data-part="off">${percent(c.off)}</output></p>`,
     `<svg class="pt-curve" viewBox="0 0 ${CURVE.w} ${CURVE.h + 1}" aria-hidden="true"><line class="pt-grid" x1="0" x2="${CURVE.w}" y1="${CURVE.h}" y2="${CURVE.h}"/><path d="M${l.off.map((v, a) => point(a, v).join(" ")).join("L")}"/>${marked.map(([a, anchor, dy]) => `<text x="${point(a, l.off[a])[0]}" y="${r1(point(a, l.off[a])[1] + dy)}" text-anchor="${anchor}">${percent(l.off[a])}</text>`).join("")}<circle data-part="here" cx="${ox}" cy="${oy}" r="5"/></svg>`,
     `<label>Tilt of the cut<input type="range" name="tilt" min="0" max="90" step="1" value="${START}" disabled><span><span>by weight only</span><span>by input only</span></span></label>`,
     `</div>`,
