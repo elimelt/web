@@ -7,64 +7,60 @@ date: 2026-12-30
 authors:
   - elimelt
 status: evergreen
-description: "Nineteen notes on probability for people who write programs: counting, evidence, waiting, noise, estimates, chains and privacy. They cover the ground of UW's CSE 312 and go on from there, with the proofs, real data and programs you can run."
+description: "Nineteen notes on probability for computer science, following UW's CSE 312 and extending it: counting, conditional probability, expectation, concentration bounds, estimation, Markov chains and differential privacy."
 sources:
   - title: "UW CSE 312, Foundations of Computing II"
     url: https://courses.cs.washington.edu/courses/cse312/
     type: course
 ---
 
-A shuffle that isn't fair, a test that fails for no reason, a hash that repeats, an experiment that was looked at too often: each of these goes wrong in a way that can be worked out on paper. These notes work them out. Each is built on one idea, starts from something a program does, and proves what it claims or says where the proof is.
+These notes cover probability for computer science: counting, conditional probability, random variables, concentration, estimation, Markov chains and differential privacy. They follow the order of [CSE 312](https://courses.cs.washington.edu/courses/cse312/), the University of Washington's course on probability for computing, and add proofs, measured data and topics the course leaves out. Each part can be read alone and links to the parts it uses.
 
-The order follows [CSE 312](https://courses.cs.washington.edu/courses/cse312/), the University of Washington's course on probability for computing. The examples and proofs are chosen for these notes, and most parts go well past the course.
+The prerequisites are sums, logarithms and, from part 9 on, basic calculus. Code is in Python.
 
-## What can happen
+## Counting and conditional probability
 
-1. [[math/probability/counting-and-shuffles|Counting and fair shuffles]]. Count the ways a random program can run, and see that a common shuffle can't be fair, whatever its random numbers. Start here if you're new to the subject.
-2. [[math/probability/birthday-problem|The birthday problem]]. How long an ID has to be so that no two are alike, from the lines of Git that choose the length of a short commit name.
-3. [[math/probability/bayes-rule|Bayes' rule and evidence]]. A test fails on your branch. What a rerun tells you, and why it matters how the failure reached you.
-4. [[math/probability/independence|Independence and perfect secrecy]]. What XOR with fresh random bits hides, why it hides nothing the second time, and how to split a secret among people.
+1. [[math/probability/counting-and-shuffles|Counting and fair shuffles]]: permutations, combinations and inclusion-exclusion, and a proof that a common shuffling algorithm is biased.
+2. [[math/probability/birthday-problem|The birthday problem]]: the probability that random IDs collide, and how Git chooses the length of an abbreviated commit hash.
+3. [[math/probability/bayes-rule|Bayes' rule and evidence]]: conditional probability, odds and likelihood ratios, conditional independence, the Monty Hall problem and Simpson's paradox, with flaky tests as the main example.
+4. [[math/probability/independence|Independence and perfect secrecy]]: pairwise and mutual independence, the one-time pad, and secret sharing.
 
-## Averages, waits and spread
+## Expectation and variance
 
-5. [[math/probability/linearity-of-expectation|Linearity of expectation]]. Averages add even when nothing else is simple. One line gives Buffon's needle, the cost of quicksort and a good way to cut a graph.
-6. [[math/probability/waiting-times|Waiting times]]. A wait that doesn't age has only one possible law. Races, draws by weight, and the time until every server has had a request follow from it.
-7. [[math/probability/poisson-distribution|The Poisson distribution]]. How many of many unlikely things happen, and how to tell a cluster with a cause from the clusters that chance makes.
-8. [[math/probability/variance-and-covariance|Variance and covariance]]. Errors add like the sides of a triangle. What averaging removes, what it can't, and why extreme results are followed by ordinary ones.
+5. [[math/probability/linearity-of-expectation|Linearity of expectation]]: Buffon's needle, the average cost of quicksort, and a randomized algorithm for maximum cut.
+6. [[math/probability/waiting-times|Waiting times]]: the geometric and exponential distributions, memorylessness, weighted sampling, and the coupon collector problem.
+7. [[math/probability/poisson-distribution|The Poisson distribution]]: counts of rare events, and tests for whether a cluster of events is larger than chance predicts.
+8. [[math/probability/variance-and-covariance|Variance and covariance]]: which errors averaging removes, control variates, linear prediction, and regression to the mean.
 
-## Many small parts
+## Sums and concentration
 
-9. [[math/probability/densities|Densities and changing variables]]. Two correct random numbers that make a wrong random point, and the rule that repairs it.
-10. [[math/probability/central-limit-theorem|The central limit theorem]]. A full proof that sums forget what they are made of, how fast they do, and the sums that never will.
-11. [[math/probability/probability-expectation-concentration|Concentration bounds]]. How likely a value far from the average is, when you know little more than the average. It also has the rules for means and variances in one table.
-12. [[math/probability/high-dimensional-vectors|Random vectors in many dimensions]]. Why two directions in an embedding space are nearly always at right angles, and why random projections keep distances.
-13. [[math/probability/rare-events|Rare events and relative entropy]]. Estimate a chance of one in ten billion from ten thousand runs, and see what such an event looks like when it happens.
+9. [[math/probability/densities|Densities and changing variables]]: continuous random variables, inverse transform sampling, and the normal distribution.
+10. [[math/probability/central-limit-theorem|The central limit theorem]]: a full proof, the rate of convergence, and cases where the theorem does not apply.
+11. [[math/probability/probability-expectation-concentration|Concentration bounds]]: Markov, Chebyshev, Chernoff and Hoeffding, with the rules for means and variances in one table.
+12. [[math/probability/high-dimensional-vectors|Random vectors in many dimensions]]: concentration of length and angle, and random projections that preserve distances.
+13. [[math/probability/rare-events|Rare events and relative entropy]]: importance sampling for probabilities near $10^{-10}$, and the relation between Chernoff's bound and relative entropy.
 
-## Learning from data
+## Estimation and testing
 
-14. [[math/probability/maximum-likelihood|Maximum likelihood]]. Two reviewers, two lists of bugs. How many did nobody find, how sure can you be, and when can't the data say?
-15. [[math/probability/bayesian-inference|Bayesian inference and Thompson sampling]]. Beliefs about a rate as curves, and a rule for choosing by drawing from them.
-16. [[math/probability/martingales|Martingales and stopping rules]]. Why an A/B test you keep looking at finds differences that aren't there, and tests that may be watched.
+14. [[math/probability/maximum-likelihood|Maximum likelihood]]: estimates and their standard errors, Fisher information, and misspecified models.
+15. [[math/probability/bayesian-inference|Bayesian inference and Thompson sampling]]: Beta priors for an unknown rate, and choosing between options while learning their rates.
+16. [[math/probability/martingales|Martingales and stopping rules]]: why repeated checks of an A/B test inflate its false positive rate, and tests that stay valid when checked at any time.
 
-## Chains and privacy
+## Markov chains and privacy
 
-17. [[math/probability/markov-chains|Markov chains and mixing]]. Run two copies until they meet, and you know how long a chain remembers its start. Card shuffles, caches and PageRank.
-18. [[math/probability/markov-chain-monte-carlo|Markov chain Monte Carlo]]. A random walk reads a secret message, and says which letters it is unsure of.
-19. [[math/probability/differential-privacy|Differential privacy]]. How much a published number can tell about one person, and how the noise that hides them is used up.
+17. [[math/probability/markov-chains|Markov chains and mixing]]: stationary distributions, coupling, and mixing times for card shuffles, caches and PageRank.
+18. [[math/probability/markov-chain-monte-carlo|Markov chain Monte Carlo]]: the Metropolis algorithm, applied to a substitution cipher, and convergence diagnostics.
+19. [[math/probability/differential-privacy|Differential privacy]]: the Laplace mechanism, composition, and privacy budgets.
 
-## To keep open beside them
+## Reference
 
-- [[math/probability/distributions|Distributions reference]]. Which distribution fits the question, its formulas, and how to draw from it.
-- [[math/probability/problems|Problems]]. By part, each with a worked solution.
-
-## What you should know already
-
-Sums, logarithms, and a little calculus from part 9 on. Code is in Python and short. The parts can be read alone, and each links to the ones it uses.
+- [[math/probability/distributions|Distributions reference]]: formulas, means, variances and sampling code for each distribution.
+- [[math/probability/problems|Problems]]: forty problems with worked solutions, grouped by part.
 
 <details>
 <summary>Which CSE 312 lecture goes with which part</summary>
 
-The topics are those of five quarters between winter 2024 and autumn 2026, whose order differs a little.
+The table covers five quarters between winter 2024 and autumn 2026. The order of topics differs slightly between them.
 
 | In the course | Here |
 | --- | --- |
