@@ -112,12 +112,12 @@ export function overview(): { svg: string; count: number; sections: number } {
   // Names as on /graph/: on the border above a section, or below it where another name is in the way.
   const taken: [number, number, number, number][] = [];
   const names = map.regions.map((r, k) => ({ r, k })).sort((a, b) => b.r.size - a.r.size).map(({ r, k }) => {
-    const px = Math.round(18 + Math.sqrt(r.size) * 1.7), half = r.name.length * px * 0.25 + 5;
+    const px = Math.round(17 + Math.sqrt(r.size) * 1.65), half = r.name.length * px * 0.245 + 5;
     const foot = Math.max(...map.places.filter((p) => p.region === k).map((p) => p.y));
-    const free = [0, -26, 26, -48, 48].flatMap((by) => [r.y - 34, foot + 40].map((y) => {
+    const free = [0, -18, 18, -36, 36, -54, 54, -72, 72].flatMap((by) => [r.y - 34, foot + 40].map((y) => {
       const x = Math.min(left + w - half, Math.max(left + half, r.x + by));
       return { x, y, box: [x - half, y - px * 0.75, x + half, y + px * 0.45] as [number, number, number, number] };
-    })).map((s) => ({ ...s, bad: taken.reduce((n, o) => n + Math.max(0, Math.min(s.box[2], o[2]) - Math.max(s.box[0], o[0])) * Math.max(0, Math.min(s.box[3], o[3]) - Math.max(s.box[1], o[1])), Math.max(0, top - s.box[1]) * 100) }))
+    })).map((s) => ({ ...s, bad: taken.reduce((n, o) => n + Math.max(0, Math.min(s.box[2], o[2]) - Math.max(s.box[0], o[0])) * Math.max(0, Math.min(s.box[3], o[3]) - Math.max(s.box[1], o[1])), Math.max(0, top - s.box[1]) * 100 + Math.abs(s.x - r.x) * 2 + 70 * map.places.filter((p) => p.x > s.box[0] - 4 && p.x < s.box[2] + 4 && p.y > s.box[1] - 4 && p.y < s.box[3] + 4).length) }))
       .reduce((a, b) => (b.bad < a.bad ? b : a));
     taken.push(free.box);
     return { k, text: `<text x="${Math.round(free.x)}" y="${Math.round(free.y + px * 0.3)}" font-size="${px}">${text(r.name)}</text>` };
