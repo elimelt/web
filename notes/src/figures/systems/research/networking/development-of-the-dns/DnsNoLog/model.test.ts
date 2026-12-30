@@ -25,7 +25,7 @@ test("the numbers in the text", () => {
 
 test("the figure claims only what is kept: who runs a domain, not the answer", () => {
   const html = render();
-  assert.match(html, /<legend>Keep who runs a domain for<\/legend>/);
+  assert.match(html, /<legend class="dn-words">Keep who runs a domain for<\/legend>/);
   assert.match(html, /root not asked/);
   assert.doesNotMatch(html, /answered here|Keep an answer/);
 });
