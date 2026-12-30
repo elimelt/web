@@ -87,7 +87,7 @@ test("from the opening, two changes to the proof and four to the cover make them
   for (const [a, b] of [["Acciaiuoli", "Medici"], ["Barbadori", "Castellani"]]) c = toggleClaim(c, at(a, b));
   assert.equal(floor(c), 8);
   const picked = STATES.opening.picked.filter((f) => !["Ginori", "Lamberteschi", "Pazzi", "Ridolfi"].includes(f));
-  assert.match(sentence({ picked, claims: c }), /^The two numbers meet: eight/);
+  assert.match(sentence({ picked, claims: c }), /^The bound equals the size of the cover, so these eight/);
 });
 
 test("busiest first finds eight however ties are broken", () => {
