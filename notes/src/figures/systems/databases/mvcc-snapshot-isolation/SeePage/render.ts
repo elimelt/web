@@ -27,7 +27,7 @@ export function idsHtml(who: string): string {
   const s = sessions[who];
   const word = (x: number) => (s.me === x ? "own" : !missing(x, s) ? "done" : fate[x] === "aborted" ? "aborted" : "not yet");
   const cells = ids.map((x) => `<li class="${missing(x, s) ? "sp-undone" : "sp-done"}">${x}<small>${word(x)}</small></li>`);
-  return `<p>Transactions that are done for ${who}</p><ol>${cells.join("")}</ol>`;
+  return `<p>Which transactions are done for ${who}</p><ol>${cells.join("")}</ol>`;
 }
 
 export function outHtml(who: string): string {

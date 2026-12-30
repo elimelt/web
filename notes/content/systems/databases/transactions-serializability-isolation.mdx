@@ -36,7 +36,7 @@ sources:
     type: docs
 ---
 
-An execution of overlapping transactions is **serializable** if some order of running them one at a time gives the same result. A rule that every transaction preserves on its own then also holds when they overlap. SQL's weaker isolation levels permit other results, and PostgreSQL, MySQL, Oracle and SQL Server default to one of them.
+An execution of overlapping transactions is **serializable** if some order of running them one at a time gives the same result. A rule that every transaction preserves on its own then also holds when they overlap. SQL's weaker isolation levels permit other results, and PostgreSQL, MySQL, Oracle and SQL Server default to one of these levels.
 
 Suppose a hospital needs at least one doctor on call. Alice and Bob are both on call, and both ask to go off. The application runs one transaction for each request, here Alice's:
 
@@ -76,7 +76,7 @@ Weaker levels generally make fewer transactions wait or fail, and permit more wr
 
 <Orders id="orders" />
 
-For the doctors, only `SERIALIZABLE` excludes every wrong result.<Side>MySQL's read uncommitted gets <Try on="orders" do="oncall 3 AABABB">six more orders right</Try> than read committed, because Bob's `SELECT` sees Alice's update before it is committed.</Side>
+For the doctors, only `SERIALIZABLE` excludes every wrong result.<Side>MySQL's read uncommitted gets <Try on="orders" do="oncall 3 AABABB">six more orders right</Try> than read committed, because one `SELECT` sees the other transaction's update before it is committed. It would see the update even if that transaction then rolled back.</Side>
 
 In the counter program, both transactions update the same row. PostgreSQL's `REPEATABLE READ` <Try on="orders" do="counter 1 ABABAB">fails one transaction in all 18 overlapping orders</Try>. MySQL's <Try on="orders" do="counter 5 ABABAB">loses an increment in all 18</Try>.
 
@@ -114,7 +114,7 @@ Under **two-phase locking**, a transaction takes a read lock on a row before rea
 
 The dependency graph then has no cycle. An edge from Alice's transaction to Bob's means that both used a row and at least one wrote it. Bob's got its lock only after Alice's had <Try on="locks" do="23-29">finished</Try>. In a cycle, each would have to finish before the other.
 
-If both doctors' transactions read before either writes, each needs a write lock on a row that the other has read-locked. This is a **deadlock**. The lock manager <Try on="locks" do="14-17">detects the cycle of waits</Try> and <Try on="orders" do="oncall 6 ABABAB">fails one transaction</Try>. If one transaction writes before the other reads, <Try on="orders" do="oncall 6 AABABB">the reader waits</Try> and neither fails.
+If both doctors' transactions read before either writes, each needs a write lock on a row that the other has read-locked. This is a **deadlock**. The lock manager <Try on="locks" do="14-17">detects the cycle of waits</Try> and <Try on="orders" do="oncall 6 ABABAB">fails one transaction</Try>. If one transaction has written but not finished when the other reads, <Try on="orders" do="oncall 6 AABABB">the reader waits</Try> and neither fails.
 
 MySQL's `SERIALIZABLE` [uses this scheme](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html). In [a test](/systems/databases/isolation-experiments/two_phase_test.py), the class above gave the same reads, waits and failures as MySQL for all four programs in every order. For the booking it has to lock the hour, because there is no row yet.
 
@@ -153,26 +153,26 @@ The level needed depends on the decision:
 | The old value of the row being written | One `UPDATE`, at read committed |
 | Other rows, which exist | `SELECT … FOR UPDATE` on all of them, at read committed |
 | A row that must not exist | A constraint |
-| Several reads that have to agree, with no write | Repeatable read |
+| Several reads that have to agree, with no write | Repeatable read, on PostgreSQL and MySQL |
 | Anything else | Serializable, with the retry loop |
 
 ```sql
--- doctors: the second SELECT waits
+-- doctors: the second SELECT waits, then finds one name
 SELECT name FROM doctors WHERE on_call FOR UPDATE;
 
 -- counter: n is read under the row's write lock
 UPDATE counter SET n = n + 1 WHERE id = 1;
 
--- booking: the second insert fails
+-- booking: the second insert fails, at any level
 ALTER TABLE bookings ADD UNIQUE (room, hour);
 
 -- booking with free start and end times
--- (PostgreSQL, extension btree_gist)
+-- (PostgreSQL, with the extension btree_gist)
 ALTER TABLE bookings ADD EXCLUDE
   USING gist (room WITH =, during WITH &&);
 ```
 
-A single `UPDATE` protects only the row it writes. At read committed, one that counts the doctors in a subquery still [takes both off call](/systems/databases/isolation-experiments/mixed_levels.txt), because counting Bob's row does not lock it. An `INSERT` that checks `WHERE NOT EXISTS` still books the room twice. A booking that violates the constraint should not be retried, because the room is taken.
+A single `UPDATE` protects only the row it writes. At read committed, one that counts the doctors in a subquery still [takes both off call](/systems/databases/isolation-experiments/mixed_levels.txt), because counting Bob's row does not lock it. An `INSERT` that checks `WHERE NOT EXISTS` also books the room twice at that level. A booking that violates the constraint should not be retried, because the room is taken.
 
 <span id="the-same-name-other-promises"></span>
 
