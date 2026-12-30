@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from catalog import check, corpus, edit, proposals, retired, taxonomy  # noqa: E402
+from catalog import check, corpus, edit, retired, taxonomy  # noqa: E402
 
 NOTE = """---
 title: {title}
@@ -130,47 +130,16 @@ class CheckTests(CatalogCase):
         self.assertEqual([f.message.split("'")[1] for f in found if f.level == "error"], ["lonely"])
 
 
-class ProposalTests(CatalogCase):
-    def setUp(self) -> None:
-        super().setUp()
-        for name in "bcde":
+class HiddenTests(CatalogCase):
+    def test_a_hidden_folder_does_not_count_towards_a_tag(self) -> None:
+        for name in ("a", "b", "talks/c", "talks/deep/d"):
             self.write(name, "Text.")
-
-    def test_weave_places_links_and_empties_the_list(self) -> None:
-        path = self.write(
-            "a",
-            "A miss costs a page walk each time. See [[e|the e]] too.\n\n## Related notes\n\n"
-            "- [[b]], for walks\n- [[c]]\n- [[e]]\n\n## Sources\n\n- A book",
-        )
-        items = [
-            proposals.Proposal("a", "weave", "b", "why", "costs a page walk", "page walk"),
-            proposals.Proposal("a", "drop", "c", "why"),
-        ]
+        (corpus.CONTENT / "talks" / ".hidden").touch()
         notes = self.load()
-        text, _ = proposals.weave(notes.by_id["a"], items, notes)
-        self.assertIn("A miss costs a [[b|page walk]] each time.", text)
-        self.assertNotIn("Related notes", text)
-        self.assertIn("each time. See [[e|the e]] too.\n\n## Sources\n\n- A book", text)
-        path.write_text(text)
-        notes = self.load()
-        self.assertEqual({proposals.status(item, notes) for item in items}, {"done"})
-
-    def test_an_undecided_entry_stays_in_the_list(self) -> None:
-        self.write("a", "Text with [[b|b]].\n\n## Related notes\n\n- [[b]]\n- [[d]]: still undecided")
-        notes = self.load()
-        text, _ = proposals.weave(notes.by_id["a"], [], notes)
-        self.assertTrue(text.endswith("## Related notes\n\n- [[d]]: still undecided\n"))
-
-    def test_reworded_text_is_reported_as_moved(self) -> None:
-        self.write("a", "Entirely new words.")
-        item = proposals.Proposal("a", "add", "b", "why", "the old words", "old")
-        self.assertEqual(proposals.status(item, self.load()), "moved")
-
-    def test_unlink_keeps_the_words(self) -> None:
-        self.write("a", "It uses [[b|a walk]] here ([[b|walks]]) and there.")
-        notes = self.load()
-        text, _ = proposals.weave(notes.by_id["a"], [proposals.Proposal("a", "unlink", "b", "why")], notes)
-        self.assertIn("It uses a walk here and there.", text)
+        self.assertEqual([note.id for note in notes.listed], ["a", "b"])
+        self.assertEqual(len(notes.published), 4)
+        errors = [f for f in check.check_corpus(notes, self.vocabulary) if f.level == "error"]
+        self.assertEqual([f.rule for f in errors], ["small"])
 
 
 class EditTests(CatalogCase):
@@ -198,11 +167,8 @@ class RetiredTests(unittest.TestCase):
 class RepositoryTests(unittest.TestCase):
     """The files that the tools read must stay readable."""
 
-    def test_taxonomy_and_proposals_load(self) -> None:
+    def test_taxonomy_loads(self) -> None:
         self.assertTrue(taxonomy.load().tags)
-        items = proposals.load()
-        self.assertTrue(all(item.do in proposals.KINDS and item.why for item in items))
-        self.assertTrue(all(item.anchor in (item.to or item.at) for item in items if item.places_link))
 
 
 if __name__ == "__main__":

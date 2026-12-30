@@ -2,6 +2,7 @@
 title: A packet through the Linux network stack
 category: Networks
 tags:
+  - kernel-networking
   - linux
 date: 2026-12-29
 authors:
@@ -33,7 +34,7 @@ Notes 2 to 4 follow the way in and are best read in order, and note 5 is easier 
 
 ## What you should know already
 
-The series is for people who write or run network programs on Linux. It expects you to know what a system call is and what [TCP](/systems/networks/4-transport/TCP) promises. The [Socket reference](/systems/networks/sockets) covers the calls a program makes. Notes 1 and 7 print a few lines of eBPF, and [program types and hooks](/systems/operating-systems/ebpf/hooks) explains where such a program can attach.
+The series is for people who write or run network programs on Linux. It expects you to know [what a system call is](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction) and what [TCP](/systems/networks/4-transport/TCP) promises. The [Socket reference](/systems/networks/sockets) covers the calls a program makes. Notes 1 and 7 print a few lines of eBPF, and [program types and hooks](/systems/operating-systems/ebpf/hooks) explains where such a program can attach.
 
 You don't need to have read kernel code. Where a few lines of it carry the point, they are on the page, and many claims link to the line of Linux 6.18 that they rest on.
 

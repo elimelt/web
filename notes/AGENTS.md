@@ -124,9 +124,8 @@ backlog.
   explain enough context to make it useful, and expose the next questions or
   branches that follow from it.
 - Put links at the moment a concept branches or a claim needs support, in the
-  sentence itself. Do not gather them in a list at the end. Before you edit a
-  note, run `npm run catalog -- proposals <note>`: it lists places in that note
-  where a link belongs, and why.
+  sentence itself. Do not gather them in a list at the end. For a new
+  note, also add a link to it from the notes that rely on its subject.
 - Prefer concrete mechanisms, code, diagrams, derivations, measurements, and
   source excerpts over broad summaries. When a note is exploratory or
   incomplete, say what is known, what was measured, what is inferred, and what

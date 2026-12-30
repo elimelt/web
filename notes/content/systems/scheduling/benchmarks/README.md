@@ -4,6 +4,7 @@ category: Scheduling
 tags:
   - scheduling
   - queueing
+  - benchmarks
 date: 2026-07-31
 updated: 2026-12-22
 authors:
@@ -17,11 +18,11 @@ Five short Python programs that model a scheduler or a queue. They need only Pyt
 
 | Program | What it models | What it printed |
 | --- | --- | --- |
-| `queue_sim.py` | One server, random arrivals, exponential service of 1 ms on average, 80% load | Mean response 4.86 ms, where the formula gives 5. The 99th percentile is 22.7 ms. |
-| `cpu_policies.py` | 40 jobs of 1 to 20 units, all arriving within the first 10, under FIFO, SJF, SRPT and round robin | Mean response 251, 168, 167 and 320 units |
-| `packet_fairness.py` | Three flows with packets of 64, 1,500 and 512 bytes, stopped after 10 rounds | Round robin sent 640, 15,000 and 5,120 bytes. Deficit round robin sent 2,560, 4,500 and 5,120, and the first flow had no more to send. |
-| `work_stealing.py` | 2,000 equal tasks dealt at random to 8 workers, who steal when they run out | 58 steals, 18 by the busiest thief |
-| `llm_batching.py` | 256 requests that share a token budget per step and a limit on cached tokens | First token after 555 steps on average, last after 1,093 |
+| `queue_sim.py` | [[systems/scheduling/0-foundations/queueing-models-and-tail-latency\|One server, random arrivals]], exponential service of 1 ms on average, 80% load | Mean response 4.86 ms, where [[systems/scheduling/0-foundations/queueing-theory\|the formula]] gives 5. The 99th percentile is 22.7 ms. |
+| `cpu_policies.py` | 40 jobs of 1 to 20 units, all arriving within the first 10, under [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq\|FIFO, SJF, SRPT and round robin]] | Mean response 251, 168, 167 and 320 units |
+| `packet_fairness.py` | Three flows with packets of 64, 1,500 and 512 bytes, stopped after 10 rounds | Round robin sent 640, 15,000 and 5,120 bytes. [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr\|Deficit round robin]] sent 2,560, 4,500 and 5,120, and the first flow had no more to send. |
+| `work_stealing.py` | 2,000 equal tasks dealt at random to 8 workers, [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa\|who steal when they run out]] | 58 steals, 18 by the busiest thief |
+| `llm_batching.py` | 256 requests that share [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving\|a token budget per step]] and a limit on cached tokens | First token after 555 steps on average, last after 1,093 |
 
 These are results of simulations with the seeds below, run on 29 December 2026 with Python 3.13.
 
@@ -36,4 +37,4 @@ python3 llm_batching.py --requests 256 --seed 0
 
 `packet_fairness.py` runs 200 rounds unless told otherwise. By then every flow is empty, and both rules have sent the same as FIFO, which the program also prints. Use a small number of rounds to see a difference.
 
-Each subject has a note with a fuller simulator, tested and with its results saved: [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|queues and tail latency]], [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|CPU policies]], [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]], [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing]] and [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|LLM serving]].
+Each subject has a note with a fuller simulator, tested and with its results saved.

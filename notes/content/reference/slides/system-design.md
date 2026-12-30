@@ -5,7 +5,6 @@ aliases:
 category: Software Engineering
 tags:
   - system-design
-  - interview-prep
 date: 2025-03-05
 updated: 2026-12-22
 authors:

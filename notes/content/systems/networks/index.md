@@ -78,4 +78,4 @@ Each router looks up the next hop in a table of its own. These notes ask who fil
 
 [Three papers](/systems/research/networking) ask what to leave to the machines in the middle of a network. One makes the [end-to-end argument](/systems/research/networking/end-to-end-arguments-in-sys-design), one gives [the goals behind TCP/IP](/systems/research/networking/internet-design-philosophy) in order of importance, and in one [the designers of the DNS](/systems/research/networking/development-of-the-dns) tell what surprised them.
 
-The textbook behind many of these notes is free online. [This table](/systems/networks/reference) says which of its sections goes with which note.
+The textbook behind many of these notes is free online. This table says [which of its sections goes with which note](/systems/networks/reference).

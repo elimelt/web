@@ -2,8 +2,10 @@
 title: Interrupts and polling
 category: Networks
 tags:
+  - kernel-networking
   - linux
   - interrupts
+  - overload
 date: 2026-12-29
 authors:
   - elimelt
@@ -59,7 +61,7 @@ if (napi_complete_done(napi, processed)) {
 }
 ```
 
-The first line turns interrupts on. Why does the third look at the ring again, when it was empty a moment ago? A packet may have come just before that first line ran. The card interrupts only when a packet arrives, so this one would lie there until another came.
+The first line turns interrupts on. Why does the third [look at the ring again](/systems/operating-systems/virtualization/io#falling-asleep-without-missing-one), when it was empty a moment ago? A packet may have come just before that first line ran. The card interrupts only when a packet arrives, so this one would lie there until another came.
 
 With <Try on="receiver" do="poll 112000">interrupts off while the kernel works</Try>, the program gets all of the 112,000. The faster packets come, the more of them the kernel finds without being told. This is Linux on our machine:
 
@@ -99,7 +101,7 @@ NAPI protects the kernel from interrupts. Nothing protects the program from the 
 
 Interrupts take a third of the CPU, and the kernel's work on packets two fifths. What is left is enough for 126,000 packets a second, fewer than the 211,000 that the program read <Try on="overload" do="poll 316000">when 316,000 came</Try>. Most of the kernel's work goes into packets that it carries as far as the socket and drops there, because the program had no time to make room. A real program on Linux, drawn as circles, does no better.
 
-The kernel does all of this in a *softirq*, which runs on the way out of the interrupt, before the program continues. If the ring never gets empty, a softirq gives up [after ten rounds or a few milliseconds](https://github.com/torvalds/linux/blob/v6.18/kernel/softirq.c#L639-L646) and leaves the rest to `ksoftirqd`. That is an ordinary thread, one per CPU, so from then on the scheduler divides the time between it and the program.
+The kernel does all of this in a *softirq*, which runs on the way out of the interrupt, before the program continues. If the ring never gets empty, a softirq gives up [after ten rounds or a few milliseconds](https://github.com/torvalds/linux/blob/v6.18/kernel/softirq.c#L639-L646) and leaves the rest to `ksoftirqd`. That is an ordinary thread, one per CPU, so from then on [the scheduler divides the time](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals) between it and the program.
 
 But at a million packets a second the kernel can still keep up. It finds about 28, empties the ring and turns interrupts on, far inside those limits, and the next interrupt comes before the program has got far.
 
@@ -111,9 +113,9 @@ In the drawing, the senders' CPUs do part of the kernel's work. With all of it o
 
 What the kernel lacks is a word from the program that it has room. Mogul and Ramakrishnan's kernel [watched the queue](https://www.usenix.org/legacy/publications/library/proceedings/sd96/full_papers/mogul.txt) to the program and took no more packets from the card once it was three quarters full. Then the ring fills up too. The card has no buffer for the next packet and drops it, at no cost to the CPU.
 
-Linux doesn't do this for an ordinary socket. Since version 6.13, though, a program can get much the same with its calls to `epoll_wait`. When it calls again, it has finished what it had, and until then it needs no packets.
+Linux doesn't do this for an ordinary socket. Since version 6.13, though, a program can get much the same with its [calls to `epoll_wait`](/systems/networks/linux-stack/tcp-receive-and-wakeups). When it calls again, it has finished what it had, and until then it needs no packets.
 
-That takes two settings. With [*busy polling*](/systems/networks/linux-stack/skipping-the-stack), which the program asks for with [an `ioctl`](interrupts-and-polling-experiments/rx.c), the call looks into the ring itself before it goes to sleep. With [`irq-suspend-timeout`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/napi.rst), set for each ring through netlink, interrupts then stay off from one call to the next, as long as every call finds something and the program comes back before the timeout.
+That takes two settings. With [*busy polling*](/systems/networks/linux-stack/skipping-the-stack#giving-up-sleep), which the program asks for with [an `ioctl`](interrupts-and-polling-experiments/rx.c), the call looks into the ring itself before it goes to sleep. With [`irq-suspend-timeout`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/napi.rst), set for each ring through netlink, interrupts then stay off from one call to the next, as long as every call finds something and the program comes back before the timeout.
 
 <Try on="overload" do="ask 1000000">At a million packets a second</Try>, the program now gets 400,000, as many as it can read at 2.1 µs for its own work on each and 0.4 for the kernel's. The rest is dropped at the ring. The real program got just as many.
 

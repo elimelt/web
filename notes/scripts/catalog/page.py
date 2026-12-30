@@ -9,26 +9,12 @@ from __future__ import annotations
 
 import json
 
-from . import check, proposals, taxonomy
+from . import check, taxonomy
 from .corpus import Corpus
 
 
 def data(corpus: Corpus) -> dict[str, object]:
     vocabulary = taxonomy.load()
-    decisions: dict[str, list[dict[str, str]]] = {}
-    for item in proposals.load():
-        state = proposals.status(item, corpus)
-        if state in {"open", "moved"}:
-            decisions.setdefault(item.note, []).append(
-                {
-                    "do": item.do,
-                    "target": item.target,
-                    "why": item.why,
-                    "at": item.to or item.at,
-                    "anchor": item.anchor,
-                    "state": state,
-                }
-            )
     inbound = corpus.inbound()
     return {
         "tags": {tag: entry.covers for tag, entry in vocabulary.tags.items()},
@@ -47,9 +33,8 @@ def data(corpus: Corpus) -> dict[str, object]:
                     for link in note.links
                 ],
                 "from": sorted({source.id for source, _ in inbound[note.id]}),
-                "proposals": decisions.get(note.id, []),
             }
-            for note in corpus.published
+            for note in corpus.listed
         ],
     }
 
@@ -101,7 +86,6 @@ svg { width: 100%; height: 26px; display: block; }
   <select id="category" aria-label="Category"></select>
   <select id="tag" aria-label="Tag"></select>
   <label><input type="checkbox" id="waiting"> links wait at the end</label>
-  <label><input type="checkbox" id="open"> open proposals</label>
 </div>
 <p id="about" class="dim"></p>
 <main id="rows"></main>
@@ -144,18 +128,6 @@ function strip(note) {
 
 function detail(note) {
   const box = el("div", { className: "detail" });
-  if (note.proposals.length) {
-    box.append(el("h2", { textContent: "Open proposals" }), el("ul", {}, ...note.proposals.map((p) => {
-      const item = el("li", {}, el("strong", { textContent: p.do }), ` ${p.target}. ${p.why}`);
-      if (p.at) {
-        const [before, ...after] = p.at.split(p.anchor);
-        item.append(el("br"), el("span", { className: "dim" }, before,
-          el("mark", { textContent: p.anchor }), after.join(p.anchor)));
-      }
-      if (p.state === "moved") item.append(el("em", { textContent: " The text has changed since." }));
-      return item;
-    })));
-  }
   box.append(el("h2", { textContent: "Links" }), el("ul", {}, ...note.links.map(([position, place, target, label]) =>
     el("li", {}, `${place === "related" || place === "sources" ? "end" : Math.round(position * 100) + "%"} · ${label} → ${target}`))));
   box.append(el("h2", { textContent: `Linked from ${note.from.length}` }), el("p", { className: "dim", textContent: note.from.join(", ") }));
@@ -185,15 +157,14 @@ function draw() {
   const shown = data.notes.filter((n) => {
     const text = `${n.title} ${n.id} ${n.tags.join(" ")}`.toLowerCase();
     return words.every((w) => text.includes(w)) && (!category || n.category === category)
-      && (!tag || n.tags.includes(tag)) && (!$("waiting").checked || n.waiting)
-      && (!$("open").checked || n.proposals.length);
+      && (!tag || n.tags.includes(tag)) && (!$("waiting").checked || n.waiting);
   });
   $("count").textContent = `${shown.length} of ${data.notes.length} notes, ${tags.size} tags, ${categories.size} categories. `
     + "Blue marks are links in the text, orange marks are links in a list at the end.";
   $("about").textContent = [data.categories[category], data.tags[tag]].filter(Boolean).join(" ");
   $("rows").replaceChildren(...shown.map(row));
 }
-for (const id of ["query", "category", "tag", "waiting", "open"]) $(id).oninput = draw;
+for (const id of ["query", "category", "tag", "waiting"]) $(id).oninput = draw;
 draw();
 </script>
 </body>

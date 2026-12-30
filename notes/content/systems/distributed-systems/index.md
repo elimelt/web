@@ -22,4 +22,4 @@ If the subject is new to you, begin with [[systems/distributed-systems/foundatio
 
 To see how several servers keep one log, go straight to [[systems/distributed-systems/consensus-and-commit/raft|Raft]], which doesn't require Paxos. If a store gave you an odd answer, [[systems/distributed-systems/replication-and-consistency/consistency|the consistency models]] name the promise that would have ruled it out.
 
-Transactions, indexes and crash recovery on one machine belong to [[systems/databases/index|databases]]. Spreading the training of one model over many GPUs has [[ml/training-systems/index|a section of its own]].
+Transactions, indexes and crash recovery on one machine belong to [[systems/databases/index|databases]]. [[ml/training-systems/index|Spreading the training of one model over many GPUs]] has a section of its own.

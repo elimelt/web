@@ -50,6 +50,7 @@ The [chapter table](/systems/operating-systems/reference) has the rest of the bo
 
 ## Neighbours
 
+- [The Linux network stack](/systems/networks/linux-stack): how a packet gets from the card to a waiting program, and out again.
 - [Security](/systems/security): how a kernel limits a program that may be hostile.
 - [Microbenchmarks](/systems/performance/microbenchmarks): what caches, TLBs and cores cost, measured.
 - [Papers](/systems/research/os-and-virtualization): Unix, the exokernel, Xen and the multikernel.

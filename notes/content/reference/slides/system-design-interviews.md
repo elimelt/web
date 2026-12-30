@@ -4,7 +4,6 @@ aliases:
   - slides/system-design-interviews
 category: Essays and Practice
 tags:
-  - interview-prep
   - system-design
 date: 2025-03-05
 updated: 2026-12-22

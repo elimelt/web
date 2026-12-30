@@ -24,8 +24,8 @@ under "Writing a note", says how links, shared parts and figures are written.
 ## 1. Read and fact-check first
 
 - Read the note and the related notes it should link to.
-  `npm run catalog -- note <note>` (from `notes/`) shows its tags and links, and
-  the places in its text where a reviewer thought a link belongs.
+  `npm run catalog -- note <note>` (from `notes/`) shows its tags, its links,
+  and what links to it.
 - Check every existing claim against primary sources (papers, RFCs, standards,
   official docs, kernel or library source) before drafting anything.
 - Expect wrong numbers, invented figures, and claims that only hold by
