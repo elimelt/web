@@ -6,29 +6,19 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: Index of the notes on how to read papers and structure research, plus the template used for paper notes.
+description: "Which page to use before reading a paper, while writing about it, before running an experiment, and once you have a number."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Keshav's three-pass method decides, after each pass over a paper, whether the next and more expensive pass is worth reading. Platt's strong inference structures a study around several competing hypotheses and experiments whose possible outcomes each exclude some of them.
+Four moments in a piece of research, and what to have open at each.
 
-Neither paper depends on the other. The paper review template gives the headings that the paper notes in [[systems/research/index|systems research]] start from.
+1. **A paper lands on your desk.** [[systems/research/methods/how-to-read-a-paper|How to Read a Paper]] gives you a way to stop early: spend ten minutes, then decide whether it deserves an hour, and after the hour whether it deserves half a day.
+2. **You've read it and want to remember it.** The [[systems/research/methods/paper-review-template|paper review template]] is a form to copy, from the problem to the open questions, with one paper filled in as an example.
+3. **You have a guess, and an experiment in mind.** In [[systems/research/methods/strong-inference|Strong Inference]] you track down a network stall by choosing, each time, the experiment that can rule out the most explanations. Do this before you measure anything.
+4. **You have a number.** [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and benchmarking]] says what to write down beside it, so that someone else, or you in a year, can tell what it means.
 
-## Reading papers
+None depends on another. If you only have time for one, take the third: it is useful well outside research, whenever something breaks and you think you know why.
 
-- [[systems/research/methods/how-to-read-a-paper|How to Read a Paper]]: Keshav's three passes, with what each reads, how long it takes and what the reader should be able to do afterward, and his procedure for a literature survey.
-
-## Designing experiments
-
-- [[systems/research/methods/strong-inference|Strong Inference]]: review of Platt's cycle of devising alternative hypotheses, running an experiment that excludes some of them, and repeating on those that remain.
-
-## Template
-
-- [[systems/research/methods/paper-review-template|Paper Review Template]]: blank headings for the problem, summary, key insights, strengths, limitations, results and open questions, to copy when starting a paper note.
-
-## Related sections
-
-- [[systems/research/design-principles/index|Design principles]]
-- [[systems/performance/index|Performance engineering]] for measurement practice in the benchmark notes
+The notes on the papers themselves are under [[systems/research/index|systems research]].
