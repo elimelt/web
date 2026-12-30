@@ -40,6 +40,6 @@ test("a lane draws as many orange marks as the hypervisor has entries, and the s
   for (const w of WAYS) for (const r of restores) for (const a of arrivals) {
     const html = lane(w, r, a);
     assert.equal(html.match(/vf-in|vf-enters/g)?.length ?? 0, run(w, r, a).entries.length, `${w} ${r} ${a}`);
-    assert.equal(html.includes(">never<"), /never hears/.test(sentence(r, a)) && w === "trap");
+    assert.equal(html.includes(">never<"), /never handled/.test(sentence(r, a)) && w === "trap");
   }
 });

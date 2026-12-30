@@ -6,32 +6,39 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "Six notes on when a hypervisor has to step in, for one piece of the machine after another: processor, memory, devices, and then the whole guest as it is moved to another host or watched from outside."
+description: "Six notes on virtual machines: hypervisor designs, how KVM virtualizes the processor, memory and devices, live migration between hosts, and reading a guest's state from outside."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-A virtual machine is fast for as long as the hypervisor, the program that runs it, stays out of its way. It can't always, and the reasons differ for each part of the machine.
+These six notes cover how a hypervisor, the program that runs virtual machines, gives a guest a processor, memory and devices. They also cover moving a running guest to another host and inspecting it from outside.
 
-## First, the simplest hypervisor
+<span id="first-the-simplest-hypervisor"></span>
 
-[Part 1](/systems/operating-systems/virtualization/overview) builds a small hypervisor and breaks it with two x86 instructions that it never hears about. Then it compares three ways out: rewrite the guest's code as it runs, change its source as [Xen](/systems/research/os-and-virtualization/xen) did, or give the processor a mode for guests.
+## Hypervisor designs
 
-## One machine, piece by piece
+- [Part 1: Overview](/systems/operating-systems/virtualization/overview): trap-and-emulate, the x86 instructions that break it, and the alternatives of binary translation, paravirtualization in [Xen](/systems/research/os-and-virtualization/xen) and hardware support.
 
-**The processor.** In a guest, asking the processor for its model with `cpuid` can take as long as seventy system calls. [Part 2](/systems/operating-systems/virtualization/cpu) has one test for whether an operation must leave the guest: who holds what it needs?
+<span id="one-machine-piece-by-piece"></span>
 
-**Memory.** When a guest frees memory, the host doesn't get it back. [Part 3](/systems/operating-systems/virtualization/memory) explains why, and why translating a single address can take 24 reads of memory. It needs [paging](/systems/operating-systems/memory/paging), but not part 2.
+## Processor, memory and devices
 
-**Disks and network cards.** Reading a block takes 26 register accesses on an emulated IDE disk and one on a virtio disk. In [part 4](/systems/operating-systems/virtualization/io) you write the routine that lets a device sleep without missing a request. Read part 2 first.
+- [Part 2: The CPU, VM exits and KVM](/systems/operating-systems/virtualization/cpu): a small virtual machine built on KVM, which operations leave the guest and what that costs, how exits are avoided, and nested virtualization.
+- [Part 3: Memory](/systems/operating-systems/virtualization/memory): why memory freed in a guest isn't returned to the host, and why translating one address can take 24 memory reads. It assumes [paging](/systems/operating-systems/memory/paging), but not part 2.
+- [Part 4: I/O](/systems/operating-systems/virtualization/io): emulated devices, virtio and device assignment. Reading a block takes 26 register accesses on an emulated IDE disk and one on a virtio disk. It assumes part 2.
 
-## From outside
+<span id="from-outside"></span>
 
-**Moving a running guest.** Some migrations never finish, however long you wait. After [part 5](/systems/operating-systems/virtualization/live-migration) you can compute the shortest stop that waiting can buy, and choose what to change if that is too long.
+## Migration and introspection
 
-**Looking into a guest.** The host can read all of a guest's memory, and the guest can put lies there. [Part 6](/systems/operating-systems/virtualization/introspection) finds out what the guest can't fake. Parts 5 and 6 are easier after part 3.
+Both notes are easier after part 3.
 
-In Kubernetes a pod can have a virtual machine to itself, and [the note on sandboxes](/systems/kubernetes/vms-and-sandboxes) says when to ask for one.
+- [Part 5: Live migration](/systems/operating-systems/virtualization/live-migration): pre-copy and post-copy, the shortest pause that pre-copy can reach, and what to change if it is too long.
+- [Part 6: Virtual machine introspection](/systems/operating-systems/virtualization/introspection): what a host can learn from a guest's memory, and which parts of it the guest can falsify.
+
+## Related notes and test setup
+
+In Kubernetes a pod can run in a virtual machine of its own. [Sandboxes and VMs for pods](/systems/kubernetes/vms-and-sandboxes) covers when to use one.
 
 The machine used for these notes was itself a guest, so experiments that needed a host ran in an emulator. Each note says which of its results come from there.

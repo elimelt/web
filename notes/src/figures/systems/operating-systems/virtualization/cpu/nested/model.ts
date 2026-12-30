@@ -12,12 +12,12 @@ export interface Exit {
 }
 
 export const EXITS: Exit[] = [
-  { reason: "cpuid", text: "cpuid", from: 0, then: 1, why: "not for it, so it wakes the inner KVM" },
+  { reason: "cpuid", text: "cpuid", from: 0, then: 1, why: "for the inner KVM, which is resumed" },
   { reason: "vmsave", text: "vmsave", from: 1, then: 1, why: "store the rest of the guest’s registers" },
-  { reason: "vmload", text: "vmload", from: 1, then: 1, why: "load the inner host’s own" },
-  { reason: "stgi", text: "stgi", from: 1, then: 1, why: "let interrupts in again" },
+  { reason: "vmload", text: "vmload", from: 1, then: 1, why: "load the inner host’s registers" },
+  { reason: "stgi", text: "stgi", from: 1, then: 1, why: "allow interrupts again" },
   { reason: "msr", text: "rdmsr", from: 1, then: 1, why: "read a debug setting" },
-  { reason: "clgi", text: "clgi", from: 1, then: 1, why: "hold interrupts back" },
+  { reason: "clgi", text: "clgi", from: 1, then: 1, why: "block interrupts" },
   { reason: "vmload", text: "vmload", from: 1, then: 1, why: "load the guest’s registers" },
-  { reason: "vmrun", text: "vmrun", from: 1, then: 0, why: "run the guest, which the outer KVM does" },
+  { reason: "vmrun", text: "vmrun", from: 1, then: 0, why: "resume the guest, through the outer KVM" },
 ];
