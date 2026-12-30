@@ -1,4 +1,4 @@
-// Browser side: switch missing defences on, and choose how soon an alarm is acted on.
+// Browser side: add controls, and choose how soon somebody responds to an alert.
 import { define } from "#lib/figure.ts";
 import { DELAYS, parse, start, type Id, type State } from "./model.ts";
 import { render } from "./render.ts";

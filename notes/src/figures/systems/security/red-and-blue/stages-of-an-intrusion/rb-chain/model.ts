@@ -1,7 +1,7 @@
 // The Equifax intrusion of 2017 as a chain of seven steps, and a small rule model of what one
-// missing defence would have changed. The dates and counts come from the public reports; those
-// marked "alleged" from a US indictment published in 2020. What follows from a defence is a
-// reading of them, and `basis` says which part of it is theirs.
+// added control would have changed. The dates and counts come from the public reports; those
+// marked "alleged" from a US indictment published in 2020. The effect of a control is
+// inferred from them, and `basis` separates what they say from what is assumed.
 
 const day = (iso: string): number => Date.parse(iso) / 86_400_000;
 export const DATES = { flaw: "2017-03-07", found: "2017-03-10", scan: "2017-03-15", entry: "2017-05-13", noticed: "2017-07-29", told: "2017-09-07", password: "2017-07-05" } as const;
@@ -11,7 +11,7 @@ export const at = (key: keyof typeof DATES): number => day(DATES[key]) - day(DAT
 export const OWN = 3;
 export const OTHERS = 48;
 
-/** A defence closes a step, narrows it, or rings an alarm that is worth what somebody does next. */
+/** A control prevents a stage, limits it, or raises an alert whose effect depends on the response. */
 export type Kind = "closes" | "narrows" | "rings";
 export type Id = "scan" | "notice" | "files" | "share" | "wall" | "limit" | "traffic";
 export interface Step {
@@ -21,84 +21,84 @@ export interface Step {
   left: string;
   id: Id;
   kind: Kind;
-  defence: string;
+  control: string;
   basis: string;
 }
 
 export const STEPS: Step[] = [
   {
-    name: "Find",
-    when: "10 March",
-    needed: "A flaw that had been public for three days, on a portal that anyone could reach",
+    name: "Reconnaissance",
+    when: "March 10",
+    needed: "A flaw published three days earlier, on a portal open to the internet",
     left: "Requests and test commands in the logs",
     id: "scan",
     kind: "rings",
-    defence: "The company’s own scan finds the portal",
-    basis: "The FTC says that the scan of 15 March was not set up to search everything. That somebody would then have patched is this note’s reading.",
+    control: "A vulnerability scan that covers the portal",
+    basis: "The FTC says that the scan of March 15 was not configured to search every system. Assumed: a finding would have led to a patch.",
   },
   {
-    name: "Get in",
-    when: "13 May",
-    needed: "The same flaw, still open 67 days after the patch came out",
+    name: "Initial access",
+    when: "May 13",
+    needed: "The same flaw, unpatched 67 days after the patch was released",
     left: "Commands run by a web application",
     id: "notice",
     kind: "closes",
-    defence: "The order to patch reaches the portal’s developer",
-    basis: "The Senate report says that the developer was not on the mailing list. That the patch would have shut out these intruders is this note’s reading: they came in by that flaw, and might have looked for another.",
+    control: "The patch order reaches the portal’s developer",
+    basis: "The Senate report says that the developer was not on the mailing list. Assumed: the patch would have kept out these intruders, who entered through this flaw and might have looked for another.",
   },
   {
-    name: "Stay",
-    when: "from 13 May",
+    name: "Persistence",
+    when: "from May 13",
     needed: "A web server that lets a program add pages to the site",
     left: "About 30 new files on the servers",
     id: "files",
     kind: "rings",
-    defence: "An alarm on changed files",
-    basis: "The FTC says that it “would have alerted” the company, and the Senate report speaks of “real-time alerts”. That it rings on the first day is this note’s reading.",
+    control: "File integrity monitoring on the portal’s servers",
+    basis: "The FTC says that it “would have alerted” the company, and the Senate report describes “real-time alerts”. Assumed: the alert is raised on the first day.",
   },
   {
-    name: "Look around",
-    when: "from 13 May, alleged",
+    name: "Discovery",
+    when: "from May 13, alleged",
     needed: "A file share that the portal’s servers could read",
-    left: "Reads of files that the portal had no use for",
+    left: "Reads of files that the portal did not need",
     id: "share",
     kind: "narrows",
-    defence: "No passwords in that share",
-    basis: "GAO says that the passwords let the intruders query the other databases. That they would have found no second way is this note’s assumption.",
+    control: "No passwords in the file share",
+    basis: "GAO says that the passwords let the intruders query the other databases. Assumed: they would have found no other way.",
   },
   {
-    name: "Move",
-    when: "by 5 July, alleged",
-    needed: "Passwords that worked, and a network that let the portal reach databases it had no business with",
-    left: "Sign-ins from the portal to 48 databases that were not its own",
+    name: "Lateral movement",
+    when: "by July 5, alleged",
+    needed: "Valid passwords, and a network that let the portal connect to databases it did not need",
+    left: "Logins from the portal to 48 databases other than its own",
     id: "wall",
     kind: "narrows",
-    defence: "A wall between the portal and the other databases",
-    basis: "GAO says that the missing wall let the intruders reach the other databases. That a wall would have had no gap is this note’s assumption.",
+    control: "Network segmentation between the portal and the other databases",
+    basis: "GAO says that the lack of segmentation let the intruders reach the other databases. Assumed: the segmentation would have had no gaps.",
   },
   {
-    name: "Collect",
-    when: "13 May to 24 July, alleged",
-    needed: "Databases that answer any number of questions",
+    name: "Collection",
+    when: "May 13 to July 24, alleged",
+    needed: "Databases with no limit on the number of queries",
     left: "About 9,000 queries, of which 265 returned personal data",
     id: "limit",
     kind: "narrows",
-    defence: "A limit on the number of queries",
-    basis: "GAO says that 9,000 was “many more than would be needed for normal operations”. That a limit would have been set low enough to matter is this note’s assumption.",
+    control: "A limit on the number of queries",
+    basis: "GAO says that 9,000 was “many more than would be needed for normal operations”. Assumed: the limit would have been low enough to have an effect.",
   },
   {
-    name: "Take out",
-    when: "from 13 May",
-    needed: "A way out that nobody was looking into",
+    name: "Exfiltration",
+    when: "from May 13",
+    needed: "An outgoing route that was not inspected",
     left: "Encrypted traffic, in small portions, through the inspection device",
     id: "traffic",
     kind: "rings",
-    defence: "A valid certificate, so that the traffic is inspected",
-    basis: "Once the certificate was renewed, staff saw a suspicious request “almost immediately”, says the House report. That it would have rung on the first day is this note’s reading.",
+    control: "A valid certificate on the traffic inspection device",
+    basis: "The House report says that staff saw a suspicious request “almost immediately” after the certificate was renewed. Assumed: an alert would have been raised on the first day.",
   },
 ];
 
-/** Days between an alarm and the act that ends it: the portal goes offline, or the hole is patched. */
+/** Days between an alert and the response: the portal goes offline, or the flaw is patched. */
 export const DELAYS = [0, 7, 30, Infinity] as const;
 export interface State {
   on: Id[];
@@ -109,12 +109,12 @@ export const start: State = { on: [], delay: 0 };
 export type Fate = "as" | "stopped" | "never" | "less" | "short";
 export interface Outcome {
   entered: boolean;
-  /** Day on which the hole was shut, if it was shut before anybody came in. */
+  /** Day on which the flaw was patched, if that was before the entry. */
   shut?: number;
   inside: number;
   databases: number;
   limited: boolean;
-  /** An alarm rang, or a scan found something, and nobody did anything. */
+  /** An alert was raised, or a scan found the flaw, and nobody responded. */
   ignored: boolean;
   fates: Fate[];
 }
@@ -142,7 +142,7 @@ export function run(s: State): Outcome {
   };
 }
 
-/** "files,wall/7", "notice", "" (as it happened), "files/never". */
+/** "files,wall/7", "notice", "" (the recorded outcome), "files/never". */
 export function parse(text: string): State | undefined {
   const [ids, d = "0"] = text.split("/");
   const on = ids.split(",").filter(Boolean) as Id[];
@@ -156,19 +156,19 @@ const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1)
 /** One or two sentences on what the state amounts to. */
 export function says(s: State): { head: string; tail: string } {
   const o = run(s);
-  if (!s.on.length) return { head: "As it happened: 77 days inside, 51 databases in reach.", tail: "Three of the 51 were the portal’s own. It had no use for the other 48." };
-  if (!o.entered) return { head: "Nobody comes in on 13 May, at least not this way.", tail: `The hole is shut ${o.shut! - at("flaw")} days after the flaw was published and ${at("entry") - o.shut!} days before it was used. A patch puts nobody out, so whoever had come in earlier would still have to be looked for.` };
+  if (!s.on.length) return { head: "Recorded outcome: 77 days of access, 51 databases within reach.", tail: "Three of the 51 databases belonged to the portal. It did not need the other 48." };
+  if (!o.entered) return { head: "No entry on May 13 through this flaw.", tail: `The portal is patched ${o.shut! - at("flaw")} days after the flaw was published and ${at("entry") - o.shut!} days before the entry. Patching does not remove an intruder who entered earlier, so earlier access would still have to be ruled out.` };
   const real = run(start).inside;
-  const days = o.inside === real ? "Still 77 days inside" : o.inside === 0 ? "Out on the first day" : `${o.inside} days inside instead of 77`;
-  const head = `${days}, ${o.databases === OWN ? "with 3 databases in reach instead of 51" : "with 51 databases in reach"}${o.limited ? " and fewer answers from them" : ""}.`;
+  const days = o.inside === real ? "77 days of access" : o.inside === 0 ? "Access ends on the first day" : `${o.inside} days of access instead of 77`;
+  const head = `${days}, ${o.databases === OWN ? "3 databases within reach instead of 51" : "51 databases within reach"}${o.limited ? ", fewer query results" : ""}.`;
   const tails: string[] = [];
   if (o.ignored) {
-    const rang = [s.on.includes("scan") ? "the scan’s finding" : "", s.on.includes("files") ? "the alarm on changed files" : "", s.on.includes("traffic") ? "the alarm on the traffic" : ""].filter(Boolean);
+    const rang = [s.on.includes("scan") ? "the scan’s finding" : "", s.on.includes("files") ? "the file alert" : "", s.on.includes("traffic") ? "the traffic alert" : ""].filter(Boolean);
     const said = list(rang);
-    tails.push(`${said[0].toUpperCase()}${said.slice(1)} changed nothing, because nobody acted.`);
+    tails.push(`${said[0].toUpperCase()}${said.slice(1)} had no effect, because nobody responded.`);
   }
-  if (o.inside < real) tails.push(o.inside === 0 ? "The indictment has them reading records from a database on that same day." : "They are out before 5 July, the first use of a stolen password that the indictment dates. There may have been earlier ones.");
-  if (o.databases === OWN) tails.push("The portal’s own three were still open to them.");
-  if (o.limited) tails.push("How many answers a limit would have let through isn’t known.");
+  if (o.inside < real) tails.push(o.inside === 0 ? "The indictment alleges that records were read from a database on the same day." : "Access ends before July 5, the first use of a stolen password that the indictment dates. Earlier uses are possible.");
+  if (o.databases === OWN) tails.push("The portal’s own three databases remain within reach.");
+  if (o.limited) tails.push("The number of results that a limit would have allowed is unknown.");
   return { head, tail: tails.join(" ") };
 }
