@@ -64,3 +64,21 @@ test("the price plot holds the measured waits, and its ends are the two plain ru
   assert.ok(y(1) > y(500) && y(500) > 0);
   assert.ok(!moving(0).includes("NaN"));
 });
+
+test("the claims in the text about the longest match, the cut and the price", () => {
+  const tools = results["mooncake-toolagent"];
+  const seconds = 5000 / ((measured.tokens * (1 - measured.rules["longest match"].reuse)) / 512 / measured.seconds);
+  near(1 / (1 - measured.rules["shortest queue"].reuse), 1.12, 0.005);
+  assert.ok(seconds > 60 && seconds < 80, "one cache holds a little over a minute");
+  assert.ok(measured["seconds since the deepest match was last used (10, 50, 90%)"][1] > 120);
+  near(measured["home after n blocks"]["8"].reuse, 0.346, 0.0005);
+  near(measured["home after n blocks"]["32"].reuse, 0.2755, 0.0005);
+  for (const hour of [measured, tools]) {
+    const loads = Object.entries<Record<string, number>>(hour["load: mean wait over ten ways to spread arrivals, by price"]);
+    for (const [load, by] of loads) {
+      if (hour === measured && Number(load) > 1.2) assert.ok(by["0.1"] < by["0.3"] && by["0.3"] < by["1.0"]);
+      else assert.ok(by["0.1"] - Math.min(...Object.values(by)) < 0.2);
+    }
+    assert.equal(Object.entries<{ mean_wait: number }>(hour.price).sort((a, b) => a[1].mean_wait - b[1].mean_wait)[0][0], "0.3");
+  }
+});

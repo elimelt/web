@@ -26,14 +26,14 @@ function panel(name: string, rule: "home" | "queue"): string {
   const ticks = [0, 20, 40].map((m) => `<text class="rq-text" x="${x((m * 60) / data.step).toFixed(1)}" y="${end + 13}">${m ? `${m} min` : "0"}</text>`).join("");
   const most = Math.max(...d.queues.flat());
   const [s, i] = d.queues.flatMap((q, a) => q.map((v, b) => [a, b, v])).find((c) => c[2] === most)!;
-  // The mark stands where the queue has drained again, on the side with room.
+  // The highest queue has its height measured beside it, where it has drained again, on the side with room.
   const step = i < bins / 2 ? 1 : -1;
   let clear = i;
   while (d.queues[s][clear] > most / 4) clear += step;
   const at = x(clear + step * 2);
   const base = TOP + (s + 1) * PITCH;
   const top = base - (most / SCALE) * ROW;
-  const peak = `<path class="rq-mark" d="M${(x(i + (step > 0 ? 1 : 0))).toFixed(1)} ${top.toFixed(1)}H${at.toFixed(1)}V${base}"/><text class="rq-text rq-peak" x="${(at + step * 5).toFixed(1)}" y="${(top + 8).toFixed(1)}" text-anchor="${step > 0 ? "start" : "end"}">${most} s</text>`;
+  const peak = `<path class="rq-mark" d="M${(at - 3).toFixed(1)} ${top.toFixed(1)}h6m-3 0V${base}m-3 0h6"/><text class="rq-text rq-peak" x="${(at + step * 5).toFixed(1)}" y="${(top + 8).toFixed(1)}" text-anchor="${step > 0 ? "start" : "end"}">${most} s queued</text>`;
   return `<div class="rq-panel"><p class="rq-head"><b>${name}</b><span>${Math.round(d.reuse * 100)}% reused</span></p>
 <svg class="rq-plot" viewBox="0 0 ${W} ${HEIGHT}" role="img" aria-label="${name}: seconds queued at each of eight servers over the hour, at most ${most}; mean wait ${d.mean.toFixed(1)} seconds">${rows}${ticks}${peak}</svg>
 <p class="rq-wait">Mean wait <b>${d.mean.toFixed(1)} s</b></p></div>`;
