@@ -51,7 +51,7 @@ export function verdictHtml(r: Run): string {
   const at = r.terms[r.turn].log;
   if (r.turn === 0) return `No later number is smaller than the starting 1.`;
   const lead = at === -Infinity ? `It reaches 0 at step <b>${r.turn}</b>` : `Smallest at step <b>${r.turn}</b>, where it is ${size(at)}`;
-  return `${lead}. ${r.turn >= GOAL ? `<b class="xr-done">Step ${GOAL} is reached before it turns.</b>` : "After that it grows."}`;
+  return `${lead}. ${r.turn >= GOAL ? `<b class="xr-done">It shrinks up to step ${GOAL}.</b>` : "After that it grows."}`;
 }
 
 export const digitsText = (n: number): string => `${n} digit${n === 1 ? "" : "s"} after the point`;
