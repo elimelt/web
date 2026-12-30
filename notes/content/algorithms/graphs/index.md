@@ -6,34 +6,36 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Which graph note to read first and what each later one takes from it, with the question each one answers, from counting the ends of edges to finding the most that can flow through a network."
+description: "Notes on graph representations, breadth-first and depth-first search, trees, connected components, DAGs, bipartite graphs and network flow, with a reading order."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Two notes come first, because the others lean on them. After those, go wherever your question is.
+These notes cover how graphs are stored and searched, and algorithms for connectivity, ordering, matching and flow. The first two introduce the terms and the search that the others use.
 
-## Start with these
+<span id="start-with-these"></span>
 
-1. **[[algorithms/graphs/graphs-intro|Undirected graphs]]**. Should the program keep lists or a table, and why do your friends have more friends than you?\
-   *First, because it defines the words, and its counts give most of the running times.*
-2. **[[algorithms/graphs/BFS|Breadth-first search]]**. What is the shortest way from here to everywhere, and how can one misplaced line make the search visit a single cell 48,620 times?\
-   *Second, because most of the notes below use this search or compare theirs with it.*
+## Representation and search
 
-## Then any of these
+1. [[algorithms/graphs/graphs-intro|Undirected graphs]]: adjacency lists and matrices, the degree sum, and definitions of terms.
+2. [[algorithms/graphs/BFS|Breadth-first search]]: shortest distances from one vertex, with the proof that they are correct, and direction-optimizing BFS.
+3. [[algorithms/graphs/DFS|Depth-first search]]: cycle detection, build orders and strongly connected components. Read breadth-first search first, because the two are compared.
 
-- **[[algorithms/graphs/tree-intro|Trees]]**. Why can five lines connect six dots, or make a loop, but never do both?\
-  *Needs only the first note.*
-- **[[algorithms/graphs/connected-components|Connected components]]**. Which things hang together, and how do you keep up while new links are still arriving?\
-  *After the first two, because it runs one search for every piece.*
-- **[[algorithms/graphs/DFS|Depth-first search]]**. Is there a cycle, and if not, in what order can things be built?\
-  *After breadth-first search, because the note compares the two.*
-  - Then **[[algorithms/graphs/DAGs|DAGs]]**. What can start next, and how can a fourth worker make the whole job take longer?\
-    *Next, because depth-first search is one of its two ways to put tasks in order.*
-- **[[algorithms/graphs/bipartite-graphs|Bipartite graphs]]**. Are two colors enough, so that no two neighbors share one? If not, a cycle of odd length proves it.\
-  *After the first two, because a search hands out the colors.*
-  - Then **[[algorithms/graphs/network-flows|Network flow]]**. How much can get through, and what proves that no more can? The same method cuts a person out of a photo.\
-    *Next, because its chessboard puzzle uses the two colors.*
+<span id="then-any-of-these"></span>
 
-For half-remembered lemmas and minimum spanning trees there is the **[[reference/cheatsheets/algorithms/graphs|Graphs cheatsheet]]**. Puzzles that turn out to be graphs are in the **[[algorithms/practice/bfs-pattern|Breadth-first search pattern]]**.
+## Structure and connectivity
+
+- [[algorithms/graphs/tree-intro|Trees]]: why a tree has $n - 1$ edges, spanning trees and the number of leaves. It needs only the first note.
+- [[algorithms/graphs/connected-components|Connected components]]: one breadth-first search per component, and union-find for edges that arrive over time.
+- [[algorithms/graphs/bipartite-graphs|Bipartite graphs]]: a search that colors a graph with two colors or finds a cycle of odd length, and matching.
+
+## Ordering and flow
+
+- [[algorithms/graphs/DAGs|DAGs]]: topological order, and why a valid order can make four workers slower than three. Read depth-first search first, because one of the two ways to find an order uses it.
+- [[algorithms/graphs/network-flows|Network flow]]: the max-flow min-cut theorem, with applications to image segmentation and disjoint paths. One example uses the two colors of a bipartite graph.
+
+## Reference and practice
+
+- [[reference/cheatsheets/algorithms/graphs|Graphs cheatsheet]]: lemmas and minimum spanning trees.
+- [[algorithms/practice/bfs-pattern|Breadth-first search pattern]]: puzzles that can be solved as graph searches.

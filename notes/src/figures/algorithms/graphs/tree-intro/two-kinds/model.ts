@@ -6,9 +6,8 @@ export const DOTS = "abcdef";
 /** A line is its two dots in alphabetical order, such as "ab". */
 export type Line = string;
 
-/** A triangle with a tail, and a pair on its own: one loop, two pieces. */
+/** A triangle with a tail, and a pair on its own: one cycle, two components. */
 export const START: Line[] = ["ab", "bc", "ac", "cd", "ef"];
-export const BUDGET = 5;
 
 export interface Step {
   line: Line;
