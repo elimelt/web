@@ -56,10 +56,10 @@ test("the book's weights land where the book says", () => {
   assert.deepEqual(fromWeights([3, 3], -3), fromWeights([1, 1], -1));
 });
 
-test("the opening fails by a clash and either line alone can mend it", () => {
-  assert.deepEqual(judge(STATES.start).verdict, { kind: "clash", group: [0, 1, 2] });
+test("three merged inputs clash and either line alone can mend it", () => {
+  assert.deepEqual(judge(STATES.clash).verdict, { kind: "clash", group: [0, 1, 2] });
   for (const k of [0, 1]) {
-    const us = structuredClone(STATES.start);
+    const us = structuredClone(STATES.clash);
     us[k].off = -0.3;
     assert.equal(judge(us).verdict.kind, "split");
   }

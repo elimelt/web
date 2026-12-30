@@ -197,8 +197,8 @@ export function unfold(us: Units, line: Line, lo: number, hi: number): Array<{ y
 // ---- Placements the page names
 
 export const STATES: Record<string, Units> = {
-  // Three corners behind both lines: one drag of either line solves it.
-  start: [
+  // Three corners behind both lines: moving either line back mends it.
+  clash: [
     { angle: 45, off: 0.12 },
     { angle: 62, off: 0.34 },
   ],

@@ -40,7 +40,7 @@ export function cells(from: number, to: number): string {
   return d;
 }
 
-const KEYS = ["learned it (the count at the right)", "stuck at 0.35: two inputs with different answers on one point", "stuck at 0.48: three inputs on one point", "at 0.69: no better than guessing"];
+const KEYS = ["solved (count at the right)", "loss 0.35: two inputs with different answers on one point", "loss 0.48: three inputs on one point", "loss 0.69: one half for every input"];
 
 export function render(runs: Run[]): string {
   const W = COLS * CELL;
@@ -52,7 +52,7 @@ export function render(runs: Run[]): string {
       let at = 0;
       const ps = parts(r);
       const shapes = ps.map((n, k) => (n ? `<path class="ns-${k}" d="${cells(at, (at += n))}"/>` : "")).join("");
-      return `<div class="ns-row"><p><b>${r.h}</b> units</p><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${r.h} units: ${r.solved} of ${r.n} runs learned it">${shapes}<path class="ns-cut" d="${lines}"/></svg><p class="ns-count">${r.solved}</p></div>`;
+      return `<div class="ns-row"><p><b>${r.h}</b> units</p><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${r.h} units: ${r.solved} of ${r.n} runs solved it">${shapes}<path class="ns-cut" d="${lines}"/></svg><p class="ns-count">${r.solved}</p></div>`;
     })
     .join("\n");
   return `${rows}\n<p class="ns-key">${KEYS.map((k, i) => `<span><i class="ns-c${i}"></i>${k}</span>`).join("")}</p>`;

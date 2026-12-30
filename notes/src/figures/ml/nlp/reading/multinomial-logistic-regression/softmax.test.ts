@@ -45,9 +45,9 @@ test("what a phrase in the text puts in the ledger", () => {
   reading(named("nobad")).D.forEach((d) => near(d[1], 0, 0));
 });
 
-test("a covered table doesn't show a correction", () => {
-  assert.ok(!tableHtml(start(false)).includes("1.596"));
-  assert.ok(!step(start(false)).picks.length);
+test("the opening table shows the corrections", () => {
+  assert.ok(tableHtml(start()).includes("−1.596"));
+  assert.equal(step(start()).steps, 1);
 });
 
 test("whether a best table exists agrees with SciPy's linear programs", () => {
