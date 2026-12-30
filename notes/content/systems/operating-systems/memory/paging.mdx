@@ -35,7 +35,7 @@ sources:
 
 Memory is allocated in **frames** of 4 KiB, and a program's addresses are divided into **pages** of the same size. Any page can be in any frame, and the process's **page table** records which.
 
-An x86-64 address splits into four 9-bit indexes and a 12-bit offset. Each index selects an entry in one of four levels of tables, and the offset selects a byte in the page that the last entry points to. In octal each index is three digits. In one Linux process, the code of `malloc` was at `0x7f6a742ad440`, or `376 651 641 255 2100` in octal.
+The low 48 bits of an x86-64 address split into four 9-bit indexes and a 12-bit offset. Each index selects an entry at one of four levels of tables, and the offset selects a byte in the page that the last entry points to. In octal each index is three digits. In one Linux process, the code of `malloc` was at `0x7f6a742ad440`, or `376 651 641 255 2100` in octal.
 
 The figure follows an address through that process's tables, copied from the kernel. <Try on="path" do="random">A random address</Try> almost always faults at the first table. <Try on="path" do="0x7fff48e40a10">An address on the stack</Try> takes all four reads.
 
@@ -61,7 +61,7 @@ This process uses three of the 256 top entries available to a program, so 99 ran
 
 A walk also ends early at a large page. For <Try on="path" do="0x7f6a73c12345">an address in the 2 MiB page</Try>, a bit in the third entry marks it as pointing to memory instead of a table, and the remaining 21 bits are the offset. This saves a read, and one TLB entry [covers 512 times as much](/systems/operating-systems/memory/huge-pages) ([benchmarks](/systems/performance/microbenchmarks/tlb)). The same bit one level higher makes a 1 GiB page.
 
-The tables take more memory when the pages in use are spread out. This program touches 4,096 pages, 16 MiB in all ([`pt_size.c`](page-fault-experiments/pt_size.c)):
+The tables take more memory when the pages in use are spread out. A test program, [`pt_size.c`](page-fault-experiments/pt_size.c), touches 4,096 pages, 16 MiB in all, in three layouts:
 
 | Layout | Tables needed | Measured growth |
 | --- | --- | ---: |
@@ -83,13 +83,13 @@ The 36 bits above the offset could be divided into other groups. Every group add
 | <Try on="cuts" do="9 9 9 9">9 9 9 9</Try> | 4 | 52 KiB |
 | <Try on="cuts" do="6 6 6 6 6 6">6 6 6 6 6 6</Try> | 6 | 18.5 KiB |
 
-With two levels, the tables take twice as much memory as the program itself. Six levels instead of four add two reads to every walk and save only 33.5 KiB.
+With two levels of 18 bits, the tables take twice as much memory as the program itself. Six levels instead of four add two reads to every walk and save only 33.5 KiB.
 
 The division <Try on="cuts" do="10 8 9 9">10 8 9 9</Try> is 2 KiB smaller than the real one, but its top table is two frames long. With groups of nine every table fills exactly one frame, so the kernel can use any free one.
 
 Four indexes and the offset use 48 bits. Bits 48 to 63 of an address must repeat bit 47, or the processor rejects the address before the first read.<Side>Newer processors support a fifth group of nine, for 57 bits. Linux still keeps a program below 2<sup>47</sup> unless it [asks for more](https://docs.kernel.org/arch/x86/x86_64/5level-paging.html), because some programs store data in the unused bits.</Side>
 
-For a larger program with dense memory, nearly all of the cost is in the last level: 8 bytes per 4 KiB page, or 0.2%.<Side>POWER processors can instead use one hash table for the whole machine, [sized by the memory installed](https://github.com/torvalds/linux/blob/v7.4/arch/powerpc/mm/book3s64/hash_utils.c).</Side>
+For a larger program with dense memory, nearly all of the cost is in the last level: 8 bytes per 4 KiB page, or 0.2% of the memory.<Side>POWER processors can instead use one hash table for the whole machine, [sized by the memory installed](https://github.com/torvalds/linux/blob/v7.4/arch/powerpc/mm/book3s64/hash_utils.c).</Side>
 
 <span id="protection-bits"></span><span id="protection"></span><span id="protection-bits-read-in-hex"></span>
 
@@ -116,7 +116,7 @@ Each flag digit is a sum of these values:
 | `080` | in a table above the last: this is a large page | kernel |
 | `800` in front | code on the page may not run | kernel |
 
-The remaining values are Linux's own marks, in bits the processor ignores.
+Any other value in the entries below is Linux's own mark, in a bit the processor ignores there.
 
 In this process 521 entries end a walk, with seven combinations of flags:
 
@@ -140,9 +140,9 @@ An access that the flags forbid raises a page fault, as an empty entry does. The
 
 ## Demand paging
 
-When a program allocates memory, Linux normally records the range in the process's list of mapped areas (VMAs) and makes no page table entries. The first access to <Try on="path" do="0x7f6a74510000">an allocated but untouched address</Try> therefore [faults](/systems/operating-systems/memory/page-faults) at the last table.
+When a program allocates memory, Linux normally records the range and its permissions as a *virtual memory area* (VMA) and makes no page table entries. The first access to <Try on="path" do="0x7f6a74510000">an allocated but untouched address</Try> therefore [faults](/systems/operating-systems/memory/page-faults) at the last table.
 
-The kernel then finds the address in the list, fills in the entry and runs the same instruction again. New memory gets a frame filled with zeros. A page of a file gets the frame that already holds it, or a new one that the kernel reads it into.
+The kernel then finds the VMA that contains the address, fills in the entry and runs the same instruction again. New memory gets a frame filled with zeros. A page of a file gets the frame that already holds it, or a new one that the kernel reads it into.
 
 Until new memory is written, one frame of zeros serves every page of it, in every process. For 1,024 new pages, 4 MiB ([`pagemap_probe.c`](paging-experiments/pagemap_probe.c)):
 
@@ -158,7 +158,7 @@ An absent entry isn't always empty. When `001` is clear, the processor ignores t
 
 ## Copy-on-write
 
-Entries in different page tables can point to the same frame. Programs share one copy of the C library's code this way, each at a different address. After `fork`, parent and child share all of the parent's memory, and a page is copied only when one of them writes to it. This program prints the entry for `x` before the fork and around two writes:
+Entries in different page tables can point to the same frame. Programs share one copy of the C library's code this way, each at a different address. After `fork`, parent and child share the parent's frames, and a page is copied only when one of them writes to it. This program prints the entry for `x` before the fork and around two writes:
 
 <Listing id="same" file="paging-experiments/same.c" lines="4-28" name="same.c" />
 
@@ -176,7 +176,7 @@ After <Try on="same" do="16">the fork</Try>, both processes have `x` at the same
 
 When <Try on="same" do="24">the parent writes</Try>, the child has exited and no other process uses `428e22`. The kernel restores the `002` and copies nothing, so the last line has the first frame again.
 
-A process that forks only to start another program copies almost none of its memory, though [it still copies the tables](/systems/operating-systems/kernels-and-processes/3-the-programming-interface). After the `002` is cleared, other cores may still [have the old entry in their TLBs](/systems/operating-systems/memory/tlb).
+A process that forks only to start another program copies almost none of its memory, though [it still copies the tables](/systems/operating-systems/kernels-and-processes/3-the-programming-interface). Clearing the `002` also requires removing the old entry [from every TLB that may hold it](/systems/operating-systems/memory/tlb), on other cores too.
 
 <span id="when-no-frame-is-free"></span>
 <span id="working-set-model"></span>
@@ -185,14 +185,14 @@ A process that forks only to start another program copies almost none of its mem
 
 When memory runs short, the kernel has to unmap a page to reuse its frame. To find pages no longer in use, it clears the accessed bit (`020`) and checks later whether the processor has set it again. For a page that came from a file, the dirty bit (`040`) shows whether it has to be written back first.
 
-[Replacement policies](/systems/operating-systems/memory/page-faults) can be compared with the optimal one. The memory a program needs is estimated by its [working set](/systems/research/design-principles/locality-principle), the pages it used recently. Windows [removes pages early and can return them at low cost](/systems/operating-systems/memory/windows-memory-management). A container can reach its limit [long before the machine is full](/systems/operating-systems/memory/limits-and-oom).
+[Replacement policies](/systems/operating-systems/memory/page-faults) can be compared with the optimal one. The memory a program needs is estimated by its [working set](/systems/research/design-principles/locality-principle), the set of pages it used within a recent window. Windows [removes pages early and can return them at low cost](/systems/operating-systems/memory/windows-memory-management). A container can reach its limit [long before the machine is full](/systems/operating-systems/memory/limits-and-oom).
 
 <details>
 <summary>How the tables were read</summary>
 
 Linux shows a process its frame numbers, in `/proc/self/pagemap`, but not its entries. [`walk.h`](paging-experiments/walk.h) copies whole tables out of the kernel with a small BPF program, and [`dump_tables.c`](paging-experiments/dump_tables.c) follows them from the top and writes [`tables.json`](paging-experiments/tables.json), used by the figures. The process is a test program with one of each kind of entry.
 
-The machine was a virtual one with an Intel Xeon (Granite Rapids) at 2.1 GHz and 15 GiB of memory, Linux 6.18.44, four-level tables, large pages only on request.
+The machine was a virtual one with an Intel Xeon (Granite Rapids) at 2.1 GHz and 15 GiB of memory, Linux 6.18.44, four-level tables, large pages only on request. The frame numbers are the ones the guest sees.
 
 All 1,031 pages had the frame that `pagemap` gives. Linux counted 48 KiB of tables for the process (`VmPTE`), and the recording has twelve tables, also 48 KiB. Linux leaves out the top table and counts a spare one, needed to [split the 2 MiB page](https://github.com/torvalds/linux/blob/v7.4/mm/huge_memory.c).
 
