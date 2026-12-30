@@ -16,7 +16,7 @@ export function result(r: Run): string {
   const after = r.n === 1 ? "one instruction" : `${r.n} instructions`;
   if (r.end === "endless") return `${jam}<b class="bad">still running</b> after 2,000 instructions.`;
   if (r.end === "misaligned") return `${jam}<b class="bad">stops</b> after ${after}, at a misaligned access to address ${num(r.at)}.`;
-  return `${jam}<b class="bad">jumps outside the program</b>, to address ${num(r.at)}, after ${after}.`;
+  return `${jam}<b class="bad">leaves the program</b>, to address ${num(r.at)}, after ${after}.`;
 }
 
 export function stepLine(r: Run, k: number): string {
