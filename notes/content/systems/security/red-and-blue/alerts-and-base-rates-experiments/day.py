@@ -26,7 +26,7 @@ def alerts(sign_ins, line):
 
 
 def once_per_cause(signs):
-    """In a new country, an unusual hour is no news."""
+    """Ignore an unusual hour that a new country explains."""
     if "new country" in signs:
         signs = [s for s in signs if s != "unusual hour"]
     return score(signs)
