@@ -1,15 +1,32 @@
-Overview experiments for the eBPF overview note.
+Experiments for "eBPF, Part 1: Overview".
 
 Machine: Firecracker VM, 4 vCPU Intel Xeon @ 2.30 GHz, Linux 6.18.44 with BTF and
 CONFIG_BPF_JIT_ALWAYS_ON, Ubuntu 24.04, tcpdump 4.99, clang 18.1.3, libbpf 1.3,
-run as root.
+run as root. Linux 7.4 ran in QEMU (no KVM), so nothing was timed there.
 
-Files
+The script and its afterlife
+  counter.py          the loader printed in the note; arguments name what to pin
+  sandbox.sh          runs a command in its own network and mount namespace
+  check.sh            runs counter.py and compares its output
+  lifetime.py         48 states and 20 random walks; writes lifetime.jsonl
+  lifetime.jsonl      what stayed loaded and how many of 20 packets were counted;
+                      the drawing's model is tested against it
+  extras.py           EBUSY, unmounting the BPF file system, the compiled size
+  refusals.py         the program with one thing changed at a time
+  refusals-6.18.txt   the kernel's answers: python3 refusals.py -v
+  refusals-7.4.txt    the same under 7.4: refusals.py --records, then load.c as init
+  load.c              loads the records and prints verdicts and logs
+
+  The compiled function in the note is the output of extras.py through
+  objdump -D -b binary -mi386:x86-64 -Mintel. The note leaves out the entry
+  (two nops, push rbp, mov rbp,rsp). The address differs on every run.
+
+Capture and filter benchmark, December 2026
   udp53.txt         tcpdump -i lo -d 'udp dst port 53': the classic BPF program
   udp53.cbpf        tcpdump -i lo -dd 'udp dst port 53': the same program as C initializers
   capture.py        sends 14 packets on lo and records whether a packet socket with
                     udp53.cbpf attached received each one; writes packets.json
-  packets.json      the frames and the kernel's decisions, replayed by the figure
+  packets.json      the frames and the kernel's decisions
   filterbench.c     sender and capture threads; measures what a socket filter saves
   sockfilt.bpf.c    the eBPF socket filter equivalent to udp53.cbpf (IPv4 only)
   filterbench.jsonl 5 runs of 3 s per mode

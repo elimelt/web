@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Record one workload's system calls on a fresh directory standing in for a
 # Coda volume. Usage: ./workloads.sh WORKLOAD RUN OUTDIR
-#   WORKLOAD: edit | build | git | pip
+#   WORKLOAD: edit | edit644 | build | git | pip
+# In edit the files have the mode 664 that tar gives them for root; in edit644
+# they have 644, and vim then saves by renaming the original.
 # Needs: strace, vim, gcc, make, git, python3; a clone of github.com/lua/lua
 # at commit 750892d825210d0b311ead7b6a87956070af3116 in $LUA_SRC, and for
 # "pip" a wheelhouse in $WHEELS made with
@@ -14,6 +16,7 @@ mkdir -p "$out" "$vol"
 lua_tree() { git -C "$LUA_SRC" archive 750892d825210d0b311ead7b6a87956070af3116 | tar -x -C "$1"; }
 case $wl in
   edit)  lua_tree "$vol"; cmd="python3 $here/typist.py" ;;
+  edit644) lua_tree "$vol"; chmod 644 "$vol"/*.[ch]; cmd="python3 $here/typist.py" ;;
   build) lua_tree "$vol"; cmd="make -j2 >/dev/null && touch lapi.c lcode.c ltable.c && make -j2 >/dev/null && touch lgc.c && make -j2 >/dev/null" ;;
   git)   git clone -q --no-hardlinks "$LUA_SRC" "$vol/lua"; vol="$vol/lua"
          cmd='for k in 1 2 3 4 5; do sed -i "s/^\*\* \$Id: /** Id ($k): /" l$(echo api code gc table lex | cut -d" " -f$k).c; git status --short >/dev/null; git add -A; git commit -q -m "edit $k"; done' ;;

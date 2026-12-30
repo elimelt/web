@@ -13,139 +13,174 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Chapter 13 of OSPP on directories, index structures, free space maps and locality heuristics, with FAT, FFS, NTFS and ZFS compared. Linux pathname resolution, the dentry cache and hashed directories are measured on ext4.
+description: Find one line of a file on a raw ext4 disk by reading its blocks yourself, then see what large directories, large files and Linux's caches change about the walk. Follows chapter 13 of Operating Systems, Principles and Practice.
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 13"
     url: https://ospp.cs.washington.edu/
     type: textbook
+  - title: ext4 data structures and algorithms, Linux 7.4 documentation
+    url: https://github.com/torvalds/linux/tree/v7.4/Documentation/filesystems/ext4
+    type: documentation
+  - title: fs/ext4/namei.c, Linux 7.4
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/ext4/namei.c
+    type: source
+  - title: Pathname lookup, Linux 7.4 documentation
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/path-lookup.rst
+    type: documentation
   - title: path_resolution(7), Linux manual page
     url: https://man7.org/linux/man-pages/man7/path_resolution.7.html
     type: documentation
-  - title: Pathname lookup, Linux kernel documentation
-    url: https://docs.kernel.org/filesystems/path-lookup.html
-    type: documentation
-  - title: fs/namei.c, Linux source
-    url: https://github.com/torvalds/linux/blob/master/fs/namei.c
-    type: source
-  - title: ext4 directories, Linux kernel documentation
-    url: https://docs.kernel.org/filesystems/ext4/directory.html
-    type: documentation
+  - title: McKusick, Joy, Leffler and Fabry (1984), A Fast File System for UNIX
+    url: https://dsf.berkeley.edu/cs262/2005/FFS.pdf
+    type: paper
 ---
 
-Given a pathname and a byte offset, which block on the storage device holds that byte? The **directories** along the path, files whose contents map names to file numbers (inode numbers on Unix), lead to the file. The file's **index structure** then maps the offset to the block that holds it.
+This page holds a small but real disk, formatted as ext4: 256 numbered blocks of 4,096 bytes. One of them holds the only line of `/home/ada/notes.txt`. Say which block to read, and you get its bytes.
 
-Chapter 13 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP) treats these structures and the allocator state around them. The abstraction they implement is described in [[systems/operating-systems/storage-and-file-systems/11-file-systems-overview|file-system overview]], and ext4's block maps, extents and journal are worked through in [[systems/operating-systems/storage-and-file-systems/file-systems|file systems]].
+Two kinds of number lead there. An <Key c="blue">inode number</Key> names a file, and the file's record, its inode, says where the contents are. A <Key c="orange">block number</Key> names a place on the disk. A directory is a file too: its contents are names, each with an inode number. The root directory is always inode 2.
 
-## Implementation overview
+<DiskWalk id="walk" />
 
-Besides directories and index structures, most implementations keep a **free space map**, recording which blocks are available, and use **locality heuristics** to decide where new data is placed.
+If you keep nothing between reads, ten will do it: 0, 1, 34, 3, 34, 8, 34, 9, 34, 87. The first two find the inode table. After that one pair of steps repeats. The inode gives the block with the contents, and the contents give the number of the next inode.
 
-```mermaid
-flowchart TD
-    N["name + offset"] --> D[("directory<br/>name → file number")]
-    D --> IX[("index<br/>file number + offset → block")]
-    IX --> B["block"]
+The trap is that both numbers are small integers. Once `home` turns out to be inode 12, <Try on="walk" do="0 1 34 3 12">reading block 12</Try> gets you a piece of somebody's large file. The record of inode 12 is in block 34, and what it leads to is in block 8.
+
+Block 8 also lists a `todo.txt`, with inode 15, and block 9 gives that same 15 for `notes.txt`. They are one file with [two names](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview), and nothing in the inode says which came first.
+
+## The walk as a program
+
+Forty lines of Python can do what you just did, with no file system underneath. The offsets 1064 and 8 are ones you saw above, and the rest come from [ext4's documentation](https://github.com/torvalds/linux/tree/v7.4/Documentation/filesystems/ext4). Finding an inode takes only arithmetic, because inodes lie in the table in order, 256 bytes each:
+
+<Listing id="read" file="13-files-and-directories-experiments/walk.py" lines="1-19" name="walk.py, first half" />
+
+Contents and names take a search. `data` goes through the inode's list of **extents**, each a run of consecutive blocks, and `lookup` goes through a directory entry by entry:
+
+<Listing id="walk-py" file="13-files-and-directories-experiments/walk.py" lines="21-40" name="walk.py, second half" />
+
+It prints each block number as it reads:
+
+```text
+$ python3 walk.py disk.img /home/ada/notes.txt
+0 1 34 3 -> home is inode 12
+34 8 -> ada is inode 13
+34 9 -> notes.txt is inode 15
+34 87 -> Every block told you the number of the next one.
 ```
 
-The index is usually a tree, and the free space map often a bitmap. A common locality heuristic places the files of one directory in the same region of the disk, since they tend to be accessed together. Some systems also *defragment* the disk periodically, rewriting files to be contiguous.
+`/home/ada/../todo.txt` works as well, though no line of the program mentions `..`: every directory lists its parent under that name. To run it, unpack [the disk](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/disk.img.gz) with `gunzip`.
 
-## Directories: naming data
+On a larger disk it would miss things. `lookup` sees only the first block of a directory, and `data` only the four extents that fit in the inode.<Side>It also counts on 32 bytes for each group's entry in block 1. `mkfs.ext4` now makes them 64 unless told otherwise.</Side> Both limits come back below, after what a read costs.
 
-A directory can be an ordinary file of name and file number pairs, with a fixed file number for the root. The Unix Fast File System (FFS) and Linux ext2, ext3 and ext4 use 2. In ext4, inode 0 does not exist and inode 1 holds the [list of defective blocks](https://docs.kernel.org/filesystems/ext4/special_inodes.html).
+## What Linux doesn't read twice
 
-Entries change only through system calls such as `link`, `unlink`, `rename` and `mkdir`, so user processes cannot corrupt a directory. Processes list one with [`readdir(3)`](https://man7.org/linux/man-pages/man3/readdir.3.html) (the [`getdents64`](https://man7.org/linux/man-pages/man2/getdents.2.html) system call on Linux), and [`read(2)`](https://man7.org/linux/man-pages/man2/read.2.html) on a directory fails with `EISDIR`.
+A path of $k$ names takes $4 + 2k$ reads this way, and many of them fetch a block you already had. Linux, given the same disk, asked for less. Mounting it read blocks 0 and 1 and the inode table, because a mount needs the root directory's inode. Then `cat` read <Try on="walk" do="0 1 34 3 8 9 87">3, 8, 9 and 87</Try>: one block per directory and one of text. Block 34, with every inode in use, was still in memory from the mount.<Side>On a larger disk the inodes don't all fit in one block, but ext4 reads up to 32 blocks of the table at a time. That is 512 inodes, and files made together sit together.</Side>
 
-### Pathname resolution
+A second `cat` reads nothing. Linux keeps the text in memory, and for every step it remembers which inode the name led to. These results go in a hash table called the [dentry cache](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/path-lookup.rst). A known path then costs one hash lookup per name and no search of any directory:
 
-Linux resolves a pathname one component at a time ([path_resolution(7)](https://man7.org/linux/man-pages/man7/path_resolution.7.html); `link_path_walk()` in [`fs/namei.c`](https://github.com/torvalds/linux/blob/master/fs/namei.c)). An absolute path starts at the process's root directory, which `chroot` can change. A relative path starts at the working directory, or at the directory descriptor passed to an `*at()` call.
+| Names in the path | Blocks read, first time | First time, from disk | From the cache |
+| --: | --: | --: | --: |
+| 1 | 1 | 90 µs | 0.24 µs |
+| 8 | 8 | 499 µs | 0.38 µs |
+| 32 | 32 | 1,857 µs | 0.88 µs |
 
-Before each component the process needs search (execute) permission on the current directory, or the call fails with `EACCES`. Read permission is not needed to look up a known name. Read without search allows listing a directory but not reaching anything in it.
+The cache also remembers names that don't exist, which it answers in 0.16 µs. Programs ask for those all the time. A shell that looks for a command tries the directories of `PATH` in turn, and every try before the right one fails.
 
-`.` leaves the walk where it is. `..` moves to the parent of the directory the walk is in, whatever symbolic link led there, so with `/x → a/b` the path `/x/..` is `/a`. Shells track the working directory lexically by default. In bash, `cd /x; cd ..` therefore lands in `/`, while `open("/x/..")` reaches `/a`. `/..` is `/`.
+## A directory with 100,000 names
 
-Any other name is looked up in the current directory. A missing entry gives `ENOENT`, and an entry that is not a directory gives `ENOTDIR` when more components follow it. If a file system is mounted on the entry, the walk continues at the mounted file system's root, and `..` at that root climbs to the parent of the mountpoint.
+`lookup` reads a directory from the start. With 100,000 short names in it, a directory fills 393 blocks. Before you look at the table, guess how many reads it takes to find the first name, the last one, and one that isn't there.
 
-A **symbolic link** is replaced by its target. A relative target is resolved from the directory that holds the link, and an absolute one from the process root. The target's components go in front of the components that remain.
+| Name looked up | Reads, in order | µs | Reads, with ext4's index | µs |
+| --- | --: | --: | --: | --: |
+| the first one made | 10 | 219 | 5 | 326 |
+| the last one made | 397 | 4,845 | 7 | 378 |
+| one that isn't there | 395 | 4,971 | 5 | 287 |
 
-One lookup follows at most 40 links (`MAXSYMLINKS` in [`namei.h`](https://github.com/torvalds/linux/blob/master/include/linux/namei.h)), counted over the whole pathname since Linux 4.2 dropped the separate nesting limit. On the test machine a chain of 40 links resolved and a chain of 41 failed with `ELOOP`, both as the last component and in the middle of a path.
+Two reads in every count go to finding the directory's own blocks, and two more, for the last name, to an inode that lies far from the others. The rest is the search.
 
-The last component is followed too unless the call asks otherwise (`O_NOFOLLOW`, `lstat`), and a trailing slash requires the result to be a directory. A component may hold 255 bytes (`NAME_MAX`) and a pathname 4,096 including the terminating null (`PATH_MAX`, [`limits.h`](https://github.com/torvalds/linux/blob/master/include/uapi/linux/limits.h)).
+The index is a tree over the directory's own blocks, ordered by a hash of the name, much like the trees [databases use to find rows](/systems/databases/foundations/ch3-storage-and-retrieval). Its root gives the number of an index block, which gives the number of the one block where a name with this hash can be. If the name isn't there, it isn't anywhere.<Side>Names with equal hashes can spill into the next block. The index marks where that happened, and the search goes on.</Side>
 
-<PathWalk preset="physical" />
+In the first row, though, ten reads were faster than five. A search in order knows which blocks come next, so ext4 [asks for eight at once](https://github.com/torvalds/linux/blob/v7.4/fs/ext4/namei.c#L51), and the ten reads make three rounds of waiting. The tree's five make five, because each has to finish before anyone knows the number of the next.
 
-### The dentry cache
+A path of many names is slow for the same reason: none of its reads can start early.
 
-Linux avoids reading directories on every lookup with a **dentry cache** (dcache). A dentry records a name, its parent dentry and the inode the name refers to, and the cache is a hash table keyed on parent and name ([kernel documentation](https://docs.kernel.org/filesystems/path-lookup.html)).
+## Where is byte 5,000,000?
 
-A dentry with no inode is a **negative dentry**, and it records that a name does not exist. Repeated lookups of a missing file, as in a search along `PATH`, therefore skip the file system too. A walk over cached dentries normally runs in RCU-walk mode, which takes no locks and increments no reference counts. It falls back to a locking walk when a dentry is missing or changes underneath it.
+The other limit was in `data`, which knows four extents at most. When a file's list of blocks outgrows the inode, it has to go somewhere, and three designs are still in use:
 
-A benchmark timed `fstatat()` on a private ext4 image. With every dentry cached, a one-component path took 235 ns and each further component added 21 to 28 ns (two runs). A negative dentry answered in 158 ns.
+- **FAT** has one table for the whole disk. The entry for a block, which FAT calls a cluster, holds the number of the file's next block.
+- **ext2**, like the Unix file systems before it, has 12 block numbers in the inode. After those comes the *single pointer*, to a block full of block numbers, and the *double pointer*, to a block of such blocks. Files over 4 GiB need a triple one.
+- **ext4** has extents in the inode, and a tree of them when there are more than four.
 
-Unmounting and remounting the file system discards its dentries and inodes. After a remount, every component cost exactly one block read, about 32 µs when the loop device served the block from memory and 57 µs when it read the VM's virtual disk. Both cold columns include time in the block layer and the loop driver as well as the directory search.
+<ByteFinder id="byte" />
 
-| components | dcache hit | blocks in memory | blocks on disk |
-|---|---|---|---|
-| 1 | 235 ns | 76 µs | 90 µs |
-| 8 | 379 ns | 313 µs | 499 µs |
-| 32 | 878 ns | 1,061 µs | 1,857 µs |
+For ext2 this is easy to check by hand. 5,000,000 / 4,096 gives block 1,220 of the file. The inode covers 12 blocks and the single pointer 1,024 more, which leaves 184. That is entry 184 in the first of the blocks under the double pointer.
 
-### Internals
+Now ask for <Try on="byte" do="1073741823 run">the last byte</Try>. The trees need no more reads than before. The chain has 262,143 links to follow. In a file that lies in one run they are neighbours in the table, 1,024 to a block, and that still makes 256 blocks to read if none are in memory.<Side>A zero in the FAT marks a free block, so the table is the free space map too. A file's size sits in its directory entry, in 32 bits, so files end at 4 GiB. [Anderson and Dahlin](https://ospp.cs.washington.edu/) note that Word's `.doc` format, up to 2007, had a FAT-like layout inside.</Side>
 
-Early Unix kept each directory as a plain list of entries, and ext4 still does within each directory block. Large directories need an index. ext4 adds an **htree** once a directory outgrows one block. The htree is keyed on a hash of the name and has at most two levels of interior nodes under its root (three with the `largedir` feature). Its interior nodes are disguised as empty directory entries, so a linear scan still works ([kernel documentation](https://docs.kernel.org/filesystems/ext4/directory.html)).
+Then <Try on="byte" do="5000000 scattered">scatter the file</Try>. Every link of the chain can now be in a different block of the table. Pointers cost the same as before, since they spend an entry on every block wherever it is.
 
-XFS stores a large directory as a B+ tree keyed on a 32-bit hash of each name. The entries sit at the start of the directory file, and the tree starts 32 GiB into its logical address space (`XFS_DIR2_LEAF_OFFSET` in [`xfs_da_format.h`](https://github.com/torvalds/linux/blob/master/fs/xfs/libxfs/xfs_da_format.h)). NTFS also indexes directories with B-trees.
+Extents spend an entry on every *piece*. When each block is a piece, they need as many entries as pointers do, and theirs are three times as large, 12 bytes against 4. Their index grows from one block to 775, and the pointers still take 257.
 
-OSPP groups ZFS with these, but ZFS stores a directory as a ZAP object, which is a hash table. A small directory is a single-block "microzap". A larger one is a pointer table indexed by hash prefix over leaf blocks ([`zap.c`](https://github.com/openzfs/zfs/blob/master/module/zfs/zap.c)).
+The small index depends on files that lie in long runs, and something has to put them there.
 
-In a directory of 100,000 entries, a cached lookup took 252 ns with the htree and 251 ns without, the same as a two-component path through small directories. With the caches emptied, the htree found the first and the last name created in 5 and 7 block reads (193 and 235 µs, blocks in memory).
+## Keep together what is read together
 
-Without the index (`mkfs.ext4 -O ^dir_index`), ext4 reads the directory's blocks in order. Finding the first name took 10 reads and the last 397 (3.0 ms), and establishing that a name is absent took 395 (2.7 ms).
+Your walk had no use for block 2. It is the free space map, one bit for each block, and the file system consults it whenever a file grows. Any free block would be correct, but the choice decides how fast the file can be read from then on.
 
-### Links
+An early Unix file system kept its free blocks in a list, and as files came and went the order of the list became random. Freshly made, it could read files at up to 175 KB/s. After a few weeks of use, the same one [managed 30](https://dsf.berkeley.edu/cs262/2005/FFS.pdf), because nearly every block needed [a seek of its own](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage).
 
-A **hard link** is a second directory entry for the same file. The file system keeps a link count with the file. `unlink` decrements it, and the file is freed once the count reaches zero and no process still has it open ([`unlink(2)`](https://man7.org/linux/man-pages/man2/unlink.2.html)). In the tree recorded for the figure, `/a/b/f.txt` and `/a/c/g.txt` are one inode with a link count of 2.
+Berkeley's Fast File System divided the disk into groups of neighbouring cylinders. It put the inodes of a directory's files in one group, their contents in the same group, and new directories in emptier ones. With that and with larger blocks, reads went from 3% of the disk's bandwidth to 22%, and to 47% with a faster bus.
 
-A directory's count is 2 plus its number of subdirectories, since its parent's entry, its own `.` and each child's `..` name it. `/a`, with two subdirectories, has 4. Linux refuses hard links to directories with `EPERM`, which keeps the directory graph a tree.
+ext4 [places files by the same rules](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/allocators.rst). Flash has no arm to move, but there too a file in one piece needs fewer, larger requests and a smaller index.
 
-A **symbolic (soft) link** is a separate file whose content is a pathname, resolved as in [[#Pathname resolution]]. It can name another file system, or a name that no longer exists, which gives `ENOENT`.
+## Which way is up from a link
 
-Because one file can have several names, its metadata is stored with the file, in the inode. In a directory entry, two copies could diverge.
+A symbolic link `x` points to `a/b`. What do these print?
 
-## Files: finding data
+```text
+$ ls -F
+a/
+x@
+$ cd x; cd ..; ls -F
+?
+$ ls -F x/..
+?
+```
 
-An index structure locates a file's blocks, keeps overhead low for small files, scales to large ones and holds the file's metadata.
+<details>
+<summary>Answer</summary>
 
-Storage hardware arranges data in *sectors* (magnetic disk) or *pages* (flash), but file systems allocate in *blocks*, a power-of-two multiple of the sector or page size. Linux file systems commonly use 4 KiB blocks, eight 512-byte sectors. FAT and NTFS call blocks *clusters*. File systems also allocate variable-length runs of contiguous blocks called *extents*, which NTFS calls *runs*.
+```text
+$ cd x; cd ..; ls -F
+a/
+x@
+$ ls -F x/..
+b/
+```
 
-## Case study: FAT
+The kernel replaces `x` with `a/b` and walks on from there, and the parent of `b` is `a`. The shell keeps the path as text, and its `cd ..` drops the last name. `cd -P` makes the shell do what the kernel does.
 
-FAT, still used on flash drives and SD cards, indexes files with linked lists. The FAT is an array near the start of the volume with one entry per cluster. A file is a list threaded through it, in which each entry holds the index of the file's next cluster. A directory entry maps a name to the file's first cluster and also holds its size, timestamps and attributes. The FAT doubles as the free space map, with a zero entry marking a free cluster.
+</details>
 
-FAT32 [reserves the high 4 bits](https://learn.microsoft.com/en-us/previous-versions/aa364047(v=vs.85)) of each 32-bit entry, so a volume has at most $2^{28}$ clusters. A directory entry records the size in 32 bits, so a file holds at most $2^{32} - 1$ bytes.
+A few more results that follow from walking one name at a time:
 
-FAT allocates with first-fit or next-fit, which scatters a file's clusters over time, and some implementations ship a defragmenter. Reaching an offset means walking the list, so random access takes time linear in the offset. The last cluster of a 1 GiB file with 4 KiB clusters is 262,143 links from the first.
+| You ask for | You get | Because |
+| --- | --- | --- |
+| `a/b/f.txt`, when you may search `a` but not read it | the file | a walk looks one name up; only a listing reads them all |
+| `a/b/f.txt`, when you may read `a` but not search it | `Permission denied` | you can see the names in `a`, but not walk through it |
+| a path through 41 links | `ELOOP` | one lookup follows 40 links, counted over the whole path |
+| `..` at the root of a mounted volume | the directory that holds the mount point | the walk first steps back from the volume's root to the mount point, then up |
+| `/..` | `/` | the walk can't climb above its root, which `chroot` can move |
 
-Metadata in the directory entry leaves no room for owners or access control, and it rules out hard links for the reason given under [[#Links]]. Updates are not transactional. A crash partway through an update can leave the FAT and the directories inconsistent until a checker such as `chkdsk` repairs them.
+<details>
+<summary>How this was measured</summary>
 
-Anderson and Dahlin note that the same simplicity put a FAT-like layout inside the `.doc` format of Microsoft Word from 1997 to 2007.
+**The disk.** [`make_image.sh`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/make_image.sh) makes it with e2fsprogs 1.47.0, without a journal or checksums. [`check_walk.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/check_walk.py) mounts it and compares `walk.py` with Linux on all three file names. [`check_pointers.sh`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/check_pointers.sh) writes a byte at 5,000,000 on an ext2 volume and prints the pointer entries that e2fsprogs used.
 
-## Other index structures
+**Reads.** [`trace_reads.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/trace_reads.py) mounts a volume cold on a loop device and records every request (Linux 6.18). The recorded block numbers are in [`reads.json`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/reads.json).
 
-**FFS** indexes each file with a fixed, asymmetric tree rooted in the inode. In ext2 and ext3 the inode holds 12 direct block pointers followed by single-, double- and triple-indirect pointers ([ext4 documentation](https://docs.kernel.org/filesystems/ext4/blockmap.html)). With 4 KiB blocks and 4-byte block numbers, an indirect block holds 1,024 pointers. The direct pointers cover 48 KiB, and each further level multiplies the reach by 1,024 at the cost of one more block read. [[systems/operating-systems/storage-and-file-systems/file-systems#The block map (ext2 and ext3)|File systems]] walks an offset through the tree.
+**Times.** One `fstatat()` relative to an open directory, on a 256 MiB ext4 volume, in a shared virtual machine with 4 vCPUs (Xeon, 2.3 GHz, Linux 6.18). First-time figures are medians of 15 calls, each after a fresh mount, reading the virtual disk through a loop device, whose overhead is included. Cached ones are medians of 7 runs of 200,000 calls. An earlier run gave 1,588 µs and 1.11 µs for 32 names, and 237 µs against 292 µs for the first name in the large directory. [`lookup_bench.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/lookup_bench.py), [`summary.json`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/summary.json).
 
-**NTFS** indexes variable-sized extents instead of individual blocks. Each file has a record, 1 KiB by default, in the Master File Table (MFT). A small file's data is stored in the record itself (*resident*). A larger file's record lists its clusters as runs of a starting cluster and a length ([Microsoft](https://learn.microsoft.com/en-us/archive/blogs/askcore/the-four-stages-of-ntfs-file-growth)). ext4, XFS and HFS+ also use extents.
+**Index sizes** in the last figure are computed for full index blocks, not read from a disk. The rules in the last section come from [`path_rules.sh`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/path_rules.sh), [`symlink_limit.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/symlink_limit.py) and [path_resolution(7)](https://man7.org/linux/man-pages/man7/path_resolution.7.html).
 
-**ZFS** is **copy-on-write**, writing new versions of blocks to free space instead of overwriting them. A rewritten block has a new address, so its parent pointer block is rewritten too, up to the root. The old tree stays intact until the new root is written. OSPP presents this as optimizing for reliability and write performance.
-
-> [!note]- How this was measured
-> A shared 4-vCPU KVM guest (Intel Xeon, family 6 model 173, 2.3 GHz; 15 GB; Linux 6.18.44), not a dedicated machine. Timed runs were pinned to two vCPUs under a lock that kept other benchmarks off them. The harness and raw results are in [13-files-and-directories-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments).
->
-> **Figure.** [`build_tree.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/build_tree.py) builds the tree on the guest's ext4 root (fs A), mounts a 16 MiB ext4 image on `/mnt` (fs B) through a loop device, and records `lstat()` of every entry. A child process then chroots into the tree and opens 1,405 paths (the figure's 9 examples, `/priv/key.txt` and 1,395 random ones) with `open(path, O_PATH)`, as root and as uid 65534, recording the kernel's name for the result (`/proc/self/fd`) and its inode, or the errno. The figure's model reproduces all 2,810 answers; the test runs it against them. [`symlink_limit.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/symlink_limit.py) opened chains of 1 to 41 links.
->
-> **Lookups.** [`statbench.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/statbench.c) (gcc 13.3, `-O2`) calls `fstatat()` relative to a directory descriptor on a 256 MiB ext4 image; [`lookup_bench.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/lookup_bench.py) drives it. Warm figures are the median of 7 repetitions of 200,000 calls. Each cold figure is the median of 15 single calls, each after a fresh unmount, `BLKFLSBUF` on the loop device (which drops only that device's block cache) and mount; block reads were counted from `/sys/block/loopN/stat`. "Memory" runs the loop device without direct I/O, with its image file in the page cache; "disk" runs it with direct I/O, so reads go to the virtio disk. The machine-wide `drop_caches` was not used, since other jobs shared the page cache. Spreads: 32 cached components took 850 to 1,008 ns in run 2 and 1,074 to 1,316 ns in run 1; 32 components from disk took 1.48 to 2.34 ms. Run 1 tried to keep the block cache across a remount by holding the device open, which did not work (it counted the same reads as the disk state), so only its warm and disk results are used; its disk medians (515 µs for 8 components, 1,588 µs for 32) are within run 2's ranges. The 100,000-entry directories were built with `mkfs.ext4 -N 120000`, with and without `dir_index`. Results: [`summary.json`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/summary.json).
-
-## Related notes
-
-- [[systems/operating-systems/storage-and-file-systems/11-file-systems-overview|file-system overview]]
-- [[systems/operating-systems/storage-and-file-systems/file-systems|file systems]]
-- [[systems/databases/foundations/ch3-storage-and-retrieval|storage and retrieval techniques]]
+</details>
