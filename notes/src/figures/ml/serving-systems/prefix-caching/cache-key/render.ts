@@ -30,7 +30,7 @@ export function rowsHtml(r: Result): string {
 export function verdictHtml(r: Result): string {
   if (r.clash) {
     const { block, row, from, here, there } = r.clash;
-    const lead = r.added >= 0 ? "Wrong. The first four prompts give correct results, and the prompts added below them don’t." : "Wrong.";
+    const lead = r.added >= 0 ? "Wrong. The first four prompts reuse only correct K,V, but those added below them don’t." : "Wrong.";
     const same = here.join() === there.join();
     const why = same
       ? `Prompt ${row + 1} was given K,V computed for a different block of prompt ${from + 1}.`
@@ -39,8 +39,8 @@ export function verdictHtml(r: Result): string {
     return `<b class="ck-bad">${lead}</b> ${why}${answers}`;
   }
   const blocks = `${r.reused} of ${r.total} blocks reused.`;
-  if (r.reused < BEST) return `<b>Correct, with fewer hits.</b> ${blocks} The K,V don’t depend on something in this name.`;
-  return `<b class="ck-good">Correct.</b> ${blocks} In ${TRIED} short prompts, no two blocks with different K,V share a name.`;
+  if (r.reused < BEST) return `<b>No wrong reuse found, but fewer hits.</b> ${blocks} The K,V don’t depend on something in this name.`;
+  return `<b class="ck-good">No wrong reuse found.</b> ${blocks} In ${TRIED} short prompts, no two blocks with different K,V share a name.`;
 }
 
 export function render(): string {
