@@ -21,7 +21,7 @@ from lookahead import H, T, losses, weights
 
 HERE = Path(__file__).parent / "letter-loss"
 FIGURE = Path(__file__).parents[4] / "src/figures/ml/deep-learning/decoder-only-transformers/letter-loss"
-STARTS = [11143, 60696, 47873, 23544, 7524, 73148]  # passages of the held-out tenth, 65 letters each
+STARTS = [11143, 60696, 47873, 23544, 7524]  # passages of the held-out tenth, 65 letters each
 
 
 def pack(p, chars):

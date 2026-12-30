@@ -12,4 +12,5 @@ for d, layers in [(768, 12), (1024, 24), (1280, 36), (1600, 48)]:
     attention = layers * 2 * CONTEXT * d
     print(f"{layers} layers, d = {d}: tokens {VOCAB * d / 1e6:.1f}M, positions {CONTEXT * d / 1e6:.1f}M, "
           f"a block {block / 1e6:.1f}M, blocks {layers * block / 1e6:.1f}M, total {total / 1e6:.1f}M; "
-          f"a step at {CONTEXT}: weights {weights / 1e6:.0f}M, attention {attention / 1e6:.0f}M")
+          f"a step at {CONTEXT}: weights {weights / 1e6:.0f}M, attention {attention / 1e6:.0f}M, "
+          f"equal at {weights / (layers * 2 * d):,.0f} tokens")

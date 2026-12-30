@@ -54,8 +54,11 @@ define("letter-loss", (root) => {
     draw();
   });
   return {
+    // The text speaks of the first passage, so a phrase in it brings that one back.
     apply(state) {
+      which = 0;
       read.value = state;
+      if (models) masked = losses(models[0], passages[0], true);
       draw();
     },
   };

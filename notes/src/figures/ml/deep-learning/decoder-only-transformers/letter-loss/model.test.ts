@@ -38,8 +38,14 @@ test("a letter's loss with the mask doesn't depend on what follows it", () => {
   for (const n of [2, 17, 50]) losses(models.causal, passages[1].slice(0, n), true).forEach((v, i) => assert.equal(v, all[i]));
 });
 
+test("one letter less makes the last guess of the first passage far dearer, as the text says", () => {
+  const last = (n: number) => losses(models.none, passages[0].slice(0, n + 1), false)[n - 1];
+  assert.equal(last(64).toFixed(1), "2.8");
+  assert.equal(last(63).toFixed(1), "7.6");
+});
+
 test("no bar above the text is cut off", () => {
-  for (const p of passages) assert.ok(Math.max(...losses(models.causal, p, true)) < ROOM);
+  for (const p of passages) assert.ok(Math.max(...losses(models.causal, p, true)) < ROOM.up);
 });
 
 test("one letter read, and all of them", () => {
@@ -47,7 +53,8 @@ test("one letter read, and all of them", () => {
     const seen = passages[0].slice(0, n);
     const view = { text: passages[0], masked: losses(models.causal, seen, true), open: losses(models.none, seen, false) };
     assert.equal(cells(view).match(/class="cell/g)!.length, 65);
-    assert.equal(cells(view).match(/<i /g)!.length, 2 * (n - 1));
+    assert.equal(cells(view).match(/class="bar /g)!.length, 2 * (n - 1));
+    assert.equal(cells(view).match(/class="cost"/g)!.length, 1);
     assert.doesNotMatch(readout(view), /NaN|undefined/);
   }
   assert.doesNotMatch(render(), /NaN|undefined/);
