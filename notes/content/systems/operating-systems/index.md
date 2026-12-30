@@ -9,7 +9,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Index of the operating systems notes, grouped into kernels and processes, concurrency, memory management, storage, and virtualization.
+description: "Where to go with a question about operating systems: five things a program believes about its machine, what is really there, and the section on each. Also the order of the course."
 sources:
   - title: Operating systems course lecture notes
     type: lecture
@@ -18,18 +18,39 @@ sources:
     type: textbook
 ---
 
-Processes, threads, virtual memory and files are abstractions that an operating system provides to programs over the hardware resources it manages. In conceptual order, the subject begins with [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction|the kernel abstraction]] and [[systems/operating-systems/kernels-and-processes/3-the-programming-interface|the programming interface]], continues with [[systems/operating-systems/concurrency/4-concurrency-and-threads|concurrency and threads]] and [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|synchronization]], and reaches storage in [[systems/operating-systems/storage-and-file-systems/11-file-systems-overview|file systems overview]].
+A program behaves as if it had a processor, a large memory and a disk to itself. Most sections here take one belief of this kind and show what is really there.
 
-Textbook chapters and lecture notes on one subject share a section. CPU scheduling and the hardware microbenchmarks are under [[systems/scheduling/index|scheduling]] and [[systems/performance/microbenchmarks/index|performance engineering]].
+## What a program believes
 
-## Sections
+Begin with [Kernels and Processes](/systems/operating-systems/kernels-and-processes) if the subject is new to you. It explains what a process is, and how the kernel stays in charge while a program has the processor.
 
-- [[systems/operating-systems/kernels-and-processes/index|Kernels and processes]]: the kernel abstraction, system calls, processes, and kernel objects and handles
-- [[systems/operating-systems/concurrency/index|Concurrency]]: threads and synchronization
-- [[systems/operating-systems/memory/index|Memory management]]: paging, the TLB, page faults, and Windows memory management
-- [[systems/operating-systems/storage-and-file-systems/index|Storage and file systems]]: I/O devices, disks and SSDs, and file system design
-- [[systems/operating-systems/ebpf/index|eBPF]]: a six-part series from classic BPF to the instruction set, JIT, verifier, maps, hooks and BTF, with measurements on Linux 6.18
-- [[systems/operating-systems/virtualization/index|Virtualization and hypervisors]]: a six-part series on KVM and QEMU, from trap-and-emulate to VM exits, nested paging, virtio, live migration and introspection
-- [[systems/operating-systems/section-notes/section-1|Section notes]]: C and GDB review and lab questions
-- Related sections: [[systems/scheduling/index|CPU scheduling]], [[systems/performance/microbenchmarks/index|memory and CPU microbenchmarks]]
-- Reference: [[systems/operating-systems/reference|OSPP volumes]]
+| A program believes | In fact | Read |
+| --- | --- | --- |
+| The processor is mine. | It can be taken away between any two instructions, and other threads may change the same data. | [Concurrency](/systems/operating-systems/concurrency); [Scheduling](/systems/scheduling) for who runs next |
+| My memory is all there. | Much of it is backed by real memory only once it is used, and may not stay so. | [Memory Management](/systems/operating-systems/memory), with a series on running short |
+| What I wrote is on the disk. | For a while it is only in memory, and a power cut can lose it or leave half of it. | [Storage and File Systems](/systems/operating-systems/storage-and-file-systems) |
+| The kernel stays as it is while I run. | Somebody may have put a new function into it a minute ago. | [eBPF](/systems/operating-systems/ebpf), in six parts |
+| This machine is real. | It may be a process on another machine. | [Virtualization](/systems/operating-systems/virtualization), in six parts |
+
+## In course order
+
+Seven notes follow a course and its textbook, *Operating Systems: Principles and Practice*:
+
+| Chapter | About |
+| ---: | --- |
+| 1 | [What an operating system is for](/systems/operating-systems/kernels-and-processes/1-introductions) |
+| 2 | [How a program enters the kernel](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction) |
+| 3 | [Starting programs and connecting them](/systems/operating-systems/kernels-and-processes/3-the-programming-interface) |
+| 4 | [Threads](/systems/operating-systems/concurrency/4-concurrency-and-threads) |
+| 5 | [Locks and condition variables](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects) |
+| 11 | [File names, and what deleting one does](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview) |
+| 13 | [Finding a file's bytes on the disk](/systems/operating-systems/storage-and-file-systems/13-files-and-directories) |
+
+The [chapter table](/systems/operating-systems/reference) has the rest of the book. If you need C or GDB for it, there is a [short review](/systems/operating-systems/section-notes/section-1).
+
+## Neighbours
+
+- [Security](/systems/security): how a kernel limits a program that may be hostile.
+- [Microbenchmarks](/systems/performance/microbenchmarks): what caches, TLBs and cores cost, measured.
+- [Papers](/systems/research/os-and-virtualization): Unix, the exokernel, Xen and the multikernel.
+- Windows: three notes, two under [memory](/systems/operating-systems/memory) and one on [kernel objects](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts).

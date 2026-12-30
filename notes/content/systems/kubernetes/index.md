@@ -6,42 +6,31 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "An eight-part series on how Kubernetes v1.38 works inside, from the declarative API and its control loops through the API server and etcd, controllers, the scheduler and the kubelet down to cgroups, Services and sandboxed runtimes, with each part measured on a real single-node cluster."
+description: "Eight notes on how Kubernetes v1.38 works inside, in the order a change travels from a stored record to a running process, each listed under a problem it explains."
 authors:
   - elimelt
   - claude-opus-5-5
-sources:
-  - title: "Burns, Grant, Oppenheimer, Brewer and Wilkes (2016), Borg, Omega, and Kubernetes, ACM Queue 14(1)"
-    url: https://doi.org/10.1145/2898442.2898444
-    type: paper
-  - title: "Verma et al. (2015), Large-scale cluster management at Google with Borg, EuroSys"
-    url: https://doi.org/10.1145/2741948.2741964
-    type: paper
-  - title: "Kubernetes documentation, Cluster Architecture"
-    url: https://kubernetes.io/docs/concepts/architecture/
-    type: documentation
-  - title: "Kubernetes v1.38 release announcement"
-    url: https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
-    type: article
 ---
 
-Kubernetes, which runs containerized workloads on a cluster of machines, takes its design from Google's Borg and Omega ([Burns et al. 2016](https://doi.org/10.1145/2898442.2898444)). It is built as a declarative API stored in etcd and a set of independent control loops. Each loop reads the desired state of some objects from the API server and acts to make the observed state match it.
+`kubectl apply` stores a record, and then its work is over. What turns that record into a running process, on a machine that nobody named?
 
-The scheduler, the controllers, the kubelet on every node and any extension coordinate only by reading and writing objects through the API server and watching for changes. None of them calls another directly. On the test cluster, a `kubectl apply` of a three-replica Deployment produced 27 or 28 object writes from five different components, and the resulting pods reached Ready in 0.7 to 1.2 s.
+Each part is listed under a problem it explains. After the first, take them in order or go to the problem you have.
 
-Each component, and each kernel mechanism underneath them, was measured on one 4-vCPU virtual machine running the official Kubernetes v1.38.0 binaries, etcd 3.7.3, containerd 2.4.2 with runc 1.5.3, and gVisor. It had a single node, plus private control planes for the experiments that needed thousands of objects or fake nodes.
+## Start here
 
-The machine had no `/dev/kvm`, so Kata Containers, Firecracker and KubeVirt are described rather than run. Its CPU and memory controllers were mounted as cgroup v1, and it withheld the capability to lower OOM scores. Each part's collapsed "How this was measured" section states where these limits affect a number.
+1. **Nothing happens after `apply`. Which program is stuck?** In [the overview](/systems/kubernetes/overview), four programs carry a Deployment to running pods, and none of them calls another. You switch one off and see which record is never written.
 
-## Series
+## From a record to a running process
 
-1. [[systems/kubernetes/overview|Architecture and the reconciliation model]]: objects, spec and status, level-triggered control loops, and the recorded cascade of writes from `kubectl apply` of a Deployment through a rolling update, with a startup breakdown over 90 pods.
-2. [[systems/kubernetes/api-server-and-etcd|The API server and etcd]]: the request pipeline, API Priority and Fairness, the etcd keyspace and MVCC revisions as resource versions, optimistic concurrency and 409 Conflict, the watch cache, compaction and 410 Gone, and measured etcd writes, 50,000-object lists and watch fan-out.
-3. [[systems/kubernetes/controllers|Controllers, informers and reconciliation]]: reflectors and streaming lists, the FIFO and indexer, the workqueue and its rate limiters, conflicts and retries, owner references and garbage collection, and leader election, with measured coalescing, conflict rates and failover times.
-4. [[systems/kubernetes/scheduler|The scheduler]]: the scheduling framework, queues, Filter and Score plugins and their weights, node sampling, preemption and workload-aware scheduling, with throughput measured on up to 5,000 fake nodes and the real scheduler's scores reproduced exactly.
-5. [[systems/kubernetes/kubelet-and-runtimes|The kubelet, CRI and container runtimes]]: the sync loop and pod workers, PLEG, the CRI calls, containerd's shims and network namespaces, what runc does on create and start, and where 485 ms of pod start time goes.
-6. [[systems/kubernetes/resources-and-cgroups|Resources, QoS and cgroups]]: requests and limits as cgroup settings, the shares-to-weight conversion, CFS bandwidth throttling of multi-threaded bursts, memory limits and the OOM killer, eviction, and in-place resize.
-7. [[systems/kubernetes/networking|Networking: CNI, Services and kube-proxy]]: the pod network model, CNI, Services and EndpointSlices, kube-proxy's iptables and nftables modes measured at up to 10,000 Services, conntrack, eBPF dataplanes and DNS search paths.
-8. [[systems/kubernetes/vms-and-sandboxes|Sandboxed runtimes and virtual machines]]: RuntimeClass and pod overhead, gVisor's platforms and their measured system-call costs, Kata Containers, Firecracker, KubeVirt and confidential containers.
+2. **Why was my save refused with a 409, or my watch with a 410?** Every write takes the next position in one log. [The API server and etcd](/systems/kubernetes/api-server-and-etcd) refuse a save made from an old position, and a watch from one they have forgotten.
+3. **Why did my controller start fifteen pods when I asked for five?** [Controllers](/systems/kubernetes/controllers) has you repair one until it passes six tests. Read part 2 first.
+4. **Why is my pod `Pending` while CPUs are free?** Place fourteen pods yourself, then compare with [the scheduler](/systems/kubernetes/scheduler), which sees one pod at a time and doesn't move it afterwards.
+5. **Why does a pod take so long to start, or to go away?** Much of the time, [the kubelet](/systems/kubernetes/kubelet-and-runtimes) is waiting for its next look at the node.
 
-The series assumes the mechanisms described elsewhere on the site. [[systems/security/namespaces-and-containers|Namespaces and containers]] and [[systems/security/seccomp|seccomp]] explain what a container is to the kernel, and the [[systems/operating-systems/virtualization/index|virtualization series]] what a VM-based runtime costs. etcd replicates with [[systems/distributed-systems/consensus-and-commit/raft|Raft]], and [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|cluster scheduling and DRF]] describe the allocation problem the scheduler approximates.
+## Around the process
+
+6. **Why is my service slow when its average CPU use is low?** A CPU limit can run out on an idle machine, as [Resources and cgroups](/systems/kubernetes/resources-and-cgroups) shows.
+7. **Why do my new pods get no traffic?** A connection stays with the pod it was first given. [Networking](/systems/kubernetes/networking) needs only part 1.
+8. **What stands between a pod I don't trust and its node?** [Sandboxes](/systems/kubernetes/vms-and-sandboxes) compares runc, gVisor and virtual machines by who answers the pod's system calls. Read part 5 first.
+
+The measurements are of Kubernetes v1.38.0, on a virtual machine that couldn't start virtual machines of its own. Pods that run inside one are therefore described but not timed.

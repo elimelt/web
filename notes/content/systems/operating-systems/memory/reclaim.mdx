@@ -1,0 +1,185 @@
+---
+title: "Linux Memory Under Pressure, Part 4: Which Pages Reclaim Takes"
+category: Operating Systems
+tags:
+  - virtual-memory
+  - linux
+  - caching
+date: 2026-12-29
+authors:
+  - elimelt
+status: evergreen
+description: "When memory runs out, Linux decides which cached pages to drop from the order they arrived in and whether they were used twice. Place reads along a file scan and see what survives, then see why reading memory.stat can change the outcome."
+sources:
+  - title: Linux 7.4 source, mm/vmscan.c
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c
+    type: code
+  - title: Linux 7.4 source, mm/workingset.c
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/workingset.c
+    type: code
+  - title: "S. Butt (2024), memcg: use ratelimited stats flush in the reclaim"
+    url: https://lkml.iu.edu/hypermail/linux/kernel/2408.1/06693.html
+    type: discussion
+  - title: "mm/mglru: frequency guided promotion (MGLRU-FG) and flag cleanup, cover letter"
+    url: https://lwn.net/Articles/1110204/
+    type: discussion
+  - title: Cached pages, list lengths and refaults recorded on Linux 6.18 and 7.4
+    type: experiment
+---
+
+Reading one statistics file can make Linux drop nearly all of a 48 MB file from its cache, a file it would otherwise have kept. The program that needs the file then waits for the disk.
+
+When memory runs out, the kernel has to take pages back from somebody, which is called *reclaim*. It has no idea which pages matter. The older of its two methods goes by the order in which they arrived, whether each was used a second time, and the lengths of two lists. Knowing those three is enough to predict which pages it keeps, and to see what the statistics file has to do with it.
+
+## Save this file from a scan
+
+A program in a [control group](/systems/operating-systems/memory/limits-and-oom#two-counts-of-the-same-memory) with a limit of 128 MB has just read a 48 MB index, the *hot file*. Now something else in the group reads 256 MB of logs, once, from start to end. The picture is the group's memory during that scan, in the kernel's order, with the next page to go at the bottom.
+
+The hot file came in first, so it lies at the bottom. Once memory is full it goes first, and halfway through the scan nothing is left of it. Press a mark above the picture to have the program read it again at that point. **Place one more read, as late as you can, so that the file never has to come from the disk again.**
+
+<ScanBoard id="board" />
+
+<Try on="board" do="0,64">After 64 MB</Try> is the last mark that works. (A read near the end also leaves the file in memory, but only because it has just fetched all of it from the disk.)
+
+New pages go on at the top, and once memory is full, each one costs a page at the bottom. The group has room for 126 MB and the hot file takes 48 of them. So its first page has to go when 78 MB of other pages have come in after it, and the second read has to come before that.
+
+What the second read does is move the file to another list. A page that has just come in joins the *inactive list*, and waits its turn at the bottom. A second use moves it to the *active list*, which the scan leaves alone.
+
+Two uses are asked for because one says nothing. Every page of the logs is also used once. The first sign that separates the index from the logs is that somebody came back for it.
+
+## The read that chases itself
+
+At 80 MB, 92% of the hot file is still in memory. <Try on="board" do="0,80">Read it there</Try>, and all 48 MB come from the disk.
+
+The missing 8% is the start of the file, which the read asks for first. To make room for it, the kernel drops the page at the bottom, and that's the next part of the hot file. So the read finds that part missing too. The gap stays just ahead of the read all the way to the end, and not one page is found in memory for its second use.
+
+The pages are now back in the inactive list as if new. A third read can still save them if it <Try on="board" do="0,80,144">comes within 78 MB of the second</Try>. What counts is the distance between two uses, measured in other pages that came in between.
+
+This is LRU's old weakness, the one that catches [a `sort` with ten page frames](/systems/operating-systems/memory/page-faults#four-whole-programs), at the scale of a container.
+
+## When the work moves on
+
+If nothing ever left the active list, it would fill up with last week's files. Two rules take pages off it.
+
+The first compares lengths. If the inactive list is the shorter one, the oldest active pages go back to it and have to prove themselves again:
+
+```c
+gb = (inactive + active) >> (30 - PAGE_SHIFT);
+if (gb)
+        inactive_ratio = int_sqrt(10 * gb);
+else
+        inactive_ratio = 1;
+
+return inactive * inactive_ratio < active;
+```
+
+Below 1 GB [this check](https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c#L2375) lets the active list have half. A hot file of 80 MB, read twice, is cut to about 60 of our 126. With 10 GB of file pages, the active list may be ten times as long as the inactive one.
+
+The second rule notices when the active list protects the wrong pages. The kernel counts the pages that leave the inactive list, dropped or promoted. When it drops a page of a file, it leaves the count of that moment in the page's place. If the page is wanted again, which is called a *refault*, it compares the two counts.
+
+Say 20 MB have left since. With an inactive list 20 MB longer, the page would still be there. If the active list holds at least 20 MB, that room existed and other pages had it. So the page goes [straight to the active list](https://github.com/torvalds/linux/blob/v7.4/mm/workingset.c#L430), and the oldest active pages start to move out.
+
+In the read that chased itself, the active list was empty. There was no room to take from anybody, which is why every page came back as if new.
+
+Here is a program that has read a 64 MB file twice and then turns to a new one, which it reads over and over:
+
+| New file | Read from disk, pass 1 | 2 | 3 | 4 | 5 and on | Old file left |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 MB | 60 MB | 0 | 0 | 0 | 0 | 100% |
+| 80 MB | 80 MB | 80 | 0 | 0 | 0 | 69% |
+| 100 MB | 100 MB | 100 | 0 | 0 | 0 | 38% |
+| 120 MB | 120 MB | 120 | 111 | 0 | 0 | 6% |
+| 140 MB | 140 MB | 140 | 140 | 140 | 140 | 3 to 41% |
+
+The new file of 80 MB would fit beside most of the old one from the start. The kernel needs a whole pass of refaults to find that out.<Side>Three runs each on 6.18 and 7.4. In one of the six, the files of 100 and 120 MB needed one more pass. Beside the file of 140 MB, what was left of the old one differed from run to run.</Side>
+
+The last row never gets better. The file is 14 MB larger than the room there is, and each pass chases itself through all 140. That is thrashing.
+
+You can see thrashing from outside by its refaults. In `memory.stat`, `workingset_refault_file` counts pages that were dropped and wanted again. A container that drops a million pages an hour and never asks for them again has enough memory. One where this counter climbs all the time doesn't.
+
+## The lengths it goes by are old
+
+The first rule compares two lengths, and the kernel doesn't know them exactly. Pages come and go on every CPU, so each CPU keeps a tally of its own. Adding them up is slow. The kernel does it every two seconds, or when somebody reads the group's `memory.stat`. Reclaim goes by [the last sum](https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c#L2418).<Side>On an idle machine the two seconds can grow longer, because this work doesn't wake a sleeping CPU.</Side>
+
+The recordings so far hid this: they read `memory.stat` every 4 MB of a scan and before every pass, so the kernel always knew the true lengths.
+
+Below, the hot file has been read twice, so it's on the active list, and the scan runs at full speed. The tallies are added up once. Move that moment and see which lengths the kernel believes from then on.
+
+<OldLengths id="lengths" />
+
+Right after the second read, the sum says 48 MB active and almost nothing inactive. That was true. By the time memory is full, the inactive list holds 78 MB, but the kernel still sees a short one, so for every page it takes from the inactive list it moves one off the active list. The hot file goes with them.
+
+<Try on="lengths" do="-8">With a sum from before the reads</Try>, both lists look empty, neither looks short, and the file stays. The danger ends <Try on="lengths" do="48">once the scan has read as much as the hot file</Try> and the sum shows it.
+
+That is what reading the statistics file does: it fixes the lengths at a bad moment, and reclaim goes by them until the next sum. Nobody has to read it, though. The kernel's own sum does the same if it falls between the reads and the scan, and the longer the program pauses there, the likelier that is:
+
+| Seconds between the reads and the scan | 0 | 0.5 | 1 | 2 | 3 | 6 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Runs of 20 that lost most of the file | 1 | 5 | 10 | 20 | 19 | 20 |
+
+Half a second is a quarter of the two-second period, and a quarter of the runs lost the file.
+
+A slower scan gets a new sum while it's running, and that stops the loss. How much is left then is a matter of luck: at 50 to 400 MB a second it was anything between 8% and the whole file.
+
+The price of a wrong guess here is small, because the disk is fast: reading the hot file again takes 20 ms instead of 6. On a disk that delivers 200 MB a second it would be a quarter of a second.
+
+The kernel's developers knew what they were trading. Until 2024, reclaim added up the tallies itself each time, and on large machines the CPUs queued for the lock. [The change that stopped it](https://lkml.iu.edu/hypermail/linux/kernel/2408.1/06693.html) discusses sums that are two seconds old and judges them good enough for this rule.
+
+## Generations
+
+Linux has a second way of keeping this order, the *multi-generational LRU*. It sorts pages into up to four generations and takes from the oldest. It keeps exact sizes, so it doesn't matter when somebody last looked.
+
+Which of the two a machine starts with depends on how its kernel was built. `/sys/kernel/mm/lru_gen/enabled` shows it and can change it: `0x0000` means the two lists.
+
+The generations also have another idea of what a second use is. This is how much of the hot file outlived the scan on Linux 7.4, with the uses made before the scan began:
+
+| The hot file was | Two lists | Generations |
+| --- | ---: | ---: |
+| read with `read()` once | 0% | 0% |
+| read twice, or three or four times | 100% | 0% |
+| read five times | 100% | 100% |
+| mapped, and every page touched once | 0% | 100% |
+| mapped, and every page touched twice | 100% | 100% |
+
+Generations were built around memory that programs use through [page tables](/systems/operating-systems/memory/paging), where the processor sets a bit and tells nobody. The kernel walks the tables to collect those bits, and a file page that comes in through a page fault starts one generation above the oldest. Pages that come in through `read()` start in the oldest. The logs do too, and while that generation has logs to give up, nothing above it is touched.
+
+A repeated `read()` only [raises a count](https://github.com/torvalds/linux/blob/v7.4/mm/folio.c#L381) on the page. The fifth read moves the page up. Below five the count decides nothing by itself. It takes effect only when the kernel has seen that pages with a higher count come back from the disk more often than the others.
+
+So with generations there's another way to save the file. Two reads are placed below. Find the third, somewhere in the first half of the scan, that saves most of it:
+
+<TwoKernels id="kernels" />
+
+The two early reads, which are all that the two lists ask for, are worth nothing here on their own. Add <Try on="kernels" do="0,16,80">a read at 80 MB</Try>, just after the first pages have gone, and 90% of the file stays to the end. Those pages were dropped with a count of two and came straight back, so the kernel now holds on to the others with that count. It has to lose something before it learns what to keep.
+
+Moving on is what the generations do better. When the program above moves on to its new file, the generations let the old one go during the first pass, and the second pass finds all 80, 100 or 120 MB in memory. With 140 MB they chase themselves as well.
+
+The missing second chance for `read()` is on its way out. [Code merged for Linux 7.5](https://lwn.net/Articles/1110204/) spares a page that has been read twice, and its authors report the case we started with: an SQLite lookup beside a `grep` went from 567 ms to 10.6 ms. It hasn't been run here.
+
+## Who does the work
+
+In a group at its limit, the program that wants a page has to make room for it. Its `read()` goes through the lists, drops pages, and only then gets on with reading. That is *direct reclaim*, and it did all the work in every run so far.
+
+For the machine as a whole there is a kernel thread, [`kswapd`](/systems/operating-systems/memory/page-frames#how-many-pages-must-stay), that starts [while some memory is still free](https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c#L7649) and works beside the programs. In a 400 MB virtual machine running the same scan without a group, `kswapd` took 81 to 96% of the pages and the program reading the logs took the rest.
+
+`/proc/vmstat` counts the two apart, as `pgscan_kswapd` and `pgscan_direct`. If the second number rises, programs are using up memory faster than `kswapd` can free it, and they're waiting. On recent kernels look at the groups first, though. In Linux 7.4 a group at its limit [raises the same number](https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c#L2139) while the machine has plenty of free memory. In 6.18 it [doesn't](https://github.com/torvalds/linux/blob/v6.18/mm/vmscan.c#L2040), and only the group's own `memory.stat` shows it.
+
+Dropping pages of a log is quick, since the disk has the same bytes. A page that was written to must be [saved first](/systems/operating-systems/memory/page-cache), and a page with no file behind it needs [swap](/systems/operating-systems/memory/swap).
+
+## If the scan is yours
+
+A program that reads a lot of data once can leave the cache as it found it. Since Linux 6.14, `preadv2` takes the flag `RWF_DONTCACHE`, which drops the pages it brought in as soon as they've been copied. With it, a hot file that had been read a single time outlived the scan whole, under both designs. On older kernels, `posix_fadvise` with `POSIX_FADV_DONTNEED` behind the read position does the same job by hand, though it also drops pages of the file that were cached before.
+
+A `grep` or a backup that you can't change can run in a group of its own with a small limit. Its pages then push out only each other.
+
+<details>
+<summary>How this was recorded</summary>
+
+A control group with a limit of 128 MB, of which 126 MB held file pages in every run, and files of random bytes on ext4, read 1 MiB at a time with a readahead window of 128 KB. [`sched.c`](reclaim-experiments/sched.c) runs a schedule of reads in a group of its own and asks `mincore` which pages of the hot file are in memory, which doesn't count as a use. All shares are of the hot file. [The scripts](reclaim-experiments/README.txt) name every setting, and their [shortened output](reclaim-experiments/results/summary.txt) shows each run.
+
+- **The first and third figures** replay Linux 7.4 in a virtual machine under emulation with 2 CPUs. All 153 ways to place up to three reads 16 MB apart were run once under each design, with the counters kept up to date by reading `memory.stat` every 4 MB. The lists drawn in the first figure come from [a model](https://github.com/elimelt/web/blob/main/notes/src/figures/systems/operating-systems/memory/reclaim/scan-board/model.ts) of `vmscan.c` in the page. At all 33 looks of all 153 schedules, its share of the hot file is within 3 points of the recorded one. The same schedules on Linux 6.18 without emulation agree as well.
+- **Old lengths, pauses and times** come from a shared virtual machine with 4 vCPUs and Linux 6.18, not emulated, three to twenty runs each, but one run for each file size and limit. `memory.stat` was read only where the text says so. A run counts as having lost the file if less than half was left. Folio size, readahead, the size of the hot file (16 to 96 MB) and the limit (128 and 256 MB) were changed one at a time. With one refresh right after the second read the active list was given up every time.
+- **The program that moves on, and the uses before the scan**: three runs each on 6.18 and 7.4 under emulation, with the same outcome except where a margin note says otherwise.
+- **`kswapd`**: six runs in a 400 MB virtual machine under emulation, three with each design. The split depends on timing, so expect another one on your machine.
+- **Not measured**: Linux 7.5, reclaim of the whole machine with old counters, and files larger than memory on real workloads.
+
+</details>

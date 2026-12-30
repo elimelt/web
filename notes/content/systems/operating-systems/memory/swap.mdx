@@ -1,0 +1,207 @@
+---
+title: "Linux Memory Under Pressure, Part 5: Somewhere to Put a Page"
+category: Operating Systems
+tags:
+  - virtual-memory
+  - linux
+  - caching
+date: 2026-12-29
+authors:
+  - elimelt
+status: evergreen
+description: "Why a machine with swap turned off can still read from its disk all the time, and what a page costs to send away and fetch back from a disk, from zram or from zswap."
+sources:
+  - title: Linux 7.4 source, mm/vmscan.c
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c
+    type: code
+  - title: Linux 7.4 source, mm/swap_table.h
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/swap_table.h
+    type: code
+  - title: Linux 7.4 source, mm/zswap.c
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/zswap.c
+    type: code
+  - title: Linux 7.4 source, drivers/block/zram/zram_drv.c
+    url: https://github.com/torvalds/linux/blob/v7.4/drivers/block/zram/zram_drv.c
+    type: code
+  - title: "K. Song (2026), mm, swap: swap table phase III: remove swap_map"
+    url: https://lkml.iu.edu/2602.2/02283.html
+    type: discussion
+  - title: "C. Down (2018), In defence of swap: common misconceptions"
+    url: https://chrisdown.name/2018/01/02/in-defence-of-swap.html
+    type: article
+  - title: Page moves, compressed sizes and swap-in times recorded on Linux 7.4 and 6.18
+    type: experiment
+---
+
+A program runs through 24 MB of its own code, again and again. Every round reads more than 400 MB from the disk and takes 0.8 seconds. The machine has no swap: somebody turned it off so that it wouldn't page to the disk.
+
+The program needs 144 MB and there are 128, so the kernel has to [take 16 MB away from it](/systems/operating-systems/memory/reclaim). A page that came from a file can be dropped, because the disk has the same bytes, and a program's code is a file.
+
+A page that the program filled itself, on its heap or its stack, is called *anonymous*. No file has its bytes. With no swap it can't leave, even if the program never looks at it again.
+
+So the kernel takes the code, over and over, while memory that nobody uses stays where it is.
+
+## Find a place for the idle pages
+
+Here is that program. It filled 96 MB once and never came back to them. The code and 24 MB more are in use in every round. **Choose a place for the idle pages so that the disk falls silent.**
+
+<WhoLeaves id="leaves" />
+
+All three places do it. <Try on="leaves" do="disk 96 24">With swap on the disk</Try>, the kernel wrote 38 MB there while it was finding out what the program needed. 20 MB came straight back, and 18 MB of idle pages stayed out for good. From the third round on nothing is read or written, and a round takes 2 milliseconds. The machine has no more memory than before. What has changed is which pages the kernel may take.
+
+Without swap, the whole shortage falls on 24 MB of code. And why 400 MB for 24? When a page of code is missing, the kernel [reads 128 KB from there on](/systems/operating-systems/memory/page-cache#a-read-has-to-be-guessed), and most of what it brings is taken again before anybody calls it.
+
+Now move the idle memory to 0 and the memory in use to 120 MB. The program is as large as before, but <Try on="leaves" do="disk 0 120">every page is wanted in every round</Try>, and no choice of pages avoids that. The disk reads 64 MB a round and writes 33. That still beats <Try on="leaves" do="none 0 120">having no swap</Try>, with 436 MB read, but it never stops.
+
+Turning swap off, then, doesn't stop a machine from paging. [It only moves the paging to the files](https://chrisdown.name/2018/01/02/in-defence-of-swap.html), as Chris Down, who works on the kernel's memory management, argued in 2018.
+
+A page is cheap to send away if nobody asks for it again. If somebody does, the price depends on where it went.
+
+## One page, out and back
+
+Two processes, A and B, share 256 pages after a `fork`. [`shared_page.c`](swap-experiments/shared_page.c) has the kernel send them to a swap disk, brings them back and has them sent away again. The table follows the first of the 256. How many pages will be written in all, and how many read?
+
+| After | A's [page table](/systems/operating-systems/memory/paging) has | B's has | Written so far | Read so far |
+| --- | --- | --- | ---: | ---: |
+| the `fork` | frame `0x2f0` | frame `0x2f0` | 0 | 0 |
+| swapping out | slot 512 | slot 512 | 256 | 0 |
+| A reads all 256 | frame `0x176b` | slot 512 | 256 | 256 |
+| B reads them too | frame `0x176b` | frame `0x176b` | 256 | 256 |
+| swapping out again | slot 512 | slot 512 | 256 | 256 |
+
+A page that is out leaves its address behind. The processor ignores an entry that is marked as not present, so the kernel uses those bits for a *swap entry*: which device, and which slot on it. The program reads it from `/proc/self/pagemap`.
+
+B's read cost the disk nothing. B still had the slot number, and the kernel found under it that the page was back in memory. That lookup is called the *swap cache*. Without it, A and B would now have two copies of a page they share, and two threads that miss the same page at once would both read it.
+
+The last step cost nothing either. A and B had only read the page, so slot 512 still held the same bytes, and the frame could be dropped like a page of a file. Had one of them written to it, the page would have had to be written out again.
+
+What the kernel knows about a slot is [one word of 8 bytes](https://github.com/torvalds/linux/blob/v7.4/mm/swap_table.h#L22): either the frame that holds the page now, or a note of when it was thrown out, and beside that how many page tables point to the slot. The words of 512 slots fill one page, the *swap table*, which exists only while one of those slots is in use.<Side>This is new. Until 6.17 the swap cache was a tree. 6.18 brought the tables, 7.0 sent every page that comes back through them, and since 7.1 they hold the counts too, which had been an array as long as the device. For 1 TB of swap that array [took 256 MB](https://lkml.iu.edu/2602.2/02283.html), used or not.</Side>
+
+## A page in less than a page
+
+The slot doesn't have to be on a disk. Pages of real programs are full of repetition, so the kernel can compress a page and keep the result in memory. Below is one page out of a Python program that has loaded a list of file names. Marked bytes have to be stored. Pale ones repeat something further up in the same page.
+
+Which of the others will shrink least? And can you fill a page yourself that saves nothing?
+
+<PagePress id="press" />
+
+The compressor here is LZ4, one of those the kernel can use. It looks for four bytes in a row that it has met before in this page, and knows nothing else. That's enough for a heap, with its many similar objects and pointers. It finds nothing in <Try on="press" do="numbers">random floats</Try> or <Try on="press" do="zipped">a file that has been compressed already</Try>. It's also easy to mislead: the first 3 KB of the source text take 1,808 bytes, and <Try on="press" do="base64">the same 3 KB in base64</Try> take 2,794, because repeated words no longer look alike.
+
+What comes out is packed into spaces of fixed sizes, and between 3,632 bytes and a whole page there is none. A page that shrinks by less than a tenth saves nothing.
+
+This is how much memory Linux 7.4 needed for the pages of whole programs, with three compressors:
+
+| 100 MB of pages from | LZO-RLE | LZ4 | zstd |
+| --- | ---: | ---: | ---: |
+| Python, a list of 90,000 records | 23 MB | 24 MB | 13 MB |
+| Node.js, the same list | 30 MB | 32 MB | 20 MB |
+| the C++ compiler, half way through a file | 28 MB | 30 MB | 19 MB |
+| SQLite, the records in memory with an index | 40 MB | 41 MB | 31 MB |
+| C source text | 53 MB | 56 MB | 39 MB |
+| random 32-bit floats | 100 MB | 100 MB | 100 MB |
+| a compressed file | 100 MB | 100 MB | 100 MB |
+
+zstd packs tightest and needs the most processor time for it, on the way out and on the way back. How much more wasn't timed here.
+
+A page of zeros takes no room at all. The kernel sets one bit in the swap table and frees the page.
+
+## In memory, or on the disk after all
+
+Linux has two ways to use this. *zram* is a disk that isn't there: a block device that keeps what's written to it compressed in memory. You make it your swap device. *zswap* stands in front of a real swap device and catches pages on their way out.
+
+They differ in what happens to a page that nobody ever wants back. In zram it stays, a third of a page or whatever it came to, until the program ends. In zswap it moves on: when the pool reaches [20% of memory](https://github.com/torvalds/linux/blob/v7.4/mm/zswap.c#L113), the pages that have been there longest are unpacked and written to the disk.
+
+The first figure has a box for data that can't be compressed. <Try on="leaves" do="zram 96 24 random">With zram</Try> the packed pages are as large as the pages were, so sending one away frees nothing, and the machine fills up with them. It reads more than it did without swap, and at 17 of the 20 sizes the kernel [killed the program](/systems/operating-systems/memory/limits-and-oom).
+
+<Try on="leaves" do="zswap 96 24 random">With zswap</Try> 26 MB are wasted in the same way, but that's the limit of its pool. The rest went to the disk, and the disk is quiet.<Side>Since 6.18, zswap keeps a page that doesn't compress, and writes it out in its turn. Before that, it passed such a page straight on to the disk. With `memory.zswap.writeback` set to 0 the page is refused, and stays in memory.</Side>
+
+| | zram | zswap |
+| --- | --- | --- |
+| needs a disk | no | yes, a swap device behind it |
+| page that doesn't compress | kept whole | kept whole, then written out in its turn |
+| page that nobody wants | kept until the program ends | written to the disk |
+| when it's full | swap is full | the oldest go to the disk |
+| who pays for the memory | the machine | the container that owns the page |
+
+Take zram where there is no disk to swap to, or where you want to spare it, as on a phone or a small board. Take zswap where there is one. If most of the data is compressed already, neither saves anything, and plain swap on the disk does the job.
+
+A zram device with a swap file as a second choice behind it looks like the same thing and isn't: the pages that leave first fill the zram, and the ones that leave later, which were in use more recently, get the disk.<Side>If it was built with `CONFIG_ZRAM_WRITEBACK`, zram can send pages to a disk too, but [only when it's told to](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/blockdev/zram.rst#writeback).</Side>
+
+How much is a trip to memory instead of the disk worth? One read of one page, 8,192 pages in random order:
+
+| The page is | Typical | Slowest hundredth |
+| --- | ---: | ---: |
+| in memory | 0.19 µs | 0.5 µs |
+| never written, so it reads as the shared page of zeros | 0.43 µs | 0.6 µs |
+| in zram, LZ4 | 4.0 µs | 14 µs |
+| in zswap, LZO | 5.2 µs | 15 µs |
+| in a swap file | 42 µs | 163 µs |
+
+This disk is a fast one. On a [spinning disk](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage) the last row would be around ten milliseconds, so the kernel tries to make one trip do for several pages: it fetches up to 8 neighbouring pages at once. From zram it takes only the page that was asked for.
+
+## What the 60 means
+
+`vm.swappiness` is 60 on most machines. It isn't a percentage, neither of the memory that has to be full before swapping starts nor of the pages that go to swap. It stands for a price. The kernel [divides its search for pages](https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c#L2565) between anonymous pages and file pages like this:<Side>That is how it goes with the two lists of Part 4. The [generations](/systems/operating-systems/memory/reclaim#generations) take from the kind that [comes back less often](https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c#L4995), weighed by the same setting. At 0 and 1 they go for files only, at 200 for anonymous pages only.</Side>
+
+```c
+ap = swappiness * (total_cost + 1);
+ap /= anon_cost + 1;
+
+fp = (MAX_SWAPPINESS - swappiness) * (total_cost + 1);
+fp /= file_cost + 1;
+```
+
+`MAX_SWAPPINESS` is 200. At 100, bringing back an anonymous page is taken to cost as much as reading a file page again. At 60 it's taken to cost 140/60 times as much, a bit more than twice. The reason is that files are mostly read in long stretches, and swap in scattered pages.
+
+If you know both costs, you can work it out. With a page back from zram in 4 µs and one from the disk in 42, files cost ten times as much. So `swappiness` and what is left of the 200 should stand as ten to one, which gives a setting of 182. Hence the advice to go well above 100 for zram.
+
+The other two numbers are what the kernel has learned. `anon_cost` and `file_cost` grow when pages of that kind come back or had to be written, so the side that hurts is searched less. They can shift the balance by a factor of two at most, so they don't undo an extreme setting.
+
+Where there are idle pages, the setting hardly matters, because they go once and don't come back. In the first figure's opening case the disk is quiet after two rounds at 10, at 60, at 100 and at 180. Only at 1 was the program still reading 25 MB of code in the fourth round.
+
+It matters when every page is in use. This is the program with 120 MB in use and swap on the disk, in MB a round:
+
+| `swappiness` | Read from program file | Read from swap | Written to swap |
+| ---: | ---: | ---: | ---: |
+| no swap | 436 | | |
+| 1 | 322 | 0 | 0 |
+| 10 | 105 | 11 | 11 |
+| 60 | 33 | 31 | 33 |
+| 100 | 16 | 34 | 35 |
+| 180 | 0 | 40 | 41 |
+
+People set it to 1 to keep a machine off its disk. Here the disk then reads five times as much as at 60.
+
+The other end does best here, because this program is hard on files: it calls its code in random order, and each miss reads 128 KB to get 4. The 60 assumes the opposite, files that are read from front to back, so that all of what is fetched gets used.
+
+At 0 the machine still swaps when it has hardly any file pages left. A container that has reached its own limit doesn't.
+
+## Used is not busy
+
+Once the program in the first figure has swap, `free` reports at least 18 MB of it as used, today and tomorrow, and nothing is wrong. Those pages are out because nobody wants them.
+
+What hurts is pages coming back. `vmstat 1` shows what a swap device returns in the column `si`, in KB a second. `/proc/vmstat` counts that and the rest:
+
+| Counter | What it tells you |
+| --- | --- |
+| `pswpin` | pages read back from a swap device, zram included |
+| `zswpin` | pages that came back from zswap, which `si` leaves out |
+| `workingset_refault_anon` | anonymous pages that were taken and then wanted again |
+| `workingset_refault_file` | the same for file pages: the only one of these that moves on a machine without swap |
+
+When all of them are quiet, leave it alone, however full the swap is. When one climbs all the time, ask what the first figure asks: is there idle memory that could go instead? If there is and it has nowhere to go, add swap. If swap is there and `swappiness` is near 0, raise it.
+
+If everything is in use, only a nearer place helps. <Try on="leaves" do="zram 0 120">With zram</Try>, the program that read 64 MB a round from the disk reads 20, and pays by packing and unpacking 110 MB. After that it takes a smaller program or a bigger machine. How much time the waiting costs, and who is made to suffer for it, is the subject of [Part 7](/systems/operating-systems/memory/limits-and-oom).
+
+<details>
+<summary>How this was recorded</summary>
+
+- **The squeezed program** is [`squeeze.c`](swap-experiments/squeeze.c), run in a virtual machine under emulation with Linux 7.4, 2 CPUs, 128 MB free for programs, the [two lists](/systems/operating-systems/memory/reclaim) of Part 4, `swappiness` 60 and no huge pages. Its code is 6,144 functions, one to a page. A round calls each once and writes to each page in use once, in a new random order. The figures are means of the third and fourth round. Every size ran once. The cases named in the text ran three times: without swap between 306 and 443 MB were read, and with idle memory all three places read nothing. With everything in use, the disk read between 48 and 64 MB with swap on it, and between 18 and 24 with zram. Linux 6.18 and the multi-generational LRU gave the same picture. The [runs](swap-experiments/results/runs.txt) are all there. A program with 96 MB or less besides its code fits, and only one such size was run.
+- **Times for a round** come from Linux 6.18 without emulation, in a control group with 128 MB, three runs of four rounds: 0.64 to 0.94 s with no swap, 1 to 2 ms with a swap file. With everything in use it was 0.70 to 1.08 s and 0.30 to 0.79 s.
+- **Contents**: [`dump.py`](swap-experiments/dump.py) reads the anonymous pages of programs at rest, leaving out pages of zeros, and keeps 4,096 of them. [`zfill.c`](swap-experiments/zfill.c) writes them to `/dev/zram0` six times over, and `mm_stat` has the memory used. In the first figure, ordinary contents are the first four kinds in turn.
+- **The compressor in the page** gives the same size as the kernel's LZ4 for all 25,297 pages tried, one at a time, on Linux 7.4.
+- **Time of one read**: [`latency.c`](swap-experiments/latency.c), five runs on Linux 6.18 without emulation, medians of the five. Reading the clock is included. The swap file was on the machine's own virtual disk, and its host may have had some of it in memory.
+- **The two processes** ran on 7.4 with the multi-generational LRU. With the two lists, the last step left the pages in memory, because both processes had just used them.
+- **Not measured**: swap on a hard disk, a container's own accounting of zswap, `zram` writeback, and real work that lasts for hours.
+
+</details>

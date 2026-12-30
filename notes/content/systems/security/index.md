@@ -6,34 +6,23 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: An eight-part series on how a Linux system enforces security policy and where that enforcement fails, from the reference monitor down to memory corruption, speculative execution and the blind spots of runtime monitoring, with experiments on Linux 6.18.
+description: "Start from what worries you, such as a program you don't trust, a bug in your own code, strangers on the same processor or an intruder already inside, and find the note on the Linux defence against it and what still gets past."
 authors:
   - elimelt
   - claude-opus-5-5
-sources:
-  - title: "Anderson (1972), Computer Security Technology Planning Study, ESD-TR-73-51"
-    url: https://csrc.nist.gov/files/pubs/conference/1998/10/08/proceedings-of-the-21st-nissc-1998/final/docs/early-cs-papers/ande72.pdf
-    type: report
-  - title: "Saltzer and Schroeder (1975), The Protection of Information in Computer Systems, Proceedings of the IEEE"
-    url: https://www.cs.virginia.edu/~evans/cs551/saltzer/
-    type: paper
 ---
 
-Linux splits the enforcement of a security policy across several mechanisms, each running at a different point of a system call. A seccomp filter runs at syscall entry. Discretionary access control and capabilities run during path resolution and permission checks. Namespaces change what names and capabilities refer to, and Linux Security Modules run at roughly 270 hooks inside the kernel. Below the kernel's checks sit properties of the machine itself: whether memory errors in a program can be turned into control of it, and whether the processor's speculative execution leaks data across those checks.
+Start from what worries you. Of the eight notes, most are about a single defence in Linux or its compilers: what it stops, and what still gets past it.
 
-Together, the kernel and the hardware beneath it enforce a policy about which principals may perform which operations on which objects. Each mechanism exists because an earlier one could not express some policy or could be bypassed, and each has a cost in latency, in what it can observe and in what it leaves outside its reach. The eight parts follow that chain, and the ways enforcement fails, from the abstract model down to the hardware.
+| What worries you | Where to go |
+| --- | --- |
+| Something was refused, and I can't tell by what | [Part 1, the overview](/systems/security/overview), has five suspects for one refused `cat`, and the commands that tell them apart |
+| My server runs as root only to open port 80 | [Part 2, identity and capabilities](/systems/security/identity-and-capabilities), gives it that one right, and checks who else ends up with it |
+| I run containers. How far does root in one of them reach? | [Part 3, namespaces](/systems/security/namespaces-and-containers), shows why Docker's root is usually the host's, and what no container has to itself. For code from strangers, compare [stronger walls](/systems/kubernetes/vms-and-sandboxes) |
+| A program should make only the system calls it needs | [Part 4, seccomp](/systems/security/seccomp), has you mend a filter, and shows why no filter can judge a file name |
+| I'm about to start a program I only half trust | [Part 5, Landlock and the security modules](/systems/security/lsm-and-landlock), confines it to a few folders, without root or a container |
+| My own C code may have an overflow | [Part 6, memory corruption](/systems/security/memory-safety-mitigations), maps which bad writes each compiler flag notices, and when |
+| Strangers run code on my processor | [Part 7, speculative execution](/systems/security/speculative-execution), reads a secret past a correct bounds check, then explains the fixes and how to read the kernel's report on them |
+| If someone got in, would I know? | [Part 8, runtime monitoring](/systems/security/runtime-monitoring), shows which sensors see a file being opened, which can be fooled, and what an empty log is worth |
 
-Every part has an interactive figure that either runs the real mechanism (a classic BPF interpreter over Docker's seccomp filter, the kernel's capability and Landlock rules) or replays measurements. Every figure is tested against results recorded on Linux 6.18.44 in a 4-vCPU Firecracker virtual machine on an Intel Xeon (family 6, model 207) at 2.1 GHz. That machine had no `/dev/kvm`, no kprobes and no BPF trampolines, so BPF LSM programs and sleepable tracepoints could not be loaded. The parts say where this limits a measurement.
-
-## Series
-
-1. [[systems/security/overview|Overview]]: the reference monitor and its three requirements, the access matrix, threat models and the trusted computing base, Saltzer and Schroeder's design principles as they appear in Linux, and the order in which the kernel's checks run for one `openat` call.
-2. [[systems/security/identity-and-capabilities|Identity, permissions and capabilities]]: real, effective and saved user IDs, permission bits and ACLs, the split of root's privilege into capabilities, the five capability sets and how `execve` transforms them, set-user-ID programs, `no_new_privs`, and the confused deputy.
-3. [[systems/security/namespaces-and-containers|Namespaces and containers]]: the eight namespace types, user namespaces as the owners of capabilities, how `cap_capable` walks the namespace tree, ID mapping and file access, measured creation cost per namespace type, and why a shared kernel bounds what a container can isolate.
-4. [[systems/security/seccomp|Seccomp]]: strict mode, BPF filters over `struct seccomp_data`, actions and their precedence, the action cache, user notification, measured cost per filter, per instruction and per notification, and why a filter cannot inspect pointer arguments.
-5. [[systems/security/lsm-and-landlock|Linux Security Modules and Landlock]]: the hook framework and its placement rules, SELinux type enforcement and AppArmor path profiles, stacking, the BPF LSM, Landlock's unprivileged layered rulesets, and the measured cost of Landlock's path walk.
-6. [[systems/security/memory-safety-mitigations|Memory corruption and its mitigations]]: stack and heap corruption, return-oriented programming, stack canaries, non-executable memory, ASLR and its measured entropy per region, control-flow integrity, shadow stacks, and the kernel's own hardening.
-7. [[systems/security/speculative-execution|Speculative execution and side channels]]: cache timing with Flush+Reload, Spectre variant 1 reproduced on the test machine, LFENCE and index masking as fixes, Meltdown and page-table isolation, Spectre variant 2 and its mitigations, and what the kernel reports.
-8. [[systems/security/runtime-monitoring|Runtime monitoring and its blind spots]]: audit, ptrace, tracepoints, kprobes and LSM hooks as observation points, the time-of-check-to-time-of-use race on system call arguments measured against a BPF sensor, reads that fail on non-present pages, event loss, and the semantic gap in virtual machine introspection.
-
-Seccomp, the BPF LSM and most runtime sensors are built on BPF. The [[systems/operating-systems/ebpf/index|eBPF series]] describes that machinery, including who may load BPF programs and how the verifier was hardened against speculative execution.
+If you want all eight, begin with part 1. Take 2 before 3, which asks over what a capability counts, and 5 before 8, whose best sensor sits where the security modules do. Parts 4, 6 and 7 stand alone. The sensors in part 8 are [eBPF programs](/systems/operating-systems/ebpf), which have six notes of their own.
