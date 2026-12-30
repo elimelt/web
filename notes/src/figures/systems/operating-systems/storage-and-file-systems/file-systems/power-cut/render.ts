@@ -47,7 +47,7 @@ export function rowsHtml(rows: Row[], p: Program, k = rows.length, c = cut(rows,
 
 const s = (n: number): string => (n < 1 ? "" : `${Math.round(n)}`);
 export function when(c: Cut): string {
-  if (!c.saved) return "before the program has said <q>saved</q>";
+  if (!c.saved) return "before the program printed <q>saved</q>";
   if (c.to === null) return c.from! < 1 ? "any time after <q>saved</q>" : `${s(c.from!)} seconds or more after <q>saved</q>`;
   if (c.to < 1) return "just after <q>saved</q>";
   if (c.to - c.from! < 1) return `${s(c.from!)} seconds after <q>saved</q>`;
@@ -68,7 +68,7 @@ export function foundHtml(c: Cut): string {
 <dl><dt>config</dt><dd>${fileStrip(c.found.config)}<span class="says">${inWords(c.found.config)}</span></dd>${
     c.found.tmp ? `<dt>config.tmp</dt><dd>${fileStrip(c.found.tmp)}<span class="says">${inWords(c.found.tmp)}, left behind</span></dd>` : ""
   }</dl>
-<p class="odds">${odds(c)}</p>${late ? '<p class="late">The program had already said <q>saved</q>.</p>' : ""}`;
+<p class="odds">${odds(c)}</p>${late ? '<p class="late">The program had already printed <q>saved</q>.</p>' : ""}`;
 }
 
 export function programHtml(p: Program): string {

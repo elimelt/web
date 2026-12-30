@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: What to do while a disk answers. A spinning disk's wait has room for another program and for choosing which read comes next, a flash drive's for asking more at once, and one of 4 microseconds for nothing but watching. With a simulated disk arm to drag and measurements on a cloud VM's disk.
+description: How a device's latency decides whether to switch programs, queue requests or poll. DMA and interrupts, disk scheduling, queue depth, and write caches and flushes, with a simulated spinning disk and measurements on a cloud VM's virtual disk.
 sources:
   - title: R. H. Arpaci-Dusseau and A. C. Arpaci-Dusseau, Operating Systems, Three Easy Pieces, chapter 37 (Hard Disk Drives)
     url: https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks
@@ -39,46 +39,48 @@ sources:
     type: lecture
 ---
 
-Ask a spinning disk for 4 KiB and there is time to run another program. Ask a drive made of DRAM, and [switching to that program and back](/systems/operating-systems/concurrency/4-concurrency-and-threads) takes longer than the answer.
+The latency of a device determines what the CPU should do while a request is outstanding. A random read from a spinning disk takes about 13 ms, which leaves time to run another program. A read from a drive made of DRAM takes about 4 µs, less than [switching to another program and back](/systems/operating-systems/concurrency/4-concurrency-and-threads). At the tens of microseconds of a flash drive, the largest gain comes from keeping many requests outstanding at once.
 
-How long does a wait have to be before it is of use? On a virtual machine, one program asked a timer, in place of a disk, for an answer after a set time, and slept until it came. Another program had the CPU meanwhile.
+The plot shows how much of a wait another program can use. On a virtual machine, one program slept until a timer (in place of a disk) went off, while a second had the CPU.
 
 <FreeTime />
 
-Going to sleep and being woken made the first program about 10 µs late, however long the wait. Out of 13 ms, nobody misses that. Out of 4 µs, it is everything: the other program got nothing done, and the first had its answer after 14 µs instead of 4.
+Sleeping and waking made the first program about 10 µs late, however long the wait. That is negligible in 13 ms. With a wait of 4 µs, the second program got nothing done, and the first had its answer after 14 µs instead of 4.
 
-Between a program and its disk lie interrupts, DMA, queues and schedulers. Each is a way to use the wait, and the length of the wait decides which of them are worth having.
+<span id="who-watches-who-carries"></span>
 
-## Who watches, who carries
+## Polling, interrupts and DMA
 
-To a driver, a device is a handful of registers: one to write a command to, one that shows whether the device is busy, and perhaps one that data passes through.<Side>On x86 the registers can sit in an address space of their own, reached with the instructions `in` and `out` (port-mapped), or at ordinary physical addresses that loads and stores reach (memory-mapped). PCI Express devices use the second.</Side> After the command, two jobs are left. Someone has to notice that the device is done, and someone has to move the bytes into memory.
+A driver controls a device through a few registers: one for commands, one that shows whether the device is busy, and perhaps one that data passes through.<Side>On x86 the registers can sit in an address space of their own, reached with the instructions `in` and `out` (port-mapped), or at ordinary physical addresses (memory-mapped), as with PCI Express devices.</Side> After a command, the CPU has to find out when the device is done, and the data has to be moved into memory:
 
-| | the CPU moves the bytes (programmed I/O) | the device moves them (**DMA**) |
+| | the CPU moves the data (programmed I/O) | the device moves the data (direct memory access, **DMA**) |
 | --- | --- | --- |
-| **the CPU keeps looking** (polling) | the whole wait and the whole copy are lost to other work | only the wait is lost |
-| **the device interrupts** | the CPU is free until the data is there, then copies it | the CPU is free but for the command and the interrupt |
+| **the CPU reads the status repeatedly** (polling) | the whole wait and the whole copy are lost to other work | only the wait is lost |
+| **the device interrupts** | the CPU is free until the data is ready, then copies it | the CPU is free except for the command and the interrupt |
 
-Moving the bytes is worth handing over on any disk. The old ATA interface let the CPU take [2 bytes every 120 ns](https://github.com/torvalds/linux/blob/v7.4/drivers/ata/libata-pata-timings.c) in a disk's fastest mode, so copying 4 KiB kept it busy for 246 µs, longer than a flash drive needs for the whole read. With DMA the driver writes down where the buffer is, and the device puts the bytes there itself.<Side>A device that writes to memory could write anywhere. An IOMMU translates and checks the addresses that it uses, so it reaches only the buffers the kernel has opened to it.</Side>
+DMA is worth using on any disk. The old ATA interface let the CPU take [2 bytes every 120 ns](https://github.com/torvalds/linux/blob/v7.4/drivers/ata/libata-pata-timings.c) in a disk's fastest mode, so copying 4 KiB kept it busy for 246 µs, longer than a flash drive needs for the whole read. With DMA the driver gives the device the address of a buffer, and the device transfers the data itself.<Side>An IOMMU translates and checks the addresses that a device uses. Without one, the device could write anywhere in memory; with one, it reaches only the buffers that the kernel has mapped for it.</Side>
 
-So the corner at the bottom right is how disks normally work. The other job, noticing, depends on the length of the wait, and at 4 µs the CPU gets it back. A virtual machine adds a price for touching a register at all, which is why [virtual disks](/systems/operating-systems/virtualization/io) are built to be touched once.
+Disks therefore normally use DMA with interrupts, but at 4 µs polling is better. In a virtual machine every register access has an additional cost, and [virtual disks](/systems/operating-systems/virtualization/io) are designed to need only one.
 
-## 13 milliseconds: put the waiting reads in order
+<span id="13-milliseconds-put-the-waiting-reads-in-order"></span>
 
-A disk has to move its arm to the right track and then let the platter turn until the sector is under the head. [OSTEP's example drive](https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks) needs 9 ms to move on average. It turns 7,200 times a minute, 8.3 ms a turn, so a random sector is on average half a turn away, 4.2 ms. Reading 4 KiB at 105 MB/s adds 0.04 ms.
+## Disk scheduling on a spinning disk
 
-That makes 13.2 ms, or 76 reads a second and 0.3 MB/s. Reading in order, the same drive gives 105 MB/s.<Side>Spinning disks live on because of their price. Backblaze paid [$0.014 per gigabyte](https://www.backblaze.com/blog/hard-drive-cost-per-gigabyte/) in November 2022. Tape is cheaper still, and its wait starts with a robot fetching the cartridge.</Side> Nearly all the time goes into getting there, and with several reads waiting, the drive can save some by choosing which to do next.
+A spinning disk moves its arm to the right track (the **seek**) and then waits until the platter has turned the sector under the head (the **rotational delay**). [OSTEP's example drive](https://pages.cs.wisc.edu/~remzi/OSTEP/file-disks) needs 9 ms on average for the seek. It turns 7,200 times a minute, or once in 8.3 ms, and a random sector is on average half a turn away, 4.2 ms. Reading 4 KiB at 105 MB/s adds 0.04 ms.
 
-Here is the platter unrolled. A dot is a sector that somebody wants, and it comes round once a turn. The curve is the earliest that the arm can be at each track, so whatever passes in the grey is missed. The simplest rule takes the nearest track. Drag the arm, and look for places where that's a mistake.
+The total is 13.2 ms, which gives 76 random reads a second, or 0.3 MB/s. Reading in order, the same drive delivers 105 MB/s.<Side>Spinning disks remain in use because of their price. Backblaze paid [$0.014 per gigabyte](https://www.backblaze.com/blog/hard-drive-cost-per-gigabyte/) in November 2022. Tape costs even less, and its access time starts with a robot fetching the cartridge.</Side> Nearly all the time is spent on positioning. With several reads waiting, the drive can reduce it by choosing their order.
+
+In the figure, tracks run from top to bottom and time from left to right. Each dot is a requested sector, which comes round once a turn. The curve is the earliest time at which the arm can be at each track, and sectors that pass in the grey area are missed. Drag the arm to change its track and when it is free.
 
 <Platter id="platter" />
 
-Where the arm starts, it reaches the nearest track in 4.0 ms, 0.6 ms after the sector has gone by, and then waits most of a turn for it. A track further away is served in about half the time. <Try on="platter" do="t1.3">Free the arm 0.7 ms sooner</Try>, and the nearest is right again. With eight reads at random places, it is the wrong one 45% of the time.
+From the starting position, the arm reaches the nearest track in 4.0 ms, 0.6 ms after the sector has passed, and waits most of a turn for it. A read on a track further away finishes in about half the time. If the <Try on="platter" do="t1.3">arm is free 0.7 ms sooner</Try>, the nearest track is the fastest choice again. With eight reads at random places, a different track is faster 45% of the time.
 
-<Try on="platter" do="n1">With one read waiting</Try> there is nothing to choose. <Try on="platter" do="n64">With 64</Try>, some sector is nearly always about to pass just beyond the curve. That is what a longer queue buys on a disk: shorter trips.
+<Try on="platter" do="n1">With one read waiting</Try> there is no choice. <Try on="platter" do="n64">With 64</Try>, some sector nearly always passes just after the arm can reach it. A longer queue therefore shortens the average positioning time.
 
-The kernel can't do this well itself. Blocks are numbered so that neighbours on the disk mostly have neighbouring numbers, which is enough to guess at tracks.<Side>Early disks were addressed by cylinder, head and sector. Outer tracks now hold more sectors than inner ones and bad sectors are moved elsewhere, so a drive takes a plain block number, from 0 to *n* − 1, and keeps the geometry to itself. That makes it a *block device*. A serial port is a *character device*: its bytes come in order and have no numbers.</Side> But only the drive knows how far the platter has turned. So the kernel hands over a batch, 32 commands at most on [SATA](https://github.com/torvalds/linux/blob/v7.4/include/linux/libata.h), and the drive picks.
+The kernel can estimate the distance between tracks, because neighbouring blocks mostly have neighbouring numbers. Only the drive has the position of the platter.<Side>Early disks were addressed by cylinder, head and sector. Outer tracks now hold more sectors than inner ones and bad sectors are moved elsewhere, so a drive takes a plain block number, from 0 to *n* − 1, and hides its geometry. This makes it a *block device*. A serial port is a *character device*: its bytes come in order and have no numbers.</Side> The kernel therefore sends a batch of commands, at most 32 on [SATA](https://github.com/torvalds/linux/blob/v7.4/include/linux/libata.h), and the drive chooses the order.
 
-Here is what each rule makes of 64 waiting reads on the simulated drive:
+Results of four scheduling rules on the simulated drive, with 64 reads always waiting:
 
 | next read | also called | reads a second | slowest 1% take over |
 | --- | --- | --- | --- |
@@ -87,59 +89,71 @@ Here is what each rule makes of 64 waiting reads on the simulated drive:
 | next in one direction, then jump back | C-LOOK | 155 | 0.9 s |
 | first to come round | SPTF | 216 | 1.4 s |
 
-The fastest rule, which would do 181 reads a second with SATA's 32 waiting, is also the least fair. A read in an awkward place is passed over for as long as easier ones keep coming.<Side>It isn't the best possible order either, because it looks one read ahead. For seven waiting reads, averaged over 300 draws: order of arrival 91 ms, nearest 72, first to come round 67, the best of all 5,040 orders 63.</Side> A sweep gets to every track each time across, so no read waits for more than two. (SCAN, the elevator, also serves reads on the way back.) Linux's `mq-deadline` goes by block number too, but takes a read out of turn once it has waited [half a second](https://github.com/torvalds/linux/blob/v7.4/block/mq-deadline.c).
+SPTF has the highest throughput (181 reads a second with SATA's 32 waiting) and is also the least fair. A badly placed read is passed over for as long as better-placed ones keep arriving.<Side>SPTF isn't optimal either, because it looks one read ahead. Serving seven waiting reads, averaged over 300 draws, takes 91 ms in order of arrival, 72 ms by nearest track, 67 ms by SPTF, and 63 ms in the best of all 5,040 orders.</Side>
 
-## 35 microseconds: ask for more at once
+C-LOOK reaches every track on each sweep, so no read waits for more than two sweeps. (SCAN, the elevator algorithm, also serves reads on the way back.) Linux's `mq-deadline` also goes by block number, but serves a read out of turn once it has waited [half a second](https://github.com/torvalds/linux/blob/v7.4/block/mq-deadline.c).
 
-Flash has no arm and nothing turns. A chip reads a page in [25 to 75 µs](https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf), wherever the page is, so there is little to gain from order. But a drive holds many chips, and one read keeps one of them busy.
+<span id="35-microseconds-ask-for-more-at-once"></span>
 
-Take the disk above, and a cloud VM's virtual disk that answers in 35 µs. Go from one read at a time to 64 always waiting. Which gains more?
+## Queue depth on flash and virtual disks
+
+Flash has no moving parts. A chip reads a page in [25 to 75 µs](https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf), wherever the page is, so the order of reads matters little. A drive holds many chips, however, and one read keeps only one busy. Throughput therefore depends on the **queue depth**, the number of outstanding requests.
+
+The figure compares the spinning disk above with a cloud VM's virtual disk that answers in 35 µs. When the queue depth goes from 1 to 64, the virtual disk does 7.2 times as many reads, and each takes 9 times as long. The spinning disk does 2.9 times as many, and each takes 22 times as long.
 
 <QueueGain id="gain" />
 
-The virtual disk does 7.2 times as many reads, and each takes 9 times as long. The spinning disk manages 2.9 times as many, and each takes 22 times as long. Multiply the two and you get about 64 both times. That is [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis): what is waiting equals the rate times the time each one spends, so a longer queue turns into more work done, or longer waits, or some of each.
+For both disks, the two factors multiply to about 64. This is [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis): the number of waiting requests equals the rate times the time that each takes.
 
-On the plot, up is more work done and right is more waiting. A disk that serves in order of arrival goes only right. The virtual disk goes up at first: <Try on="gain" do="4">four at a time</Try> give nearly three times the reads, for 13 µs more on each. By <Try on="gain" do="256">256</Try>, whatever is behind it is busy, and it too goes mostly right. If somebody is waiting for the answer, stop where the line bends. If only the total matters, go on.
+A disk that serves reads in order of arrival only gets longer waits from a longer queue. On the virtual disk, <Try on="gain" do="4">four reads at a time</Try> nearly triple the throughput, and each takes 13 µs longer. By <Try on="gain" do="256">256</Try>, the storage behind it is busy, and mostly the waiting time grows. If latency matters, the queue depth should stay near the bend of the curve; for total throughput alone, it can go higher.
 
-This takes queues that are long and cheap to fill. Linux gives an NVMe drive [a queue for each CPU](https://github.com/torvalds/linux/blob/v7.4/drivers/nvme/host/pci.c), if the drive has that many, with room for 1,024 commands, so that CPUs needn't take turns. A program can fill them through `io_uring`, which takes a batch of requests in one system call. [Memory](/systems/performance/microbenchmarks/mlp) works the same way: a core can have a fixed number of misses under way at once, and it pays to use them.
+Linux gives an NVMe drive [a queue for each CPU](https://github.com/torvalds/linux/blob/v7.4/drivers/nvme/host/pci.c), if the drive has that many, with room for 1,024 commands, so CPUs needn't take turns. `io_uring` lets a program submit a batch of requests in one system call. [Memory](/systems/performance/microbenchmarks/mlp) behaves the same way: a core can overlap a fixed number of misses, and doing so raises throughput.
 
-Order isn't quite irrelevant. Blocks of a file written one after another land on different chips, and can be read together. When other writes come in between, neighbours may share a chip and have to queue for it. That is the main reason why a fragmented file is slow to read on flash too: a query on an SQLite database in 10,011 pieces ran at [60% of the speed](https://www.usenix.org/system/files/fast24-jun.pdf) it has in one piece.<Side>Writing makes its own waits. A page can't be written again until its whole block, 128 or 256 KiB, has been erased, which takes 1.5 ms or more. So the controller writes to a fresh page and notes the new place, and later copies what is still valid out of old blocks to erase them. A read that finds its chip busy with that has to wait.</Side>
+Placement still has some effect. Blocks of a file written one after another land on different chips and can be read together, but with other writes in between, neighbours may share a chip and queue for it. This is the main reason why fragmentation slows reads on flash too: a query on an SQLite database in 10,011 pieces ran at [60% of the speed](https://www.usenix.org/system/files/fast24-jun.pdf) that it has in one piece.
 
-## 4 microseconds: stay and watch
+Writes can also delay reads. A page can't be written again until its whole block, 128 or 256 KiB, has been erased, which takes 1.5 ms or more. The controller therefore writes to a fresh page, and later copies the valid pages out of old blocks to erase them. A read of a chip busy with this has to wait.
 
-At 4 µs, a wait is worth less than the trip to sleep and back. On real hardware, [Yang, Minturn and Hady](https://usenix.org/event/fast/tech/full_papers/Yang.pdf) took a drive made of DRAM and read 4 KiB from it both ways. Watching, the answer came after 4.4 µs. Sleeping, it came after 7.6 µs, and another program got 2.7 of those. Sending the request, switching programs and waking up took 6.3 µs of CPU in all, more than sending it and watching to the end.
+<span id="4-microseconds-stay-and-watch"></span>
 
-Linux can watch for you: with `IORING_SETUP_IOPOLL`, the thread that wants the answer reads the drive's completion queue until it is there, on queues that never interrupt. (The NVMe driver has none of those until you ask for them, with `poll_queues`.) In between lies `IORING_SETUP_HYBRID_IOPOLL`. It [sleeps for half](https://github.com/torvalds/linux/blob/v7.4/io_uring/rw.c) the shortest time a read has taken so far, and watches for the rest.
+## Polling on microsecond devices
 
-Which one is right also depends on who else wants the CPU. If nobody does, watching costs little but power, even for 35 µs. If every CPU is busy, each watched microsecond is taken from someone. And with many reads in flight, one interrupt can report a lot of them, so its cost [shrinks as the queue grows](/systems/operating-systems/virtualization/io#busy-queues-are-quiet).
+When a wait is shorter than the cost of sleeping and waking, polling gives a faster answer and uses less CPU time. [Yang, Minturn and Hady](https://usenix.org/event/fast/tech/full_papers/Yang.pdf) read 4 KiB from a real drive made of DRAM in both ways. The answer came after 4.4 µs with polling. With sleeping it came after 7.6 µs, of which another program got 2.7. Sending the request, switching programs and waking up took 6.3 µs of CPU time in all, more than the polled read.
 
-## A write that answers early
+In Linux, `IORING_SETUP_IOPOLL` makes the waiting thread read the drive's completion queue until its result is there, on queues that never interrupt. (The NVMe driver creates such queues only if its `poll_queues` parameter is set.) With `IORING_SETUP_HYBRID_IOPOLL`, the thread [sleeps for half](https://github.com/torvalds/linux/blob/v7.4/io_uring/rw.c) the shortest time that a read has taken so far, and polls for the rest.
 
-A write can skip the wait altogether. Most drives take the block into memory of their own, say it is done, and store it when it suits them. Lose the power before that and the block is gone. So `fsync` ends with a flush: a command that [returns when everything accepted so far is permanent](https://github.com/torvalds/linux/blob/v7.4/Documentation/block/writeback_cache_control.rst).
+The choice also depends on the load. On an idle CPU, polling costs little but power, even for 35 µs. If every CPU is busy, each polled microsecond is taken from another program. With many reads in flight, one interrupt can report many completions, so its cost per read [shrinks as the queue grows](/systems/operating-systems/virtualization/io#busy-queues-are-quiet).
 
-A database waits for one on [every commit](/systems/databases/write-ahead-logging-and-recovery), so a fast `fsync` looks like a good disk. It can also be one that never got to the disk. The kernel counts the flushes it sends to each device, so ask for a thousand and compare:
+<span id="a-write-that-answers-early"></span>
+
+## Write caches and flushes
+
+Most drives report a write as done once the block is in their own memory, and store it later. If the power fails in between, the block is lost. `fsync` therefore ends with a **flush**, a command that [returns when everything accepted so far is permanent](https://github.com/torvalds/linux/blob/v7.4/Documentation/block/writeback_cache_control.rst).
+
+A database waits for a flush on [every commit](/systems/databases/write-ahead-logging-and-recovery), so a fast `fsync` suggests a good disk. It can also mean that the flush never reached the disk. The kernel counts the flushes it sends to each device, and this script compares the count with its `fdatasync` calls:
 
 <Listing file="io-experiments/flushes.py" />
 
-On the machine used here it prints `0.00 flushes a call, 2 us`. Its file system is mounted with [`nobarrier`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst), so `fdatasync` returns without asking the disk for anything. An ext4 with default options, in a file on the same disk, gives `1.00 flushes a call, 27 us`.
+On the machine used here it prints `0.00 flushes a call, 2 us`. Its file system is mounted with [`nobarrier`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst), so `fdatasync` returns without sending the disk a flush. An ext4 with default options, in a file on the same disk, gives `1.00 flushes a call, 27 us`.
 
-Would you trust the second one? Go by the length of the wait again. A spinning disk needs milliseconds to store a block, and the quickest flash chip in [OSTEP's table](https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf) 200 µs. Whoever answered in 27 µs had the block in memory.
+The second result doesn't show that the data is permanent. A spinning disk needs milliseconds to store a block, and the quickest flash chip in [OSTEP's table](https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf) 200 µs. An answer after 27 µs means that the block was still in memory.
 
-This one can be followed down. The flush went to the file that holds the second ext4. That file lies on the first ext4, which drops flushes, and the disk below counted none. A virtual machine's disk is somebody else's file or volume in the same way, except that you can't look underneath.
+The flush went to the file that holds the second ext4. That file is on the first ext4, which drops flushes, and the disk below counted none. A virtual machine's disk is likewise a file or volume on another system, but the guest can't inspect the layers below it.
 
-An early answer can be honest. Some drives and disk controllers have a battery or capacitors that keep the memory alive long enough to store it. A drive may then declare that it has no cache to flush. The kernel [sends it no flushes](https://github.com/torvalds/linux/blob/v7.4/block/blk-core.c#L857), and the script's 0.00 is no cause for alarm. `/sys/block/vda/queue/write_cache` tells the two apart: `write through` for such a drive, `write back` on the machine used here.
+An early answer can also be correct. Some drives and disk controllers have a battery or capacitors that power the memory until its contents are stored. Such a drive may declare that it has no cache to flush. The kernel then [sends it no flushes](https://github.com/torvalds/linux/blob/v7.4/block/blk-core.c#L857), and the script's 0.00 is no problem. `/sys/block/vda/queue/write_cache` distinguishes the two: `write through` for such a drive, `write back` on the machine used here.
 
-But that is only what the drive says of itself. For a virtual one, ask whoever runs the layer below. [How to save a file so that a power cut can't ruin it](/systems/operating-systems/storage-and-file-systems/file-systems), given a flush that is real, is a subject of its own.
+This is only what the drive reports about itself. For a virtual one, the operator of the layer below has to confirm it. Even when flushes work, [replacing a file safely across a power cut](/systems/operating-systems/storage-and-file-systems/file-systems) takes a particular sequence of calls.
 
-## Reading a disk you can't see
+<span id="reading-a-disk-you-cant-see"></span>
 
-What is behind a virtual disk? Asking the kernel doesn't help. `/sys/block/vda/queue/rotational` says 1 on this machine, a spinning disk, but that is only the [driver's default](https://github.com/torvalds/linux/blob/v7.4/drivers/block/virtio_blk.c). A stopwatch tells you more. An answer in 35 µs can't have waited for an arm.
+## Inferring what is behind a virtual disk
 
-It can also have several disks behind it. A program read 2,000 random blocks of the system image that nothing had touched since the machine started. Half came within 163 µs, but one in four took more than 30 ms, longer than two reads from a spinning disk. The same blocks a second time: half within 34 µs, and none over 1 ms.
+The kernel can't report what a virtual disk is stored on. `/sys/block/vda/queue/rotational` says 1 on this machine, a spinning disk, but that is only the [driver's default](https://github.com/torvalds/linux/blob/v7.4/drivers/block/virtio_blk.c). Latency is better evidence, since a read that takes 35 µs can't have waited for an arm.
 
-So the image sits somewhere slower, and is brought closer when somebody first wants it. On a fresh machine, read everything once before you benchmark, or the numbers will be those of the slower place.
+It can also have several disks behind it. A program read 2,000 random blocks of the system image that had not been accessed since the machine started. Half came within 163 µs, but one in four took more than 30 ms, longer than two reads from a spinning disk. The second time, half came within 34 µs, and none took over 1 ms.
 
-The last thing to measure is size. Reads from 4 KiB to 1 MiB, in order or not, fit one line: 29 µs for asking, plus the bytes at 2 GB/s. Below 60 KB, most of the time goes into asking, and [a stream of 4 KiB reads](/systems/performance/streaming) gets 6% of what this disk can deliver. Reading 8 KiB instead costs 2 µs more.
+The image is therefore kept on slower storage and brought closer on first access. A benchmark on a fresh machine should read all its data once before measuring, or it measures the slower storage.
+
+Reads from 4 KiB to 1 MiB, in order or not, fit one line: 29 µs per request, plus the bytes at 2 GB/s. Below 60 KB, most of the time is the fixed cost, and [a stream of 4 KiB reads](/systems/performance/streaming) gets 6% of what this disk can deliver. Reading 8 KiB instead costs 2 µs more.
 
 <details>
 <summary>How this was measured</summary>
@@ -154,9 +168,9 @@ The last thing to measure is size. Reads from 4 KiB to 1 MiB, in order or not, f
 | 256 KiB | 1,578 | 1,770 | 158.0 µs | 140.7 µs |
 | 1 MiB | 1,898 | 1,784 | 525.4 µs | 558.8 µs |
 
-The untouched blocks came from files of at least 1 MiB under `/usr` and `/opt`, in one run, because a second would no longer find them untouched: [`coldread.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/coldread.py).
+The blocks that had not been accessed came from files of at least 1 MiB under `/usr` and `/opt`. There was only one run, because the first run accesses them: [`coldread.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/coldread.py).
 
-**The waits.** [`wait.c`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.c) ran five times on 29 December 2026, on a similar VM. The first program, called the reader in the code, shares one CPU with a program of the lowest priority. It sleeps in `clock_nanosleep`, or in the read. The other program counts its steps, and its time is that count divided by its speed when alone. Below 4 µs it got nothing but an occasional turn of 4 ms from the scheduler, so the plot starts there. The green point is 8,000 random `O_DIRECT` reads. A reader that watched the clock had its answer within 0.1 µs, and the other program got nothing. All medians are in [`wait.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.json).
+**The waits.** [`wait.c`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.c) ran five times on 29 December 2026, on a similar VM. The first program, called the reader in the code, shares one CPU with a program of the lowest priority. It sleeps in `clock_nanosleep`, or in the read. The other program counts its steps, and its time is that count divided by its speed when alone. Below 4 µs it got nothing but an occasional turn of 4 ms from the scheduler, so the plot starts there. The green point is 8,000 random `O_DIRECT` reads. A reader that polled the clock had its answer within 0.1 µs of the due time, and the other program got almost nothing. All medians are in [`wait.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.json).
 
 **The flushes.** [`flushes.sh`](/systems/operating-systems/storage-and-file-systems/io-experiments/flushes.sh) ran the listing three times on each file system, on 29 December 2026: [`flushes.txt`](/systems/operating-systems/storage-and-file-systems/io-experiments/flushes.txt). The second ext4 was on a loop device.
 
