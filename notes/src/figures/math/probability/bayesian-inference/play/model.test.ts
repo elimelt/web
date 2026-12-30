@@ -73,7 +73,12 @@ test("rules meet the same visitors: the luck of a version doesn't depend on the 
 
 test("the visitors shown in the figure do what the text says of them", () => {
   const share = start("share", SEED);
+  share.advance(36);
+  assert.equal(share.pick, 1); // visitor 37 is the last to see B
+  share.advance(1);
+  const seen = share.shown[1];
   share.advance(LAST);
+  assert.equal(share.shown[1], seen);
   assert.deepEqual([share.toA, share.signed[1], share.shown[1]], [9969, 4, 35]);
   const draw = start("draw", SEED);
   draw.advance(LAST);
