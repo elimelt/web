@@ -1,0 +1,198 @@
+---
+title: "Broken access control: IDOR, CSRF and SSRF"
+category: Security
+tags:
+  - access-control
+  - web
+  - attacks
+date: 2026-12-30
+authors:
+  - elimelt
+status: evergreen
+description: "Broken object-level authorization (IDOR), cross-site request forgery and server-side request forgery in a toy service: the check that each one lacks, the fixes, a test that sends every request as every user, and the log entries that show misuse."
+sources:
+  - title: "OWASP API Security Top 10 (2023), API1: Broken Object Level Authorization"
+    url: https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/
+    type: documentation
+  - title: "OWASP Top 10:2025, A01: Broken Access Control"
+    url: https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/
+    type: documentation
+  - title: "Fetch Metadata Request Headers, W3C Working Draft (September 2026)"
+    url: https://www.w3.org/TR/fetch-metadata/
+    type: standard
+  - title: "OWASP Cross-Site Request Forgery Prevention Cheat Sheet"
+    url: https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
+    type: documentation
+  - title: "OWASP Server-Side Request Forgery Prevention Cheat Sheet"
+    url: https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html
+    type: documentation
+  - title: "Superseding indictment, case 2:19-cr-00159, Western District of Washington (June 2021)"
+    url: https://www.justice.gov/usao-wdwa/page/file/1405446/dl
+    type: report
+  - title: "Capital One's announcement of the incident (July 2019)"
+    url: https://investor.capitalone.com/news-releases/news-release-details/capital-one-announces-data-security-incident
+    type: report
+  - title: "CyberScoop, on Amazon's letter to Senator Wyden about the Capital One breach (August 2019)"
+    url: https://cyberscoop.com/capital-one-aws-companies-wyden-letter/
+    type: article
+  - title: "Amazon Web Services, on the second version of its instance metadata service (November 2019)"
+    url: https://aws.amazon.com/blogs/security/defense-in-depth-open-firewalls-reverse-proxies-ssrf-vulnerabilities-ec2-instance-metadata-service/
+    type: article
+  - title: "PostgreSQL documentation, Row Security Policies"
+    url: https://www.postgresql.org/docs/current/ddl-rowsecurity.html
+    type: documentation
+---
+
+Authentication establishes which user sent a request. Authorization decides whether that user may perform this action on this object. Access control is broken when a server authenticates a request and then acts on it without the second decision.
+
+Three common forms are insecure direct object references (IDOR), cross-site request forgery (CSRF) and server-side request forgery (SSRF). In each of them the request carries a valid session, and a program uses authority that the sender doesn't have.
+
+## Three missing checks in a toy service
+
+The example, Hobnail, is a toy service that stores notes and invoices. It has two users, `wren` and `odile`, four kinds of request and no network. This is its original request handler:
+
+<Listing id="first" file="broken-access-control-experiments/first.py" lines="21-36" name="first.py" />
+
+A *session* is the value that a browser receives when its user signs in. The browser returns it in a cookie with every later request. `ROWS` holds the rows of both users, each with its owner. `NEARBY` holds the addresses that Hobnail's machine can reach: a public picture host, and an internal key service that answers any caller inside the network.
+
+<Try on="first" do="22-24">The first three lines</Try> authenticate the user correctly. No later line checks authorization, and all three of these requests succeed with status 200:
+
+| Request | Unauthorized effect | Missing check | Name |
+| --- | --- | --- | --- |
+| `odile` reads invoice 1041 | returns an invoice that belongs to `wren` | the object belongs to the user | broken object-level authorization (BOLA) or IDOR, [CWE-639](https://cwe.mitre.org/data/definitions/639.html) |
+| another site's page, open in `wren`'s browser, sets the payout account | pays `wren`'s money into `account-x` | the request came from the service's own page | CSRF, [CWE-352](https://cwe.mitre.org/data/definitions/352.html) |
+| `odile` submits `inside/keys` as the address of a logo | returns a key from the internal network | the address is an intended destination | SSRF, [CWE-918](https://cwe.mitre.org/data/definitions/918.html) |
+
+CWE is MITRE's catalog of weaknesses. OWASP, a foundation that publishes guidance on web security, [lists all three](https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/) under broken access control, the first category in its Top 10 of 2025.
+
+Functions and fields need the same check. In [broken function-level authorization](https://api-security.owasp.org/editions/2023/en/0xa5-broken-function-level-authorization/) an ordinary user calls an administrator's function. In [broken object property-level authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/) a user changes a read-only field of their own object.
+
+## The confused deputy
+
+All three are cases of the [confused deputy](/systems/security/overview), described by Norm Hardy in 1988: a program holds authority and uses it for a requester who lacks it.
+
+The figure compares each unauthorized request with a legitimate one. The bar shows whose authority each step uses, and a dashed box marks a missing check. In the original version both requests succeed.
+
+<WhoseRight id="whose" state="invoice/first" />
+
+- <Try on="whose" do="invoice/first">**Invoice:**</Try> <Key c="blue">`odile`'s session</Key> authenticates the request, and <Key c="orange">Hobnail's own access</Key>, which covers every row, opens the invoice.
+- <Try on="whose" do="payout/first">**Payout account:**</Try> the deputy is the browser. The other site's page has no authority at Hobnail (gray bar), but the browser adds <Key c="blue">`wren`'s session</Key> to its request.
+- <Try on="whose" do="logo/first">**Logo:**</Try> the key service answers any caller that can reach it, and <Key c="purple">Hobnail's machine</Key> can.
+
+A check is needed wherever the color changes, because one party's authority is then used for another's request.
+
+## Object-level authorization
+
+Comparing the owner inside the `read` branch would fix that branch only. The `archive` branch has the same flaw.
+
+The fixed version removes the handlers' access to `ROWS`. In it only `gate.py` uses the rows, through this class:
+
+<Listing id="mine" file="broken-access-control-experiments/gate.py" lines="12-22" name="gate.py" />
+
+The handlers are in a separate file. Each receives a `UserRows` object made for the signed-in user, which opens only that user's rows:
+
+<Listing id="handlers" file="broken-access-control-experiments/fixed.py" lines="3-13" name="fixed.py" />
+
+The row is now <Try on="whose" do="invoice/fixed">opened with the user's own access</Try>. A handler that uses `ROWS[name]` directly fails with an error the first time it runs. Rules for sharing and for administrators can be added to `row`.
+
+A request for another user's row gets the same 404 (not found) as a request for a row that doesn't exist. A different answer would [[systems/security/red-and-blue/attack-surface|disclose which rows exist]].
+
+- **Row-level security** enforces the rule [in the database table](https://www.postgresql.org/docs/current/ddl-rowsecurity.html), for every query. A web service usually has one database login for all users, so it has to pass the user of each request to the database. In PostgreSQL the policies never apply to superusers, and normally don't apply to the table's owner.
+- **Unguessable identifiers**, which [OWASP also recommends](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/), prevent an attacker from counting through the numbers. Addresses are forwarded and logged, so the ownership check is still required.
+
+## Cross-site request forgery
+
+An ownership check doesn't stop the payout request, because the session and the account both belong to `wren`. The service has to check where the request came from.
+
+Browsers report this in a header, `Sec-Fetch-Site`, which [describes the relation](https://www.w3.org/TR/fetch-metadata/) between the page that made the request and the server. The value `same-origin` means that the page is the server's own. A script in a page can't set the header. A program outside a browser can write any value, but it doesn't have the user's session.
+
+<Listing id="serve" file="broken-access-control-experiments/fixed.py" lines="35-48" name="fixed.py" />
+
+<Try on="serve" do="40-41">Two lines</Try> reject every request in `CHANGES`, the table of requests that modify data, unless it came from Hobnail's own page. <Try on="whose" do="payout/fixed">The payout account stays the same</Try>.
+
+All major browsers have sent the header [since March 2023](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site), over HTTPS. If it is missing, [OWASP's guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) is to compare the older `Origin` header with the server's own address, and to reject sensitive requests that have neither. Many web frameworks use a *CSRF token* for the same purpose: a random value in the service's own forms, which another site's page can't read.
+
+Reads need no such check as long as they change nothing, because another site's page can cause a read but [normally can't see the answer](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy). An address that a browser opens as a link must therefore never archive, pay or delete anything.
+
+### SameSite cookies
+
+A session cookie marked [`SameSite=Lax`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) is left out of requests from other sites. The exception is a read request (GET) that navigates the whole window to the service, such as a click on a link. The attribute has to be set explicitly, because as of December 2026 [Firefox and Safari](https://caniuse.com/mdn-http_headers_set-cookie_samesite_lax_default) don't apply it by default.
+
+`SameSite` is only a second layer, because the subdomains of a registered domain count as one site. A flaw in `blog.example.com` can therefore expose `shop.example.com`. Neither defense stops a script that runs in the service's own page, which [[systems/security/red-and-blue/injection|HTML injection]] can cause.
+
+## Server-side request forgery
+
+Logos come from a few known hosts, so the fixed version checks the address against an allowlist and <Try on="whose" do="logo/fixed">rejects every other host</Try>:
+
+<Listing id="fetch" file="broken-access-control-experiments/gate.py" lines="25-29" name="gate.py" />
+
+A denylist is weaker, because it has to contain every internal address in every form in which it can be written.
+
+Outside a toy, checking the name is insufficient. A permitted name can resolve to an internal address, and a permitted host can redirect to one. [OWASP's guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) adds these measures:
+
+1. Resolve the name, check the resulting address, and connect to that same address, because a second lookup may return a different one (DNS rebinding).
+2. Disable redirects in the client that makes the request.
+3. Block other destinations in the network.
+
+A service that has to fetch arbitrary addresses, such as a generator of link previews, should run on a separate machine with no access to the internal network.
+
+The key service needs a fix as well. It checks only that the caller is inside the network, and its key opens every invoice. A key limited to one folder and fifteen minutes would reduce the damage.
+
+### The Capital One breach, 2019
+
+Cloud providers run a comparable key service, the *instance metadata service*, which gives each machine the credentials for its work. In 2019 data of about [100 million people in the United States and 6 million in Canada](https://www.capitalone.com/digital/facts2019/) was copied from Capital One's storage in Amazon's cloud.
+
+- The [indictment](https://www.justice.gov/usao-wdwa/page/file/1405446/dl) says that misconfigured firewalls let commands from outside reach servers and be executed there, and that these commands obtained credentials. It names neither the technique nor the source of the credentials.
+- Amazon wrote [to a US senator](https://cyberscoop.com/capital-one-aws-companies-wyden-letter/) that "we believe a SSRF attack was used", and that the permissions set by the bank "were likely broader than intended".
+- The data was encrypted, but according to the bank the access "[also enabled the decrypting of data](https://investor.capitalone.com/news-releases/news-release-details/capital-one-announces-data-security-incident)".
+
+In November 2019 Amazon [released a second version](https://aws.amazon.com/blogs/security/defense-in-depth-open-firewalls-reverse-proxies-ssrf-vulnerabilities-ec2-instance-metadata-service/) of its metadata service, without mentioning the case. It requires an initial request of a type that misconfigured firewalls rarely forward. The first version remained enabled beside it, so a machine was protected only once its owner required the second.
+
+## Authorization tests
+
+A test that opens a user's own invoices passes on both versions of Hobnail. To find the flaws, a test has to send each request as a user who isn't allowed to make it. The test for Hobnail starts from a list of every request and its permitted users:
+
+<Listing id="cross" file="broken-access-control-experiments/cross.py" lines="14-21" name="cross.py" />
+
+It sends each request as `wren`, as `odile` and without a session, from Hobnail's own page and from another site's. An answer is wrong if it permits an unauthorized request or rejects an authorized one. The test also compares the rows before and after each request, which finds a change even if the request is listed as a read.
+
+| Version | Wrong answers of 90 |
+| --- | ---: |
+| Original | 38 |
+| Fixed | 0 |
+| Fixed, without the ownership check | 18 |
+| Fixed, without the check of the sending page | 10 |
+| Fixed, without the allowlist | 2 |
+
+The other 8 of the original 38 are requests that two checks reject, so removing one check doesn't bring them back. The script also fails if Hobnail supports a request that isn't in the list.
+
+## Evidence in logs and response
+
+The sign-in log shows nothing unusual, because every sign-in was valid. The service's own [[systems/security/red-and-blue/log-analysis|log]] shows the misuse if each line names the object and its owner:
+
+```text
+p17 read invoices/2010 owner=p10 200
+p17 read invoices/2011 owner=p11 200
+p17 read invoices/2012 owner=p12 200
+p17 read invoices/2013 owner=p13 200
+```
+
+These lines come from generated traffic of 40 users, in which `p17` also requests 60 invoices in numerical order. In the original version `p17` reads the rows of 40 owners, and each other user reads those of one. The fixed version rejects 58 of the 60 requests; the other two are for `p17`'s own invoices. With unguessable identifiers no numerical sequence appears, and only the owner field shows the misuse.
+
+Some roles, such as an accountant's, read many users' rows legitimately, so an account is compared with its own history and role. CSRF and SSRF leave other evidence:
+
+- **CSRF:** rejected changes that name another site as their source.
+- **SSRF:** connections from the service to an address it never used before, and use of a machine's key from another machine.
+
+Responders end the session and fix the flaw. They then list the rows that were read, because the owners may have to be notified. A key that was disclosed has to be [[systems/security/red-and-blue/containment-and-eviction|revoked and replaced]], since it remains valid after the service is fixed.
+
+<details>
+<summary>How the results were produced</summary>
+
+[`first.py`](broken-access-control-experiments/first.py) is the original version, and [`gate.py`](broken-access-control-experiments/gate.py) and [`fixed.py`](broken-access-control-experiments/fixed.py) are the fixed one. They are plain Python without a server. The field `from` in a request stands for the value of `Sec-Fetch-Site`. [`trace.py`](broken-access-control-experiments/trace.py) sends the figure's twelve requests and saves [the answers](broken-access-control-experiments/trace.json). The labels of the steps in the figure were written by hand.
+
+[`cross.py`](broken-access-control-experiments/cross.py) sends 15 requests with three senders and two origins, and restores the rows after each. Python can't prevent `fixed.py` from importing `ROWS`, so the script also fails if the name appears there. [`cross.txt`](broken-access-control-experiments/cross.txt) lists all 38 wrong answers. At the end the script lists `archive` as a read on purpose, and the test finds 6 wrong answers.
+
+[`trail.py`](broken-access-control-experiments/trail.py) generates the traffic for the log. Each of 40 users has three invoices and opens one of their own two to nine times. [`trail.txt`](broken-access-control-experiments/trail.txt) is its output.
+
+</details>

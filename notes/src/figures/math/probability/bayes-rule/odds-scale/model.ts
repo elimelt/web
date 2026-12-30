@@ -18,7 +18,7 @@ export const PIECES: { id: Piece; text: string }[] = [
   { id: "same2", text: "Second rerun there fails" },
   { id: "same3", text: "Third rerun there fails" },
   { id: "other", text: "Rerun on another machine fails" },
-  { id: "branch", text: "Branch without your change fails, on a third machine" },
+  { id: "branch", text: "Branch without the commit fails, on a third machine" },
 ];
 
 export const START: Setup = { flaky: 0.84, again: 0.1, shared: 0.2 };
