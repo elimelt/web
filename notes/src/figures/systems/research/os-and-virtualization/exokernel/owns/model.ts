@@ -23,11 +23,11 @@ const MOST = 200;
 
 /** Copies the answer, so that what the kernel checked can't change under it. */
 function plain(answer: unknown): number[] {
-  if (!Array.isArray(answer)) throw new Error("owns has to return a list of block numbers.");
-  if (answer.length > MOST) throw new Error(`owns returned ${answer.length} blocks. This disk has fewer.`);
+  if (!Array.isArray(answer)) throw new Error("owns must return a list of block numbers.");
+  if (answer.length > MOST) throw new Error(`owns returned ${answer.length} blocks. The limit is ${MOST}.`);
   const list = Array.from(answer);
   const odd = list.find((b) => !Number.isInteger(b) || b < 1);
-  if (odd !== undefined || list.includes(undefined)) throw new Error(`owns returned ${JSON.stringify(odd) ?? String(odd)}, which is no block number.`);
+  if (odd !== undefined || list.includes(undefined)) throw new Error(`owns returned ${JSON.stringify(odd) ?? String(odd)}, which isn’t a block number.`);
   return list;
 }
 
@@ -36,7 +36,7 @@ export function play(source: string): Outcome {
   let answers: number[][] = [];
   try {
     const theirs = new Function(`"use strict";${source}\n;return owns;`)() as unknown;
-    if (typeof theirs !== "function") throw new Error("There has to be a function called owns.");
+    if (typeof theirs !== "function") throw new Error("The code must define a function called owns.");
     const owns: Owns = (m) => {
       const list = plain(theirs([...m]));
       answers.push(list);
@@ -54,7 +54,7 @@ export function play(source: string): Outcome {
     done(mayRead(owns, m as number[], THEIRS));
     return { steps };
   } catch (e) {
-    if (e instanceof ReferenceError && /\bowns\b/.test(e.message)) return { steps, error: "There has to be a function called owns." };
+    if (e instanceof ReferenceError && /\bowns\b/.test(e.message)) return { steps, error: "The code must define a function called owns." };
     return { steps, error: e instanceof Error ? (e.name === "Error" ? e.message : `${e.name}: ${e.message}`) : String(e) };
   }
 }

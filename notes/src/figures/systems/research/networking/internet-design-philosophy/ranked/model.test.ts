@@ -15,7 +15,7 @@ test("accounting first changes one decision, the reverse order all that the seve
   assert.deepEqual(changed(named("reverse")), ["memory", "promise", "fit", "unit"]);
 });
 
-test("survival and accounting change places for business, and nothing else moves", () => {
+test("survival and accounting change places in the commercial order, and nothing else moves", () => {
   assert.deepEqual(named("business"), ["account", "kinds", "variety", "manage", "cost", "attach", "survive"]);
 });
 
@@ -23,10 +23,10 @@ test("the first three goals can trade places without any effect, and the line ab
   const [a, b, c, ...rest] = GOALS;
   for (const three of [[a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
     assert.deepEqual(changed([...three, ...rest]), []);
-    assert.match(tally([...three, ...rest]), /^Still/);
+    assert.match(tally([...three, ...rest]), /^All five decisions stay/);
   }
-  assert.equal(tally(GOALS), "The Internet as it was built.");
-  assert.equal(tally(named("business")), "Two of the five change: who remembers a connection and what a gateway sees.");
+  assert.equal(tally(GOALS), "All five decisions match the Internet as it was built.");
+  assert.equal(tally(named("business")), "Two of the five change: where connection state is kept and what a gateway handles.");
 });
 
 test("in every order, no goal that wanted the other option ranks above the one that decides", () => {

@@ -13,7 +13,7 @@ test("what the text says of each program", () => {
   assert.deepEqual(verdicts(PROGRAMS.later), [true, false]);
   assert.deepEqual(verdicts(PROGRAMS.honest), [true, true, false]);
   assert.deepEqual(verdicts(PROGRAMS.counts), [true, true, true]);
-  assert.match(result(play(PROGRAMS.counts)), /You have block 7/);
+  assert.match(result(play(PROGRAMS.counts)), /The program can read block 7/);
   assert.deepEqual(play(PROGRAMS.later).steps[1].answers, [[], [9, 7]]);
 });
 
@@ -40,9 +40,9 @@ test("bad programs get a sentence, not a crash", () => {
   ] as const) assert.match(result(play(source)), says, source);
 });
 
-test("the finished picture has all three questions", () => {
+test("the finished picture has all three checks", () => {
   assert.equal(render().match(/<li /g)?.length, 3);
-  assert.match(questions(play(PROGRAMS.always)), /it has to own nothing/);
+  assert.match(questions(play(PROGRAMS.always)), /it must own nothing/);
 });
 
 test("the kernel printed in the text", () => {

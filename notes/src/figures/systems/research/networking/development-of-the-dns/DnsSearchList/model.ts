@@ -52,8 +52,8 @@ export function isAddress(typed: string): boolean {
 /** What keeps a typed text from being looked up at all, or null. */
 export function refusal(typed: string): string | null {
   if (typed === "") return "Type a name.";
-  if (isAddress(typed)) return "That is an address already, so nobody is asked.";
-  if (/^localhost\.?$/i.test(typed)) return "This one is in the machine’s own /etc/hosts, so nobody is asked.";
+  if (isAddress(typed)) return "That is an IP address, so no query is sent.";
+  if (/^localhost\.?$/i.test(typed)) return "This name is in the machine’s own /etc/hosts, so no query is sent.";
   if (typed.length > 60 || !/^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*\.?$/i.test(typed))
     return "That isn’t a host name.";
   return null;

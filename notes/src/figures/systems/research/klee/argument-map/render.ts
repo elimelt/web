@@ -12,7 +12,7 @@ const LOUPE = 17;
 
 export interface State {
   at: [number, number];
-  /** How often each path was hit, and how many arguments were thrown. */
+  /** How often each path was hit, and how many random arguments were tested. */
   hits: number[];
   thrown: number;
   marks: Set<number>;
@@ -60,8 +60,8 @@ function map(state: State): string {
 <g class="am-ticks">${ticks}</g>
 <g data-part="field">${regions}<path class="am-marks" data-part="marks" d="${marksD(state.marks)}"/><path class="am-gaps" d="${gaps}"/></g>
 <g class="am-names"><text x="135" y="120" text-anchor="middle">two ordinary characters:</text><text x="135" y="136" text-anchor="middle">15,625 arguments, one path</text>
-<text class="am-red" x="8" y="${91 * CELL - 5}">ends in [: reads too far</text>
-<text class="am-red" x="${91 * CELL - 6}" y="11" text-anchor="end">[ alone: reads too far</text>
+<text class="am-red" x="8" y="${91 * CELL - 5}">ends in [: reads past the end</text>
+<text class="am-red" x="${91 * CELL - 6}" y="11" text-anchor="end">[ alone: reads past the end</text>
 <text class="am-blue" x="${91 * CELL - 6}" y="334" text-anchor="end">starts with [</text>
 <text class="am-purple" x="${93 * CELL + 5}" y="334">starts with \\</text></g>
 <rect class="am-frame" data-part="frame" x="${f.x}" y="${f.y}" width="${WINDOW * CELL}" height="${WINDOW * CELL}"/>
@@ -88,7 +88,7 @@ export function readout(state: State): string {
   const p = PATHS[pathOf(...state.at)];
   const s = text(state.at);
   const what = p.crash !== null ? `reads past the end at line ${p.crash}` : "returns safely";
-  const size = p.size === 1 ? "No other argument satisfies this." : s === "" ? "The second character is never looked at." : `${count(p.size)} arguments satisfy this.`;
+  const size = p.size === 1 ? "No other argument satisfies this." : s === "" ? "The second character is never read." : `${count(p.size)} arguments satisfy this.`;
   return `<p class="am-arg"><code>${s ? esc(show(s)) : "the empty argument"}</code> <span class="${p.crash !== null ? "am-bad" : ""}">${what}</span></p>
 <p class="am-label">Path condition</p>
 <ul class="am-cond">${p.conditions.map((c) => `<li><code>${esc(c.text)}</code> <span>line ${c.line}</span></li>`).join("")}</ul>
@@ -97,7 +97,7 @@ export function readout(state: State): string {
 
 export const reached = (state: State): string => {
   const n = state.hits.filter(Boolean).length;
-  return state.thrown ? `${count(state.thrown)} thrown, <b>${n} of 13</b> paths reached` : "The 13 paths, by how many arguments take each";
+  return state.thrown ? `${count(state.thrown)} tested, <b>${n} of 13</b> paths reached` : "The 13 paths and the number of arguments that take each";
 };
 
 export function board(state: State): string {
@@ -115,7 +115,7 @@ export function render(): { top: string; board: string } {
   const state = start();
   const top = `${map(state)}
 <div class="am-look"><div data-part="near">${loupe(state)}</div><div class="am-readout" data-part="readout" aria-live="polite">${readout(state)}</div></div>`;
-  const below = `<p class="am-throw"><span data-part="reached" aria-live="polite">${reached(state)}</span><button type="button" name="throw" disabled>Throw 1,000 random arguments</button></p>
+  const below = `<p class="am-throw"><span data-part="reached" aria-live="polite">${reached(state)}</span><button type="button" name="throw" disabled>Test 1,000 random arguments</button></p>
 <div class="am-paths" data-part="paths">${board(state)}</div>`;
   return { top, board: below };
 }

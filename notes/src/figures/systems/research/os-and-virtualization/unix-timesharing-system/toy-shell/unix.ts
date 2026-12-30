@@ -219,7 +219,7 @@ export class Unix {
   }
 
   #show(s: string): void {
-    if (this.screen.length > MOST_OUTPUT * 4) this.#halt("Stopped: that was a lot of output.");
+    if (this.screen.length > MOST_OUTPUT * 4) this.#halt("Stopped: the output is too long.");
     else this.screen += s;
   }
 
@@ -244,7 +244,7 @@ export class Unix {
     if (node.kind !== "file") return this.#err(p, "EBADF");
     if (o.append) o.at = node.data.length;
     if (node.data.length + s.length > 50_000) {
-      this.#halt("Stopped: that file got too long.");
+      this.#halt("Stopped: the file is too long.");
       return s.length;
     }
     node.data = node.data.slice(0, o.at).padEnd(o.at, "\0") + s + node.data.slice(o.at + s.length);
@@ -511,7 +511,7 @@ export class Unix {
     try {
       while (p.state === "run" && !this.halted) {
         if (++this.steps > MOST_STEPS) {
-          this.#halt("Stopped after 400,000 steps. Does a loop never end?");
+          this.#halt("Stopped after 400,000 steps. The program may contain an endless loop.");
           return true;
         }
         if (p.vm ? !this.#step(p, p.vm) : !this.#ask(p)) return did;

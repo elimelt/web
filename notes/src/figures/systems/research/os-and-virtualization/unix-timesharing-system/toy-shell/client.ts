@@ -59,7 +59,7 @@ define("toy-shell", (root) => {
     part(root, "paint").innerHTML = paint(code.value);
     code.rows = code.value.split("\n").length;
     const back: HTMLElement[] = [];
-    if (code.value !== START.source) back.push(button("Back to the first shell", () => set(START.source)));
+    if (code.value !== VERSIONS.plain) back.push(button("Show the 21-line shell", () => set(VERSIONS.plain)));
     if (own && own !== code.value) back.push(button("Back to your version", () => set(own)));
     part(root, "back").replaceChildren(...back);
   };
@@ -106,6 +106,7 @@ define("toy-shell", (root) => {
   });
   code.readOnly = false;
   input.disabled = clear.disabled = false;
+  draw();
 
   return {
     /** "out: ls >there; cat there" puts in a version and starts a session; "ls" types a line. */

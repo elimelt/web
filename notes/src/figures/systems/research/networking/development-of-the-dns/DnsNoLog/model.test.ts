@@ -23,11 +23,11 @@ test("the numbers in the text", () => {
   assert.deepEqual(atTheTop({ yes: 60, no: 0 }), { yes: 146, no: 12 }); // 158 in all, 8%
 });
 
-test("the figure claims only what is kept: who runs a domain, not the answer", () => {
+test("the figure claims only what is cached: the domain's name servers, not the answer", () => {
   const html = render();
-  assert.match(html, /<legend class="dn-words">Keep who runs a domain for<\/legend>/);
-  assert.match(html, /root not asked/);
-  assert.doesNotMatch(html, /answered here|Keep an answer/);
+  assert.match(html, /<legend class="dn-words">Cache a domain’s name servers for<\/legend>/);
+  assert.match(html, /no query to the root/);
+  assert.doesNotMatch(html, /answered here|Cache an answer/);
 });
 
 test("a longer time never means more questions", () => {

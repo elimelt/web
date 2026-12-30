@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { asksWinFrom, at, clamp, CORES, curve, TOP } from "./model.ts";
+import { asksWinFrom, at, CORES, curve, TOP } from "./model.ts";
 import { labels, lines, note, OPENING, render } from "./render.ts";
 
 const NOTE = new URL("../../../../../../../content/systems/research/os-and-virtualization/", import.meta.url);
@@ -35,17 +35,12 @@ test("the crossing is where the medians say", () => {
   assert.equal(at([{ lines: 1, mid: 0, low: 0, high: 0 }, { lines: 3, mid: 10, low: 0, high: 0 }], 2), 5);
 });
 
-test("a guess stays on the axis", () => {
-  assert.equal(clamp(-80), 0);
-  assert.equal(clamp(1e9), TOP);
-  assert.equal(clamp(1012), 1000);
-});
-
-test("the guess hides what was measured, in the drawing and in the words", () => {
-  const s = { ...OPENING, shown: false };
-  for (const text of [lines(s), labels(s)]) assert.ok(!/class="(call|post)"/.test(text));
-  assert.ok(!/cheaper/.test(note(s)));
-  assert.match(render(), /class="call"/);
+test("the default state shows all three measured lines and where two of them cross", () => {
+  for (const way of ["share", "call", "post"]) {
+    for (const text of [lines(OPENING), labels(OPENING)]) assert.ok(text.includes(`class="${way}"`));
+  }
+  assert.match(note(OPENING), /costs less than sharing from 4 lines up/);
+  assert.ok(render().includes(note(OPENING)));
 });
 
 test("the text beside the chart says what was measured", () => {
@@ -60,10 +55,10 @@ test("the text beside the chart says what was measured", () => {
   says("about 90 cycles for an update of eight lines", 90, 3, mid("post", 4, 8));
   says("a seventh of what waiting costs", 7, 0.4, mid("call", 4, 8) / mid("post", 4, 8));
   says("all four change the lines | 400 cycles", 400, 3, mid("share", 4, 8) / 4);
-  says("wait | 210 cycles", 210, 5, mid("call", 4, 8) / 3);
-  says("don't | 30 cycles", 30, 1, mid("post", 4, 8) / 3);
-  says("600 cycles for one line", 600, 3, mid("lock", 4, 1));
-  says("1,040 cycles for sixteen lines", 1040, 3, mid("lock", 4, 16));
+  says("and wait | 210 cycles", 210, 5, mid("call", 4, 8) / 3);
+  says("don't wait | 30 cycles", 30, 1, mid("post", 4, 8) / 3);
+  says("one-line update to 600 cycles", 600, 3, mid("lock", 4, 1));
+  says("For sixteen lines a lock lowers the cost to 1,040 cycles", 1040, 3, mid("lock", 4, 16));
   says("costs 14 cycles", 14, 0, mid("split", 4, 1));
   says("against 168 shared", 168, 0, mid("share", 4, 1));
   for (const k of [2, 3, 4, 6, 8]) says("about 160 cycles", 160, 11, mid("share", 2, k) / k);

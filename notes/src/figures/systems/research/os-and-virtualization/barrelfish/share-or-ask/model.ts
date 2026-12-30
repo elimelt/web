@@ -32,5 +32,3 @@ export function asksWinFrom(cores: number): number | undefined {
   const last = share.findLastIndex((p, i) => p.mid <= call[i].mid);
   return share[last + 1]?.lines;
 }
-
-export const clamp = (v: number): number => Math.min(TOP, Math.max(0, Math.round(v / 50) * 50));

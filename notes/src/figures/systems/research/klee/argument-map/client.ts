@@ -1,4 +1,4 @@
-// Browser side: choose a dot, or throw random arguments at the square.
+// Browser side: choose a dot, or test random arguments.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { N, PATHS, chars, pathOf } from "./model.ts";
