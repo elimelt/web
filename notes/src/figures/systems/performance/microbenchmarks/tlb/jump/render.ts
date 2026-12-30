@@ -16,6 +16,6 @@ export function render(): string {
   return `<p class="tj-head">Nanoseconds per load, all five runs: <span class="tj-small">4 KiB pages</span> and <span class="tj-big">2 MiB pages</span>, with a bar at each median</p>
 <div class="tj-plot">${grid}<div class="tj-columns">${columns}</div></div>
 <div class="tj-row">${names}</div>
-<p class="tj-head tj-foot">Between the medians, in ns</p>
+<p class="tj-head tj-foot">Difference between the medians, in ns</p>
 <div class="tj-row tj-apart">${apart}</div>`;
 }
