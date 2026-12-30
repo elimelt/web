@@ -41,9 +41,9 @@ export function readout(view: View): string {
 
 export function render(): string {
   const view = opening as View;
-  return `<p class="kc-prompt"><span class="kc-tag">Already run</span><span class="kc-text">${esc(FIRST)}</span><span class="kc-next">${FIRST_NEXT}</span></p>
-<label class="kc-prompt"><span class="kc-tag">New prompt</span><textarea name="prompt" aria-label="New prompt" rows="1" maxlength="${LIMIT}" spellcheck="false" autocomplete="off" disabled>${esc(OPENING)}</textarea><span class="kc-next" data-part="next">${esc(view.next.word)}</span></label>
+  return `<p class="kc-prompt"><span class="kc-tag">First prompt</span><span class="kc-text">${esc(FIRST)}</span><span class="kc-next">${FIRST_NEXT}</span></p>
+<label class="kc-prompt"><span class="kc-tag">Next prompt</span><textarea name="prompt" aria-label="Next prompt" rows="1" maxlength="${LIMIT}" spellcheck="false" autocomplete="off" disabled>${esc(OPENING)}</textarea><span class="kc-next" data-part="next">${esc(view.next.word)}</span></label>
 <div class="kc-grid" data-part="grid">${columnsHtml(view, false)}</div>
-<p class="kc-key"><i class="kc-same"></i> same K,V as before <i class="kc-diff"></i> different <span>Click an underlined word to swap it, or type a prompt.</span></p>
+<p class="kc-key"><i class="kc-same"></i> same K,V as in the first prompt <i class="kc-diff"></i> different <span>Click an underlined word to swap it, or type a prompt.</span></p>
 <p class="kc-readout" data-part="readout" aria-live="polite">${readout(view)}</p>`;
 }
