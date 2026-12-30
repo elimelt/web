@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Why one pasted document freezes every other stream on an LLM server, what cutting its prompt costs, and why that can shorten the queue more than a better order does. What TTFT and TPOT measure, and which of them shows the freeze."
+description: "Why one pasted document freezes every other stream on an LLM server, what cutting its prompt costs, and when that shortens the queue more than a better order does. What TTFT and TPOT measure, and which of them shows the freeze."
 sources:
   - title: "Agrawal et al. (2024), Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve, OSDI"
     url: https://arxiv.org/abs/2403.02310
@@ -48,53 +48,53 @@ sources:
 
 Eight people are reading answers as a server writes them. A ninth pastes in a long document, and for half a second nobody gets another word.
 
-Here is that half second, simulated from ten real requests. Each row is one of them, and each cell is one pass of the model, as wide as the time it took.
+Here is that half second, simulated. Each row is a real request, and each cell one pass of the model, as wide as the time it took.
 
 <Stall id="stall" />
 
-The server runs the model over all its requests together, and [takes in new ones between passes](/ml/serving-systems/batching). A pass ends for everyone in it at once. A request that is writing gets one token out of it, whether it lasts 30 ms or 500. This one took 500 because the server had also put all 4,073 tokens of request 9 into it.
+The server runs the model over all its requests together, and [takes in new ones between passes](/ml/serving-systems/batching). A pass ends for everyone in it at once. A request that is writing gets one token out of it, whether it lasts 30 ms or 500. The long one took 500 because all 4,073 tokens of request 9 were in it.
 
-Writing eight tokens takes far less. Every pass has to fetch the whole model from the GPU's memory, however few tokens it's for, and the arithmetic for [a few hundred tokens](/ml/serving-systems/performance-modeling) fits into that time. Beyond them, each token makes the pass longer. Reading 128 tokens takes 49 ms, 512 take 60, 1,024 take 105, and 4,096 take 457.<Side>Medians that [Splitwise](https://github.com/Mutinifni/splitwise-sim) published for Llama-2-70B on four H100s. All pass times in this note are interpolated from them.</Side>
+Writing eight tokens takes far less. Every pass has to fetch the whole model from the GPU's memory, however few tokens it's for, and the arithmetic for [a few hundred tokens](/ml/serving-systems/performance-modeling) fits into that time. Beyond them, each token makes the pass longer. Reading 128 tokens takes 49 ms, 512 take 60, and 4,096 take 457.<Side>Medians that [Splitwise](https://github.com/Mutinifni/splitwise-sim) published for Llama-2-70B on four H100s. All pass times in this note are interpolated from them.</Side>
 
-Two numbers describe what each user sees. **Time to first token** (TTFT) is the wait before an answer starts: 0.53 s for request 9, and nearly as much for request 10, which has only 91 tokens to read but arrived just after the long pass had begun. **Time per output token** (TPOT) is the average gap between the tokens after that. An average hides the freeze: request 8 has a TPOT of 33.5 ms, one gap of 500 included. Freezes show in the longest gaps.
+Two numbers describe what each user sees. **Time to first token** (TTFT) is the wait before an answer starts: 0.53 s for request 9, and nearly as much for request 10, which has only 91 tokens to read but arrived just after the long pass had begun. **Time per output token** (TPOT) is the average gap between the tokens after that. It hides the freeze: request 8 has a TPOT of 33.5 ms, one gap of 500 included.
 
 ## Cut the prompt
 
-A prompt doesn't have to be read in one go. The [keys and values](/ml/serving-systems/memory-management) computed from its first part (K,V for short) stay in memory, and the next pass carries on from there. This is called [chunked prefill](https://arxiv.org/abs/2308.16369), and reading the prompt is prefill. With <Try on="stall" do="512">a cut every 512 tokens</Try> the longest gap falls from 500 ms to 77, and request 10 has its first token after 0.10 s instead of 0.51.
+A prompt doesn't have to be read in one go. The [keys and values](/ml/serving-systems/memory-management) (K,V) computed from its first part stay in memory, and the next pass carries on from there. This is [chunked prefill](https://arxiv.org/abs/2308.16369). With <Try on="stall" do="512">a cut every 512 tokens</Try> the longest gap falls from 500 ms to 77, and request 10 has its first token after 0.10 s instead of 0.51.
 
-Request 9 pays for it, with a TTFT of 0.62 s instead of 0.53. The model is now fetched eight times, and each time attention looks back at all the pieces before. On real GPUs the price can be higher. For chat requests to Yi-34B on two A100s, [Sarathi-Serve](https://arxiv.org/abs/2403.02310) found that cutting at 1,024 tokens brought the 99th percentile of the gaps from 0.68 s to 0.14, while the median TTFT rose by 43%.
+Request 9 pays for it, with a TTFT of 0.62 s instead of 0.53. The model is now fetched eight times, and each time attention looks back at all the pieces before. On real GPUs the price can be higher. With chat requests to Yi-34B on two A100s, [Sarathi-Serve](https://arxiv.org/abs/2403.02310) cut at 1,024 tokens: the 99th percentile of the gaps fell from 0.68 s to 0.14, and the median TTFT rose by 43%.
 
-<Try on="stall" do="256">Pieces of 256</Try> are a bad deal here. There are twice as many passes, and each is hardly shorter: request 9 waits 0.99 s, and the longest gap only drops to 63 ms.
+<Try on="stall" do="256">Pieces of 256</Try> are a bad deal here: twice as many passes, each hardly shorter. Request 9 waits 0.99 s, and the longest gap only drops to 63 ms.
 
-A server doesn't plan its cuts. Each pass has a **token budget**. Every answer being written takes one token of it, prompts fill what is left, and a long prompt gets cut wherever the budget runs out. vLLM [does this by default](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#chunked-prefill).<Side>Version 0.6.0, of 2024, still [stopped every answer](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/scheduler.py#L917) to read a new prompt, except for models with [long contexts](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/engine/arg_utils.py#L843-L861).</Side>
+A server doesn't plan its cuts. Each pass has a **token budget**: every answer being written takes one token of it, prompts fill what is left, and a long prompt gets cut wherever the budget runs out. vLLM [does this by default](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#chunked-prefill).<Side>Version 0.6.0, of 2024, still [stopped every answer](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/scheduler.py#L917) to read a new prompt, except for models with [long contexts](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/engine/arg_utils.py#L843-L861).</Side>
 
-The document above would still go through whole. For a server on an H100, vLLM 0.35 sets the budget, `max_num_batched_tokens`, to [8,192](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3055-L3058). Its documentation recommends large budgets for throughput and TTFT, and smaller ones, such as 2,048, for the gaps.
+The document above would still go through whole. On an H100, vLLM 0.35 sets the budget, `max_num_batched_tokens`, to [8,192](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3055-L3058). Its documentation recommends smaller budgets, such as 2,048, for shorter gaps.
 
 ## When a queue forms
 
-A batch has a limited number of seats, 64 on this server, and whoever finds them taken has to queue.<Side>Seats can run out earlier if the K,V of the running requests fill the memory. Then vLLM [sends the newest one back](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/sched/scheduler.py#L944) to the queue, to be read again later.</Side>
+A batch has a limited number of seats, and whoever finds them taken has to queue. We gave this server 64, because the published times for writing stop there.<Side>The four GPUs' 320 GB would allow more: the K,V of 64 average requests takes about 26 GB. When K,V does fill the memory, vLLM [sends the newest request back](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/sched/scheduler.py#L944) to the queue.</Side>
 
-Take 50 minutes of the same traffic, 17,300 requests, slowed down to 3.5 a second on average. The rate swells from under 3 to almost 5 and falls again. With whole prompts, served in order of arrival, the typical TTFT is 7.7 s, and one request in a hundred waits longer than 164 s.
+Take 50 minutes of the same traffic, 17,300 requests, slowed down to 3.5 a second on average, with a rush of almost 5. With whole prompts, served in order of arrival, the typical TTFT is 7.7 s, and one request in a hundred waits longer than 164 s. These seconds are fragile, as the last table shows: compare them only with each other.
 
 <Cures id="cures" />
 
-Shortest answer first [helps the typical request](/systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq): its TTFT is 0.53 s. Many short answers can pass through a seat in the time that one long answer would have sat there. The long ones pay, because they are passed over as long as shorter ones keep arriving. One request in a hundred now waits more than 13 minutes.
+Shortest answer first [helps the typical request](/systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq): its TTFT is 0.53 s. Many short answers can pass through a seat in the time that one long answer would have sat there. The long ones are passed over as long as shorter ones keep arriving, and one request in a hundred now waits more than 13 minutes.
 
-A limit on waiting takes that back. If whoever has waited two minutes goes first, the typical TTFT is 0.93 s and the unluckiest 1% wait no longer than in order of arrival. A limit of 30 s is too short: during the rush nearly everyone is past it and served in order of arrival, and the typical TTFT is back up at 3.1 s.
+If whoever has waited two minutes goes first, the unluckiest 1% wait no longer than in order of arrival, and the typical TTFT is still 0.93 s. With a limit of 30 s it is 3.1 s, because nearly everyone is past the limit during the rush.
 
-No server knows how long an answer will be, but guesses that put about three pairs in four in the right order make the typical TTFT as short as the true lengths do. [Fu et al.](https://arxiv.org/abs/2408.15792) train a small model to make them from the prompts.
+No server knows how long an answer will be, but guesses that put about three pairs in four in the right order make the typical TTFT as short as the true lengths do, though the unluckiest 1% wait over 15 minutes instead of 13. [Fu et al.](https://arxiv.org/abs/2408.15792) train a small model to guess from the prompts.
 
-Cutting prompts into pieces of 512 beats all of these on both counts, in plain order of arrival: 0.39 s, and 15 s for the unluckiest. How can shorter pieces of prompt shorten a queue?
+When seats are this short, cutting prompts into pieces of 512 beats all of these on both counts, in plain order of arrival: 0.39 s, and 15 s for the unluckiest. How can shorter pieces of prompt shorten a queue?
 
 ## Seats that come free sooner
 
-Reading 4,096 tokens takes about half a second either way. If they are read whole, everyone who is writing gets one token in that time. In eight pieces, everyone gets eight, and is done sooner.
+Reading 4,096 tokens takes half a second whole, and a little longer in pieces. Whole, those who are writing get one token in that time. In eight pieces they get eight, and are done sooner.
 
 The average answer has 204 tokens. With whole prompts each takes 80 ms, which makes 16 s in a seat, and at 3.5 answers a second [57 of the 64 seats are taken](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis) on average. During the rush, more would be needed than there are. With pieces of 512 a token takes 55 ms and 39 seats are taken. A new order only changes who gets the next free seat, while shorter passes free the seats sooner.
 
-At 2.5 requests a second there is hardly a queue. The order makes no difference to the typical TTFT, and small pieces make it worse:
+That shortens a queue only if seats are short. At 2.5 requests a second they rarely are. The order then makes no difference to the typical TTFT, and pieces of 1,024 or less lengthen it:
 
-| Tokens per pass, at most | Longest gap | Typical TTFT at 2.5/&#8288;s | Typical TTFT at 3.5/&#8288;s | Unluckiest 1% at 3.5/&#8288;s |
+| Tokens per pass, at most | Longest gap at 3.5/&#8288;s | Typical TTFT at 2.5/&#8288;s | Typical TTFT at 3.5/&#8288;s | Unluckiest 1% at 3.5/&#8288;s |
 | --- | --- | --- | --- | --- |
 | whole prompts | 1.0 s | 0.16 s | 7.7 s | 164 s |
 | 2,048 | 0.30 s | 0.16 s | 0.97 s | 65 s |
@@ -102,41 +102,50 @@ At 2.5 requests a second there is hardly a queue. The order makes no difference 
 | 512 | 0.09 s | 0.22 s | 0.39 s | 15 s |
 | 256 | 0.07 s | 1.4 s | over 4 min | over 11 min |
 
-So choose the budget by the gap you can allow: if that is 0.2 s, take 1,024 here. With 256 the server can't even keep up with 3.5 requests a second. Answers take about 36 of the tokens, which leaves 220 for prompts in a pass of 57 ms, or 3,900 a second. The requests bring 4,100, and the queue only grows.
+So choose the budget by the gap you can allow: if that is 0.2 s, take 1,024 here. With 256 the server can't read prompts as fast as they come. A pass takes 57 ms, hardly less than the 66 with 512, and has room for 220 prompt tokens beside the answers. That makes 3,900 a second, while 3.5 requests a second bring 4,100, and the rush at 2.5 nearly as many.
 
-These results depend on two assumptions:
+Two inputs were chosen, not measured: the 64 seats, and the 10% that a reading pass costs extra if it also writes, which is the Splitwise simulator's. Other choices give, for the typical TTFT and the unluckiest 1%:
 
-- **A pass that reads and writes costs 10% more than one that only reads.** That is the Splitwise simulator's figure, not a measurement. If passes with a piece in them cost another 10%, cutting gives 0.72 s, and 70 s for the unluckiest. Shortest first then has the better typical TTFT, and by far the worse tail.
-- **There are 64 seats,** because the published times stop there. vLLM allows [1,024](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3059-L3062) on an H100, where [memory usually runs out first](/ml/serving-systems/batching#how-large-a-batch-can-get). With 256, and times extended in a straight line, 3.5 requests a second hardly queue, and pieces of 512 do harm. At 4.5 there is a queue, and pieces of 1,024 beat whole prompts again, 0.54 s against 1.3.
+| Assumed | Whole prompts | Shortest first | Pieces of 512 |
+| --- | --- | --- | --- |
+| as above | 7.7&nbsp;s, 164&nbsp;s | 0.53&nbsp;s, 793&nbsp;s | 0.39&nbsp;s, 15&nbsp;s |
+| writing too costs nothing extra | 0.84&nbsp;s, 80&nbsp;s | 0.31&nbsp;s, 158&nbsp;s | 0.27&nbsp;s, 6&nbsp;s |
+| writing too costs 20% extra | 87&nbsp;s, 255&nbsp;s | 0.76&nbsp;s, 1,641&nbsp;s | 0.67&nbsp;s, 64&nbsp;s |
+| 10%, and 10% again with a piece | 7.7&nbsp;s, 164&nbsp;s | 0.53&nbsp;s, 793&nbsp;s | 0.72&nbsp;s, 70&nbsp;s |
+| 256 seats, 4.5 requests a second | 1.3&nbsp;s, 157&nbsp;s | 0.61&nbsp;s, 846&nbsp;s | 1.7&nbsp;s, 180&nbsp;s |
+
+From nothing to 20% extra, pieces of 512 stay the best of the three on both counts. If only the pieces cost more, shortest first has the better typical TTFT.
+
+With 256 seats there is hardly a queue at 3.5 requests a second. At 4.5 there is, and pieces of 512 lose to whole prompts.<Side>Times for more than 64 writers are extended in a straight line. vLLM allows [1,024](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3059-L3062) seats on an H100, where [memory usually runs out first](/ml/serving-systems/batching#how-large-a-batch-can-get).</Side> Seats are never short with 512: requests wait for room in the budget instead. Pieces of 1,024 leave more room and beat whole prompts, with 0.54 s and 66 s.
 
 ## Sharing between clients
 
 An order by arrival favors whichever customer sends most. The [virtual token counter](https://www.usenix.org/conference/osdi24/presentation/sheng) keeps a bill for each: one unit per prompt token and two per written one. A free seat goes to the client with the smallest bill among those waiting. Counting requests would be unfair: in this trace the costliest 1% cost at least 17 times as much as the cheapest 1%.
 
-Say one client has sent requests all morning and its bill stands at 900,000. Another, whose bill stopped at 100,000 last night, comes back with a pile of work. By that rule alone, the first gets nothing until the other has caught up, about 500 average requests later.
+Say a busy client's bill stands at 900,000, and one whose bill stopped at 100,000 last night comes back with a pile of work. By that rule alone, the busy client gets nothing until the other has caught up, about 500 average requests later.
 
-So a client who returns after having nothing queued has its bill **raised to the smallest one now waiting**, and the two start level. As in [fair queueing](/systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr) of packets, time away earns no credit.
+So time away earns no credit, as in [fair queueing](/systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr) of packets. A client who returns after having nothing queued has its bill **raised to the smallest one now waiting**.
 
 ## Separate machines
 
-Even in pieces, a prompt slows the answers it shares a pass with. A pass that writes for 32 people takes 37 ms here. With 128 prompt tokens in it, the fewest that were measured, it takes about 55, and reads only 2,300 tokens a second. If you have promised shorter gaps than that, prompts can't be read as fast as they come.
+Even in pieces, a prompt slows the answers beside it. A pass that writes for 32 people takes 37 ms here, and about 55 with 128 prompt tokens in it, the fewest that were measured. That reads 2,300 prompt tokens a second, where 3.5 requests a second bring 4,100.
 
-Then reading and writing need GPUs of their own, as in [DistServe](https://arxiv.org/abs/2401.09670) and [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/). No answer waits for a prompt any more, though a short prompt can still wait behind a long one.
+If you can allow gaps of 55 ms, add servers and give each fewer requests. For shorter gaps that doesn't help, because the same pass still takes 54 ms when it writes for only one person. Then reading and writing need GPUs of their own, as in [DistServe](https://arxiv.org/abs/2401.09670) and [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/). No answer waits for a prompt any more.
 
-Every request's K,V then has to move, 1.13 GB for 512 tokens of OPT-66B. Over fast links that is quick (Splitwise measured 5 to 8 ms), but you now have to guess how many GPUs each side needs. DistServe's own authors see less use for it when there are only a few GPUs, or when nobody is watching the words arrive.
+Every request's K,V then has to move: 1.13 GB for 512 tokens of OPT-66B, or 23 ms at 400 Gb/s. Splitwise sends each layer while the next is computed, and with its own models had only about 5 ms left to wait for over such links. The harder part is guessing how many GPUs each side needs. DistServe's own authors see less use for it with only a few GPUs, or when nobody is watching the words arrive.
 
 <details>
 <summary>How this was made</summary>
 
-**Everything here is simulated.** No GPU was used. The requests are the [Azure conversation trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md) of 2023: when each arrived, and how many tokens it read and wrote. The first figure replays requests 37 to 46 at their real times. The rest replays the first 50 minutes in one go, slowed from 5.8 requests a second. It holds one rush, so another trace would give other seconds.
+**Everything here is simulated.** No GPU was used. The requests are the [Azure conversation trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md) of 2023. The first figure replays requests 37 to 46 at their real times, the rest the first 50 minutes, slowed from 5.8 requests a second.
 
-**A pass** takes the median time that Splitwise measured for its number of prompt tokens, or of writers, with straight lines between the measured sizes. If it does both, it takes 1.1 times what reading that many tokens takes.
+**A pass** takes the median time that Splitwise measured for its number of prompt tokens, or of writers, with straight lines between the measured sizes. If it does both, it takes 1.1 times the reading time.
 
 **A piece** costs more the more of its prompt came before it. The extra is set so that four pieces of 1,024 take as long as 4,096 tokens in one go.
 
 **Not modeled:** memory for K,V, longer passes for longer answers, prefixes that are already cached, and users who give up.
 
-**Typical** is the median, and "the unluckiest 1%" begin at the 99th percentile. The rough guesses multiply each true length by a random factor (log-normal, σ = 1).
+**Typical** is the median, and "the unluckiest 1%" begin at the 99th percentile. Guesses are true lengths times a random factor (log-normal, σ = 1).
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving)
 
