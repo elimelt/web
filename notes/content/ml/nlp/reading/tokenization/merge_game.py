@@ -4,7 +4,8 @@
     python3 merge_game.py <nltk gutenberg folder> > results/merge_game.json
 
 Checks the page's merge game (its tests read the "cases" below) and asks how
-often greedy loses on three random words. Ties go to the first pair counted.
+often greedy loses on three random words. Ties go to the first pair counted;
+the random draws also try every other way of breaking them.
 """
 import glob, json, random, re, sys
 from bpe import apply_bpe, learn_bpe
@@ -66,10 +67,12 @@ if __name__ == "__main__":
     text = " ".join(open(p, encoding="latin-1").read() for p in sorted(glob.glob(sys.argv[1] + "/*.txt")))
     vocab = sorted({w for w in re.findall(r"\b[a-z]{5,8}\b", text)})
     rng = random.Random(1); N = 1000; gap = {}
-    worst = []
+    some = every = 0; worst = []
     for _ in range(N):
-        ws = rng.sample(vocab, 3); d = greedy(ws, 3)[0] - best(ws, 3)
+        ws = rng.sample(vocab, 3); b = best(ws, 3); d = greedy(ws, 3)[0] - b
+        ties = tie_sizes(ws, 3); some += ties[-1] > b; every += ties[0] > b
         gap[d] = gap.get(d, 0) + 1
         if d: worst.append(" ".join(ws))
-    out["random"] = {"groups": N, "vocabulary": len(vocab), "symbols over the best": dict(sorted(gap.items())), "examples": worst[:20]}
+    out["random"] = {"groups": N, "vocabulary": len(vocab), "symbols over the best": dict(sorted(gap.items())),
+                     "some way of breaking ties loses": some, "every way loses": every, "examples": worst[:20]}
     print(json.dumps(out, indent=1))
