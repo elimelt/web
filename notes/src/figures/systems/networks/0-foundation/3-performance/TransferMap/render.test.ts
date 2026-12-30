@@ -106,11 +106,11 @@ test("the line runs through no label, unless a label at the map's edge covers it
     for (let e = 3; e <= 8; e += 0.1)
       for (let b = 4; b <= 9; b += 0.1) {
         const drawn = movesSvg({ size: 10 ** e, rate: 10 ** b, rtt: 0.1, fresh });
-        for (const [, back, x, y] of drawn.matchAll(/(<rect[^>]*>)?<(?:circle|path)[^>]*><text x="([\d.]+)" y="([\d.]+)"/g))
+        for (const [, back, x, y] of drawn.matchAll(/<rect( class="tm-covers")?[^>]*><(?:circle|path)[^>]*><text x="([\d.]+)" y="([\d.]+)"/g))
           if (!back) assert.ok(!line.some(([u, v]) => Math.abs(u - +x) < 46 && v > +y - 13 && v < +y + 18), `${e} ${b} ${fresh}`);
       }
   }
-  assert.doesNotMatch(movesSvg(START), /<rect/);
+  assert.doesNotMatch(movesSvg(START), /tm-covers/);
 });
 
 test("where Linux took much longer, the figure says so and draws it", () => {

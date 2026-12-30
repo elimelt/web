@@ -13,12 +13,13 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: How the Windows object manager's handle count and reference count determine when a kernel object's name disappears and when the object is freed, traced through closing a file.
+description: A Windows kernel object ends twice, first its name and then its memory. Which holder decides each, shown on a named event, a file, and the same pair in Linux and Rust.
 sources:
-  - title: Windows Internals, Part 1 (Russinovich, Solomon, Ionescu)
-    type: book
   - title: Life Cycle of an Object (Windows driver documentation)
     url: https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object
+    type: docs
+  - title: CreateEventW (Windows API documentation)
+    url: https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createeventw
     type: docs
   - title: IRP_MJ_CLEANUP (file system driver documentation)
     url: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-cleanup
@@ -26,6 +27,12 @@ sources:
   - title: IRP_MJ_CLOSE (file system driver documentation)
     url: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-close
     type: docs
+  - title: FastFAT file system driver, cleanup.c (Microsoft, Windows driver samples)
+    url: https://github.com/microsoft/Windows-driver-samples/blob/bc620750290b6bd463a8168ade5e54255ab9cac7/filesys/fastfat/cleanup.c
+    type: code
+  - title: ReactOS 0.4.15, ntoskrnl/ob
+    url: https://github.com/reactos/reactos/tree/0.4.15-release/ntoskrnl/ob
+    type: code
   - title: The Case of the Bloated Reference Count (Alex Ionescu, 2014)
     url: https://www.alex-ionescu.com/2014/06/
     type: article
@@ -33,43 +40,112 @@ sources:
     type: lecture
 ---
 
-Windows NT was written in C, which has no language support for objects, so the kernel implements its own object model. Each kernel component defines its own object types, with routines that the object manager calls to create and delete them. Processes, threads, sections (shared memory), files, devices, events and semaphores are all object types.
+Program A closes its last handle to an event named *Ready*. A driver is still using that event. Program B now creates an event named *Ready*, and the kernel ends up with two.<Side>An *event* is a flag that threads can wait for. Programs that know its name can share it.</Side>
 
-The **object manager** is the kernel component that defines object types, names objects and issues handles to them. It supplies what every type shares: a header in front of each object that holds its type and counts, an optional name in a hierarchical namespace (for example `\Device\HarddiskVolume1`), and handles. A user process that creates or opens an object receives a handle, which resolves to the object through the process's [[systems/operating-systems/kernels-and-processes/handle-tables|handle table]]. The object manager tracks the lifetime of every kernel object with two counts, a handle count and a reference count.
+The [page for `CreateEvent`](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createeventw) says that an event “is destroyed when its last handle has been closed”. A program can't notice more than that, because it has no other way to reach the event. The [documentation for driver writers](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object) says more. An event ends twice: closing the last handle removes its name, but its memory stays for as long as the kernel holds a pointer to it.
 
-## Two counts
+Drag a bar, or only its start or its stop, until the two programs share one event.
 
-The **handle count** is the number of open handles to the object. The **reference count** is the number of references of any kind, and it includes the handles: opening a handle increments both counts, and `CloseHandle` (or `ZwClose` in a driver) decrements both. Kernel code can also hold a plain pointer to an object. `ObReferenceObject`, and `ObReferenceObjectByHandle` (which turns a handle into a pointer), increment only the reference count, and each call must be matched by an `ObDereferenceObject`.
+<Lifelines id="lives" />
 
-The two counts reaching zero mean different things:
+## The name goes first
 
-- Handle count 0: no user holds the object open, and the object's name, if any, is removed from the namespace.
-- Reference count 0: no code uses the object, and the object manager deletes it.
+If A closes only <Try on="lives" do="early">after B has asked</Try>, B finds the name and both programs hold the same event.<Side>B can tell the two cases apart. If `CreateEvent` found an event that was already there, `GetLastError` returns `ERROR_ALREADY_EXISTS`.</Side>
 
-The split prevents premature deallocation, since kernel code still using an object keeps it alive after the user closes every handle. A reference that is never released leaks the object.
+Stretching the driver's bar never achieves that. It keeps the first event in memory for longer, but B can't find an event that has lost its name.
 
-For an object created with `OBJ_PERMANENT`, the object manager holds a reference itself. Such an object keeps its name and stays allocated with no handles open.
+The part of the kernel that hands out names and handles, the *object manager*, decides both ends by two numbers that it keeps in front of every object. The **handle count** is the number of open handles. The **reference count** is the number of handles plus the number of pointers that drivers, or the kernel itself, have asked to be counted.
 
-## Example: closing a file
-
-A program writes to a file and closes it while some written data is still in the file cache.
-
-| Step | Handles | Refs |
+| Call | Handle count | Reference count |
 | --- | --- | --- |
-| `CreateFile` returns a handle | 1 | 1 |
-| The cache manager references the file object while caching its data | 1 | 2 |
-| `CloseHandle` | 0 | 1 |
-| The cache manager writes the dirty data back and dereferences | 0 | 0 |
+| `CreateEvent`, `OpenEvent` | +1 | +1 |
+| `ObReferenceObjectByHandle`, which gives a driver a pointer for a handle | | +1 |
+| `ObDereferenceObject`, when the driver is done with the pointer | | −1 |
+| `CloseHandle`, or `ZwClose` in a driver | −1 | −1 |
 
-When the handle count reaches zero, the I/O manager sends the file system an `IRP_MJ_CLEANUP` request. The cache manager and memory manager may still [read and write the file](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-cleanup) after this point. Only when the reference count reaches zero does the I/O manager send [`IRP_MJ_CLOSE`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-close), after which the file object is freed. A call to `CloseHandle` therefore produces a *cleanup* request, and the *close* request can arrive much later.
+At handle count zero the name is removed. At reference count zero the memory is freed. Every handle is in both counts, which is why the memory can never go before the name. This model has the rules without the locks:
 
-File objects have no entry in the object namespace, so opening the same path again creates a new file object. The same two counts govern a named object such as an event, where the name also matters. In the figure below, two programs and a driver act on one named event; reordering the calls or leaving one out shows which orders free the object early, which leak it, and when an open by name fails although the object still exists.
+<Listing id="counts" file="windows-objects-handles-refcounts-experiments/objects.c" lines="39-63" name="objects.c, a model that also checks the figure" />
 
-<RefcountOrder />
+Closing <Try on="counts" do="60-61">deals with the name</Try> before it <Try on="counts" do="62">gives up its reference</Try>, so the object is still there while its name is being removed. ReactOS, an independent open-source system that runs Windows programs and drivers, [closes](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obhandle.c) in the same order.<Side>ReactOS also [looks at the handle count a second time](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L336-L344), under a lock, just before it removes the name. Another program may have opened the object by name since the count reached zero.</Side>
 
-> [!note]- Reference counts in a debugger
-> The documented contract is that each handle adds one reference. Since Windows 8.1, x64 Windows instead adds 32,767 extra references to the object when a handle is opened, and keeps a matching counter in the handle table entry that gives one back each time the handle is used ([Ionescu, 2014](https://www.alex-ionescu.com/2014/06/)). A kernel debugger therefore shows a pointer count of about 32,768 for an object with one fresh handle. The object is still freed when the count reaches zero.
+Events aren't special here. Processes, threads, files, devices, semaphores and sections of shared memory are all objects with the same two counts. NT is written in C, which has no objects of its own, so the kernel adds them: a header in front of each object, a type for each kind, and routines to create and delete them. How a handle leads to one of them is the job of the process's [handle table](/systems/operating-systems/kernels-and-processes/handle-tables).
 
-## Related notes
+## Why a pointer has to count, but not as a handle
 
-- [[systems/operating-systems/kernels-and-processes/handle-tables|handle tables]]
+Suppose the driver copies the event's address and <Try on="lives" do="uncounted">takes no reference</Try>. A's close is now the last release of any kind, and the event is freed under a driver that goes on using it. By then the memory may belong to something else.
+
+Suppose instead that a pointer counted as a handle. The event would be safe, but its name would last as long as the driver's pointer. B would ask for a new event and be given one that every program had finished with, its flag perhaps already up.
+
+The opposite mistake is to <Try on="lives" do="leak">forget `ObDereferenceObject`</Try>. A handle that a program forgets is [closed when its process ends](https://learn.microsoft.com/en-us/windows/win32/procthread/terminating-a-process). Nothing does that for a driver's pointer: the memory is lost until the machine restarts, and no name is left to find it by.<Side>Counting has a blind spot of its own: two objects that refer to each other never reach zero. A [tracing garbage collector](/software/java/garbage-collection) finds those.</Side>
+
+## A file is cleaned up now and closed later
+
+For a file, the I/O manager turns the two ends into two requests to the file system. Suppose a program writes to a file and closes it while some of the data is still in the file cache:
+
+| Step | Handles | References | The file system receives |
+| --- | --- | --- | --- |
+| `CreateFile` returns a handle | 1 | 1 | |
+| The cache manager refers to the file while it caches data | 1 | 2 | |
+| `CloseHandle` | 0 | 1 | [`IRP_MJ_CLEANUP`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-cleanup) |
+| The data is written back, and the cache manager lets go | 0 | 0 | [`IRP_MJ_CLOSE`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-close) |
+
+The names mislead: `CloseHandle` leads to *cleanup*, and *close* can come much later. In between, the cache manager and the memory manager may still read and write the file.
+
+What belongs in cleanup is whatever other programs are waiting for. Microsoft publishes the source of a FAT driver, and its [cleanup routine](https://github.com/microsoft/Windows-driver-samples/blob/bc620750290b6bd463a8168ade5e54255ab9cac7/filesys/fastfat/cleanup.c#L1032-L1034) releases the file's byte-range locks. Then it gives up the sharing limits that the program set when it opened the file, with this comment:
+
+> We must clean up the share access at this time, since we may not get a Close call for awhile if the file was mapped through this File Object.
+
+The driver's own records of the open file wait for the close request, because until then a read or a write may still need them.
+
+## A name that nobody holds open
+
+Some names have to exist while no program has them open, such as the [directories that other names live in](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L199-L209). An object created with `OBJ_PERMANENT` <Try on="lives" do="permanent">reaches neither end</Try>: closing the last handle leaves the name alone, and the object manager holds a reference of its own.
+
+[`ZwMakeTemporaryObject`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwmaketemporaryobject) takes both back. Its caller needs an open handle to the object. So the name still goes at a close, the one that closes the last handle, and the memory goes with the last reference.
+
+## One count or two in Linux and Rust
+
+Linux gives an open file a single count, and a memory mapping of the file is one of the things it counts. This program locks a file, maps it, closes it, and then tries to lock it through a second descriptor. What does it print?
+
+<Listing file="windows-objects-handles-refcounts-experiments/lock.c" lines="19-28" name="lock.c" />
+
+<details>
+<summary>The output on Linux 6.18</summary>
+
+```text
+after close:  still locked
+after munmap: lock taken
+```
+
+</details>
+
+The program has closed the only descriptor that held the lock, and the lock stays. It is dropped [with the last reference](https://github.com/torvalds/linux/blob/v7.4/fs/file_table.c#L484-L504), and the mapping still has one. FAT's comment describes this very case, a file that was mapped and then closed. With two ends, the FAT driver can undo the program's claims on the file at the first.
+
+Where Linux needs both ends, it has two counts as well. A process's address space has [`mm_users` and `mm_count`](https://github.com/torvalds/linux/blob/v7.4/include/linux/mm_types.h#L1221-L1262): the first keeps the memory mapped, the second only keeps the kernel's record of it. A debugger that has `/proc/PID/mem` open holds the second. In a [test](windows-objects-handles-refcounts-experiments/dead-memory.c), such a descriptor read 11 bytes of a running process, and nothing once the process had been killed.
+
+Rust's `Arc` makes the same split between strong and weak pointers. The three differ in what goes first, and in what the holders who remain can still do:
+
+| | Goes at the first end | Who may remain | What they can still do | A newcomer gets |
+| --- | --- | --- | --- | --- |
+| Windows event | the name | drivers with a pointer | everything | a new event |
+| Linux address space | the mapped memory | an open `/proc/PID/mem` | keep the record, but read nothing | a refusal from `mmget_not_zero` |
+| Rust `Arc<T>` | the value | `Weak` pointers | ask, and be told `None` | `None` from `upgrade` |
+
+A `Weak` pointer outlives the value it pointed to. A driver's pointer outlives only the name, so it needs no check before each use.
+
+<details>
+<summary>What a kernel debugger shows for the reference count</summary>
+
+The counts above are the documented contract. Since Windows 8.1, opening a handle on 64-bit Windows [adds 32,767 references](https://www.alex-ionescu.com/2014/06/) instead of one, and the handle table entry keeps track of how many of them are unused. A fresh handle therefore shows up as a pointer count of about 32,768. Closing the handle returns what is left, and the object is still freed at zero.
+
+In ReactOS the name adds one more: the directory that lists the object holds a reference, and [removing the name](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L377-L385) releases it.
+
+</details>
+
+<details>
+<summary>What was run, and what was only read</summary>
+
+Nothing here ran on Windows. The figure and `objects.c` follow Microsoft's documentation, and they agree on all 90 orders in which A, B and the driver can take and release the event, each with and without the driver's reference and a permanent event. The FAT driver and ReactOS were read, not run. The [Linux and Rust programs](windows-objects-handles-refcounts-experiments/linux.txt) ran on Linux 6.18 with Rust 1.100.
+
+</details>

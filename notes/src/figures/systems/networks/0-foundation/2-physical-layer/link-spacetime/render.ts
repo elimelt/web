@@ -70,9 +70,12 @@ export function plotHtml(v: View, path: Path, r: Run): string {
   if (v.against) {
     const other = run(v.against.path(path)).latency;
     if (Math.abs(other - r.latency) > 0.1 * v.unit.s) {
-      // Its name would run into the bands where it is the earlier one, so there the line below says it.
-      const name = other > r.latency ? `${v.against.label}, ${span(other, v)}` : "";
-      labels.push(`<span class="ls-other" style="top:${pc(other / v.unit.s / v.max)}">${name}</span>`);
+      // Its name would run into the bands where it is the earlier one, so there it has its time only,
+      // above it and clear of the last bit. The line below says the rest.
+      const top = `style="top:${pc(other / v.unit.s / v.max)}"`;
+      labels.push(other > r.latency
+        ? `<span class="ls-other" ${top}>${v.against.label}, ${span(other, v)}</span>`
+        : `<span class="ls-other" ${top}></span><span class="ls-early" ${top}>${amount(other, v)}</span>`);
     }
   }
   labels.push(`<span class="ls-land" style="top:${pc(r.latency / v.unit.s / v.max)}"></span>`);
