@@ -1,7 +1,7 @@
 """Which everyday commands open a file that nobody means to use?
 
 Works in one temporary folder. A watch (inotify) on the decoy counts how often
-each command opens or reads it. Writes touch.txt.
+each command opens it. Writes touch.txt.
 """
 import ctypes
 import os
@@ -14,9 +14,6 @@ IN_ACCESS, IN_OPEN = 0x1, 0x20
 libc = ctypes.CDLL(None, use_errno=True)
 
 COMMANDS = [
-    ("list the folder with details", "ls -lR share"),
-    ("find files by name", "find share -name '*.txt'"),
-    ("add up sizes", "du -sb share"),
     ("search all files for a word", "grep -r made-up share"),
     ("make a full backup", "tar cf backup.tar share"),
     ("copy the folder", "cp -a share copy"),
