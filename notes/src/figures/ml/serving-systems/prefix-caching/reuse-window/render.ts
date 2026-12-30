@@ -33,6 +33,6 @@ export function render(): string {
   const ticks = TICKS.map(([s, name]) => `<span style="left:${pc(place(s))}">${name}</span>`).join("");
   return `<label class="rw-slider"><span>Memory for stored K,V <output name="size">${memory(SIZES[START])}</output></span><input type="range" name="step" min="0" max="${SIZES.length - 1}" step="1" value="${START}" aria-label="Memory for stored K,V" aria-valuetext="${memory(SIZES[START])}" disabled><span class="rw-ends" aria-hidden="true"><small>${memory(SIZES[0])}</small><small>${memory(SIZES.at(-1)!)}</small></span></label>
 ${rows}
-<div class="rw-axis" aria-hidden="true">${ticks}<span class="rw-new" style="left:${pc(AXIS + (WIDTH - AXIS) / 2)}">new text</span></div>
-<p class="rw-foot">Time since the same text was last sent. Each row’s area is all its prompt tokens: <span class="reused">reused</span> or <span class="computed">computed</span>.</p>`;
+<div class="rw-axis" aria-hidden="true">${ticks}<span class="rw-new" style="left:${pc(AXIS + (WIDTH - AXIS) / 2)}">never sent</span></div>
+<p class="rw-foot">Time since the same text was last sent, log scale. Each row’s area is all its prompt tokens: <span class="reused">reused</span> or <span class="computed">computed</span>.</p>`;
 }

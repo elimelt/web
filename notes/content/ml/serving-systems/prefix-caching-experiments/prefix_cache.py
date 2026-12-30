@@ -18,8 +18,8 @@ class PrefixCache:
     def prefill(self, model, tokens):
         n, past = self.size, []
         # leave one token to run
-        names = self.names(tokens[:-1])
-        for name in names:
+        wanted = self.names(tokens[:-1])
+        for name in wanted:
             if name not in self.kv:
                 break
             past.append(self.kv[name])
@@ -27,9 +27,9 @@ class PrefixCache:
         rest = tokens[reused:]
         # new: the K,V of the rest
         logits, new = model(rest, past)
-        names = self.names(tokens)
-        for i, name in enumerate(names):
+        every = self.names(tokens)
+        for i, name in enumerate(every):
             j = i * n - reused
-            if j >= 0:
+            if j >= 0:  # not stored yet
                 self.kv[name] = new[j:j+n]
         return logits, reused
