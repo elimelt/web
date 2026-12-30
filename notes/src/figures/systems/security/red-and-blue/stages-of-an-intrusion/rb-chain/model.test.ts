@@ -20,13 +20,13 @@ test("days between the reported dates, counted on a calendar", () => {
   assert.deepEqual([at("entry"), at("noticed") - at("entry"), at("told") - at("noticed"), at("told")], [67, 77, 40, 184]);
 });
 
-test("with nothing switched on, it is what happened", () => {
+test("with nothing switched on, it is the recorded outcome", () => {
   const o = run(start);
   assert.deepEqual([o.entered, o.inside, o.databases], [true, 77, 51]);
   assert.ok(o.fates.every((f) => f === "as"));
 });
 
-test("an alarm that nobody acts on changes nothing", () => {
+test("an alert without a response changes nothing", () => {
   const as = run(start);
   for (const on of [["files"], ["traffic"], ["scan"], ["scan", "files", "traffic"]] as Id[][]) {
     const o = run({ on, delay: Infinity });
@@ -35,7 +35,7 @@ test("an alarm that nobody acts on changes nothing", () => {
   }
 });
 
-test("one more defence, or acting sooner, never helps the intruder", () => {
+test("one more control, or a sooner response, never helps the intruder", () => {
   for (const s of every) {
     const o = run(s);
     for (const id of ids) {
@@ -46,7 +46,7 @@ test("one more defence, or acting sooner, never helps the intruder", () => {
   }
 });
 
-test("walls and passwords change the reach and not the time", () => {
+test("segmentation and removed passwords change the reach and not the time", () => {
   for (const id of ["share", "wall"] as Id[]) {
     const o = run({ on: [id], delay: 0 });
     assert.deepEqual([o.inside, o.databases], [77, 3]);
@@ -62,9 +62,9 @@ test("each state has words, seven rows and no broken value", () => {
   }
 });
 
-test("an answer within a month comes before the first dated use of a stolen password", () => {
+test("a response within a month comes before the first dated use of a stolen password", () => {
   assert.ok(at("entry") + 30 < at("password") && at("password") < at("noticed"));
-  assert.match(says({ on: ["files"], delay: 30 }).tail, /before 5 July/);
+  assert.match(says({ on: ["files"], delay: 30 }).tail, /before July 5/);
 });
 
 test("states named in the text", () => {
