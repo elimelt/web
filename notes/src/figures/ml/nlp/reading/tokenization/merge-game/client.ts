@@ -1,33 +1,34 @@
 // Browser side: a press between two symbols joins that pair everywhere.
 
 import { define, part } from "#lib/figure.ts";
-import { JOINS, WORDS, clean, fewest, greedy, pairs, play, type Pair } from "./model.ts";
-import { boardHtml, joinsHtml, totalHtml, verdict } from "./render.ts";
+import { JOINS, WORDS, clean, fewest, greedy, play, type Pair } from "./model.ts";
+import { boardHtml, joinsHtml, over, totalHtml } from "./render.ts";
 
 define("bpe-merge-game", (root) => {
   const board = part(root, "you");
   const field = part<HTMLInputElement>(root, "words");
   const undo = part<HTMLButtonElement>(root, "undo");
   let words = clean(WORDS);
-  let bpe = greedy(words);
   let best = fewest(words);
   let chosen: Pair[] = [];
 
   const draw = () => {
     const you = play(words, chosen);
-    board.innerHTML = boardHtml(you, chosen.length < JOINS);
-    part(root, "your-joins").innerHTML = joinsHtml(you, true);
-    part(root, "your-total").innerHTML = totalHtml(you);
+    const done = over(you);
+    // It answers each merge with one of its own.
+    const bpe = greedy(words, done ? JOINS : chosen.length);
+    board.innerHTML = boardHtml(you, !done);
+    part(root, "your-joins").innerHTML = joinsHtml(you);
+    part(root, "your-total").innerHTML = totalHtml(you, best);
     part(root, "bpe").innerHTML = boardHtml(bpe, false);
-    part(root, "bpe-joins").innerHTML = joinsHtml(bpe, false);
+    part(root, "bpe-joins").innerHTML = joinsHtml(bpe);
     part(root, "bpe-total").innerHTML = totalHtml(bpe);
-    part(root, "verdict").textContent = pairs(play(words, []).text).length ? verdict(you, bpe, best) : "";
     undo.disabled = !chosen.length;
-    part(root, "hint").textContent = chosen.length < JOINS && board.querySelector(".mg-seam") ? "press between two symbols" : "";
+    part(root, "hint").textContent = done ? "" : "press between two symbols";
+    part(root, "turn").textContent = chosen.length ? "" : "moves when you do";
   };
   const use = (raw: string) => {
     words = clean(raw);
-    bpe = greedy(words);
     best = fewest(words);
     chosen = [];
   };

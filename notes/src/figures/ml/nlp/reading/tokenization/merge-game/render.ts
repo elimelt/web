@@ -26,23 +26,19 @@ export function boardHtml(game: Game, live: boolean): string {
     .join("");
 }
 
-const times = (n: number): string => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
-
-export function joinsHtml(game: Game, open: boolean): string {
-  const made = game.joins.map((j, i) => `<li><b class="mg-cell mg-${i + 1}">${esc(j.pair.join(""))}</b> <span>${times(j.count)}</span></li>`);
-  while (open && made.length < JOINS) made.push(`<li><b class="mg-cell mg-empty"></b></li>`);
+export function joinsHtml(game: Game): string {
+  const made = game.joins.map((j, i) => `<li><b class="mg-cell mg-${i + 1}">${esc(j.pair.join(""))}</b> <span>saves ${j.saved}</span></li>`);
+  while (made.length < JOINS) made.push(`<li><b class="mg-cell mg-empty"></b></li>`);
   return made.join("");
 }
 
-export const totalHtml = (game: Game): string => `<b>${size(game.text)}</b> symbols`;
+export const over = (game: Game): boolean => game.joins.length >= JOINS || !pairs(game.text).length;
 
-/** The reader's result, once there is nothing left to join. */
-export function verdict(you: Game, bpe: Game, best: number): string {
-  if (you.joins.length < JOINS && pairs(you.text).length) return "";
-  const [y, b] = [size(you.text), size(bpe.text)];
-  if (y > best) return `${best} is possible.`;
-  if (y < b) return `${b - y === 1 ? "One" : b - y} fewer than byte-pair encoding, and no other three do better.`;
-  return "As short as three merges can make them, and byte-pair encoding got there too.";
+/** The length, and for a finished game how good it is. */
+export function totalHtml(game: Game, best?: number): string {
+  const n = size(game.text);
+  const end = best === undefined || !n || !over(game) ? "" : n > best ? `, but ${best} is possible` : ", the fewest possible";
+  return `<b>${n}</b> symbol${n === 1 ? "" : "s"}${end}`;
 }
 
 export function render(): string {
@@ -51,11 +47,11 @@ export function render(): string {
   const bpe = greedy(words);
   return `<div class="mg-boards">
 <section aria-label="Your merges"><h4>You <i data-part="hint"></i></h4><div class="mg-board" data-part="you">${boardHtml(you, false)}</div>
-<ol class="mg-joins" data-part="your-joins">${joinsHtml(you, true)}</ol>
+<ol class="mg-joins" data-part="your-joins">${joinsHtml(you)}</ol>
 <p class="mg-total" data-part="your-total" aria-live="polite">${totalHtml(you)}</p></section>
-<section aria-label="Byte-pair encoding's merges"><h4>Byte-pair encoding</h4><div class="mg-board" data-part="bpe">${boardHtml(bpe, false)}</div>
-<ol class="mg-joins" data-part="bpe-joins">${joinsHtml(bpe, false)}</ol>
+<section aria-label="Byte-pair encoding's merges"><h4>Byte-pair encoding <i data-part="turn"></i></h4><div class="mg-board" data-part="bpe">${boardHtml(bpe, false)}</div>
+<ol class="mg-joins" data-part="bpe-joins">${joinsHtml(bpe)}</ol>
 <p class="mg-total" data-part="bpe-total">${totalHtml(bpe)}</p></section>
 </div>
-<div class="mg-foot"><label>Words <input type="text" name="words" value="${WORDS}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" disabled></label><button type="button" name="undo" disabled>Undo</button><span class="mg-verdict" data-part="verdict" aria-live="polite"></span></div>`;
+<div class="mg-foot"><label>Words <input type="text" name="words" value="${WORDS}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="60" disabled></label><button type="button" name="undo" disabled>Undo</button></div>`;
 }

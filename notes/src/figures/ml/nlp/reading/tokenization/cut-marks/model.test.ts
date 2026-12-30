@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PHRASES, pieces } from "./model.ts";
+import { PHRASES, loose, pieces } from "./model.ts";
 
 test("pieces rebuild the text, and match Python's regex module", () => {
   // counted with `regex` and the patterns in bpe_reference.py
@@ -11,4 +11,9 @@ test("pieces rebuild the text, and match Python's regex module", () => {
       assert.equal(pieces(text, rule).length, want[rule][i]);
     });
   }
+});
+
+test("GPT-2's rule cuts four signs from the Hindi phrase, and o200k's none", () => {
+  const cut = (rule: "gpt2" | "o200k") => pieces(PHRASES[1].text, rule).filter(loose).length;
+  assert.deepEqual([cut("gpt2"), cut("o200k")], [4, 0]);
 });

@@ -19,6 +19,9 @@ export const RULES = {
 };
 export type Rule = keyof typeof RULES;
 
+/** A piece made only of marks: signs cut off from their letter. */
+export const loose = (piece: string): boolean => /^\p{M}+$/u.test(piece);
+
 export const pieces = (text: string, rule: Rule): string[] => text.match(RULES[rule]) ?? [];
 
 export const PHRASES = [

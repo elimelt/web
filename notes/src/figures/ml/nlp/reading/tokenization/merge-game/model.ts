@@ -54,15 +54,16 @@ export const pairs = (text: Text): { pair: Pair; count: number }[] => {
 
 export interface Game {
   text: Text;
-  joins: { pair: Pair; count: number }[];
+  /** Each join with the symbols it saved. */
+  joins: { pair: Pair; saved: number }[];
 }
 
 export const play = (words: string[], chosen: Pair[]): Game => {
   let text = letters(words);
   const joins = chosen.map((pair) => {
-    const count = pairs(text).find((p) => p.pair[0] === pair[0] && p.pair[1] === pair[1])?.count ?? 0;
+    const before = size(text);
     text = join(text, pair);
-    return { pair, count };
+    return { pair, saved: before - size(text) };
   });
   return { text, joins };
 };
@@ -75,8 +76,9 @@ export const greedy = (words: string[], k = JOINS): Game => {
     const all = pairs(text);
     if (!all.length) break;
     const top = all.reduce((a, b) => (b.count > a.count ? b : a));
-    joins.push(top);
-    text = join(text, top.pair);
+    const next = join(text, top.pair);
+    joins.push({ pair: top.pair, saved: size(text) - size(next) });
+    text = next;
   }
   return { text, joins };
 };

@@ -21,5 +21,5 @@ export function render(): string {
     const tokens = encode(OPENING, vocab);
     return `<section><div class="tr-head"><h4>${name}</h4><p class="tr-count" data-part="${id}-count">${countHtml(tokens.length)}</p></div><div class="tr-tokens" data-part="${id}">${tokensHtml(tokens)}</div></section>`;
   }).join("");
-  return `<input type="text" name="line" value="${esc(OPENING)}" aria-label="A line of text to cut into tokens" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="140" disabled>${rows}`;
+  return `<label>Type a line to cut <input type="text" name="line" value="${esc(OPENING)}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="140" disabled></label>${rows}`;
 }
