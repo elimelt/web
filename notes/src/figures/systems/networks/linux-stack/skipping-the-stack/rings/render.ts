@@ -33,7 +33,7 @@ const SLOT = 27;
 const SLOTS = 5;
 const LOW = TOP + SLOT * SLOTS;
 const H = LOW + 62;
-const chip = (x: number, y: number, n: number, kind: string) => `<rect class="${kind}" x="${x}" y="${y}" width="34" height="21" rx="3"/><text class="xr-n" x="${x + 17}" y="${y + 15}">${n}</text>`;
+const chip = (x: number, y: number, n: number, kind: string) => `<rect class="${kind}" x="${x}" y="${y}" width="34" height="21" rx="3"/><text class="xr-text xr-n" x="${x + 17}" y="${y + 15}">${n}</text>`;
 
 function strip(x: number, slots: number[], down: boolean, full: boolean): string {
   const cells = Array.from({ length: SLOTS }, (_, i) => `<rect class="xr-slot" x="${x}" y="${TOP + i * SLOT}" width="42" height="${SLOT}"/>`).join("");
@@ -46,13 +46,13 @@ function strip(x: number, slots: number[], down: boolean, full: boolean): string
 
 export function loopSvg(l: Loop): string {
   const sending = l.title === "Sending";
-  const band = (y: number, who: string, does: { doing: string; frames: number[] }, ty: number) => `<rect class="xr-band" x="0" y="${y}" width="${W}" height="40"/><text x="10" y="${ty}"><tspan class="xr-who">${who}</tspan> ${does.doing}</text>${does.frames.map((n, i) => chip(W - 44 - i * 40, ty - 15, n, sending ? "xr-full" : "xr-half")).join("")}`;
-  const label = (x: number, anchor: string, r: { name: string; what: string }) => `<text class="xr-name" x="${x}" y="${TOP + 62}" text-anchor="${anchor}">${r.name}</text><text class="xr-what" x="${x}" y="${TOP + 80}" text-anchor="${anchor}">${r.what}</text>`;
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${l.title}: the program puts the numbers of ${l.down.what} into the ${l.down.name}, the kernel takes them out; the kernel puts the numbers of frames (${l.up.what}) into the ${l.up.name}, the program takes them out.">
+  const band = (y: number, who: string, does: { doing: string; frames: number[] }, ty: number) => `<rect class="xr-band" x="0" y="${y}" width="${W}" height="40"/><text class="xr-text" x="10" y="${ty}"><tspan class="xr-who">${who}</tspan> ${does.doing}</text>${does.frames.map((n, i) => chip(W - 44 - i * 40, ty - 15, n, sending ? "xr-full" : "xr-half")).join("")}`;
+  const label = (x: number, anchor: string, r: { name: string; what: string }) => `<text class="xr-text xr-name" x="${x}" y="${TOP + 62}" text-anchor="${anchor}">${r.name}</text><text class="xr-text xr-what" x="${x}" y="${TOP + 80}" text-anchor="${anchor}">${r.what}</text>`;
+  return `<svg class="xr-draw" viewBox="0 0 ${W} ${H}" role="img" aria-label="${l.title}: the program puts the numbers of ${l.down.what} into the ${l.down.name}, the kernel takes them out; the kernel puts the numbers of frames (${l.up.what}) into the ${l.up.name}, the program takes them out.">
 ${band(0, "Program", l.program, 25)}${band(H - 40, "Kernel", l.kernel, H - 15)}
 ${strip(94, l.down.slots, true, sending)}${strip(160, l.up.slots, false, !sending)}
 ${label(86, "end", l.down)}${label(210, "start", l.up)}
 </svg>`;
 }
 
-export const render = (): string => LOOPS.map((l) => `<figure><figcaption>${l.title}</figcaption>${loopSvg(l)}</figure>`).join("\n") + `<p class="xr-key"><i class="xr-full"></i> frame with a packet in it <i class="xr-empty"></i> empty frame</p>`;
+export const render = (): string => LOOPS.map((l) => `<figure class="xr-loop"><figcaption class="xr-title">${l.title}</figcaption>${loopSvg(l)}</figure>`).join("\n") + `<p class="xr-key"><i class="xr-chip xr-full"></i> frame with a packet in it <i class="xr-chip xr-empty"></i> empty frame</p>`;
