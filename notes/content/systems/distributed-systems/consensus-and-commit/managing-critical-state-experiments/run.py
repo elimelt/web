@@ -7,14 +7,21 @@ on A therefore delays everything A sends by d_A, and the round trip between A
 and B is d_A + d_B. The leader gets d = 0, so a follower's proxy delay equals
 its round-trip time to the leader.
 
+Before the first run, in this folder:
+  go build -o bin/ ./bench ./delayproxy
+  unpack etcd-v3.6.16-linux-amd64.tar.gz from the etcd releases here
+BIN, ETCD and DATA name other places for the programs and for etcd's data,
+which should be on a real disk.
+
 usage: python3 run.py OUT.json [quick]
+       python3 summarize.py
 """
 import json, os, re, shutil, subprocess, sys, time, urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-BIN = os.environ.get("BIN", os.path.join(ROOT, "..", "bin"))
-ETCD = os.environ.get("ETCD", os.path.join(ROOT, "..", "etcd-v3.6.16-linux-amd64"))
-DATA = os.environ.get("DATA", "/home/claude/exp/data")
+BIN = os.environ.get("BIN", os.path.join(ROOT, "bin"))
+ETCD = os.environ.get("ETCD", os.path.join(ROOT, "etcd-v3.6.16-linux-amd64"))
+DATA = os.environ.get("DATA", os.path.join(ROOT, "data"))
 
 def ports(i):
     b = 12379 + 10 * i

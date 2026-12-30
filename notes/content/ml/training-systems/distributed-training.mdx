@@ -14,134 +14,162 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "An overview of training LLMs across GPU clusters, from one synchronous step and the memory budget of a 13B model to the designs of GPipe, Megatron-LM, ZeRO/DeepSpeed and FSDP. Gradient AllReduce by ring and by parameter server is stepped through and timed on paced loopback TCP, followed by communication overlap, throughput metrics and fault tolerance."
+description: "Where the GPU-hours of a long training run go: into slow steps, into waiting for a sum or for the slowest GPU, and into failures. It works out how often to save a checkpoint and how long a run of your own would take."
 sources:
-  - title: "GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism"
-    url: https://arxiv.org/abs/1811.06965
-    type: paper
-  - title: "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism"
-    url: https://arxiv.org/abs/1909.08053
-    type: paper
-  - title: "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models"
-    url: https://arxiv.org/abs/1910.02054
-    type: paper
-  - title: "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM"
-    url: https://arxiv.org/abs/2104.04473
-    type: paper
-  - title: "PyTorch FSDP: Experiences on Scaling Fully Sharded Data Parallel"
-    url: https://arxiv.org/abs/2304.11277
-    type: paper
-  - title: "PaLM: Scaling Language Modeling with Pathways"
-    url: https://arxiv.org/abs/2204.02311
-    type: paper
   - title: "The Llama 3 Herd of Models"
     url: https://arxiv.org/abs/2407.21783
     type: paper
-  - title: "A first order approximation to the optimum checkpoint interval for restart dumps"
-    url: https://doi.org/10.1145/361147.361115
-    type: paper
-  - title: FullyShardedDataParallel, PyTorch documentation
-    url: https://docs.pytorch.org/docs/stable/fsdp.html
+  - title: Llama 3.1 model card
+    url: https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md
     type: docs
-  - title: "PyTorch Distributed: Experiences on Accelerating Data Parallel Training"
-    url: https://arxiv.org/abs/2006.15704
+  - title: "PaLM: Scaling Language Modeling with Pathways"
+    url: https://arxiv.org/abs/2204.02311
     type: paper
   - title: Bandwidth optimal all-reduce algorithms for clusters of workstations
     url: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
     type: paper
-  - title: "Horovod: fast and easy distributed deep learning in TensorFlow"
-    url: https://arxiv.org/abs/1802.05799
+  - title: Advancing performance with NVIDIA SHARP in-network computing
+    url: https://developer.nvidia.com/blog/advancing-performance-with-nvidia-sharp-in-network-computing
+    type: docs
+  - title: "A first order approximation to the optimum checkpoint interval"
+    url: https://doi.org/10.1145/361147.361115
     type: paper
-  - title: DistributedDataParallel bucket sizes, PyTorch source (torch/nn/parallel/distributed.py)
-    url: https://github.com/pytorch/pytorch/blob/main/torch/nn/parallel/distributed.py
+  - title: torch.distributed.checkpoint, PyTorch v2.12.0 source
+    url: https://github.com/pytorch/pytorch/blob/v2.12.0/torch/distributed/checkpoint/state_dict_saver.py
     type: code
+  - title: torchft, per-step fault tolerance for PyTorch
+    url: https://github.com/meta-pytorch/torchft
+    type: code
+  - title: "ReCycle: Resilient Training of Large DNNs using Pipeline Adaptation"
+    url: https://arxiv.org/abs/2405.14009
+    type: paper
 ---
 
-Every GPU in a plain data-parallel job holds a full copy of the model, computes a gradient on its own microbatch, and waits for an AllReduce to sum the gradients of all replicas before it updates. When the model's state no longer fits on one GPU, distributed training also partitions the computation and the state of that synchronous step across the cluster. A large language model's training combines data, tensor, pipeline, sequence and expert parallelism with sharding of parameters, gradients and optimizer state.
+Training Llama 3.1 405B took [30.84 million GPU-hours](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md). At the speed on the GPU's data sheet, its arithmetic would have needed about 12 million.
 
-[[ml/training-systems/parallelism|Parallelism]] derives the mechanism of each strategy, and [[ml/training-systems/distributed-ml-runtimes|Distributed ML Runtimes]] describes the older runtime abstractions these systems developed from. The [[ml/training-systems/distributed/index|distributed training series]] follows each strategy into its implementation, from the [[ml/training-systems/distributed/memory-of-a-training-step|memory of one step]] to [[ml/training-systems/distributed/composing-parallelism|composed configurations]] such as Llama 3's.
+<TrainingHours />
 
-## One synchronous training step
+The GPUs of such a job work in lockstep. Each copy of the model is spread over a group of them, which computes a gradient from its own part of the batch, and nobody starts the next step before all the gradients are added up. One slow cable or one dead GPU therefore holds up all the others, and at its largest this job had 16,384.
 
-A step runs a forward pass on a local microbatch and a backward pass that produces local gradients. A gradient-synchronizing collective then runs across replicas, an AllReduce, or a ReduceScatter when gradients and optimizer state are sharded. The optimizer updates the parameters, and parameters and optimizer state are checkpointed periodically.
+<a id="where-nineteen-million-went"></a>
+## Slow steps cost more than crashes
 
-If the model does not fit on one device, tensor and pipeline parallelism subdivide the forward and backward pass itself. The gradient collective then runs only across the data-parallel dimension. Tensor and pipeline ranks exchange activations and activation gradients instead.
+An H100 is sold as 989 TFLOP/s in BF16, its 16-bit number format. [Meta's paper](https://arxiv.org/abs/2407.21783) gives 400 for the 16,384 GPUs at work. At that speed the training steps take about 29 million GPU-hours. What this adds to the 12 million is the <Key c="orange">orange part</Key>.<Side>Meta's $3.8 \times 10^{25}$ FLOPs leave out attention, and its 400 TFLOP/s most likely counts it. So the bar adds 8% to the FLOPs.</Side>
 
-```mermaid
-graph TB
-    D[Data loader] -->|microbatch| F["Forward (TP, PP)"]
-    F -->|activations| B["Backward (TP, PP)"]
-    B -->|local gradients| C["Gradient sync (DP)"]
-    C -->|reduced gradients| O[Optimizer step]
-    O -.->|periodic| S[Checkpoint storage]
-```
+Perhaps half of that is the GPU itself. Its matrix multiplications fall short of the data sheet even when it waits for nothing, and if they reach 55%, [[ml/training-systems/distributed/composing-parallelism|an assumption]], they explain 9.5 of the 17 million hours. The rest is waiting: for the stages of a pipeline to fill, for messages, for a slower GPU.
 
-## Choosing a parallelism strategy
+The <Key c="red">red part</Key> is what remains of the total: saves, crashes, restarts and work done twice. At 2 million hours it is 7%, which fits the "higher than 90% effective training time" that Meta reports. It is also the least certain: Meta lists speeds from 380 to 430 TFLOP/s without saying how long the job ran at each, and the remainder could be anything from 1 to 4 million.
 
-The first question is whether one GPU holds the parameters, gradients and optimizer state. If it does not, ZeRO-3/FSDP can shard all three across the data-parallel ranks and leave the model code unchanged. The other route splits the model itself. Tensor parallelism splits each layer across the GPUs of a node, and pipeline parallelism splits the layer stack across nodes.
+A training log or a paper gives these losses as ratios.
 
-[Narayanan et al. (2021)](https://arxiv.org/abs/2104.04473) recommend tensor parallelism up to the number of GPUs per server and pipeline parallelism beyond it, with the model-parallel size ${t \cdot p}$ chosen just large enough that the model fits. Their reason is that tensor parallelism communicates inside every layer and pipeline parallelism only at stage boundaries.
+| Measure | What it compares | Example |
+| --- | --- | --- |
+| MFU, model FLOPs utilization | FLOPs the model needs with FLOPs on the data sheet | Llama 3 405B: 41% |
+| Goodput | time on steps whose result was kept with all the time | Llama 3 405B: over 90% |
+| Scaling efficiency | speed per GPU in a large job with that in a small one | Llama 3 405B, 16,384 GPUs with 8,192: 93% |
 
-Sequence parallelism is added if sequence length drives activation memory past the budget even with activation checkpointing. An MoE model adds expert parallelism, the subject of [[ml/serving-systems/mixture-of-experts|Mixture of Experts]]. Once the model fits, throughput is scaled with data parallelism, which requires no change to the model's internal structure.
+MFU is normally worked out from the length of a step, so a job that crashes every hour can still report 41%. Goodput counts the crashes and misses how slow the steps are. Scaling efficiency misses whatever the small job wastes as well.
 
-## Memory budget: a 13B model worked example
-
-For a dense transformer with $\Psi$ parameters trained with mixed-precision Adam, each GPU needs $2\Psi$ bytes of FP16 parameters, $2\Psi$ bytes of FP16 gradients and $12\Psi$ bytes of FP32 optimizer state (master weights, momentum, variance). That is $16\Psi$ bytes before any sharding ([[ml/training-systems/parallelism|Parallelism]] gives the derivation).
-
-For ${\Psi = 13 \times 10^9}$ this is ${16 \times 13 \times 10^9 \approx 208}$ GB, more than two 80 GB H100s hold before a single activation is stored. ZeRO stage 3 (or FSDP `FULL_SHARD`) across $N_d$ data-parallel workers reduces it to ${208/N_d}$ GB. At ${N_d = 8},$ that is about 26 GB per GPU.
-
-The rest of an 80 GB GPU holds activations and the parameters FSDP temporarily all-gathers for each unit. Activation memory follows the per-layer formula in [[ml/training-systems/parallelism|Parallelism]]. At long sequence lengths it can exceed the sharded state, and it is a common reason to add tensor or sequence parallelism even when the parameters alone would fit.
-
-## System designs compared
-
-**GPipe** ([Huang et al. 2018](https://arxiv.org/abs/1811.06965)) is model-agnostic pipeline parallelism. It partitions any sequential-layer network across accelerators, splits each batch into $m$ microbatches and pipelines them through the stages. It provides no intra-layer parallelism, so a single layer must still fit on one device.
-
-**Megatron-LM** ([Shoeybi et al. 2019](https://arxiv.org/abs/1909.08053)) parallelizes inside each transformer layer instead (tensor parallelism). It is implemented as a few inserted communication operations in PyTorch, with no compiler changes. Each layer needs two AllReduces in the forward pass and two in the backward pass. The original paper trained an 8.3B-parameter model on 512 GPUs at 76% scaling efficiency relative to a single-GPU baseline.
-
-Follow-up work ([Narayanan et al. 2021](https://arxiv.org/abs/2104.04473)) composed tensor, pipeline and data parallelism (3D parallelism) and introduced the interleaved pipeline schedule. It reached 502 petaFLOP/s on a 1-trillion-parameter model across 3072 A100s, 52% of theoretical peak per GPU.
-
-**ZeRO / DeepSpeed** ([Rajbhandari et al. 2019](https://arxiv.org/abs/1910.02054)) removes the redundancy in data-parallel *state* instead of splitting computation. Every data-parallel replica ordinarily holds identical parameters, gradients and optimizer state. ZeRO shards the optimizer state (stage 1), then also the gradients (stage 2), then also the parameters (stage 3) across the data-parallel group, and gathers what each layer needs just in time.
-
-Stages 1 and 2 move the same $2\Psi$ elements per GPU per step as a plain data-parallel AllReduce. Stage 3 adds a parameter AllGather in the backward pass and moves ${3\Psi},$ 1.5 times as much. The paper's implementation of stages 1 and 2 trained models of over 100B parameters on 400 GPUs at 15 petaFLOP/s and was used to train Turing-NLG (17B).
-
-**PyTorch FSDP** ([Zhao et al. 2023](https://arxiv.org/abs/2304.11277)) implements ZeRO stage 3 as a native PyTorch module wrapper. An FSDP unit all-gathers its full parameters immediately before the forward computation, runs it, and then frees (reshards) them. The backward pass repeats the all-gather and computes gradients. It then reduce-scatters them, and each rank keeps only its shard of the reduced gradient.
-
-`ShardingStrategy` selects how much state stays sharded ([FSDP docs](https://docs.pytorch.org/docs/stable/fsdp.html)). `FULL_SHARD` is ZeRO-3. `SHARD_GRAD_OP` keeps parameters unsharded from the forward pass to the end of the backward pass (ZeRO-2). `NO_SHARD` is plain data parallelism. `HYBRID_SHARD` applies `FULL_SHARD` within a node and replicates across nodes, which keeps the all-gathers and reduce-scatters on NVLink.
-
-The paper reports throughput comparable to DistributedDataParallel and near-linear TFLOPS scaling. The newer FSDP2 API, [`fully_shard`](https://github.com/pytorch/pytorch/blob/main/torch/distributed/fsdp/_fully_shard/_fully_shard.py), expresses the choice between the first two strategies as a `reshard_after_forward` flag.
-
-| System | Shards | Interface | Communication |
-| --- | --- | --- | --- |
-| GPipe | layers into stages | wraps a sequential model | point-to-point activations |
-| Megatron-LM (TP) | matrices within a layer | inserted collectives | 2 AllReduces per layer per pass |
-| ZeRO / DeepSpeed | optimizer state, gradients, parameters (by stage) | training-loop library | ReduceScatter, AllGather |
-| FSDP | as ZeRO-3 | `nn.Module` wrapper | per-unit AllGather, ReduceScatter |
+HFU, the hardware FLOPs utilization, also counts activations that a GPU [[ml/training-systems/distributed/memory-of-a-training-step|computes a second time]] because it had no room to keep them. That lifts [PaLM's](https://arxiv.org/abs/2204.02311) 46.2% to 57.8% without teaching the model anything more, so compare runs by MFU.
 
 ## Gradient AllReduce: parameter server and ring
 
-In plain data parallelism each of $N$ workers ends the backward pass with its own gradient of $M$ bytes, and the AllReduce leaves every worker with their elementwise sum. A [[ml/training-systems/distributed-ml-runtimes|parameter server]] computes the sum centrally. Every worker sends its gradient to a server, which adds them and sends the result back.
+At the end of a step every copy of the model holds its own gradient and needs the sum of them all. That exchange is an AllReduce. One way is to send all the gradients to one machine, which adds them and sends the sum back.
 
-The ring AllReduce, which [Horovod](https://arxiv.org/abs/1802.05799) adopted from Baidu's implementation, splits each buffer into $N$ chunks and connects the workers in a ring. In each of ${N-1}$ ReduceScatter steps every worker sends one chunk to its right neighbour, which adds it to its own copy of that chunk. Each worker then holds one fully summed chunk, and ${N-1}$ AllGather steps pass the summed chunks around the ring.
+The other is a ring. With $N$ workers, each gradient is cut into $N$ slices, and a worker only ever passes slices to the next one. In $N-1$ steps a slice visits everyone and picks up each worker's part. In $N-1$ more the finished sum goes round to all. The slices start at different workers, so every link is always busy.
 
-Both algorithms move ${2(N-1)M}$ bytes in total. They differ in how many of those bytes cross one network interface. Model each worker's NIC as full duplex with bandwidth $B$ in each direction, and charge a fixed latency $\alpha$ per sequential step. A single server receives ${(N-1)M}$ and then sends ${(N-1)M},$ while every ring worker sends and receives ${\frac{2(N-1)}{N}M}.$ The completion times are therefore
+Before you add a sixth worker, guess what it costs each side.
+
+<TrainingRace id="race" />
+
+<Try on="race" do="6 end">The sixth worker</Try> gives the server's one port another gradient to receive and another copy of the sum to send: 5.37 seconds instead of 4.29. The ring needs two more steps, but with smaller slices, and the time hardly moves, from 0.86 to 0.89.
+
+Take $M$ bytes of gradient per worker, a port that moves $B$ bytes a second each way, and a delay $\alpha$ for every step that has to wait for the one before:
 
 $$
-T_{\text{PS}} = 2\alpha + 2(N-1)\,\frac{M}{B}
+T_\text{server} = 2\alpha + 2(N-1)\frac{M}{B}
 $$
 
 $$
-T_{\text{ring}} = 2(N-1)\,\alpha + \frac{2(N-1)}{N}\cdot\frac{M}{B}
+T_\text{ring} = 2(N-1)\,\alpha + \frac{2(N-1)}{N}\cdot\frac{M}{B}
 $$
 
-The ring's bandwidth term stays below ${2M/B}$ for every ${N},$ and [Patarasuk and Yuan](https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf) prove that no AllReduce can send less per worker. The single server's term grows linearly in ${N},$ so on large buffers it takes $N$ times as long as the ring. The server has 2 sequential steps and the ring ${2(N-1)}.$
+However many workers there are, the ring's bytes take at most $2M/B$. [No AllReduce](https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf) on uncompressed gradients can send fewer than the ring, unless the network switches do the adding, as with [NVIDIA's SHARP](https://developer.nvidia.com/blog/advancing-performance-with-nvidia-sharp-in-network-computing), which halves them.
 
-A parameter server sharded evenly over all $N$ workers, each serving ${1/N}$ of the parameters, also brings every NIC down to ${\frac{2(N-1)}{N}M},$ since each worker pushes and pulls ${\frac{N-1}{N}M}.$ Tree and hierarchical AllReduce and the bandwidths of GPU links are treated in [[ml/gpu-programming/gpu-interconnects|GPU Interconnects]].
+The ring pays in delays, $2(N-1)$ of them in a row. For a small message those cost more than the bytes, and the server is faster. In a large group, server and ring take equally long near $M = \alpha B$, the bytes a port could have sent during one delay.
 
-<RingAllReduce />
+Six Python processes on one machine, each held to 1 Gb/s, added up 64 MiB in 0.94 s around the ring and in 5.44 s through a server. With 4 KiB the server won, at 0.8 ms against 2.3.
 
-Both algorithms were also run as $N$ Python processes exchanging NumPy buffers over loopback TCP. Each process paces its outgoing and incoming bytes to ${B = 125}$ MB/s (1 Gb/s Ethernet), so that the emulated links, and not the shared host, limit throughput. Each cell is the median of 7 runs on a 64 MiB buffer, with the model's bandwidth term in parentheses.
+Llama 3's 16,384 GPUs held 128 copies of the model. Each GPU had 12.7 GB of gradients to add up with its counterparts in the other copies, about every seven seconds. Through a 50 GB/s port a ring needs at most half a second for that, and a server that first collects everything needs a minute.<Side>Gradients in FP32. Meta [[ml/training-systems/distributed/zero-and-fsdp|shards the optimizer]], so what goes round the second time is the new weights, which may take fewer bytes than the sum.</Side> Most of the half second can be [[ml/training-systems/distributed/data-parallelism|hidden behind the backward pass]].
 
-| $N$ | Ring (s) | Parameter server (s) | PS ÷ ring |
+[[ml/training-systems/distributed-ml-runtimes|Real parameter servers]] spread the parameters, and so the load on the ports, over many machines.
+
+<a id="the-slowest-of-16384"></a>
+## Every step waits for the slowest GPU
+
+Even on an instant network a sum isn't finished before its last gradient arrives. Suppose the time a GPU takes for a step varies at random by 2%.<Side>Made up: a normal distribution, independent for every GPU and step.</Side> A step on eight GPUs then takes 2.8% longer than the average GPU needs, and one on 16,384 takes 7.9% longer, because among so many there is always one having a very bad step.
+
+A GPU that is slow all the time does more harm. If one runs at 90% of its speed, whether through a fault, a late data loader or heat, all of them do. The job loses as much as if 1,638 GPUs had been switched off.
+
+Such a GPU still gives correct results. The others sit in the AllReduce until it arrives, so their profiles blame the network. Look for the GPU that waits least.
+
+<a id="data-loading-checkpointing-and-fault-tolerance"></a>
+## A failure every three hours
+
+In 54 days of the Llama 3 run, 419 unexpected interruptions stopped the job, one every 3.1 hours. About 78% were confirmed or suspected hardware faults. When one GPU dies, the next AllReduce never completes. Everyone stops, loads the last checkpoint, a saved copy of the job's state, and repeats what came after it.
+
+Say that saving a checkpoint stops the GPUs for a minute. This job saves every four hours. Drag until it loses as little as you can.
+
+<TrainingSaves id="saves" />
+
+Saving <Try on="saves" do="19 1 curve">every 19 minutes</Try> loses 10%, and no other setting does noticeably better. <Try on="saves" do="5 1 curve">Every five minutes</Try> loses 18%, and nearly all of that is the saving itself.
+
+Let a save take $C$ minutes, with $T$ minutes of work between saves and $\mu$ minutes between failures on average. While $T$ is much longer than $C$ and much shorter than $\mu$, the saves cost a share $C/T$ of the time. A failure throws away half an interval on average, which costs a share $T/2\mu$. The sum is least where the two are equal:
+
+$$
+T = \sqrt{2C\mu}
+$$
+
+At that interval the job still loses a share of about $\sqrt{2C/\mu}$, or 10% here. [John Young](https://doi.org/10.1145/361147.361115) published this in 1974, and it gives a rule for a running job: if more time goes into repeated work than into saves, save more often.
+
+Only shorter saves or fewer failures bring the loss below 10%. A <Try on="saves" do="6 0 curve">five-second save</Try> brings it to 3%, and it isn't out of reach. The weights of 405 billion parameters, with the two running averages that the Adam optimizer keeps for each, are 4.9 TB in FP32. Meta's storage takes 2 TB/s, so 2.4 seconds would do for all of it.
+
+PyTorch's [`async_save`](https://github.com/pytorch/pytorch/blob/v2.12.0/torch/distributed/checkpoint/state_dict_saver.py) goes further: by default it stops the job only to copy the state to CPU memory, and writes it out while training goes on. A crash before the writing is finished falls back on the save before.
+
+Each failure also costs the time to notice it, restart and load. Ten minutes a time is another 5%, however often you save.
+
+### What a checkpoint holds
+
+To go on as if nothing had happened, a job needs the weights, the optimizer's averages, the step number that sets the learning rate, the state of the random number generators, and the position of the data loader, without which it would read some tokens twice or never.
+
+Each GPU writes its own shard, a part of all this. PyTorch's [Distributed Checkpoint](https://github.com/pytorch/pytorch/blob/v2.12.0/docs/source/distributed.checkpoint.md) can cut the shards anew on loading, for a job that restarts with a different number of GPUs.
+
+### Going on without the dead GPU
+
+When the optimizer is sharded over all the GPUs, as in Meta's run, each shard exists once and a dead GPU's shard has to come from storage. If each copy of the model keeps its own optimizer state, a healthy copy can supply it. [torchft](https://github.com/meta-pytorch/torchft) restores a broken copy that way while the rest continue. [ReCycle](https://arxiv.org/abs/2405.14009) doesn't replace the GPU at all: its counterparts in the other copies take over its share of the batch.
+
+## Estimate your own run
+
+A token costs about [[ml/deep-learning/modeling-architecture-and-data|six FLOPs per parameter]], two in the forward pass and four in the backward. A model with $P$ parameters, trained on $D$ tokens by $G$ GPUs that are sold at $F$ FLOP/s each, takes
+
+$$
+\frac{6\,P\,D}{G\,F \cdot \text{MFU} \cdot \text{goodput}} \text{ seconds.}
+$$
+
+Say a 13B model trains on 64 H100s and the log shows 203,000 tokens a second. That is 15.8 PFLOP/s from GPUs sold as 63.3, an MFU of 25%. With a goodput of 90%, two trillion tokens take four months. How long would they take at <Try on="run" do="mfu 40">40% MFU</Try>?
+
+<TrainingEstimate id="run" />
+
+Here one more point of MFU saves five days, and one more of goodput a day and a half. The time is divided by each ratio, and a point is a larger part of 25 than of 90.
+
+The formula leaves out attention. At Llama 3's size and context that is about 8% of the FLOPs, so with <Try on="run" do="llama">its numbers</Try> the formula gives 28 million GPU-hours, where Meta paid 30.84.
+
+<details>
+<summary>How the AllReduce was measured</summary>
+
+$N$ Python processes on one machine exchanged NumPy buffers over loopback TCP, in December 2026. Each process paced its bytes to 125 MB/s each way, so the emulated links and not the shared host set the speed. Times are medians of 7 runs with 64 MiB per worker. The formula's time for the bytes alone is in parentheses.
+
+| $N$ | Ring (s) | Server (s) | Server ÷ ring |
 | --- | --- | --- | --- |
 | 2 | 0.54 (0.54) | 1.09 (1.07) | 2.00 |
 | 3 | 0.74 (0.72) | 2.17 (2.15) | 2.94 |
@@ -149,79 +177,17 @@ Both algorithms were also run as $N$ Python processes exchanging NumPy buffers o
 | 5 | 0.90 (0.86) | 4.34 (4.29) | 4.85 |
 | 6 | 0.94 (0.89) | 5.44 (5.37) | 5.78 |
 
-The parameter server ran 1.1 to 1.6% above its bandwidth term and the ring 1.3 to 5.1%, and the ratio stays close to ${N}.$ The ring's excess is larger at larger $N$ because each of its ${2(N-1)}$ steps ends only when the slowest of $N$ concurrent transfers ends. No paced 64 MiB run was more than 8.4% slower than its median.
+The ring runs further above its formula as $N$ grows, probably because each of its $2(N-1)$ steps ends only with the slowest of $N$ transfers. At 4 KiB nothing is paced, so those times are the overhead of the steps alone. Six workers took a median of 2.3 ms around the ring (2.0 to 2.5) and 0.80 ms through the server (0.73 to 1.03).
 
-At 4 KiB on 4 processes the order reverses. The parameter server took 0.13 ms and the ring 0.67 ms, about 0.11 ms for each of its 6 steps. Buffers this small fit within the one 64 KiB slice the pacer lets through unthrottled, so these times measure only per-step overhead.
+With pacing switched off, four processes summed 64 MiB in 0.155 s (ring) and 0.167 s (server). On one host all bytes cross the same memory, and the argument about ports no longer applies.
 
-With pacing switched off, the two algorithms finished a 64 MiB AllReduce on 4 processes in 0.155 s (ring) and 0.167 s (parameter server). On one host every byte crosses the same memory system and the same two cores, and the per-NIC model no longer applies.
+- **Harness.** [`allreduce_bench.py`](distributed-training-experiments/allreduce_bench.py) connects every pair of processes with a TCP socket. Worker 0 is the server: it receives from all the others at once, sums, and sends to all at once. Every run checked that every worker ended with the exact sum.
+- **Pacing.** One token bucket of ${125 \times 10^6}$ bytes/s per process and direction. Data moves in 64 KiB slices, and a message under one slice passes at once.
+- **Timing.** From the earliest start to the latest finish over all processes, after a barrier and two warm-up runs.
+- **Commands.** `./run_all.sh`, then [`summarize.py`](distributed-training-experiments/summarize.py), which writes [`summary.json`](distributed-training-experiments/summary.json). The figure's tests compare every state of the ring with [`ring_reference.py`](distributed-training-experiments/ring_reference.py).
+- **Environment.** A 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, model 173), Linux 6.18.44, Python 3.13.18, NumPy 2.5.3. All processes shared vCPUs 2 and 3, and other jobs ran on vCPUs 0 and 1.
+- **Not measured.** GPUs, NCCL, RDMA, real network cards and switches, trees or nested rings, and overlap with computation.
 
-> [!note]- Harness, pacing and environment for the AllReduce runs
-> - **Harness.** [`allreduce_bench.py`](distributed-training-experiments/allreduce_bench.py) starts $N$ processes with `multiprocessing` (fork) and connects every pair with a loopback TCP socket (`TCP_NODELAY`). Buffers are `float32` NumPy arrays of small integers, so every sum is exact, and every run checks that every worker ends with the elementwise sum; all runs did. The ring uses the same chunk indices as the figure's model: in ReduceScatter step $s$ worker $r$ sends chunk ${(r-s) \bmod N},$ and in AllGather step $s$ chunk ${(r+1-s) \bmod N}.$ Each step's send runs on a helper thread while the main thread receives. The parameter server is worker 0, which receives from all other workers concurrently, sums, and sends to all of them concurrently.
-> - **Pacing.** Each process has one egress and one ingress token bucket of ${B = 125 \times 10^6}$ bytes/s, shared by all of its threads. Data moves in 64 KiB slices, and a bucket may run one slice ahead, so a busy link averages exactly $B$ and a message under one slice passes at once. Receivers that read slowly hold back their senders through TCP flow control.
-> - **Timing.** A barrier precedes every run. A run's time is the latest finish minus the earliest start over all processes, read from `time.perf_counter` (system-wide `CLOCK_MONOTONIC`). Each configuration has 2 warm-up runs and 7 measured runs; messages of 4 KiB to 64 MiB in steps of 4, $N$ from 2 to 6.
-> - **Commands.** In `distributed-training-experiments/`: `./run_all.sh`, which runs `allreduce_bench.py --n N --rate 125e6 --runs 7 --warmup 2` for each $N$ and once with `--rate 0` (unpaced), each under `flock` and `taskset -c 2,3`, then [`summarize.py`](distributed-training-experiments/summarize.py) into [`summary.json`](distributed-training-experiments/summary.json). Raw runs are in the `ring-ps-n*.csv` files. [`ring_reference.py`](distributed-training-experiments/ring_reference.py) replays the same chunk schedule on small integers in one process; the figure's tests compare every intermediate state of its model with it.
-> - **Environment.** A 4-vCPU Intel Xeon VM (KVM, 2.3 GHz, model 173), Linux 6.18.44, Python 3.13.18, NumPy 2.5.3. All processes shared vCPUs 2 and 3, and other jobs ran on vCPUs 0 and 1.
-> - **Not measured.** GPUs, NCCL, RDMA, real NICs and switches, tree or hierarchical algorithms, pipelined (sliced) ring steps, and overlap with computation. The paced links stand in for NICs; the loopback path itself is faster than ${B}.$
+The other computed numbers in this note come from [`run_account.py`](distributed-training-experiments/run_account.py).
 
-## Communication cost and overlap
-
-Pipeline bubbles, the four collectives (AllReduce, Broadcast, AllGather, ReduceScatter) and their per-strategy cost formulas are derived in [[ml/training-systems/parallelism|Parallelism]]. The systems above reduce the exposed cost of communication by overlap. They issue a collective while independent computation runs, so that compute units and links are busy at the same time.
-
-PyTorch's DistributedDataParallel concatenates gradients into buckets, 25 MiB by default ([source](https://github.com/pytorch/pytorch/blob/main/torch/nn/parallel/distributed.py)). It starts each bucket's AllReduce as soon as all of its gradients have been computed, while the backward pass continues on earlier layers ([Li et al. 2020](https://arxiv.org/abs/2006.15704)). A bucket is large enough that the ${2(N-1)\alpha}$ latency of a ring AllReduce is small compared with its bandwidth term.
-
-FSDP's `backward_prefetch` (default `BACKWARD_PRE`) issues the next unit's all-gather before the current unit's gradient computation, at the cost of holding two units' parameters. ZeRO stage 2 reduces gradient buckets of later layers while the backward pass is still computing earlier ones. FSDP's `limit_all_gathers` (default on) acts in the opposite direction, as a rate limiter. It blocks the CPU thread so that at most two consecutive units have their parameters gathered, bounding peak memory at the cost of some overlap.
-
-Megatron's tensor-parallel AllReduces cannot be overlapped this way in the original design, because the next operation in the same layer consumes their result. Megatron confines them to NVLink for that reason.
-
-## Throughput metrics
-
-- **Step time**: wall-clock seconds for one optimizer step across the whole cluster.
-- **Tokens per second**: (global batch size × sequence length) / step time, the figure commonly reported as training speed.
-- **Model FLOPs Utilization (MFU)**: observed tokens/s times FLOPs per token (forward and backward, excluding recomputation), divided by the hardware's peak FLOP/s ([Chowdhery et al. 2022](https://arxiv.org/abs/2204.02311)). FLOPs per token depend only on the model's shape and peak FLOP/s only on the datasheet, so MFU is comparable across frameworks and clusters. Hardware FLOPs utilization (HFU) also counts recomputed activations, and is higher for the same run.
-- **Scaling efficiency**: throughput at $N$ GPUs divided by $N$ times single-GPU throughput. It falls below 100% when communication or pipeline bubbles add time.
-- **Goodput**: the fraction of wall-clock time spent making training progress that survives to a checkpoint, as opposed to time lost to startup, stalls, failures and restarts.
-
-Take a 13B model with about ${6 \times 13 \times 10^9} = {7.8 \times 10^{10}}$ FLOPs per token, from the $6N$ approximation in [[ml/deep-learning/modeling-architecture-and-data|Modeling, Architecture, and Data]], which omits attention FLOPs. Run it on 64 H100s at 989 TFLOP/s dense BF16 each ([[ml/serving-systems/performance-modeling|Performance Modeling]]). Cluster peak is ${64 \times 989 \times 10^{12}} \approx {6.33 \times 10^{16}}$ FLOP/s. A measured 200,000 tokens/s gives ${2 \times 10^5 \times 7.8 \times 10^{10} / 6.33 \times 10^{16}} \approx {25\%}$ MFU. Reaching 40% MFU would require about 325,000 tokens/s, or 5,100 per GPU.
-
-PaLM reports 46.2% MFU (57.8% HFU), compared with 21.3% for GPT-3 and 30.2% for Megatron-Turing NLG. The 52% of Narayanan et al. counts recomputation FLOPs, so it is closer to HFU.
-
-## Data loading, checkpointing, and fault tolerance
-
-Each data-parallel rank reads a disjoint shard of the token stream. It must prefetch the next batch before the current step ends, or the loader stalls every replica. A checkpoint captures parameters, optimizer state and the data loader's position, so a restart resumes the exact token stream instead of repeating or skipping data.
-
-With sharded state (ZeRO/FSDP), a checkpoint can gather the full state before writing, which is slow and blocks training. It can instead write each shard separately and reshard on load if the restart uses a different GPU count, as PyTorch's [Distributed Checkpoint](https://docs.pytorch.org/docs/stable/distributed.checkpoint.html) does.
-
-A synchronous job stops at the next collective when any one GPU fails, and a slow GPU (a straggler) delays every replica at the same barrier; see [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers, Speculation, and Overload]]. Llama 3 405B pre-training on 16K H100s had 466 job interruptions in a 54-day period, 419 of them unexpected ([Dubey et al. 2024](https://arxiv.org/abs/2407.21783)), or one unexpected interruption every 3.1 hours on average. The team reports more than 90% effective training time over the same period.
-
-After a failure the job restarts from its last checkpoint. The checkpoint interval $T$ then balances lost work (about ${T/2}$ per failure) against the time $C$ spent writing each checkpoint. [Young (1974)](https://doi.org/10.1145/361147.361115) gives the first-order optimum ${T \approx \sqrt{2 C \mu}}$ for mean time between failures ${\mu}.$ With ${\mu = 186}$ minutes and a hypothetical blocking write of ${C = 1}$ minute, ${T \approx 19}$ minutes. The two losses together take about ${C/T + T/(2\mu) \approx 10\%}$ of wall-clock time before restart costs. Asynchronous checkpointing, which copies state to host memory and writes it while training continues, reduces ${C}.$
-
-## A small cluster topology
-
-```mermaid
-graph TB
-    subgraph Node0["Node 0 (NVLink)"]
-        G0[GPU 0] --- G1[GPU 1] --- G2[GPU 2] --- G3[GPU 3]
-    end
-    subgraph Node1["Node 1 (NVLink)"]
-        G4[GPU 4] --- G5[GPU 5] --- G6[GPU 6] --- G7[GPU 7]
-    end
-    Node0 -.InfiniBand.- Node1
-```
-
-On A100 nodes, GPUs within a node have 600 GB/s of NVLink bandwidth (both directions combined), and an HDR InfiniBand port between nodes carries 25 GB/s in each direction ([[ml/training-systems/parallelism|Parallelism]]). Tensor parallelism communicates inside every layer and runs within the node. The inter-node links carry pipeline-stage activations and the data-parallel gradient collective, which overlaps with the backward pass.
-
-## Downstream consequences of training choices
-
-A checkpoint can be resharded to whatever tensor- or pipeline-parallel degree the serving system uses, so training parallelism affects deployment only through the checkpoint format. Megatron-LM's original format saves one file per tensor- and pipeline-parallel rank. Such a checkpoint has to be merged or converted before a framework that expects a single unsharded state dict can load it.
-
-A model overtrained for inference (fewer parameters trained on more tokens, per [[ml/deep-learning/modeling-architecture-and-data|Modeling, Architecture, and Data]]) moves cost into the one-time training run and lowers the cost of every token served.
-
-## Related notes
-
-- [[ml/training-systems/parallelism|Parallelism]]
-- [[ml/training-systems/distributed-ml-runtimes|Distributed ML Runtimes]]
-- [[ml/serving-systems/mixture-of-experts|Mixture of Experts]]
-- [[ml/gpu-programming/gpu-interconnects|GPU Interconnects]]
-- [[ml/deep-learning/modeling-architecture-and-data|Modeling, Architecture, and Data]]
-- [[systems/scheduling/index|Scheduling]]
-- [[systems/distributed-systems/index|Distributed Systems]]
+</details>
