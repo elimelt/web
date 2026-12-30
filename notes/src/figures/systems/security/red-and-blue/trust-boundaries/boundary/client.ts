@@ -1,4 +1,4 @@
-// Browser side: parts change hands, checks come and go, and the map is drawn again.
+// Browser side: parts are compromised or restored, checks added or removed, and the map is drawn again.
 import { define } from "#lib/figure.ts";
 import { parse, start, type CheckId, type Part, type State } from "./model.ts";
 import { render } from "./render.ts";

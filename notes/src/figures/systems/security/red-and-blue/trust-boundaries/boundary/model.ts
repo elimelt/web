@@ -1,5 +1,5 @@
 // A small booking service as parts, requests between them, and checks. A check
-// refuses a request only if it is there, the part it runs on is the owner's,
+// refuses a request only if it is there, the part it runs on isn't the attacker's,
 // and the sender doesn't hold what it asks for. The same service written as a
 // program (trust-boundaries-experiments/service.py) has to agree in all states.
 
@@ -21,7 +21,7 @@ export const PARTS: { id: Part; name: string }[] = [
   { id: "browser", name: "Visitor’s browser" },
   { id: "pay", name: "Payment provider" },
   { id: "server", name: "Web server" },
-  { id: "laptop", name: "Admin’s laptop" },
+  { id: "laptop", name: "Administrator’s laptop" },
   { id: "log", name: "Log store" },
   { id: "db", name: "Database" },
 ];
@@ -29,22 +29,22 @@ export const PARTS: { id: Part; name: string }[] = [
 export const CHECKS: Check[] = [
   { id: "page", on: "browser", says: "at least 1 night", asks: [] },
   { id: "norefund", on: "pay", says: "the site’s key can’t refund", asks: [], added: true },
-  { id: "owner", on: "server", says: "a booking is shown to its guest or an administrator", asks: ["laptop"] },
-  { id: "admin", on: "server", says: "only the administrator’s login can change the site", asks: ["laptop"] },
-  { id: "nights", on: "server", says: "at least 1 night, asked again", asks: [], added: true },
+  { id: "owner", on: "server", says: "a booking is shown only to its guest or an administrator", asks: ["laptop"] },
+  { id: "admin", on: "server", says: "only the administrator’s login can deploy a new version", asks: ["laptop"] },
+  { id: "nights", on: "server", says: "at least 1 night, checked on the server", asks: [], added: true },
   { id: "signed", on: "server", says: "“paid” must be signed by the provider", asks: ["pay"], added: true },
-  { id: "second", on: "server", says: "a second person confirms each new version", asks: [], added: true },
-  { id: "append", on: "log", says: "no line is ever deleted", asks: [], added: true },
-  { id: "login", on: "db", says: "asks for the server’s password", asks: ["server"] },
+  { id: "second", on: "server", says: "a second person approves each deployment", asks: [], added: true },
+  { id: "append", on: "log", says: "append-only: no line can be deleted", asks: [], added: true },
+  { id: "login", on: "db", says: "requires the server’s password", asks: ["server"] },
 ];
 export const ADDED = CHECKS.filter((c) => c.added).map((c) => c.id);
 export const LOSABLE: Part[] = ["pay", "server", "laptop", "log", "db"];
 
 export const GOALS: { id: Goal; says: string }[] = [
   { id: "negative", says: "book −2 nights" },
-  { id: "unpaid", says: "have a stay marked as paid without paying" },
+  { id: "unpaid", says: "have a booking marked as paid without paying" },
   { id: "read", says: "read other guests’ bookings" },
-  { id: "refund", says: "pay out refunds" },
+  { id: "refund", says: "issue refunds" },
   { id: "erase", says: "delete the log" },
 ];
 
@@ -53,39 +53,39 @@ interface Request { from: Part; to: Part; guards: CheckId[]; gives?: Goal; takes
 export const REQUESTS: Request[] = [
   { from: "laptop", to: "server", guards: ["admin", "second"], takes: "server", how: "" },
   { from: "server", to: "db", guards: ["login"], takes: "db", how: "" },
-  { from: "browser", to: "server", guards: ["page", "nights"], gives: "negative", how: "by asking the server without the page" },
-  { from: "browser", to: "server", guards: ["signed"], gives: "unpaid", how: "by sending the “paid” message themselves" },
-  { from: "pay", to: "server", guards: ["signed"], gives: "unpaid", how: "by saying so in the provider’s name" },
-  { from: "browser", to: "server", guards: ["owner"], gives: "read", how: "by asking for them" },
-  { from: "laptop", to: "server", guards: ["owner"], gives: "read", how: "by looking them up as the administrator" },
+  { from: "browser", to: "server", guards: ["page", "nights"], gives: "negative", how: "by sending the request directly to the server" },
+  { from: "browser", to: "server", guards: ["signed"], gives: "unpaid", how: "by forging the “paid” message" },
+  { from: "pay", to: "server", guards: ["signed"], gives: "unpaid", how: "with the provider’s signing secret" },
+  { from: "browser", to: "server", guards: ["owner"], gives: "read", how: "by requesting them" },
+  { from: "laptop", to: "server", guards: ["owner"], gives: "read", how: "with the administrator’s login" },
   { from: "server", to: "pay", guards: ["norefund"], gives: "refund", how: "with the server’s key" },
   { from: "laptop", to: "log", guards: ["append"], gives: "erase", how: "with the administrator’s account" },
   { from: "server", to: "log", guards: ["append"], gives: "erase", how: "with the server’s account" },
 ];
-/** What a part gives to whoever holds it, with nobody left to ask. */
+/** What a compromised part gives directly, with no check in between. */
 const INSIDE: { at: Part; gives: Goal; how: string }[] = [
   { at: "db", gives: "negative", how: "by writing it into the database" },
   { at: "db", gives: "unpaid", how: "by writing it into the database" },
   { at: "db", gives: "read", how: "by reading the database" },
-  { at: "pay", gives: "refund", how: "as the provider" },
-  { at: "log", gives: "erase", how: "at the log store itself" },
+  { at: "pay", gives: "refund", how: "from the provider’s own system" },
+  { at: "log", gives: "erase", how: "on the log store itself" },
 ];
 
 export interface State { lost: Part[]; added: CheckId[] }
 export const start: State = { lost: [], added: [] };
 
-/** "missing": not there. "void": runs on their machine. "yes": they hold what it asks for. */
+/** "missing": not there. "void": runs on a compromised part. "yes": the attacker holds what it asks for. */
 export type Verdict = "stands" | "missing" | "void" | "yes";
 
 export interface Seen {
-  /** Every part the intruder controls, lost or taken over from there. */
+  /** Every part the attacker controls, compromised directly or through another. */
   theirs: Part[];
   /** Taken over, and from where. */
   through: Partial<Record<Part, Part>>;
   verdict: Record<CheckId, Verdict>;
   /** How each result is reached, for those that are. */
   can: Partial<Record<Goal, string>>;
-  /** Indices of the requests that get the intruder something. */
+  /** Indices of the requests that get the attacker something. */
   open: number[];
 }
 

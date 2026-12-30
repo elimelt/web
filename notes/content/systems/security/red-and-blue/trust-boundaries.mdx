@@ -8,7 +8,7 @@ date: 2026-12-30
 authors:
   - elimelt
 status: evergreen
-description: "A check counts only where its author controls the machine it runs on, and only if the caller doesn't already hold what it asks for. A small booking service, its checks drawn where they run, and what is left when one part is lost."
+description: "Threat modeling of a small booking service: its data flows and trust boundaries, why checks fail when they run on an attacker's machine or accept a stolen credential, STRIDE, and what an attacker can reach after compromising each part."
 sources:
   - title: "Threat Modeling Manifesto"
     url: https://www.threatmodelingmanifesto.org/
@@ -42,115 +42,125 @@ sources:
     type: documentation
 ---
 
-A small company rents out cabins by the night. Its booking page won't accept fewer than one night: type −2 and the form complains. The script that complains was sent to the visitor's own machine and runs there, so a visitor who prefers not to run it can send the server a booking for −2 nights without it. At 90 euros a night, that booking costs less than nothing.
+A **trust boundary** separates two parts of a system when they have different rights, or when one can be compromised without the other. A request that crosses the boundary has to be checked by the part that receives it. The check stops an attacker only if the attacker neither controls the machine that runs it nor holds the credential it asks for.
 
-The script still helps honest people who mistype. It can't protect the company, since the person it is meant to stop decides whether it runs. On the server the same rule does protect it, because there the visitor has no say.<Side>The mistake is common enough to have a number, [CWE-602](https://cwe.mitre.org/data/definitions/602.html): a server that relies on the client to protect the server.</Side>
+**Threat modeling** is a procedure for finding these boundaries and deciding what to check at each one. The [Threat Modeling Manifesto](https://www.threatmodelingmanifesto.org/) describes it with [four questions](https://github.com/adamshostack/4QuestionFrame): what is being worked on, what can go wrong, what will be done about it, and whether the result is good enough.
 
-A **trust boundary** runs between two parts whenever one of them can fall into the wrong hands without the other, or has rights that the other doesn't. The one around the browser is only the easiest to see. Here is the whole service, and every arrow in it crosses such a line. Each check is written in the part that runs it. The browser is red from the start, because any visitor may be the one who means harm.
+## Data flows in an example service
+
+The example is a toy booking service for rental cabins. The arrows are its data flows, and every arrow crosses a trust boundary. Each check is drawn inside the part that runs it. The browser is always attacker-controlled, because any visitor may be an attacker.
+
+In the initial state the attacker can reach two of five unwanted outcomes: booking −2 nights, and having a booking marked as paid without paying. The “compromise” buttons give the attacker everything that a part holds. The checks with a dashed border can be added.
 
 <RbBoundary id="map" />
 
-## An arrow says who should call
+## Attacker capabilities
 
-The booking for −2 nights is only one of the two results open at the start. The other comes from the message “booking 2 has been paid”. In the company's own drawing, that arrow comes from the payment provider. But the provider has to reach the server over the internet, at an address that everyone else can reach too, so a visitor can send the same message about their own booking.
+An attacker's capabilities determine which requests they can send, and where checks are needed:
 
-The drawing shows who is meant to use an entrance, but its check has to be made for everyone who can. That's why providers sign these messages: without the check, [Stripe's documentation](https://docs.stripe.com/webhooks) warns, an attacker could send events that make a shop fulfil an order.<Side>It asks for a second protection as well: accept such messages only from the internet addresses that Stripe lists.</Side> In the program behind the map, it looks like this:
+- **Any visitor** can send any request to any address that the service exposes to the internet.
+- **A guest** can also use a valid login and a booking of their own.
+- **Someone with a staff laptop or password** can do whatever that employee can.
+- **A supplier**, or someone who has compromised one, can send whatever the supplier sends and change whatever it provides.
+- **An employee** already has access and knows where data is kept.
+
+Motives don't change the check, since the same rule stops a request for −2 nights whoever sends it. They help to rank findings by what an attacker would want: here, refund money, the guest list (which also shows whose home is empty and when), and the site's availability in high season, which can be threatened for extortion.
+
+## Client-side enforcement
+
+The booking page contains a script that rejects fewer than one night. The script runs on the visitor's machine, so a visitor can skip it and send the request directly to the server. At 90 euros a night, a booking for −2 nights has a price of −180 euros.
+
+This weakness is cataloged as [CWE-602](https://cwe.mitre.org/data/definitions/602.html): a server relies on the client to enforce a rule that protects the server. The defense is to <Try on="map" do="/nights">repeat the rule on the server</Try>, where the visitor can't skip it. The script in the page still catches honest input errors.
+
+## Forged payment messages
+
+After a payment, the provider sends the server a message such as “booking 2 has been paid”. The provider reaches the server over the internet, at an address that is open to everyone, so a visitor can send the same message about their own booking.
+
+Payment providers therefore sign these messages. Without the check, [Stripe's documentation](https://docs.stripe.com/webhooks) warns, an attacker could send events that make a shop fulfill an order.<Side>Stripe also recommends accepting such messages only from the internet addresses that it lists.</Side> The toy server checks the signature first:
 
 <Listing id="paid" file="trust-boundaries-experiments/service.py" lines="95-110" name="service.py" />
 
-The signature is computed from the message and a secret that only the provider and the server know, so a visitor can't make one.<Side>Stripe also signs the time of sending, and its libraries by default turn away a message more than five minutes old. Otherwise a real one, once overheard, could be sent again.</Side> It shows that the message isn't a stranger's and that nobody changed it on the way. It doesn't show that the payment settles this booking, so <Try on="paid" do="102-103">the amount is compared</Try> with what the booking costs. A real shop has to compare the currency and the receiving merchant too. A 2011 [study of web shops](https://legacy.cs.indiana.edu/ftp/techreports/TR690.pdf) describes an open-source one that closed orders from one provider without comparing the amount, and orders from another without asking which merchant had received the money. The shop's developers repaired the first, and the provider the second.
+The signature is computed from the message and a secret shared by the provider and the server. It shows that the sender holds the secret and that the message wasn't changed on the way.<Side>Stripe also signs the time of sending, and its libraries by default reject a message more than five minutes old. This limits replay, in which a recorded valid message is sent again.</Side>
 
-The server can also treat the message as a mere hint, and ask the provider about the payment over a connection that it opens itself.
+A valid signature doesn't show that the payment settles this booking. The server therefore <Try on="paid" do="102-103">compares the amount</Try> with the price of the booking. A real shop also has to compare the currency and the receiving merchant.
 
-Every refusal on the server is worth a line in the log. A single −2 may come from an old copy of the page, or from a browser in which the script didn't load. One visitor who collects several kinds of refusal is worth a look.
+A 2011 [study of web shops](https://legacy.cs.indiana.edu/ftp/techreports/TR690.pdf) describes open-source shop software that lacked two of these comparisons. It closed orders from one provider without comparing the amount, and orders from another without checking which merchant had received the money.
 
-For payments, compare the stays marked as paid with the provider's own list once a day. A stay that is on only one of them was forged, written straight into the database, or lost on the way. If no money came and yet the message was validly signed, the secret has leaked or the provider itself is at fault. Replace the secret first.
+The server can also treat the message only as a notification, and request the payment's status from the provider over a connection that it opens itself.
 
-## A check can run and still say yes
+## Evidence in logs and payment records
 
-With <Try on="map" do="/nights+signed">those two checks added</Try>, a visitor gets nothing. Now let the intruder take <Try on="map" do="laptop/nights+signed">the administrator's laptop</Try>, and all five results are within reach.
+The server logs every request it refuses, with the reason. A single request for −2 nights can be harmless, because a browser that didn't load the script also produces one. Several kinds of refusal from one visitor are a reason to investigate.
 
-Nobody broke the server's checks. The administrator installs new versions of the site from that laptop, and the server recognises the administrator by a login that is stored there. It asks for the login, gets the right one, and lets the intruder replace the program that contains all the other checks. The database then asks for the server's password, and the server has it.
+The bookings marked as paid are also compared with the provider's own list once a day. A booking that appears in only one of them was forged, written directly into the database, or lost in transit. If a validly signed message has no payment behind it, either the secret has leaked or the provider is at fault, and the first step is to replace the secret.
 
-So a check has to pass two questions, and the second is easier to forget:
+## Checks that accept a stolen credential
 
-1. Who controls the machine it runs on?
-2. Who holds the thing it asks for?
+With <Try on="map" do="/nights+signed">the nights and signature checks added</Try>, a visitor reaches none of the five outcomes. An attacker who compromises <Try on="map" do="laptop/nights+signed">the administrator's laptop</Try> reaches all five without breaking any check on the server.
 
-LastPass, which stores other people's passwords, had its backups copied this way in 2022, as the British data protection office describes in its [penalty notice](https://ico.org.uk/media2/xfbl1uaa/lastpass-uk-ltd-penalty-notice.pdf). An intruder got into the personal computer of one of four engineers whose password vaults held a key to those backups. There they took the engineer's master password, and the cookie that marks a device as already verified. The vault asked for exactly these two things, and it opened.
+The administrator deploys new versions of the site from that laptop, and the login for it is stored there. The server asks for the login and receives a valid one. The attacker can then replace the program that contains the other checks. The database asks for the server's password, which the server holds.
 
-Suppose you could add only one more check against a lost laptop. A key that can't refund takes one result away from the intruder, and so does a log that can't be deleted. <Try on="map" do="laptop/nights+signed+second">A second person</Try> who confirms each new version takes away three, because the server stays out of reach, and with it the database. How to keep one laptop from opening everything is the subject of [[systems/security/red-and-blue/lateral-movement|a later part]].
+Backups of LastPass, a password manager, were copied this way in 2022, according to the UK Information Commissioner's Office ([penalty notice](https://ico.org.uk/media2/xfbl1uaa/lastpass-uk-ltd-penalty-notice.pdf), 20 November 2025). An attacker compromised the personal computer of one of four engineers whose password vaults held a key to the backups. From it they took the engineer's master password and the cookie that marks a device as already verified. The vault required these two credentials and accepted them.
 
-## Draw it again with one part lost
+Of the three remaining checks, a provider key that can't issue refunds removes one of the five outcomes, and so does an append-only log. <Try on="map" do="laptop/nights+signed+second">Approval of each deployment by a second person</Try> removes three, because the attacker no longer gains the server and, through it, the database. [[systems/security/red-and-blue/lateral-movement|Lateral movement]] covers how to restrict what one laptop's credentials reach.
 
-“Assume breach” means planning as if some part has already been taken, as [NIST's paper on zero trust](https://nvlpubs.nist.gov/nistpubs/specialpublications/NIST.SP.800-207.pdf) does. On a drawing, give one part away, follow the arrows, and count how many of the five results the intruder gets:
+## Effect of compromising each part
 
-| Lost part | With nights and signature checked | With all five checks | What else would help |
+*Assume breach* means planning as if some part has already been compromised, as [NIST SP 800-207](https://nvlpubs.nist.gov/nistpubs/specialpublications/NIST.SP.800-207.pdf) on zero trust architecture does. The table gives the number of outcomes that an attacker reaches after compromising one part:
+
+| Compromised part | With nights and signature checks | With all five checks | Further mitigation |
 | --- | --- | --- | --- |
-| Payment provider | 2 | 2 | comparing its list with the bank account |
-| Web server | 5 | 3 | a rule about nights in the database itself |
-| Database | 3 | 3 | storing less about each guest |
-| Log store | 1 | 1 | a second copy of the log somewhere else |
-| Administrator's laptop | 5 | 1 | a limit on bookings opened per hour |
+| Payment provider | 2 | 2 | compare its list with the bank account |
+| Web server | 5 | 3 | enforce the nights rule in the database |
+| Database | 3 | 3 | store less about each guest |
+| Log store | 1 | 1 | keep a second copy of the log elsewhere |
+| Administrator's laptop | 5 | 1 | limit the bookings one login can open per hour |
 
-Look at <Try on="map" do="server/all">the lost web server</Try>. Both added checks that survive run on some other part and don't depend on anything the server knows. The provider won't refund with the site's key, because that key was made only for charging. The log store takes new lines and deletes none. The intruder can add false lines, but the true ones stay for [[systems/security/red-and-blue/log-analysis|the investigation]].
+When <Try on="map" do="server/all">the web server is compromised</Try>, two of the added checks remain effective. Both run on another part, and neither accepts a credential that the server holds:
 
-The limited key is an example of **least privilege**, one of the principles that [Saltzer and Schroeder](https://www.cs.virginia.edu/~evans/cs551/saltzer/) set down in 1975: every program and user should work with the least set of privileges the job needs. It doesn't keep an intruder out, but it limits what they get. Another of the principles is [complete mediation](/systems/security/overview): “Every access to every object must be checked for authority.” The <Try on="paid" do="95-96">“paid” entrance</Try> failed at that, since nobody had thought of it as an access.
+- The provider refuses refunds, because the site's key was issued only for charging.
+- The log store accepts new lines and deletes none. False lines can be added, but earlier ones remain available for [[systems/security/red-and-blue/log-analysis|log analysis]].
 
-The laptop's 1 doesn't come from the checks alone. The second person needs another machine, and an account that the administrator can't create or switch off. Refunds, now made by a person who signs in at the provider, have to be made elsewhere too, and so do changes to the log store's settings. If one person does all of this on one machine, as easily happens in a small company, every check is in place and that machine can still answer all of them.
+The restricted key is an example of **least privilege**, a principle that [Saltzer and Schroeder](https://www.cs.virginia.edu/~evans/cs551/saltzer/) described in 1975: every program and user should operate with the least set of privileges necessary for the job. It limits what a compromise yields. Another of their principles is [complete mediation](/systems/security/overview): “Every access to every object must be checked for authority.” A “paid” endpoint without <Try on="paid" do="95-96">the signature check</Try> violates it.
 
-Even then, whoever has the laptop can read bookings, because that is an administrator's daily work. What helps is a limit on how many bookings one login may open in an hour, and an alert when it is reached.
+The value 1 for the laptop also requires separation outside the diagram. The second person needs another machine, and an account that the administrator can't create or disable. Refunds and changes to the log store's settings have to be made from another machine too. If one person does all of this on one laptop, the attacker can pass every check from it.
 
-## Abilities first, motives second
+The remaining outcome is reading bookings, which is part of the administrator's daily work. A limit on how many bookings one login can open per hour, with an alert when it is reached, reduces the loss.
 
-Who might attack, and why, is mostly a guess. What they would be able to do isn't, and that decides where the checks go:
+## STRIDE applied to the payment message
 
-- **Anyone** can send any request to any address the service has on the internet.
-- **A guest** can do that with a valid login and a booking of their own.
-- **Whoever has a staff laptop or password** can do what that person can.
-- **A supplier**, or someone who got into one, can send whatever the supplier sends and change whatever it provides.
-- **A colleague** has access already, and knows where things are.
+STRIDE, [written at Microsoft in 1999](https://shostack.org/blog/20-years-of-stride-looking-back-looking-forward/), is a checklist of six threat categories, applied to each data flow that crosses a trust boundary. For the “paid” message:
 
-A bored visitor and a thief send the same request for −2 nights, and the same check stops both. Motives help to decide which finding comes first. Write down what somebody would want: the money that refunds pay out, the guest list, which also says whose home is empty and when, and a site that is up in high season, which the company might pay a blackmailer to get back.
-
-## What can go wrong with one arrow
-
-This work is called threat modelling, and its practitioners' [manifesto](https://www.threatmodelingmanifesto.org/) puts it in [four questions](https://github.com/adamshostack/4QuestionFrame): What are we working on? What can go wrong? What are we going to do about it? Did we do a good enough job? The map answers the first.
-
-For the second there is a checklist, STRIDE, [written at Microsoft in 1999](https://shostack.org/blog/20-years-of-stride-looking-back-looking-forward/): six kinds of trouble, to be tried on each arrow that crosses a boundary. Here they are for the “paid” message:
-
-| Kind of trouble | For the “paid” message | Answer |
+| Category | Threat | Mitigation |
 | --- | --- | --- |
-| **S**poofing: posing as someone | a visitor sends it | check the signature |
-| **T**ampering: changing data | the amount or booking is altered | the signature covers both |
-| **R**epudiation: denying it later | “we never sent that” | compare with the bank account: the server knows the secret too, so a signature proves nothing to others |
-| **I**nformation disclosure | the refusal tells which bookings exist | [[systems/security/red-and-blue/attack-surface\|the same reply]] to every refusal, the reason only in the log |
-| **D**enial of service | a flood of false messages | limit the rate, and check the signature before asking the database; neither helps once the line itself is full |
-| **E**levation of privilege: gaining rights | a field is run as [[systems/security/red-and-blue/injection\|part of a command]] to the database | pass it as a value |
+| **S**poofing (posing as someone) | a visitor sends the message | check the signature |
+| **T**ampering (changing data) | the amount or booking is altered | the signature covers both |
+| **R**epudiation (denying an action) | the provider denies having sent it | compare with the bank account; the server also holds the secret, so the signature is no proof to a third party |
+| **I**nformation disclosure | the refusal reveals which bookings exist | [[systems/security/red-and-blue/attack-surface\|the same reply]] to every refusal, with the reason only in the log |
+| **D**enial of service | a flood of false messages | limit the rate, and check the signature before querying the database; neither helps once the network link is full |
+| **E**levation of privilege (gaining rights) | a field is run as [[systems/security/red-and-blue/injection\|part of a command]] to the database | pass it as a value |
 
-## What to do with a finding
+## Responses to a finding
 
-The booking service needs four different answers:
+- **Remove the exposed part**, such as an unused address that still accepts “paid” messages from a former provider.
+- **Move the check** to a part that the attacker doesn't control, as with the nights rule.
+- **Add a second check on another part**, which remains if the first part is compromised. A database can reject a row with fewer than one night, provided that the server's account can't change that rule.
+- **Accept the risk in writing**, with an owner, a reason and a review date. The booking service can't prevent the payment provider from signing false messages, but it can check each month that the money has reached the bank account.
 
-- **Remove it.** If nobody uses the address that takes “paid” messages from last year's provider, close it.
-- **Move the check** to a part you control, like the rule about nights.
-- **Add a second check somewhere else**, for the day the first part is lost. A database can refuse a row with fewer than one night, whatever the server says, if the server's account can't change that rule. The one on the map has no such rule.
-- **Accept it in writing**, with a name, a reason and a date to look again. The company can't stop the payment provider from signing false messages, but it can check each month that the money has arrived in the bank.
+## Threat modeling procedure
 
-## Half an hour with your own service
+1. Draw the parts of the service and an arrow for each request. Include systems run by other companies, the addresses they call, staff machines and backups.
+2. Write on each part who can get into it: any visitor, a supplier, one employee, everyone who can deploy a new version. An arrow between two parts with different answers crosses a trust boundary, including inside the internal network. Browsers and phone apps count as the visitor's.
+3. At the receiving end of each of these arrows, write what is checked and which credential the check asks for. An arrow with no check is a finding, and so is a rule that the page enforces and the server's code doesn't.
+4. Mark one employee's laptop as compromised, and remove every check that asks for something stored on it. List the outcomes that an attacker could then reach. Assign the most severe one a response, an owner and a date.
 
-1. **Ten minutes.** Draw the parts and an arrow for each request. Include what other companies run, the addresses they call, the machines your colleagues work on, and the backups.
-2. **Five minutes.** Write on each part who can get into it: any visitor, a supplier, one colleague, everyone who can install a new version. An arrow between two different answers crosses a boundary, even deep inside your own network. Browsers and phone apps belong to the visitor, even if you wrote the code they run.
-3. **Ten minutes.** At the tip of each of those arrows, write what is checked there and what the check asks for. A tip with nothing on it is a finding. So is a rule that only your page enforces: take one, and look for it in the server's code.
-4. **Five minutes.** Cross out one person's laptop, and with it every check that asks for something the laptop holds. List what an intruder could now do. Give the worst thing on that list one of the answers above, an owner and a date.
-
-Keep the drawing where the code is, and open it again whenever someone adds an arrow.
+Keep the diagram with the code, and review it whenever a data flow is added.
 
 <details>
-<summary>How the map was checked</summary>
+<summary>How the figure was tested</summary>
 
-The figure is a small set of rules: a check refuses a request if it is there, runs on a part the intruder doesn't hold, and asks for something the sender doesn't hold. The same service is also written as [a toy program](trust-boundaries-experiments/service.py), in which each part keeps its passwords and keys, and an intruder tries every way it has with what the lost parts hold. [`run.py`](trust-boundaries-experiments/run.py) runs it for all 1,024 combinations of five lost parts and five added checks, and a test compares [the results](trust-boundaries-experiments/results.json) with the map.
+The figure is computed from a small set of rules. A check refuses a request if it is present, runs on a part that the attacker doesn't control, and asks for something that the sender doesn't hold. The same service is also written as [a toy program](trust-boundaries-experiments/service.py), in which each part stores its passwords and keys. [`run.py`](trust-boundaries-experiments/run.py) runs it for all 1,024 combinations of compromised parts and added checks, and a test compares [the results](trust-boundaries-experiments/results.json) with the figure.
 
-Both leave things out. Losing a part means losing all of it, at once, and each part is held apart from the others: the laptop has no login at the provider or for the log store's settings. Nobody notices anything, no password is guessed, and no part has a bug of the kind that lets a visitor take it over from outside. The service is made up, and real ones have more parts.
+In both, compromising a part gives the attacker all of it at once, and the laptop has no login at the provider or for the log store's settings. Neither models detection, password guessing, or a software flaw that lets a visitor take over a part from outside.
 
 </details>

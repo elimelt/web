@@ -52,7 +52,7 @@ test("what the text says of single states", () => {
 });
 
 test("the table of lost parts", () => {
-  const rows = note.split("| Lost part |")[1].split("\n").slice(2, 7).map((r) => r.split("|").map((c) => c.trim()));
+  const rows = note.split("| Compromised part |")[1].split("\n").slice(2, 7).map((r) => r.split("|").map((c) => c.trim()));
   (["pay", "server", "db", "log", "laptop"] as const).forEach((p, i) => {
     const none = Object.keys(look({ lost: [p], added: ["nights", "signed"] }).can).length;
     const all = Object.keys(look({ lost: [p], added: ADDED }).can).length;
