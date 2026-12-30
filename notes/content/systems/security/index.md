@@ -22,7 +22,7 @@ Start from what worries you. Of the eight notes, most are about a single defence
 | A program should make only the system calls it needs | [Part 4, seccomp](/systems/security/seccomp), has you mend a filter, and shows why no filter can judge a file name |
 | I'm about to start a program I only half trust | [Part 5, Landlock and the security modules](/systems/security/lsm-and-landlock), confines it to a few folders, without root or a container |
 | My own C code may have an overflow | [Part 6, memory corruption](/systems/security/memory-safety-mitigations), maps which bad writes each compiler flag notices, and when |
-| Strangers run code on my processor | [Part 7, speculative execution](/systems/security/speculative-execution), reads a secret past a correct bounds check, then explains the fixes and how to read the kernel's report on them |
+| Strangers run code on my processor | [Part 7, speculative execution](/systems/security/speculative-execution), shows why a correct check can still leak, what each fix costs, and how to read the kernel's own report |
 | If someone got in, would I know? | [Part 8, runtime monitoring](/systems/security/runtime-monitoring), shows which sensors see a file being opened, which can be fooled, and what an empty log is worth |
 
 If you want all eight, begin with part 1. Take 2 before 3, which asks over what a capability counts, and 5 before 8, whose best sensor sits where the security modules do. Parts 4, 6 and 7 stand alone. The sensors in part 8 are [eBPF programs](/systems/operating-systems/ebpf), which have six notes of their own.
