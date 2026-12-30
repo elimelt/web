@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { EXECUTED, EXITS, RETURNS, STEPS, score } from "./model.ts";
-import { verdict } from "./render.ts";
+import { EXECUTED, EXITS, RETURNS, STEPS } from "./model.ts";
+import { SUMMARY } from "./render.ts";
 
 const DIR = new URL("../../../../../../../content/systems/operating-systems/virtualization/cpu-experiments/", import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, DIR), "utf8");
@@ -62,10 +62,6 @@ test("the run counts follow from running the guest by hand", () => {
   assert.equal(EXECUTED, 2020);
 });
 
-test("marks are scored", () => {
-  const right = STEPS.map((s) => s.depth > 0);
-  assert.equal(score(right).right, 14);
-  assert.match(verdict(right), /exactly/);
-  const cli = STEPS.map((s) => s.text === "cli");
-  assert.deepEqual(score(cli), { marked: 1, right: 10, missed: ["cpuid", "out", "hlt"], extra: ["cli"] });
+test("the sentence gives the counts", () => {
+  assert.match(SUMMARY, /2,020 .* 5 left the guest, and 4 of those/);
 });

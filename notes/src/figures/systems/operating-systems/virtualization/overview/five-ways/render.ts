@@ -8,18 +8,18 @@ const NAME: Record<Way, string> = { bare: "bare machine", trap: "trap only", tra
 function words(way: Way, restore: Restore, step: number, calls: boolean): string {
   const stop = (s: string) => `<b class="vf-in">${s}</b>`;
   if (way === "trap") {
-    if (step === CLI || (step === RESTORE && restore === "sti")) return stop("stops");
+    if (step === CLI || (step === RESTORE && restore === "sti")) return stop("traps");
     if (step === RESTORE) return `<b class="vf-lost">ignored</b>`;
   }
   if (way === "translated") {
     if (step === 0) return "patched";
     if (step === CLI) return "store";
-    if (step === RESTORE) return "store, look";
+    if (step === RESTORE) return "store, check";
   }
   if (way === "xen") {
     if (step === 0) return "load";
     if (step === CLI) return "store";
-    if (step === RESTORE) return calls ? `store, look, ${stop("call")}` : "store, look";
+    if (step === RESTORE) return calls ? `store, check, ${stop("call")}` : "store, check";
   }
   if (way === "hardware" && step === RESTORE && calls) return stop("exit");
   return "";
@@ -32,7 +32,7 @@ export function lane(way: Way, restore: Restore, arrives: Arrival): string {
   const at = (i: number) => `style="--at:${i}"`;
   const arrival = arrives === null ? "" : `<i class="vf-arrival${way === "bare" ? "" : " vf-enters"}" ${at(arrives)}></i>`;
   const waiting = arrives === null || heard === arrives ? "" : `<i class="vf-wait" style="--at:${arrives};--to:${heard ?? AFTER + 0.75}"></i>`;
-  const end = arrives === null ? "" : heard === null ? `<b class="vf-never" ${at(AFTER + 0.75)}>never</b>` : `<b class="vf-heard" ${at(heard)}>heard</b>`;
+  const end = arrives === null ? "" : heard === null ? `<b class="vf-never" ${at(AFTER + 0.75)}>never</b>` : `<b class="vf-heard" ${at(heard)}>handled</b>`;
   return `<i class="vf-off${stuck ? " vf-stuck" : ""}"></i><ol>${cells}</ol>${waiting}${arrival}${end}`;
 }
 
@@ -40,10 +40,10 @@ export const entered = (way: Way, restore: Restore, arrives: Arrival): string =>
 
 export function sentence(restore: Restore, arrives: Arrival): string {
   const stuck = run("trap", restore, arrives).stuck;
-  if (arrives === null) return `No interrupt arrives. Only trap-and-emulate is entered${restore === "sti" ? ", twice" : ""}.${stuck ? " Its record of the flag is left at off." : ""}`;
-  if (arrives <= CLI) return `Interrupts are on, so all five hear it at once.${stuck ? " Trap only will hear no other: its record of the flag is left at off." : ""}`;
-  if (arrives <= RESTORE) return stuck ? "In four lanes the interrupt is heard as soon as interrupts are on again. In the trap-only lane the guest has turned them on too, and never hears it." : "All five hear it right after sti.";
-  return stuck ? "The section is over, and trap only still never hears it." : "The section is over, and all five hear it at once.";
+  if (arrives === null) return `No interrupt arrives. Only the trap-and-emulate hypervisor is entered${restore === "sti" ? ", twice" : ""}.${stuck ? " Its record of the flag stays off." : ""}`;
+  if (arrives <= CLI) return `Interrupts are on, so all five lanes handle it at once.${stuck ? " With trap only, no later interrupt is delivered, because the record of the flag stays off." : ""}`;
+  if (arrives <= RESTORE) return stuck ? "In four lanes the interrupt is handled as soon as the flag is on again. With trap only, popf is ignored, and the interrupt is never handled." : "All five lanes handle it right after sti.";
+  return stuck ? "The section is over, but with trap only the interrupt is still never handled." : "The section is over, and all five lanes handle it at once.";
 }
 
 export const label = (i: Arrival): string => (i === null ? "No interrupt" : i === AFTER ? "The interrupt arrives after the section" : `The interrupt arrives before step ${i + 1}`);
@@ -63,5 +63,5 @@ ${WAYS.map((w) => `<div class="vf-col"><div class="vf-name">${NAME[w]}</div><div
 </div>
 <label class="vf-none">${radio(null)} no interrupt</label>
 <p class="vf-say" data-part="say" aria-live="polite">${sentence(restore, arrives)}</p>
-<p class="vf-key"><span><i class="vf-k-off"></i>flag kept as off</span> <span><i class="vf-k-in"></i>hypervisor entered</span></p>`;
+<p class="vf-key"><span><i class="vf-k-off"></i>flag recorded as off</span> <span><i class="vf-k-in"></i>hypervisor entered</span></p>`;
 }

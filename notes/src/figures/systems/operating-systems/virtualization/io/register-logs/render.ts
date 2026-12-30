@@ -11,13 +11,13 @@ export const READS = data as unknown as Record<Disk, Access[]>;
 /** What each access is for, from Linux's drivers (libata-sff.c, ata_piix.c, libahci.c, nvme/host/pci.c, virtio_pci). */
 export const MEANING: Record<Disk, string[]> = {
   ide: [
-    "status", "select disk 0", "a pause", "status: ready",
+    "status", "select disk 0", "delay", "status: ready",
     "features", "count: 8 sectors", "block, low byte", "block, next byte", "block, next byte", "block, top 4 bits", "status: ready",
-    "where the buffer list is", "transfer engine", "direction: read", "command: read", "a pause", "transfer engine", "start",
-    "did you interrupt?", "transfer engine", "stop", "a pause", "status: done", "status: done", "transfer status", "clear the interrupt",
+    "where the buffer list is", "transfer engine", "direction: read", "command: read", "delay", "transfer engine", "start",
+    "interrupt status", "transfer engine", "stop", "delay", "status: done", "status: done", "transfer status", "clear the interrupt",
   ],
-  ahci: ["slot in use", "start the slot", "which port?", "what happened?", "clear that", "clear link changes", "slots still in use", "clear the port’s bit"],
-  nvme: ["doorbell: request posted", "doorbell: answer taken"],
+  ahci: ["slot in use", "start the slot", "ports with interrupts", "cause on this port", "clear the cause", "clear link changes", "slots still in use", "clear the port’s bit"],
+  nvme: ["doorbell: request posted", "doorbell: completion taken"],
   "virtio-blk": ["doorbell: look at queue 0"],
 };
 const NAME: Record<Disk, string> = { ide: "IDE", ahci: "AHCI", nvme: "NVMe", "virtio-blk": "virtio" };
@@ -35,4 +35,4 @@ function log(d: Disk): string {
 }
 
 export const render = (): string => `<div class="rl-cols"><div>${log("ide")}</div><div>${log("ahci")}${log("nvme")}${log("virtio-blk")}</div></div>
-<p class="rl-key">Everything the driver asked of the disk’s registers for one read, in order<span>, with the value in hexadecimal</span>. The count leaves out the interrupt.</p>`;
+<p class="rl-key">The driver’s register accesses for one read, in order<span>, with the value in hexadecimal</span>. The count leaves out the interrupt.</p>`;

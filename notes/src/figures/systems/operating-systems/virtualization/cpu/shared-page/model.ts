@@ -16,10 +16,10 @@ export const RUNS = data as Record<Run, Record<Job, Counts>>;
 
 /** Things that the guest can reach without an exit, in the usual run. */
 export const THINGS: { id: Thing; name: string; shared: boolean }[] = [
-  { id: "clock", name: "what time it is", shared: true },
+  { id: "clock", name: "reading the clock", shared: true },
   { id: "eoi", name: "marking an interrupt handled", shared: true },
   { id: "wait", name: "waiting when idle", shared: false },
-  { id: "cpuid", name: "which processor this is", shared: false },
+  { id: "cpuid", name: "the processor’s description", shared: false },
 ];
 
 export const total = (c: Counts): number => c.other + CAUSES.reduce((n, k) => n + c[k], 0);

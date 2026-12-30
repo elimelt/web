@@ -2,7 +2,7 @@
 // the same columns, what each reader of them finds.
 
 import { count } from "#lib/format.ts";
-import { PLACES, SAMPLED, SAMPLES, UNTOUCHED, accounts, type Accounts, type State } from "./model.ts";
+import { PLACES, SAMPLED, SAMPLES, HIDDEN, accounts, type Accounts, type State } from "./model.ts";
 
 const UP = 76;
 const DOWN = 46;
@@ -86,7 +86,7 @@ const join = (pids: number[]) => pids.map((p) => (p === 1 ? "the other 43" : Str
 
 export function sentence(a: Accounts): string {
   const said = a.changed ? `<b>${a.changed} word${a.changed > 1 ? "s" : ""} changed.</b> ` : "<b>Nothing changed.</b> ";
-  if (a.host.again !== null) return `${said}The host's walk comes to process ${a.host.again} a second time. It would go round for ever.`;
+  if (a.host.again !== null) return `${said}The host's walk reaches process ${a.host.again} a second time and would never finish.`;
   const count = (n: number) => `${n} process${n === 1 ? "" : "es"}`;
   const gone = [1, 50, 51, 52].filter((p) => !a.host.pids.includes(p));
   const noPs = [50, 51, 52].filter((p) => !a.ps.includes(p));
@@ -97,8 +97,8 @@ export function sentence(a: Accounts): string {
 }
 
 export function render(): string {
-  const a = accounts(UNTOUCHED);
-  return `<div data-part="body">${bodyHtml(UNTOUCHED, a, false)}</div>
+  const a = accounts(HIDDEN);
+  return `<div data-part="body">${bodyHtml(HIDDEN, a, false)}</div>
 <p class="va-said" data-part="said" aria-live="polite">${sentence(a)}</p>
-<p class="va-key">Drag the round end of an arrow, or press a slot.</p>`;
+<p class="va-key">Drag the round end of an arrow to change a link, or press a slot to empty or refill it.</p>`;
 }

@@ -7,7 +7,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "A migration that copies memory while the guest runs settles at an amount left that waiting can't lower. How to compute the shortest stop, get under it or go around it with post-copy, checked against 36 QEMU migrations."
+description: "Pre-copy migration and the minimum downtime it can reach, given by the guest's write rate and the link's speed and checked against 36 QEMU migrations. Also the downtime limit, throttling, post-copy and how KVM tracks dirty pages."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -41,43 +41,45 @@ sources:
     type: source
 ---
 
-The square below is 256 MiB of a virtual machine's memory, one dot for each 4 KiB page. It is being copied to another host while the machine runs and writes to it, and you decide when to stop the machine.
+Pre-copy live migration sends a virtual machine's memory to another host while the machine, the **guest**, keeps running. A page that the guest writes after it was sent has to be sent again. At the end the guest is stopped, the last pages are sent, and the guest resumes on the new host.<Side>The disk is usually on network storage that both hosts can reach, so only memory and a few megabytes of CPU and device state have to move.</Side>
 
-It has to stop at some point, because it can't run in two places. While it is down, the pages that the other host still lacks cross the link, and then it carries on over there. Everyone who is talking to it waits that long.<Side>The disk is left out here. It usually sits on network storage that both hosts can reach, so only memory and a few megabytes of CPU and device state have to move.</Side>
+The length of that stop is the **downtime**: the time the link needs for the memory still left. If the guest dirties pages faster than the link sends them, the amount left settles above zero, and further copying doesn't shorten the stop.
 
-Make the wait as short as you can. The clock is real, and the link carries 32 MiB, or 8,192 pages, a second.
+The figure copies 256 MiB of guest memory over a link that carries 32 MiB, or 8,192 pages of 4 KiB, a second. The guest writes to random pages at one of three rates, and the dotted curves give the downtime for a stop at each moment.
 
 <PageMap id="map" />
 
-At 4,000 writes a second, patience pays in full: after about 11 seconds nothing is left, and the stop takes no time. At 8,000 the same takes 30 seconds. At 12,000, <Try on="map" do="12000@15">15 seconds of copying</Try> bring the stop to just under 3 seconds, and <Try on="map" do="12000@30">15 more</Try> only to 2.6. However long you wait, it won't get below 2.5.
+At 4,000 writes a second the downtime reaches zero after about 11 seconds, and at 8,000 after 30. At 12,000, <Try on="map" do="12000@15">15 seconds of copying</Try> bring the downtime to just under 3 seconds and <Try on="map" do="12000@30">30 seconds</Try> to 2.6. It never falls below 2.5.
 
-## Why the rest stops shrinking
+<span id="why-the-rest-stops-shrinking"></span>
 
-Follow a single write. If it lands on a grey dot it costs nothing, because that page hasn't been sent yet and will leave with its new contents. An orange dot is waiting as well, so a write there is free too. Only a write to a <Key c="blue">blue</Key> dot, a page the other host already has, puts a page back on the list of what is still to send.
+## The minimum downtime of pre-copy
 
-So the shorter the list, the faster it grows. With half of the memory still to send, half of the 12,000 writes find a blue dot. With nothing left to send, all of them do. The link meanwhile takes its 8,192 pages off the list every second, and once the two rates are equal, the list stops getting shorter.
+A write adds work only if it hits a page that the other host already has (<Key c="blue">blue</Key>). A page that is still waiting will be sent with its new contents anyway.
+
+With half of the memory left, half of the 12,000 writes a second hit a sent page. With nothing left, all of them do. The amount left settles where this rate equals the 8,192 pages a second that the link sends, here at 81 MiB.
 
 <Settle id="settle" />
 
-Let the machine write to $W$ pages at random, $r$ times a second, over a link that sends $B$ pages a second. With $D$ pages left, a write finds a sent page with probability $1 - D/W$, so the list settles where $r(1 - D/W) = B$. Sending what is left at that point takes
+Let the guest write to $W$ pages at random, $r$ times a second, and let the link send $B$ pages a second. With $D$ pages left, a write hits a sent page with probability $1 - D/W$, so $D$ settles where $r(1 - D/W) = B$. Sending what is left at that point takes
 
 $$
 \frac{D}{B} = \frac{W}{B} - \frac{W}{r}.
 $$
 
-That is the time to send all of the memory once, minus the time in which the machine makes that many writes. Here it is 8.0 − 5.5 = 2.5 seconds. This is the **floor**, the shortest stop that any amount of waiting can buy. When the machine writes more slowly than the link sends, the result is negative, and <Try on="settle" do="writes=8000">there is no floor</Try>.
+This is the **floor**, the shortest downtime pre-copy can reach: the time to send all of the memory once, minus the time in which the guest makes that many writes. Here it is 8.0 − 5.5 = 2.5 seconds. If the guest writes more slowly than the link sends, <Try on="settle" do="writes=8000">there is no floor</Try>.
 
-The same $W/r$ says how long it is worth waiting. Every 5.5 seconds of copying take away about 63% of what still lies above the floor, so after 22 there is next to nothing left to win.
+$W/r$ is also the time constant: every 5.5 seconds of copying remove about 63% of the excess over the floor, and after 22 seconds almost none is left.
 
-This way to move a machine is called **pre-copy**, and the stop at its end is the **downtime**. [Clark et al.](https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark_html/index.html), who built it for Xen in 2005, called the pages that are written too often to be worth sending early the *writable working set*. Their game server was down for 60 ms. A program they wrote to outrun the link was down for 3.5 seconds.
+[Clark et al.](https://www.usenix.org/legacy/events/nsdi05/tech/full_papers/clark/clark_html/index.html), who built pre-copy for Xen in 2005, called pages written too often to be worth sending early the *writable working set*. Their game server was down for 60 ms. A program written to dirty memory faster than the link was down for 3.5 seconds.
 
-## QEMU presses the button for you
+<span id="qemu-presses-the-button-for-you"></span>
 
-In practice a program watches the dots. In QEMU, the usual way to run virtual machines on Linux, you set a `downtime-limit`, or leave it at 300 ms. QEMU multiplies it by the bandwidth it measures. As soon as no more than that is left, it [stops the **guest**](https://github.com/qemu/qemu/blob/v11.2.0/migration/migration.c#L3494-L3502), as the machine inside is called.
+## When QEMU stops the guest
 
-The guest in the table does what the map does: it writes to 256 MiB at random and moves over a link of 32 MiB a second. It takes longer than the map, because the guest has 1 GiB in all. Most of the rest is still zero, and QEMU sends a page of zeros as a few bytes, so the first pass over everything takes nine seconds.
+QEMU multiplies its `downtime-limit`, 300 ms by default, by the bandwidth it measures. Once no more than that amount is left, it [stops the guest](https://github.com/qemu/qemu/blob/v11.2.0/migration/migration.c#L3494-L3502). A migration therefore finishes only if its floor is below the limit.
 
-The formula tells you which of these migrations finish, so cover the last column first.
+The guest in the table has the same 256 MiB of random writes and the same link. Its memory is 1 GiB, most of the rest still zero, which QEMU sends as a few bytes a page. The first pass takes nine seconds.
 
 | Writes a second | Floor | Limit | Three runs with QEMU |
 | --- | --- | --- | --- |
@@ -88,115 +90,116 @@ The formula tells you which of these migrations finish, so cover the last column
 | 12,000 | 2.5 s | 3.0 s | all moved, after 31 s |
 | 12,000 | 2.5 s | 5.0 s | all moved, after 12 s |
 
-A generous limit ends the migration early, but the guest is then down for the whole of it. With 3.0 seconds allowed the stop took 3.05, though more patience would have brought it close to 2.5.<Side>If it is `max-bandwidth` that holds the copy back, and not the wire, the stop is shorter than planned, because QEMU lifts that cap once the guest is stopped. Between two processes on one computer, the runs with a limit of 2.7 seconds were down for under 50 ms.</Side>
+A higher limit ends the migration earlier, but the guest is then down for the whole limit. With 3.0 seconds allowed the stop took 3.05, although more copying would have shortened it to nearly 2.5.<Side>The runs with a limit of 2.7 seconds were down for under 50 ms. Their copy was limited by `max-bandwidth` and not by the wire, and QEMU lifts that cap once the guest is stopped.</Side>
 
-When the guest wakes up elsewhere, the network still sends its traffic to the old port. QEMU therefore broadcasts a few frames from the guest's address on the new host, and [the switches learn the new port](/systems/networks/2-direct-links/switching) from those.
+After the move, QEMU broadcasts a few frames from the guest's address on the new host, so that [the switches learn the new port](/systems/networks/2-direct-links/switching).
 
 ### Uneven writes
 
-Now aim nine in ten of the 12,000 writes at one tenth of the pages. The rate is the same. Does the floor rise or fall?
+The floor is lower when the same number of writes falls on fewer pages. The busy pages are soon dirty again, and further writes to them add nothing. With nine in ten of the 12,000 writes aimed at one tenth of the pages, the amount left in QEMU settled near 2,950 pages, or 0.36 seconds of sending.
 
-It falls a long way. The busy pages are soon back on the list after each sending, and from then on every further write to them is free. In QEMU the amount left settled near 2,950 pages, which is 0.36 seconds of sending.
+With the default limit of 0.3 seconds all three runs were still copying after a minute. With 0.4 all three finished in 14 seconds. Real programs tend to write unevenly, so a migration that doesn't end may need only a slightly higher limit.
 
-That is just above the default limit. With 0.3 seconds all three runs were still copying after a minute, and with 0.4 all three were done in 14 seconds. Real programs tend to write like this, unevenly, so a migration that doesn't end may be missing very little.
+<span id="reading-remaining"></span>
 
-### Reading `remaining`
+### `remaining` and `expected-downtime`
 
-`query-migrate` tells you how much is left. This is what it said during one of the runs in the second row of the table.
+`query-migrate` reports the amount left as `remaining`.
 
 <Remaining />
 
-Eleven times the number comes down to 10 MB, and the migration looks about to end. It isn't, because QEMU doesn't see writes as they happen: it reads a log of them, and only when the pages it knows of have nearly run out. Between two looks `remaining` can only fall.
+Eleven times it falls to about 10 MB, close to the amount at which the migration would end, and jumps up again. QEMU reads the log of dirty pages only when the pages already listed have nearly run out, so between two reads `remaining` can only fall.
 
-What counts is the height it jumps back to. While that still shrinks from one jump to the next, waiting helps. Here it has stopped shrinking at 139 MB.
+More copying helps as long as each peak is lower than the one before. Here the peaks level off at 139 MB.
 
-`expected-downtime` in the same output is worked out from the last look, so it doesn't swing. It ended at 4.2 seconds in all three runs. That is a safe limit to set, and more than you need: with 2.0 seconds allowed the same guest showed 2.9, and with 2.7 it moved.
+`expected-downtime` in the same output is computed from the last read, so it doesn't swing. It ended at 4.2 seconds in all three runs. As a limit, that is safe but higher than necessary. With a limit of 2.0 seconds `expected-downtime` was 2.9, and with 2.7 the migration finished.
 
 <details>
-<summary>Why it says 4.2 seconds when the floor is 2.5</summary>
+<summary>Why `expected-downtime` is 4.2 seconds when the floor is 2.5</summary>
 
-On the map a write to a page that is still waiting is free. QEMU gets there only in part, because it [restarts the log a chunk at a time](https://github.com/qemu/qemu/blob/v11.2.0/migration/ram.c#L813), just before it sends the first page of the chunk. If the guest then writes to a page of that chunk that is still waiting, the page turns up at the next look and is sent a second time for nothing.
+In QEMU, unlike in the formula, a write to a page that is still waiting can add work. QEMU [restarts the log a chunk at a time](https://github.com/qemu/qemu/blob/v11.2.0/migration/ram.c#L813), just before it sends the first page of the chunk. A later write to a page of that chunk that is still waiting appears in the next read, and the page is sent a second time.
 
-A chunk is 1 GiB, more than all of the memory written here. In [a model of that rule](live-migration-experiments/late-log.mjs) one chunk gives 4.2 seconds, and memory spread over 8 chunks gives 2.7. On a large guest the jumps should therefore end close to the floor. A higher limit has the same effect, because QEMU then looks at the log earlier and more often. That is why the number fell to 2.9 with 2.0 seconds allowed.
+A chunk is 1 GiB, more than all of the memory written here. In [a model of that rule](live-migration-experiments/late-log.mjs) one chunk gives 4.2 seconds, and memory spread over 8 chunks gives 2.7. On a large guest the peaks should therefore level off close to the floor. A higher limit also lowers them, because QEMU then reads the log earlier and more often. That is why `expected-downtime` was only 2.9 with a limit of 2.0 seconds.
 
 </details>
 
-## Three ways under the floor
+<span id="three-ways-under-the-floor"></span>
 
-A migration that never ends has a floor above its limit. The three sliders under [the drawing of the two rates](#settle) are the ways to change that.
+## Making a migration converge
 
-- **Allow a longer stop.** With <Try on="settle" do="limit=3">3 seconds allowed</Try> the copy of the 256 MiB ends after 13. Your users pay for it with a stop as long as the limit.
-- **Widen the link.** The floor is a difference, so a small change in one term goes far. A quarter more bandwidth, <Try on="settle" do="link=40">40 MiB a second</Try>, takes it from 2.5 seconds to 0.9, and at <Try on="settle" do="link=48">48</Try> it is gone. Check QEMU's own cap before you blame the network: `max-bandwidth` is [128 MiB a second](https://github.com/qemu/qemu/blob/v11.2.0/migration/options.c#L48) by default, about one gigabit, whatever card you have.
-- **Slow the machine.** At <Try on="settle" do="writes=10000">10,000 writes a second</Try> the floor is 1.4 seconds, and below 8,192 there is none.
+A migration whose floor is above its limit never ends. Three quantities can be changed, the sliders of [the figure with the two rates](#settle).
 
-Try it on a machine of a realistic size. A database rewrites 8 GiB evenly, a million 4 KiB pages a second. The hosts have 25 Gbit/s between them, and QEMU has its defaults. Will it move, and what would you change?
+- **Allow a longer stop.** With <Try on="settle" do="limit=3">3 seconds allowed</Try> copying ends after 13, and the guest is down for 3.
+- **Increase the bandwidth.** The floor is a difference, so a small change in one term has a large effect. A quarter more bandwidth, <Try on="settle" do="link=40">40 MiB a second</Try>, lowers it from 2.5 seconds to 0.9, and at <Try on="settle" do="link=48">48</Try> there is none. QEMU's own cap, `max-bandwidth`, is [128 MiB a second](https://github.com/qemu/qemu/blob/v11.2.0/migration/options.c#L48) by default, about one gigabit, however fast the network card is.
+- **Slow the guest.** At <Try on="settle" do="writes=10000">10,000 writes a second</Try> the floor is 1.4 seconds, and below 8,192 there is none.
 
-<details>
-<summary>Work it out, then look</summary>
+Suppose a database rewrites 8 GiB evenly, a million 4 KiB pages a second, on hosts with 25 Gbit/s between them and QEMU's defaults. It writes the 2.1 million pages in 2.1 seconds. The default cap allows 32,768 pages a second, so sending them takes 64 seconds. The floor is 62 seconds, and the migration never ends.
 
-8 GiB is 2.1 million pages, as many as the database writes in 2.1 seconds. The default cap lets 32,768 pages a second through, so sending them takes 64 seconds and the floor is at 62. It will never move.
+Without the cap the link carries about 763,000 pages a second. The floor is then 2.75 − 2.10 = 0.65 seconds, still above the default limit. A limit of 0.8 seconds is enough, and so is slowing the database by a fifth, which gives a floor of 0.13.
 
-Without the cap the wire carries about 763,000 pages a second. That makes 2.75 − 2.10 = 0.65 seconds, about a hundred times better and still above 0.3. A limit of 0.8 seconds would do. So would slowing the database by a fifth, which brings the floor to 0.13.
+<span id="when-throttling-doesnt-slow-the-writes"></span>
 
-</details>
+## Throttling with `auto-converge`
 
-## When throttling doesn't slow the writes
+With `auto-converge` on, QEMU slows the guest itself. At each read of the log it compares the amount written again with the amount sent. The second time that the ratio is above one half, it [takes away 20% of the guest's CPU time](https://github.com/qemu/qemu/blob/v11.2.0/migration/ram.c). Every two more such reads take away another 10 points, up to 99%.
 
-QEMU can do the slowing itself. With `auto-converge` on, it compares, at each look, what was written again with what it sent. The second time that this is more than half, it [takes 20% of the guest's CPU time away](https://github.com/qemu/qemu/blob/v11.2.0/migration/ram.c). Every two more such looks take away another 10 points, up to 99%.
+On the test guest this had almost no effect. At 8,000 writes a second the throttle reached 90%, and the migration took 40 to 41 seconds, against 41 to 42 without it. At 12,000 it reached 99%, and two runs of three were still copying after 150 seconds. The third ended after 94.
 
-On this guest it had almost no effect. At 8,000 writes a second the throttle reached 90%, and the migration took 40 to 41 seconds, against 41 to 42 without it. At 12,000 it reached 99%, and two runs of three were still copying after 150 seconds. The third ended after 94.
+The throttle works on programs that write as fast as the CPU allows. The test program keeps to a schedule, and whenever it gets the CPU back it catches up on the writes it missed. A server whose requests arrive at a steady rate behaves the same, until it has too little CPU to keep up at all.
 
-The reason is in the program, which keeps to a schedule. It works out how many writes should be done by now, so whenever it gets the CPU back it makes up for those it missed.
+<span id="switch-first-copy-later"></span>
 
-A server whose requests arrive at a steady pace behaves the same, until so little CPU is left that it can't keep up at all. The throttle is meant for a program that writes as fast as the CPU lets it.
+## Post-copy
 
-## Switch first, copy later
+[**Post-copy**](https://kartikgopalan.github.io/projects/postcopy.html) has no floor, because it sends the memory after the switch. The guest is stopped, only its CPU and device state are sent, and it resumes on the new host with memory missing.
 
-The floor comes from copying memory that the machine is still changing on the old host. [**Post-copy**](https://kartikgopalan.github.io/projects/postcopy.html) turns the order round: stop the machine, send only its CPU and device state, and start it on the new host with memory missing.
+An access to a missing page [faults](/systems/operating-systems/memory/page-faults), and the page is fetched from the old host while the rest are being sent. Nothing is sent twice after the switch, so the rest of the move takes the same time however fast the guest writes.
 
-When it touches a page that isn't there, [it faults](/systems/operating-systems/memory/page-faults), and the page is fetched from the old host while the rest streams in. Nothing is sent twice after the switch, so the rest of the move takes the same time however fast the machine writes.
-
-QEMU usually makes a pass of pre-copy first and switches then. Done that way at 12,000 writes a second, the whole migration took 16 seconds, and QEMU reported 3 to 7 ms of downtime. The program inside kept its own count.
+QEMU usually makes a pass of pre-copy first and switches then. At 12,000 writes a second the whole migration then took 16 seconds, and QEMU reported 3 to 7 ms of downtime. The program's own count of its writes shows a much longer slow period. In the run below it made 260 writes in the 6.5 seconds after the switch.
 
 <Crawl />
 
-For six and a half seconds it got almost nothing done. About 53,000 pages were missing at the switch, and 6.5 seconds is what the link needs for them. Ending the pre-copy at that moment would have stopped the guest for just as long. With post-copy the same wait is spread over the page faults, and `downtime` doesn't count those.
+About 53,000 pages were missing at the switch, and the link needs 6.5 seconds for them. Pre-copy, stopped at that point, would have had a downtime just as long. Post-copy spreads the same wait over the page faults, which `downtime` doesn't count.
 
-Each fault took about a tenth of a second, because the page it asked for had to queue behind others in the same stream. The capability `postcopy-preempt` [gives such pages a channel of their own](https://github.com/qemu/qemu/blob/v11.2.0/docs/devel/migration/postcopy.rst), and it is off by default.
+Each fault took about a tenth of a second, because the requested page waited behind others in the same stream. The capability `postcopy-preempt`, off by default, [gives such pages a channel of their own](https://github.com/qemu/qemu/blob/v11.2.0/docs/devel/migration/postcopy.rst).
 
-This guest is also close to the worst case, with a single CPU that writes all over its memory. A machine stalls less if most of what it needs went over before the switch.
+This guest, with a single CPU that writes at random over its memory, is close to the worst case. A guest stalls less if most of the pages it needs were sent before the switch.
 
-Post-copy also gives up the way back. During pre-copy the old host has the whole machine, and a failure costs you only the migration. After the switch neither host has all of it. If the network breaks, QEMU pauses and can pick up again with `migrate-recover`. If either host dies, the machine is lost.
+During pre-copy the old host has the whole guest, and a failure ends only the migration. After the switch neither host has all of it. If the network breaks, QEMU pauses and can resume with `migrate-recover`. If either host dies, the guest is lost.
 
-| What you see | What to do |
+## Choosing a remedy
+
+| Observation | Remedy |
 | --- | --- |
-| `expected-downtime` levels off at a stop you can live with | Set the limit a little above it |
-| It levels off too high, and the wire isn't full | Raise `max-bandwidth` |
+| `expected-downtime` levels off at an acceptable stop | Set the limit a little above it |
+| It levels off higher, and the wire isn't full | Raise `max-bandwidth` |
 | The wire is full, and the writer is limited by CPU | `auto-converge` |
-| The wire is full, and the writer keeps a schedule | Post-copy, if a crawl and the risk are acceptable |
+| The wire is full, and the writer keeps a schedule | Post-copy, if the slow period and the risk are acceptable |
 
-## Finding the dots
+<span id="finding-the-dots"></span>
 
-On the map you see at once which dots have turned orange. KVM, the part of Linux that runs the guest's CPU, has to find out, and it can't afford to interrupt the guest at every write. Each interruption is an *exit*, [out of the guest and into the kernel](/systems/operating-systems/virtualization/cpu#what-the-program-never-saw). It has three ways to get by with fewer.
+## Dirty page tracking in KVM
 
-| | What a write costs the guest | What a look costs |
+KVM, the part of Linux that runs the guest's CPU, has to record which pages the guest writes. Interrupting every write would be too slow, because each interruption is an *exit* [out of the guest and into the kernel](/systems/operating-systems/virtualization/cpu#instructions-that-cause-a-vm-exit). Three mechanisms cause fewer exits.
+
+| | Cost of a write to the guest | Cost of reading the log |
 | --- | --- | --- |
-| **Write protection.** KVM [makes the pages read-only](/systems/operating-systems/virtualization/memory#when-the-host-acts-on-its-own) and marks a page in a bitmap when a write faults. | An exit at the first write to each page | Reading one bit for every page of the guest, written or not |
+| **Write protection.** KVM [makes the pages read-only](/systems/operating-systems/virtualization/memory#host-swapping-and-write-protection) and marks a page in a bitmap when a write faults. | An exit at the first write to each page | Reading one bit for every page of the guest, written or not |
 | **Page-modification logging.** The CPU itself appends the page's address to a list of 512. Intel, and [AMD since Linux 7.4](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/svm/svm.c) on CPUs that have it. | An exit when the list is full | Reading the same bitmap |
 | **Dirty ring.** KVM puts [each page into a ring](https://github.com/torvalds/linux/blob/v7.4/Documentation/virt/kvm/api.rst) that it shares with QEMU, one for each virtual CPU. | One of the two above, and an exit when the ring is full | Only the pages written |
 
-All three watch the CPU, but devices write to memory too. The kernel's vhost threads keep a log of their own, which QEMU merges with the rest. [A physical device handed to the guest](/systems/operating-systems/virtualization/io#give-the-guest-the-real-card) writes without KVM seeing any of it, so either the device or the IOMMU has to record its writes. If neither can, QEMU [takes every page as written](https://github.com/qemu/qemu/blob/v11.2.0/docs/devel/migration/vfio.rst), always, and the floor is the time to send all of the guest's memory.
+All three record only the CPU's writes, and devices write to memory too. The kernel's vhost threads keep a log of their own, which QEMU merges with the rest. [A physical device assigned to the guest](/systems/operating-systems/virtualization/io#device-assignment-with-vfio) writes without going through KVM, so either the device or the IOMMU has to record its writes. If neither can, QEMU [takes every page as written](https://github.com/qemu/qemu/blob/v11.2.0/docs/devel/migration/vfio.rst) at every read, and the floor is the time to send all of the guest's memory.
 
 <details>
 <summary>How the migrations were run</summary>
 
-[`rerun.py`](live-migration-experiments/rerun.py) starts two QEMU 8.2.2 processes on one computer and migrates a guest with 1 GiB of memory, one CPU and Linux 6.18 between them. In the guest, [`dirty-log.c`](live-migration-experiments/dirty-log.c) writes one byte to a random page of a 256 MiB buffer at a fixed rate, and prints its own count ten times a second. Every setting ran three times, and post-copy nine times. The results are in [`reruns.jsonl`](live-migration-experiments/reruns.jsonl).
+[`rerun.py`](live-migration-experiments/rerun.py) starts two QEMU 8.2.2 processes on one computer and migrates a guest with one CPU and Linux 6.18 between them. In the guest, [`dirty-log.c`](live-migration-experiments/dirty-log.c) writes one byte to a random page of a 256 MiB buffer at a fixed rate, and prints its count ten times a second. Every setting ran three times, and post-copy nine ([results](live-migration-experiments/reruns.jsonl)).
 
-There was no KVM on that computer, so QEMU emulated the CPU and tracked writes itself. The loop that copies, the check that stops the guest and the throttle are the same code either way.
+That computer had no KVM, so QEMU emulated the CPU and tracked writes itself. The copy loop, the check that stops the guest and the throttle are the same code either way.
 
-The link was either QEMU's own cap of 32 MiB a second, or [`relay.py`](live-migration-experiments/relay.py), which lets 32 MiB a second through and no more. The rows with 8,000 writes and with a limit of 3.0 seconds went through the relay, and so did the run in the post-copy drawing. Besides the first pass over the 1 GiB, QEMU's late reading of the log makes them longer than the map's.
+The link was either QEMU's own cap of 32 MiB a second, or [`relay.py`](live-migration-experiments/relay.py), which lets that much through. The rows with 8,000 writes and with a limit of 3.0 seconds used the relay, and so did the run in the post-copy figure. The migrations take longer than in the first figure because of the pass over the whole 1 GiB and because QEMU reads the log late.
 
-In two of the nine post-copy runs the guest never came back: one kernel panicked and one stayed silent. In four others its count of writes resumed 10 to 168 below the last one it had printed, which should not happen. That looks like a fault of post-copy under emulation, and the cause wasn't found. The length of the crawl was the same, 6.2 to 6.7 seconds, in the seven that came back.
+In two of the nine post-copy runs the guest never came back: one kernel panicked and one stayed silent. In four others its count of writes resumed 10 to 168 below the last one it had printed, which is an error. This looks like a fault of post-copy under emulation, but the cause wasn't found. The slow period lasted 6.2 to 6.7 seconds in all seven runs that came back.
 
 The throttling runs are older: [`run_mig.py`](live-migration-experiments/run_mig.py) with [`sweep.jsonl`](live-migration-experiments/sweep.jsonl), 27 migrations from 0 to 12,000 writes a second.
 

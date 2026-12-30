@@ -8,7 +8,7 @@ import { bodyHtml, sentence } from "./render.ts";
 define("vmi-accounts", (root) => {
   const body = part(root, "body");
   const said = part(root, "said");
-  let state: State = parse("12340 111");
+  let state: State = parse("12300 110");
   let held: number | null = null;
 
   const draw = () => {

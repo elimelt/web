@@ -19,8 +19,8 @@ export function detailHtml(k: number, i: number): string {
   const r = WALKS[k].reads[i];
   const { column } = place(i);
   const n = times(k, i);
-  const aim = r.who === "host" ? (column < 4 ? `finding the guest's level ${4 - column} entry` : "finding the page itself") : "one step of the guest's own walk";
-  const leads = r.who === "guest" ? (r.level > 1 ? "the guest's next table, by the guest's numbering" : "the page, by the guest's numbering") : r.level > 1 ? "the host's next table" : column < 4 ? "the page that holds the guest's entry" : "the page itself";
+  const aim = r.who === "host" ? (column < 4 ? `used to find the guest's level ${4 - column} entry` : "used to find the page itself") : "one step of the guest's walk";
+  const leads = r.who === "guest" ? (r.level > 1 ? "the guest-physical address of the guest's next table" : "the guest-physical address of the page") : r.level > 1 ? "the host's next table" : column < 4 ? "the page that holds the guest's entry" : "the page itself";
   return `Read ${i + 1}: the ${r.who}'s level ${r.level} entry, ${aim}. It holds <code>${hex(r.leads)}</code>, ${leads}. ${n > 1 ? `This address is read <b>${n} times</b> in the walk.` : "This address is read once."}`;
 }
 
@@ -43,5 +43,5 @@ export function render(): string {
   return `<fieldset class="nr-pick"><legend>Translate</legend>${NAMES.map((n, k) => `<label><input type="radio" name="nr-walk" value="${k}"${k ? "" : " checked"} disabled> ${n} <code>${hex(WALKS[k].va)}</code></label>`).join("")}</fieldset>
 <div data-part="grid">${gridHtml(0, null)}</div>
 <p class="nr-foot"><span data-part="score" aria-live="polite">${scoreHtml(0)}</span> <span class="nr-key"><i class="nr-host"></i> host's table <i class="nr-guest"></i> guest's table <i class="nr-again"></i> read before</span></p>
-<p class="nr-detail" data-part="detail" aria-live="polite">Each column is read downwards, the leftmost first.</p>`;
+<p class="nr-detail" data-part="detail" aria-live="polite">The reads go down each column, starting with the leftmost. Select an address to see what it holds and how often it is read.</p>`;
 }

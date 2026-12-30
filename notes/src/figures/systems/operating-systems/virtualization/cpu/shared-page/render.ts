@@ -9,11 +9,11 @@ const JOB: Record<Job, string> = {
 const CAUSE: Record<Cause, string> = { read: "read the clock", send: "send an interrupt", done: "mark it handled", halt: "halt", timer: "set a timer", arrive: "be interrupted" };
 
 export const SAY: Record<"usual" | Thing, string> = {
-  usual: "The usual arrangement of Linux on KVM. Move one thing across; the one before it goes back.",
-  clock: "The guest has to read a timer chip that QEMU emulates, and every look at the clock goes all the way out. The threads that take turns never ask for the time. Their kernel does, when it switches between them.",
-  eoi: "Whenever the guest has handled an interrupt, it marks it so in the interrupt controller. KVM plays that part, and now each mark takes an exit.",
-  wait: "An idle processor now goes round in a loop for a while before it halts. The halts are gone, and nothing is gained: the timer’s interrupt used to find the guest halted, and now it has to stop a running one.",
-  cpuid: "This one won’t move. The processor leaves the guest at every cpuid, whatever the two share.",
+  usual: "The usual configuration of Linux on KVM. Press an item to move it to the other side.",
+  clock: "The guest has to read a timer chip that QEMU emulates, so every clock read exits to QEMU. The kernel reads the clock each time it switches between the two threads.",
+  eoi: "The guest marks each interrupt it has handled in the interrupt controller. KVM emulates the controller, so each of these writes now takes an exit.",
+  wait: "An idle processor now loops for a while before it halts. Almost all halts are gone, but the total for the sleeps hardly changes, because the timer’s interrupt now has to stop a running guest.",
+  cpuid: "This item can’t be moved. The processor leaves the guest at every cpuid, even if both sides share memory.",
 };
 
 export function board(moved: Thing | null): string {
@@ -38,9 +38,9 @@ export function bars(run: Run): string {
 }
 
 export function render(): string {
-  return `<div class="cs-sides"><b>Only the hypervisor has it</b><b>The guest can reach it</b></div>
+  return `<div class="cs-sides"><b>Held by the hypervisor</b><b>Within the guest’s reach</b></div>
 <ul class="cs-board" data-part="board">${board(null).replaceAll("<button ", "<button disabled ")}</ul>
 <p class="cs-say" data-part="say" aria-live="polite">${SAY.usual}</p>
 <ul class="cs-bars" data-part="bars">${bars("usual")}</ul>
-<p class="cs-key"><span><i class="cs-kvm"></i> exits that KVM dealt with</span><span><i class="cs-out"></i> went on to QEMU</span><span><i class="cs-was"></i> the usual count</span></p>`;
+<p class="cs-key"><span><i class="cs-kvm"></i> exits handled by KVM</span><span><i class="cs-out"></i> exits handled by QEMU</span><span><i class="cs-was"></i> the usual count</span></p>`;
 }

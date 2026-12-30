@@ -1,5 +1,5 @@
 // Browser side of the map: the copy runs in real time until the reader stops
-// the machine, and the stop lasts as long as it would.
+// the guest, and the stop lasts as long as it would.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { Copy, END, SENT, WAITING, pause } from "./model.ts";
