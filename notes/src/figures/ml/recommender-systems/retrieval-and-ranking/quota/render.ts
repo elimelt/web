@@ -29,10 +29,10 @@ export function render(): string {
   const first = Math.round(data.pop[0] * 1000) / 10;
   const guesses = GUESSES.map((g) => `<circle class="rq-guess" data-g="${g}" cx="${f(x(10))}" cy="${f(y(g))}" r="4.2"/>`).join("");
   return `<p class="rq-title">Readers shown their next book</p>
-<p class="rq-ask" aria-live="polite" data-ten="${Math.round(data.recent[1] * 100)}">Fifty places take it from 15 to 22. And ten places? ${GUESSES.map((g) => `<button type="button" value="${g}">${g}</button>`).join(" ")}</p>
+<p class="rq-ask" aria-live="polite" data-ten="${Math.round(data.recent[1] * 100)}">Fifty places take it from 15 to 22. And ten places? Guess, and the line appears. ${GUESSES.map((g) => `<button type="button" value="${g}">${g}</button>`).join(" ")}</p>
 <svg viewBox="0 0 ${W} ${BOTTOM + 18}" role="img" aria-label="With no second source ${first}% of readers are shown their next book. Giving 25 of 200 places to books like the last few raises that to ${(data.recent[2] * 100).toFixed(0)}%; bestsellers only lower it">
 <g class="rq-grid">${grid}${ticks}</g>${line("pop")}${line("recent")}${guesses}
-<text class="rq-name rq-nr" x="${f(x(112))}" y="${f(at("recent", 100) - 9)}">like the last few books</text>
+<text class="rq-name rq-nr" x="${f(x(50) - 3)}" y="${f(at("recent", 50) - 7)}">like the last few books</text>
 <text class="rq-name rq-np" x="${f(x(112))}" y="${f(at("pop", 100) - 9)}">bestsellers</text></svg>
 <p class="rq-axis">places, of 200, taken from long-term taste and given to a second source</p>`;
 }

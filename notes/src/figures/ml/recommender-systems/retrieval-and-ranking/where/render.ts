@@ -77,7 +77,7 @@ export function render(): string {
   const dots = readers
     .map((r, i) => {
       const b = bin(r, START);
-      return `<circle class="rw-d${b}${i === FIRST ? " rw-on" : ""}" data-i="${i}" cx="${f(slot(i).x)}" cy="${f(slot(i).y)}" r="3.3" style="--b:${b}"/>`;
+      return `<circle class="rw-d${b}${i === FIRST ? " rw-on" : ""}" data-i="${i}" cx="${f(slot(i).x + b * 100)}" cy="${f(slot(i).y)}" r="3.3"/>`;
     })
     .join("");
   const names = ["lost at retrieval", "lost at ranking", "shown"];

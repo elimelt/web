@@ -11,6 +11,8 @@ define("rr-where", (root) => {
   let who = FIRST;
   const svg = root.querySelector("svg")!;
   const dots = [...root.querySelectorAll<SVGCircleElement>("[data-i]")];
+  // drawn in their first bin; --b says how many bins to move from there
+  const home = readers.map((r) => bin(r, START));
   const radios = [...root.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
 
   const tell = () => {
@@ -25,7 +27,7 @@ define("rr-where", (root) => {
     dots.forEach((d, i) => {
       const b = bin(readers[i], s);
       d.setAttribute("class", `rw-d${b}${b !== before[i] ? " rw-moved" : ""}`);
-      d.style.setProperty("--b", String(b));
+      d.style.setProperty("--b", String(b - home[i]));
     });
     part(root, "dots").classList.toggle("rw-changed", readers.some((r, i) => bin(r, s) !== before[i]));
     said(c).forEach((t, b) => (part<HTMLOutputElement>(root, `n${b}`).value = t));
@@ -45,7 +47,7 @@ define("rr-where", (root) => {
     const y = ((e.clientY - box.top) / box.width) * 300;
     let best = 8;
     dots.forEach((d, i) => {
-      const gap = Math.hypot(Number(d.getAttribute("cx")) + bin(readers[i], s) * 100 - x, Number(d.getAttribute("cy")) - y);
+      const gap = Math.hypot(Number(d.getAttribute("cx")) + (bin(readers[i], s) - home[i]) * 100 - x, Number(d.getAttribute("cy")) - y);
       if (gap < best) [best, who] = [gap, i];
     });
     tell();

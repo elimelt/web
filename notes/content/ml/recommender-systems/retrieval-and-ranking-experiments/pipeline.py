@@ -15,8 +15,11 @@ Rankers   ease     EASE, lambda 200
 
 Three runs: each has its own ALS seed, training readers and LightGBM seed.
 
-Usage: python pipeline.py RATINGS_CSV WORK_DIR RESULTS_DIR SEED   (0, 1, 2)
-WORK_DIR gets large files (about 1 GB), RESULTS_DIR gets pipeline-SEED.json.
+Usage: python pipeline.py RATINGS_CSV WORK_DIR RESULTS_DIR SEED [FACTORS]
+SEED is 0, 1 or 2. WORK_DIR gets large files (about 1 GB), RESULTS_DIR gets
+pipeline-SEED.json. With FACTORS (256 in the note) only the two sets of 200 with
+and without the recent source are run, as a check with a stronger ALS model, and
+the results go to pipeline-SEED-FACTORS.json.
 """
 import json, os, sys
 import numpy as np
@@ -28,6 +31,9 @@ import common
 
 RATINGS, WORK, OUT = sys.argv[1:4]
 seed = int(sys.argv[4])
+factors = int(sys.argv[5]) if len(sys.argv) > 5 else 64
+check = factors != 64
+tag = f"{seed}-{factors}" if check else f"{seed}"
 os.makedirs(WORK, exist_ok=True)
 N_TRAIN, CHUNK, HALF = 6000, 500, 2.0
 QUOTAS = [10, 25, 100, 150, 200]  # 0 and 50 are the sets als,200 and pop,200 / recent,200
@@ -106,6 +112,8 @@ for k in (50, 200, 1000):
 for src in ("pop", "recent"):
     for q in QUOTAS:
         SETS[f"{src}-q{q}"] = (src, 200, q)
+if check:
+    SETS = {n: SETS[n] for n in ("als,200", "recent,200")}
 
 
 def collect(us, U, V, with_all, rng):
@@ -160,9 +168,9 @@ def place(score, flag, Y, idx, n):
     return p
 
 
-f = os.path.join(WORK, f"als{seed}.npz")
+f = os.path.join(WORK, f"als{tag}.npz")
 if not os.path.exists(f):
-    m = AlternatingLeastSquares(factors=64, regularization=0.1, alpha=5.0, iterations=15,
+    m = AlternatingLeastSquares(factors=factors, regularization=0.1, alpha=5.0, iterations=15,
                                 random_state=seed, num_threads=2)
     m.fit(train, show_progress=False)
     np.savez(f, U=np.array(m.user_factors), V=np.array(m.item_factors))
@@ -172,7 +180,8 @@ tr = np.sort(rng.choice(np.setdiff1d(np.nonzero(held >= 0)[0], ev), N_TRAIN, rep
 F, Y, G, M, A, _ = collect(tr, U, V, 500, rng)
 idx = np.repeat(np.arange(len(G)), G)
 models = {n: fit(F, Y, idx, len(G), M[:, j], seed) for j, n in enumerate(SETS)}
-models["all"] = fit(F, Y, idx, len(G), A, seed)
+if not check:
+    models["all"] = fit(F, Y, idx, len(G), A, seed)
 del F, Y, M, A
 print("seed", seed, "rankers fitted", flush=True)
 F, Y, G, M, _, ranks = collect(ev, U, V, None, rng)
@@ -187,6 +196,10 @@ for j, name in enumerate(SETS):
                          "trained": float(((t >= 0) & (t < 10)).mean())}
     print(seed, name, {k: round(v, 4) for k, v in run["sets"][name].items()}, flush=True)
 del F, Y, M
+if check:
+    run.update(factors=factors, als_alone=float((ranks["als"] < 10).mean()))
+    json.dump(run, open(os.path.join(OUT, f"pipeline-{tag}.json"), "w"), indent=1)
+    sys.exit()
 # every unseen book, no retrieval at all
 hit = 0
 for c in range(0, n, 250):
