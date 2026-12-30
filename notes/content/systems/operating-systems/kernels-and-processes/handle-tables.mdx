@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "A log file comes out garbled because of how its program was started. The cause lies between a file descriptor and its file: three places each keep part of what is known about an open file, and the place decides who sees a change."
+description: "File descriptors, the open file descriptions they point to, and the state each level keeps. Covers redirection order, inheritance across `fork`, access rights, and the same structures in xv6 and Windows."
 sources:
   - title: open(2), Linux manual page
     url: https://man7.org/linux/man-pages/man2/open.2.html
@@ -34,7 +34,9 @@ sources:
     type: lecture
 ---
 
-A program writes `one`, then `ERROR`, then `two`. Run it as `both >log 2>log` and the log says `ERROtwo`.
+Unix keeps the state of an open file at two levels. Each process has a table of **file descriptors**, the numbers by which it names its open files, and each slot in the table points to an **open file description**. The description, created by `open`, stores the position (the byte where the next read or write starts) and what the file was opened for.
+
+Descriptors that point to one description share its position. If they lead to the same file through separate descriptions, their writes can overwrite each other. The program `both` writes to descriptor 1, the normal output, and descriptor 2, the errors:
 
 <Listing id="both" file="handle-tables-experiments/both.c" lines="4-8" />
 
@@ -47,50 +49,44 @@ ERROR
 two
 ```
 
-The two commands each send 1, the normal output, and 2, the errors, to the same file, and no write fails. What differs is how many positions the kernel keeps for `log`.
+No write fails in either command. `2>log` opens `log` a second time, which creates a description at byte 0. `2>&1` copies the pointer in slot 1 into slot 2 and opens nothing.
 
-## Two arrows or one
+<span id="two-arrows-or-one"></span>
 
-The numbers 1 and 2 are **file descriptors**. A program names an open file by such a number, and the kernel looks it up in the handle table, which [belongs to the process](/systems/operating-systems/kernels-and-processes/processes). From there to the bytes there are three stops:
+## Shared and separate positions
 
-- The **slot** with that number holds an arrow, a pointer.
-- The **open file description** it points to is made by `open`. It holds the position, which is the byte where the next read or write starts, and what the file was opened for.
-- The **file** holds the bytes, however many descriptions point to it.
-
-`2>log` tells the shell to open `log` a second time, and a new description starts at byte 0. `2>&1` opens nothing. It copies the arrow in slot 1 into slot 2.
-
-Below is the first command after its three writes, in a directory where `log` already held the word `old`. The rounded boxes are descriptions, each with an arrow to the byte where its next write goes. The crossed-out letters were written over.
-
-Can you keep all three words in `log` with redirections that still open it twice?
+The figure shows the first command after its three writes, in a directory where `log` already held the word `old`. The slots are the table of [the process](/systems/operating-systems/kernels-and-processes/processes). The rounded boxes are descriptions, each with an arrow to the byte where its next write goes. The crossed-out letters were overwritten.
 
 <RedirectLine id="line" />
 
-<Try on="line" do=">log 2>log @1">After `one`</Try>, slot 1's position is 4. Slot 2 has a position of its own, still 0, and <Try on="line" do=">log 2>log @2">`ERROR` lands on top of `one`</Try>. Then <Try on="line" do=">log 2>log">`two` starts at byte 4</Try> and covers the end of `ERROR`.
+<Try on="line" do=">log 2>log @1">After `one`</Try>, slot 1's position is 4. Slot 2's own position is still 0, and <Try on="line" do=">log 2>log @2">`ERROR` overwrites `one`</Try>. Then <Try on="line" do=">log 2>log">`two` starts at byte 4</Try> and overwrites the end of `ERROR`.
 
-<Try on="line" do=">log 2>&1">With `>log 2>&1`</Try>, both slots lead to one description. Each write starts where the last one stopped, whichever number it came through.<Side>`2>/dev/stdout` looks like another spelling of `2>&1`. On Linux it opens the file anew, and the log says `ERROtwo` again.</Side>
+<Try on="line" do=">log 2>&1">With `>log 2>&1`</Try>, both slots point to one description. Each write starts where the last one stopped, whichever descriptor it used.<Side>`2>/dev/stdout` is not equivalent to `2>&1`. On Linux it opens the file anew, and the log says `ERROtwo` again.</Side>
 
-The way to open `log` twice and lose nothing is <Try on="line" do=">>log 2>>log">`>>log 2>>log`</Try>. A description opened for append goes to the end of the file as part of every write, and the end is the same for both.<Side>On NFS the client [has to do it in two steps](https://man7.org/linux/man-pages/man2/open.2.html), and another writer can get in between.</Side> <Try on="line" do=">log 2>>log">One `>>` isn't enough</Try>: slot 1 then still trusts its own position, and `two` lands on `ERROR`.
+<Try on="line" do=">>log 2>>log">`>>log 2>>log`</Try> also keeps all three words, although it opens `log` twice. A description opened for append goes to the end of the file as part of every write, and the end is the same for both.<Side>On NFS the client [has to do it in two steps](https://man7.org/linux/man-pages/man2/open.2.html), and another writer can get in between.</Side> <Try on="line" do=">log 2>>log">With append on slot 2 only</Try>, slot 1 still writes at its own position, and `two` overwrites part of `ERROR`.
 
 ## The order of redirections
 
-Swap the parts of `>log 2>&1`, and <Try on="line" do="2>&1 >log">`ERROR` goes to the terminal</Try>. The shell works from left to right. `2>&1` copies the arrow that slot 1 holds at that moment, which leads to the terminal. `>log` then gives slot 1 a new arrow, and slot 2 keeps the old one.
+The shell applies redirections from left to right, so with <Try on="line" do="2>&1 >log">`2>&1 >log`</Try>, `ERROR` goes to the terminal. `2>&1` copies the pointer that slot 1 holds at that moment. `>log` then gives slot 1 a new pointer, and slot 2 keeps the old one.
 
-Read `2>&1` as “2 gets what 1 has now”, not as “2 goes where 1 goes”. The order that looked like a mistake is then a way to pick out the errors:
+This order can be used to process the errors alone:
 
 ```text
 $ ./both 2>&1 >/dev/null | tr A-Z a-z
 error
 ```
 
-The shell puts the pipe into slot 1 before it looks at the redirections. `2>&1` copies the pipe to slot 2, and `>/dev/null` takes it out of slot 1.
+The shell first puts the pipe into slot 1. `2>&1` copies it to slot 2, and `>/dev/null` replaces it in slot 1.
 
-## Why the slot doesn't keep the position
+<span id="why-the-slot-doesnt-keep-the-position"></span>
 
-In early Unix the process did keep the position of each file it had opened. Dennis Ritchie [tells how that failed](https://cseweb.ucsd.edu/~ricko/CSE80/Evolution_Unix_hist.html): a script with two commands, `ls` and `who`, was run with its output going to a file, and the output of `who` was written over that of `ls`.
+## Why the position is kept outside the process
 
-A shell runs each command in a child, and [`fork` gives the child a copy](/systems/operating-systems/kernels-and-processes/3-the-programming-interface) of the table. `ls` moved the position in its own copy and exited. `who` got the next copy from the shell, where the position was still 0.
+Early Unix kept the position of each open file in the process. Dennis Ritchie [describes the fault this caused](https://cseweb.ucsd.edu/~ricko/CSE80/Evolution_Unix_hist.html): a script with two commands, `ls` and `who`, ran with its output going to a file, and `who` overwrote the output of `ls`.
 
-The repair was a table of positions that belongs to no process, and that is where the description comes from. `fork` now copies arrows and makes no new descriptions. If a child writes the first 6 bytes to descriptor 3, its parent's next write to 3 starts at byte 6.
+A shell runs each command in a child, and [`fork` gives the child a copy](/systems/operating-systems/kernels-and-processes/3-the-programming-interface) of the table. `ls` moved the position in its own copy and exited. `who` got a new copy from the shell, where the position was still 0.
+
+The fix was a table that belongs to no process, whose entries are the open file descriptions. `fork` now copies only pointers. If a child writes the first 6 bytes to descriptor 3, its parent's next write to 3 starts at byte 6.
 
 ```text
 $ { ./both; ./both; } >log 2>&1; wc -l <log
@@ -101,20 +97,20 @@ $ ./both >log 2>&1; ./both >log 2>&1; wc -l <log
 
 The braces make the shell open `log` once, for both programs. Without them it opens `log` twice, and `>` empties the file each time.
 
-## Which change shows where
+<span id="which-change-shows-where"></span>
 
-Here `cat` fails because of a program that has already ended:
+## State kept in the slot, the description and the file
+
+Non-blocking mode belongs to the description, so a program can change it for the others that share it, and the change outlasts the program. Here `nonblock` makes reads of descriptor 0 fail, instead of waiting, when there is nothing to read. It then exits, and `cat` fails:
 
 ```text
 $ sleep 1 | { ./nonblock; cat; }
 cat: -: Resource temporarily unavailable
 ```
 
-`nonblock` makes a single request and exits: reads of descriptor 0 should fail, instead of waiting, when there is nothing to read. Where must the kernel have noted that for `cat` to run into it?
+A terminal can be left in this state too, because a shell shares one description of it with every program it starts.
 
-It can't be the slot, because the table of `nonblock` is gone. It is the description, since the shell gave both programs an arrow to the same one. Your terminal can be left in this state too, because your shell shares one description of it with everything you start.
-
-To place the other facts, change each one through a descriptor and [look for the change](handle-tables-experiments/levels.txt) through three more: a duplicate made with `dup`, the copy in a child, and a second `open` of the same path.
+The table shows [where each property is kept](handle-tables-experiments/levels.txt). Each was changed through one descriptor and checked through three others: a duplicate made with `dup`, the copy in a child, and a second `open` of the same path.
 
 | Kept in | What | seen in a `dup` | in a child | in a second `open` |
 | --- | --- | --- | --- | --- |
@@ -122,14 +118,11 @@ To place the other facts, change each one through a descriptor and [look for the
 | description | position, append, non-blocking | yes | yes | no |
 | file | contents, size, permissions | yes | yes | yes |
 
-The columns for `dup` and the child agree because both hold the same thing, another arrow to the same description.
+A `dup` and a child agree because both hold a pointer to the same description.
 
-A server was started with `server >log`, the log has grown to a gigabyte, and you empty it with `: >log`. Where does the server's next line go?
+### Emptying a log that a server has open
 
-<details>
-<summary>Where it goes, and what the file looks like then</summary>
-
-A gigabyte into the file. The size belongs to the file and is now 0, but the position belongs to the server's description, which you never touched. What lies in between reads as zeros. Here `both` is the server, with 8 bytes in place of the gigabyte and `tr` showing zeros as dots:
+Suppose a server was started with `server >log` and the log is emptied with `: >log`. The size belongs to the file and becomes 0. The position belongs to the server's description and doesn't change, so the next line starts there and the bytes before it read as zeros. Here `both` is the server, and `tr` shows zeros as dots:
 
 ```text
 $ { ./both; : >log; ./both; } >log 2>/dev/null
@@ -138,13 +131,13 @@ $ tr '\0' . <log
 two
 ```
 
-Had the server been started with `>>log`, its next line would go to the end, which is now byte 0. Deleting the log is no way out either: [the space stays taken](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview) as long as the server has the file open.
+If the server had been started with `>>log`, its next line would go to the end, which is now byte 0. Deleting the log doesn't free the space either: [it stays allocated](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview) as long as the server has the file open.
 
-</details>
+<span id="a-name-only-you-can-use"></span>
 
-## A name only you can use
+## Handles are private to a process
 
-Why does the first `open` in a program return 3? It takes the lowest free slot, and a shell starts every program with 0, 1 and 2 filled. Empty slot 0 first, and the answer changes:
+`open` returns the lowest free slot. A shell starts every program with 0, 1 and 2 filled, so the first `open` returns 3, or 0 if slot 0 is empty:
 
 ```text
 $ ./first
@@ -153,13 +146,13 @@ $ ./first <&-
 0
 ```
 
-A program started with slot 2 empty is worse off. The first file it opens becomes number 2, and its error messages are written into that file.
+If only slot 2 is empty, the first file opened becomes number 2, and the program's error messages are written into it.
 
-Outside its process the number means nothing, since your 3 and mine are slots in different tables. Such a private name is called a **handle**, and the table a handle table. A program can try every number and will reach only what is in its own table. The rest fail with `EBADF`.
+A number has no meaning outside its process, because each process has its own table. Such a private name is called a **handle**, and the table a handle table. A program can reach only what is in its own table; other numbers fail with `EBADF`.
 
-An open file gets into another process only through the kernel, which copies the arrow. Usually that happens at `fork`, or when a program [sends a descriptor through a Unix socket](https://man7.org/linux/man-pages/man7/unix.7.html).
+Only the kernel can put an open file into another process, by copying the pointer. Usually that happens at `fork`, or when a program [sends a descriptor through a Unix socket](https://man7.org/linux/man-pages/man7/unix.7.html).
 
-The arrow brings a permission with it. `open` [compares the file's permissions with the user once](/systems/security/overview#after-open-nobody-reads-the-mode-again), and notes in the description whether it was opened to read, to write or both. Later changes to the permissions stop the next `open`, but not the next write:
+The receiving process gets the access rights of the description. `open` [compares the file's permissions with the user once](/systems/security/overview#after-open-nobody-reads-the-mode-again), and records in the description whether the file was opened to read, to write or both. Later changes to the permissions stop the next `open`, but not the next write:
 
 ```text
 $ { chmod 000 log; echo still writing; } >log
@@ -169,9 +162,11 @@ $ chmod 600 log; cat log
 still writing
 ```
 
-The description lives until nothing refers to it. Usually that is when the last slot lets go of it. But a descriptor on its way through a socket counts too, and so does [a file mapped into memory](https://man7.org/linux/man-pages/man2/mmap.2.html), which stays readable after its descriptor is closed.
+The description exists until nothing refers to it, usually when the last slot that points to it is closed. A descriptor on its way through a socket also counts as a reference, and so does [a file mapped into memory](https://man7.org/linux/man-pages/man2/mmap.2.html), which stays readable after its descriptor is closed.
 
-## The same table in xv6 and Windows
+<span id="the-same-table-in-xv6-and-windows"></span>
+
+## Handle tables in xv6 and Windows
 
 In xv6, a small Unix for teaching, a process has [16 slots](https://github.com/mit-pdos/xv6-public/blob/master/param.h), and all processes together share 100 of these:
 
@@ -187,20 +182,20 @@ struct file {
 };
 ```
 
-This is [the whole description](https://github.com/mit-pdos/xv6-public/blob/master/file.h). `ref` counts the arrows to it, `off` is the position, and `ip` points to the file. Linux has [the same fields and more](https://github.com/torvalds/linux/blob/v7.4/include/linux/fs.h#L1260), and makes the structures as they are needed.
+This is [the whole description](https://github.com/mit-pdos/xv6-public/blob/master/file.h). `ref` counts the pointers to it, `off` is the position, and `ip` points to the file. Linux has [the same fields and more](https://github.com/torvalds/linux/blob/v7.4/include/linux/fs.h#L1260), and allocates the structures as they are needed.
 
-Windows has one table per process for objects of every kind: files, but also processes, threads and events. For a file, the slot leads to a file object that keeps the position, and [duplicates share it](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-duplicatehandle).
+Windows has one table per process for files, processes, threads, events and every other kind of object. For a file, the slot points to a file object that keeps the position, and [duplicates share it](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-duplicatehandle).
 
-The rights, though, are kept one stop earlier, in the slot and not in the object. `DuplicateHandle` therefore takes the rights that the copy should have. You can read and write a file and give another program a handle that only reads it, at the same position. With `dup`, every copy can do what the first one could. To hand over less on Unix, open the file again, and accept that the new description has its own position.
+Windows keeps the access rights in the slot instead of the object, so `DuplicateHandle` takes the rights that the copy should have. A program that can read and write a file can give another program a handle that only reads it, at the same position. With `dup`, every copy has the rights of the first. Passing on fewer rights on Unix takes a new `open`, whose description has its own position.
 
-Windows drivers can also make handles that [only kernel code can use](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/object-handles). How long an object lives when both handles and the kernel's own pointers lead to it is a question of [two counts](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts).
+Drivers can also make handles that [only kernel code can use](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/object-handles). An object that both handles and the kernel's own pointers refer to is kept alive by [two counts](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts).
 
 <details>
 <summary>How this was checked</summary>
 
-- **Commands.** [`demo.sh`](handle-tables-experiments/demo.sh) runs every command line on this page in dash as an ordinary user. [Its output](handle-tables-experiments/demo.txt) is from Linux 6.18 with coreutils 9.4. There `/dev/stdout` is written as `/proc/self/fd/1`, the file it links to.
-- **The figure** computes its drawing. A test compares it with [what dash left in the files](handle-tables-experiments/redirects.json) for all 14,425 lists of up to three out of 24 redirections, recorded by [`redirects.py`](handle-tables-experiments/redirects.py). Dash refuses 4,302 of them, and so does the figure. Among the rest, only one shared description or two that append kept the three words whole in `log`.
+- **Commands.** [`demo.sh`](handle-tables-experiments/demo.sh) runs every command line shown here in dash as an ordinary user. [Its output](handle-tables-experiments/demo.txt) is from Linux 6.18 with coreutils 9.4. There `/dev/stdout` is written as `/proc/self/fd/1`, the file it links to.
+- **The figure** computes its drawing. A test compares it with [what dash left in the files](handle-tables-experiments/redirects.json) for all 14,425 lists of up to three out of 24 redirections, recorded by [`redirects.py`](handle-tables-experiments/redirects.py). Dash rejects 4,302 of them, and so does the figure. Among the rest, only one shared description or two that append kept the three words whole in `log`.
 - **The table** is the output of [`levels.py`](handle-tables-experiments/levels.py), which makes each change on a regular file.
-- **Windows** was read about, not tested.
+- **Windows** behaviour is taken from its documentation and was not tested.
 
 </details>

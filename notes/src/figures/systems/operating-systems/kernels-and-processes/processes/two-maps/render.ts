@@ -8,7 +8,7 @@ type Place = "stack" | "library" | "heap" | "data" | "handler";
 interface Region { name: string; holds: string; at?: Place; cls: string }
 
 const REGIONS: Region[] = [
-  { name: "kernel", holds: "out of reach", cls: "tm-kernel" },
+  { name: "kernel", holds: "not accessible", cls: "tm-kernel" },
   { name: "stack ↓", holds: "a local variable", at: "stack", cls: "tm-tall" },
   { name: "", holds: "", cls: "tm-gap" },
   { name: "libraries, mapped files", holds: "printf", at: "library", cls: "" },
