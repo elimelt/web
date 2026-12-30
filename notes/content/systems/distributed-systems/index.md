@@ -7,24 +7,19 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Overview of the distributed systems notes, from ordering and consistency to replication, consensus, and scalable services.
-sources:
-  - title: "Large Scale Distributed Deep Networks"
-    url: https://papers.neurips.cc/paper/4687-large-scale-distributed-deep-networks.pdf
-    type: paper
+description: "What several machines can still promise together when any of them may stop and any message may be late or lost, in five groups of notes and the order to read them in."
 ---
 
-No machine in a distributed system can observe the whole system at once. The machines communicate over a network and coordinate to provide a service, and the central question in their design is how to maintain useful global behavior under that limitation.
+A machine knows about the others only what messages have told it, and a message describes a moment that has already passed. What can a group of such machines still promise, when any of them may stop and any message may get lost?
 
-A suggested reading order begins with [[systems/distributed-systems/foundations/clocks|clocks]], then [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|event ordering]], then [[systems/distributed-systems/replication-and-consistency/consistency|consistency]]. Together they supply the vocabulary of the replication and consensus notes.
+If the subject is new to you, begin with [[systems/distributed-systems/foundations/RPC|one call to one other machine]]. It needs no other note, and the doubt it leaves, whether the work was done, comes back in many of the others.
 
-System-building patterns such as [[systems/distributed-systems/replication-and-consistency/primary-backup|primary backup]], [[systems/distributed-systems/scaling/sharding|sharding]], and [[systems/distributed-systems/scaling/load-balancing|load balancing]] build on that vocabulary, as does consensus, in [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos introduction]] and [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]].
+- [[systems/distributed-systems/foundations/index|What can one machine find out about another?]] It can't always know whether a job was done, which of two events came first, or who is still running. The other groups draw on this one.
+- [[systems/distributed-systems/replication-and-consistency/index|What may a reader see while copies differ?]] Here you choose between waiting for the newest value and putting up with an older one, or with two at once.
+- [[systems/distributed-systems/consensus-and-commit/index|How does a group reach one decision?]] Choosing who takes over from a dead leader is such a decision, so this follows well on the copies.
+- [[systems/distributed-systems/scaling/index|How do more machines get more done?]] These notes divide the requests, the reads and the data, and count what has to move when a server is added.
+- [[systems/distributed-systems/case-studies/index|What did real systems give up?]] Google's and Amazon's storage promises less than you might expect, and each paper says why. Read these last, because they use ideas from the other groups.
 
-## Sections
+To see how several servers keep one log, go straight to [[systems/distributed-systems/consensus-and-commit/raft|Raft]], which doesn't require Paxos. If a store gave you an odd answer, [[systems/distributed-systems/replication-and-consistency/consistency|the consistency models]] name the promise that would have ruled it out.
 
-- [[systems/distributed-systems/foundations/index|Foundations]]: RPC, clocks and event ordering, global snapshots, mutual exclusion, and failure detection
-- [[systems/distributed-systems/consensus-and-commit/index|Consensus and atomic commit]]: Paxos, systems built on it, and two-phase commit
-- [[systems/distributed-systems/replication-and-consistency/index|Replication and consistency]]: primary-backup, consistency models, CRDTs, disconnected operation, and cache coherence
-- [[systems/distributed-systems/scaling/index|Scaling services]]: load balancing, sharding, and web service architectures
-- [[systems/distributed-systems/case-studies/index|Case studies]]: the Google File System, Bigtable, and Dynamo
-- Related: [[ml/training-systems/index|ML training systems]], [[systems/databases/index|databases]]
+Transactions, indexes and crash recovery on one machine belong to [[systems/databases/index|databases]]. Spreading the training of one model over many GPUs has [[ml/training-systems/index|a section of its own]].
