@@ -8,7 +8,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "A file is opened eight ways and four BPF sensors log what they see. Why a monitor misses an event or gives it the wrong name, which hook answers which question, when events are lost, and what a quiet log proves."
+description: "What BPF sensors at system call entry and at a kernel hook log when one file is opened eight ways: missed calls, the race on the path name, and unloaded pages. Also which hook answers which question, how events are lost, and when an empty log is evidence."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -36,60 +36,72 @@ sources:
     type: documentation
 ---
 
-A program opened the same file eight times, each time in another way. The sensor watching it, a small [BPF program](/systems/operating-systems/ebpf/overview) of the kind that security monitors are built from, runs whenever a process enters `openat`. It wrote down the file's full name once.
+Security monitors can log file opens with a small [BPF program](/systems/operating-systems/ebpf/overview), here called a sensor, that runs whenever a process enters the `openat` system call. The kernel hasn't looked up the file at that point, so the sensor can log only the name in the request. The file that the kernel then opens can have another name, and an open that doesn't use `openat` isn't logged.
 
-The file is `/srv/secret`. Three more sensors watched the same eight opens. Pick one, mark the opens you think it will still miss or misname, and then look at its log.
+In a test, a program opened `/srv/secret` in eight ways under each of four sensors. The sensor on `openat` logged the file's full name for <Try on="log" do="openat">one of the eight opens</Try>. A sensor on `security_file_open`, which runs after the kernel has found the file, logged it for <Try on="log" do="file_open">all eight</Try>. Select a sensor to see its log.
 
 <OpenLog id="log" />
 
-## The log holds the request
+<span id="the-log-holds-the-request"></span>
 
-Here is the first sensor. `new_event` finds room for a line in a buffer that another program reads.
+## Sensors at system call entry
+
+In the sensor on `openat`, `new_event` reserves space for an event in a buffer that another program reads:
 
 <Listing id="entry" file="runtime-monitoring-experiments/sensors.bpf.c" lines="51-61" name="sensors.bpf.c" />
 
-When it runs, the kernel has not looked for any file yet. All there is to log is what the process handed over: a few registers, one of which <Try on="entry" do="56-58">points to a string</Try>. `/srv/readme` is a link to the file, and `secret` is relative to a directory that only a descriptor stands for. Both lines are true about what was asked. Neither says what was opened.
+The sensor receives the registers that the process set, one of which <Try on="entry" do="56-58">points to the path name</Try>. For an open through a symbolic link, the log has the link's name, `/srv/readme`. For an open relative to a directory, it has only `secret`, because the program identified the directory by a descriptor.
 
-The missing lines have another cause. The sensor watches a call, and Linux has four that can open a file for reading. <Try on="log" do="calls">Watching all of them</Try> brings `open` and `openat2` back, and <Try on="log" do="calls/handle">`open_by_handle_at`</Try> now leaves a line, though it takes no name that could be logged.<Side>To open a file by handle, a process needs [the right to read every file](https://github.com/torvalds/linux/blob/v7.4/fs/fhandle.c#L318-L348), which in practice means root.</Side>
+Linux has four system calls that can open a file for reading. <Try on="log" do="calls">A sensor on all four</Try> also logs `open` and `openat2`, and leaves a line without a name for <Try on="log" do="calls/handle">`open_by_handle_at`</Try>, which takes none.<Side>To open a file by handle, a process needs [the right to read every file](https://github.com/torvalds/linux/blob/v7.4/fs/fhandle.c#L318-L348), which in practice means root.</Side>
 
-<Try on="log" do="calls/io_uring">The open through io_uring</Try> stays invisible. The program put its request into memory it shares with the kernel, and no open call was ever made. In 2025 the security company ARMO published [a proof of concept](https://github.com/armosec/curing) that read and wrote files and talked to its server that way, to show which monitors watch only system calls.
+<Try on="log" do="calls/io_uring">The open through io_uring</Try> is still missing, because the program puts its request into memory shared with the kernel and makes no open call. In 2025 the security company ARMO published [a proof of concept](https://github.com/armosec/curing) that reads and writes files and contacts its server through io_uring, to show which monitors watch only system calls.
 
-## The name is read twice
+<span id="the-name-is-read-twice"></span>
 
-The sensor reads the name out of the program's memory. A moment later [the kernel makes its own copy](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L180-L226) and works from that. Another thread of the program can write to that memory at any time.
+## The race on the path name
+
+The sensor reads the path name from the program's memory, and [the kernel then makes its own copy](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L180-L226) and works from that. If another thread changes the name between the two reads, the log shows one file and the kernel opens another. This is a time-of-check to time-of-use (TOCTOU) race.
 
 <TwoReads />
 
-In a test, a second thread did nothing but flip that last letter back and forth, without aiming at the gap. In five runs of 100,000 opens, 41% to 45% of the lines named the wrong file. Two unrelated looks at a letter that keeps flipping would disagree half the time, so this is not far from guessing, and nothing in the line looks wrong.
+In a test, a second thread switched the last letter back and forth continuously. In five runs of 100,000 opens, 41% to 45% of the log lines named the wrong file, close to the 50% expected from two independent reads. Nothing in the line shows that the name is wrong.
 
-Garfinkel described [this race](https://crypto.stanford.edu/cs155old/cs155-spring16/papers/traps.pdf) in monitors in 2003, and Watson later [broke two of them](https://www.cl.cam.ac.uk/teaching/0809/Security/concurrency.pdf) with it, Systrace and GSWTK.
+Garfinkel described [this race](https://crypto.stanford.edu/cs155old/cs155-spring16/papers/traps.pdf) in monitors in 2003, and Watson later [used it to bypass two of them](https://www.cl.cam.ac.uk/teaching/0809/Security/concurrency.pdf), Systrace and GSWTK.
 
-The empty name in the eighth open comes from the same pair of reads. The page that holds the name is not in memory, and whoever touches it first has to wait for a [page fault](/systems/operating-systems/memory/page-faults). An ordinary BPF program may not wait, so its read gives up. The kernel's read comes next, waits, and opens the file. This happens to honest programs too, whenever a name sits in a page that nothing has touched yet.
+## Names in pages that aren't loaded
 
-Since Linux 7.2 a program on the entry to a system call can be loaded as *sleepable*, which means that it [may wait](https://github.com/torvalds/linux/blob/v7.4/kernel/trace/trace_syscalls.c#L1445-L1453). It <Try on="log" do="sleepable/cold">gets the eighth name</Try>. It does nothing about the race, because the kernel still reads the name again afterwards. With the second thread at work it logged wrong names in each of four runs.
+In the eighth open, the page that holds the name isn't in memory, and the sensor logs an empty name. The first access to such a page causes a [page fault](/systems/operating-systems/memory/page-faults) and has to wait for the page. An ordinary BPF program may not wait, so its read fails. The kernel's own read then waits, and the open succeeds. This also happens in ordinary programs.
 
-## Ask once the kernel has decided
+Since Linux 7.2 a program on system call entry can be loaded as *sleepable*, so that it [may wait](https://github.com/torvalds/linux/blob/v7.4/kernel/trace/trace_syscalls.c#L1445-L1453). A sleepable sensor <Try on="log" do="sleepable/cold">logs the eighth name</Try>. The race remains, because the kernel still reads the name again afterwards. With the second thread running, the sensor logged wrong names in each of four runs.
 
-So the sensor should sit where all these ways of opening meet, and after the kernel has found the file. That is `security_file_open`, the hook where [security modules](/systems/security/lsm-and-landlock) decide whether the open may go on.
+<span id="ask-once-the-kernel-has-decided"></span>
+
+## Logging at `security_file_open`
+
+All eight opens pass through `security_file_open`, the hook where [security modules](/systems/security/lsm-and-landlock) decide whether the open may proceed.
 
 <Listing id="hook" file="runtime-monitoring-experiments/sensors.bpf.c" lines="94-104" name="sensors.bpf.c" />
 
-What it receives is a `struct file` in the kernel's memory, which the program can't write to. <Try on="log" do="file_open">All eight lines</Try> name the file in full. With the second thread flipping letters, it logged no wrong name in 80,000 opens. In as many opens on the same machine, the first sensor logged 1,694.
+The sensor receives a `struct file` in kernel memory, which the monitored program can't write to. With the second thread changing the letter, it logged no wrong name in 80,000 opens. The sensor on `openat` logged 1,694 in as many opens on the same machine.
 
-The price is that hooks are [internal to the kernel](/systems/operating-systems/ebpf/hooks#a-call-the-kernel-makes-anyway). System calls keep their arguments for decades, because programs depend on them. For what lies behind them, the kernel's developers [promise nothing](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst), so a sensor there has to be checked against each new release.<Side>The LSM program also needs `bpf` among the active security modules. Where it is missing, an `fentry` program on the same function sees the same file.</Side>
+System calls keep their arguments across releases, because programs depend on them. Hooks are [internal to the kernel](/systems/operating-systems/ebpf/hooks#a-call-the-kernel-makes-anyway), whose developers [make no such promise](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst), so a sensor there has to be checked against each new release.<Side>The LSM program also needs `bpf` among the active security modules. Where it is missing, an `fentry` program on the same function receives the same file.</Side>
 
-The kernel's own audit log keeps both halves: the name as it was asked for, taken from [the kernel's copy](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L223), and the number of the file that was opened. Which opens it records is up to the rule, though:
+## Audit rules that depend on the system call
+
+The kernel's audit log records both the name as requested, taken from [the kernel's copy](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L223), and the inode number of the file that was opened. Which opens it records depends on the rule:
 
 | Audit rule | Through io_uring | By handle | The other six |
 | --- | --- | --- | --- |
 | `-w /srv/secret -p r` | no record | no record | recorded |
 | `-a always,exit -F path=/srv/secret` | recorded | recorded | recorded |
 
-The first rule says "watch this file for reading". But `-p r` [looks at the system call](https://github.com/torvalds/linux/blob/v7.4/kernel/auditsc.c#L151-L195), to see whether it is one of those that read, and neither `io_uring_enter` nor `open_by_handle_at` counts as one. The rule has brought the first sensor's blind spot back into a log that didn't have it. A rule without `-p r` doesn't ask about the call.
+In the first rule, `-p r` [tests whether the system call](https://github.com/torvalds/linux/blob/v7.4/kernel/auditsc.c#L151-L195) is one of those that read, and neither `io_uring_enter` nor `open_by_handle_at` counts as one. The second rule doesn't depend on the call.
 
-## What the hook doesn't see
+<span id="what-the-hook-doesnt-see"></span>
 
-`security_file_open` has a boundary too. Here are the first sensor and the hook again, on six more things a program can do:
+## What `security_file_open` doesn't log
+
+The sensors on `openat` and on `security_file_open` logged six other operations as follows:
 
 | The program | On `openat` | In `file_open` |
 | --- | --- | --- |
@@ -97,34 +109,36 @@ The first rule says "watch this file for reading". But `-p r` [looks at the syst
 | opens `/secret` after `chroot("/srv")` | `/secret` | `/secret` |
 | asks for `/srv/secrets`, which doesn't exist | `/srv/secrets` | no line |
 | has no permission to open the file | `/srv/secret` | no line |
-| opens it with `O_PATH`, not to read it but to refer to it | `/srv/secret` | no line |
+| opens it with `O_PATH`, only to refer to it | `/srv/secret` | no line |
 | reads through a descriptor it already has | no line | no line |
 
-The kernel gets to the hook only once it has found a file and the permission bits allow the open, so failed attempts leave no line. Someone probing for files is visible at the system call and not at the hook.
+The kernel calls the hook only after it has found a file and the permission bits allow the open. Failed attempts, such as probing for files, are therefore visible only at the system call.
 
-Reading through a descriptor that is already open is no open at all. The descriptor may have come from another process over a socket, and then the open is in the log under the other process's name.
+Reading through a descriptor involves no open. If another process passed the descriptor over a socket, the open is logged under that process's name.
 
-A file can also have several paths. `/srv/notes` is a second name for the same file, and for a program whose root directory is `/srv` its path is `/secret`. Once the second name existed, even the open by handle, which gives no name at all, was logged as `/srv/notes`.
+A file can also have several paths, as the first two rows show. Once the hard link existed, even the open by handle, which passes no name, was logged as `/srv/notes`.
 
-All of these paths lead to one inode number on one file system, so a sensor that has to recognise a file should <Try on="hook" do="101">log that number</Try> as well. It doesn't replace the path: a program that saves by writing a new file and renaming it leaves the same path with a new number.
+The file's inode number on its file system is the same for every path. A sensor that has to recognise a file should therefore <Try on="hook" do="101">log that number</Try> as well. It doesn't replace the path, because a program that saves by writing a new file and renaming it leaves the same path with a new number.
 
-No single place answers every question. The names in code below are kernel hooks, each with `security_` in front:
+## Which hook answers which question
 
-| You want to know | Listen at | It won't tell you |
+The hooks are listed without their prefix `security_`:
+
+| Question | Where to log | What it doesn't show |
 | --- | --- | --- |
-| who tried to open it | entry and exit of every open call | which file it was, or what went through io_uring |
-| who opened it | `file_open` | who got the descriptor later |
-| who read it | `file_permission`, `mmap_file` | when a mapped page was read |
+| which process tried to open the file | entry and exit of every open call | which file it was, or what went through io_uring |
+| which process opened it | `file_open` | which process got the descriptor later |
+| which process read it | `file_permission`, `mmap_file` | when a mapped page was read |
 | what was started | `bprm_check` | that `python x.py` ran `x.py` |
-| where it connected | `socket_connect` | where UDP sends without connecting, or TCP connects by [sending with `MSG_FASTOPEN`](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp.c#L1054-L1093) |
+| where a process connected | `socket_connect` | where UDP sends without connecting, or TCP connects by [sending with `MSG_FASTOPEN`](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp.c#L1054-L1093) |
 
-## When the reader falls behind
+<span id="when-the-reader-falls-behind"></span>
 
-The right hook with the right name can still leave no line. The sensor puts each event into a [ring buffer](/systems/operating-systems/ebpf/maps#sending-events-out) of fixed size, and another program takes them out. When the ring is full, the sensor is told that there is no room, and it has nowhere else to put the event.
+## Events lost from a full ring buffer
 
-An event here takes 88 bytes, 80 for the line and 8 for its header, so a ring of 64 KiB holds 744. Of 100,000 opens in a row:
+The buffer between the sensor and the reading program is a [ring buffer](/systems/operating-systems/ebpf/maps#sending-events-out) of fixed size. An event takes 88 bytes, 80 for the data and 8 for its header, so 64 KiB holds 744 events. Of 100,000 consecutive opens, these were lost:
 
-| Ring | The reader comes | Events lost |
+| Buffer | When the reader empties it | Events lost |
 | --- | --- | --- |
 | 64 KiB | after every 700 opens | 0 |
 | 64 KiB | after every 1,000 opens | 25,600 |
@@ -132,37 +146,39 @@ An event here takes 88 bytes, 80 for the line and 8 for its header, so a ring of
 | 1 MiB | only at the end | 88,085 |
 | 16 MiB | only at the end | 0 |
 
-A full ring keeps what it has and turns away what comes next, so it is the newest events that go missing. How long the reader may be away is the size of the ring divided by the bytes that arrive per second.
+A full buffer keeps its contents, and new events are lost. The longest pause that a reader can make without loss is the buffer size divided by the bytes that arrive per second.
 
-Three threads that did nothing but open files made up to 1.3 million events a second here. A reader that only wrote each one out as a line kept up with them, and none was lost in five runs. But if that reader stops, say because the disk is slow or other work has its CPU, even 16 MiB are full after 0.15 seconds. Then an open that matters is lost among a million others.
+Three threads that only opened files produced up to 1.3 million events a second. A reader that only wrote each event out as a line lost none in five runs. If that reader stops, for example because of a slow disk, 16 MiB fills up in 0.15 seconds.
 
-The kernel doesn't report the loss. The sensor has to count it, which is what `new_event` does when it gets no room:
+The kernel doesn't report the loss, so `new_event` counts failed reservations:
 
 <Listing id="lost" file="runtime-monitoring-experiments/sensors.bpf.c" lines="37-44" name="sensors.bpf.c" />
 
-The count says that something is missing and, if it is read often, roughly when. It can't say what.
+If the count is read often, it also shows roughly when events were lost, but not which ones.
 
-## What a quiet log means
+<span id="what-a-quiet-log-means"></span>
 
-Suppose last night's log has no line for `/srv/secret`. Perhaps nobody opened it. Or it was opened by a way the sensor doesn't watch, read through an old descriptor, logged under another name, or lost from a full ring. Or the sensor wasn't running. The log looks the same in all of these.
+## When an empty log is evidence
 
-Silence becomes evidence only when something rules the others out:
+If a log has no line for `/srv/secret`, the file may still have been opened through a call that the sensor doesn't watch, read through an older descriptor, or logged under another name. The event may have been lost, or the sensor may not have been running. An empty log is evidence only under these conditions:
 
-- The sensor sits on a hook that everything you are asking about has to pass.
-- The count of lost events was collected as well, and it is zero.
-- Once a minute a job opens a test file, and an alarm goes off when its line doesn't arrive. That tests the whole chain, from the hook to the place where you read the log.
-- The lines leave the machine at once. Whoever becomes root can detach the sensor and edit what is stored there.
+- The sensor is on a hook that every operation in question has to pass.
+- The count of lost events is zero.
+- A job opens a test file once a minute, and an alarm is raised if its line doesn't arrive. This tests the whole path from the hook to the place where the log is read.
+- The lines are sent off the machine at once, because an attacker with root can detach the sensor and edit what is stored there.
 
-If the kernel itself has been taken over, the hook reports whatever its new owner likes. Then the only place left to look from is outside, in the hypervisor, which sees the guest's memory but [has to work out](/systems/operating-systems/virtualization/introspection) what the bytes mean.
+If the kernel itself is compromised, the hook's output can't be trusted. Monitoring then has to run in the hypervisor, which has access to the guest's memory but [has to reconstruct](/systems/operating-systems/virtualization/introspection) what the bytes mean.
 
-And if the file must not be opened at all, a log is the wrong tool, because it is read afterwards. A program on the same hook can [refuse the open](/systems/security/lsm-and-landlock), and a refusal doesn't depend on anyone reading it.
+A program on the same hook can also [refuse the open](/systems/security/lsm-and-landlock) instead of only logging it.
 
 <details>
 <summary>How this was recorded</summary>
 
-The eight opens, the six other cases and the audit rules ran on Linux 7.4 in a QEMU virtual machine without hardware support, with one observer attached at a time. [`ways.c`](runtime-monitoring-experiments/ways.c) opens the file and prints what was logged, [`guest.sh`](runtime-monitoring-experiments/guest.sh) builds and starts it, and [`ways.jsonl`](runtime-monitoring-experiments/ways.jsonl) is the recording. The arguments shown in the figure leave out flags and `AT_FDCWD`. The audit rules were sent to the kernel by the program itself, in the form `auditctl` gives them. A third one, `-a always,io_uring -S openat -F path=/srv/secret`, recorded nothing, and without its path it recorded the open through io_uring.
+The eight opens, the six other cases and the audit rules ran on Linux 7.4 in a QEMU virtual machine without hardware support, with one observer attached at a time. [`ways.c`](runtime-monitoring-experiments/ways.c) opens the file and prints what was logged, [`guest.sh`](runtime-monitoring-experiments/guest.sh) builds and starts it, and [`ways.jsonl`](runtime-monitoring-experiments/ways.jsonl) is the recording. The arguments shown in the figure leave out flags and `AT_FDCWD`. A third audit rule, `-a always,io_uring -S openat -F path=/srv/secret`, recorded nothing, but without the path it recorded the open through io_uring.
 
-The name race was measured twice. The 41% to 45% come from five runs of 100,000 opens on Linux 6.18.44, on a virtual machine with four CPUs, with the opening thread and the writing thread on CPUs of their own ([`race.c`](runtime-monitoring-experiments/race.c), [`results.jsonl`](runtime-monitoring-experiments/results.jsonl)). Five more runs put the name in a page that wasn't loaded, and none of their 100,000 lines each had a name. Which sensors get wrong names at all was tried on the emulated 7.4 machine, in four runs of 20,000 opens each ([`race-7.4.jsonl`](runtime-monitoring-experiments/race-7.4.jsonl)). Emulation changes the timing, so its counts say nothing about a real machine: 3 to 169 wrong names for the sleepable sensor, 8 to 824 for the first one, none for the hook.
+The race on the name was measured on Linux 6.18.44, on a virtual machine with four CPUs, with the opening thread and the writing thread on CPUs of their own ([`race.c`](runtime-monitoring-experiments/race.c), [`results.jsonl`](runtime-monitoring-experiments/results.jsonl)). In five more runs the name was in a page that wasn't loaded, and none of the 100,000 lines in each had a name.
+
+The sensors were compared on the emulated 7.4 machine, in four runs of 20,000 opens each ([`race-7.4.jsonl`](runtime-monitoring-experiments/race-7.4.jsonl)). The runs logged 3 to 169 wrong names for the sleepable sensor, 8 to 824 for the one on `openat` and none for the hook. Emulation changes the timing, so these counts don't carry over to a real machine.
 
 The lost events were counted on the 6.18.44 machine with [`flood.c`](runtime-monitoring-experiments/flood.c); [`flood.jsonl`](runtime-monitoring-experiments/flood.jsonl) has every run. Wherever events were lost, the sensor's count was exactly the opens minus the lines that arrived. The table and the 1.3 million a second are for opens of `/dev/null`.
 

@@ -1,8 +1,8 @@
-// Markup for the line-up: what was typed, what to type next, and the setups
-// that are left, grouped by the check that would have refused.
+// Markup for the figure: the commands so far, the commands to choose from, and the
+// setups that still match, grouped by the check that refuses.
 
 import { esc } from "#lib/format.ts";
-import { type Case, CASES, type Command, COMMANDS, ROWS, SUSPECTS, type Suspect, behind, needed, open, refuser, suspects } from "./model.ts";
+import { type Case, CASES, type Command, COMMANDS, ROWS, SUSPECTS, type Suspect, behind, needed, refuser, started, suspects } from "./model.ts";
 
 export const TYPED: Record<Command | Suspect, string> = {
   cat: "cat d/f",
@@ -14,12 +14,11 @@ export const TYPED: Record<Command | Suspect, string> = {
   dir: "chmod 755 d",
   name: "echo hello > d/f",
   mode: "chmod 644 d/f",
-  landlock: "restart outside the box",
+  landlock: "restart without Landlock",
 };
-const NAME: Record<Suspect, string> = { filter: "Filter", dir: "Directory", name: "No such name", mode: "File’s mode", landlock: "Landlock" };
-const SAID: Record<Suspect, string> = { filter: "the filter", dir: "the directory", name: "a missing file", mode: "the file’s mode", landlock: "Landlock" };
+const NAME: Record<Suspect, string> = { filter: "Filter", dir: "Directory", name: "Lookup", mode: "File’s mode", landlock: "Landlock" };
+const SAID: Record<Suspect, string> = { filter: "the filter", dir: "the directory", name: "the lookup", mode: "the file’s mode", landlock: "Landlock" };
 
-const WORDS = ["None", "One", "Two", "Three", "Four"];
 const words = (names: string[], last: string): string => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`);
 const said = (who: (Suspect | null)[]): string[] => SUSPECTS.filter((s) => who.includes(s)).map((s) => SAID[s]);
 
@@ -41,17 +40,17 @@ export function verdictHtml(c: Case): string {
   if (who.length === 1 && who[0] === null) {
     const n = c.log.filter((l) => (SUSPECTS as string[]).includes(l.did)).length;
     const least = needed(c.first);
-    return `<b>It opens</b>, after ${n} ${n === 1 ? "repair" : "repairs"}.${n > least ? ` ${WORDS[least]} would have done.` : n > 1 ? " Fewer wouldn’t have done." : ""}`;
+    return `<b>The file opens</b> after ${n} ${n === 1 ? "repair" : "repairs"}.${n > least ? ` The setup needed only ${least}.` : ""}`;
   }
   const names = said(who);
-  if (names.length > 1) return `It was ${words(names, "or")}. <span class="lu-count">${c.possible.length} of 72 setups fit.</span>`;
+  if (names.length > 1) return `Refused by ${words(names, "or")}. <span class="lu-count">${c.possible.length} of 72 setups match.</span>`;
   const only = who[0]!;
   const next = behind(c.possible, only);
   const more = said(next);
-  const lead = `<b>It was ${SAID[only]}.</b>`;
-  if (!more.length) return `${lead} Nothing else is in the way.`;
-  if (!next.includes(null)) return `${lead} Behind it waits another refusal: ${words(more, "or")}.`;
-  const seen = last.did === "cat" && c.log.length === 1 ? "The message doesn’t say" : "No answer so far says";
+  const lead = `<b>Refused by ${SAID[only]}.</b>`;
+  if (!more.length) return `${lead} No other check would refuse.`;
+  if (!next.includes(null)) return `${lead} After the repair, ${words(more, "or")} refuses next.`;
+  const seen = last.did === "cat" && c.log.length === 1 ? "The message doesn’t show" : "The output so far doesn’t show";
   return `${lead} ${seen} whether ${words(more, "or")} would refuse next.`;
 }
 
@@ -68,21 +67,21 @@ export function boardHtml(c: Case, live: boolean): string {
     const all = ROWS.map((_, i) => i).filter((i) => refuser(ROWS[i]) === s);
     const n = all.filter((i) => left.has(i)).length;
     const cells = all.map((i) => `<i${left.has(i) ? ' class="on"' : ""} title="${describe(i)}"></i>`).join("");
-    const name = s ? NAME[s] : "Nobody: it opens";
+    const name = s ? NAME[s] : "None: the file opens";
     const button = s ? `<button type="button" name="fix" value="${s}"${off}>${esc(TYPED[s])}</button>` : "";
-    return `<li class="lu-row${n ? "" : " lu-out-of-it"}"><span class="lu-name">${name}</span><span class="lu-cells" role="img" aria-label="${n} of ${all.length} setups left">${cells}</span>${button}</li>`;
+    return `<li class="lu-row${n ? "" : " lu-out-of-it"}"><span class="lu-name">${name}</span><span class="lu-cells" role="img" aria-label="${n} of ${all.length} setups match">${cells}</span>${button}</li>`;
   };
   return [...SUSPECTS, null].map(row).join("");
 }
 
 export function render(): string {
-  const c = open(CASES[0]);
+  const c = started();
   const cases = CASES.map((i, n) => `<button type="button" name="case" value="${n}" aria-pressed="${n === 0}" disabled>${n + 1}&ensp;${ROWS[i].cat}</button>`).join("");
   const commands = COMMANDS.map((k) => `<button type="button" name="ask" value="${k}" disabled>${esc(TYPED[k])}</button>`).join("");
-  return `<div class="lu-cases" role="group" aria-label="Case">${cases}<button type="button" name="case" value="new" aria-pressed="false" disabled>another</button></div>
-<ol class="lu-log" data-part="log" tabindex="0" aria-label="What was typed" aria-live="polite">${logHtml(c)}</ol>
-<div class="lu-ask" role="group" aria-label="Ask"><span>Ask</span>${commands}</div>
+  return `<div class="lu-cases" role="group" aria-label="Case">${cases}<button type="button" name="case" value="new" aria-pressed="false" disabled>random case</button></div>
+<ol class="lu-log" data-part="log" tabindex="0" aria-label="Commands and their output" aria-live="polite">${logHtml(c)}</ol>
+<div class="lu-ask" role="group" aria-label="Run a command"><span>Run</span>${commands}</div>
 <p class="lu-verdict" data-part="verdict" aria-live="polite">${verdictHtml(c)}</p>
-<div class="lu-head"><span>Refused by</span><span>setups that fit</span><span>Repair, then <code>cat</code> again</span></div>
+<div class="lu-head"><span>Refused by</span><span>Matching setups</span><span>Repair, then <code>cat</code> again</span></div>
 <ul class="lu-board" data-part="board">${boardHtml(c, false)}</ul>`;
 }

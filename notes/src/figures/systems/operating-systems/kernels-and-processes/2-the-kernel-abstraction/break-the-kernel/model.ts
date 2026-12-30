@@ -6,18 +6,18 @@ export type Defence = (typeof DEFENCES)[number];
 
 export const NAMES: Record<Defence, string> = {
   STACK: "switch to the kernel's own stack",
-  FLAGS: "clear these flags on every syscall",
+  FLAGS: "clear these flags on every system call",
   BOUNDS: "check the call number",
   POINTER: "check the address and length",
-  REGS: "put the program's registers back",
+  REGS: "restore the program's registers",
 };
 
 export const PROGRAMS = [
-  "point the stack at admin",
-  "the same, single-stepping",
-  "send a number past the table",
-  "ask write for the key",
-  "look at what is left in r8",
+  "point rsp at admin",
+  "the same, with single-stepping on",
+  "pass a call number past the table",
+  "pass the key's address to write",
+  "read what the call left in r8",
 ];
 
 /** Bit i set: defence i is in the kernel. */
@@ -100,7 +100,7 @@ export interface Outcome {
 export function outcome(serial: string): Outcome {
   const admin = /admin=([0-9a-f]{16})$/.exec(serial);
   if (!admin) throw new Error(`the kernel did not finish: ${serial}`);
-  if (serial.startsWith("hunter2!")) return { won: true, got: "has the key" };
+  if (serial.startsWith("hunter2!")) return { won: true, got: "reads the key" };
   const value = admin[1].replace(/^0+/, "");
   return value ? { won: true, got: `admin = 0x${value}` } : { won: false, got: "stopped" };
 }
@@ -125,10 +125,10 @@ export function why(n: number, mask: number): string {
   if (n === 4)
     return has(mask, "POINTER")
       ? "The key lies below `0x200000`, where the program's memory starts, so write returns an error."
-      : "The kernel is allowed to read the key, and reads it for the program.";
+      : "The kernel can read the key, and prints it for the program.";
   return has(mask, "REGS")
-    ? "The program finds its own old value in `r8`."
-    : "The kernel had loaded the key into `r8` for its own use and left it there.";
+    ? "`r8` holds the value it had before the call."
+    : "The kernel loaded the key into `r8` during the call and left it there.";
 }
 
 export interface State {

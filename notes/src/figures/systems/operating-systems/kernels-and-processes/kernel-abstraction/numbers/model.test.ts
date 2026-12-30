@@ -16,7 +16,7 @@ test("each of the twelve stands in one group, beside the number it is compared w
       if (g.dial) assert.equal(c.needs, g.dial);
       else assert.notEqual(typeof c.needs, "string");
       if (g.name === "Always 0") assert.equal(c.needs, 0);
-      if (g.name === "No number") assert.equal(level(c, LINUX), null);
+      if (g.name === "No check") assert.equal(level(c, LINUX), null);
       assert.ok(SHORT[id]);
     }
 });
@@ -30,7 +30,7 @@ test("each number alone changes only its own group", () => {
   assert.equal(CASES.filter((c) => line(c.id, { ...LINUX, mode: 0 }).verdict === "runs").length, 12);
 });
 
-test("a faked page fault carries no error code, a real one does", () => {
+test("int $14 pushes no error code, a page fault does", () => {
   for (const r of rings.filter((r) => r[6] === "e")) assert.equal(r[7], r[5] === "int14" ? "-" : "5");
   assert.match(meaning({ ...LINUX, gate14: 3 }).join(), /none for `int \$14`/);
 });
@@ -43,7 +43,7 @@ test("states from the text", () => {
 
 test("the built board is Linux's", () => {
   const html = render();
-  assert.equal(html.match(/class="nb-refused"/g)!.length, 6);
+  assert.equal(html.match(/class="nb-faults"/g)!.length, 6);
   assert.equal(html.match(/class="nb-ignored"/g)!.length, 2);
   assert.equal(html.match(/ checked/g)!.length, 5);
 });

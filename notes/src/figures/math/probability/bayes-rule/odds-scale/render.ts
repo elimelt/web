@@ -75,10 +75,10 @@ export function render(): string {
   const ticks = POWERS.filter((e) => e % 2 === 0).map((e) => `<span style="left:${place(10 ** e)}%">${e < 0 ? `1:${count(10 ** -e)}` : e ? `${count(10 ** e)}:1` : "even"}</span>`).join("");
   return `<div class="os-sliders">${sliders}</div>
 <div class="os-rows">
-<div class="os-row os-sides" aria-hidden="true"><div class="os-track"><u class="os-even" style="left:${place(1)}%"></u><b class="os-flaky" style="right:${100 - place(1)}%">flaky likelier</b><b class="os-broken" style="left:${place(1)}%">your change likelier</b></div></div>
+<div class="os-row os-sides" aria-hidden="true"><div class="os-track"><u class="os-even" style="left:${place(1)}%"></u><b class="os-flaky" style="right:${100 - place(1)}%">flaky more likely</b><b class="os-broken" style="left:${place(1)}%">commit more likely</b></div></div>
 <div class="os-row os-first" data-on><span>Before any rerun</span><div class="os-track" aria-hidden="true">${LINES}<i class="os-dot" data-part="startDot" style="left:${v.start}%"></i></div><output name="startText">${v.startText}</output></div>
 ${rows}
 <div class="os-row os-axis" aria-hidden="true"><div class="os-ticks">${ticks}</div></div>
 </div>
-<p class="os-result" aria-live="polite">Odds that your change broke it: <output name="odds">${v.odds}</output> <span>a chance of <output name="chance">${v.chance}</output></span></p>`;
+<p class="os-result" aria-live="polite">Odds that the commit broke the test: <output name="odds">${v.odds}</output> <span>a probability of <output name="chance">${v.chance}</output></span></p>`;
 }

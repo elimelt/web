@@ -27,7 +27,7 @@ const LEGEND: [string, string][] = [
   ["wrong-crash", "wrong role used, then crash"],
   ["canary", "canary abort at return"],
   ["crash", "crash"],
-  ["quiet", "out of bounds, nobody noticed"],
+  ["quiet", "out of bounds, not detected"],
   ["stopped", "stopped before the write"],
 ];
 
@@ -36,7 +36,7 @@ export function render(): string {
   const mode = (m: Mode, words: string) => `<button type="button" name="mode" value="${m}" aria-pressed="${s.mode === m}" disabled>${words}</button>`;
   const rows = BUILDS.map((b) => `<div class="wm-row"><label><input type="radio" name="wm-build" value="${b.id}"${b.id === s.build ? " checked" : ""} disabled>${b.name}</label><div class="wm-strip" data-build="${b.id}">${strip(b.id, s.mode)}</div></div>`).join("");
   const frame = FRAME.map((f) => `<span style="${place(f.from, f.to)}">${f.name}</span>`).join("");
-  return `<div class="wm-modes" role="group" aria-label="Kind of write">${mode("copy", "memcpy up to here")}${mode("index", "one byte here")}</div>
+  return `<div class="wm-modes" role="group" aria-label="Kind of write">${mode("copy", "memcpy ending here")}${mode("index", "one byte here")}</div>
 <div class="wm-map">
 <div class="wm-row wm-top"><span class="wm-name">Stack from <code>name</code> up</span><div class="wm-frame">${frame}</div></div>
 <div class="wm-row wm-write"><span class="wm-name" data-part="label">${label(s)}</span><div class="wm-strip"><span class="wm-bytes" data-part="bytes">${written(s)}</span><input type="range" name="at" min="0" max="${LAST}" value="${s.at}" aria-label="Offset of the last byte written" aria-valuetext="${label(s)}" disabled></div></div>

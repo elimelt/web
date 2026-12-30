@@ -16,43 +16,38 @@ export interface Pick {
 }
 export const PICKS = data as unknown as Pick[];
 export const NAMES: Name[] = ["editor", "encode", "build"];
-/** What each asks for at a time, ms. */
+/** The slice each requests, ms. */
 export const SLICE: Record<Name, number> = { editor: 0.5, encode: 2.1, build: 8 };
 
 const queued = (p: Pick): Name[] => NAMES.filter((n) => p.tasks[n]);
 export const eligible = (p: Pick, n: Name): boolean => p.tasks[n]![0] <= p.V;
 const least = (p: Pick, names: Name[], i: 0 | 1): Name => names.reduce((a, b) => (p.tasks[b]![i] < p.tasks[a]![i] ? b : a));
 
-/** The rule: of the tasks that aren't ahead, the one due first. */
+/** The rule: of the eligible tasks, the one with the earliest deadline. */
 export const rule = (p: Pick): Name => least(p, queued(p).filter((n) => eligible(p, n)), 1);
-/** Two habits to compare with. */
+/** Two simpler rules to compare with. */
 export const furthestBehind = (p: Pick): Name => least(p, queued(p), 0);
 export const dueFirst = (p: Pick): Name => least(p, queued(p), 1);
 
 const ms = (x: number): string => Math.abs(x).toFixed(2);
 
-/** What the kernel's choice shows, in a sentence or two. */
-export function why(p: Pick, guess: Name | null): string {
+/** Why the rule picks the task that ran. */
+export function why(p: Pick): string {
   const run = called(p.run);
   const owed = queued(p).filter((n) => eligible(p, n));
   const first = dueFirst(p);
-  const said = guess === null ? `The kernel ran ${run}.` : guess === p.run ? `So did the kernel.` : `The kernel ran ${run}.`;
-  if (guess && guess !== p.run && !eligible(p, guess)) {
-    const rest = owed.length > 1 ? ` Of the other two, ${run} has the earlier deadline.` : "";
-    return `${said} ${cap(called(guess))} is ahead of its share by ${ms(p.tasks[guess]![0] - p.V)} ms, so it has to wait${guess === first ? ", although its deadline is first" : ""}.${rest}`;
-  }
-  if (guess && guess !== p.run) return `${said} Both are behind, and ${run} has the earlier deadline.`;
-  if (owed.length === 1) return `${said} ${cap(run)} was the only one not ahead${first !== p.run ? `, although ${called(first)} has the first deadline` : ""}.`;
+  const ahead = eligible(p, first) ? "" : ` ${cap(called(first))} has the earliest deadline but is ahead of its share.`;
+  if (owed.length === 1) return `The kernel ran ${run}, the only eligible task.${ahead}`;
   const later = owed.filter((n) => n !== p.run);
-  return `${said} ${cap(later.map(called).join(" and "))} ${later.length > 1 ? "are" : "is"} behind too, with a later deadline.${!eligible(p, first) ? ` ${cap(called(first))} has the first deadline but is ahead.` : ""}`;
+  return `The kernel ran ${run}. ${cap(later.map(called).join(" and "))} ${later.length > 1 ? "are" : "is"} also eligible but ${later.length > 1 ? "have later deadlines" : "has a later deadline"}.${ahead}`;
 }
 
 const ENDS = {
   slept: "then went to sleep",
   woke: "until the editor woke up",
-  cut: "until another process on the machine cut in",
+  cut: "until another process took the CPU",
 };
-/** What became of the turn. */
+/** How the turn ended. */
 export function turn(p: Pick): string {
   const ran = `${cap(called(p.run))} ran for ${ms(p.ran)} ms`;
   if (p.end !== "used") return `${ran}${p.end === "slept" ? " and" : ","} ${ENDS[p.end]}.`;
@@ -60,9 +55,9 @@ export function turn(p: Pick): string {
   const left = deadline - v;
   // V moves too, by the time given out over the number of tasks.
   const ahead = deadline > p.V + left / queued(p).length;
-  if (ahead) return `${ran}. It had asked for ${SLICE[p.run]}, but the kernel noticed only at a clock tick.`;
+  if (ahead) return `${ran}. Its request was for ${SLICE[p.run]} ms, but the kernel detected the end only at a clock tick.`;
   if (left < SLICE[p.run] / 2) return `${ran}, across the end of one request and most of the next.`;
-  return `${ran}: after its first ${SLICE[p.run]} it was still behind, so it went on.`;
+  return `${ran}: after the first ${SLICE[p.run]} ms it was still eligible, so it continued.`;
 }
 
 const called = (n: Name): string => (n === "editor" ? "the editor" : n);

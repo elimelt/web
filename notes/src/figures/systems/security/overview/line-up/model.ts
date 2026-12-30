@@ -65,6 +65,9 @@ export function open(truth: number): Case {
   return ask({ first: truth, truth, possible: ROWS.map((_, i) => i), log: [] }, "cat");
 }
 
+/** The case shown at first: two repairs of one message, the second still to come. */
+export const started = (): Case => fix(ask(ask(open(CASES[0]), "stat_f"), "status"), "mode");
+
 /** Deals with a suspect, guilty or not, and tries `cat d/f` again. */
 export function fix(c: Case, what: Suspect): Case {
   const after = (i: number): number => indexOf(fixed(ROWS[i], what));

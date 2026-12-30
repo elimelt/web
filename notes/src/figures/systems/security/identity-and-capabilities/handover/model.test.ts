@@ -58,9 +58,9 @@ test("every row gives a reason that fits its count", () => {
     assert.equal(key(s), `${l}/${f}/${n}`);
     for (const r of family(s)) {
       assert.ok(r.why, key(s));
-      if (r.depth) assert.equal(/nobody|nothing|no mark|doesn’t/.test(r.why), r.mask === 0n, `${key(s)} ${r.name}: ${r.why}`);
+      if (r.depth) assert.equal(/not granted|but/.test(r.why), r.mask === 0n, `${key(s)} ${r.name}: ${r.why}`);
     }
-    assert.equal(verdict(s).includes("Noor can’t"), ["inherit/ei/1", "ambient/ei/1"].includes(key(s)), key(s));
+    assert.equal(verdict(s).includes("the other user can’t"), ["inherit/ei/1", "ambient/ei/1"].includes(key(s)), key(s));
   }
   assert.equal(parse("root/nope/0"), null);
   assert.equal(parse(""), null);

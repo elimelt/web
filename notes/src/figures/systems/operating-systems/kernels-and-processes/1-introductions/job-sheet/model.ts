@@ -7,8 +7,8 @@ export const LONGEST = 10;
 export type RuleId = "arrival" | "turns" | "shortest";
 export const RULES: { id: RuleId; label: string }[] = [
   { id: "arrival", label: "Arrival order" },
-  { id: "turns", label: "Taking turns" },
-  { id: "shortest", label: "Shortest first" },
+  { id: "turns", label: "Round robin" },
+  { id: "shortest", label: "Shortest job first" },
 ];
 
 export interface Run {

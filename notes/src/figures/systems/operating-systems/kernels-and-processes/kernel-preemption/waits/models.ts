@@ -34,5 +34,5 @@ export function renderModels(): string {
   return `<div class="pm-set">${choice("task", "The woken task is", [["ordinary", "ordinary"], ["realtime", "real-time"]], START.task)}${choice("copy", "The copy runs", [["on", "as Linux has it"], ["off", "with preemption off"]], "on")}</div>
 ${marks(pick("lazy", "ordinary", 0))}
 ${frame(modelsPlot(START), TOP, "", "Wait of the woken task against the moment its timer fired, on three kernels")}
-<table><thead><tr><th scope="col">preempt=</th><th scope="col">median, µs</th><th scope="col">longest, µs</th><th scope="col">let in by, times of 94</th></tr></thead><tbody data-part="rows" aria-live="polite">${modelsRows(START)}</tbody></table>`;
+<table><thead><tr><th scope="col">preempt=</th><th scope="col">median, µs</th><th scope="col">longest, µs</th><th scope="col">switch point, times of 94</th></tr></thead><tbody data-part="rows" aria-live="polite">${modelsRows(START)}</tbody></table>`;
 }

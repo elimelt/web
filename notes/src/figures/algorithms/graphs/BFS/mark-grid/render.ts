@@ -22,13 +22,13 @@ export function readout(mark: Mark, v: number): string {
     const [u, k] = by[0];
     return `${says} ${where(u, v).replace("the", "The")} was visited ${times(k)} and added it.`;
   }
-  if (mark === "skip") return `${says} The cell above and the cell on its left each added it, and the second copy is thrown away.`;
+  if (mark === "skip") return `${says} The cell above and the cell on its left each added it, and the second copy is skipped.`;
   return `${says} It was added on ${by.map(([u, k]) => `${k === 1 ? "the one visit" : `each of ${count(k)} visits`} to ${where(u, v)}`).join(" and on ")}.`;
 }
 
 export function totals(mark: Mark): string {
   const { total, peak } = search(mark);
-  return `${count(total)} ${mark === "skip" ? "entries in the queue" : "visits"} for ${SIZE * SIZE} cells. At its longest the queue holds ${count(peak)}.`;
+  return `${count(total)} ${mark === "skip" ? "entries in the queue" : "visits"} for ${SIZE * SIZE} cells. The queue holds at most ${count(peak)}.`;
 }
 
 export function cells(mark: Mark, at: number): string {
