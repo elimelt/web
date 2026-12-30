@@ -35,7 +35,7 @@ void read_once(struct conn *c) {
   char buf[2000];
   ssize_t n = read(c->fd, buf, sizeof buf);
   if (n > 0)
-    take(c, n); /* answers once it has 3,000 */
+    take(c, n); /* answers at 3,000 */
 }
 
 void read_until_short(struct conn *c) {
@@ -55,11 +55,11 @@ void read_until_short(struct conn *c) {
 void drain(struct conn *c) {
   char buf[2000];
   ssize_t n;
-  while ((n = read(c->fd, buf, sizeof buf)) > 0)
+  while ((n = read(c->fd, buf, 2000)) > 0)
     take(c, n);
   if (n < 0 && errno == EAGAIN)
-    return; /* nothing left: epoll will tell */
-  close(c->fd); /* 0 is the end, or an error */
+    return; /* empty: epoll will tell */
+  close(c->fd); /* the end, or an error */
   free(c);
 }
 
