@@ -102,6 +102,10 @@ for g in (Fraction(1, 2), Fraction(1, 10), Fraction(1)):
     print(f"coin_exp({g}): chance {float(total):.15f}, e^-g {exp(-g):.15f}")
 random.seed(5)
 private_count.randbelow = random.randrange  # a repeatable source for this test only
+for g in (Fraction(1), Fraction(3, 2), Fraction(2), Fraction(3)):
+    hits = sum(private_count.coin_exp(g) for _ in range(100_000)) / 100_000
+    assert abs(hits - exp(-g)) < 4 * sqrt(exp(-g) * (1 - exp(-g)) / 100_000)
+    print(f"coin_exp({g}) by running it 100,000 times: {hits:.4f}, e^-g {exp(-g):.4f}")
 draws = np.array([private_count.private_count(41, Fraction(1, 2)) for _ in range(200_000)]) - 41
 g = geo(0.5)
 chi = 0
@@ -130,6 +134,7 @@ for _ in range(4000):
 print(f"eps {eps}: largest |ln ratio| {worst1:.4f}; largest shift against the count without her {worst2:.4f} (limit {2 * eps})")
 
 head("A report of 117 when she is one of 120, and the observer doesn't know what share earns over")
+# "without": her record is replaced by a no whatever she earns, so the printed number is the others' total and noise
 # share uniform on 0..1; given it, everyone independently. So the others' total R is Beta-binomial with one extra success or failure.
 R = np.arange(0, 120)
 w1 = (R + 1) * 2 / (120 * 121)       # Pr[R others | she is over]: weight of R given one yes
@@ -138,7 +143,7 @@ assert abs(w1.sum() - 1) < 1e-12 and abs(w0.sum() - 1) < 1e-12
 s = 117
 r_with = (w1 * pm(s, R + 1)).sum() / (w0 * pm(s, R)).sum()
 r_without = (w1 * pm(s, R)).sum() / (w0 * pm(s, R)).sum()
-print(f"eps 0.5: from 50% to {r_with / (1 + r_with):.4f} with her in the count, {r_without / (1 + r_without):.4f} with the other 119 only; ratios {r_with:.1f}, {r_without:.1f}, quotient {r_with / r_without:.3f}")
+print(f"eps 0.5: from 50% to {r_with / (1 + r_with):.4f} with her record, {r_without / (1 + r_without):.4f} with a no in its place; ratios {r_with:.1f}, {r_without:.1f}, quotient {r_with / r_without:.3f}")
 prior = np.linspace(0, 1, 200001)
 sim_sh = rnd.random(4_000_000)
 she = rnd.random(4_000_000) < sim_sh
@@ -220,6 +225,9 @@ for k, eps in ((100, 0.1), (1000, 0.1), (100, 0.5), (1000, 0.01)):
     h, x, d = (F(k, eps, 1e-6) for F in (hoeffding, exact_tail, exact_eps))
     print(f"k={k} eps={eps}: sum {k * eps:.2f}, mean {mean:.3f} (k eps^2/2 = {k * eps * eps / 2:.3f}), sd {sd:.3f}, Hoeffding {h:.2f}, exact tail {x:.2f}, exact (eps, delta) {d:.2f}; "
           f"factors e^sum {exp(k * eps):.3g}, e^mean {exp(mean):.2f}, e^H {exp(h):.0f}; beliefs from even: {belief(k * eps):.6f} {belief(h):.4f} {belief(mean):.3f}; right {right(k, eps):.3f}")
+print(f"k=100 eps=0.1: chance that L is at most 0.4: {binom.cdf(52, 100, belief(0.1)):.4f}, at most 0.6: {binom.cdf(53, 100, belief(0.1)):.4f}, above the bound 5.76: {binom.sf(math.floor((hoeffding(100, 0.1, 1e-6) / 0.1 + 100) / 2), 100, belief(0.1)):.1e}")
+print(f"the first term is the larger while k eps^2 < 8 ln(1/delta) = {8 * ln(1e6):.1f}")
+assert all((e * sqrt(2 * k * ln(1e6)) > k * e * e / 2) == (k * e * e < 8 * ln(1e6)) for k in (10, 1000, 10**5, 10**7) for e in (.01, .1, .5, 1))
 print("eps 0.1, delta 1e-6: Hoeffding is below the sum from k =", next(k for k in range(1, 1000) if hoeffding(k, 0.1, 1e-6) < k * 0.1))
 print("Dwork and Roth theorem 3.20's second term at k=100, eps=0.1:", round(100 * 0.1 * (exp(0.1) - 1), 3), " ours:", round(100 * 0.1 * math.tanh(0.05), 3))
 for k, eps, d in ((100, .1, 1e-6), (50, .5, 1e-3), (200, 1, 1e-6)):
@@ -240,10 +248,30 @@ print(f"s=3: simulated mean {L.mean():.4f} sd {L.std():.4f}; formula {1 / 18:.4f
 s = brentq(lambda s: gauss_delta(s, 1) - 1e-6, 1, 20)
 print(f"(1, 1e-6): s = {s:.2f}; k answers need sqrt(k) times that: 100 -> {10 * s:.1f}")
 
+head("500 answers within (1, 1e-6): how much noise each needs")
+solve = lambda f: brentq(lambda e: f(500, e, 1e-6) - 1, 1e-3, 0.05)
+by_bound = brentq(lambda e: 500 * e * e / 2 + e * sqrt(1000 * ln(1e6)) - 1, 1e-4, 0.05)
+print(f"by the bound: eps {by_bound:.4f} each, average error {geo(by_bound)['mean_abs']:.0f}; 2000 answers: eps {brentq(lambda e: 1000 * e * e + e * sqrt(4000 * ln(1e6)) - 1, 1e-4, 0.05):.4f}")
+e = solve(exact_eps)
+print(f"by exact accounting of the coins: eps {e:.4f}, average error {geo(e)['mean_abs']:.0f}; normal noise: sd {s * sqrt(500):.1f}, average error {s * sqrt(500) * sqrt(2 / math.pi):.0f}")
+
+head("One randomized reply from each of 120 people at eps 1, and 500 random halves counted from the replies")
+q = belief(1)
+truth = np.r_[np.ones(41), np.zeros(79)]
+errs = []
+for _ in range(400):
+    replies = np.where(rnd.random(120) < q, truth, 1 - truth)
+    halves = rnd.random((500, 120)) < 0.5
+    errs.append(halves @ ((replies - (1 - q)) / (2 * q - 1)) - halves @ truth)
+errs = np.array(errs)
+print(f"reply true {q:.3f}; error of one answer: sd {errs.std():.2f} (sqrt(60)/(2 sinh 1/2) = {sqrt(60) / (2 * math.sinh(0.5)):.2f}), average size {abs(errs).mean():.1f} (400 surveys)")
+print(f"half of a million people: sd {sqrt(500_000) / (2 * math.sinh(0.5)):.0f}, average size {sqrt(500_000) / (2 * math.sinh(0.5)) * sqrt(2 / math.pi):.0f}")
+
 head("The 2020 census")
 E = 17.14 + 2.47
 print(f"17.14 + 2.47 = {E:.2f}; e^19.61 = {exp(19.61):.4g}; one in a million becomes {1e-6 * exp(19.61) / (1 + 1e-6 * exp(19.61)):.4f}")
 rho = 2.63
+print(f"persons only, rho 2.56: guess right {norm.cdf(sqrt(2 * 2.56) / 2):.3f}")
 print(f"rho 2.63: average evidence at most a factor {exp(rho):.1f}; if normal: sd {sqrt(2 * rho):.2f}, guess right from even odds {norm.cdf(sqrt(2 * rho) / 2):.3f}")
 s = 1 / sqrt(2 * rho)
 print("one normal answer with that rho: smallest eps at delta 1e-10:", round(brentq(lambda E: norm.cdf(sqrt(2 * rho) / 2 - E / sqrt(2 * rho)) - math.exp(E) * norm.cdf(-sqrt(2 * rho) / 2 - E / sqrt(2 * rho)) - 1e-10, 5, 30), 2),

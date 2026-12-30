@@ -1,7 +1,7 @@
 // Integer noise, the evidence in k private answers, and the bounds on it.
 // Checked against content/math/probability/differential-privacy-experiments.
 
-/** One chance in a million: the share of observers that the second bound leaves out. */
+/** One chance in a million, over the noise, that the evidence passes the second bound. */
 export const DELTA = 1e-6;
 
 /** The chance of integer noise z: c a^|z| with a = e^-eps. */
@@ -27,7 +27,7 @@ export function binomial(k: number, p: number): number[] {
   return out;
 }
 
-/** The evidence that a share `at` of observers stays below, smoothed between the steps of the count. */
+/** The evidence that is not passed with chance `at`, smoothed between the steps of the count. */
 export function quantile(chances: number[], eps: number, at: number): number {
   const k = chances.length - 1;
   let sum = 0;

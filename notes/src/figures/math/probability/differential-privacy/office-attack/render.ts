@@ -8,7 +8,7 @@ export function words(r: Result, asked: number): { found: string; wrong: string;
   return {
     found: `${r.found} of ${EARN}`,
     wrong: `${r.wrong} of ${PEOPLE - EARN}`,
-    off: asked ? `Each answer is off by ${off} on average.` : "Nothing asked yet.",
+    off: asked ? `Each answer is off by ${off} people on average.` : "Nothing asked yet.",
   };
 }
 
@@ -22,5 +22,5 @@ export function render(): string {
 <label class="oa-asked"><span>counts asked for</span><input type="range" name="asked" min="0" max="${COUNTS.length - 1}" step="1" value="${START.index}" aria-valuetext="${count(asked)}" disabled><output name="askedText">${count(asked)}</output></label></div>
 <div class="oa-groups"><div class="oa-yes"><p>Named, of those who earn over 100,000: <output name="found">${w.found}</output></p><div class="oa-dots" data-part="yes">${dots(0, EARN)}</div></div>
 <div class="oa-no"><p>Named, of those who don't: <output name="wrong">${w.wrong}</output></p><div class="oa-dots" data-part="no">${dots(EARN, PEOPLE)}</div></div></div>
-<p class="oa-off"><output name="off">${w.off}</output> A simulated office. Filled: the attacker says that this person earns over 100,000.</p>`;
+<p class="oa-off"><output name="off">${w.off}</output> A simulated office. The attacker names everyone whose estimate is above one half (filled).</p>`;
 }

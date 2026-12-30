@@ -12,7 +12,7 @@ define("pb-evidence-fan", (root) => {
     const v = view(Number(eps.value), Number(k.value));
     for (const name of ["yes", "no", "yesMiddle", "noMiddle", "sum", "million"] as (keyof View)[]) root.querySelector(`[data-part="${name}"]`)!.setAttribute("d", v[name]);
     part(root, "at").style.left = `${v.at}%`;
-    for (const name of ["half", "most", "all", "guess"] as (keyof View)[]) say(name, v[name]);
+    for (const name of ["halfFactor", "mostFactor", "allFactor", "half", "most", "all", "guess"] as (keyof View)[]) say(name, v[name]);
     say("epsText", Number(eps.value).toFixed(2));
     say("kText", k.value);
     say("kAgain", k.value);

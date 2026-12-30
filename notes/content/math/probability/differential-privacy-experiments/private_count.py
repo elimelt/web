@@ -9,14 +9,16 @@ def coin(p):
     return randbelow(p.denominator) < p.numerator
 
 def coin_exp(g):
-    # True with chance e**-g, for 0 <= g <= 1.
-    k = 1
-    while coin(g / k):
-        k += 1
-    return k % 2 == 1
+    # True with chance e**-g, g a fraction, 0 or more.
+    if g > 1:
+        return coin_exp(Fraction(1)) and coin_exp(g - 1)
+    i = 1
+    while coin(g / i):
+        i += 1
+    return i % 2 == 1
 
 def noise(eps):
-    # eps is a Fraction, at most 1.
+    # eps is a Fraction above 0.
     up = down = 0
     while coin_exp(eps):
         up += 1
