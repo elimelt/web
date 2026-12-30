@@ -9,7 +9,7 @@ const read = (path: string): Promise<Document | null> => {
   return pages.get(path)!;
 };
 
-const SKIP = ".figure, .mdx-component, .mermaid, .side, .side-mark, .trail, .onward, .about, .table, script, style, details, figure, .code > button";
+const SKIP = ".figure, .mermaid, .side, .side-mark, .trail, .onward, .about, .table, script, style, details, figure, .code > button";
 
 function opening(doc: Document, id: string): Node[] | null {
   const article = doc.querySelector("article");

@@ -9,7 +9,6 @@ if [[ ! -f node_modules/.package-lock.json || package-lock.json -nt node_modules
   npm ci --no-audit --no-fund
 fi
 python3 scripts/catalog.py check --build
-node scripts/legacy.mjs
 npm test
 npx astro build --silent
 node scripts/after.mjs

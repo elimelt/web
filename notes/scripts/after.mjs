@@ -28,7 +28,7 @@ for (const n of notes) {
 const sources = notes.filter((n) => n.hidden).map((n) => `/static/markdown/${n.slug.replace(/\/$/, "/index")}.md\n  X-Robots-Tag: noindex\n`);
 if (sources.length) appendFileSync(path.join(out, "_headers"), `\n# Sources of hidden notes, written by scripts/after.mjs\n${sources.join("")}`);
 
-const { index } = await pagefind.createIndex({ excludeSelectors: ["pre.mermaid", ".katex-mathml", "script", "style", "[data-legacy]"] });
+const { index } = await pagefind.createIndex({ excludeSelectors: ["pre.mermaid", ".katex-mathml", "script", "style"] });
 const { page_count } = await index.addDirectory({ path: out, glob: "{*,algorithms/**/*,hardware/**/*,math/**/*,ml/**/*,papers/**/*,reference/**/*,software/**/*,solutions/**/*,systems/**/*,thoughts/**/*}.html" });
 await index.writeFiles({ outputPath: path.join(out, "pagefind") });
 await pagefind.close();
