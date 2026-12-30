@@ -43,7 +43,7 @@ Read Bloom filters before the other filters. The other notes stand alone. Filter
 
 ## Error guarantees
 
-A typical guarantee has two numbers: the answer is off by more than $\varepsilon$ with probability at most $\delta$. The error is a share of some quantity, often the true value or the total count, and two sketches can be compared only if that quantity is the same. For a filter, $\varepsilon$ is the probability that an absent key gets a "maybe".
+A typical guarantee has two numbers: the answer is off by more than $\varepsilon$ with probability at most $\delta$. The error is a share of some quantity, often the true value or the total count, and the errors of two sketches can be compared directly only if that quantity is the same. For a filter, $\varepsilon$ is the probability that an absent key gets a "maybe".
 
 The probability is over the hash functions or samples that the structure draws. The guarantee holds for any input that was fixed before the draw, if the hash function is as random as the proof assumes. It does not cover an attacker who knows the hash function, or who observes the count and sends only keys that don't raise it. Most of the proofs use [[math/probability/probability-expectation-concentration|concentration bounds]].
 
@@ -53,7 +53,7 @@ Misra–Gries, Space-Saving, Greenwald–Khanna and DDSketch are deterministic, 
 
 Most of the sketches can be merged: if each server builds one with the same settings and hash functions, the combined sketch has the same guarantee for all the data. Greenwald–Khanna has no known way to do this without growing, and the t-digest has no guarantee to preserve.
 
-Bloom filters can be merged only if each is sized for all the servers' keys from the start. Joining two that are filled at 10 bits per key raises the share of absent keys let through from 0.8% to [14%](sketch-experiments/bloom_merge.txt) ([script](sketch-experiments/bloom_merge.py)). Xor and ribbon filters can't be merged, because building one requires the whole set of keys, which can't be recovered from finished filters.
+Merged Bloom filters keep their error rate only if each was sized for all the servers' keys from the start. Joining two that are filled at 10 bits per key raises the share of absent keys let through from 0.8% to [14%](sketch-experiments/bloom_merge.txt) ([script](sketch-experiments/bloom_merge.py)). Xor and ribbon filters can't be merged, because building one requires the whole set of keys, which can't be recovered from finished filters.
 
 ## The shared benchmark
 
