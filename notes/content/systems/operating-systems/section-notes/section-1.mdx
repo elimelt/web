@@ -11,28 +11,28 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "How C passes pointers to functions, what `static` and `extern` do to a name, and how gdb shows both the write that changed a variable and the locks that two threads wait for. With a table of gdb commands."
+description: "Passing pointers to functions in C, the effect of `static` and `extern` on a name, and gdb watchpoints and backtraces for finding a write or a deadlock. With a table of gdb commands."
 sources:
   - https://sourceware.org/gdb/current/onlinedocs/gdb.html
   - https://en.cppreference.com/w/c/language/storage_duration
   - https://gcc.gnu.org/gcc-10/porting_to.html
 ---
 
-C copies every argument of a function call, pointers included. A function can therefore change a variable of its caller only if it receives that variable's address. In the program below, `change` receives the address of `w`.<Side>From the first section of the operating systems course, which went over pointers, `static` and `extern`, and gdb.</Side>
+C copies every argument of a function call, pointers included. A function can therefore change a variable of its caller only through that variable's address. In the program below, `change` receives the address of `w`.<Side>From the first section of the operating systems course.</Side>
 
 <Listing id="words" file="section-1-experiments/words.c" />
 
-It prints `s=hello w=class`: the call changed `w` and left `s` as it was.
+It prints `s=hello w=class`.
 
 <span id="what-does-changew-change"></span>
 
 ## Passing the address of a pointer
 
-The debugger gdb can print both the value and the address of a variable. Compile with `-g`, which keeps names and line numbers for the debugger, and `-O0`, which keeps every variable in memory. Then stop at the call, on line 9, and print `w` and `&w`:
+The debugger gdb can print both the value and the address of a variable. The program is compiled with `-g`, which keeps names and line numbers for the debugger, and `-O0`, which keeps every variable in memory. At the call on line 9, gdb shows:
 
 <Listing id="stop" file="section-1-experiments/words.txt" lines="1-10" />
 
-`p w` prints the value of `w`, which is the address of some text, and `p &w` the address of `w` itself. The next commands step into the call and run line 3:
+The value of `w` is the address of the text, and `&w` is the address of `w` itself. The next commands step into the call and run line 3:
 
 <Listing id="inside" file="section-1-experiments/words.txt" lines="11-22" />
 
@@ -40,19 +40,19 @@ The debugger gdb can print both the value and the address of a variable. Compile
 
 <MemoryTwice />
 
-The `s` in `main` is a different variable from the `s` in `change`, and nothing assigned to it. It isn't tied to `w` either, because `char *w = s` only copied an address.
+The `s` in `main` keeps its value, because `char *w = s` only copied an address from it. It is a different variable from the `s` in `change`.
 
 If the function is `void change(char *s) { s = "class"; }` and the call is `change(w)`, the program prints `s=hello w=hello`. The assignment changes only the function's copy, which is discarded when the call returns. With `-Wextra`, gcc warns about it:
 
 <Listing id="copy" file="section-1-experiments/copy.txt" lines="3-5" />
 
-A pointer that was never set holds whatever was left in that memory. If the program may not use that address, following it [[systems/operating-systems/memory/page-faults|faults]] at once. C doesn't guarantee a fault: [this program](section-1-experiments/loose.c) follows such a pointer, and a run of it printed a stray byte and exited normally. `-Wall` warns about such a use.
+An uninitialized pointer holds whatever was left in its memory. Following it [[systems/operating-systems/memory/page-faults|faults]] if the program may not use that address, but this isn't guaranteed. A run of [this program](section-1-experiments/loose.c), which follows such a pointer, printed a stray byte and exited normally. `-Wall` warns about such a use.
 
 <span id="static-and-extern-who-can-use-a-name"></span>
 
 ## Linkage: `static` and `extern`
 
-Each file is compiled on its own, and the linker then joins the pieces by name.
+Each file is compiled on its own, and the linker then matches names across the compiled files.
 
 <Listing id="count" file="section-1-experiments/count.c" />
 
@@ -68,35 +68,35 @@ The program prints `3 calls, total 6`.
 | `int total;` outside all functions | a definition that other files can use |
 | `extern int total = 1;` | a definition as well, with a warning from gcc |
 
-Two mistakes compile and then fail at the link step. If `main.c` declares `extern int step;` and prints `step`, linking ends in `undefined reference to 'step'`, because the only `step` is private to `count.c`.
+Two mistakes appear only when linking. If `main.c` declares `extern int step;` and prints `step`, the linker reports `undefined reference to 'step'`, because the only `step` is private to `count.c`.
 
-If `main.c` has `int total;` without the `extern`, linking ends in `multiple definition of 'total'`. A name may be declared in many files, but defined in only one.<Side>Before version 10, gcc [merged the two](https://gcc.gnu.org/gcc-10/porting_to.html) into one variable without an error. Old code that depends on this needs `-fcommon`.</Side>
+If `main.c` has `int total;` without the `extern`, it reports `multiple definition of 'total'`. A name may be declared in many files, but defined in only one.<Side>Before version 10, gcc [merged the two](https://gcc.gnu.org/gcc-10/porting_to.html) into one variable without an error. Old code that depends on this needs `-fcommon`.</Side>
 
 `nm` lists the names in a compiled file, before anything is linked:
 
 <Listing id="nm" file="section-1-experiments/link.txt" lines="2-11" />
 
-T is code, D is data with a starting value, and B is data that starts at 0. A capital letter means that other files can use the name, and a small letter that they can't. U is the exception: it marks a name that this file uses and doesn't define, such as <Try on="nm" do="11">`total`</Try> in `main.o`, which was declared `extern`.
+T is code, D is data with a starting value, and B is data that starts at 0. Other files can use a name with a capital letter, but not one with a small letter. U marks a name that the file uses and doesn't define, such as <Try on="nm" do="11">`total`</Try> in `main.o`.
 
-The static local `calls` is <Try on="nm" do="4">in B</Try>, like `total`. It isn't on the stack, so it keeps its value when `bump` returns.
+The static local `calls` is stored <Try on="nm" do="4">with the data that starts at 0</Try>, like `total`. It isn't on the stack, so it keeps its value when `bump` returns.
 
 <span id="who-changed-w"></span>
 
 ## Finding a write with a watchpoint
 
-A watchpoint stops the program right after a variable changes. It finds the line that wrote a wrong value:
+A watchpoint stops the program right after a variable changes, which finds the line that wrote a wrong value:
 
 <Listing id="watch" file="section-1-experiments/watch.txt" lines="7-17" />
 
-gdb prints the old value, the new value and <Try on="watch" do="13-14">the place</Try>. Here `change` is all on one line. In a function spread over several, gdb prints the line it will run next, and the write is usually the line above it.
+gdb prints the old value, the new value and <Try on="watch" do="13-14">the place</Try>. It shows the line it will run next. In a function spread over several lines, the write is usually on the line above.
 
-The watchpoint is <Try on="watch" do="15-17">deleted</Try> when `main` returns, since `w` no longer exists. For data that outlives the function, `watch -l *p` watches the place in memory instead of the variable.<Side>For a local variable such as `w`, `watch -l w` stops [once more](section-1-experiments/watch-memory.txt) after `main` has returned, when `exit` reuses that piece of the stack.</Side>
+The watchpoint is <Try on="watch" do="15-17">deleted</Try> when `main` returns, since `w` no longer exists. For data that outlives the function, `watch -l *p` watches the memory address instead of the variable.<Side>For a local variable such as `w`, `watch -l w` stops [once more](section-1-experiments/watch-memory.txt) after `main` has returned, when `exit` reuses that piece of the stack.</Side>
 
-`printf` reports only from the places where it was added. Finding an unknown write that way takes one call after every write to the variable, and all the output then has to be read.
+Finding an unknown write with `printf` instead takes a call after every write to the variable.
 
 ## Finding a deadlock with backtraces
 
-A blocked thread prints nothing, but gdb can show where each [[systems/operating-systems/concurrency/4-concurrency-and-threads|thread]] of a running program is. This program hangs:
+gdb can show where each [[systems/operating-systems/concurrency/4-concurrency-and-threads|thread]] of a running program is, including the blocked ones. This program hangs:
 
 <Listing id="meet" file="section-1-experiments/meet.c" lines="7-21" />
 
@@ -104,7 +104,7 @@ After attaching to it, `thread apply all bt` prints the call stack of every thre
 
 <Listing id="threads" file="section-1-experiments/threads-short.txt" />
 
-Thread 2 waits for `a` at <Try on="meet" do="10">line 10</Try>, and thread 1 waits for `b` at <Try on="meet" do="19">line 19</Try>. Each already holds the lock that the other is waiting for, from its first call, and neither releases it before it gets the second. This is a [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|deadlock]].
+Thread 2 waits for `a` at <Try on="meet" do="10">line 10</Try>, and thread 1 waits for `b` at <Try on="meet" do="19">line 19</Try>. Each already holds the lock that the other is waiting for, and neither releases it before it gets the second. This is a [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|deadlock]].
 
 <span id="which-gdb-command"></span>
 
@@ -127,4 +127,4 @@ Thread 2 waits for `a` at <Try on="meet" do="10">line 10</Try>, and thread 1 wai
 | see the memory at an address | `x/6cb w` |
 | stop when a value changes | `watch w`, `watch -l *p` |
 
-`p` takes an expression and prints its value. `x` takes an address and prints what is stored there, in the form given by the letters after the slash. For example, `x/6cb w` shows 6 characters (`c`) of one byte each (`b`), which are `hello` and its closing zero. `x/s w` prints the string, and `x/1gx &w` prints the 8 bytes (`g`) of `w` itself, in hexadecimal (`x`).
+`p` prints the value of an expression. `x` prints what is stored at an address, in the form given after the slash. `x/6cb w` shows 6 characters (`c`) of one byte each (`b`), which are `hello` and its closing zero. `x/s w` prints the string, and `x/1gx &w` prints the 8 bytes (`g`) of `w` itself in hexadecimal (`x`).
