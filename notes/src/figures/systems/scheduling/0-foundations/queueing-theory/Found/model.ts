@@ -1,4 +1,4 @@
-// Ten jobs of half a second in ten seconds that repeat for ever. For any
+// Ten jobs of half a second in ten seconds, repeated without end. For any
 // choice of arrival times: when each job starts, what it finds ahead of it,
 // and the average amount of work a clock would find.
 
@@ -11,7 +11,7 @@ export function serve(times: readonly number[]): { jobs: Job[]; wait: number; cl
   const order = times.map((at, i) => ({ at, i })).sort((a, b) => a.at - b.at || a.i - b.i);
   const jobs: Job[] = new Array(times.length);
   let free = -Infinity;
-  // At half load the work of one period is gone within the next, so the second pass repeats for ever.
+  // At half load the work of one period is gone within the next, so the second pass is the steady state.
   for (let pass = 0; pass < 2; pass++) {
     for (const { at, i } of order) {
       const start = Math.max(at, free);

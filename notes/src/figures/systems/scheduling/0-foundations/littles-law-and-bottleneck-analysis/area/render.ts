@@ -35,7 +35,7 @@ export const barStyle = (r: Request, i: number): string => `left:${pct(r.start, 
 
 export function sumsHtml(rs: Request[]): string {
   const s = sums(rs);
-  const tail = s.after ? `<span class="lla-after">and ${s.after} after the watching stopped</span>` : `<span class="lla-after"></span>`;
+  const tail = s.after ? `<span class="lla-after">and ${s.after} after the window</span>` : `<span class="lla-after"></span>`;
   return `<span>By rows</span><span>${rs.length} requests × ${fixed(s.stay, 2)} ms each</span><b>= ${s.rows}</b><span></span>
 <span>By columns</span><span>${WINDOW} ms × ${fixed(s.mean, 2)} inside</span><b>= ${s.columns}</b>${tail}`;
 }
@@ -47,7 +47,7 @@ export function describe(rs: Request[]): string {
 
 export function render(): string {
   const ticks = [0, 5, 10, 15, 20].map((t) => `<span style="left:${pct(t, END)}">${t}${t === 20 ? " ms" : ""}</span>`).join("");
-  return `<label class="lla-fall"><input type="checkbox" name="fall"> Let the squares fall</label>
+  return `<label class="lla-fall"><input type="checkbox" name="fall"> Stack the squares by column</label>
 <div class="lla-box" data-part="box" style="--cols:${END};--rows:${ROWS}">
 <div class="lla-window" style="width:${pct(WINDOW, END)}"></div>
 <div data-part="squares">${boxHtml(REQUESTS)}</div>

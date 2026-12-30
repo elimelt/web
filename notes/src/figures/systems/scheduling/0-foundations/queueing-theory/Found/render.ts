@@ -39,7 +39,7 @@ export function plot(times: readonly number[]): string {
 
 export function readout(times: readonly number[]): string {
   const { wait, clock } = serve(times);
-  return `<span>Average wait <b>${sec(wait)}</b></span><span>Work ahead, averaged over the ten seconds <b>${sec(clock)}</b></span><span>Server busy <b>50%</b></span>`;
+  return `<span>Average wait <b>${sec(wait)}</b></span><span>Work ahead, averaged over time <b>${sec(clock)}</b></span><span>Server busy <b>50%</b></span>`;
 }
 
 export const place = (at: number, row: number): string => `translate(${x(at)} ${f(BASE + 23 + row * 4)})`;
@@ -56,5 +56,5 @@ export function render(): string {
 <svg viewBox="0 0 360 ${HEIGHT}" data-part="svg" role="group" aria-label="Seconds of work ahead of an arrival, over ten seconds">
 <defs><clipPath id="qf-clip"><rect x="${X0}" y="0" width="${UNIT * PERIOD}" height="${BASE}"/></clipPath></defs>
 ${grid}<text x="${X0 + 5}" y="${TOP - 3}">seconds of work ahead</text><g data-part="plot">${plot(times)}</g>${axis}${handles}</svg>
-<p class="qf-key"><i class="qf-k-now"></i>rest of the job in service <i class="qf-k-line"></i>jobs in line <i class="qf-k-dot"></i>what an arrival finds <span>After ten seconds it all repeats.</span></p>`;
+<p class="qf-key"><i class="qf-k-now"></i>rest of the job in service <i class="qf-k-line"></i>jobs in line <i class="qf-k-dot"></i>what an arrival finds <span>The pattern repeats every ten seconds.</span></p>`;
 }

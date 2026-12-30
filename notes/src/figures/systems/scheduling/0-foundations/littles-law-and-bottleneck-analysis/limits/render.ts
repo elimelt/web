@@ -95,9 +95,9 @@ export function keyHtml(s: Settings): string {
   return [
     now ? item("dot", "measured, median and range of 3 runs") : "",
     now && s.ioWorkers === MEASURED.ioWorkers ? "" : item("ghost", `measured with ${MEASURED.ioWorkers} I/O workers, 5.14 and 2.14 ms`),
-    item("model", "computed"),
-    item("free", "if nobody waited"),
-    item("cap", "if a stage never idled"),
+    item("model", "computed, with waiting"),
+    item("free", "bound without waiting"),
+    item("cap", "bound of a stage that is always busy"),
   ].join("");
 }
 

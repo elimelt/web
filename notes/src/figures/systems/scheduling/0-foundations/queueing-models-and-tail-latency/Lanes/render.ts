@@ -7,7 +7,7 @@ export const RULES: [Rule, string][] = [
   ["own", "Own queues"],
   ["two", "Shorter of two"],
   ["one", "One queue"],
-  ["turns", "Take turns"],
+  ["turns", "Round robin"],
 ];
 const LANE = 10;
 const TALL = 80; // ms of waiting at the top of the lower plot
@@ -41,7 +41,7 @@ export function plots(s: Scene, rule: Rule): { lanes: string; stems: string } {
 export const waitLabel = (s: Scene, rule: Rule): string => {
   const w = waits(s.r, s.results[rule]);
   const most = Math.max(...s.shown.map((i) => w[i]));
-  const what = rule === "turns" ? "How long each request stood in line, all its turns together" : "How long each request waited, by the moment it arrived";
+  const what = rule === "turns" ? "Total time each request spent waiting, over all its slices" : "Waiting time of each request, by arrival time";
   return `${what}. Longest: ${most < 9.95 ? most.toFixed(1) : Math.round(most)} ms${most > TALL ? ", drawn up to 80" : ""}.`;
 };
 
@@ -56,7 +56,7 @@ export function render(rule: Rule = "own"): string {
   const rules = RULES.map(([k, name]) => `<button type="button" data-rule="${k}" aria-pressed="${k === rule}" disabled>${name}</button>`).join("");
   return `<div class="la-rules" role="group" aria-label="How requests reach a worker">${rules}</div>
 <p class="la-verdict" data-part="verdict" aria-live="polite">${verdict(s, rule)}</p>
-<p class="la-label">What the ${WORKERS} workers do for ${SPAN} ms, a row each</p>
+<p class="la-label">${SPAN} ms of the ${WORKERS} workers, one row each</p>
 <svg class="la-lanes" data-part="lanes" viewBox="0 0 ${SPAN} ${WORKERS * LANE}" preserveAspectRatio="none" role="img" aria-label="One row per worker. Blocks are requests, gaps are idle time.">${p.lanes}</svg>
 <p class="la-key"><span><i class="la-long"></i>takes 40 ms</span> <span><i class="la-held"></i>short, waited over ${HELD_UP} ms</span> <span><i class="la-fine"></i>other short ones</span></p>
 <p class="la-label" data-part="wait-label">${waitLabel(s, rule)}</p>

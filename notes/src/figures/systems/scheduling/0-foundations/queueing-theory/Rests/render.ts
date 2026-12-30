@@ -28,7 +28,7 @@ export function plot(sizes: readonly number[]): string {
 export const spot = (sizes: readonly number[], i: number): string => `translate(${f(X0 + starts(sizes)[i] * UNIT)} ${f(BASE - sizes[i] * UNIT)})`;
 
 export const readout = (sizes: readonly number[]): string =>
-  `<span>Average height (dashed) <b>${rest(sizes).toFixed(2)} s</b></span><span>Average wait if such jobs come at random <b>${wait(sizes).toFixed(2)} s</b></span><span>Server busy <b>10 s of 20</b></span>`;
+  `<span>Average height (dashed) <b>${rest(sizes).toFixed(2)} s</b></span><span>Average wait with random arrivals <b>${wait(sizes).toFixed(2)} s</b></span><span>Server busy <b>10 s of 20</b></span>`;
 
 export function render(): string {
   const sizes = STATES.mixed;
