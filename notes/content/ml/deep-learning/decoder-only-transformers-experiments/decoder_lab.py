@@ -108,10 +108,11 @@ def softmax(s):
     return e / e.sum(-1, keepdims=True)
 
 
-def forward(p, X, H, cache=False, last_only=False):
+def forward(p, X, H, cache=False, last_only=False, causal=True):
     """X: (B, T) int. Returns logits (B, T, V) and the attention maps
     (L, B, H, T, T), or, if cache, everything the backward pass needs. With
-    last_only, only the last position's logits are computed and no maps kept."""
+    last_only, only the last position's logits are computed and no maps kept.
+    causal=False leaves out the mask, so every position reads every other."""
     B, T = X.shape
     d = p["wte"].shape[1]
     L = n_layers(p)
@@ -119,7 +120,7 @@ def forward(p, X, H, cache=False, last_only=False):
     x = p["wte"][X]
     if "wpe" in p:
         x = x + p["wpe"][:T]
-    mask = np.triu(np.ones((T, T), bool), 1)
+    mask = np.triu(np.ones((T, T), bool), 1) & causal
     caches, maps = [], []
     for l in range(L):
         a_in, c_ln1 = ln_fwd(x, p[f"{l}.ln1.g"], p[f"{l}.ln1.b"])
@@ -254,7 +255,7 @@ def load(path):
     return data[:n], data[n:], chars
 
 
-def evaluate(p, H, val, T, stride=None, B=64):
+def evaluate(p, H, val, T, stride=None, B=64, causal=True):
     """Mean cross-entropy (nats per character) over the validation split.
     Windows of T characters advance by `stride`; the first window scores every
     position, later ones only their last `stride` positions, so every character
@@ -266,7 +267,7 @@ def evaluate(p, H, val, T, stride=None, B=64):
         st = starts[i:i + B]
         X = np.stack([val[s:s + T] for s in st])
         Y = np.stack([val[s + 1:s + T + 1] for s in st])
-        logits, _ = forward(p, X, H)
+        logits, _ = forward(p, X, H, causal=causal)
         pr = softmax(logits.astype(np.float64))
         lp = np.log(np.take_along_axis(pr, Y[..., None], -1)[..., 0])
         for j, s in enumerate(st):
@@ -315,7 +316,8 @@ def cmd_train(args):
     m = {k: np.zeros_like(v) for k, v in p.items()}
     v2 = {k: np.zeros_like(v) for k, v in p.items()}
     b1, b2, eps = 0.9, 0.999, 1e-8
-    rec = {"pe": args.pe, "seed": args.seed, "d": args.d, "layers": args.layers, "heads": H,
+    causal = args.mask == "causal"
+    rec = {"pe": args.pe, "mask": args.mask, "seed": args.seed, "d": args.d, "layers": args.layers, "heads": H,
            "ctx": T, "params": nparams, "batch": B, "lr": args.lr, "warmup": args.warmup,
            "clip": args.clip, "steps": args.steps, "vocab": V, "train_chars": int(len(tr)),
            "val_chars": int(len(val)), "log": [], "evals": []}
@@ -324,7 +326,7 @@ def cmd_train(args):
     for step in range(1, args.steps + 1):
         st = rng.integers(0, len(tr) - T - 1, B)
         X = np.stack([tr[s:s + T] for s in st]); Y = np.stack([tr[s + 1:s + T + 1] for s in st])
-        logits, fc = forward(p, X, H, cache=True)
+        logits, fc = forward(p, X, H, cache=True, causal=causal)
         loss, pr = xent(logits, Y)
         g = backward(p, fc, pr, Y)
         gn = float(np.sqrt(sum((x.astype(np.float64) ** 2).sum() for x in g.values())))
@@ -344,14 +346,14 @@ def cmd_train(args):
                                "gnorm_median": float(np.median(gns)), "gnorm_max": float(np.max(gns))})
             run_loss, gns = [], []
         if step % args.eval_every == 0 or step == args.steps:
-            ev = evaluate(p, H, val, T)
+            ev = evaluate(p, H, val, T, causal=causal)
             rec["evals"].append({"step": step, "val": ev})
             print(f"{args.pe} s{args.seed} step {step} val {ev:.4f} cpu {time.process_time()-t0:.0f}s", flush=True)
     rec["clipped_frac"] = clipped / args.steps
     rec["cpu_seconds"] = time.process_time() - t0
     rec["wall_seconds"] = time.time() - w0
     rec["val_final"] = rec["evals"][-1]["val"]
-    rec["val_nonoverlap"] = evaluate(p, H, val, T, stride=T)
+    rec["val_nonoverlap"] = evaluate(p, H, val, T, stride=T, causal=causal)
     rec["env"] = {"python": platform.python_version(), "numpy": np.__version__, "machine": platform.machine()}
     json.dump(rec, open(args.out, "w"))
     if args.save:
@@ -513,6 +515,7 @@ def main():
     sp.add_parser("gradcheck")
     t = sp.add_parser("train")
     t.add_argument("--pe", choices=["learned", "nope"], default="learned")
+    t.add_argument("--mask", choices=["causal", "none"], default="causal")
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--data", default="input.txt")
     t.add_argument("--d", type=int, default=64)

@@ -14,6 +14,7 @@ Commands (run from this directory, with numpy, autograd and babel installed):
   python xattn_lab.py train --seed 0 --out runs/encdec-s0   # about 6 CPU minutes
   python xattn_lab.py eval runs/encdec-s0                   # test-set metrics
   python xattn_lab.py export runs/encdec-s1 figure          # weights for the page
+  python xattn_lab.py pack runs/encdec-s0 runs/s0           # int8 weights only
 
 The experiments used seeds 0, 1 and 2 with the default arguments.
 """
@@ -514,18 +515,24 @@ FIGURE_SOURCES = ["Tuesday, December 8, 2026", "8. Dezember 2026", "mercredi 30 
                   "14 de julio de 1969", "3 Sept 2001", "1 de maio de 1900"]
 
 
-def export(path, outdir, layer=1, head=2):
-    """Writes the int8 model, the reference decodes the tests compare with, and
-    the build-time run of the first source; layer and head (0-based) are the
-    map the page opens on."""
-    meta, p = load_run(path)
-    cfg, vocab = meta["cfg"], meta["vocab"]
+def pack(p, cfg, vocab, outdir):
+    """Writes outdir/model.bin.gz and returns the parameters as rounded."""
     q, blob = quantize(p, cfg)
     vb = "\x00".join(vocab[3:]).encode("utf-8")
     header = b"XATT" + struct.pack("<8I", len(vocab), cfg["d"], cfg["heads"], cfg["ff"], cfg["enc"], cfg["dec"], MAX_SRC, len(vb))
     os.makedirs(outdir, exist_ok=True)
     with gzip.GzipFile(os.path.join(outdir, "model.bin.gz"), "wb", mtime=0) as fh:
         fh.write(header + vb + blob)
+    return q
+
+
+def export(path, outdir, layer=1, head=2):
+    """Writes the int8 model, the reference decodes the tests compare with, and
+    the build-time run of the first source; layer and head (0-based) are the
+    map the page opens on."""
+    meta, p = load_run(path)
+    cfg, vocab = meta["cfg"], meta["vocab"]
+    q = pack(p, cfg, vocab, outdir)
     checks = [ref_decode(q, cfg, vocab, s) for s in FIGURE_SOURCES]
     r6 = lambda rows: [[[[round(w, 6) for w in r] for r in hd] for hd in ly] for ly in rows]
     r7 = lambda rows: [[[[round(w, 7) for w in r] for r in hd] for hd in ly] for ly in rows]
@@ -579,6 +586,9 @@ def main():
     x.add_argument("outdir")
     x.add_argument("--layer", type=int, default=1)
     x.add_argument("--head", type=int, default=2)
+    k = sub.add_parser("pack")
+    k.add_argument("run")
+    k.add_argument("outdir")
     a = ap.parse_args()
     if a.cmd == "train":
         train(a)
@@ -586,6 +596,9 @@ def main():
         r = evaluate(a.run)
         json.dump(r, open(os.path.join(a.run, "eval.json"), "w"), indent=1, ensure_ascii=False)
         print(json.dumps({k: v for k, v in r.items() if k != "wrong"}, ensure_ascii=False))
+    elif a.cmd == "pack":
+        meta, p = load_run(a.run)
+        pack(p, meta["cfg"], meta["vocab"], a.outdir)
     else:
         export(a.run, a.outdir, a.layer, a.head)
 
