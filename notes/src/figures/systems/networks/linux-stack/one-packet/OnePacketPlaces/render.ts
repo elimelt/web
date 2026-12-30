@@ -7,21 +7,23 @@ export const START = 50;
 
 export const ROWS: [way: Way, words: string][] = [
   ["sleep-other", "Sleeps on CPU 1"],
-  ["awake-other", "Sleeps on CPU 1, kept busy"],
+  ["awake-other", "Sleeps on busy CPU 1"],
   ["spin-other", "Spins on CPU 1"],
   ["sleep-same", "Sleeps on CPU 2"],
-  ["awake-same", "Sleeps on CPU 2, kept busy"],
+  ["awake-same", "Sleeps on busy CPU 2"],
   ["spin-same", "Spins on CPU 2"],
 ];
 
 const x = (ns: number): number => Math.min(100, ns / 10 / WIDE);
 
 function lane(cpu: number, list: Span[]): string {
+  const end = list.at(-1)?.to ?? 0;
+  const beyond = x(end) < 100 ? "" : `<small class="pp-beyond">to ${us(end)} →</small>`;
   const bars = list
     .filter((s) => x(s.from) < 100)
     .map((s) => `<i class="pp-bar pp-${s.kind}" style="left:${x(s.from).toFixed(2)}%;width:${(x(s.to) - x(s.from)).toFixed(2)}%"></i>`)
     .join("");
-  return `<div class="pp-lane"><span class="pp-cpu">CPU ${cpu}</span><div class="pp-strip">${bars}</div></div>`;
+  return `<div class="pp-lane"><span class="pp-cpu">CPU ${cpu}</span><div class="pp-strip">${bars}${beyond}</div></div>`;
 }
 
 export function rowsHtml(p: number): string {
@@ -30,14 +32,13 @@ export function rowsHtml(p: number): string {
     const s = spans(way, m);
     const wait = telling(way, m);
     const split = wait ? `${us(wait)} to wake it` : "";
-    const off = m.back / 1000 > WIDE;
     return `<li class="pp-row" data-way="${way}"><p class="pp-name">${words}: <b class="pp-total">${us(m.back)} µs</b>${split && `, <small class="pp-small">${split}</small>`}</p>
-<div class="pp-lanes${off ? " pp-off" : ""}" aria-hidden="true">${lane(2, s.cpu2)}${s.cpu1.length ? lane(1, s.cpu1) : ""}</div></li>`;
+<div class="pp-lanes" aria-hidden="true">${lane(2, s.cpu2)}${s.cpu1.length ? lane(1, s.cpu1) : ""}</div></li>`;
   }).join("");
 }
 
 export const rank = (p: number): string =>
-  p === 50 ? "Packets in the middle" : p < 50 ? `Packets faster than ${100 - p} in 100` : `Packets slower than ${p} in 100`;
+  p === 50 ? "Packets of middling speed" : p < 50 ? `Packets faster than ${100 - p} in 100` : `Packets slower than ${p} in 100`;
 
 export function render(p = START): string {
   const ticks = Array.from({ length: WIDE / 10 + 1 }, (_, i) => `<span class="pp-tick" style="left:${((i * 10) / WIDE) * 100}%">${i * 10}${i * 10 === WIDE ? " µs" : ""}</span>`).join("");

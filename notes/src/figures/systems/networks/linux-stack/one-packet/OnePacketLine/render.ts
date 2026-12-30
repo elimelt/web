@@ -1,8 +1,8 @@
-// One packet's time line, drawn to scale and downwards: 28 pixels are a microsecond.
+// One packet's time line, drawn to scale and downwards: 26 pixels are a microsecond.
 import { spans, typical as m, us } from "../model.ts";
 import type { Span } from "../model.ts";
 
-export const PX = 28;
+export const PX = 26;
 const y = (ns: number): number => Math.round((ns / 1000) * PX);
 
 const bars = (list: Span[]): string => list.map((s) => `<i class="ol-bar ol-${s.kind}" style="top:${y(s.from)}px;height:${y(s.to) - y(s.from)}px"></i>`).join("");
@@ -14,7 +14,7 @@ export const EVENTS: [ns: number, cpu: 1 | 2, words: string][] = [
   [m.stack, 2, "on to IP, and to UDP"],
   [m.ready, 2, "<b>in the program’s queue</b>"],
   [m.ipi_send, 2, "CPU 2 sends CPU 1 an interrupt"],
-  [m.poll_end, 2, "CPU 2 can go on, and is done"],
+  [m.poll_end, 2, "CPU 2 goes on, and is done"],
   [m.ipi_arrive, 1, "the interrupt arrives at CPU 1"],
   [m.runnable, 1, "the program is next to run"],
   [m.switch, 1, "CPU 1 runs the program"],
@@ -23,8 +23,8 @@ export const EVENTS: [ns: number, cpu: 1 | 2, words: string][] = [
 
 /** What the long stretches are, written beside them. */
 export const NOTES: [ns: number, words: string][] = [
-  [m.ipi_send, `<b>${us(m.ipi_arrive - m.ipi_send)} µs for one interrupt.</b> The hypervisor has to carry it from one CPU to the other. CPU 2 stands still while it is handed over.`],
-  [m.poll_end, "CPU 1 had halted and isn’t running yet. The packet lies ready, and there is nothing that Linux could do for it."],
+  [m.ipi_send, `<b>${us(m.ipi_arrive - m.ipi_send)} µs for one interrupt.</b> The hypervisor has to carry it from one CPU to the other. CPU 2 stands still until it has been handed over.`],
+  [m.poll_end, "CPU 1 had halted and isn’t running yet. The packet lies ready, and nobody is working on it."],
 ];
 
 export function render(): string {
