@@ -71,7 +71,7 @@ export function schematic(s: State): string {
 
 /** What the wires do, in a line, for the figure and for a screen reader. */
 export function says(s: State, shorts: number[] = []): string {
-  if (shorts.length === 2) return "Not possible: this would short the two cells against each other.";
+  if (shorts.length === 2) return "Not possible: this would short both cells.";
   if (shorts.length) return `Not possible: both wires together would short cell ${shorts[0]}.`;
   const p = pack(s);
   if (p.volts < -0.05) return "The voltage across the phone is reversed.";
