@@ -1,7 +1,7 @@
 import { HASHES, NAMES, SERVERS, leave, marks, type Mode, type State } from "./model.ts";
 
 export const OPENING: State = { gone: 0, mode: "udp" };
-const ROWS = 4;
+const ROWS = 6;
 const MODES: [Mode, string][] = [["udp", "UDP"], ["tcp", "TCP"], ["migrate", "TCP with tcp_migrate_req"]];
 
 const bar = (group: number[], cell: (server: number) => string): string => group.map(cell).join("");
@@ -19,7 +19,7 @@ export function marksHtml(s: State): string {
     .map((m, i) => {
       const cls = m.fate === "same" ? "same" : m.fate === "lost" ? "lost" : m.was === s.gone ? "orphan" : "moved";
       const title = `${NAMES[m.was]}${m.now === null ? ", then reset" : m.now === m.was ? "" : `, then ${NAMES[m.now]}`}`;
-      return `<i class="cl-${cls}${m.kind === "accepted" ? " cl-accepted" : ""}" style="left:${Math.min(98.6, Math.max(1.4, (m.hash / 2 ** 32) * 100)).toFixed(2)}%;top:${((i % ROWS) + 0.5) * (100 / ROWS)}%" title="${title}">${cls === "lost" ? "×" : ""}</i>`;
+      return `<i class="cl-${cls}${m.kind === "accepted" ? " cl-accepted" : ""}" style="left:clamp(8px, ${((m.hash / 2 ** 32) * 100).toFixed(2)}%, 100% - 8px);top:${((i % ROWS) + 0.5) * (100 / ROWS)}%" title="${title}">${cls === "lost" ? "×" : ""}</i>`;
     })
     .join("");
 }
@@ -59,7 +59,7 @@ export function render(): string {
 <div class="cl-marks" data-part="marks" aria-hidden="true">${marksHtml(s)}</div>
 <p class="cl-head" data-part="next">${nextHtml(s)}</p>
 <div class="cl-bar cl-after" data-part="after">${afterHtml(s)}</div>
-<p class="cl-axis" aria-hidden="true"><span>hash 0</span><span>2³²</span></p>
+<p class="cl-axis" aria-hidden="true"><span>hash 0</span><span>2<sup>32</sup></span></p>
 <p class="cl-legend" data-part="legend">${legendHtml(s)}</p>
 <p class="cl-verdict" data-part="verdict" aria-live="polite">${verdictHtml(s)}</p>`;
 }
