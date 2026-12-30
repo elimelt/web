@@ -12,77 +12,116 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Connectionless datagrams and connection-oriented virtual circuits, the two service models a packet-switched network can offer, and how they differ in router state, header contents and behavior when a link fails.
+description: Switch a router off and on again under three running conversations, once in a datagram network and once in a network of virtual circuits, and see what each can be told again. Then the same test on real Linux routers, with and without address translation.
 sources:
-  - title: "Computer Networks: A Systems Approach"
-    url: https://book.systemsapproach.org/
+  - title: "Computer Networks: A Systems Approach, 3.1 Switching Basics"
+    url: https://book.systemsapproach.org/internetworking/switching.html
     type: textbook
+  - title: "Clark (1988), The Design Philosophy of the DARPA Internet Protocols"
+    url: https://www.cs.princeton.edu/courses/archive/spring23/cos461/papers/Clark88.pdf
+    type: paper
+  - title: "RFC 3031: Multiprotocol Label Switching Architecture"
+    url: https://datatracker.ietf.org/doc/html/rfc3031
+    type: rfc
+  - title: "RFC 4090: Fast Reroute Extensions to RSVP-TE for LSP Tunnels"
+    url: https://datatracker.ietf.org/doc/html/rfc4090
+    type: rfc
+  - title: "RFC 5063: Extensions to GMPLS RSVP Graceful Restart"
+    url: https://datatracker.ietf.org/doc/html/rfc5063
+    type: rfc
+  - title: "RFC 8402: Segment Routing Architecture"
+    url: https://datatracker.ietf.org/doc/html/rfc8402
+    type: rfc
+  - title: "Linux 6.18: netfilter connection tracking settings"
+    url: https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/nf_conntrack-sysctl.rst
+    type: documentation
 ---
 
-An IP packet carries its full destination address to every router on its path. A packet on a virtual circuit carries only a short identifier, which each switch rewrites.
+Switch off a busy router, count to five, and switch it on again. Every cable is where it was. Are the conversations that ran through it still alive?
 
-IP follows the connectionless datagram model, in which each packet is forwarded independently. A virtual circuit network is connection-oriented and sets up a path before data flows. These are the two service models a packet-switched network can offer the layers above it, and both run on store-and-forward packet switching.
+That depends on what the router had to remember about them, and on whether anybody can tell it again.
 
-## Store-and-forward packet switching
+Below, a small network carries three conversations and is built in two ways. In the *datagram* network, every packet carries the address of the host it is going to. In the network of *virtual circuits*, each conversation is given a path before it begins, and its packets carry only a number, the *label*, which every router on the path replaces.
 
-A router receives a complete packet, stores it temporarily if necessary, and then forwards it toward the next hop. Links are shared over time by statistical multiplexing. Packets from many flows take turns on a link as they arrive, instead of each flow holding a fixed share of its capacity.
+<Try on="twice" do="off R2">Switch R2 off</Try>, and then <Try on="twice" do="off R2, on R2">on again</Try>.
 
-When several inputs send to the same output at once, the excess packets wait in a buffer, typically a FIFO queue. When the buffer is full, arriving packets are dropped. Receiving the whole packet before sending it on adds one transmission delay per hop, as worked out under [[systems/networks/0-foundation/3-performance#Components of delay|components of delay]].
+<ServicesTwice id="twice" />
 
-## Datagrams
+While R2 is off, R1 and R4 each point two rows of their datagram tables at R3, and all three conversations go on. When R2 returns, its table fills up again.
 
-Each datagram is independent, carries the full destination address, and can take a different route to the destination, like postal letters. A router forwards a datagram by looking up its destination address in a forwarding table that maps destinations to next hops. In IP the entries are address prefixes, matched by longest prefix ([[systems/networks/3-network/internetworking|internetworking]]), and routing protocols update them as the topology changes.
+Two of the circuits ran through R2, and its return doesn't help them. R1 still sends it packets with the labels 12 and 8, but R2's circuit table is empty now, so it drops every one. Only B–D is alive, because it goes by R3.
 
-With no setup, a host can send to any destination at any time. The service makes no guarantees in return. Consecutive packets to the same destination may follow different paths and arrive out of order, and a packet dropped at a full buffer is lost. IP is the datagram service of the internet, and [RFC 791](https://www.rfc-editor.org/rfc/rfc791) states that it "does not provide a reliable communication facility", with no acknowledgments and no retransmissions. Where an application needs ordering or reliability, a transport protocol such as TCP provides it end to end ([[systems/networks/4-transport/transport-overview|transport layer overview]]).
+## What nobody else knew
 
-## Virtual circuits
+Look at R2's two tables <Try on="twice" do="">while everything runs</Try>. The datagram table says that packets for C go to R4, which is a statement about the network. R4 knows that C is its neighbour, so a [routing protocol](/systems/networks/3-network/routing) can tell R2 again. No row in it mentions a conversation.
 
-A virtual circuit network sets up a path between source and destination before any data flows, like a phone call, and every packet of the connection follows that path. A circuit is either configured by an administrator and left in place (a permanent virtual circuit, PVC) or set up and torn down on demand by a signalling protocol (a switched virtual circuit, SVC). Signalled setup adds at least one round-trip time before the first data packet can be sent.
+The circuit table says that packets from R1 with label 12 go to R4 with label 5, which is a statement about one conversation, A–C. R1 knows the 12 and R4 knows the 5. But the routers in this network remember nothing about a circuit except its labels, so neither can say that the two belong together. Only R2 had that written down.
 
-Each packet carries a short virtual circuit identifier (VCI) instead of a full address. A VCI has meaning only on a single link, so each switch rewrites it as the packet passes through. A switch holds one table entry per circuit, mapping (incoming interface, incoming VCI) to (outgoing interface, outgoing VCI).
+In code, the two routers differ in what they look up:
 
-Because the identifier is link-local, a switch setting up a circuit can choose any value not already in use on that link. No one coordinates circuit numbers across the network, and the field stays small. Forwarding is an exact-match lookup on the interface and VCI.
+<Listing id="routers" file="networking-services-experiments/routers.py" />
 
-Take a circuit from host A to host B through three switches, with these entries installed at setup:
+Both are told which neighbour a packet came from, but only the circuit router <Try on="routers" do="17">uses it</Try>. In this network a label means something on one link only: 3 is the circuit A–C on the link from A, and B–D on the link from B. That way nobody has to hand out numbers for the whole network.
 
-```plaintext
-     VCI 3        VCI 12        VCI 5        VCI 7
-  A -------> S1 --------> S2 --------> S3 -------> B
-           0    2       1    3       0    1      (interfaces)
+To get the dead circuits back, the hosts have to <Try on="twice" do="off R2, on R2, call">set them up again</Try>. A request goes along the path, every router writes a row, and the answer returns. That takes [at least one round trip](https://book.systemsapproach.org/internetworking/switching.html) before the first byte of data.<Side>The rows of a *permanent* circuit are typed in by an operator, and can survive a restart with its configuration.</Side>
 
-  switch   in (interface, VCI)   out (interface, VCI)
-  S1       (0, 3)                (2, 12)
-  S2       (1, 12)               (3, 5)
-  S3       (0, 5)                (1, 7)
-```
+A datagram conversation needs nothing of the kind, because its memory is at its ends. What has been sent, what has arrived and what must be repeated is known to the [TCP](/systems/networks/4-transport/TCP) of the two hosts. If a host crashes, that memory is lost, but its conversations are over anyway. David Clark called this [fate-sharing](https://www.cs.princeton.edu/courses/archive/spring23/cos461/papers/Clark88.pdf), and it is one reason why IP was [built on datagrams](/systems/research/networking/internet-design-philosophy).
 
-A sends each packet with VCI 3. S1 matches (0, 3), rewrites the VCI to 12 and sends the packet out interface 2. S2 and S3 do the same, so B receives the packet with VCI 7. Another circuit may use VCI 3 or 12 on any other link without conflict.
+## What the extra memory buys
 
-The figure below starts from this circuit. Build another by clicking a host, the switches in order, and the destination host; each link of the new circuit gets the lowest VCI not already in use on that link, and each switch on the path gains one table row.
+A router that knows its conversations can promise them something. The setup request says what a circuit needs, each router on the way sets aside buffers or bandwidth for it, and a router that has none left refuses.
 
-<VcLabelSwap />
+A datagram router can't refuse a conversation, since it never learns that one has begun. When too many packets come, it queues them and then drops some, from old and new conversations alike.
 
-X.25, Frame Relay and ATM are virtual circuit networks. The internet does not use virtual circuits end to end, but MPLS ([RFC 3031](https://www.rfc-editor.org/rfc/rfc3031)) applies the same label swapping inside provider networks. An ingress router assigns each IP packet a short, locally significant label. Each later router replaces the label using a table lookup, without examining the IP header. [[systems/networks/3-network/internetworking#Connecting datagram and virtual circuit networks|Internetworking]] shows IP datagrams carried across such a network.
+The second gain is the choice of path. In the figure the circuits are spread over R2 and R3 at the start. The datagrams all go by R2, because R1 has one row for each destination and can't tell conversations apart.<Side>Real routers can use both paths, and pick one by a hash of addresses and ports, without remembering any conversation.</Side>
 
-## Tradeoffs
+The price is a row in every router on the path, for each direction of each conversation. The figure's circuits run one way only and take 9 rows, but every new conversation adds more. The datagram tables have 16 rows however many there are.
 
-| Issue | Datagram | Virtual circuit |
-|-------|----------|-----------------|
-| Setup phase | Not needed | Required, at least one RTT |
-| Router state | Per destination prefix | Per connection |
-| Addresses | Packet carries full destination address | Short link-local VCI |
-| Path choice | Independently for each packet | Once, at setup |
-| Link failure | Routing finds another path | Circuits through the link break |
-| QoS | Hard to provide | Easier to provide |
+Large carriers pay less, because they don't give every conversation a circuit. With [MPLS](https://datatracker.ietf.org/doc/html/rfc3031), the first router of a carrier's network can put a label in front of the IP packet, and the routers behind it look only at the label. One circuit then holds everything that travels between two cities, so the rows count pairs of cities.<Side>A chosen path can do without the rows too. In [segment routing](https://datatracker.ietf.org/doc/html/rfc8402), the first router writes the path into the packet itself.</Side>
 
-A virtual circuit switch's table grows with the number of connections through it. A datagram router's table grows with the number of destination prefixes, independent of how many flows are active. The row counts under the figure in [[#Virtual circuits|virtual circuits]] show both: every new circuit adds rows, while datagram forwarding in the same network needs 16, one per destination host at each of four switches, however many circuits run.
+Unlike the figure's, a carrier's routers can also remember which circuit each label belongs to. When one of them comes back empty, its neighbours can [tell it its rows again](https://datatracker.ietf.org/doc/html/rfc5063), much as routing does for datagrams. Until then the traffic can take [a detour set up in advance](https://datatracker.ietf.org/doc/html/rfc4090), and moving to it is meant to take only tens of milliseconds.
 
-When a link fails under a datagram service, packets in flight on it are lost and routing moves later packets to another path. Under a virtual circuit service, every circuit through the failed link is broken and must be set up again. Per-connection state is also what makes QoS easier for circuits, since the network can reserve buffer space and bandwidth for each connection at setup and refuse one it cannot serve.
+## Your home router remembers too
 
-## Related notes
+IP routers keep no memory of conversations, but the box that connects a home to the Internet usually does. It translates addresses: every connection leaves with the router's own address and a port that the router chose, and the router writes a row for it. The client knows its own port, and the server knows the port it was contacted from. Which belongs to which is written in the router alone.
 
-- [[systems/networks/3-network/motivation|motivation behind the network layer]]
-- [[systems/networks/3-network/internetworking|internetworking]]
-- [[systems/networks/0-foundation/3-performance|network performance]]
-- [[systems/networks/4-transport/transport-overview|Transport Layer Overview]]
-- [[systems/networks/2-direct-links/switching|Switched Ethernet]]
+So here is the same test on Linux. Open a TCP connection through a router, destroy the router with all it remembers, and build it again five seconds later with the same addresses and rules. Then one end says something. Does the connection live?
+
+| The router | Who speaks first | What happens |
+| --- | --- | --- |
+| only forwards | either end | the connection goes on |
+| translates | the client | the connection goes on |
+| translates | the server | the connection is reset |
+| translates, and drops what it doesn't know | the server | silence until the client speaks, then it goes on |
+
+The router that only forwards had nothing to lose. Even what the client sent meanwhile arrived in the end, because TCP repeats whatever isn't acknowledged, on Linux for [about a quarter of an hour](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst).
+
+The translating router can be told again too, but only by the client. Linux accepts a connection that it [first sees in the middle](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/nf_conntrack-sysctl.rst), and it keeps the client's own port if that is free. So the client's first packet writes the same row as before, and the server notices nothing.
+
+A packet from the server can't do that. It is addressed to the router, on a port the router has no row for, and nothing in it names the client. The router takes the packet as its own and answers that no such connection exists, which ends it. If a firewall on the router drops such packets silently instead, the server keeps trying until the client says something and the row is back.
+
+If the router comes back with a new outside address, even the client can't save the connection, because the server knows the client only by the old address.
+
+## Side by side
+
+Both kinds of network share *store and forward*: a router usually takes in [a whole packet](/systems/networks/0-foundation/2-physical-layer) before it sends it on, and keeps it in a queue while the next link is busy. The rest differs:
+
+| | Datagrams | Virtual circuits |
+| --- | --- | --- |
+| A packet carries | the full address of its destination | a label that routers replace on the way |
+| A row stands for | a destination, or a block of them | a circuit |
+| Before the first byte | nothing, though TCP adds a round trip of its own | a setup, at least one round trip |
+| Order | packets that take different paths can overtake each other | one path, so they stay in order |
+| Capacity | not promised | can be reserved, or refused, at setup |
+| A router dies | routing finds another way, if there is one | its circuits are set up again, or move to a spare |
+| It comes back | its neighbours tell it the table | its circuits are lost, unless its neighbours know the circuit behind each label |
+| Used by | IP | X.25, Frame Relay and ATM in the past, MPLS inside carriers |
+
+<details>
+<summary>How this was measured, and what the figure leaves out</summary>
+
+**The restart.** Linux 6.18, every box a network namespace on one virtual machine, five runs of each case, all with the same result. The router is deleted together with its connection tracking table and rebuilt by script. Translation is iptables `MASQUERADE` with default settings. The silence was watched for six seconds. The script is [reboot.py](/systems/networks/3-network/networking-services-experiments/reboot.py) and the results are in [reboot.json](/systems/networks/3-network/networking-services-experiments/reboot.json).
+
+**The figure** is a simulation. It shows every table after the network has settled, not the seconds before, in which datagrams get lost too. Where two paths are equally short, routes go to the lower number and new circuits to the router with fewer of them. Its tables and deliveries agree with [a second program](/systems/networks/3-network/networking-services-experiments/network.py), which forwards packets through the two classes above, in 241 sequences of failures and repairs. A real network would clear the rows of dead circuits.
+
+</details>
