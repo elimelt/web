@@ -1,4 +1,4 @@
-// The same spike with one thing changed beforehand. Does the service come back?
+// The same spike with one thing changed beforehand, and whether the service recovers.
 import { simulate, type Params } from "../sim.ts";
 import { SPIKE } from "../Outage/model.ts";
 
@@ -14,11 +14,11 @@ export interface Change {
 }
 
 export const CHANGES: Change[] = [
-  { id: "backoff", name: "Callers back off", how: "They wait about 1 s before the first retry and 2 s before the second.", params: { backoff: [1, 2] } },
-  { id: "queue", name: "A line of 1,000", how: "Four requests run at once, 1,000 may wait, and the rest are refused.", params: { policy: "queue" } },
-  { id: "notices", name: "The server notices", how: "It drops a request as soon as its caller gives up.", params: { notices: true } },
-  { id: "budget", name: "Retries are rationed", how: "At most one retry for every ten new callers.", params: { budget: 0.1 } },
-  { id: "limit", name: "Sixteen at a time", how: "The seventeenth is refused, and may try again.", params: { policy: "limit" }, recorded: "fixed-2" },
+  { id: "backoff", name: "Backoff", how: "Callers wait about 1 s before the first retry and 2 s before the second.", params: { backoff: [1, 2] } },
+  { id: "queue", name: "Queue of 1,000", how: "Four requests run at once, 1,000 may wait, and the rest are refused.", params: { policy: "queue" } },
+  { id: "notices", name: "Cancelling abandoned requests", how: "The server drops a request as soon as its caller gives up.", params: { notices: true } },
+  { id: "budget", name: "Retry budget", how: "At most one retry for every ten new callers.", params: { budget: 0.1 } },
+  { id: "limit", name: "Concurrency limit of 16", how: "The seventeenth request is refused, and its caller may retry.", params: { policy: "limit" }, recorded: "fixed-2" },
 ];
 
 export const run = (c: Change) => simulate({ ...SPIKE, ...c.params, duration: SECONDS + 1 }).seconds.slice(0, SECONDS);

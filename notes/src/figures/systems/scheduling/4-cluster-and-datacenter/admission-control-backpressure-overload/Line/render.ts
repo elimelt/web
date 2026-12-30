@@ -29,27 +29,27 @@ export function places(s: State): string {
   return `<path class="al-off" d="${off}"/><path class="al-on" d="${on}"/><path class="al-late" d="${late}"/>`;
 }
 
-export const room = (s: State): string => (LENGTHS[s.at] === 0 ? "no line at all" : `a line of ${n(LENGTHS[s.at])}`);
+export const room = (s: State): string => (LENGTHS[s.at] === 0 ? "no queue" : `a queue of ${n(LENGTHS[s.at])}`);
 
 export function last(s: State): string {
   const cut = LENGTHS[s.at];
-  if (cut === 0) return "Whoever can't start at once is refused.";
+  if (cut === 0) return "A request that can't start at once is refused.";
   const ms = Math.round(wait(cut, s.cost) * 1000);
-  return `At ${n(capacity(s.cost))} a second, the last in line waits about ${n(ms)} ms. Callers leave after ${BASE.patience * 1000}.`;
+  return `At ${n(capacity(s.cost))} requests per second, the last in the queue waits about ${n(ms)} ms. Callers give up after ${BASE.patience * 1000} ms.`;
 }
 
 const bar = (kind: string, v: number): string => (v > 0 ? `<i class="al-${kind}" style="width:${((v / LOADS[1]) * 100).toFixed(2)}%"></i>` : "");
 
-const outcome = (load: number, o: Outcome): string => `<div class="al-row"><p>${n(load)} callers a second</p>
+const outcome = (load: number, o: Outcome): string => `<div class="al-row"><p>${n(load)} callers per second</p>
 <div class="al-bar">${bar("on", o.inTime)}${bar("late", o.late)}${bar("no", o.refused)}</div>
-<p class="al-said"><b>${n(o.inTime)}</b> answered in time, ${n(Math.max(0, o.late))} too late, ${n(o.refused)} refused</p></div>`;
+<p class="al-said"><b>${n(o.inTime)}</b> per second answered in time, ${n(Math.max(0, o.late))} too late, ${n(o.refused)} refused</p></div>`;
 
 export const outcomes = (s: State): string => LOADS.map((load, i) => outcome(load, data[COSTS.indexOf(s.cost)][i][s.at])).join("");
 
 export function render(): string {
   const s = START;
-  return `<svg class="al-line" viewBox="0 0 ${ACROSS} ${DOWN}" role="img" aria-label="A line with room for 1,000 callers" data-part="line">${places(s)}</svg>
-<p class="al-key"><span class="al-k-on">still there when their turn comes</span> <span class="al-k-late">gone by then</span></p>
+  return `<svg class="al-line" viewBox="0 0 ${ACROSS} ${DOWN}" role="img" aria-label="A queue with room for 1,000 callers, first at the top left" data-part="line">${places(s)}</svg>
+<p class="al-key"><span class="al-k-on">mean wait up to 100 ms</span> <span class="al-k-late">mean wait over 100 ms</span></p>
 <div class="al-controls"><label><span>Allow <output name="room">${room(s)}</output></span>
 <input type="range" name="cut" min="0" max="${LENGTHS.length - 1}" step="1" value="${s.at}" aria-valuetext="${room(s)}" disabled></label>
 <button type="button" name="cost" aria-pressed="false" disabled>Each request takes 10 times the work</button></div>
