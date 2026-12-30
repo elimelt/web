@@ -51,10 +51,10 @@ test("the table of other choices is the stored one", () => {
   const note = readFileSync("content/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving.mdx", "utf8");
   const rows: [string, string[]][] = [
     ["as above", ["whole @3.5", "whole, shortest first @3.5", "pieces of 512 @3.5"]],
-    ["writing too costs nothing extra", ["whole", "whole, shortest first", "pieces of 512"].map((n) => `factor 1.0, ${n} @3.5`)],
-    ["writing too costs 20% extra", ["whole", "whole, shortest first", "pieces of 512"].map((n) => `factor 1.2, ${n} @3.5`)],
-    ["10%, and 10% again with a piece", ["whole @3.5", "whole, shortest first @3.5", "pieces of 512, extra 1.1 @3.5"]],
-    ["256 seats, 4.5 requests a second", ["whole", "whole, shortest first", "pieces of 512"].map((n) => `256 seats, ${n} @4.5`)],
+    ["decoding too costs nothing extra", ["whole", "whole, shortest first", "pieces of 512"].map((n) => `factor 1.0, ${n} @3.5`)],
+    ["decoding too costs 20% extra", ["whole", "whole, shortest first", "pieces of 512"].map((n) => `factor 1.2, ${n} @3.5`)],
+    ["10%, and 10% again with a chunk", ["whole @3.5", "whole, shortest first @3.5", "pieces of 512, extra 1.1 @3.5"]],
+    ["256 slots, 4.5 requests a second", ["whole", "whole, shortest first", "pieces of 512"].map((n) => `256 seats, ${n} @4.5`)],
   ];
   for (const [label, names] of rows) {
     const line = note.split("\n").find((l) => l.startsWith(`| ${label} |`));

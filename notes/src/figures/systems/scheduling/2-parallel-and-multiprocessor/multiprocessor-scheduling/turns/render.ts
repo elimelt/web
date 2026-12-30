@@ -47,9 +47,9 @@ const grid = [1, 1.25, 1.5, 1.75, 2].map((r) => `<span class="mpt-tick" style="l
 export function render(): string {
   const r = ratio("1ms", START);
   const lane = (cpu: number) => `<div class="mpt-line"><b>CPU ${cpu + 1}</b><div class="mpt-lane" data-part="lane-${cpu}" aria-hidden="true">${laneHtml(cpu, "1ms", START)}</div></div>`;
-  return `<p class="mpt-key"><span><i class="mpt-solid"></i> a step of work</span> <span><i class="mpt-hollow-box"></i> spinning, nothing done</span> <span class="mpt-span">24 ms</span></p>
+  return `<p class="mpt-key"><span><i class="mpt-solid"></i> a step of work</span> <span><i class="mpt-hollow-box"></i> spinning</span> <span class="mpt-span">24 ms</span></p>
 ${lane(0)}${lane(1)}
-<label class="mpt-slide"><input type="range" name="shift" min="0" max="${2 * TURN}" step="4" value="${START}" aria-label="How long after CPU 1 does CPU 2 switch" aria-valuetext="${says(START)}" disabled><span data-part="says">${says(START)}</span></label>
+<label class="mpt-slide"><input type="range" name="shift" min="0" max="${2 * TURN}" step="4" value="${START}" aria-label="Delay of CPU 2's switches after those of CPU 1" aria-valuetext="${says(START)}" disabled><span data-part="says">${says(START)}</span></label>
 <div class="mpt-steps" role="radiogroup" aria-label="Work between barriers"><span>Work between barriers:</span> <label><input type="radio" name="step" value="1ms" checked disabled> 1 ms</label> <label><input type="radio" name="step" value="10ms" disabled> 10 ms</label></div>
 <p class="mpt-head">Together they take <output name="ratio">${times(r)}</output> as long as one after the other</p>
 <div class="mpt-scale" role="img" aria-label="A scale from 1 to 2 times, with the schedule as drawn, five recorded runs with pinned threads and five with threads free to move.">${grid}<i class="mpt-mark" data-part="mark" style="left:${at(r)}%"></i><div data-part="dots">${dots("1ms")}</div></div>

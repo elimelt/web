@@ -4,7 +4,7 @@
 import { TASKS, extra, outcome } from "./model.ts";
 
 export const TOP = 80;
-export const START = 40;
+export const START = 12;
 
 export interface Look {
   w: number; h: number; x0: number; step: number; y0: number; perMin: number;
@@ -19,7 +19,7 @@ export const signed = (x: number): string => {
   return p > 0 ? `+${p}%` : p < 0 ? `−${-p}%` : "0%";
 };
 
-export function svg(k: Look, line: number, rule: number, seen: [number, number]): string {
+export function svg(k: Look, line: number, rule: number): string {
   const y = (m: number) => k.y0 - m * k.perMin;
   const xm = (e: number) => k.zero + 100 * e * k.perPct;
   const o = outcome(line, 1, rule);
@@ -35,7 +35,6 @@ export function svg(k: Look, line: number, rule: number, seen: [number, number])
   const axis = [0, 20, 40, 60, 80].map((m) => `<path class="st-grid" d="M${k.x0} ${f(y(m))}H${f(right)}"/><text x="${k.x0 - 6}" y="${f(y(m) + 4)}" text-anchor="end">${m}</text>`).join("");
   const curve: string[] = [];
   for (let m = 0; m <= TOP; m += 0.5) curve.push(`${f(xm(extra(outcome(m, 1, rule))))} ${f(y(m))}`);
-  const id = `st-seen-${k.w}`;
   const now = extra(o);
   const above = line > 70;
   return `<svg class="st-${k.w > 400 ? "wide" : "narrow"}" viewBox="0 0 ${k.w} ${k.h}">
@@ -45,8 +44,7 @@ export function svg(k: Look, line: number, rule: number, seen: [number, number])
 <text x="${k.x0}" y="${k.y0 + 15}">${TASKS.length} tasks, by minutes needed</text>
 ${k.ticks.map((p) => `<path class="st-grid" d="M${f(xm(p / 100))} ${f(y(TOP))}V${k.y0}"/><text x="${f(xm(p / 100))}" y="${k.y0 + 15}" text-anchor="middle">${p ? `+${p}%` : 0}</text>`).join("")}
 <text class="st-name" x="${k.w - 2}" y="${k.h - 2}" text-anchor="end">extra machine time</text>
-<clipPath id="${id}"><rect x="0" y="${f(y(seen[1]) - 1)}" width="${k.w}" height="${f((seen[1] - seen[0]) * k.perMin + 2)}"/></clipPath>
-<path class="st-curve" clip-path="url(#${id})" d="M${curve.join("L")}"/>
+<path class="st-curve" d="M${curve.join("L")}"/>
 <path class="st-line" d="M${k.x0} ${f(y(line))}H${k.w - 4}"/>
 <circle class="st-dot" cx="${f(xm(now))}" cy="${f(y(line))}" r="4.5"/>
 <text class="st-now" x="${f(xm(now) + (now > 0.3 ? 6 : 8))}" y="${f(y(line) + (above ? 17 : -8))}" text-anchor="${now > 0.3 ? "end" : "start"}">${signed(now)}</text></g>
@@ -66,15 +64,15 @@ export function readout(line: number, rule: number): string {
   const o = outcome(line, 1, rule);
   if (!o.copies) return "No task gets a copy.";
   const lost = o.copies - o.won;
-  return `${o.copies} ${o.copies === 1 ? "copy" : "copies"}: <i class="st-won"></i> ${o.won} finish${o.won === 1 ? "es" : ""} first, <i class="st-lost"></i> ${lost} ${lost === 1 ? "doesn't" : "don't"}`;
+  return `${o.copies} ${o.copies === 1 ? "copy" : "copies"}: <i class="st-won"></i> ${o.won} finish${o.won === 1 ? "es" : ""} before the first run, <i class="st-lost"></i> ${lost} after it`;
 }
 
-export function drawing(line: number, rule: number, seen: [number, number]): string {
-  return svg(WIDE, line, rule, seen) + svg(NARROW, line, rule, seen);
+export function drawing(line: number, rule: number): string {
+  return svg(WIDE, line, rule) + svg(NARROW, line, rule);
 }
 
 export function render(line = START): string {
-  return `<div data-part="drawing">${drawing(line, 0, [0, TOP])}</div>
+  return `<div data-part="drawing">${drawing(line, 0)}</div>
 <div class="st-foot"><p data-part="readout">${readout(line, 0)}</p>
 <label><input type="checkbox" name="rule" disabled> copy only where a fresh run would finish sooner</label></div>`;
 }

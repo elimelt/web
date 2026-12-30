@@ -10,7 +10,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How a link that sends whole packets can be shared fairly: number each packet by when an ideal, fluid link would finish it, and send the lowest number first. Order ten packets by hand, place a newcomer, and find what is wrong with the cheaper scheme that counts turns in bytes."
+description: "Scheduling whole packets so that flows share a link equally: the fluid reference (GPS), virtual time, weighted fair queueing and its one-packet delay bound, WF²Q, and deficit round robin, with their delays measured on a packet capture."
 sources:
   - title: "Nagle (1985), RFC 970: On Packet Switches With Infinite Storage"
     url: https://www.rfc-editor.org/rfc/rfc970.html
@@ -35,71 +35,103 @@ sources:
     type: dataset
 ---
 
-In 1985 John Nagle [proposed](https://www.rfc-editor.org/rfc/rfc970.html) that a packet switch keep a separate queue for every host that sends through it, and take one packet from each queue in turn. A host that sends faster then only makes its own queue longer. But a turn is one packet, whatever its size, so a host can still get more of the link by sending bigger packets.
+In 1985 John Nagle [proposed](https://www.rfc-editor.org/rfc/rfc970.html) that a packet switch keep a separate queue for every host that sends through it, and take one packet from each queue in turn. This isolates the hosts from each other: a host that sends faster only lengthens its own queue. The link is still not divided equally, because a turn is one packet of any size.
 
-Here three flows share a link, and all their packets are waiting at time 0. The upper drawing is an ideal that can't be built, a fluid link that serves all three at once, each at a third of its speed until one has nothing left. The lower one is a wire, which sends one whole packet at a time. Red marks a late packet, one that left the wire after the fluid link had finished it.
+Weighted fair queueing (WFQ) sends packets in the order in which an ideal, fluid link would finish them. Deficit round robin (DRR) keeps Nagle's turns but counts them in bytes, with less work per packet than WFQ.
+
+## The fluid reference model
+
+**Generalized processor sharing** (GPS) is a fluid link that serves all flows with waiting packets at once, each at an equal share of its rate. A flow with nothing to send leaves its share to the others in equal parts, which makes the division [[systems/scheduling/1-single-resource/uniprocessor-scheduling|max-min fair]]. A real link (the *wire* below) sends one whole packet at a time and can only approximate it.
+
+In the figure, all packets of flows A, B and C are waiting at time 0. A packet is *late*, drawn in red, if it leaves the wire after the fluid link has finished it.
+
+With one packet from each queue in turn, five of the ten packets are late. The buttons set a different order.
 
 <ByHand id="hand" />
 
-Taking turns, the wire sends 1,000 bytes for A each time it sends 200 for C. Choose the order yourself, and try to get by without any red.
+<span id="the-link-that-never-chooses"></span>
 
-## The link that never chooses
+## Fair queueing sends in fluid finish order
 
-One order that works is <Try on="hand" do="CCCBCABABA">the order in which the fluid link finishes the packets</Try>. By the time the fluid link finishes a packet, it has sent every packet before it in that order, and parts of some that come after. The wire is equally fast, had all the packets to choose from since the start, and has spent nothing on those parts. So it must have finished the packet too.
+No packet is late if the wire sends them <Try on="hand" do="CCCBCABABA">in the order in which the fluid link finishes them</Try>. When the fluid link finishes a packet, it has also sent every packet before it in that order, and parts of later ones. The wire is equally fast and all packets were waiting from the start. It has sent nothing of the later ones, so it has finished this packet too.
 
-That is fair queueing: whenever the wire is free, send the packet that the fluid link would finish first. [Demers, Keshav and Shenker](https://web.stanford.edu/class/cs244/papers/demers-queueing.pdf) proposed it in 1989, with an ideal link that takes one bit from each queue in turn. The fluid version is called generalized processor sharing, or GPS. A flow that has nothing to send leaves its part to the others in equal pieces, which makes the division [[systems/scheduling/1-single-resource/uniprocessor-scheduling|max-min fair]].
+Whenever the wire is free, **fair queueing** sends the packet that the fluid link would finish first. [Demers, Keshav and Shenker](https://web.stanford.edu/class/cs244/papers/demers-queueing.pdf) proposed it in 1989.
 
-## The order comes before the times
+<span id="the-order-comes-before-the-times"></span>
 
-To follow the rule, a switch seems to need to know the future. A's second packet should end at 4.8 ms. Then a fourth flow turns up at 3.1 ms, takes its part of the link, and the packet ends at 5.65 ms instead.
+## Virtual time
 
-B's second packet is delayed as well, but it still ends before A's. While both flows are busy they always get the same number of bytes, whoever else is there. So give each packet a number, the total of its flow's bytes up to and including its own: 1,000, 2,000 and 3,000 for A, and 700, 1,400 and 2,100 for B. The fluid link finishes packets in the order of these numbers, and they never have to be changed.
+The time at which the fluid link finishes a packet depends on later arrivals. Without any, A's second packet finishes at 4.8 ms. If a fourth flow arrives at 3.1 ms and takes its share, the packet finishes at 5.65 ms.
 
-The fourth flow, D, brings four packets of 500 bytes. If its bytes are counted from zero, its numbers are so low that it overtakes packets that have been waiting since the start. Find a number to count from that makes nobody late.
+The order of A's and B's packets does not change, because two busy flows receive the same number of bytes whatever other flows are present. Each packet can therefore be given a fixed number on arrival, its *virtual finish time*. For a flow that is busy from the start, this is the total of the flow's bytes up to and including the packet's own.
+
+These numbers are 1,000, 2,000 and 3,000 for A, and 700, 1,400 and 2,100 for B. The fluid link finishes packets in their order.
+
+The fourth flow, D, brings four packets of 500 bytes. If its bytes are <Try on="late" do="0">counted from zero</Try>, its low numbers put it ahead of packets that have waited since the start, and B3 is 0.95 ms late.
+
+To keep the fluid link's order, D's bytes are counted from the number of bytes that the fluid link has given each busy flow so far, <Try on="late" do="clock">1,150</Try> at 3.1 ms. This count is called *virtual time*.
 
 <Latecomer id="late" />
 
-Any start from 1,000 to 1,450 does it here. The one that keeps to the fluid link's order whatever the packet sizes is the number of bytes that link has given each busy flow so far, <Try on="late" do="clock">1,150</Try> at 3.1 ms. D's first packet is then number 1,650. From there on D gets bytes at the same rate as the others, so equal numbers again mean equal times.
-
-This count is called *virtual time*. It is a clock that slows down when a flow joins and speeds up when one leaves. A flow that comes back after a break also starts from the clock and not from where it left off, or the others would have to wait until it had caught up.
+Virtual time advances more slowly when a flow joins and faster when one leaves. A flow that returns after an idle period also starts from virtual time. Otherwise its low numbers would hold back the other flows until it had caught up.
 
 <Listing id="wfq" file="fq-experiments/link_sharing.py" lines="7-45" name="link_sharing.py, tested against a second implementation" />
 
-A flow counts on from <Try on="wfq" do="36">the clock or its own last number</Try>, whichever is higher. To give it twice the share of the others, <Try on="wfq" do="37">add only half</Try> of each packet's size to its number, and count it as two flows in `advance`. That is the W in weighted fair queueing, WFQ. On a processor, where the packets are slices of time, the same idea is [[systems/scheduling/1-single-resource/uniprocessor-scheduling|stride scheduling]].
+A packet's number is its size added to <Try on="wfq" do="36">the higher of the virtual time and its flow's last number</Try>.
 
-## Never more than a packet late
+In **weighted fair queueing**, each flow has a weight, and the fluid link serves the flows in proportion to their weights. To give a flow twice the share of the others, <Try on="wfq" do="37">add only half</Try> of each packet's size to its number, and count it as two flows in `advance`. The same method applied to slices of processor time is [[systems/scheduling/1-single-resource/uniprocessor-scheduling|stride scheduling]].
 
-Even the right order can't keep every packet on time once packets turn up while the wire is busy. Let C's first one arrive just after the wire has begun one of A's. The fluid link starts on it at once, but the wire can't break off what it is sending. After that it sends only packets with lower numbers before C's, and the fluid link has to finish those first as well. The packet that was already on the wire is all that can make C's late.
+<span id="never-more-than-a-packet-late"></span>
 
-So a packet is late by at most the time that the largest packet takes, [however many flows there are](https://www.cs.utexas.edu/~lam/396m/papers/PG1993.pdf). For 1,500 bytes at 10 Mb/s, that is 1.2 ms.
+## WFQ delays a packet by at most one packet time
 
-It can be early by much more. Below, all packets are 1,000 bytes, and A has paid for half of the link. Ten other flows share the rest and have one packet each, so A's numbers grow a tenth as fast as theirs.
+Packets that arrive while the wire is busy can be late even in the right order. Suppose C's first packet arrives just after the wire has begun one of A's. The fluid link starts on it at once, but the wire first completes A's packet. After that, only packets with lower numbers go before C's, and the fluid link finishes those first too.
+
+A packet is therefore late by at most the transmission time of the largest packet, [for any number of flows](https://www.cs.utexas.edu/~lam/396m/papers/PG1993.pdf). For 1,500 bytes at 10 Mb/s, that is 1.2 ms.
+
+### WF²Q limits how early a packet can leave
+
+WFQ can send packets much earlier than the fluid link does. In the figure, all packets are 1,000 bytes. A has half of the link by weight, and ten other flows with one packet each share the rest, so A's numbers grow a tenth as fast as theirs. WFQ sends ten of A's packets in a row, and then one from each of the ten other flows.
 
 <AheadOfShare id="ahead" />
 
-Nine of A's packets have lower numbers than anyone else's, and the tenth ties with them all. So A gets the whole link for ten packets and then nothing for the next ten, though it paid for a steady half. [Bennett and Zhang](https://chunk.cc.gatech.edu/AY2015/cs7260_fall/wf2q.pdf), who found the case, let the wire choose only among packets that the fluid link has already begun.
+[Bennett and Zhang](https://chunk.cc.gatech.edu/AY2015/cs7260_fall/wf2q.pdf) proposed WF²Q, in which the wire chooses only among packets that the fluid link has already begun. A's packets then alternate with those of the other flows.
 
-All this costs work in two places. The waiting packets have to be kept in order of their numbers. And before a packet can be numbered, <Try on="wfq" do="20-32">`advance`</Try> has to go through every flow that the fluid link has finished with since the last arrival, up to 55 at once on the capture replayed below. A cheaper clock skips the fluid link and takes the number of the packet now on the wire as the time. The limit of one packet is then lost: on the same capture, one came 6.8 packets late.
+### Cost per packet
 
-## Turns counted in bytes
+WFQ has to keep the waiting packets sorted by number. Before it can number a packet, <Try on="wfq" do="20-32">`advance`</Try> also has to process every flow that the fluid link has finished with since the last arrival.
 
-[Shreedhar and Varghese](https://courses.cs.duke.edu/cps214/spring09/papers/drr.pdf) went back to Nagle's turns and repaired them. In deficit round robin, DRR, each turn adds a fixed number of bytes, the *quantum*, to what the flow may send. If the next packet is too big, the flow keeps the bytes for its next turn.
+<span id="turns-counted-in-bytes"></span>
+
+## Deficit round robin
+
+In each turn, deficit round robin ([Shreedhar and Varghese](https://courses.cs.duke.edu/cps214/spring09/papers/drr.pdf)) adds a fixed number of bytes, the *quantum*, to what the flow may send. If the next packet is larger than what remains, the flow keeps the remainder for its next turn.
 
 <Listing id="drr" file="fq-experiments/link_sharing.py" lines="48-76" name="link_sharing.py" />
 
-There is no clock and nothing to sort. In each round every busy flow is given the same number of bytes, and what it saves for later is less than its next packet. That keeps two busy flows within one quantum and two of the largest packets of each other, however long they go on. A flow with twice the quantum gets twice the share.
+DRR needs neither a clock nor sorting. In each round every busy flow is given the same number of bytes and carries over less than its next packet. For as long as two flows stay busy, the bytes sent for them therefore differ by at most one quantum plus two of the largest packets. A flow with twice the quantum gets twice the share.
 
-What should the quantum be? Below, D has just one packet of 100 bytes, as a keystroke or a DNS query would. Each box is a turn, hollow if nothing was sent. Look for a quantum that gets D out on time without wasting turns.
+### Choosing the quantum
+
+A large quantum delays small flows, and a small one produces turns that send nothing. In the figure, D has one packet of 100 bytes. Each box is a turn, hollow if nothing was sent.
 
 <Quantum id="quantum" />
 
-No quantum does both. At <Try on="quantum" do="3000">3,000 bytes</Try> each flow empties its queue in a single turn, and D, the last in the circle, is 4.4 ms late. With <Try on="quantum" do="100">100 bytes</Try> D is on time, but A has to save for ten turns to send one packet, and 49 of the 60 turns send nothing. From <Try on="quantum" do="1000">1,000 bytes</Try>, the size of the largest packet, every turn sends at least one packet, so the work for each packet stays the same however many flows there are. But D has to sit through the turns of everyone before it, and that wait grows with the number of flows. With 50 uploads on a 10 Mb/s line and a quantum of 1,514 bytes, a packet of 100 bytes can wait for 50 full turns, or 61 ms. The fluid link would have it out in 4 ms, and WFQ in at most 5.3 ms.
+- At <Try on="quantum" do="3000">3,000 bytes</Try>, each flow empties its queue in one turn, and D, the last to be served, is 4.4 ms late.
+- At <Try on="quantum" do="1000">1,000 bytes</Try>, the size of the largest packet, every turn sends at least one packet, so the work per packet doesn't grow with the number of flows. D is 2 ms late.
+- At <Try on="quantum" do="100">100 bytes</Try>, D is on time, but 49 of the 60 turns send nothing.
 
-But D isn't asking for more than its share. It is only waiting for its first turn, so <Try on="quantum" do="1000 new">let a new flow go first</Try>. Then it waits only for the packet already on the wire, at most 1.2 ms with the uploads, and for other flows as new as itself. Linux's [`fq_codel`](https://www.rfc-editor.org/rfc/rfc8290.html) does this, for one quantum per new flow. Keystrokes and DNS then overtake uploads, and nobody has to mark them as urgent.<Side>A new flow whose queue runs empty joins the back of the circle once more before it can count as new again, or it could skip the line for ever by sending a little at a time. Each queue also [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|drops packets by how long they have waited]].</Side>
+D's wait grows with the number of flows ahead of it. On a 10 Mb/s line with 50 uploads and a quantum of 1,514 bytes, a packet of 100 bytes can wait for 50 full turns, or 61 ms. The fluid link would finish it in 4 ms, and WFQ in at most 5.3 ms.
 
-## How close is close enough?
+<Try on="quantum" do="1000 new">Serving new flows first</Try> removes most of this wait. The packet then waits only for the one on the wire, at most 1.2 ms with the uploads, and for other new flows.
 
-DRR follows the fluid link less closely than WFQ. To see what that costs, four minutes of a published capture, with 1,109 flows, were replayed in a simulation, one at a time, each through a link that the minute's packets keep busy half the time. That makes it a slow link, 0.3 to 0.6 Mb/s, on which one full-size packet takes 20 to 39 ms and a burst can queue for seconds. A lateness of 1 is the time of one such packet. Small flows are those that send at most 10 KB in the minute.
+Linux's [`fq_codel`](https://www.rfc-editor.org/rfc/rfc8290.html) does this for one quantum per new flow, by default 1,514 bytes, one full-size packet. Keystrokes and DNS queries therefore overtake uploads without a priority mark.<Side>A new flow whose queue empties has to go through the circle once before it counts as new again, or it could always go first by sending a little at a time. Each queue also [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|drops packets by how long they have waited]].</Side>
+
+<span id="how-close-is-close-enough"></span>
+
+## Measured delays on a packet capture
+
+Four minutes of a published capture, with 1,109 flows, were replayed in a simulation, each minute separately, at an average load of 0.5. The link then runs at only 0.3 to 0.6 Mb/s, and a full-size packet takes 20 to 39 ms. Lateness is given in units of this packet time. Small flows are those that send at most 10 KB in the minute.
 
 | | Lateness of the latest packet | Mean delay of small flows' packets |
 | --- | --- | --- |
@@ -110,18 +142,22 @@ DRR follows the fluid link less closely than WFQ. To see what that costs, four m
 | WFQ | 0.96 | 0.10 s |
 | The fluid link itself | 0 | 0.16 s |
 
-Most of the gain comes from having queues at all, because a small flow no longer waits behind [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|everything a big one has sent]]. A smaller quantum then shortens the wait for a flow's next turn.
+Most of the reduction comes from separate queues, because a small flow no longer waits behind [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|everything a large one has sent]]. A smaller quantum then shortens the wait for a flow's next turn.
 
-But the last row is slower than the two above it, so it isn't closeness to the fluid link that makes small flows quick. The fluid link sends a small packet at a fraction of its speed, and the wire sends it at full speed once its turn comes. WFQ gains most from this, because it may send a packet long before the fluid link would. If it may send only packets that the fluid link has begun, as Bennett and Zhang propose, the mean rises to 0.14 s.
+The mean delay of small flows is lower under WFQ than on the fluid link. The fluid link sends a small packet at a fraction of its rate, while the wire sends it at the full rate, sometimes long before the fluid link would. Under WF²Q the mean rises to 0.14 s.
 
-For the slowest hundredth of the small flows' packets the exact order gains nothing. They wait 1.3 s or more under WFQ, and under DRR with either of the smaller quanta. Linux settles for turns: the quantum of `fq_codel` is [1,514 bytes unless you change it](https://www.rfc-editor.org/rfc/rfc8290.html), one full-size packet, and new flows go first.
+For the slowest 1% of the small flows' packets, WFQ is no better than DRR with either of the smaller quanta: they wait 1.3 s or more under each.
 
 <details>
 <summary>How this was measured</summary>
 
-The capture is [`smallFlows.pcap`](https://tcpreplay.appneta.com/reference/sample-captures/) from the tcpreplay project, with 14,261 packets in five minutes. Its page doesn't say how it was recorded. Each of the first four minutes runs alone through a link whose rate makes its average load 0.5. Each direction of a connection counts as a flow, and both share the one link, which they wouldn't on a real line. The senders don't react to the queue either, while [[systems/networks/4-transport/TCP|TCP]] slows down when packets are lost. The table gives the median of the four minutes, and the minutes differ from each other by more than neighbouring rows do: 0.08 to 0.22 s for WFQ, 0.13 to 0.25 s for a quantum of 500 bytes. At loads of 0.8 and 0.95 the rows come in the same order by mean delay, but for the slowest hundredth of the small flows' packets a quantum of 1,514 bytes then does slightly better than WFQ.
+The capture is [`smallFlows.pcap`](https://tcpreplay.appneta.com/reference/sample-captures/) from the tcpreplay project, with 14,261 packets in five minutes, of which the first four are used. Each direction of a connection counts as a flow, and both share the one link, unlike on a real line. The senders don't react to the queue, while [[systems/networks/4-transport/TCP|TCP]] slows down when packets are lost.
 
-[`fq.py`](./fq-experiments/fq.py) has the schedulers and the exact fluid link, [`check_fq.py`](./fq-experiments/check_fq.py) checks that link against a byte-by-byte round robin, and [`summary.json`](./fq-experiments/summary.json) has all results. The two classes printed above are tested by [`check_link_sharing.py`](./fq-experiments/check_link_sharing.py).
+The table gives the median of the four minutes, which differ from each other by more than neighbouring rows do.
+
+At loads of 0.8 and 0.95 the rows come in the same order by mean delay. For the slowest 1% of the small flows' packets, a quantum of 1,514 bytes then does slightly better than WFQ.
+
+[`fq.py`](./fq-experiments/fq.py) has the schedulers and the exact fluid link, which [`check_fq.py`](./fq-experiments/check_fq.py) checks against a byte-by-byte round robin. [`summary.json`](./fq-experiments/summary.json) has all results. [`check_link_sharing.py`](./fq-experiments/check_link_sharing.py) tests the two classes printed above.
 
 ```sh
 curl -LO https://s3.amazonaws.com/tcpreplay-pcap-files/smallFlows.pcap

@@ -5,9 +5,9 @@ import data from "./spells.json" with { type: "json" };
 
 export const LOADS = [...new Set(data.rows.map((r) => r.load))];
 export const SPELLS = [...new Set(data.rows.map((r) => r.spell))];
-export const START = 0.5;
+export const START = 0.85;
 const LINES = [
-  { policy: "backup", cls: "sp-backup", words: ["copy all that", "still run"] },
+  { policy: "backup", cls: "sp-backup", words: ["copy all", "running tasks"] },
   { policy: "rule", cls: "sp-rule", words: ["the rule", "as printed"] },
   { policy: "idle", cls: "sp-idle", words: ["the rule, on", "idle machines"] },
 ];
@@ -77,5 +77,5 @@ export const drawing = (load: number): string => svg(WIDE, load) + svg(NARROW, l
 
 export function render(): string {
   const chips = LOADS.map((l) => `<label><input type="radio" name="spells-load" value="${l}"${l === START ? " checked" : ""} disabled> ${busy(l)}</label>`).join("");
-  return `<fieldset><legend>Machines busy, without copies</legend>${chips}</fieldset><div data-part="drawing">${drawing(START)}</div>`;
+  return `<fieldset><legend>Utilization without copies</legend>${chips}</fieldset><div data-part="drawing">${drawing(START)}</div>`;
 }

@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How one processor is divided among tasks in fixed proportions. What a fair share is when some tasks want less, why a lottery's error grows while its shares settle, how stride scheduling keeps any two tasks within a turn of their shares, what a newcomer or a sleeper is owed, and what nice does on Linux.
+description: Proportional-share scheduling on one processor. Max-min fairness, the error of lottery and stride scheduling, the first due date of a task that arrives or wakes up, and measured shares for nice values and autogroups on Linux.
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 7"
     url: https://ospp.cs.washington.edu/
@@ -33,116 +33,136 @@ sources:
     type: documentation
 ---
 
-A text editor needs the processor for a moment after each key press. A compiler on the same machine would keep it busy for minutes. Only one can run at a time, and [[systems/operating-systems/concurrency/4-concurrency-and-threads#Taking the CPU away|many times a second the scheduler has to say which]].
+Linux divides a processor among runnable threads in proportion to their *weights*, which are set by their nice values. [[systems/operating-systems/concurrency/4-concurrency-and-threads#Preemption by a timer|Many times a second]] it sets aside the threads that have had more than their share, and of the others runs the one with the [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|earliest due date]].
 
-What it should say depends on what the tasks were promised. This page is about one promise: fixed proportions, such as an equal part each, or three times as much for one as for another.
+This is *proportional-share scheduling*: each task is entitled to a fixed proportion of the processor. Other policies aim at [[#Scheduling for response time|early completion]] or at [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|meeting deadlines]].
 
-If the promise is to finish early instead, all that matters is the order in which they run. These are the usual rules. Chapter 7 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) treats them at length, and means SRPT when it says SJF.
+<span id="what-a-fair-share-is"></span>
 
-| Rule | Runs next | What follows |
-| --- | --- | --- |
-| **FIFO** | whoever came first, until it's done | Short jobs wait behind long ones, which costs little if all are about equal, like lookups in a cache server. |
-| **SJF** | the shortest job, until it's done | Somebody has to know the lengths. Long jobs can starve, and people learn to cut one long job into many short ones. |
-| **SRPT** | the job with the least work left, interrupting the current one | No rule has a lower mean response time. It needs the lengths too, and has SJF's other troubles. |
-| **Round robin** | everyone in turn, for at most one quantum | Many jobs of equal length all finish near the end, on average almost twice as late as under FIFO. |
-| **MLFQ** | the first of the highest queue in use; a job that uses up its time there moves down | Short jobs finish early though nobody knows their lengths. In its older form a job stays on top by yielding just before its quantum ends. |
+## Max-min fairness
 
-They compete on two million real jobs in [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR and MLFQ]].<Side>When you measure such rules yourself, count the jobs that haven't finished. A mean over completed jobs leaves out exactly those that a rule is starving.</Side> If the promise is a deadline, a different question comes first, [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|whether the deadlines can be met at all]].
+**Max-min fairness** defines equal shares when some tasks need less than others. A task that needs less than an equal part gets all that it needs. What it leaves is divided equally among the rest, and so on until nothing is left. No task can then gain time except from one that has the same amount or less.
 
-## What a fair share is
+In the figure, an editor, a video call and a compiler share a processor. A column's height is a task's demand, and <Key c="green">green</Key> is the part that is met. The editor and the call get all that they need, and the compiler gets the remaining 50%.
 
-Three tasks would get a third each, except that the editor wants only a tenth. A column below is as high as what its task asks for, and <Key c="green">green</Key> as far as it gets it. Drag the tops. Which tasks can get more by asking for more?
+The line marks the most that any task gets. Once a demand is above this level, raising it further doesn't increase the task's share. If the call <Try on="water" do="10,100,100/1,1,1">demands the whole processor</Try>, it and the compiler get 45% each.
 
 <Water id="water" />
 
-The editor and the call, until they reach the level. Let the call <Try on="water" do="10,100,100/1,1,1">ask for the whole processor</Try> and it gets 45%, as the compiler does. From there on, asking for more gets it nothing.
+A weight of 2 makes a column twice as wide, so the same level holds twice as much. With <Try on="water" do="10,40,100/1,1,2">weight 2</Try> the compiler gets 60%, twice the call's 30%.
 
-The rule behind the picture is **max-min fairness**. Whoever wants less than an equal part gets all of it, what they leave is divided equally among the others, and so on until nothing is left. Nobody can then be given more without taking it from someone who has no more than they do.
+Round robin does not reach max-min shares, because it equalizes turns instead of time. Beside two compilers that use full turns of 10 ms, a task that gives up its turn after 1 ms gets 1 ms in every 21, whatever its demand.
 
-A weight of two makes a column twice as wide and spreads what the task asks for over that width, so the same level holds twice as much. <Try on="water" do="10,40,100/1,1,2">Count the compiler double</Try> and it gets 60%, twice the call's 30%.
+Always running the task that has had the least time per unit of weight does reach them, without any information about demands. The exception is a task that [[#Tasks that arrive or wake up|returns from a long sleep]], which would receive all the time that it missed.
 
-Round robin misses the level, because it hands out turns and not time. Beside two compilers that use up turns of 10 ms, a task that gives up its turn after 1 ms gets 1 ms in every 21, however much it wants. A scheduler that always picks the task with the least time so far, per unit of weight, does reach the level and never has to ask what anyone wants. It goes wrong only when a task [[#Someone new|comes back from a long sleep]] and claims all that it missed.
+<span id="drawing-lots"></span>
 
-## Drawing lots
+## Lottery scheduling
 
-To share a processor 3 to 1 between two tasks, the simplest scheduler hands out four tickets, draws one for every turn, and runs whoever holds it.
+[Lottery scheduling](https://www.usenix.org/legacy/publications/library/proceedings/osdi/full_papers/waldspurger.pdf) draws one ticket at random for every turn and runs the task that holds it. Two tasks that share a processor 3 to 1 hold three tickets and one. When a task arrives, leaves or is given more tickets, only the next draw changes.
 
 <Listing id="draw" file="share-experiments/share.py" lines="5-10" name="lottery, from share.py" />
 
-This is [lottery scheduling](https://www.usenix.org/legacy/publications/library/proceedings/osdi/full_papers/waldspurger.pdf). If a task arrives, leaves or is given more tickets, the next draw takes that into account and nothing else has to change.
-
-Below, 10,000 turns were drawn that way. As the draws go on, does the first task come closer to its share or drift away from it?
+Over many draws the first task's share approaches 75%, while its error in turns grows. In the run below it has had 70% after <Try on="drift" do="100">100 turns</Try>, 5 turns too few, and 75.3% after <Try on="drift" do="10000">10,000</Try>, 30 turns too many.
 
 <Drift id="drift" />
 
-Both. After <Try on="drift" do="100">100 turns</Try> it has had 70% instead of 75%, which is 5 turns too few. After <Try on="drift" do="10000">10,000</Try> it has had 75.3%, and that is 30 turns too many.
+Draws are independent, so later ones don't correct an earlier error. After $k$ draws, a task with share $p$ is typically off by $\sqrt{kp(1-p)}$ turns, here 4 after a hundred and 43 after ten thousand. The share converges because this error, which grows like $\sqrt{k}$, is divided by $k$. The shaded band is two such errors wide on either side, and most of <Try on="drift" do="many">twenty more runs</Try> stay within it.
 
-A draw takes no notice of the ones before it. The error can wander back to zero, as here around turn 5,000, but nothing pulls it there. After $k$ draws a task with a share $p$ is typically off by $\sqrt{kp(1-p)}$ turns, here 4 after a hundred and 43 after ten thousand. The share still settles, because that error is divided by $k$ and grows only like $\sqrt{k}$. <Try on="drift" do="many">Twenty more lotteries</Try> mostly keep to the shaded band, which is two such errors wide on either side.
+The error matters over short periods. With turns of 10 ms, a video player that holds three of the four tickets should get 75 turns in each second. In about one second of 36 it draws 66 or fewer.
 
-A compiler that runs for minutes never notices. A video player with those three tickets does, because it has to be ready for every frame. With turns of 10 ms it should get 75 of them in a second, and in about one second of 36 it draws 66 or fewer.
+<span id="keeping-count"></span>
 
-## Keeping count
+## Stride scheduling
 
-**Stride scheduling** remembers what each task has had, as a due date for its next turn. With three tickets, a turn is due every third of a unit of time, and with one ticket every whole unit. Run the task that is due first, and write down <Try on="code" do="21">when it is due again</Try>.<Side>This program always charges a whole turn. If a task gives up its turn after a fifth of it, stride should move the due date on by a fifth as much.</Side>
+**Stride scheduling** gives every turn a due date in virtual time. A task with three tickets has a turn due every third of a unit, and a task with one ticket every whole unit. The scheduler runs the task that is due first, and then <Try on="code" do="21">advances its due date</Try>.<Side>This program always charges a whole turn. A task that gives up its turn early should be charged only for the part that it used.</Side>
 
 <Listing id="code" file="share-experiments/share.py" lines="13-23" name="stride, from share.py" />
 
-<Try on="drift" do="stride">Drawn over the lottery</Try>, stride is the straight <Key c="purple">purple</Key> line. It does move, but by too little to see: the first task is never more than three quarters of a turn from its share.
+With the same 3 to 1 tickets, the first task is never more than three quarters of a turn from its share. It is the straight <Key c="purple">purple</Key> line when <Try on="drift" do="stride">drawn over the lottery</Try>.
 
-A turn runs only if no other is due before it. So if tasks $i$ and $j$, with $w_i$ and $w_j$ tickets, have had $c_i$ and $c_j$ turns, the last turn of $i$ was due no later than the next one of $j$, and the other way round:
+### Error between two tasks
+
+A turn runs only if no other is due before it. If tasks $i$ and $j$, with $w_i$ and $w_j$ tickets, have had $c_i$ and $c_j$ turns, the last turn of $i$ was due no later than the next one of $j$, and the other way round:
 
 $$
 \frac{c_i}{w_i} \le \frac{c_j + 1}{w_j}, \qquad \frac{c_j}{w_j} \le \frac{c_i + 1}{w_i}
 $$
 
-Solved for $c_i$, the first says how far $i$ can be ahead:
+Solving the first for $c_i$ bounds how far $i$ can be ahead:
 
 $$
 c_i \le (c_i + c_j)\,\frac{w_i}{w_i + w_j} + \frac{w_i}{w_i + w_j}
 $$
 
-The first term is $i$'s part of the turns the two have had, and the second is less than one turn. The other inequality limits how far it can be behind. As long as both stay ready and keep their tickets, that holds after a billion turns as it does after ten. Nor can a task starve: while it waits, its due date stands still and everyone else's moves past it.<Side>Rules that rank tasks by something fixed need an extra rule for this, such as *aging*, which raises a task's rank the longer it waits.</Side>
+The first term is $i$'s part of the turns that the two have had, and the second is less than one turn. The other inequality limits how far $i$ can be behind. The bound doesn't depend on the number of turns, as long as both tasks stay ready and keep their tickets.
 
-The bound is between two tasks. Against a whole crowd, one of them can get far ahead. Give A eight tickets, and eight small tasks one each. A's first eight turns are due at ⅛, ¼ and so on up to 1, and each small task's first is due at 1:
+No task can starve, because the due date of a waiting task stays the same while all others move past it.<Side>Policies with fixed ranks need an extra rule for this, such as *aging*, which raises a task's rank the longer it waits.</Side>
+
+### Error against many tasks
+
+Against many tasks together, one task can get far ahead. Suppose A has eight tickets and eight small tasks have one each. A's first eight turns are due at ⅛, ¼ and so on up to 1, and each small task's first is due at 1:
 
 ```text
 AAAAAAAAbcdefghi
 ```
 
-Halfway through, A has had all eight turns where its share was four. With a hundred tickets against a hundred small tasks it would be fifty ahead. `AbAcAdAe…` serves everyone better. Waldspurger's thesis on stride scheduling gets close to it by [arranging the tasks in a tree](https://publications.csail.mit.edu/lcs/pubs/pdf/MIT-LCS-TR-667.pdf): every choice is then between two groups, and for two the bound holds. Linux first leaves out every task that has had more than its share so far, and then [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|picks the earliest due date among the rest]].
+Halfway through, A has had eight turns where its share was four. With a hundred tickets against a hundred small tasks it would be fifty ahead.
 
-## Someone new
+The order `AbAcAdAe…` keeps all tasks closer to their shares. Waldspurger's thesis on stride scheduling approximates it by [arranging the tasks in a tree](https://publications.csail.mit.edu/lcs/pubs/pdf/MIT-LCS-TR-667.pdf), where every choice is between two groups and the bound for two applies.
 
-Under stride a newcomer needs a first due date. Two tasks, A with two tickets and B with one, have been sharing the processor for 30 turns when C arrives with three. By <Try on="code" do="22">the clock</Try> in the program that is time 10, because it moves on by one when every ticket has had one turn. C has had none yet, so it seems natural that its first is due at ⅓, as it would have been at the start. Look for a date that keeps nobody waiting long.
+<span id="someone-new"></span>
 
-<Newcomer id="new" />
+## Tasks that arrive or wake up
 
-At ⅓, C has thirty turns due by time 10, and one more at 10⅓, before A's next at 10½. It runs all 31 in a row while A and B, who owe nothing, wait. <Try on="new" do="96">Due at 16</Try>, C is the one that waits.
-
-In this run any date from 10 to almost 12 keeps every wait to five turns. <Try on="join" do="26-27">One interval from now</Try>, here <Try on="new" do="62">10⅓</Try>, works whatever the tickets and whenever C arrives. It treats C as if it had been there all along and had received exactly its share.
+A task that arrives needs a first due date. The program sets it <Try on="join" do="26-27">one interval from now</Try>, where *now* is the virtual time, <Try on="code" do="22">a clock</Try> that advances by one when every ticket has had one turn. This treats a new task as if it had always been present and had received exactly its share.
 
 <Listing id="join" file="share-experiments/share.py" lines="25-33" name="joining and leaving, from share.py" />
 
-A task that wakes up with its old due date is in C's place. It would claim every turn it slept through, though a task that asks for nothing is owed nothing. But wiping its record is wrong too, or a task could run ahead of its share, sleep for an instant and start afresh. Stride therefore <Try on="join" do="32-33">notes how far from the clock it was</Try> when it left, and puts it back at the same distance.
+In the figure, A with two tickets and B with one have shared the processor for 30 turns when C arrives with three. The virtual time is 10. If C's first turn is due at ⅓, as it would have been at the start, C has 31 turns due before A's next at 10½ and runs them all in a row.
 
-## Whose share?
+<Newcomer id="new" />
 
-<span id="weights-in-linux-nice-vruntime-and-eevdf"></span>Linux calls a thread's tickets its *weight* and sets them by its nice value. At nice 0 the weight is 1,024, and [each step up the nice scale divides it by about 1.25](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c), which leaves 335 at nice 5. So a process A at nice 0, next to a B at nice 5, should get 1,024 of every 1,359 parts, or 75.35%. On a 6.18 kernel it got 75.33%. Linux keeps count as stride does, in nanoseconds of running time divided by weight. In 35 runs with seven nice values A was never more than 7.1 ms from its share.
+If C's first turn is <Try on="new" do="96">due at 16</Try>, C waits instead. In this run any date from 10 to almost 12 keeps every wait to five turns, and the rule gives <Try on="new" do="62">10⅓</Try>.
 
-Then B was started in another session, as from a second terminal, at nice 19. That should have left it 1.4%. It got half. This kernel had *autogroup* on, which divides the processor [between sessions first](https://man7.org/linux/man-pages/man7/sched.7.html) and then between the processes of each. Nice then counts only within a session, and to slow a whole session down you write a nice value to `/proc/<pid>/autogroup`.<Side>Both hold only for processes in the root CPU cgroup. In a cgroup of their own, as in a container, [[systems/kubernetes/resources-and-cgroups#CPU requests as weights|the group's weight]] sets what the processes get together, nice divides that among them, and the autogroup file does nothing.</Side>
+A task that wakes up with its old due date causes the same problem as C at ⅓: it would receive every turn that it slept through. Under max-min fairness a task is owed nothing for time it did not demand.
 
-If every process gets a share, whoever starts the most processes gets the most processor: a build with 32 compilers at once would leave a lone editor one part in 33. With a share for each session the editor is safe, but a user isn't limited, since a session is as easy to start as a process. To limit a user, all of that user's tasks need a single share. The lottery paper does it with *currencies*, tickets that users issue as they like and that together are worth a fixed part of the processor. On Linux a cgroup for each user does the same.
+Clearing its record would let a task run ahead of its share, sleep briefly and start again without the debt. Stride <Try on="join" do="32-33">records how far the due date was from the clock</Try> when the task left, and restores that distance when it returns.
 
-## The editor's millisecond
+<span id="whose-share"></span><span id="weights-in-linux-nice-vruntime-and-eevdf"></span>
 
-Put an editor that needs 1 ms in every 10 beside two compilers, under stride. It [gets its whole tenth](/systems/scheduling/1-single-resource/share-experiments/editor.py). Yet the answer to a key press takes 3 ms, even with very short turns, because while the editor is awake three tasks share the processor and it runs at a third of the speed. If the compilers' turns last 10 ms, it takes 8 ms on average.
+## Nice values and autogroups on Linux
 
-Four tickets instead of one cut the 3 ms to 1.5, but the editor doesn't need more time. It needs the same time sooner. In Linux a task can [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|ask for shorter turns]], which brings its due dates forward and leaves its share as it is.
+At nice 0 a thread's weight is 1,024, and [each step up the nice scale divides it by about 1.25](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/core.c), which leaves 335 at nice 5. A process A at nice 0 next to a process B at nice 5 should therefore get 1,024 of every 1,359 parts, or 75.35%.
+
+On a 6.18 kernel it got 75.33%. In 35 runs with seven nice values for B, A was never more than 7.1 ms from its share.
+
+Nice values apply only within a session when *autogroup* is on, as it was on this kernel. Autogroup divides the processor [between sessions first](https://man7.org/linux/man-pages/man7/sched.7.html) and then between the processes of each. With B at nice 19 in another session, B got half of the processor instead of 1.4%.
+
+To lower the share of a whole session, write a nice value to `/proc/<pid>/autogroup`.<Side>Both hold only for processes in the root CPU cgroup. In a cgroup of their own, as in a container, [[systems/kubernetes/resources-and-cgroups#CPU requests as weights|the group's weight]] sets what the processes get together, nice divides that among them, and the autogroup file does nothing.</Side>
+
+With a share per process, a build that runs 32 compilers at once would leave an editor one part in 33. A share per session prevents this, but it doesn't limit a user, who can start more sessions as easily as more processes.
+
+A limit per user requires a single share for all of that user's tasks. The lottery paper does this with *currencies*, tickets that each user issues freely and that together are worth a fixed part of the processor. On Linux, a cgroup for each user has the same effect.
+
+<span id="the-editors-millisecond"></span>
+
+## Response time within a fixed share
+
+A task can receive its full share and still respond slowly. Suppose an editor needs 1 ms in every 10 beside two compilers, under stride. It [gets its whole tenth](/systems/scheduling/1-single-resource/share-experiments/editor.py), yet the answer to a key press takes 3 ms even with very short turns, because three tasks share the processor and the editor runs at a third of the speed. With compiler turns of 10 ms it takes 8 ms on average.
+
+Four tickets instead of one reduce the 3 ms to 1.5, but they also raise the editor's share, which was already sufficient. In Linux a task can [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|request shorter turns]], which brings its due dates forward and leaves its share as it is.
+
+## Scheduling for response time
+
+SRPT, which runs the job with the least work left, has the lowest mean response time of any policy. It requires the job lengths in advance, long jobs can starve, and users can gain by splitting a long job into short ones. Round robin and MLFQ do not use lengths.
+
+These policies are [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|compared on two million function calls]]. Chapter 7 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) covers them in detail, with the name SJF for SRPT.<Side>A mean over completed jobs leaves out those that a policy is starving, so a measurement has to count unfinished jobs as well.</Side>
 
 <details>
-<summary>All the shares, and how they were measured</summary>
+<summary>Measured shares and method</summary>
 
-Process A ran at nice 0 and B at the value shown, both in one session, five runs of 4 s each. The five runs of a row differ by at most 0.0008.
+A ran at nice 0 and B at the value shown, in one session, for five runs of 4 s. The runs of a row differ by at most 0.0008.
 
 | B's nice | Weights | A's share, predicted | A's share, measured |
 | --- | --- | --- | --- |
@@ -158,7 +178,9 @@ In separate sessions, with B at nice 0, 10 or 19, A's share was between 0.4997 a
 
 **Machine.** A KVM virtual machine with 4 vCPUs (Intel Xeon @ 2.30 GHz), Linux 6.18.44 built with `HZ=250`, `PREEMPT_DYNAMIC`, `CONFIG_FAIR_GROUP_SCHED` and `CONFIG_SCHED_AUTOGROUP` (`sched_autogroup_enabled = 1`), gcc 13.3.0 and Python 3.13. Other jobs were confined to CPUs 0 and 1 while the experiment ran on CPU 3, whose steal time in `/proc/stat` was at most 40 ms per 4-s run.
 
-**Harness.** `spin.c` sleeps until an absolute `CLOCK_MONOTONIC` start time, spins reading `CLOCK_MONOTONIC` for 4 s, and records every gap longer than 20 µs between consecutive reads. It reports its own CPU time. `run.py` starts A at nice 0 and B at nice $d$, both with `taskset -c 3`, from the same session or each under `setsid`, and repeats the ten settings in turn five times. `analyze.py` computes A's share as its CPU time over the pair's CPU time and the predicted share from the kernel's weight table. A's lag at time $t$ is $S_A(t) - \phi\,(S_A(t) + S_B(t))$, where $S$ is a process's cumulative running time reconstructed from its gaps and $\phi = w_A/(w_A + w_B)$; it is evaluated at every gap boundary of either process. The two processes received at least 97.9% of CPU 3's time in every run.
+**Harness.** `spin.c` reads `CLOCK_MONOTONIC` in a loop for 4 s from a common start time, and records its CPU time and every gap longer than 20 µs between consecutive reads. `run.py` starts both processes on CPU 3, from the same session or each under `setsid`, and cycles through the ten settings five times.
+
+`analyze.py` computes A's share as its CPU time over the pair's. A's distance from its share at time $t$ is $S_A(t) - \phi\,(S_A(t) + S_B(t))$, where $S$ is a process's cumulative running time, reconstructed from its gaps, and $\phi = w_A/(w_A + w_B)$. It is evaluated at every gap boundary of either process. The two processes received at least 97.9% of CPU 3's time in every run.
 
 **Files.** The harness and per-run results are in [`share-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/1-single-resource/share-experiments).
 

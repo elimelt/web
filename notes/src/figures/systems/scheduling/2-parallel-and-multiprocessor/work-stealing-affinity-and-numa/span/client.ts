@@ -1,24 +1,22 @@
-// Browser side: a cell of the table runs its program and keeps the count.
+// Browser side: a cell of the table draws one run of its program.
 
-import { define, part } from "#lib/figure.ts";
+import { define, enable, part } from "#lib/figure.ts";
 import { CUTS, PIECES, type Rule } from "./model.ts";
-import { sayHtml, tableHtml, treeSvg } from "./render.ts";
+import { sayHtml, treeSvg } from "./render.ts";
 
 define("steal-span", (root) => {
   const table = part(root, "table");
-  const seen = new Set(["0 0"]);
+  const cell = (key: string) => table.querySelector<HTMLElement>(`[data-at="${key}"]`);
 
   const show = (key: string, rule: Rule = "oldest") => {
     const [i, j] = key.split(" ").map(Number);
-    if (rule === "oldest") seen.add(key);
     part(root, "tree").innerHTML = treeSvg(PIECES[j], CUTS[i], rule);
     part(root, "say").innerHTML = sayHtml(PIECES[j], CUTS[i], rule);
-    const focus = table.contains(document.activeElement);
-    table.innerHTML = tableHtml(seen, rule === "oldest" ? key : null, true);
-    if (focus) table.querySelector<HTMLElement>(`[data-at="${key}"]`)?.focus();
+    // The table counts runs that steal the oldest, so no cell stands for a run with the newest.
+    for (const b of table.querySelectorAll<HTMLElement>("[data-at]")) b.setAttribute("aria-pressed", `${rule === "oldest" && b.dataset.at === key}`);
   };
 
-  table.innerHTML = tableHtml(seen, "0 0", true);
+  enable(root);
   table.addEventListener("click", (event) => {
     const b = (event.target as Element).closest<HTMLElement>("[data-at]");
     if (b) show(b.dataset.at!);
@@ -29,7 +27,7 @@ define("steal-span", (root) => {
     if (!at || !by) return;
     event.preventDefault();
     const [i, j] = at.split(" ").map(Number);
-    table.querySelector<HTMLElement>(`[data-at="${i + by[0]} ${j + by[1]}"]`)?.focus();
+    cell(`${i + by[0]} ${j + by[1]}`)?.focus();
   });
   return {
     /** "row col", with "newest" after it for thieves at the other end. */

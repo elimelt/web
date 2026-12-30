@@ -24,17 +24,17 @@ export function lanesHtml(first: number): string {
     }
     const { from, length } = gap[i];
     const wait = length > 8 ? `<i class="sn-wait" style="left:${((from / TURNS) * 100).toFixed(2)}%;width:${((length / TURNS) * 100).toFixed(2)}%">waits ${length} turns</i>` : "";
-    return `<div class="sn-lane"><span><b>${t.name}</b> ${t.tickets} ticket${t.tickets > 1 ? "s" : ""}</span><div class="sn-track" role="img" aria-label="${t.name}: longest wait after C joins, ${length} turns">${marks}${wait}</div></div>`;
+    return `<div class="sn-lane"><span><b>${t.name}</b> ${t.tickets} ticket${t.tickets > 1 ? "s" : ""}</span><div class="sn-track" role="img" aria-label="${t.name}: longest wait after C arrives, ${length} turns">${marks}${wait}</div></div>`;
   }).join("");
 }
 
 export function readHtml(first: number): string {
   const { gap } = run(first);
-  return `C’s first turn is due at ${dueLabel(first)}. Longest wait from then on: A ${gap[0].length} turns, B ${gap[1].length}, C ${gap[2].length}.`;
+  return `C’s first turn is due at ${dueLabel(first)}. Longest wait after C arrives: A ${gap[0].length} turns, B ${gap[1].length}, C ${gap[2].length}.`;
 }
 
 export function render(): string {
-  return `<div class="sn-lanes"><span class="sn-key">running</span><div data-part="lanes">${lanesHtml(OPENING)}</div><div class="sn-join" style="--at:${JOINS / TURNS}"><span>C joins, the clock says ${NOW}</span></div></div>
-<label class="sn-due"><span>due at</span><small>0</small><input type="range" name="first" min="0" max="${LATEST}" value="${OPENING}" aria-label="When C’s first turn is due" disabled><small>${LATEST / UNIT}</small></label>
+  return `<div class="sn-lanes"><span class="sn-key">running</span><div data-part="lanes">${lanesHtml(OPENING)}</div><div class="sn-join" style="--at:${JOINS / TURNS}"><span>C arrives, virtual time ${NOW}</span></div></div>
+<label class="sn-due"><span>C due at</span><small>0</small><input type="range" name="first" min="0" max="${LATEST}" value="${OPENING}" aria-label="When C’s first turn is due" disabled><small>${LATEST / UNIT}</small></label>
 <p data-part="read" aria-live="polite">${readHtml(OPENING)}</p>`;
 }

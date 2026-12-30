@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import data from "./data.json" with { type: "json" };
-import { BUDGET, HIGH, LOW, ROWS, allOpen, isOpen, label, place, result, start, time } from "./model.ts";
+import { HIGH, LOW, ROWS, label, place, result } from "./model.ts";
 
 const here = "../../../../../../../content/systems/scheduling/0-foundations/queueing-lab/five_changes.json";
 const python = JSON.parse(readFileSync(new URL(here, import.meta.url), "utf8"));
@@ -25,23 +25,16 @@ test("the drawn numbers are the script's", () => {
       }
 });
 
-test("the scale goes there and back, and holds every result", () => {
-  for (const ms of [LOW, 1, BUDGET, HIGH]) assert.ok(Math.abs(time(place(ms)) - ms) < 1e-9);
-  assert.equal(time(-5), LOW);
-  assert.equal(time(500), HIGH);
+test("the scale runs from 0 to 100% and holds every result", () => {
+  assert.deepEqual([place(LOW), place(HIGH), place(LOW / 2), place(HIGH * 2)], [0, 100, 0, 100]);
   for (const kind of ["rare", "smooth"] as const) for (const [c] of ROWS) assert.ok(result(kind, c).p50 > LOW && result(kind, c).p999 < HIGH);
 });
 
-test("without the long requests only taking turns has a higher p99", () => {
+test("without the long requests only round robin has a higher p99", () => {
   assert.deepEqual(ROWS.filter(([c]) => result("smooth", c).p99 > result("rare", c).p99).map(([c]) => c), ["turns"]);
 });
 
-test("rows open one by one", () => {
-  const s = start();
-  assert.deepEqual(ROWS.filter(([c]) => isOpen(s, c)).map(([c]) => c), ["today", "more"]);
-  assert.ok(!allOpen(s));
-  for (const [c] of ROWS) s.open.add(c);
-  assert.ok(allOpen(s));
+test("labels keep two digits", () => {
   assert.equal(label(5.09), "5.1");
   assert.equal(label(123.6), "124");
 });

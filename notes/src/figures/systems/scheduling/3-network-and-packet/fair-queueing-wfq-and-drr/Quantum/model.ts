@@ -1,4 +1,4 @@
-// Deficit round robin on the same three flows, when one small packet turns up.
+// Deficit round robin on the same three flows, when one small packet arrives.
 import { SMALL } from "../link/cases.ts";
 import { fluid, roundRobin, type Turn } from "../link/model.ts";
 

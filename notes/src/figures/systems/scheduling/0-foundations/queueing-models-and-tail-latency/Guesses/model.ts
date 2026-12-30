@@ -1,5 +1,4 @@
-// Results of five_changes.py, the scale they are drawn on, and what the reader
-// has guessed so far.
+// Results of five_changes.py, and the scale they are drawn on.
 
 import data from "./data.json" with { type: "json" };
 
@@ -11,23 +10,17 @@ export const BUDGET = 20;
 export const LOW = 0.5;
 export const HIGH = 400;
 export const ROWS: [Change, string, string][] = [
-  ["today", "Today", "16 workers, each with its own queue, chosen at random"],
-  ["more", "4 more workers", "otherwise as today"],
-  ["two", "Shorter of two", "look at two queues, join the one with fewer requests"],
+  ["today", "Baseline", "16 workers, each with its own queue, chosen at random"],
+  ["more", "4 more workers", "otherwise like the baseline"],
+  ["two", "Shorter of two", "sample two queues, join the one with fewer requests"],
   ["one", "One queue", "whichever worker is free takes the next request"],
-  ["turns", "Take turns", "1 ms each, then to the back of the worker’s queue"],
-  ["hedge", "Second copy", "to another worker after 10 ms; the loser is cancelled"],
+  ["turns", "Round robin", "1 ms of service, then to the back of the worker’s queue"],
+  ["hedge", "Hedging", "a second copy after 10 ms, cancelled when the other finishes"],
 ];
 
 export const result = (kind: Kind, change: Change): Result => data[kind][change];
 
-/** Position of a time on the log scale, in percent, and back. */
+/** Position of a time on the log scale, in percent. */
 export const place = (ms: number): number => (100 * Math.log(Math.min(Math.max(ms, LOW), HIGH) / LOW)) / Math.log(HIGH / LOW);
-export const time = (percent: number): number => LOW * (HIGH / LOW) ** (Math.min(Math.max(percent, 0), 100) / 100);
 
 export const label = (ms: number): string => (ms < 9.95 ? ms.toFixed(1) : String(Math.round(ms)));
-
-export interface State { open: Set<Change>; guesses: Map<Change, number> }
-export const start = (): State => ({ open: new Set<Change>(["today", "more"]), guesses: new Map() });
-export const isOpen = (s: State, c: Change): boolean => s.open.has(c);
-export const allOpen = (s: State): boolean => ROWS.every(([c]) => s.open.has(c));

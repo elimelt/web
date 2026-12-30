@@ -39,7 +39,7 @@ export function plot(s: State, run: Run): string {
 }
 
 export function readout(s: State, run: Run): string {
-  return `Between ${s.line} and ${s.line + 1}: up <b>${count(run.up[s.line])}</b> times <i class="ql-k-up">▲</i>, down <b>${count(run.down[s.line])}</b> <i class="ql-k-down">▼</i>. The run spent ${percent(run.share[s.line])} of its time with ${s.line} present and ${percent(run.share[s.line + 1])} with ${s.line + 1}. On average <b>${run.mean.toFixed(1)}</b> were present; the formula says ${exact(s.load, s.servers).mean.toFixed(1)}.`;
+  return `Between ${s.line} and ${s.line + 1}: up <b>${count(run.up[s.line])}</b> times <i class="ql-k-up">▲</i>, down <b>${count(run.down[s.line])}</b> <i class="ql-k-down">▼</i>. The run spent ${percent(run.share[s.line])} of its time with ${s.line} present and ${percent(run.share[s.line + 1])} with ${s.line + 1}. On average <b>${run.mean.toFixed(1)}</b> were present; the formula gives ${exact(s.load, s.servers).mean.toFixed(1)}.`;
 }
 
 export const loadText = (s: State): string => `${Math.round(s.load * 100)}%`;
@@ -60,5 +60,5 @@ export function render(): string {
 <g data-part="plot">${plot(s, run)}</g>
 <g data-part="cut" class="ql-handle" role="slider" tabindex="0" aria-label="Height between two numbers of jobs" aria-valuemin="0" aria-valuemax="${ROWS - 3}" aria-valuenow="${s.line}" aria-valuetext="between ${s.line} and ${s.line + 1}" transform="${cutPlace(s)}"><rect class="ql-hit" x="${LEFT}" y="-11" width="${BARS + BAR - LEFT + 14}" height="22"/><circle class="ql-knob" cx="${BARS + BAR + 5}" r="5"/></g></svg>
 <p class="ql-read" data-part="read" aria-live="polite">${readout(s, run)}</p>
-<p class="ql-key"><i class="ql-idle"></i>empty <i class="ql-now"></i>all in service <i class="ql-line"></i>some in line <i class="ql-ideal"></i>formula <span>The bars are from this one simulated run, and 13+ takes in every higher number.</span></p>`;
+<p class="ql-key"><i class="ql-idle"></i>empty <i class="ql-now"></i>all in service <i class="ql-line"></i>some in line <i class="ql-ideal"></i>formula <span>The bars are from this one simulated run, and 13+ includes all higher numbers.</span></p>`;
 }

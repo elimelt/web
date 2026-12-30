@@ -5,11 +5,11 @@
 import { writeFileSync } from "node:fs";
 import * as outage from "./Outage/model.ts";
 import * as line from "./Line/model.ts";
-import * as guess from "./Guess/model.ts";
+import * as changes from "./Changes/model.ts";
 
 const write = (figure: string, data: unknown) => writeFileSync(new URL(`./${figure}/data.json`, import.meta.url), JSON.stringify(data) + "\n");
 
 const only = process.argv[2];
 if (!only || only === "Outage") write("Outage", outage.compute());
 if (!only || only === "Line") write("Line", line.compute());
-if (!only || only === "Guess") write("Guess", guess.compute());
+if (!only || only === "Changes") write("Changes", changes.compute());

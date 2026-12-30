@@ -13,7 +13,7 @@ function verdict(v: Verdict): string {
   const n = WORDS[v.rows.length];
   const where = v.load <= v.bound + 1e-12 ? `within the ${pc(v.bound)} that is always safe for ${n}` : `above the ${pc(v.bound)} that is always safe for ${n}`;
   const yes = (ok: boolean) => (ok ? '<b class="cs-ok">always on time</b>' : '<b class="cs-late">misses</b>');
-  return `<p>Load ${now}, ${where}.</p><p>Shorter period first: ${yes(v.fixed)}. Nearer deadline first: ${yes(v.edf)}.</p>`;
+  return `<p>Load ${now}, ${where}.</p><p>Rate monotonic: ${yes(v.fixed)}. EDF: ${yes(v.edf)}.</p>`;
 }
 
 export function result(text: string): string {
@@ -23,9 +23,9 @@ export function result(text: string): string {
   const rows = v.rows
     .map((r) => `<tr><td>${r.task.c}/${r.task.t}</td><td>${steps(r.steps)}</td><td class="${r.ok ? "" : "cs-late"}">${r.ok ? `done by ${r.steps[r.steps.length - 1]}` : `past ${r.task.t}`}</td></tr>`)
     .join("");
-  return `<table><thead><tr><th>Task</th><th>Length of the window</th><th>At worst</th></tr></thead><tbody>${rows}</tbody></table>${verdict(v)}`;
+  return `<table><thead><tr><th>Task</th><th>Length of the window</th><th>Worst case</th></tr></thead><tbody>${rows}</tbody></table>${verdict(v)}`;
 }
 
 export const render = (text: string): string =>
-  `<label class="cs-in"><span>Your tasks</span><textarea name="set" rows="4" spellcheck="false" autocomplete="off" disabled>${esc(text)}</textarea></label>
+  `<label class="cs-in"><span>Tasks</span><textarea name="set" rows="4" spellcheck="false" autocomplete="off" disabled>${esc(text)}</textarea></label>
 <div class="cs-out" data-part="out" aria-live="polite">${result(text)}</div>`;

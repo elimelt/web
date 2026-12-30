@@ -1,4 +1,4 @@
-// The order puzzle: which flow's next packet to send, ten times.
+// The order of sending: which flow's next packet to send, ten times.
 import { ABC } from "../link/cases.ts";
 import { flowsOf, fluid, type Packet } from "../link/model.ts";
 

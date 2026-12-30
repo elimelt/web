@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import * as guess from "./Guess/model.ts";
+import * as changes from "./Changes/model.ts";
 import * as line from "./Line/model.ts";
 import * as outage from "./Outage/model.ts";
 import { BASE, CAPACITY, simulate, type Params } from "./sim.ts";
@@ -18,8 +18,8 @@ test("the stored runs are what the model gives", () => {
     assert.deepEqual(v.inside, s.map((x) => x.inside));
     assert.deepEqual(v.late, s.map((x) => x.late));
   }
-  const g: guess.Data = load("Guess");
-  for (const c of guess.CHANGES) assert.deepEqual(g.answered[c.id], guess.run(c).map((x) => x.answered));
+  const g: changes.Data = load("Changes");
+  for (const c of changes.CHANGES) assert.deepEqual(g.answered[c.id], changes.run(c).map((x) => x.answered));
   const l: line.Data = load("Line");
   for (const [i, n] of line.LENGTHS.entries()) if (i % 5 === 0) assert.deepEqual(l[0][1][i], line.run(n, 1, 3000));
 });
@@ -46,7 +46,7 @@ test("what frees the server, whoever the callers are", () => {
 });
 
 test("which change beforehand brings it back, whoever the callers are", () => {
-  const by = Object.fromEntries(guess.CHANGES.map((c) => [c.id, c.params]));
+  const by = Object.fromEntries(changes.CHANGES.map((c) => [c.id, c.params]));
   for (const seed of seeds) {
     assert.ok(comesBack(by.backoff, seed, 36) < 0.05, "backoff");
     assert.ok(comesBack(by.queue, seed, 36) < 0.05, "a line of 1,000");

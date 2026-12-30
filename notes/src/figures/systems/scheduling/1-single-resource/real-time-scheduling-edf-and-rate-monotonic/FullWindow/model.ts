@@ -66,6 +66,9 @@ export function lightest(n: number): Task[] {
   return fill(t.map((x, i) => ({ t: x, c: (t[i + 1] ?? 2 * FIRST) - x })));
 }
 
+/** What the figure opens on: the lightest pair. */
+export const OPENING: Task[] = lightest(2);
+
 export interface View {
   tasks: Task[];
   load: number;
