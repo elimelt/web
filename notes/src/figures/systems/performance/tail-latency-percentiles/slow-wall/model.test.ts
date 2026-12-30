@@ -69,7 +69,7 @@ test("the gathered wall has the recorded share of slow pages", () => {
 test("the drawing says what it holds", () => {
   const html = render();
   assert.equal(html.match(/class="sw-slow"/g)?.length, SLOW);
-  assert.match(html, /59 of 400/);
+  assert.match(html, /47 of 100/);
   assert.match(stateHtml("together", 64), /6 of 100/);
-  assert.match(stateHtml("together", 64), /not kept/);
+  assert.match(stateHtml("together", 64), /not recorded/);
 });
