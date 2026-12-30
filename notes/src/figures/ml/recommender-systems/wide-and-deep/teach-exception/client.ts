@@ -100,6 +100,7 @@ define("wide-deep-exception", (root) => {
   }
   draw();
   return {
+    target: () => part(root, "tables"),
     /** "3 6-2 1-5": numbers in each embedding, the exceptions, and "@r-c" for the pair to tell about. */
     apply(state) {
       const words = state.split(" ");

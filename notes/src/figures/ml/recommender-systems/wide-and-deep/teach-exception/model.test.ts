@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { KINDS, MOST, N, SIZES, UNSEEN, data, embed, likes, same, solve, svd } from "./model.ts";
 import type { Cell } from "./model.ts";
-import { render } from "./render.ts";
+import { about, render } from "./render.ts";
 
 const near = (a: number, b: number, by: number, what = "") => assert.ok(Math.abs(a - b) <= by, `${what} ${a} and ${b}`);
 
@@ -76,4 +76,18 @@ test("lists that remember four exceptions forget the pair nobody was shown", () 
   near(solve([[6, 2]], 2).embeddings.scores[3][4], 1.1, 0.05);
   near(o.embeddings.scores[3][4], -0.1, 0.05);
   near(o.crosses.scores[3][4], 1.13, 0.01);
+});
+
+test("the line below the tables adds up", () => {
+  const one: Cell[] = [[6, 2]];
+  const line = about(solve(one, 2), one, [6, 2]).replace(/<[^>]*>/g, "");
+  assert.equal(line, "Health × Music is 1.6 in the data. Embeddings alone say −0.7. Beside crosses they say −1.6, and the cross adds 3.2 to make 1.6.");
+});
+
+test("embeddings left as they were have one pair wrong, and more squared error than the fit", () => {
+  const want = data([[6, 2]]);
+  const misses = (t: number[][]) => t.flatMap((row, r) => row.map((x, c) => (same([r, c], UNSEEN) ? 0 : Math.abs(x - want[r][c]))));
+  const squares = (t: number[][]) => misses(t).reduce((sum, x) => sum + x * x, 0);
+  assert.equal(misses(likes).filter((x) => x > 0.1).length, 1);
+  assert.ok(squares(likes) > 1.4 * squares(embed(want, 2)));
 });
