@@ -8,7 +8,7 @@ import { ARRIVAL, READ, hung, play, start, type Mode, type Move, type State, typ
 export const OPENING = { mode: "edge" as Mode, moves: "awrw" };
 
 /** So many moves are drawn. Earlier ones are counted, and still played. */
-export const ROWS = 8;
+export const ROWS = 6;
 export const MAX_QUEUE = 12_000;
 export const MAX_MOVES = 60;
 
@@ -17,7 +17,7 @@ const MODES: [Mode, string][] = [
   ["edge", "EPOLLIN | EPOLLET"],
   ["oneshot", "EPOLLIN | EPOLLONESHOT"],
 ];
-const CALL: Record<Move, string> = { a: "", f: "", w: "epoll_wait", r: "read 2,000", d: "read in a loop", m: "EPOLL_CTL_MOD" };
+const CALL: Record<Move, string> = { a: "", f: "", w: "epoll_wait", r: "read 2,000", d: "loop", m: "EPOLL_CTL_MOD" };
 
 const code = (s: string) => `<code>${s}</code>`;
 const waiting = (s: State) => (s.queue ? `${count(s.queue)} bytes` : s.closed && !s.sawEnd ? "the peer’s close" : "nothing");
