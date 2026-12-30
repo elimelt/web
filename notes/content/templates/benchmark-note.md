@@ -14,9 +14,8 @@ sources:
     type: docs
 ---
 
-Before any heading, open with whatever gets a reader into the result fastest:
-the effect being measured, the mechanism behind it, a number or the question
-the benchmark answers. Keep only the sections below that this benchmark needs,
+Before any heading, open with the effect being measured, its size and the
+mechanism behind it. Keep only the sections below that this benchmark needs,
 in the order that suits it. Do not outline the note or refer to it as "this
 note"; see `notes/.notes/style-guide.md`.
 

@@ -14,9 +14,9 @@ sources:
     type: paper
 ---
 
-Before any heading, open with whatever gets a reader into the concept
-fastest: its formal definition when the term itself is the subject, or else a
-question it answers, an example, a piece of history or a failure. The sections
+Before any heading, open with a direct statement about the concept: its
+definition, the problem it solves, its main result or a measurement. Do not
+open with a scene, a puzzle or a list of examples. The sections
 below are suggestions; keep only the ones this concept needs, in the order
 that suits it. Do not outline the note or refer to it as "this note"; see
 `notes/.notes/style-guide.md`.
