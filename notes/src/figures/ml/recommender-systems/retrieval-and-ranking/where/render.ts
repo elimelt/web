@@ -50,6 +50,8 @@ function choice(name: string, label: string, options: [string, string][], on: st
 
 export const said = (c: number[]): [string, string, string] => [`${c[0]}`, `${c[1]}`, `${c[2]}`];
 
+const listed = (a: string[]): string => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
+
 export function story(i: number, s: Setting): string {
   const r = readers[i];
   const p = place(r, s);
@@ -59,7 +61,7 @@ export function story(i: number, s: Setting): string {
       : p < 10
         ? `<b class="rw-t2">Shown</b>, in place ${p + 1}.`
         : `<b class="rw-t1">Lost at ranking:</b> the ranker put it in place ${count(p + 1)}.`;
-  return `<p>The circled reader last liked ${r.last.map((t) => `<cite>${esc(t)}</cite>`).join(", ")}, and next <cite>${esc(r.next)}</cite>. ${where}</p>
+  return `<p>The circled reader last liked ${listed(r.last.map((t) => `<cite>${esc(t)}</cite>`))}, then <cite>${esc(r.next)}</cite>. ${where}</p>
 <p class="rw-ranks">Of all the books this reader hasn't rated, it comes ${ordinal(r.als)} by long-term taste and ${ordinal(r.recent)} by likeness to the last few.</p>`;
 }
 
