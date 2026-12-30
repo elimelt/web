@@ -7,12 +7,10 @@ export const X_MAX = 40;
 export interface State {
   /** Seconds away before the memory is copied. */
   wait: number;
-  /** The lowest worst case found so far. */
-  low: number;
   /** Marks when Linux moves the pages, by its source. */
   linux: boolean;
 }
-export const START: State = { wait: 3, low: Infinity, linux: false };
+export const START: State = { wait: 15, linux: false };
 /** When the first and the second pass over the memory end, at the earliest. */
 export const LINUX = [scanPass(TERMS.gb), scanPass(TERMS.gb) + secondPass(TERMS.gb)];
 
@@ -33,11 +31,11 @@ function chart(s: State, size: "wide" | "narrow"): string {
       label("pt-linux-words", X(f, LINUX[0]) + 6, Y(f, 18.6), "Linux moves the pages", "start")
     : "";
   return `<svg class="np-${size}" viewBox="0 0 ${f.w} ${f.h}" aria-hidden="true">${axes(f, "seconds the home core stays busy")}${band}
-${line(f, "pt-knew", [[0, 0], [b, knowingLoses(TERMS, b)], [X_MAX, knowingLoses(TERMS, X_MAX)]])}${label("pt-knew", X(f, X_MAX), Y(f, knowingLoses(TERMS, X_MAX)) + 18, "if you had known")}
+${line(f, "pt-knew", [[0, 0], [b, knowingLoses(TERMS, b)], [X_MAX, knowingLoses(TERMS, X_MAX)]])}${label("pt-knew", X(f, X_MAX), Y(f, knowingLoses(TERMS, X_MAX)) + 18, "least possible loss")}
 ${line(f, "pt-away", [[0, 0], [w, after - copyCost(TERMS)]])}<line class="pt-jump" x1="${n1(x)}" x2="${n1(x)}" y1="${n1(Y(f, after - copyCost(TERMS)))}" y2="${n1(Y(f, after))}" />
 ${line(f, "pt-copy", [[w, after], [X_MAX, after]])}
 <circle class="pt-dot" cx="${n1(x)}" cy="${n1(Y(f, after))}" r="5" /><circle class="pt-knew" cx="${n1(x)}" cy="${n1(Y(f, could))}" r="5" />
-${label("pt-copy", right ? X(f, X_MAX) : X(f, w) - 8, Y(f, after) - 8, right ? "your rule, after the copy" : "your rule")}</svg>`;
+${label("pt-copy", right ? X(f, X_MAX) : X(f, w) - 8, Y(f, after) - 8, right ? "the rule, after the copy" : "the rule")}</svg>`;
 }
 
 export function parts(s: State): Record<string, string> {
@@ -45,8 +43,8 @@ export function parts(s: State): Record<string, string> {
   const ratio = worst(TERMS, w);
   return {
     chart: chart(s, "wide") + chart(s, "narrow"),
-    say: `<p>Stay away for <b>${w} s</b>, then copy.</p><p>The worst moment for the home core to become free is right after that. Then you have lost <b class="pt-copy">${exact(ruleLoses(TERMS, w, w))} s</b>, and <b class="pt-knew">${exact(knowingLoses(TERMS, w))} s</b> would have been enough.</p>`,
-    ratio: `<b>${times(ratio)}</b> the loss of someone who knew<span>${Number.isFinite(s.low) ? `lowest you have found: ${times(s.low)}` : ""}</span>`,
+    say: `<p>Wait <b>${w} s</b>, then copy.</p><p>In the worst case the home core becomes free right after that. The rule has then lost <b class="pt-copy">${exact(ruleLoses(TERMS, w, w))} s</b>, and the least possible loss is <b class="pt-knew">${exact(knowingLoses(TERMS, w))} s</b>.</p>`,
+    ratio: `<b>${times(ratio)}</b> the least possible loss`,
   };
 }
 

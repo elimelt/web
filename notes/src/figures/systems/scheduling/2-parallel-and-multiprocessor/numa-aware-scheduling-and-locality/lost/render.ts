@@ -11,7 +11,7 @@ export const START: State = { f: 0.5, r: 1.8, gb: 16, speed: 3.7, other: false, 
 export const SIZES = [1, 2, 4, 8, 16, 32, 64];
 export const X_MAX = 40;
 
-export const NAMES: Record<Plan, string> = { stay: "stay, share the core", away: "go, come back later", copy: "go, bring the memory" };
+export const NAMES: Record<Plan, string> = { stay: "stay, share the core", away: "go, leave the memory", copy: "go, copy the memory" };
 /** Width of the longest name in the drawing's units. */
 const LABEL = 138;
 const PLANS: Plan[] = ["stay", "away", "copy"];
@@ -68,8 +68,8 @@ export function parts(s: State): Record<string, string> {
     gb: `${s.gb} GB`,
     speed: `${n1(s.speed)} GB/s`,
     sum:
-      `<p>A second of work takes <b>${slowdown(s.f, s.r).toFixed(2)} s</b> away from the memory, so each second away loses <b>${awayRate(s).toFixed(2)} s</b>. Sharing a core loses 0.50.</p>` +
-      `<p>Bringing the memory pays if the core stays busy longer than</p><p class="ln-eq"><span>${s.other ? `${copyCost(s).toFixed(2)} s lost during the copy` : `(${s.gb} GB &divide; ${n1(s.speed)} GB/s)`}</span> <span>&divide; ${rate.toFixed(3)}</span> <span>= <b>${Number.isFinite(b) ? `${secs(b)} s` : "any time"}</b></span></p>${rent === "stay" ? `<p class="ln-note">Now sharing a core loses less than going without the memory.</p>` : ""}`,
+      `<p>One second of work at home takes <b>${slowdown(s.f, s.r).toFixed(2)} s</b> away from the memory, so each second away loses <b>${awayRate(s).toFixed(2)} s</b>. Sharing the core loses 0.50 s.</p>` +
+      `<p>Copying the memory loses the least if the core stays busy longer than</p><p class="ln-eq"><span>${s.other ? `${copyCost(s).toFixed(2)} s lost during the copy` : `(${s.gb} GB &divide; ${n1(s.speed)} GB/s)`}</span> <span>&divide; ${rate.toFixed(3)}</span> <span>= <b>${Number.isFinite(b) ? `${secs(b)} s` : "any time"}</b></span></p>${rent === "stay" ? `<p class="ln-note">Sharing the core loses less here than leaving the memory at home.</p>` : ""}`,
   };
 }
 
@@ -83,7 +83,7 @@ export function render(s: State = START): string {
 <div class="ln-strip" data-part="strip" aria-hidden="true">${p.strip}</div></div>
 <p class="ln-busy">If the home core stays busy for <output data-part="busy">${p.busy}</output></p>
 <ul class="ln-rows" data-part="rows">${p.rows}</ul>
-<div class="ln-terms">${slider("f", "Time at home spent waiting for memory", 0, 100, 5, 100 * s.f, p.f)}${slider("r", "A remote miss, against a local one", 1, 3, 0.1, s.r, p.r)}${slider("gb", "Memory to bring along", 0, SIZES.length - 1, 1, SIZES.indexOf(s.gb), p.gb)}${slider("speed", "Copy speed", 2, 12, 0.1, s.speed, p.speed)}</div>
+<div class="ln-terms">${slider("f", "Time at home spent waiting for memory", 0, 100, 5, 100 * s.f, p.f)}${slider("r", "Time of a remote miss, relative to local", 1, 3, 0.1, s.r, p.r)}${slider("gb", "Memory to copy", 0, SIZES.length - 1, 1, SIZES.indexOf(s.gb), p.gb)}${slider("speed", "Copy speed", 2, 12, 0.1, s.speed, p.speed)}</div>
 <label class="ln-other"><input type="checkbox" name="other"${s.other ? " checked" : ""} disabled /> Another core does the copying, and the thread runs on</label>
 <div class="ln-sum" data-part="sum" aria-live="polite">${p.sum}</div>`;
 }
