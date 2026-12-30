@@ -3,7 +3,7 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { bent, centred, pull, random, reuleaux, tally, throwsFrom, type Point, type Wire } from "./model.ts";
-import { BENCH, SEED, START, above, averages, columns, onBench, onFloor, percent, said, sum, turned } from "./render.ts";
+import { BENCH, SEED, START, above, averages, columns, onBench, onFloor, percent, rest, said, sum, turned } from "./render.ts";
 
 define("pb-bent-wire", (root) => {
   const slider = part<HTMLInputElement>(root, "turns");
@@ -13,6 +13,7 @@ define("pb-bent-wire", (root) => {
   const straight = bars.getAttribute("aria-label")!.split("Straight wire")[1];
   let wire: Wire = bent(START);
   let shape = turned(START);
+  let even = true;
   let next = random(SEED);
   let throws = throwsFrom(next, 6);
 
@@ -31,7 +32,10 @@ define("pb-bent-wire", (root) => {
     });
     bars.setAttribute("aria-label", `Your wire: ${said(shares)}. Straight wire${straight}`);
     part(root, "averages").innerHTML = averages(t);
+    part(root, "rest").textContent = rest(t);
     part(root, "turned").textContent = shape;
+    // The slider has no position for a shape that isn't bent evenly.
+    slider.toggleAttribute("data-off", !even);
     slider.setAttribute("aria-valuetext", shape);
     throws.forEach((thrown, k) => {
       const d = onFloor(wire, thrown), tile = part(root, `tile${k}`);
@@ -45,6 +49,7 @@ define("pb-bent-wire", (root) => {
   const bend = (turns: number) => {
     wire = bent(turns);
     shape = turned(turns);
+    even = true;
     slider.value = `${turns}`;
     soon();
   };
@@ -67,6 +72,7 @@ define("pb-bent-wire", (root) => {
     if (held < 0) return;
     wire = pull(wire, held, place(e));
     shape = "by hand";
+    even = false;
     soon();
   });
   for (const end of ["pointerup", "pointercancel"]) grip.addEventListener(end, () => (held = -1));
@@ -85,6 +91,7 @@ define("pb-bent-wire", (root) => {
       if (state === "reuleaux") {
         wire = centred(reuleaux());
         shape = "three arcs";
+        even = false;
         soon();
       } else bend(Number(state));
     },

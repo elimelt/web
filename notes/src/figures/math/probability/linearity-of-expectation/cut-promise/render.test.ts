@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { HIGH, LOW, MOST, data } from "./render.ts";
+import { BEST, HIGH, LOW, MOST, data } from "./render.ts";
 
 const folder = path.join(import.meta.dirname, "../../../../../../content/math/probability/linearity-of-expectation-experiments");
 const graph = JSON.parse(readFileSync(path.join(folder, "links.json"), "utf8"));
@@ -26,6 +26,11 @@ test("the greedy cut, made again here", () => {
     side[v] = zeros <= ones ? 0 : 1;
   });
   assert.equal(graph.links.filter(([a, b]: number[]) => side[a] !== side[b]).length * 2, data.greedy.at(-1));
+});
+
+test("the best of the search is graph.txt's, and fits the scale", () => {
+  assert.match(readFileSync(path.join(folder, "graph.txt"), "utf8"), new RegExp(`tabu search.*best ${BEST}\\b`));
+  assert.ok(BEST < HIGH);
 });
 
 test("the million in the caption is graph.txt's", () => {

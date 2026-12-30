@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LENGTH, LINKS, bent, crossings, pull, random, reuleaux, tally, thrown, throwsFrom, type Wire } from "./model.ts";
-import { JOINTS, onFloor } from "./render.ts";
+import { JOINTS, columns, onFloor, rest } from "./render.ts";
 
 const near = (a: number, b: number, by: number, what = "") => assert.ok(Math.abs(a - b) < by, `${what} ${a} is not within ${by} of ${b}`);
 const length = (w: Wire) => w.slice(1).reduce((s, p, k) => s + Math.hypot(p[0] - w[k][0], p[1] - w[k][1]), 0);
@@ -51,6 +51,16 @@ test("the tally agrees with counting single throws, which count the drawn crossi
 
 test("no thrown point lies farther from the middle than half the wire", () => {
   for (const [, w] of shapes) for (const [x, y] of thrown(w, { angle: 1, offset: 0 })) assert.ok(Math.hypot(x, y) <= LENGTH / 2 + 1e-9);
+});
+
+test("the bars balance at 2 once the last one stands where its label says", () => {
+  const next = random(11);
+  let w = bent(0.7);
+  for (let k = 0; k < 400; k++) w = pull(w, Math.floor(next() * (LINKS + 1)), [next() * 0.6 - 0.3, next() * 0.6 - 0.3]);
+  const t = tally(w), bars = columns(t), last = Number(rest(t).match(/average ([\d.]+)$/)![1]);
+  assert.ok(bars[8] > 0.05 && last > 8, `${bars[8]} ${last}`);
+  near(bars.slice(0, 8).reduce((s, v, c) => s + v * c, 0) + bars[8] * last, 2, 0.02);
+  for (const [name, shape] of shapes.slice(0, 5)) assert.equal(rest(tally(shape)), "", name);
 });
 
 test("every dot in a tile lies on a drawn joint, and there is one for each crossing", () => {

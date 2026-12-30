@@ -6,6 +6,8 @@ The exact checks are on whole numbers: twice the average is kept, never a fracti
 import itertools, json, pathlib, random
 from fractions import Fraction as F
 import numpy as np
+from scipy.optimize import Bounds, LinearConstraint, milp
+from scipy.sparse import lil_matrix
 from cut import split, crossing
 
 here = pathlib.Path(__file__).parent
@@ -64,25 +66,50 @@ tossed = np.concatenate(tossed)
 print(f"1,000,000 tossed cuts: average {tossed.mean():.2f} (se {tossed.std() / 1000:.2f}), sd {tossed.std():.1f} (sqrt(m)/2 = {m**.5 / 2:.1f}), least {tossed.min()}, most {tossed.max()}")
 
 
-def improve(x):
-    """Move single notes across while that adds links to the cut."""
-    x = x.copy()
-    while True:
-        moved = False
-        for v in rng.permutation(n):
-            nb = near[v]
-            same = sum(x[u] == x[v] for u in nb)
-            if 2 * same > len(nb):
-                x[v] ^= 1
-                moved = True
-        if not moved:
-            return x
+def search(starts, moves):
+    """Tabu search from many tossed starts at once. Each move takes the note that
+    gains the most (or loses the least) and then holds it for 10 to 24 moves."""
+    A = np.zeros((n, n), dtype=np.int32)
+    A[a, b] = A[b, a] = 1
+    rows = np.arange(starts)
+    x = rng.choice([-1, 1], (starts, n)).astype(np.int32)
+    gain = x * (x @ A)
+    cut = (x[:, a] != x[:, b]).sum(1)
+    best, best_x = cut.copy(), x.copy()
+    held = np.zeros((starts, n), dtype=np.int32)
+    for move in range(1, moves + 1):
+        free = (held <= move) | (cut[:, None] + gain > best[:, None])
+        v = np.where(free, gain + rng.random((starts, n), dtype=np.float32), -1e9).argmax(1)
+        cut += gain[rows, v]
+        x[rows, v] *= -1
+        gain[rows, v] *= -1
+        gain += 2 * A[v] * x * x[rows, v][:, None]
+        held[rows, v] = move + 10 + rng.integers(0, 15, starts)
+        better = cut > best
+        best[better] = cut[better]
+        best_x[better] = x[better]
+    # Count the links of each best split again, from the list of links.
+    assert (best == (best_x[:, a] != best_x[:, b]).sum(1)).all()
+    return best
 
 
-found = [int((y[a] != y[b]).sum()) for y in (improve(rng.integers(0, 2, n)) for _ in range(2000))]
-print(f"local search from 2,000 tossed starts: average {np.mean(found):.1f}, best found {max(found)} ({max(found) / m:.3f}); no proof that it is the best there is")
-tri = sum(1 for p, q in links for r in set(near[p]) & set(near[q]) if r > q)
-print("triangles in the graph:", tri)
+found = search(200, 40000)
+values = sorted(set(found.tolist()), reverse=True)
+print(f"tabu search, 200 tossed starts of 40,000 moves: best {values[0]} ({values[0] / m:.3f}), reached from {(found == values[0]).sum()} starts; next {values[1:4]}")
+
+# Every split leaves at least one link of a triangle inside a group. The choice of
+# triangles may be a few short of the most possible; any such choice gives a bound.
+at = {tuple(sorted(e)): i for i, e in enumerate(links)}
+triangles = [(p, q, r) for p, q in at for r in set(near[p]) & set(near[q]) if r > q]
+uses = lil_matrix((m, len(triangles)))
+for t, (p, q, r) in enumerate(triangles):
+    for e in ((p, q), (p, r), (q, r)):
+        uses[at[e], t] = 1
+pack = milp(-np.ones(len(triangles)), constraints=LinearConstraint(uses.tocsr(), -np.inf, 1), integrality=1, bounds=Bounds(0, 1), options={"mip_rel_gap": 0.01})
+chosen = [triangles[t] for t in np.flatnonzero(pack.x > 0.5)]
+taken = [e for p, q, r in chosen for e in ((p, q), (p, r), (q, r))]
+assert len(taken) == len(set(taken)) and all(e in at for e in taken)
+print(f"triangles: {len(triangles)}; chosen so that no two share a link: {len(chosen)}; so no split has more than {m - len(chosen)} across.")
 
 # On all small graphs: the greedy cut has at least half, and the average over all splits is exactly half.
 ok = True

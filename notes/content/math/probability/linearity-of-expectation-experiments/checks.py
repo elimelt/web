@@ -3,7 +3,7 @@
 Run: python3 checks.py > checks.txt    (about half a minute, one process)
 Exact where it says exact. Simulations use fixed seeds and give a standard error.
 """
-import itertools, math, random
+import itertools, math, random, sys
 from fractions import Fraction as F
 import numpy as np
 from scipy.integrate import quad
@@ -76,16 +76,6 @@ line("inscribed and circumscribed polygons of the circle of diameter 1: 2 / peri
 for m in (6, 24, 96, 1000):
     line(f"  {m:5d} sides: {2 / (m * math.tan(math.pi / m)):.6f} <= c <= {2 / (m * math.sin(math.pi / m)):.6f}")
 
-# Two sets of joints at right angles, a grid of half-inch squares: length per crossing.
-line("grid of 1.27 cm squares: cm of root per crossing =", round(math.pi * 1.27 / 4, 4))
-pts = polyline(np.cumsum(rng.normal(0, 0.35, 400)), 100.0)
-t, u, v = rng.uniform(0, 2 * math.pi, 4000), rng.uniform(0, 1, 4000), rng.uniform(0, 1, 4000)
-q = pts / 1.27
-hx = np.outer(np.cos(t), q[:, 0]) - np.outer(np.sin(t), q[:, 1]) + u[:, None]
-hy = np.outer(np.sin(t), q[:, 0]) + np.outer(np.cos(t), q[:, 1]) + v[:, None]
-c = np.abs(np.diff(np.floor(hx), axis=1)).sum(1) + np.abs(np.diff(np.floor(hy), axis=1)).sum(1)
-line(f"  a made-up curve 100 cm long, 4,000 throws on the grid: mean count {c.mean():.2f} (se {c.std() / 4000**.5:.2f}), sd of one count {c.std():.1f}")
-
 # ---------------------------------------------------------------- quicksort
 line()
 line("QUICKSORT")
@@ -147,6 +137,15 @@ for k in range(2, 1001):
 line("  pivot always in the middle:", best[1000], " random pivots cost", round(float(formula(1000)) / best[1000], 4), "times that")
 line("  2 n ln n over n lg n = 2 ln 2 =", round(2 * math.log(2), 4))
 
+# Items that repeat: every copy of the pivot goes to `high`.
+sys.setrecursionlimit(5000)
+for name, keys in (("all different", list(range(1000))), ("ten values", [i % 10 for i in range(1000)]), ("all equal", [7] * 1000)):
+    seen = 0
+    for r in range(20):
+        random.shuffle(keys)
+        assert quicksort(keys, less) == sorted(keys)
+    line(f"  1,000 items, {name}: {seen / 20:,.0f} comparisons, average of 20 sorts")
+
 # ---------------------------------------------------------------- shuffles
 line()
 line("SHUFFLES")
@@ -162,27 +161,9 @@ rows = "aabbbc"
 exact = F(sum(sum(x == y for x, y in zip(p, rows)) for p in itertools.permutations(rows)), math.factorial(6))
 line(f"  column {rows}: every order gives {exact}, formula {F(4 + 9 + 1, 6)}")
 
-# ---------------------------------------------------------------- 3-SAT
-line()
-line("CLAUSES of three different variables")
-line("  assignments that satisfy one clause:", sum(any(b) for b in itertools.product([0, 1], repeat=3)), "of 8")
-# All 8 sign patterns on three variables: no assignment satisfies them all. Any 7 can be satisfied.
-signs = list(itertools.product([0, 1], repeat=3))
-best = lambda cl: max(sum(any(x == s for x, s in zip(a, c)) for c in cl) for a in signs)
-line("  the 8 clauses on one triple: best assignment satisfies", best(signs))
-line("  every 7 of those 8 satisfiable:", all(best(cl) == 7 for cl in itertools.combinations(signs, 7)))
-bad = 0
-for _ in range(3000):
-    v = random.randrange(3, 9)
-    cl = [(random.sample(range(v), 3), [random.randrange(2) for _ in range(3)]) for _ in range(7)]
-    if not any(all(any(a[x] == s for x, s in zip(*c)) for c in cl) for a in itertools.product([0, 1], repeat=v)):
-        bad += 1
-line("  random sets of 7 clauses over 3 to 8 variables, 3,000 of them, not satisfiable:", bad)
-
 # ---------------------------------------------------------------- limits
 line()
 line("WHERE IT STOPS")
-line("  times (1,2) or (2,1), equally likely: average of a/b", F(1, 2) * (F(1, 2) + 2), " average a / average b", F(3, 2) / F(3, 2))
 line("  doubling bets, average won in round k:", [F(1, 2**(k - 1)) * F(1, 2) * (2**(k - 1) - 2**(k - 1)) for k in range(1, 5)],
      " average size of the win or loss in round k:", [F(1, 2**(k - 1)) * 2**(k - 1) for k in range(1, 5)])
 line("  won after the first success in round k, less the losses before:", [2**(k - 1) - sum(2**j for j in range(k - 1)) for k in range(1, 9)])

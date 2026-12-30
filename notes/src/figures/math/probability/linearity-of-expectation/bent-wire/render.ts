@@ -47,6 +47,13 @@ export function columns(t: Tally): number[] {
   out[COLUMNS - 1] += t.share.slice(COLUMNS).reduce((s, v) => s + v, 0);
   return out;
 }
+/** What the last column holds when it isn't empty: where its own counts average. */
+export function rest(t: Tally): string {
+  const share = t.share.slice(COLUMNS - 1).reduce((s, v) => s + v, 0);
+  if (share < 0.0005) return "";
+  const mean = t.share.reduce((s, v, c) => (c < COLUMNS - 1 ? s : s + c * v), 0) / share;
+  return `last bar: ${COLUMNS - 1} or more, average ${mean.toFixed(1)}`;
+}
 export const percent = (share: number): string => (share < 0.005 ? "" : `${Math.round(share * 100)}%`);
 export const said = (shares: number[]): string => shares.map((s, c) => (s < 0.005 ? "" : `${c}${c === COLUMNS - 1 ? " or more" : ""}: ${percent(s)}`)).filter(Boolean).join(", ");
 export const averages = (t: Tally): string => `<b class="bw-one">${t.first.toFixed(2)}</b> + <b class="bw-two">${t.second.toFixed(2)}</b> = <b>${(t.first + t.second).toFixed(2)}</b>`;
@@ -82,7 +89,7 @@ export function render(): string {
 <label><span>Bend</span><input type="range" name="turns" min="0" max="2" step="0.05" value="${START}" aria-valuetext="${turned(START)}" disabled><output name="turned">${turned(START)}</output></label></div>
 <div class="bw-chart"><p>How often each number of crossings comes up, over all throws</p>
 <div class="bw-bars" role="img" data-part="bars" aria-label="Your wire: ${said(mine)}. Straight wire: ${said(still)}.">${bars}</div>
-<div class="bw-ticks" aria-hidden="true">${ticks}</div><div class="bw-balance" aria-hidden="true"><i></i></div>
+<div class="bw-ticks" aria-hidden="true">${ticks}</div><div class="bw-balance"><i aria-hidden="true"></i><span aria-hidden="true">average</span><output data-part="rest">${rest(now)}</output></div>
 <p class="bw-key"><span><i class="bw-solid"></i>this wire, average <output name="averages">${averages(now)}</output></span><span><i class="bw-dashed"></i>straight wire, average <b>2.00</b></span></p></div>
 </div>
 <div class="bw-floor">${tiles}</div>

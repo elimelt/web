@@ -8,7 +8,11 @@ def quicksort(items, less):
     p = randrange(len(items))
     pivot, low, high = items[p], [], []
     for i, x in enumerate(items):
-        if i != p:
-            (low if less(x, pivot) else high).append(x)
+        if i == p:
+            continue
+        if less(x, pivot):
+            low.append(x)
+        else:
+            high.append(x)
     return (quicksort(low, less) + [pivot]
             + quicksort(high, less))
