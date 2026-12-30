@@ -41,7 +41,7 @@ test("the drawn cut separates what is kept from what is removed", () => {
 });
 
 test("what the text says of this output, its layer and the others", () => {
-  assert.deepEqual([0, 45].map((d) => percent(cut(layer, d).off)), ["24%", "19%"]);
+  assert.deepEqual([0, 45, 90].map((d) => percent(cut(layer, d).off)), ["24%", "19%", "47%"]);
   assert.ok(layer.off.every((v) => v >= cut(layer, 45).off - 0.005), "45 degrees is close to the best");
   assert.ok(layer.off.every((v) => v <= layer.off[90]), "the flat cut is the worst");
   const [first, second] = check.loudest_inputs;
@@ -56,7 +56,10 @@ test("what the text says of the whole model", () => {
   assert.deepEqual(tilts.angles.runs.map((r) => r.degrees), [90, 45, 0, 60, 30]);
   assert.deepEqual([0, 1, 2].map((i) => rise(tilts.angles.runs, i)), [764, 13, 33]);
   assert.equal(Math.round(tilts.angles.runs[0].eval.ppl), 211);
-  assert.equal(rise(tilts.loud.runs, 1), 13);
+  const [spared] = tilts.loud.runs;
+  assert.deepEqual([spared.loud_inputs, spared.inputs, rise(tilts.loud.runs, 0)], [289, 196608, 25]);
+  const [, wanda, size] = tilts.angles.runs.map((r) => r.eval.dppl_pct);
+  assert.equal(((size - spared.eval.dppl_pct) / (size - wanda)).toFixed(1), "0.4");
   assert.deepEqual([0, 1].map((i) => rise(tilts.sample.runs, i, "shakespeare")), [9, 4]);
   assert.deepEqual([0, 1].map((i) => rise(tilts.sample.runs, i)), [18, 21]);
 });
