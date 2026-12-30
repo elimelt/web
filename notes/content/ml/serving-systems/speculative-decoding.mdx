@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How a small draft model lets a large language model generate several tokens per pass without changing its output distribution. Covers the acceptance rule and its proof, the number of tokens to draft, draft sources, and measured speedups under load."
+description: "How a small draft model lets a large language model generate several tokens per pass without changing its output distribution: the acceptance rule and its proof, the number of tokens to draft, speedups under load, and draft sources."
 sources:
   - title: Leviathan, Kalman, and Matias (2022), Fast Inference from Transformers via Speculative Decoding
     url: https://arxiv.org/abs/2211.17192
@@ -46,13 +46,11 @@ sources:
     type: lecture
 ---
 
-On a GPU that serves one request, a language model can check five given tokens in about the time it takes to generate one. In speculative decoding, a small model or another source, the *draft*, proposes the next few tokens, and the large model, the *target*, checks them in one pass. The output is distributed exactly as if the target had generated it alone.
+On a GPU that serves one request, a language model can check five given tokens in about the time it takes to generate one. In speculative decoding, a small model or another source, the *draft*, proposes the next few tokens, and the large model, the *target*, checks them all in one run of the model, a *pass*. The output is distributed exactly as if the target had generated it alone.
 
-Below, two models continue a table of character codes from Python's standard library. The draft has an eighth of the target's parameters and proposes four tokens per pass. The target needed 32 passes for 100 tokens instead of 100. Each pass ends with a token from the target.
+Below, two models continue a table of character codes from Python's standard library. The draft has an eighth of the target's parameters and proposes four tokens per pass. The target needed 32 passes for 100 tokens instead of 100.
 
 <SpecTranscript />
-
-The target's errors are preserved too: in the first `0x8A`, the `8` is its own, where the real table has `0x2A`.
 
 <span id="checking-is-cheaper-than-writing"></span>
 
@@ -60,23 +58,25 @@ The target's errors are preserved too: in the first `0x8A`, the `8` is its own, 
 
 Each pass reads all of the model's weights from memory, which on a GPU serving one request [takes far longer than the arithmetic](/ml/serving-systems/performance-modeling). Five tokens processed together share that read.
 
-The next token can't be computed until the current one is known, and a draft token stands in for it. Under [causal attention](/ml/serving-systems/transformers#self-attention), the output at a token depends only on that token and those before it, and the [keys and values](/ml/serving-systems/transformers#kv-cache) of earlier text are cached. One pass over the last generated token and four draft tokens gives the target's next-token probabilities after each of the five.
+Without drafts, a pass can process only one new token, because the next one isn't known yet. Draft tokens fill those positions. Under [causal attention](/ml/serving-systems/transformers#self-attention), the output at a token depends only on that token and those before it, and the [keys and values](/ml/serving-systems/transformers#kv-cache) of earlier text are cached. One pass over the last generated token and four draft tokens gives the target's next-token probabilities after each of the five.
 
-The draft tokens are checked from left to right. At the first rejection, the target supplies a replacement. The later draft tokens assumed the rejected one, so they are dropped, also from the cache. If all four are accepted, the fifth set of probabilities yields one more token.
+The draft tokens are checked from left to right. At the first rejection, the target supplies a replacement. The later draft tokens continued the rejected one, so they and their cache entries are discarded. If all four are accepted, the fifth set of probabilities yields one more token.
 
 <span id="try-to-change-what-comes-out"></span>
 
 ## Acceptance and replacement
 
-If the target always chooses its most likely token, only that draft token is accepted. If it [samples](/ml/nlp/decoding-strategies), acceptance is random. In the transcript, the draft once gave `8` a probability of 0.72 where the target gave it 0.29. Accepting every such `8` would make it far too frequent, so it is accepted with probability 0.29 / 0.72 = 0.41. A token to which the target gives at least the draft's probability is always accepted.
+If the target always chooses its most likely token, a draft token is accepted only if it is that token. If the target [samples](/ml/nlp/decoding-strategies), acceptance is random.
 
-The replacement is drawn from the *residual distribution*, which is proportional to the target's probability minus the draft's wherever that is positive. The figure draws 20,000 tokens with made-up probabilities, and with this rule the output matches the target. Drag a bar to change the draft.
+In the transcript, the draft once gave `8` a probability of 0.72 where the target gave it 0.29. Accepting every such `8` would make it too frequent, so it is accepted with probability 0.29 / 0.72 = 0.41. A token to which the target gives at least the draft's probability is always accepted.
+
+The replacement is drawn from the *residual distribution*, proportional to the target's probability minus the draft's wherever that is positive. The figure draws 20,000 tokens with made-up probabilities, and the output matches the target. Drag a bar to change the draft.
 
 <SpecBend id="bend" />
 
-With replacements drawn <Try on="bend" do="again poor">from the target's full distribution</Try>, *door* comes out at 28% instead of 42%. With <Try on="bend" do="again close">a draft close to the target</Try>, the error is only three points and hard to detect.
+With replacements drawn <Try on="bend" do="again poor">from the target's full distribution</Try>, *door* comes out at 28% instead of 42%. With this rule and <Try on="bend" do="again close">a draft close to the target</Try>, the largest error is three points.
 
-The residual distribution is correct for any draft, even <Try on="bend" do="left fridge">one that always proposes *fridge*</Try>, the target's least likely word. A poor draft only costs time: here 4% of its tokens are accepted, and nearly every pass yields a single token.
+The residual distribution is correct for any draft, even <Try on="bend" do="left fridge">one that always proposes *fridge*</Try>, the target's least likely word. A poor draft affects only the speed: here 4% of its tokens are accepted.
 
 <span id="why-filling-the-gaps-is-exact"></span>
 
@@ -84,7 +84,7 @@ The residual distribution is correct for any draft, even <Try on="bend" do="left
 
 The draft proposes token $x$ with probability $d(x)$, and the target accepts it with probability $\min(1, t/d)$, where $t(x)$ is its own probability. The product, $\min(d, t)$, is the probability that $x$ is output as an accepted draft token, the blue bar in the figure.
 
-The missing probability is the gap from the blue bar to the target's mark. The marks add up to 100%, so the gaps together equal the probability of a rejection. Drawing replacements in proportion to the gaps fills each one exactly:
+The gap from the blue bar to the target's mark is still missing. The marks add up to 100%, so the gaps together equal the probability of a rejection. Replacements drawn in proportion to the gaps therefore fill each one exactly:
 
 $$
 \underbrace{\min(d, t)}_{\text{accepted}} + \underbrace{\max(t - d,\, 0)}_{\text{replacement}} = t(x)
@@ -92,13 +92,13 @@ $$
 
 Drawing from the target's full distribution also adds to tokens without a gap.
 
-Here $d$ and $t$ are the probabilities that the models sample from, after temperature, top-k and top-p. A draft token that was looked up has $d(x) = 1$ and is accepted with probability $t(x)$.<Side>vLLM [does this by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/speculative.py#L686-L692) even with a draft model, which then proposes its most likely token. Using the draft's real probabilities would take more GPU memory.</Side>
+Both $d$ and $t$ are taken after temperature, top-k and top-p. A draft token that was copied from earlier text, without sampling, has $d(x) = 1$ and is accepted with probability $t(x)$.<Side>vLLM by default [sets $d(x) = 1$](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/speculative.py#L686-L692) even with a draft model, which then proposes its most likely token.</Side>
 
 <Listing id="code" file="speculative-decoding/check_round.py" lines="6-18" name="check_round.py, tested exactly on a five-word vocabulary" />
 
-<Try on="code" do="14-16">A rejection</Try> and <Try on="code" do="17">the extra token after full acceptance</Try> both end the round with a token from the target, so no round yields fewer tokens than plain decoding.
+<Try on="code" do="14-16">A rejection</Try> and <Try on="code" do="17">the extra token after full acceptance</Try> both add a token from the target, so every pass yields at least one token, as in plain decoding.
 
-The sum of the blue bars, $\sum_x \min(d(x), t(x))$, is the *overlap* of the two models: the probability that a draft token is accepted once those before it have been. For a looked-up token it is $t(x)$. The two models here average 0.58 on held-out Python code, and 0.80 at the positions checked in the transcript, an easy passage.
+The sum of the blue bars, $\sum_x \min(d(x), t(x))$, is the *overlap* of the two models: the probability that a draft token is accepted once those before it have been. The two models here average 0.58 on Python code left out of their training.
 
 <span id="how-long-to-guess"></span>
 
@@ -110,7 +110,9 @@ $$
 1 + \alpha + \alpha^2 + \dots + \alpha^{\gamma}
 $$
 
-tokens. With $\alpha = 0.8$ and four draft tokens that is 3.36. If a draft token costs 5% of a target pass, and checking five tokens takes no longer than generating one, the round takes as long as 1.2 passes and generation is 2.8 times as fast.
+tokens. With $\alpha = 0.8$ and four draft tokens that is 3.36.
+
+Suppose that a draft token costs 5% of a target pass, and that checking several tokens takes no longer than generating one. A round, which is four draft tokens and the pass that checks them, then takes as long as 1.2 passes, so generation is 3.36 / 1.2 = 2.8 times as fast. The table varies $\alpha$ and the number of draft tokens.
 
 | Draft tokens per pass | $\alpha = 0.5$ | $\alpha = 0.8$ | $\alpha = 0.95$ |
 | --- | ---: | ---: | ---: |
@@ -120,19 +122,19 @@ tokens. With $\alpha = 0.8$ and four draft tokens that is 3.36. If a draft token
 | 8 | 1.43× | **3.09×** | 5.28× |
 | 16 | 1.11× | 2.72× | **6.47×** |
 
-Each further draft token costs as much as the last and counts less often. With eight at $\alpha = 0.8$, one pass's time yields 3.09 tokens, so the 5% spent on a draft token has to add 0.15. The eighth adds $0.8^8 = 0.17$, but a ninth would add only 0.13.
+Each further draft token costs as much as the last and is accepted less often, so the speedup has a maximum.
 
-Neither condition held on the CPU where the two models ran. A draft token cost 23% of a target pass, and checking five tokens took 1.35 times as long as generating one. A round of four draft tokens took as long as 2.28 passes and yielded 2.25 tokens on average over 16 pieces of code, which is no gain. The transcript got 3.1 per round.
+Neither assumption held on the CPU where the two models ran. A draft token cost 23% of a target pass, and checking five tokens took 1.35 times as long as generating one. A round of four draft tokens took as long as 2.28 passes and yielded 2.25 tokens on average over 16 pieces of code, which is no gain.
 
-The measured speed was lower still, 0.76 times that of the target alone, for reasons outside the passes that were not traced. The best result was 1.17 times, on code, with two draft tokens per pass and both models always choosing the most likely token.
+The measured speed was only 0.76 times that of the target alone. The difference is time spent outside the passes, which was not traced. The best result was 1.17 times, on code, with two draft tokens per pass and both models always choosing the most likely token.
 
 <span id="on-a-busy-server"></span>
 
 ## Speedup under load
 
-On a busy server, a [batch of requests](/ml/serving-systems/batching) shares each read of the weights. The arithmetic units then no longer wait for memory, and every draft token takes time from another request.
+On a busy server, a [batch of requests](/ml/serving-systems/batching) shares each read of the weights. The arithmetic units then no longer wait for memory, and checking a draft token takes time from other requests.
 
-The SGLang team [measured](https://arxiv.org/abs/2503.01840) EAGLE and its successor EAGLE-3 with three draft tokens per pass, for an 8B Llama on one H100. The table gives throughput relative to a server without drafts.
+The SGLang team [measured](https://arxiv.org/abs/2503.01840) EAGLE and its successor EAGLE-3, two [trained draft networks](#draft-sources), with three draft tokens per pass for an 8B Llama on one H100. The table gives throughput relative to a server without drafts.
 
 | Concurrent requests | EAGLE | EAGLE-3 |
 | --- | ---: | ---: |
@@ -143,11 +145,13 @@ The SGLang team [measured](https://arxiv.org/abs/2503.01840) EAGLE and its succe
 | 48 | 0.88× | 1.38× |
 | 64 | 0.99× | 1.38× |
 
-From 32 requests on, EAGLE slows the server down or gains nothing, while EAGLE-3 still adds about a third. In 2024 vLLM [tested](https://vllm.ai/blog/2024-10-17-spec-decode) drafts copied from the article to be summarized: generation was up to 2.8 times as fast at one request per second, and 1.8 times slower at high rates. The gain should be measured at a server's own peak load.
+From 32 requests on, EAGLE lowers throughput, while EAGLE-3 still adds about a third.
+
+In 2024 vLLM [tested](https://vllm.ai/blog/2024-10-17-spec-decode) drafts copied from the article to be summarized: generation was up to 2.8 times as fast at one request per second, and 1.8 times slower at high rates.
 
 A server can also draft less under load: vLLM takes [a table of draft lengths by batch size](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/dynamic_speculative_decoding.md), down to zero.
 
-Overlap also varies from token to token. For the two models on code, it is about 0.3 or less at one position in ten and over 0.9 at one in eight. vLLM's [adaptive verification](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/adaptive_verification.md), off by default, estimates each draft token's probability of being accepted along with all those before it, and checks only the most likely in the batch.
+Overlap varies from token to token: for the two models on code, it is about 0.3 or less at one position in ten and over 0.9 at one in eight. vLLM's [adaptive verification](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/adaptive_verification.md), off by default, estimates each draft token's probability of being accepted along with all those before it, and checks only the most likely in the batch.
 
 <span id="where-guesses-come-from"></span>
 
@@ -163,7 +167,7 @@ Any source can supply draft tokens, because the acceptance rule keeps the output
 | The same, proposing a block in one pass (DFlash) | Training for each target | [4.9×](https://arxiv.org/abs/2602.06036), Qwen3 8B |
 | An extra output trained into the target (DeepSeek-V3) | A decision before pretraining | [1.8×](https://arxiv.org/abs/2505.09343), one draft token per pass |
 
-The rows aren't comparable, since each paper uses its own model, texts and baseline. Copying costs the least to try when answers repeat their input, as in code edits and summaries, but it can still slow down a busy server, as in vLLM's test.
+The rows aren't comparable, since each paper uses its own model, texts and baseline.
 
 Some systems relax the rule to accept more tokens, which changes the output. [Medusa](https://arxiv.org/abs/2401.10774) by default accepts any draft token that the target finds plausible enough, and vLLM's [FLy option](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/fly.md) overrides some rejections. Its documentation warns of worse output.
 
@@ -172,14 +176,14 @@ Some systems relax the rule to accept more tokens, which changes the output. [Me
 
 A draft can propose two or three tokens at each position, which makes a tree of texts. The target checks the whole tree in one pass, with an [attention mask](/ml/deep-learning/decoder-only-transformers#scaled-dot-product-self-attention) that limits each token to the prompt and its own ancestors.
 
-The proposals under one parent are checked in turn. After each rejection, the residual distribution takes the place of the target's, and the next proposal is checked against it. The output stays exact if each proposal was drawn from the draft's probabilities. If the draft lists its most likely tokens instead, each has to be treated as looked up, with $d(x) = 1$. This scheme was introduced by [SpecInfer](https://arxiv.org/abs/2305.09781).
+The proposals under one parent are checked in turn. After each rejection, the residual distribution takes the place of the target's, and the next proposal is checked against it. The output stays exact if each proposal was drawn from the draft's probabilities. If the draft lists its most likely tokens instead, each has to be treated as if $d(x) = 1$. [SpecInfer](https://arxiv.org/abs/2305.09781) introduced this scheme.
 
 </details>
 
 <details>
 <summary>Floating-point differences</summary>
 
-Checking five tokens and generating one use matrices of different shapes, a GPU may add up the products in another order, and the last bits can differ. If two tokens are nearly tied, that can change which one is chosen. It never happened in the CPU runs: for 32 prompts and seven draft lengths, the 128 tokens generated by always choosing the most likely one were identical with and without drafts.
+Checking five tokens and generating one use matrices of different shapes. A GPU may then add up the products in another order, and the last bits can differ. If two tokens are nearly tied, that can change which one is chosen. It never happened in the CPU runs: for 32 prompts and seven draft lengths, always choosing the most likely token gave the same 128 tokens with and without drafts.
 
 </details>
 
@@ -201,11 +205,9 @@ For each of six prompts, 3,000 four-token texts were sampled with speculative de
 
 **The subject** follows a lecture of CSE 599K, LLM Serving Systems, by Baris Kasikci with Kan Zhu (University of Washington, spring 2025).
 
-**The models** are transformers of 4.2 and 0.51 million parameters, trained for 3,500 steps on Python's standard library and Shakespeare. The transcript is a recorded run on held-out code at temperature 1. The timings are from December 2026, one request at a time, PyTorch 2.15 on 4 CPU threads: medians over 16 prompts per kind of text, 128 new tokens, three repeats.
+**The models** are transformers of 4.2 and 0.51 million parameters, trained for 3,500 steps on Python's standard library and Shakespeare. The transcript is a recorded run on code left out of training, at temperature 1. The timings are from December 2026, one request at a time, PyTorch 2.15 on 4 CPU threads: medians over 16 prompts per kind of text, 128 new tokens, three repeats.
 
 **The formula** and its speedup are Theorem 3.8 of [Leviathan et al.](https://arxiv.org/abs/2211.17192), who found the method independently of [Chen et al.](https://arxiv.org/abs/2302.01318).
-
-**Not measured.** Nothing here ran on a GPU.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/speculative-decoding)
 
