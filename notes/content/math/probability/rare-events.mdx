@@ -7,7 +7,257 @@ date: 2026-12-30
 authors:
   - elimelt
 status: evergreen
-description: "Placeholder: this part is being written."
+description: "How to measure a chance of one in twelve billion with ten thousand simulated runs: simulate a different service and weigh the results. The weights also give Chernoff's bound, say what a rare event looks like from the inside, and show when one bad job is to blame."
+sources:
+  - title: UW CSE 312, Foundations of Computing II
+    url: https://courses.cs.washington.edu/courses/cse312/
+    type: course
+  - title: Cramér (1938), On a new limit theorem in probability theory, translated by Touchette
+    url: https://arxiv.org/abs/1802.05988
+    type: paper
+  - title: Stanford EE 376A, lecture 14, Sanov's theorem
+    url: https://web.stanford.edu/class/ee376a/files/2017-18/lecture_14.pdf
+    type: lecture
+  - title: Dolecek, Qazi, Shah and Chandrakasan (2008), Breaking the simulation barrier, SRAM evaluation through norm minimization
+    url: https://cecs.uci.edu/~papers/iccad08/PDFs/Papers/04B.2.pdf
+    type: paper
+  - title: Glasserman and Wang (1997), Counterexamples in importance sampling for large deviations probabilities
+    url: https://business.columbia.edu/faculty/research/counterexamples-importance-sampling-large-deviations-probabilities
+    type: paper
+  - title: Harchol-Balter and Downey (1997), Exploiting process lifetime distributions for dynamic load balancing
+    url: https://www.cs.cmu.edu/~harchol/Papers/TOCS.pdf
+    type: paper
+  - title: Denisov, Dieker and Shneer (2008), Large deviations for random walks under subexponentiality, the big-jump domain
+    url: https://arxiv.org/abs/math/0703265
+    type: paper
 ---
 
-This part is being written.
+A pager watches a service in blocks of 1,000 requests and goes off when 100 or more of them fail. With nothing wrong, each request fails with probability 5%, independently of the others, so a block has about 50 failures. How often does the pager go off by mistake?
+
+This model is simple enough to work out exactly: $8.4 \times 10^{-11}$, or one block in 12 billion. Add retries, queues and a shared database, and all you have is a simulation. The program below simulates ten thousand blocks. A plain simulation would need 15 trillion to be as precise.
+
+<Listing id="code" file="rare-events-experiments/estimate.py" lines="2-21" name="estimate.py" />
+
+It simulates a service that fails more often than the real one, and <Try on="code" do="12-18">corrects for that</Try>. Here is what it prints for three simulated rates, with standard errors:
+
+```text
+0.05  0.0e+00 ± 0.0e+00
+0.10  8.2e-11 ± 2.3e-12
+0.15  1.6e-12 ± 1.3e-12
+```
+
+At 10% the answer is right to within 3%. At 5%, the true rate, no run sets off the alarm. At 15% every run does, and yet the answer is 50 times too low, with an error bar that rules out the truth.
+
+## A weight for every run
+
+Take one run, a particular sequence of 1,000 requests of which $k$ failed. A service with failure rate $p$ produces it with probability $p^k(1-p)^{n-k}$, and one with rate $q$ with probability $q^k(1-q)^{n-k}$. The ratio of the two is the run's **weight**:
+
+$$
+w = \left(\frac{p}{q}\right)^{k}\left(\frac{1-p}{1-q}\right)^{n-k}
+$$
+
+It says how many times likelier this run is at the true rate $p$ than at the simulated rate $q$. The program averages the weights of the runs that set off the alarm, counting the others as 0. The expected value of that average is a sum over all possible runs with an alarm:
+
+$$
+\begin{aligned}
+\sum_{\text{alarm}} \Pr_q[\text{run}]\cdot\frac{\Pr_p[\text{run}]}{\Pr_q[\text{run}]}
+&= \sum_{\text{alarm}} \Pr_p[\text{run}] \\
+&= \Pr_p[\text{alarm}]
+\end{aligned}
+$$
+
+So the estimate is right on average, whichever $q$ you simulate. This is **importance sampling**. It works for any simulation where you know the chance of each random choice under both settings: multiply the ratios along the way. The one condition is that every run that can really set off the alarm is also possible in the simulation.
+
+The choice of $q$ decides how far a single estimate strays from that average.
+
+## Which service to simulate
+
+<RareTilt id="tilt" />
+
+The two ends fail for the same reason. Of all false alarms at the true rate, 99% have between 100 and 105 failures, so an estimate is only as good as the number of its runs that end there. <Try on="tilt" do="7">At 7%</Try> that is two or three runs in 10,000.
+
+<Try on="tilt" do="15">At 15%</Try> hardly any run ends there either. Most have around 150 failures and weigh next to nothing. If one does land on 100, it weighs so much that it alone puts the estimate 70 times too high. The rare high estimates balance the many low ones, and that is how the average over all estimates stays right. The error bar is computed from the runs that were drawn, so it can't warn you of the ones that are missing.
+
+If you don't know the answer beforehand, pick a rate at which the event happens about half the time, as it does here at 10%. Then repeat with a rate nearby. If the two estimates differ by more than their errors allow, trust neither.
+
+Memory cells are tested this way, because only about one in a million may fail. In [one study](https://cecs.uci.edu/~papers/iccad08/PDFs/Papers/04B.2.pdf), a plain simulation of a cell took 40 million runs and two months. With shifted transistor voltages and weights, the same estimate took under two hours.
+
+## The largest weight is a bound
+
+The weights can also be used without simulating anything. Let $q$ be above $p$. Then each further failure makes a run's weight smaller, because it trades a factor $\frac{1-p}{1-q} > 1$ for $\frac{p}{q} < 1$. So among the runs that set off the alarm, those with exactly 100 failures weigh most.
+
+The probability of an alarm is an average of weights and zeros, and no average exceeds its largest term. Write $\alpha$ for the alarm level as a share, here 0.1. Then for every $q$ between $p$ and 1,
+
+$$
+\Pr[\text{alarm}] \;\le\; \left(\frac{p}{q}\right)^{\alpha n}\left(\frac{1-p}{1-q}\right)^{(1-\alpha)n}.
+$$
+
+The best bound comes from the $q$ that makes this smallest. The logarithm of the right side has slope $n\left(\frac{1-\alpha}{1-q} - \frac{\alpha}{q}\right)$ in $q$, which is negative below $q = \alpha$ and positive above it. So simulate at the alarm level itself, and the bound is
+
+$$
+\begin{aligned}
+\Pr[\text{alarm}] &\le e^{-n D(\alpha \| p)}, \\
+D(\alpha \| p) &= \alpha \ln\frac{\alpha}{p} + (1-\alpha)\ln\frac{1-\alpha}{1-p}.
+\end{aligned}
+$$
+
+For the pager $D$ is 0.0207 and the bound is $e^{-20.7} = 1.1 \times 10^{-9}$. This is **Chernoff's bound**, the same number that [[math/probability/probability-expectation-concentration|the best exponential curve]] gives.
+
+It also explains why the estimates in the figure are tightest near 10%. A weight is at most $e^{-nD}$, so the average *squared* weight is at most $e^{-nD}$ times the average weight, which is $\Pr[\text{alarm}]$. For 10,000 runs at 10%, that caps the relative standard error at 3.4%. The actual value is 2.8%, and the best possible rate is 10.03%.
+
+### What the bound leaves out
+
+At $q = \alpha$, all runs with exactly 100 failures have the same weight, $e^{-nD}$. So the chance of exactly 100 at the true rate is that weight times the chance of exactly 100 at the simulated one:
+
+$$
+\Pr_p[100 \text{ failures}] = e^{-nD}\,\Pr_\alpha[100 \text{ failures}]
+$$
+
+The second factor can't be tiny. At a rate of 10%, 100 is the likeliest of the 1,001 possible counts,<Side>Going from $k$ to $k+1$ failures multiplies the chance by $\frac{n-k}{k+1}\cdot\frac{\alpha}{1-\alpha}$. That is above 1 up to $k = \alpha n - 1$ and below 1 from $k = \alpha n$ on.</Side> so its chance is at least 1/1,001. In general, if $\alpha n$ is a whole number,
+
+$$
+\frac{e^{-nD(\alpha\|p)}}{n+1} \le \Pr[k \ge \alpha n] \le e^{-nD(\alpha\|p)}.
+$$
+
+The bound is off by a factor of $n+1$ at most, while the probability itself falls exponentially. So no bound of the form $e^{-cn}$ with $c$ above $D$ can hold for every $n$.
+
+For the pager the second factor is 0.042, which is $1/\sqrt{2\pi n\alpha(1-\alpha)}$ by Stirling's formula, and the counts above 100 add 87% to the chance of exactly 100. Together, $1.07 \times 10^{-9} \times 0.042 \times 1.87$ is $8.4 \times 10^{-11}$.
+
+## Relative entropy
+
+The exponent compares two distributions, one for a request of the simulated service and one for the real thing. For any two distributions over the same outcomes,
+
+$$
+D(q \,\|\, p) = \sum_x q(x)\,\ln\frac{q(x)}{p(x)}
+$$
+
+is the **relative entropy** of $q$ from $p$, or Kullback-Leibler divergence. It is never negative. Since $\ln y \le y - 1$, with equality only at $y = 1$, summing over the outcomes with $q(x) > 0$ gives
+
+$$
+\begin{aligned}
+-D(q \,\|\, p) &= \sum_x q(x)\,\ln\frac{p(x)}{q(x)} \\
+&\le \sum_x q(x)\left(\frac{p(x)}{q(x)} - 1\right) \\
+&= \sum_x p(x) - \sum_x q(x) \le 1 - 1 = 0,
+\end{aligned}
+$$
+
+and it is 0 only if the two are the same. It isn't a distance, because the order matters. $D(10\% \| 5\%)$ is 0.0207, while $D(5\% \| 10\%)$, the price for a 10% service to look like a 5% one, is 0.0167.<Side>For $q$ close to $p$ it is about $\frac{(q-p)^2}{2p(1-p)}$. For the pager that would be 0.0263, and this is most of the reason why the normal curve puts the tail 400 times too low. Hoeffding's inequality replaces $D$ by $2(q-p)^2$, which is never larger.</Side>
+
+You will meet the same number in other places:
+
+- **Evidence.** A request from the 10% service multiplies [[math/probability/bayes-rule|the odds]] that you are looking at that service, and not at the 5% one, by $q(x)/p(x)$. The logarithm of the odds therefore grows by $D$ per request on average.
+- **Compression.** The best code for a log in which 5% of requests fail spends 0.499 bits a request on a log in which 10% fail. A code made for that log [[systems/networks/0-foundation/information-theory|needs 0.469]]. The difference, 0.030 bits, is $D(10\% \| 5\%)$ divided by $\ln 2$.
+- **Training.** If the truth is $p$ and a [[ml/nlp/reading/multinomial-logistic-regression|classifier]] or a language model predicts $q$, its average cross-entropy loss is the entropy of $p$ plus $D(p \,\|\, q)$. No model can lower the first part, so training works on the second.
+
+## Inside a false alarm
+
+Suppose that the pager has gone off and nothing was wrong. What does the log of that block look like? One might expect an accident, such as a long run of failures in a row.
+
+All sequences with $k$ failures are equally likely, because each has probability $p^k(1-p)^{n-k}$. So if there were $k$, a given request is among them with probability $k/n$, and two given requests both are with probability $\frac{k(k-1)}{n(n-1)}$. Averaged over all false alarms, which have 100.9 failures on average, the first is 0.1009 and the second 0.0101.
+
+That is what independent failures at 10% would give. The same holds for longer stretches: for any question about the first 100 requests, the answer under a false alarm and the answer at an honest 10% differ by less than three percentage points. The log of a false alarm looks like the log of a service that really fails 10% of the time, and nothing in it gives the mistake away. As evidence, exactly 100 failures favour the 10% service by 930 million to one.
+
+A bad patch would cost more. To get 100 failures from 15% in the first half and the usual 5% in the second, the exponent is $500 \times D(15\% \| 5\%) = 35$ in place of 21. Exactly 75 and 25 failures in the two halves are 1.7 million times less likely than 50 and 50. **A rare event happens in its least unlikely way**, and $D$ is what tells the ways apart.
+
+The simulation has to know that way. Suppose that the pager also goes off at 15 failures or fewer, since silence can be a bad sign. A simulation at 10% never sees such a block and still reports $8.4 \times 10^{-11}$, with a small error bar. But $D(1.5\% \| 5\%)$ is only 0.0176, so too few failures is the likelier mistake, and the true rate of false alarms is 41 times higher.<Side>[Glasserman and Wang](https://business.columbia.edu/faculty/research/counterexamples-importance-sampling-large-deviations-probabilities) show how badly importance sampling can fail when there are several ways to a rare event.</Side> Simulate each way separately and add the results.
+
+## Any sum
+
+Now the parts may take any values. A server sends 500 replies: 60% of them have 1 KB, 30% have 4 KB and 10% have 16 KB. The total averages 1,700 KB, and a buffer holds 2,500. When it overflows by chance, with an average reply of 5 KB in place of 3.4, which replies were too many?
+
+Again, simulate a server for which that average is normal. Many mixes have an average of 5. For the pager it helped that the weight depended only on the total, and one mix alone has that property. Multiply the chance of each value $x$ by $e^{sx}$, and divide by the sum so that they add up to 1:
+
+$$
+q(x) = \frac{p(x)\,e^{sx}}{M(s)}, \qquad M(s) = \mathbb{E}\big[e^{sX}\big]
+$$
+
+This is $p$ **tilted** by $s$. A run with total $S$ has the weight $M(s)^n e^{-sS}$. As $s$ grows from 0, so does the average of $q$, and we take the $s$ at which it is $a$, here 5.<Side>The slope of the average in $s$ is the variance of $q$. There is such an $s$ if $a$ is below the largest value that $X$ can take. For other distributions, $M(s)$ also has to be finite there and a little beyond. For failures, tilting 5% to an average of 0.1 gives the 10% service.</Side>
+
+**The bound.** A run with total $an$ or more weighs at most $M(s)^n e^{-san}$. The logarithm of $q(x)/p(x)$ is $sx - \ln M(s)$, and its average under $q$ is $D(q \,\|\, p) = sa - \ln M(s)$. So the largest weight is once more $e^{-nD(q\|p)}$, and the probability of a total of $an$ or more is at most that.
+
+**The exponent is right.** Under $q$ the total averages $an$. By the [[math/probability/central-limit-theorem|central limit theorem]], it lies between $an$ and $an + \sqrt n$ with a probability that tends to some constant above 0. Runs in that range weigh at least $e^{-nD - s\sqrt n}$. So the probability is at least a constant times $e^{-nD-s\sqrt n}$, and $\sqrt n$ is nothing beside $n$. Together:
+
+$$
+-\frac1n \ln \Pr[X_1 + \dots + X_n \ge an] \to D(q \| p)
+$$
+
+This is **Cramér's theorem**. [His proof of 1938](https://arxiv.org/abs/1802.05988) used the same tilt, which the actuary Esscher had introduced six years earlier.
+
+**No other mix is closer.** Let $r$ be any mix with an average of at least $a$. Split $\ln\frac{r}{p}$ into $\ln\frac{r}{q} + \ln\frac{q}{p}$ and average over $r$:
+
+$$
+\begin{aligned}
+D(r \,\|\, p) &= D(r \,\|\, q) + s\,\mathbb{E}_r[X] - \ln M(s) \\
+&\ge 0 + sa - \ln M(s) = D(q \,\|\, p)
+\end{aligned}
+$$
+
+So $q$ is the least unlikely mix, and an overflow should look like it. For the replies, the exact answer comes from adding up all possible totals:
+
+| Reply | Usual share | Tilted | Given an overflow, exact |
+| --- | --- | --- | --- |
+| 1&nbsp;KB | 60% | 49.5% | 49.3% |
+| 4&nbsp;KB | 30% | 29.8% | 29.8% |
+| 16&nbsp;KB | 10% | 20.7% | 20.9% |
+
+Large replies double, small ones pay for it, and the share of the middle size hardly moves. The overflow has probability $1.3 \times 10^{-13}$, and the bound is $2.5 \times 10^{-12}$.
+
+<details>
+<summary>Why the least unlikely mix wins: Sanov's theorem</summary>
+
+Let each of $n$ independent draws take one of $m$ values with chances $p$, and let $r$ be a mix that can occur, so that each $r(x)\,n$ is a whole number. All sequences with this mix have the same weight between $p$ and $r$, which is $\prod_x \left(\frac{p(x)}{r(x)}\right)^{r(x)n} = e^{-nD(r\|p)}$. Therefore
+
+$$
+\Pr_p[\text{mix is } r] = e^{-nD(r\|p)}\,\Pr_r[\text{mix is } r].
+$$
+
+If the draws have distribution $r$, then $r$ is the likeliest mix. To see it, compare it with any mix of counts $k_x$ that it can produce, and write $n_x = r(x)\,n$:
+
+$$
+\begin{aligned}
+\frac{\Pr_r[\text{counts } n_x]}{\Pr_r[\text{counts } k_x]} &= \prod_x \frac{k_x!}{n_x!}\,r(x)^{n_x-k_x} \\
+&\ge \prod_x n_x^{\,k_x-n_x}\,r(x)^{n_x-k_x} \\
+&= \prod_x n^{\,k_x-n_x} = 1
+\end{aligned}
+$$
+
+The inequality is $\frac{k!}{l!} \ge l^{\,k-l}$. It holds for $k > l$, where the left side is a product of $k-l$ factors above $l$, and for $k < l$, where it is one over a product of $l-k$ factors of at most $l$. The last step uses that both sets of counts add up to $n$.
+
+There are at most $(n+1)^m$ mixes, since each count is one of $0, \dots, n$. The likeliest has at least an equal share, so
+
+$$
+\frac{e^{-nD(r\|p)}}{(n+1)^m} \le \Pr_p[\text{mix is } r] \le e^{-nD(r\|p)}.
+$$
+
+Now take any set $A$ of mixes, and let $D_A$ be the smallest $D(r \,\|\, p)$ among those in $A$ that can occur. Adding up at most $(n+1)^m$ of them gives
+
+$$
+\frac{e^{-nD_A}}{(n+1)^m} \le \Pr_p[\text{mix is in } A] \le (n+1)^m e^{-nD_A}.
+$$
+
+This is **Sanov's theorem** for finitely many values. Take for $A$ the mixes with an average of at least $a$, and for $B$ those among them that are further than some fixed distance from $q$. By the last formula above, $D(r \,\|\, p) - D(q \,\|\, p) \ge D(r \,\|\, q)$, which has a smallest value $\delta > 0$ over $B$. So given $A$, the chance of $B$ is at most about $(n+1)^{2m}e^{-n\delta}$, which goes to 0. ("About", because the mix closest to $q$ that can occur is $q$ only up to rounding.) With $n$ large enough, almost every overflow has nearly the mix $q$.
+
+</details>
+
+## When one part does it all
+
+Tilting needs $\mathbb{E}[e^{sX}]$ to be finite for some $s > 0$. If $\Pr[X > x]$ falls only like a power of $x$, it is infinite for all of them. Computers meet such **heavy tails** often. Of over a million [UNIX processes](https://www.cs.cmu.edu/~harchol/Papers/TOCS.pdf) in one study, about a share $1/T$ of those that had used a second of processor time went on to use $T$ seconds. With parts like these, a rare total comes about differently.
+
+Take two machines that each run 100 jobs a day, one after another, with an average of one minute a job. On the first, job lengths are [[math/probability/waiting-times|exponential]]. On the second, a job takes longer than $x$ minutes with probability $(0.6/x)^{2.5}$, for $x \ge 0.6$. The second looks slightly steadier: its standard deviation is 0.89 minutes against 1.
+
+<RareJump />
+
+On the first machine, an overloaded day has no culprit. Jobs take about half as long again as usual, all through the day, as a tilted distribution would have it. On the second there is one: in the median case the longest job takes 64 minutes, and the other 99 together take 101, as on any day. Such days are also 285 times as frequent as on the first machine.
+
+So the chance of a bad day is close to the chance that some single job uses up the spare 50 minutes, $100 \times (0.6/50)^{2.5} = 0.0016$. The simulated value is 0.0017. That sums with a power tail behave this way in general isn't proved here. One statement is [Theorem 8.1 of Denisov, Dieker and Shneer](https://arxiv.org/abs/math/0703265), for powers above 2, many parts, and an excess of at least a certain multiple of $\sqrt{n \ln n}$ standard deviations of one part.
+
+The difference decides what helps. Stop every job after 10 minutes, and days of 150 minutes on the second machine drop from one in 590 to one in 4 million. On the first machine the same limit changes almost nothing: $5.9 \times 10^{-6}$ becomes $5.8 \times 10^{-6}$. There, only fewer jobs or a faster machine would help.
+
+<details>
+<summary>How the numbers were made</summary>
+
+[estimate.py](/math/probability/rare-events-experiments/estimate.py) is the program at the top, and [estimate.txt](/math/probability/rare-events-experiments/estimate.txt) its output. [check.py](/math/probability/rare-events-experiments/check.py) computes all other numbers that don't come from a source, and [check.txt](/math/probability/rare-events-experiments/check.txt) is what it printed.
+
+The numbers for the pager and the replies are exact. Those for the 100 jobs are simulated, except for the first machine's $5.9 \times 10^{-6}$. The chance of 0.0017 comes from 2 million weighted runs with a relative standard error under 0.1%, the medians for the second machine from 6,594 overloaded days, and the chances with a limit of 10 minutes from 40,000 tilted runs each, with relative standard errors of 1.2% and 1.4%. The figures draw their own random numbers in your browser.
+
+</details>
