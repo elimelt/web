@@ -63,7 +63,7 @@ x86 can reorder a store with a later load from a different location (*store → 
 
 A **fence** is an instruction that keeps a pair in order where the machine otherwise wouldn't. <Try on="circles" do="SB:x86:0+1">Both threads</Try> need one here. With <Try on="circles" do="SB:x86:0">a fence in one thread</Try>, the other thread's pair can still be reordered.
 
-The reordering hides the latency of stores. A store that misses in the cache has to [[systems/performance/microbenchmarks/false_sharing|take the line from another core]], which took 69 to 126 ns on this machine. The core buffers the store and [[hardware/computer-architecture/out-of-order-execution|continues with later loads]].
+The reordering hides the latency of stores. A store that misses in the cache may have to [[systems/performance/microbenchmarks/false_sharing|take the line from another core]], which took 69 to 126 ns on this machine. The core buffers the store and [[hardware/computer-architecture/out-of-order-execution|continues with later loads]].
 
 A thread's own loads of a buffered location are [[systems/performance/microbenchmarks/store_fwd|served from the buffer]]. On x86 the buffer empties in first-in, first-out order, so the stores become visible late but in program order.
 
@@ -91,7 +91,7 @@ The table shows which pairs are kept in order, for plain accesses to different l
 
 A RISC-V fence names the earlier and the later accesses, so `fence r, rw` keeps the last two columns.
 
-On all of these architectures, [[hardware/computer-architecture/multiprocessors-cache-coherence|the coherence protocol]] keeps accesses to a single location in order. A load also stays after an earlier load that fetched its address.<Side>x86 also has [[systems/performance/microbenchmarks/bandwidth|streaming stores]], which bypass the cache and don't keep *store → store*. `sfence` restores that order.</Side>
+On all of these architectures, accesses to a single location never appear out of order, because of [[hardware/computer-architecture/multiprocessors-cache-coherence|the coherence protocol]]. A load also stays after an earlier load that fetched its address.<Side>x86 also has [[systems/performance/microbenchmarks/bandwidth|streaming stores]], which bypass the cache and don't keep *store → store*. `sfence` restores that order.</Side>
 
 The figure above has seven more litmus tests, marked with an open ring where the result is possible. On <Try on="circles" do="SB:x86">x86</Try> only SB and R are possible, and on <Try on="circles" do="SB:weak">ARM</Try> all eight. In <Try on="circles" do="MP:weak">MP</Try> (message passing), a thread reads the flag that marks data as ready and then reads old data.<Side>In tests of SB, MP, LB, IRIW and 2+2W on [POWER and ARM chips](https://www.cl.cam.ac.uk/~pes20/ppc-supplemental/test7.pdf), all five results occurred on ARM. On POWER all but LB did; the architecture allows LB, but it never occurred in over 300 billion tries. On the x86 machine, MP, LB, IRIW and 2+2W occurred 0 times in 50 million each.</Side>
 
@@ -131,7 +131,7 @@ In C, the memory order of an atomic access specifies which other accesses may mo
 - every load or store before a **release** store stays before it;
 - every load or store after an **acquire** load stays after it.
 
-Together they keep every kind of pair except *store → load*. That is enough to pass data between threads, where the writer needs *store → store* and the reader *load → load*. The data itself can be an ordinary variable. Taking a [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|lock]] is an acquire, and releasing it is a release.
+Together they keep every kind of pair except *store → load*, because a release doesn't constrain later accesses and an acquire doesn't constrain earlier ones. That is enough to pass data between threads, where the writer needs *store → store* and the reader *load → load*. The data itself can be an ordinary variable. Taking a [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|lock]] is an acquire, and releasing it is a release.
 
 ```c
 int data;
@@ -187,7 +187,7 @@ The fence therefore has to stand between the store to `turn` and the load of the
 
 On the x86 machine, two threads each took the unfenced lock 10 million times to add 1 to a shared counter. Between 85 and 173 of the 20 million additions were lost in each of five runs, and none with `mfence` after `turn`. The version with fences after the flag was searched but not run.<Side>`xchg` is a store and a fence in one instruction. It has to be the store to `turn`, because after the flag a fence is not enough.</Side>
 
-In C, the default `seq_cst` order is sufficient. GCC compiles both stores to `xchg`, one more than x86 needs.
+In C, the default `seq_cst` order is sufficient for the accesses in `enter`. GCC compiles both of its stores to `xchg`, one more than x86 needs.
 
 <Listing id="peterson-c" file="memory-ordering-experiments/peterson.c" lines="7-20" />
 
@@ -231,7 +231,7 @@ reorder:
 
 `wait_plain` loads the flag once, and loops without end if it was 0. In `reorder` the first store is gone, so no store precedes the load.
 
-A fence instruction can't undo this at run time. Atomic accesses constrain both the compiler and the processor, and a memory order keeps the same pairs in both.
+A fence instruction can't undo this at run time. Atomic accesses constrain the compiler as well as the processor, and both have to keep the pairs that the memory order specifies.
 
 With a relaxed atomic load, `wait_plain` reads the flag on every iteration. `volatile` also forces that, but doesn't order anything for the processor.
 
@@ -239,7 +239,7 @@ With a relaxed atomic load, `wait_plain` reads the flag on every iteration. `vol
 
 ## Multicopy atomicity
 
-The cycle method assumes that a store becomes visible to all other threads at once. An architecture with this property is called multicopy-atomic.
+The cycle method assumes that a store becomes visible to all other threads at the same time. An architecture with this property is called multicopy-atomic.
 
 In IRIW (independent reads of independent writes), two threads each store to their own location, and two others read both in opposite orders. If one reader gets the new value only for `x` and the other only for `y`, they disagree about which store came first. With *load → load* kept, the cycle is closed, so a multicopy-atomic machine can't give this result.
 
@@ -259,7 +259,7 @@ A [full fence](https://www.kernel.org/doc/Documentation/memory-barriers.txt) bet
 - **Fence costs.** [`fence_cost.c`](memory-ordering-experiments/fence_cost.c), one thread, 50 million iterations, median of five. The store hits a line the core already owns. The range was 0.72 to 0.94 ns for `mov`, 4.25 to 4.66 for `xchg`, 6.22 to 6.43 for `mov` and a `lock or`, and 11.51 to 12.94 for `mov` and `mfence`.
 - **Moving a line.** [`pingpong.c`](memory-ordering-experiments/pingpong.c) times one way between two vCPUs. One pair that shared its cores with other jobs is left out.
 - **Compilers.** The table comes from [`mapping.c`](memory-ordering-experiments/mapping.c) at `-O2`: GCC 13.3 for x86-64, Clang 18.1 with `--target=riscv64` for RISC-V and `--target=aarch64` for ARM. An atomic add or exchange on x86 is a `lock` instruction or an `xchg` at every order.
-- **Other instruction choices.** GCC's `seq_cst` fence is `lock orq $0, (%rsp)`, and its `acq_rel` fence is no instruction at all. With `-mtune=intel`, GCC uses `mov` and `mfence` for a `seq_cst` store. Clang 18 uses `xchg` and `mfence`.
+- **Other instruction choices.** GCC's `seq_cst` fence is `lock orq $0, (%rsp)`, and its `acq_rel` fence is no instruction at all. With `-mtune=intel`, GCC uses `mov` and `mfence` for a `seq_cst` store. Clang 18 uses `xchg` for the store and `mfence` for the fence.
 - **Searches.** [`orders.py`](memory-ordering-experiments/orders.py), [`peterson.py`](memory-ordering-experiments/peterson.py), [`check_tso.py`](memory-ordering-experiments/check_tso.py) and [`c11.py`](memory-ordering-experiments/c11.py) need only Python. The lock was searched for one entry per thread and for two, and the same four placements are safe.
 
 All measurements are in [`results.jsonl`](memory-ordering-experiments/results.jsonl), and `run.sh` repeats them.
