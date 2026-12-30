@@ -1,7 +1,7 @@
-// The Equifax intrusion of 2017 as a chain of seven steps, and a small rule model
-// of what one missing defence would have changed. The dates and counts
-// come from the public reports; those marked "alleged" from a US indictment published in 2020. What follows from a defence is a reading of them,
-// and `basis` says which part of it is theirs.
+// The Equifax intrusion of 2017 as a chain of seven steps, and a small rule model of what one
+// missing defence would have changed. The dates and counts come from the public reports; those
+// marked "alleged" from a US indictment published in 2020. What follows from a defence is a
+// reading of them, and `basis` says which part of it is theirs.
 
 const day = (iso: string): number => Date.parse(iso) / 86_400_000;
 export const DATES = { flaw: "2017-03-07", found: "2017-03-10", scan: "2017-03-15", entry: "2017-05-13", noticed: "2017-07-29", told: "2017-09-07", password: "2017-07-05" } as const;
@@ -156,7 +156,7 @@ const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1)
 /** One or two sentences on what the state amounts to. */
 export function says(s: State): { head: string; tail: string } {
   const o = run(s);
-  if (!s.on.length) return { head: "As it happened: 77 days inside, 51 databases in reach.", tail: "Below is what each step used, what it left behind, and one defence that was missing. Switch any of them on." };
+  if (!s.on.length) return { head: "As it happened: 77 days inside, 51 databases in reach.", tail: "Three of the 51 were the portal’s own. It had no use for the other 48." };
   if (!o.entered) return { head: "Nobody comes in on 13 May, at least not this way.", tail: `The hole is shut ${o.shut! - at("flaw")} days after the flaw was published and ${at("entry") - o.shut!} days before it was used. A patch puts nobody out, so whoever had come in earlier would still have to be looked for.` };
   const real = run(start).inside;
   const days = o.inside === real ? "Still 77 days inside" : o.inside === 0 ? "Out on the first day" : `${o.inside} days inside instead of 77`;
