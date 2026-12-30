@@ -2,7 +2,7 @@ import { ABC } from "../link/cases.ts";
 import { bytes, hue, ms, name, plotHtml } from "../link/render.ts";
 import { FLOWS, FLUID, left, send, TOTAL, TURNS, type Result } from "./model.ts";
 
-export const YOURS = "Wire, in your order";
+export const YOURS = "Wire, in the chosen order";
 export const IN_TURN = "Wire, one packet from each queue in turn";
 
 export function sayHtml(r: Result): string {
