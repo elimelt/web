@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import reference from "./lookup_reference.json" with { type: "json" };
-import { OWN, STORED, resume, scene } from "./model.ts";
-import { render, verdict } from "./render.ts";
+import { OWN, STORED, WINDOW, resume, scene } from "./model.ts";
+import { dropped, render, rows, verdict } from "./render.ts";
 
 const set = (xs: number[]): Set<string> => new Set(xs.map(String));
 
@@ -26,8 +26,18 @@ test("the second prompt reuses all or nothing, the third everything it shares", 
   }
 });
 
+test("the second prompt adds only the K,V that the first had dropped", () => {
+  for (let at = 1; at < STORED; at++) {
+    const [from, to] = dropped(at);
+    const needed = Array.from({ length: Math.min(at, WINDOW) }, (_, i) => at - 1 - i);
+    assert.equal(to - from, needed.filter((block) => block < STORED - WINDOW).length);
+  }
+  assert.match(rows(scene(23)), /K,V of 256 more/);
+  assert.match(rows(scene(20)), /K,V of 1,024 more/);
+});
+
 test("the opening markup is the scene it says it is", () => {
-  assert.match(render(), /shares 5,120 tokens/);
+  assert.match(render(), /shares 5,632 tokens/);
   assert.match(verdict(scene(STORED)), /reuses all 6,144/);
   assert.doesNotMatch(render(), /NaN|undefined/);
   // Window and recurrent layers have no place for the second prompt; all rows have one for the third.
