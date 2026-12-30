@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from quant import quant_weight, round_e4m3
+from quant import quant_fp8, quant_weight, round_e4m3
 
 HERE = Path(__file__).parent
 d = json.loads((HERE / "outlier-layer.json").read_text())
@@ -80,14 +80,18 @@ for bits, gran, sym in ((8, "channel", True), (4, 128, False)):
         Q = quant_weight(Z, bits, gran, sym)
         Q[CH] /= k
         out["weights"].append({"bits": bits, "gran": gran, "times": k, **report(errors(X @ Q))})
+block = W[CH // 128 * 128:][:128]  # the block of 128 that holds channel CH, in each output column
+out["int4_block"] = {"smallest_step": float((block.max(0) - block.min(0)).min() / 15), "not_zero": int(np.count_nonzero(quant_weight(W, 4, 128, False)[CH]))}
 out["channel_weight_max"] = float(np.abs(W[CH]).max())
 out["column_max"] = [float(np.abs(W).max(0).min()), float(np.abs(W).max(0).max())]
 loud_part = np.abs(X[COMMA, CH]) * np.linalg.norm(W[CH])
-out["comma"] = {"loud number's part": float(loud_part), "everything else": float(np.linalg.norm(Y[COMMA] - X[COMMA, CH] * W[CH]))}
+out["comma"] = {"loud number's part": float(loud_part), "everything else": float(np.linalg.norm(Y[COMMA] - X[COMMA, CH] * W[CH])),
+                "result": float(np.linalg.norm(Y[COMMA]))}
 out["weights_one_scale"] = {b: float((np.abs(W) < np.abs(W).max() / (2 ** (b - 1) - 1) / 2).mean()) for b in (8, 4)}
 # Methods with INT8 weights too (one scale per output column), one input scale per word.
 w8 = lambda Wm: quant_weight(Wm, 8, "channel")
-out["methods"] = {"per word": report(errors(rounded(X, 1, N) @ w8(W)))}
+out["methods"] = {"per matrix": report(errors(rounded(X, T, N) @ w8(W))), "per word": report(errors(rounded(X, 1, N) @ w8(W))),
+                  "FP8 per matrix": report(errors(rounded(X, T, N, "fp8") @ quant_fp8(W, axis=0)))}
 keep = ~np.any(np.abs(X) >= 6, axis=0)
 Xq, Wq = X.copy(), W.copy()
 Xq[:, ~keep] = 0

@@ -54,81 +54,78 @@ sources:
     type: paper
 ---
 
-Here are 49,152 numbers from inside a language model: 2,048 for each of 24 words. Store them as 8-bit integers with one scale, and of the 45,056 that belong to 22 of the words, one is left. The rest are zero. Two numbers in the other two words did that.<Side>The layer is encoder layer 8 of Google's [T5 v1.1 base](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md), reading a blog post about Go. The numbers enter the last matrix of its feed-forward block. A “word” here is a token.</Side>
+Here are 49,152 numbers from inside a language model: 2,048 for each of 24 tokens (words, pieces of words, punctuation). Servers *quantize* such numbers, storing them in fewer bits, to save memory and the time spent reading it. As 8-bit integers with one scale, the 45,056 numbers of 22 tokens all become zero, except one. Two numbers in the other two tokens did that.<Side>The layer is encoder layer 8 of Google's [T5 v1.1 base](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md), reading a blog post about Go. The numbers enter the last matrix of its feed-forward block.</Side>
 
 <SharedScale id="grid" />
 
-The layer multiplies each row by its weights, and the red bars say how far the result is from the exact one. A position in the row is a channel, and the two huge numbers, at “the” and at the comma, are both in channel 888. Click the largest number to take it out of the grid, then the next.
+The layer multiplies each row, a token's inputs or *activations*, by its weights. The red bars say how far off the result is. Both huge numbers, at “the” and at the comma, sit in the same position of their row, channel 888. Click the largest to take it out of the grid, then the next.
 
 <span id="outliers"></span>
 
 ## Two huge numbers
 
-An 8-bit integer counts from −127 to 127. The scale says what one count is worth, and the largest number has to fit:
+An 8-bit integer counts from −127 to 127. The scale is what one count is worth, and the largest number has to fit:
 
 $$
 \text{step} = \frac{\text{largest}}{127}, \qquad |\text{error}| \le \frac{\text{step}}{2}
 $$
 
-The largest is 7,784, which makes a step 61 wide. Whatever is smaller than half of that becomes zero, and the typical number here is 0.18. Store <Try on="grid" do="24 2048 int8 2">the two huge numbers</Try> apart, in 16 bits, and the error of the other 22 words falls from 99% to 39% on average. Six more numbers at the same two words, from 169 down to 32, still make the step too wide. With <Try on="grid" do="24 2048 int8 8">those out as well</Try> the error is 9%.
+The largest is 7,784, which makes a step 61 wide. Whatever is smaller than half of that becomes zero, and half of these numbers are below 0.18. Store <Try on="grid" do="24 2048 int8 2">the two huge numbers</Try>, the *outliers*, apart in 16 bits, and the average error of the other 22 tokens falls from 99% to 39%. With <Try on="grid" do="24 2048 int8 8">six more</Try> out, from 169 down to 32 and at the same two tokens, it is 9%.
 
-Clipping them doesn't work. Cut everything off at 100, and the 22 words improve to 26% while the comma's own result ends up 121% wrong. Plain zero would have been closer, because most of that result came from the number that was clipped.<Side>In the hidden state of Llama-2-7B, [Sun et al.](https://arxiv.org/abs/2402.17762) found such numbers always in the same two channels, at the first word and the first full stop.</Side>
+Clipping doesn't work. Cut everything off at 100, and the 22 tokens improve to 26% while the comma ends up 121% wrong, worse than answering zero. The clipped number's part of the sum was larger than the whole result, and what is left pulls the other way.<Side>In the hidden state of Llama-2-7B, [Sun et al.](https://arxiv.org/abs/2402.17762) found such numbers always in the same two channels, at the first word and the first full stop.</Side>
 
 ## Who shares a scale
 
-If a number is only harmed by what shares its scale, let fewer share. In INT8, with every number in the grid, move the sliders until each word is less than 10% wrong. Use as few scales as you can.
+If a number is only harmed by what shares its scale, let fewer share. In INT8, with every number in the grid, move the sliders until each token is less than 10% wrong, with as few scales as you can.
 
-With <Try on="grid" do="1 2048">a scale for each word</Try>, the 22 words are 4% wrong. The comma is still at 30% and “the” at 25%, because their other channels share with a huge number.
-
-The cheapest answer cuts the other way: <Try on="grid" do="24 4">all 24 words, four channels at a time</Try>, 512 scales. One strip then holds all the damage, and other text would hit the same strip: of 2,064 words, 182 had a number above 500 here, always in channel 888.
-
-Hardware still prefers the first cut. Each output is a sum over the channels, and scales that a whole row shares can wait outside it:
+<Try on="grid" do="1 2048">A scale for each token</Try> isn't enough. The 22 are down to 4%, but the comma is still 30% wrong and “the” 25%, because their other channels share with a huge number. Chips prefer this cut all the same. Each output is a sum over the channels, and a scale that the whole row shares can be taken out of it:
 
 $$
 \sum_j x_j w_j \approx s_x s_w \sum_j q_j p_j
 $$
 
-The chip multiplies and adds 2,048 pairs of small integers, inputs $q_j$ and weights $p_j$, and applies the two scales once. With a scale for every four channels it would have to stop 512 times. Newer chips are built to stop more often: the [MX formats](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) share a scale among 32 numbers, and Nvidia's [NVFP4](https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference/) among 16. With <Try on="grid" do="1 32">blocks of 32</Try>, no word here is even 5% wrong.
+The chip sums products of small integers, inputs $q_j$ and weights $p_j$, and applies the two scales once at the end. Cutting between channels breaks the sum into pieces, which newer chips are built for: the [MX formats](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) share a scale among 32 numbers, and Nvidia's [NVFP4](https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference/) among 16. With <Try on="grid" do="1 32">blocks of 32</Try>, no token here is even 5% wrong.
+
+The fewest scales that pass the test are 512, with <Try on="grid" do="24 4">all 24 tokens and four channels</Try> to each. Other text would hit the same strip: over 2,064 tokens, every number above 500 in this layer was in channel 888.
 
 ## A scale for every number
 
-Cut <Try on="grid" do="1 1">all the way</Try> and the error is gone, but each number now takes 24 bits, where the original took 16. A floating-point number does the same thing for less. A few of its own bits, the exponent, say which power of two the shared scale is multiplied by.
+Cut <Try on="grid" do="1 1">all the way</Try> and the error is gone, but a number and its scale take 24 bits, where the original took 16. A floating-point number does it for less: a few of its own bits, the exponent, multiply the shared scale by a power of two.
 
 <CodeReach />
 
-FP8 in its E4M3 form gives four of its eight bits to the exponent. With 7,784 at its largest code, it still reaches down to 0.03. What becomes zero is all below 0.02 and hardly counts in the sum: with <Try on="grid" do="24 2048 fp8">one scale for everything</Try>, the 22 words are 3% wrong. Nobody had to find channel 888 first.
+FP8 in its E4M3 form has a 4-bit exponent. With 7,784 at its largest code it still reaches down to 0.03, and what it loses hardly counts in the sum. With <Try on="grid" do="24 2048 fp8">one scale for everything</Try> the 22 tokens are 3% wrong, and nobody had to find channel 888 first.
 
-It gives up precision: next to 7,784 its steps are 556 wide, against INT8's 61. Once blocks keep the huge numbers away, the exponent's bits are wasted: in blocks of 16, the 22 words are 0.8% wrong <Try on="grid" do="1 16 int8">in INT8</Try> and 1.7% <Try on="grid" do="1 16 fp8">in FP8</Try>.
-
-A 4-bit format has seven sizes besides zero, as integers or as floats. Under one scale it would lose 99.9% of these numbers, which is why 4-bit inputs come in small blocks.
+The price is precision. In small blocks, which already keep the huge numbers away, INT8 does better: the 22 tokens are 0.8% wrong <Try on="grid" do="1 16 int8">in blocks of 16</Try>, against <Try on="grid" do="1 16 fp8">FP8's 1.7%</Try>.
 
 ## What to do about channel 888
 
-Three methods keep one scale for each word and change channel 888 instead.
+Three methods keep one scale for each token and change the channel instead.
 
-**Take it out.** [LLM.int8()](https://arxiv.org/abs/2208.07339) computes every channel that holds a number above 6 in 16 bits, and the rest in INT8. These 24 words flag 111 of the 2,048 channels, and then no word is more than 4% wrong. But 64 passages of text flag 1,878, and the layer is nearly back in 16 bits.
+**Take it out.** [LLM.int8()](https://arxiv.org/abs/2208.07339) computes every channel that holds a number above 6 in 16 bits, and the rest in INT8. That second path is slower, and over a whole run on T5 base it took 5.7% of the channels.
 
-**Hand it to the weights.** Divide a channel by some $s_j$, multiply its weights by the same $s_j$, and the product is unchanged. [SmoothQuant](https://arxiv.org/abs/2211.10438) chooses $s_j$ from sample text so that inputs and weights each carry a part of the range. The division can usually be folded into the layer before.
+**Hand it to the weights.** Divide a channel by some $s_j$, multiply its weights by the same $s_j$, and the product is unchanged. [SmoothQuant](https://arxiv.org/abs/2211.10438) picks each $s_j$ from the channel's largest weight and the largest input it sees on sample text, a step called *calibration*.
 
-**Spread it.** Multiply the inputs by a rotation and the weights by its inverse. The comma's 7,784 turns into 2,048 numbers, none of them above 178, and with exact weights its error falls from 30% to 7%. [QuaRot](https://arxiv.org/abs/2404.00456) does this throughout Llama-2-70B and then stores weights, inputs and KV cache in 4 bits, for a perplexity of 3.79 instead of 3.32.
+**Spread it.** Multiply the inputs by a rotation and the weights by its inverse, and the comma's 7,784 turns into 2,048 numbers of at most 178. [QuaRot](https://arxiv.org/abs/2404.00456) does this throughout Llama-2 to store weights, inputs and KV cache in 4 bits.
 
-An error in one layer is not yet a worse model. This table scores all of T5 base by its perplexity, the number of equally likely words it hesitates between. In full precision that is 24.4.
+The figure keeps the weights exact. In this table they are in 8 bits too, and the last column scores all of T5 base by its *perplexity*, the number of equally likely tokens it is as unsure between. That is 24.4 in full precision and 34 in the first row.
 
-| Inputs, with weights in 8 bits too | Who shares a scale | What it costs | Perplexity |
-| --- | --- | --- | ---: |
-| INT8, a scale per matrix | every word in the batch | nothing | +38% |
-| INT8, a scale per word | the word's channels | one more product per output | +0.56% |
-| the same with SmoothQuant | the word's channels | sample text, coarser weights | +0.24% |
-| LLM.int8() | the channels not flagged | a second, slower path | +0.00% |
-| FP8, a scale per matrix | every word in the batch | precision, a chip that multiplies FP8 | +0.21% |
+| Inputs, with 8-bit weights | 22 tokens wrong by | Comma wrong by | Perplexity of T5 |
+| --- | ---: | ---: | ---: |
+| INT8, a scale per matrix | 99% | 53% | +38% |
+| INT8, a scale per token | 4% | 53% | +0.56% |
+| the same, rotated | 1% | 48% | not run |
+| the same, SmoothQuant | 4% | 17% | +0.24% |
+| LLM.int8() | 2% | 0.3% | +0.00% |
+| FP8, a scale per matrix | 4% | 3% | +0.21% |
 
-The first row hesitates between 34 words instead of 24. In the second, our layer's comma is still badly wrong, and the model hardly notices. It can stand a few bad words in a layer, but not the loss of nearly all.
+With exact weights, rotation takes the comma from 30% to 7%. With rounded ones it hardly helps the comma, whose 7,784 multiplies their error either way.
+
+A scale per token leaves the comma as wrong as it was, and the model hardly notices. It can stand a few bad tokens, but not the loss of nearly all. That loss happens in one kind of layer: leave the figure's kind unrounded, 24 of the 216 matrices, and the +38% becomes +0.56%. Each input of these 24 is a product of two others, and on our calibration text they reach 14,273. No other matrix gets one above 29.
 
 ## Weights: four bits, and how many scales
 
-Weights hold nothing like 7,784, and they are rounded once, ahead of time. Servers often give them four bits and leave the inputs in 16.
-
-Scales take memory too: 16 bits for each block here, and a few more for a zero point, the offset of a block that isn't centred on zero. With 4.2 bits a weight to spend, would you take four-bit weights in blocks of 128, or three-bit weights in blocks of 16?
+Weights hold nothing like 7,784. Servers often give them four bits and leave the inputs in 16. Scales take memory too: 16 bits for each block here, and a few more for an offset, the zero point. With 4.2 bits a weight to spend, would you take four-bit weights in blocks of 128, or three-bit weights in blocks of 16?
 
 | T5 base, weights only | Scale shared by | Bits a weight, scales included | Perplexity |
 | --- | --- | ---: | ---: |
@@ -138,33 +135,29 @@ Scales take memory too: 16 bits for each block here, and a few more for a zero p
 | INT4 | 32 weights | 4.6 | +0.9% |
 | INT3 | 16 weights | 4.2 | +4.0% |
 
-One scale for a whole matrix ruins the model. Finer scales then gain more than they cost, but they don't replace a bit: at 4.2 bits a weight, three bits in small blocks lose twice as much as four bits in large ones. [Dettmers and Zettlemoyer](https://arxiv.org/abs/2212.09720) found the same in 35,000 runs: for a given total size, 4 bits is almost always best, in blocks of 64 to 128.
+Model cards call these per-tensor, per-channel, and a group size of 128, 32 or 16. Finer scales don't replace a bit: at 4.2 bits a weight, INT3 in small blocks loses twice as much as INT4 in large ones. [Dettmers and Zettlemoyer](https://arxiv.org/abs/2212.09720) also found 4 bits best for almost any given size.
 
-A weight's error also depends on what it will be multiplied by. Keep the inputs exact, round only the weights to INT8 with a scale for each output, and the 22 words are 1% wrong but the comma is 40% wrong. The weights that meet channel 888 are at most 0.022, and they share scales with weights as large as 2.3. One step is about 0.012, so each of them is stored as 0, 1 or 2, and 7,784 multiplies what was lost.
+A weight's error also depends on what it will be multiplied by. Round the recorded layer's weights, and only those, to INT4 in blocks of 128: the 22 tokens are 11% wrong and the comma 123%. The weights that meet channel 888 are at most 0.022, in blocks where a step is at least 0.1. They all become zero, and 7,784 drops out of the sum.
 
-Now multiply just those weights by 64 before rounding and divide by 64 after. They still aren't the largest, so no step grows, but the comma's error drops to 0.6%. That is the move in [AWQ](https://arxiv.org/abs/2306.00978): sample text shows which channels hold large inputs, their weights are turned up before rounding, and the inputs are turned down to match.
+Multiply just those weights by 64 before rounding, divide their input by 64, and the comma's error drops to 12% while the others stay at 11%. [AWQ](https://arxiv.org/abs/2306.00978) does this to every channel, with a factor that grows with the inputs seen in calibration. The whole model, which can stand a bad comma, gains less: +2.1% becomes +1.45%.
 
 <span id="gptq"></span>
 
 ## Rounding that isn't to the nearest
 
-Round two weights of 1.4 to whole numbers. The nearest are 1 and 1. If their inputs are always equal, the output should be 2.8 times the input: nearest gives 2, and rounding one of them up gives 3, which is closer. If the inputs are always opposite, the output should be 0, and nearest is right.
+Round two weights of 1.4 to whole numbers. The nearest are 1 and 1. If their inputs are always equal, the output should be 2.8 times the input, and 1 and 2 come closer. If the inputs are always opposite, the output should be 0, and nearest is right.
 
-The best rounding depends on how the inputs move together, which sample text can show and no scale can express. [GPTQ](https://arxiv.org/abs/2210.17323) rounds one input channel at a time, then shifts the weights still unrounded to make up for the error. With equal inputs it rounds the first 1.4 to 1, moves the second to 1.8, and rounds that to 2.<Side>[[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning]] derives the size of that shift.</Side>
-
-On T5, in the same blocks of 128, this cuts the rise in perplexity from 2.1% to 1.1% at 4 bits, and from 9.2% to 4.8% at 3.
+The best rounding depends on how the inputs move together, which no scale can express. [GPTQ](https://arxiv.org/abs/2210.17323) rounds one input channel at a time, then uses calibration text to shift the weights still unrounded and make up for the error. With equal inputs it rounds the first 1.4 to 1, moves the second to 1.8, and rounds that to 2.<Side>[[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning]] derives the size of that shift.</Side> On T5, in blocks of 128, this halves the rise in perplexity, from 2.1% to 1.1%.
 
 ## What it buys a server
 
-To write one token, a server reads from memory every weight the token passes through and does very little arithmetic with each. In small batches [the reading sets the pace](/ml/serving-systems/performance-modeling), and a quarter of the bytes takes about a quarter of the time. The arithmetic can stay in 16 bits: the chip turns the weights back as they arrive.
+To write one token, a server reads every weight the token passes through. In small batches [the reading sets the pace](/ml/serving-systems/performance-modeling), and a quarter of the bytes takes about a quarter of the time. The arithmetic can stay in 16 bits, with each weight turned back into a 16-bit number just before it's used.
 
-On an A10, the INT4 kernel [Marlin](https://arxiv.org/abs/2408.11743) multiplies large matrices 3.9 times as fast as a 16-bit one, up to a batch of 16 to 32, and whole requests gain up to 2.8 times. At a batch of 128 arithmetic has become the limit, and the kernel is only 1.5 times as fast. There it helps to round the inputs too and multiply in 8 bits.
+On an A10, the INT4 kernel [Marlin](https://arxiv.org/abs/2408.11743) multiplies large matrices 3.9 times as fast as a 16-bit one, up to a batch of 16 to 32. At a batch of 128 the gain is 1.5 times, because arithmetic is now the limit. There it helps to round the inputs too and multiply in 8 bits.
 
-The 671 billion parameters of DeepSeek-V3 take 1.34 TB in 16 bits, and eight H200s hold 1.13. In FP8, [the form it was released in](https://github.com/deepseek-ai/DeepSeek-V3/blob/main/README_WEIGHTS.md), they take half of that and leave room for the [KV cache](/ml/serving-systems/memory-management).
+Size can also decide whether a model fits: DeepSeek-V3 takes 1.34 TB in 16 bits, and eight H200s hold 1.13. The [KV cache](/ml/serving-systems/memory-management) shrinks the same way. [KIVI](https://arxiv.org/abs/2402.02750) stores it in 2 bits, and gives the keys a scale per channel, since it found huge numbers in a few fixed channels of them. It can afford that cut because it applies the scales as it reads the cache, before the sum.
 
-The cache itself, a row of keys and a row of values for each word, can go down to 2 bits. [KIVI](https://arxiv.org/abs/2402.02750) found huge numbers in a few fixed channels of the keys, but not of the values. It gives keys a scale per channel and values one per word.
-
-If the model doesn't fit or your batches are small, start with INT4 weights in blocks of 128, rounded by AWQ or GPTQ. If your batches are large and the chip multiplies FP8, start with FP8 for weights and inputs, with a scale per word. Then score it on your own text: these measurements come from one small model of 2020.
+If the model doesn't fit or your batches are small, start with INT4 weights in blocks of 128, rounded by AWQ or GPTQ. For large batches, use FP8 weights and inputs if the chip multiplies FP8: even one scale per matrix cost T5 only 0.21%. Otherwise take INT8 with a scale per token, and SmoothQuant if you have calibration text. Then score it on your own text, since T5 base is one small model of 2020.
 
 <span id="t5-perplexity-under-quantization"></span>
 
@@ -202,7 +195,7 @@ Rise in perplexity on held-out Go blog posts, from 24.37 in full precision. A bo
 
 The scales of INT8 and of the first INT4 have no zero point, the others do. AWQ and GPTQ are means of three sets of sample text, which differ by up to 0.4 points.
 
-| Inputs, with INT8 weights per output | one scale per matrix | one scale per word |
+| Inputs, with INT8 weights per output | one scale per matrix | one scale per token |
 | --- | ---: | ---: |
 | INT8 | +37.7% | +0.56% |
 | INT8, except the inputs of the figure's kind of layer | +0.56% | |
@@ -213,16 +206,14 @@ The scales of INT8 and of the first INT4 have no zero point, the others do. AWQ 
 | LLM.int8(), threshold 6 | | +0.00% |
 | FP8 E4M3, weights too | +0.21% | |
 
-A scale per matrix is set anew for each batch of 16 windows, by the largest of 2,064 words in the encoder. SmoothQuant's $s_j$ is the largest input of channel $j$ to the power $\alpha$, divided by its largest weight to the power $1 - \alpha$. The text has $\alpha$ = 0.5, the paper's choice for OPT.
-
-Nearly all the loss comes from the inputs of 24 of the 216 matrices, those of the figure's kind. Each of their inputs is a product of two numbers from the layer before. LLM.int8() computes 5.7% of all channels in 16 bits, most of them in the same 24.
+A scale per matrix is set anew for each batch of 16 windows, by the largest number of 2,064 tokens in the encoder. SmoothQuant's $s_j$ is the largest input of channel $j$ to the power $\alpha$, divided by its largest weight to the power $1 - \alpha$. The text's tables have $\alpha$ = 0.5, the paper's choice for OPT.
 
 </details>
 
 <details>
 <summary>How this was made</summary>
 
-**The figure** runs in the page on a recorded layer: 24 rows of inputs and 16 of the 768 output columns, with the weights exact unless the text says otherwise. “Wrong by” is the size of the difference between a word's rounded and exact output, divided by the size of the exact one. Bits a number count a 16-bit scale for each tile. MX scales are powers of two, which takes the worst word in blocks of 32 from 4.0% to 4.7%. The figure agrees with [numpy](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/quantization/shared_scales.py) to six digits.
+**The figure** runs in the page on a recorded layer: 24 rows of inputs and 16 of the 768 output columns. “Wrong by” is the size of the difference between a token's rounded and exact output, divided by the size of the exact one. Bits a number count a 16-bit scale for each tile. MX scales are powers of two, which takes the worst token in blocks of 32 from 4.0% to 4.7%. The figure agrees with [numpy](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/quantization/shared_scales.py) to six digits.
 
 **The whole-model results** are simulated: every number is rounded, then multiplied in 32 bits, which shows a real kernel's accuracy and not its speed. The model reads 128 tokens and is scored on the next 64. AWQ and GPTQ are short reimplementations, so the table doesn't rank them.
 

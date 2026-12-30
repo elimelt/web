@@ -28,12 +28,12 @@ test("taking out the largest numbers agrees with numpy", () => {
   }
 });
 
-test("what the text says of the first state: one number is left in 22 words", () => {
+test("what the text says of the first state: one number is left in 22 tokens", () => {
   const v = view(layer, START);
   let left = 0;
   v.rounded.forEach((q, i) => (left += q !== 0 && !LOUD.includes(Math.floor(i / layer.N)) ? 1 : 0));
   assert.equal(left, 1);
-  assert.equal(readout(v).replace(/<[^>]+>/g, ""), "1 scale, 8 bits a number. The 22 other words are 99% wrong on average, “the” 41% and the comma 30%.");
+  assert.equal(readout(v).replace(/<[^>]+>/g, ""), "1 scale, 8 bits a number. The 22 other tokens are 99% wrong on average, “the” 41% and the comma 30%.");
 });
 
 test("the fewest scales that bring every word under 10%, in INT8 with every number in the grid", () => {
