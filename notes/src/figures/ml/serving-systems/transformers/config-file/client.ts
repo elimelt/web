@@ -82,6 +82,8 @@ define("config-file", (root) => {
   for (const type of ["pointerover", "focusin"]) root.addEventListener(type, (event) => point(event.target as Element));
   root.addEventListener("pointerleave", () => point(null));
   root.addEventListener("focusout", () => point(null));
+  // The line of totals is for a phone, while the drawing is below the screen.
+  new IntersectionObserver(([e]) => root.classList.toggle("cf-away", !e.isIntersecting), { rootMargin: "0px 0px -90px" }).observe(out);
   enable(root);
   return {
     apply(state) {

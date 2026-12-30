@@ -57,8 +57,9 @@ export interface Piece {
   light?: boolean;
 }
 
-/** One continuous band of bytes, broken into rows like text. */
-export function band(pieces: Piece[], label: string): string {
+/** One continuous band of bytes, broken into rows like text. Conversations
+    don't end where squares do, so their band has no squares. */
+export function band(pieces: Piece[], label: string, squares = true): string {
   const row = SQUARE * PER_ROW;
   const total = pieces.length ? pieces[pieces.length - 1].to : 0;
   const rows = Math.min(MAX_ROWS, Math.max(1, Math.ceil(total / row - 1e-9)));
@@ -75,7 +76,7 @@ export function band(pieces: Piece[], label: string): string {
     if (d) out.push(`<path class="cf-${p.part}${p.light ? " cf-light" : ""}" data-of="${p.part}" d="${d}"/>`);
   }
   let grid = "";
-  for (let x = 0; x <= PER_ROW; x++) grid += `M${x * CELL} 0V${rows * CELL}`;
+  if (squares) for (let x = 0; x <= PER_ROW; x++) grid += `M${x * CELL} 0V${rows * CELL}`;
   for (let y = 0; y <= rows; y++) grid += `M0 ${y * CELL}H${PER_ROW * CELL}`;
   const more = total > rows * row * (1 + 1e-9) ? `<p class="cf-more">and ${size(total - rows * row)} more, not drawn</p>` : "";
   return `<svg viewBox="0 0 ${PER_ROW * CELL} ${rows * CELL}" role="img" aria-label="${esc(label)}">${out.join("")}<path class="cf-grid" d="${grid}"/></svg>${more}`;
@@ -101,12 +102,12 @@ export function memory(c: Config, t: Traffic): string {
   const read = x.read + kvAll;
   const ms = (read / H100) * 1e3;
   return [
-    `<p class="cf-head">Weights, one copy for everyone <b>${size(x.weights)}</b>${was(x.weights, first.weights)}</p>`,
+    `<p class="cf-head"><b>${size(x.weights)}</b> weights, one copy${was(x.weights, first.weights)}</p>`,
     band(weights, `Weights: ${size(x.weights)}, of which feed-forward ${size(x.ff)}, attention ${size(x.attention)}, vocabulary ${size(x.vocabulary)}`),
     `<p class="cf-keys">${key("ff", "feed-forward", x.ff)}${key("attention", "attention", x.attention)}${key("vocabulary", "vocabulary", x.vocabulary)}</p>`,
-    `<p class="cf-head">Keys and values, one set for each conversation <b>${size(kvAll)}</b>${was(kvAll, first.kv * TRAFFIC.tokens * TRAFFIC.conversations)}</p>`,
-    band(kv, `Keys and values: ${size(kvAll)} for ${t.conversations} conversations`),
-    `<p class="cf-keys"><span class="cf-key" data-of="kv"><i class="cf-kv"></i>${count(x.kv / 1024)} KiB a token</span><span>${each ? `each stripe a conversation, ${size(each)}` : ""}</span></p>`,
+    `<p class="cf-head"><b>${size(kvAll)}</b> keys and values${was(kvAll, first.kv * TRAFFIC.tokens * TRAFFIC.conversations)}</p>`,
+    band(kv, `Keys and values: ${size(kvAll)} for ${t.conversations} conversations`, false),
+    `<p class="cf-keys">${each ? `<span class="cf-key" data-of="kv"><i class="cf-kv"></i><i class="cf-kv cf-light"></i>each stripe a conversation, ${size(each)}</span>` : ""}<span>${count(x.kv / 1024)} KiB a token</span></p>`,
     `<p class="cf-read">Together <b>${size(held)}</b>${held > HOLDS ? ", more than the 80 GB of an H100" : " of the 80 GB in an H100"}.</p>`,
     `<p>One more token for ${t.conversations === 1 ? "the conversation" : "each conversation"} takes reading <b>${size(read)}</b>, ${c.tie_word_embeddings ? "all of it" : "all but the table of input vectors"}: at least <b>${ms < 10 ? ms.toFixed(1) : count(Math.round(ms))} ms</b>.</p>`,
   ].join("");
@@ -128,6 +129,6 @@ export function render(): string {
     `<p class="cf-traffic"><span>Running now: ${n("conversations")} ${steps("conversations")}</span><span>conversations of ${n("tokens")} ${steps("tokens")} tokens</span></p>`,
     `<p class="cf-foot"><span data-part="problem" role="status"></span><button type="button" name="reset" hidden>Put the file back</button></p>`,
     `<p class="cf-now" data-part="now" aria-hidden="true">${now(c, TRAFFIC)}</p></div>`,
-    `<div class="cf-memory"><div data-part="memory">${memory(c, TRAFFIC)}</div><p class="cf-scale"><i></i>a square is a quarter of a gigabyte</p></div>`,
+    `<div class="cf-memory"><div data-part="memory">${memory(c, TRAFFIC)}</div><p class="cf-scale"><i></i>a square is a quarter of a gigabyte, a full row 5 GB</p></div>`,
   ].join("");
 }

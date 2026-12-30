@@ -49,6 +49,7 @@ test("the text's sentences about the figure", () => {
   assert.deepEqual(at("num_attention_heads=64"), { gb: 15.8, kib: 64, kv: 2.1, read: 16.9 });
   assert.deepEqual(at("conversations=28"), { gb: 16.1, kib: 128, kv: 15, read: 30 });
   assert.equal(at("conversations=1").read, 15.5);
+  assert.deepEqual(at("conversations=119"), { gb: 16.1, kib: 128, kv: 63.9, read: 78.9 });
   assert.deepEqual(at("rope_theta=10000, max_position_embeddings=131072"), at(""));
 });
 
@@ -86,5 +87,10 @@ test("the band draws every byte once, at one scale", () => {
   assert.match(band([{ part: "ff", from: 0, to: 1e12 }], "x"), /more, not drawn/);
   assert.match(memory(config, { conversations: 0, tokens: 0 }), /<b>0 GB</);
   assert.ok(render().includes("128 KiB a token"));
+  // Eight conversations are eight stripes, four of them lighter, with no squares across them.
+  const kv = memory(LLAMA3_8B, TRAFFIC).split("<svg")[2];
+  assert.equal([...kv.matchAll(/<path class="cf-kv/g)].length, 8);
+  assert.equal([...kv.matchAll(/<path class="cf-kv cf-light/g)].length, 4);
+  assert.ok(!/M10 0V/.test(kv));
   assert.equal(TRAFFIC.tokens, 4096);
 });
