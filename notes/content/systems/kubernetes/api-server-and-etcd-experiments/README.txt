@@ -10,7 +10,7 @@ Build (needs go.etcd.io/etcd/client/v3 v3.7.3 from the Go module proxy):
 Files
   cmd/etcdbench/main.go   etcd put latency/throughput (sequential, C concurrent clients), fdatasync timing
   cmd/k8sbench/main.go    create ConfigMaps, LIST cost (rv=0, consistent, paged, streaming list), watch latency
-  cmd/k8sbench/trace.go   the MVCC trace the figure is tested against
+  cmd/k8sbench/trace.go   the recorded session that the consoles are tested against
   run_etcd.sh             etcd runs: fresh single-member etcd on :2399, with fsync and --unsafe-no-fsync
   run_list.sh             one round of LIST runs; cp1 API server :6444 (watch cache on) and a second
                           API server :16444 on the same etcd with --watch-cache-sizes=configmaps#0
@@ -23,6 +23,8 @@ Files
   watch.jsonl             watch delivery latency
   trace1.jsonl, trace2.jsonl  two runs of `k8sbench trace` on a control plane with
                           --etcd-compaction-interval=20s (cache :6445, no ConfigMap cache :16445)
+  follow.py               a client's list-and-watch loop, as printed in the note
+  follow_test.py          runs it against a small fake server that cuts its log and drops connections
   demo-configmap.json     the traced ConfigMap as JSON, for the managedFields size
 
 Commands
