@@ -116,8 +116,6 @@ int BPF_PROG(ready, const struct sock *sk)
 	return 0;
 }
 
-// The reader
-
 SEC("tp_btf/sched_waking")
 int BPF_PROG(waking, struct task_struct *p)
 {

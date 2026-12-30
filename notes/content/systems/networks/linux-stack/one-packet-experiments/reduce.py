@@ -1,9 +1,9 @@
 """Turns the raw stamps of run.sh into one row per answer, and the rows into
 the numbers and the figure data of the note.
 
-    reduce.py rows raw-*.jsonl > rows.csv      # nanoseconds since the interrupt
+    reduce.py rows <day>:raw-*.jsonl ... > rows.csv  # ns since the interrupt
     reduce.py summary rows.csv > results.json
-    reduce.py figure rows.csv > paths.json     # one recorded answer per percentile
+    reduce.py figure rows.csv > paths.json
 """
 import csv
 import gzip
@@ -13,8 +13,8 @@ import sys
 
 MARKS = ["irq_end", "softirq", "gro", "stack", "ready", "waking", "ipi_send",
          "ipi_arrive", "runnable", "switch", "received", "back", "poll_end",
-         "softirq_end"]
-WAYS = ["sleep-other", "awake-other", "busy-other", "spin-other",
+         "softirq_end", "beat"]
+WAYS = ["sleep-other", "awake-other", "spin-other",
         "sleep-same", "awake-same", "spin-same"]
 
 
@@ -25,7 +25,7 @@ def row(a):
         irqs = [t for name, t, *_ in s if name == "irq" and t < a["rtt"]]
         if len(irqs) != 1:
             return "another interrupt before the answer was read"
-        return {"back": a["rtt"] - irqs[0]}
+        return {"back": a["rtt"] - irqs[0], "rtt": a["rtt"]}
 
     at = [i for i, (name, *_) in enumerate(s) if name == "stack"]
     if len(at) != 1:
@@ -76,22 +76,27 @@ def row(a):
         if out.get(m) is not None and out[m] > a["rtt"]:
             del out[m]
     zero = s[irq][1]
-    return {m: t - zero for m, t in out.items() if t is not None}
+    if a["way"].startswith("awake") and "beat" in a:
+        out["beat"] = a["beat"]
+    return {m: t - zero for m, t in out.items() if t is not None} | {"rtt": a["rtt"]}
 
 
 def rows(paths):
+    """Each path is <day>:<file>."""
     out = csv.writer(sys.stdout, lineterminator="\n")
-    out.writerow(["way", "stamped", "round"] + MARKS)
+    out.writerow(["day", "way", "stamped", "round", "rtt"] + MARKS)
     dropped = {}
-    for path in paths:
+    for day, path in (p.split(":") for p in paths):
         for line in open(path):
             a = json.loads(line)
+            if a["way"] not in WAYS:   # a seventh way, tried on the first day only
+                continue
             r = row(a)
             if isinstance(r, str):
-                key = (a["way"], a["stamped"], r)
+                key = (day, a["way"], a["stamped"], r)
                 dropped[key] = dropped.get(key, 0) + 1
                 continue
-            out.writerow([a["way"], a["stamped"], a["round"]] + [r.get(m, "") for m in MARKS])
+            out.writerow([day, a["way"], a["stamped"], a["round"], r["rtt"]] + [r.get(m, "") for m in MARKS])
     for key, n in sorted(dropped.items()):
         print(n, *key, sep="\t", file=sys.stderr)
 
@@ -99,8 +104,8 @@ def rows(paths):
 def load(path):
     got = {}
     for r in csv.DictReader((gzip.open if path.endswith(".gz") else open)(path, "rt")):
-        marks = {m: int(r[m]) for m in MARKS if r[m]}
-        got.setdefault((r["way"], r["stamped"]), []).append((int(r["round"]), marks))
+        marks = {m: int(r[m]) for m in MARKS + ["rtt"] if r[m]}
+        got.setdefault((r["day"], r["way"], r["stamped"]), []).append((int(r["round"]), marks))
     return got
 
 
@@ -110,48 +115,63 @@ def pct(xs, p):
     return xs[max(0, -(-p * len(xs) // 100) - 1)]
 
 
+STEPS = [("irq", "ready"), ("ready", "ipi_send"), ("ipi_send", "ipi_arrive"), ("ipi_send", "runnable"),
+         ("ipi_send", "poll_end"), ("ipi_send", "beat"), ("beat", "ipi_arrive"), ("ipi_arrive", "switch"),
+         ("ready", "switch"), ("switch", "back"), ("ready", "back"), ("ready", "poll_end")]
+
+
 def summary(path):
-    got, out = load(path), {}
-    for (way, stamped), xs in sorted(got.items()):
-        backs = [m["back"] for _, m in xs]
+    out = {}
+    for (day, way, stamped), xs in sorted(load(path).items()):
         by_round = {}
         for r, m in xs:
             by_round.setdefault(r, []).append(m["back"])
-        meds = [statistics.median(v) for v in by_round.values()]
-        o = {"answers": len(xs), "back": {f"p{p}": pct(backs, p) for p in (10, 50, 90, 99)},
-             "round_medians": [min(meds), max(meds)]}
+        backs = [m["back"] for _, m in xs]
+        o = {"answers": len(xs), "back": {f"p{p}": pct(backs, p) for p in (10, 50, 90)},
+             "round_medians": [int(statistics.median(v)) for _, v in sorted(by_round.items())],
+             "over_100_us": [sum(b > 100_000 for b in v) for _, v in sorted(by_round.items())],
+             "round_trip": int(statistics.median(m["rtt"] for _, m in xs))}
         if stamped == "all":
-            def med(a, b, xs=xs):
+            o["steps"] = {}
+            for a, b in STEPS:
                 d = [m[b] - m.get(a, 0) for _, m in xs if b in m and (a == "irq" or a in m)]
-                return int(statistics.median(d)) if d else None
-            steps = [("irq", "softirq"), ("softirq", "gro"), ("gro", "stack"), ("stack", "ready"),
-                     ("irq", "ready"), ("ready", "waking"), ("waking", "ipi_send"), ("ipi_send", "ipi_arrive"),
-                     ("ipi_arrive", "runnable"), ("ipi_arrive", "switch"), ("waking", "runnable"), ("runnable", "switch"),
-                     ("ready", "switch"), ("switch", "received"), ("ready", "received"), ("received", "back"),
-                     ("waking", "poll_end"), ("ready", "poll_end"), ("irq", "softirq_end")]
-            o["steps"] = {f"{a}>{b}": med(a, b) for a, b in steps}
-        out[f"{way}/{stamped}"] = o
+                if d:
+                    o["steps"][f"{a}>{b}"] = int(statistics.median(d))
+        out[f"{day} {way} {stamped}"] = o
     print(json.dumps(out, indent=1))
 
 
 def typical(xs):
     """Of the middle tenth by total time, the answer whose marks lie nearest
     to the medians of all answers."""
-    mid = [statistics.median(m[k] for m in xs if k in m) for k in MARKS]
+    marks = [k for k in MARKS if k != "beat"]
+    mid = [statistics.median(m[k] for m in xs if k in m) for k in marks]
     tenth = xs[45 * len(xs) // 100:55 * len(xs) // 100]
-    return min(tenth, key=lambda m: sum(abs(m[k] - t) for k, t in zip(MARKS, mid)))
+    return min(tenth, key=lambda m: sum(abs(m[k] - t) for k, t in zip(marks, mid)))
+
+
+SHOWN = ["ready", "ipi_send", "ipi_arrive", "switch", "received", "back", "poll_end"]
+
+
+def told(way, m):
+    """False for the few answers where CPU 1 was up already and ran the reader
+    before the interrupt came."""
+    return way not in ("sleep-other", "awake-other") or ("ipi_send" in m and "ipi_arrive" in m and m["ipi_arrive"] < m["switch"])
 
 
 def figure(path):
-    """For each way of reading, the answer at each whole percentile of the
-    total: 99 recorded answers, not averages. And one typical answer."""
-    got, out = load(path), {"marks": MARKS, "ways": {}}
+    """For each way of waiting, the answers in order of their total, and the
+    average time line of the 40 around every fifth percentile."""
+    got, out = load(path), {"shown": SHOWN, "answers": 0, "ways": {}}
     for way in WAYS:
-        xs = sorted((m for _, m in got[way, "all"]), key=lambda m: m["back"])
-        pick = [xs[max(0, -(-p * len(xs) // 100) - 1)] for p in range(1, 100)]
-        out["ways"][way] = {"answers": len(xs), "at": [[m.get(k) for k in MARKS] for m in pick]}
-    xs = sorted((m for _, m in got["sleep-other", "all"]), key=lambda m: m["back"])
-    out["typical"] = [typical([m for m in xs if len(m) == len(MARKS)]).get(k) for k in MARKS]
+        xs = sorted((m for _, m in got["29", way, "all"]), key=lambda m: m["back"])
+        n, out["ways"][way] = len(xs), []
+        out["answers"] = n
+        for p in range(5, 100, 5):
+            near = [m for m in xs[n * p // 100 - n // 40:n * p // 100 + n // 40] if told(way, m)]
+            out["ways"][way].append([round(statistics.mean(m[k] for m in near)) if k in near[0] else None for k in SHOWN])
+    xs = sorted((m for _, m in got["29", "sleep-other", "all"]), key=lambda m: m["back"])
+    out["typical"] = {k: v for k, v in typical([m for m in xs if len(m) == len(MARKS)]).items() if k != "rtt"}
     print(json.dumps(out, separators=(",", ":")))
 
 

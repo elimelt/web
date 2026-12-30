@@ -1,4 +1,4 @@
-import { packet, spans, telling, us } from "../model.ts";
+import { ANSWERS, around, spans, telling, us } from "../model.ts";
 import type { Span, Way } from "../model.ts";
 
 /** Microseconds across the drawing, the same in every state. */
@@ -7,10 +7,10 @@ export const START = 50;
 
 export const ROWS: [way: Way, words: string][] = [
   ["sleep-other", "Sleeps on CPU 1"],
-  ["awake-other", "Sleeps on CPU 1 (kept awake)"],
+  ["awake-other", "Sleeps on CPU 1, kept busy"],
   ["spin-other", "Spins on CPU 1"],
   ["sleep-same", "Sleeps on CPU 2"],
-  ["awake-same", "Sleeps on CPU 2 (kept awake)"],
+  ["awake-same", "Sleeps on CPU 2, kept busy"],
   ["spin-same", "Spins on CPU 2"],
 ];
 
@@ -19,28 +19,31 @@ const x = (ns: number): number => Math.min(100, ns / 10 / WIDE);
 function lane(cpu: number, list: Span[]): string {
   const bars = list
     .filter((s) => x(s.from) < 100)
-    .map((s) => `<i class="pp-${s.kind}" style="left:${x(s.from).toFixed(2)}%;width:${(x(s.to) - x(s.from)).toFixed(2)}%"></i>`)
+    .map((s) => `<i class="pp-bar pp-${s.kind}" style="left:${x(s.from).toFixed(2)}%;width:${(x(s.to) - x(s.from)).toFixed(2)}%"></i>`)
     .join("");
-  return `<div class="pp-lane"><span>CPU ${cpu}</span><div>${bars}</div></div>`;
+  return `<div class="pp-lane"><span class="pp-cpu">CPU ${cpu}</span><div class="pp-strip">${bars}</div></div>`;
 }
 
 export function rowsHtml(p: number): string {
   return ROWS.map(([way, words]) => {
-    const m = packet(way, p);
+    const m = around(way, p);
     const s = spans(way, m);
-    const tell = telling(way, m);
+    const wait = telling(way, m);
+    const split = wait ? `${us(wait)} to wake it` : "";
     const off = m.back / 1000 > WIDE;
-    return `<li data-way="${way}"><p>${words}: <b>${us(m.back)} µs</b>${off ? " <small>runs off the drawing</small>" : ""}</p>
-<div class="pp-lanes${off ? " pp-off" : ""}" role="img" aria-label="${us(tell)} of ${us(m.back)} microseconds go into getting the program to run">${lane(2, s.cpu2)}${s.cpu1.length ? lane(1, s.cpu1) : ""}</div></li>`;
+    return `<li class="pp-row" data-way="${way}"><p class="pp-name">${words}: <b class="pp-total">${us(m.back)} µs</b>${split && `, <small class="pp-small">${split}</small>`}</p>
+<div class="pp-lanes${off ? " pp-off" : ""}" aria-hidden="true">${lane(2, s.cpu2)}${s.cpu1.length ? lane(1, s.cpu1) : ""}</div></li>`;
   }).join("");
 }
 
-export const rank = (p: number): string => (p === 50 ? "the median packet: half were faster" : `${p} of 100 packets ${p === 1 ? "was" : "were"} at least this fast`);
+export const rank = (p: number): string =>
+  p === 50 ? "Packets in the middle" : p < 50 ? `Packets faster than ${100 - p} in 100` : `Packets slower than ${p} in 100`;
 
 export function render(p = START): string {
-  const ticks = Array.from({ length: WIDE / 10 + 1 }, (_, i) => `<span style="left:${((i * 10) / WIDE) * 100}%">${i * 10}</span>`).join("");
-  return `<label class="pp-slide"><span data-part="rank">${rank(p)}</span><span class="pp-range"><small>fast</small><input type="range" name="percentile" min="1" max="99" value="${p}" aria-label="How fast a packet, as a percentile" aria-valuetext="${rank(p)}" disabled><small>slow</small></span></label>
+  const ticks = Array.from({ length: WIDE / 10 + 1 }, (_, i) => `<span class="pp-tick" style="left:${((i * 10) / WIDE) * 100}%">${i * 10}${i * 10 === WIDE ? " µs" : ""}</span>`).join("");
+  return `<label class="pp-slide"><span class="pp-rank" data-part="rank">${rank(p)}</span><span class="pp-range"><small class="pp-small">fast</small><input class="pp-input" type="range" name="percentile" min="5" max="95" step="5" value="${p}" aria-label="How slow the packets are, as a percentile" aria-valuetext="${rank(p)}" disabled><small class="pp-small">slow</small></span></label>
 <ol class="pp-rows" data-part="rows">${rowsHtml(p)}</ol>
-<div class="pp-axis" aria-hidden="true"><div>${ticks}</div></div>
-<p class="pp-key"><span class="pp-k pp-work"></span>working on the packet <span class="pp-k pp-tell"></span>getting the program to run <span class="pp-k pp-spin"></span>asking in vain <span class="pp-unit">µs since the interrupt</span></p>`;
+<div class="pp-axis" aria-hidden="true"><div class="pp-ticks">${ticks}</div></div>
+<p class="pp-key"><span><i class="pp-k pp-work"></i>working on the packet</span> <span><i class="pp-k pp-tell"></i>getting the program to run</span> <span><i class="pp-k pp-away"></i>the interrupt between the CPUs</span> <span><i class="pp-k pp-spin"></i>asking in vain</span></p>
+<p class="pp-key">Time since the card’s interrupt. Each row is the average of 40 recorded packets out of ${ANSWERS}.</p>`;
 }

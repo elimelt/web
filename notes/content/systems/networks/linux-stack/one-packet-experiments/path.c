@@ -58,6 +58,8 @@ static void pin(int cpu)
 		err(1, "affinity");
 }
 
+static volatile unsigned long long *beat;   // written by the neighbour
+
 static pid_t neighbour(int cpu, int idle_class)
 {
 	pid_t kid = fork();
@@ -68,8 +70,8 @@ static pid_t neighbour(int cpu, int idle_class)
 	struct sched_param p = { 0 };
 	if (idle_class && sched_setscheduler(0, SCHED_IDLE, &p))
 		err(1, "SCHED_IDLE");
-	for (volatile unsigned long x = 0;; x++)
-		;
+	for (;;)
+		*beat = now();  // when it last had the CPU
 }
 
 // The constants of path.bpf.c, in its order.
@@ -119,6 +121,10 @@ int main(int argc, char **argv)
 	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 	mlockall(MCL_CURRENT | MCL_FUTURE);
 
+	beat = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+		    MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (beat == MAP_FAILED)
+		err(1, "mmap");
 	pid_t kid = 0;
 	if (!strcmp(mode, "awake") || !strcmp(mode, "busy"))
 		kid = neighbour(cpu, !strcmp(mode, "awake"));
@@ -152,7 +158,7 @@ int main(int argc, char **argv)
 		do
 			r = recv(s, buf, sizeof buf, spin ? MSG_DONTWAIT : 0);
 		while (spin && r < 0 && errno == EAGAIN && now() - sent < 50000000ull);
-		unsigned long long back = now();
+		unsigned long long back = now(), other = *beat;
 
 		if (r < 2 || buf[0] != q[0] || buf[1] != q[1]) {
 			fprintf(stderr, "lost %d\n", i);
@@ -163,7 +169,8 @@ int main(int argc, char **argv)
 			ring_buffer__consume(rb);
 		if (i < 0)
 			continue;
-		printf("{\"i\":%d,\"bytes\":%d,\"rtt\":%llu,\"stamps\":[", i, r, back - sent);
+		printf("{\"i\":%d,\"bytes\":%d,\"rtt\":%llu,\"beat\":%lld,\"stamps\":[",
+		       i, r, back - sent, other ? (long long)(other - sent) : 0);
 		for (int k = 0; k < nstamps; k++)
 			printf("%s[\"%s\",%lld,%u,%llu,%llu]", k ? "," : "",
 			       names[stamps[k].mark],
