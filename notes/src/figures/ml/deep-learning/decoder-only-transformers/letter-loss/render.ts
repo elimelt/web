@@ -1,8 +1,6 @@
-// Markup of the letter figure: the text in the middle, above each letter what
-// its guess cost the model with the mask, below it what it cost the other one.
-// The text of the note gives away the mask only after the figure, so here the
-// two go by what they write. The opening state is recorded from NumPy
-// (opening.json); the client recomputes it.
+// Markup of the letter figure: the text in the middle, above each letter the
+// loss of the model with the mask, below it that of the model without. The
+// opening state is recorded from NumPy (opening.json); the client recomputes it.
 
 import { esc } from "#lib/format.ts";
 import opening from "./opening.json" with { type: "json" };
@@ -12,7 +10,7 @@ export const ROOM = { up: 7, down: 8 };
 
 export interface View {
   text: string;
-  /** Loss of each guess, for letters 2, 3, ... of the text; the model read all but the last. */
+  /** Loss of each prediction, for letters 2, 3, ... of the text; the model read all but the last. */
   masked: number[];
   open: number[];
 }
@@ -37,14 +35,14 @@ export function cells(view: View): string {
 export function readout(view: View): string {
   const n = view.open.length;
   const both = (a: number, b: number) => `<b class="up">${a.toFixed(2)}</b> above, <b class="down">${b.toFixed(2)}</b> below`;
-  return `Average of ${n} ${n === 1 ? "guess" : "guesses"}: ${both(mean(view.masked), mean(view.open))}. The last guess alone: ${both(view.masked[n - 1], view.open[n - 1])}.`;
+  return `Mean loss over ${n} ${n === 1 ? "prediction" : "predictions"}: ${both(mean(view.masked), mean(view.open))}. Last prediction alone: ${both(view.masked[n - 1], view.open[n - 1])}.`;
 }
 
 export function render(): string {
   const view = opening as View;
   const n = view.masked.length;
-  return `<p class="legend"><span class="up">Bars above: the model that writes verse</span> <span class="down">Bars below: the model that writes C’s</span> <span><span class="box"></span> not read yet</span></p>
+  return `<p class="legend"><span class="up">Bars above: loss with the causal mask</span> <span class="down">Bars below: loss without a mask</span> <span><span class="box"></span> outside the window</span></p>
 <div class="line" data-part="line" aria-hidden="true">${cells(view)}</div>
-<div class="ends"><label class="slide">Letters read <input class="range" type="range" name="read" min="1" max="${n}" value="${n}" disabled> <output class="count" data-part="count">${n}</output></label> <button class="other" type="button" name="other" disabled>Another passage</button></div>
+<div class="ends"><label class="slide">Characters read <input class="range" type="range" name="read" min="1" max="${n}" value="${n}" disabled> <output class="count" data-part="count">${n}</output></label> <button class="other" type="button" name="other" disabled>Another passage</button></div>
 <p class="sum" data-part="sum" aria-live="polite">${readout(view)}</p>`;
 }
