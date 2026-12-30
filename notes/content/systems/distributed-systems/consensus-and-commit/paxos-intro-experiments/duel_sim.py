@@ -11,7 +11,7 @@ Policies:
   random  retry after a backoff uniform in [0, BACKOFF) time units
 A run that has chosen nothing by t=HORIZON counts as undecided.
 
-usage: python3 duel_sim.py BATCHES RUNS_PER_BATCH [BACKOFF]
+usage: python3 duel_sim.py RUNS [BACKOFF]
 """
 import heapq, random, statistics, sys
 
@@ -84,24 +84,22 @@ def run(seed, policy, backoff=4.0):
                 retry(p, t, max(st["seen"], seen))
     return None, rounds
 
-def batch(policy, lo, hi, backoff):
+def summary(policy, runs, backoff):
     ts, rs, undecided = [], [], 0
-    for seed in range(lo, hi):
+    for seed in range(runs):
         t, r = run(seed, policy, backoff)
         rs.append(r)
         if t is None: undecided += 1
         else: ts.append(t)
-    ts.sort(); rs.sort()
-    q = lambda xs, p: xs[min(len(xs) - 1, int(p * len(xs)))]
-    return {"p50": q(ts, .5), "p99": q(ts, .99), "max": ts[-1], "rounds_mean": statistics.mean(rs),
-            "rounds_p99": q(rs, .99), "rounds_max": rs[-1], "undecided": undecided}
+    ts.sort()
+    q = lambda p: ts[min(len(ts) - 1, int(p * len(ts)))]
+    share = sum(r >= 6 for r in rs) / runs
+    return (f"ballots mean {statistics.mean(rs):.2f}  6 or more {share:.1%}  most {max(rs)}"
+            f" | time p50 {q(.5):.2f}  p99 {q(.99):.2f}  max {ts[-1]:.2f} | undecided {undecided}")
 
 if __name__ == "__main__":
-    batches, n = int(sys.argv[1]), int(sys.argv[2])
-    backoff = float(sys.argv[3]) if len(sys.argv) > 3 else 4.0
-    print(f"{batches} batches x {n} runs, backoff U[0,{backoff}); ranges are min-max over batches")
+    n = int(sys.argv[1])
+    backoff = float(sys.argv[2]) if len(sys.argv) > 2 else 4.0
+    print(f"{n} runs each, backoff U[0,{backoff}); time runs until a second server accepts")
     for policy in ("leader", "fixed", "random"):
-        bs = [batch(policy, k * n, (k + 1) * n, backoff) for k in range(batches)]
-        f = lambda key: f"{min(b[key] for b in bs):.2f}-{max(b[key] for b in bs):.2f}"
-        print(f"{policy:6s} time p50 {f('p50')}  p99 {f('p99')}  max {f('max')} | rounds mean {f('rounds_mean')}"
-              f"  p99 {f('rounds_p99')}  max {f('rounds_max')} | undecided {sum(b['undecided'] for b in bs)}")
+        print(f"{policy:6s} {summary(policy, n, backoff)}")

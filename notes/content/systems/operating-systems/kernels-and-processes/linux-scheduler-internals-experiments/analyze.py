@@ -35,7 +35,6 @@ for path in sorted(glob.glob(f"{OUT}/dl-*.txt")):
     iv = [tuple(map(int, l.split())) for l in open(path)]
     a, b = 1.2e9, 10.8e9
     runs = [(max(s, a), min(e, b)) for s, e in iv if min(e, b) > max(s, a)]
-    tot = sum(e - s for s, e in runs)
     # group runs into blocks separated by more than 100 ms
     blocks, cur = [], None
     for s, e in runs:
@@ -43,7 +42,8 @@ for path in sorted(glob.glob(f"{OUT}/dl-*.txt")):
         else:
             cur = [s, e, e - s]; blocks.append(cur)
     summary["dlserver"][os.path.basename(path)[3:-4]] = {
-        "fair_fraction": round(tot / (b - a), 4),
+        # over whole cycles, from the first block's start to the last one's
+        "fair_fraction": round(sum(c[2] for c in blocks[:-1]) / (blocks[-1][0] - blocks[0][0]), 3),
         "blocks_ms": [round(c[2] / 1e6, 1) for c in blocks],
         "block_starts_s": [round(c[0] / 1e9, 3) for c in blocks]}
 spread = {}
