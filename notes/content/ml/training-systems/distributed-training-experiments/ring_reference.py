@@ -1,8 +1,8 @@
 """Replays the chunk schedule of allreduce_bench.py on small integers, in one
 process, and writes every intermediate grid as a test fixture for the
-figure's model (quartz-site/plugins/mdx/test/ring-allreduce.fixture.json).
+figure's model.
 
-  python3 ring_reference.py > ../../../../quartz-site/plugins/mdx/test/ring-allreduce.fixture.json
+  python3 ring_reference.py > ../../../../src/figures/ml/training-systems/distributed-training/race/reference.json
 """
 
 import json

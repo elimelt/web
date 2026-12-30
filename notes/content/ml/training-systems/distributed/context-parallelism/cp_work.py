@@ -11,7 +11,8 @@ fixed commit, one byte per token, as in the ZeRO measurement of the
 Parallelism note) into sequences of S tokens with a document mask, and
 counts, for each layout and N, the score entries each rank computes in total
 and on the lockstep critical path of a ring (the sum over ring steps of the
-largest per-rank step). No timing is involved.
+largest per-rank step), and on a ring that may drift apart by one block
+(ring_with_spare). No timing is involved.
 """
 
 from __future__ import annotations
@@ -66,6 +67,19 @@ def summarize(E):
     # Ring step i: rank r holds the K/V block of rank (r - i) mod N.
     steps = [max(E[r, (r - i) % N] for r in range(N)) for i in range(N)]
     return total, int(sum(steps))
+
+
+def ring_with_spare(E):
+    """Finish time of a ring in which every GPU holds the block it works on and
+    the one arriving, with free transfers. A GPU sends its block while it
+    works on it, so its next step waits only until its neighbour before has
+    started on the next block and its neighbour after has made room."""
+    N = E.shape[0]
+    start = [0] * N
+    for i in range(N):
+        end = [start[r] + int(E[r, (r - i) % N]) for r in range(N)]
+        start = [max(end[r], start[r - 1], start[(r + 1) % N]) for r in range(N)]
+    return max(end)
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +157,7 @@ def part2(lens, S, Ns):
     for N in Ns:
         agg = {}
         for kind in ("contiguous", "zigzag", "striped", "perdoc-zigzag", "ulysses"):
-            tot_max = tot_mean = crit_sum = pad = 0.0
+            tot_max = tot_mean = crit_sum = spare_sum = pad = 0.0
             for docs in seqs:
                 if kind == "perdoc-zigzag":
                     padded = [L + (-L) % (2 * N) for L in docs]
@@ -167,6 +181,7 @@ def part2(lens, S, Ns):
                     tot_max += t
                     tot_mean += t
                     crit_sum += t
+                    spare_sum += t
                     continue
                 ranks = rank_of(kind, Sp, N, dl)
                 E = pair_entries(Sp, N, ranks, doc_start, real)
@@ -174,9 +189,11 @@ def part2(lens, S, Ns):
                 tot_max += total.max()
                 tot_mean += total.mean()
                 crit_sum += crit
+                spare_sum += ring_with_spare(E)
             agg[kind] = {
                 "max_over_mean_total": tot_max / tot_mean,
                 "ring_critical_over_mean": crit_sum / tot_mean,
+                "ring_with_spare_over_mean": spare_sum / tot_mean,
                 "padding_fraction": pad / (S * len(seqs)),
             }
         res["by_N"][str(N)] = agg
