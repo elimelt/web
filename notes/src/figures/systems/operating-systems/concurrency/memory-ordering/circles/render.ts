@@ -90,14 +90,14 @@ export function programHtml(s: State): string {
   const result = Object.entries(strange(t)).map(([name, v]) => `${name} = ${v}`);
   const last = result.pop();
   const cols = threads(t).map((ops) => `<code>${ops.map(esc).join("<br>")}</code>`);
-  return `<p class="mc-title">${esc(t.title)}${t.name ? `<small>${t.name}</small>` : ""}</p><div class="mc-code">${cols.join("")}</div><p class="mc-ask">Can it end with <b>${result.length ? `${result.join(", ")} and ` : ""}${last}</b>?</p>`;
+  return `<p class="mc-title">${esc(t.title)}${t.name ? `<small>${t.name}</small>` : ""}</p><div class="mc-code">${cols.join("")}</div><p class="mc-ask">Result: <b>${result.length ? `${result.join(", ")} and ` : ""}${last}</b></p>`;
 }
 
 export function verdictText(s: State): string {
   const t = test(s.test);
   const run = order(t, s.kept, s.fences);
-  if (!run) return "No. Follow the arrows round, and each operation has to run before itself.";
-  return `Yes, in the order shown: ${opText(t.ring[run[0]])} goes ahead of ${opText(t.ring[run.at(-1)!])}.`;
+  if (!run) return "The arrows form a cycle: every operation would have to run before itself.";
+  return `Possible in the numbered order, with ${opText(t.ring[run[0]])} before ${opText(t.ring[run.at(-1)!])}.`;
 }
 
 const same = (a: Set<Pair>, b: Pair[]): boolean => a.size === b.length && b.every((p) => a.has(p));
@@ -113,7 +113,7 @@ export function render(start = ""): string {
   return `<div class="mc-tabs" data-part="tabs" role="group" aria-label="Litmus test">${tabsHtml(s)}</div>
 <div class="mc-side">
 <div data-part="program">${programHtml(s)}</div>
-<fieldset class="mc-promises"><legend>Pairs that stay in order</legend>${boxes}</fieldset>
+<fieldset class="mc-promises"><legend>Pairs kept in order</legend>${boxes}</fieldset>
 <div class="mc-machines" data-part="machines" role="group" aria-label="Machine">${machinesHtml(s)}</div>
 </div>
 <div class="mc-ring"><div data-part="ring">${ringSvg(s)}</div>
