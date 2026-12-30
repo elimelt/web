@@ -31,7 +31,7 @@ export function reading(s: State) {
 
 export const step = (s: State): State => ({ ...s, W: add(s.W, corrections(s.W, features(s), s.truth), RATE), steps: s.steps + 1, shown: true });
 
-const GOOD = ["great acting", "great score", "lovely photography"];
+const GOOD = ["great acting", "great music", "lovely photography"];
 const BAD = ["awful ending", "dull plot", "clumsy editing"];
 
 /** A review with that many good and bad words. */

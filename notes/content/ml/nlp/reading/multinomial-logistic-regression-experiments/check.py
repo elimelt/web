@@ -52,7 +52,7 @@ for i in range(3):
     print("after step", i + 1, "neutral has", probabilities(W, REVIEW)[0, 2].round(4), "| columns add to", W.sum(0).round(12))
 print("odds of positive against negative for one good word:", np.exp(3.5).round(1))
 
-# 3. The same table by counting, on the seventeen reviews of the second figure.
+# 3. The table filled by counting, on the seventeen reviews of the second figure.
 R = np.array([(3, 0, 0), (4, 1, 0), (5, 1, 0), (4, 2, 0), (5, 3, 0), (0, 1, 0),
               (0, 3, 1), (1, 4, 1), (0, 5, 1), (2, 4, 1), (1, 5, 1), (2, 0, 1),
               (0, 0, 2), (1, 0, 2), (1, 1, 2), (2, 2, 2), (2, 1, 2)])
