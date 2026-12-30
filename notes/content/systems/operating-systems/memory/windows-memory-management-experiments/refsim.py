@@ -1,20 +1,16 @@
-"""refsim.py: a second, plain implementation of the page-list simulation in
-win-page-lists/model.ts, written from the same specification with different
-data structures (ordered dicts for the FIFO lists instead of lazy-deletion
-queues). The figure's test compares the two on the recorded traces.
+"""refsim.py: a simulation of Windows' page lists driven by page traces.
 
-Usage: python3 -I refsim.py traces.json cases.json > expected.json
-traces.json: {"name": {"pages":..., "epochs": [[page,...],...], "writes": [[0/1,...],...], "code": [0/1,...]}}
-cases.json:  [{"scenario": "side"|"lunch", "a": name, "b": name, "frames": N,
-               "priorityLists": bool, "superfetch": bool, "prio": [p0, p1],
-               "wsMax": [m0|null, m1|null], "gap": g}]
+A model, not Windows. The figure's test holds it against a second
+implementation, lunch/simulate.ts, which keeps its FIFO lists as queues with
+lazy deletion where this one uses ordered dicts.
+
+A trace is {"pages": n, "epochs": [[page, ...], ...], "writes": [[0/1, ...],
+...], "code": [0/1, ...]}. make_lunch.py unpacks the traces and calls simulate().
 """
-import json
-import sys
 from collections import OrderedDict
 
 UNTOUCHED, WS, STANDBY, MODIFIED, DISK, GONE = range(6)
-# Page-life events of a watched process (bit flags), as in model.ts.
+# Page-life events of a watched process (bit flags), as numbers to add up.
 EV_FIRST, EV_SOFT, EV_HARD, EV_TRIM, EV_WRITE, EV_REPURPOSE, EV_PREFETCH = 1, 2, 4, 8, 16, 32, 64
 
 
@@ -44,8 +40,8 @@ class Proc:
         self.alive = True
 
 
-def simulate(procs, passes, frames, prio_lists, superfetch, watch=None):
-    """With watch = a process index, also returns life: per pass, a dict
+def simulate(procs, passes, frames, prio_lists, superfetch, watch=None, prio_trim=True):
+    """prio_trim: low priority is trimmed first; otherwise only age counts. With watch = a process index, also returns life: per pass, a dict
     page -> event flags for that process's pages that had an event, and its
     pages' states at the end of the pass."""
     low, high, modmax = thresholds(frames)
@@ -218,7 +214,7 @@ def simulate(procs, passes, frames, prio_lists, superfetch, watch=None):
                     continue
                 for page in p.ws:
                     if p.age[page] >= 1:
-                        cands.append((p.prio, -p.age[page], pi, page))
+                        cands.append((p.prio if prio_trim else 0, -p.age[page], pi, page))
             cands.sort()
             for _, _, pi, page in cands:
                 if avail >= high:
@@ -273,46 +269,3 @@ def simulate(procs, passes, frames, prio_lists, superfetch, watch=None):
     if life is not None:
         out["life"] = life
     return out
-
-
-def side_by_side(a, b):
-    n = max(len(a["epochs"]), len(b["epochs"]))
-    out = []
-    for e in range(n):
-        run, ex = [], []
-        if e < len(a["epochs"]):
-            run.append((0, e))
-        if e < len(b["epochs"]):
-            run.append((1, e))
-        if e == len(a["epochs"]) - 1:
-            ex.append(0)
-        if e == len(b["epochs"]) - 1:
-            ex.append(1)
-        out.append({"run": run, "exit": ex, "phase": 0})
-    return out
-
-
-def after_lunch(user, job, gap):
-    out = [{"run": [(0, e)], "phase": 0} for e in range(len(user["epochs"]))]
-    nj = len(job["epochs"])
-    out += [{"run": [(1, e)], "exit": [1] if e == nj - 1 else [], "phase": 1} for e in range(nj)]
-    out += [{"run": [], "phase": 2} for _ in range(gap)]
-    out += [{"run": [(0, e)], "phase": 3} for e in range(len(user["epochs"]))]
-    return out
-
-
-def main():
-    traces = json.load(open(sys.argv[1]))
-    cases = json.load(open(sys.argv[2]))
-    out = []
-    for c in cases:
-        a, b = traces[c["a"]], traces[c["b"]]
-        procs = [Proc(a, c["prio"][0], c["wsMax"][0]), Proc(b, c["prio"][1], c["wsMax"][1])]
-        passes = side_by_side(a, b) if c["scenario"] == "side" else after_lunch(a, b, c["gap"])
-        r = simulate(procs, passes, c["frames"], c["priorityLists"], c["superfetch"])
-        out.append({"case": c, **r})
-    json.dump(out, sys.stdout)
-
-
-if __name__ == "__main__":
-    main()

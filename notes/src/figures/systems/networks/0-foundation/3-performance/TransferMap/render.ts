@@ -173,7 +173,9 @@ export function movesSvg(t: Transfer): string {
     const out = p.off && (bdp(up) > 10 ** HIGH ? 1 : bdp(up) < 10 ** LOW ? -1 : 0);
     const sign = out ? `<path class="tm-out" d="M${f(p.x + 9 * out)} ${f(p.y)}l${-13 * out} -7v14Z"/>` : `<circle cx="${f(p.x)}" cy="${f(p.y)}" r="6"/>`;
     const { half, top, foot } = LABEL;
-    const back = crossed ? `<rect x="${f(x - half)}" y="${f(y - top)}" width="${2 * half}" height="${top + foot}" rx="3"/>` : "";
+    // On paper, because dark words are hard to read on the darker shades. Only as wide as the words, so that no dot beside them is cut.
+    const wide = crossed ? half : 39.5;
+    const back = `<rect${crossed ? ' class="tm-covers"' : ""} x="${f(x - wide)}" y="${f(y - top)}" width="${2 * wide}" height="${top + foot}" rx="3"/>`;
     return `${back}${sign}<text x="${f(x)}" y="${f(y)}" text-anchor="middle"><tspan class="tm-gain">${times(now / trip(up).time)}</tspan><tspan x="${f(x)}" dy="15">${words}</tspan></text>`;
   };
   return `<path d="M${f(a.x)} ${f(a.y)}H${f(b.x)}"/>${mark(a, nearer(t), la, "1/10 the RTT")}${mark(b, faster(t), lb, "10× the rate")}<circle class="tm-you${here.off ? " tm-off" : ""}" cx="${f(here.x)}" cy="${f(here.y)}" r="8"/>`;
