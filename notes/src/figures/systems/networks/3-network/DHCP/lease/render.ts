@@ -42,8 +42,6 @@ export function verdictHtml(s: State): string {
   return tied(`<b class="${v.lost ? "dl-lost" : "dl-kept"}">${v.head}</b> ${v.why}`);
 }
 
-export const bestText = (best: number | null): string => (best === null ? "Shortest outage that took it away: none yet." : `Shortest outage that took it away: ${hours(best)}.`);
-
 const slider = (part: "from" | "to" | "all", label: string, s: State) => {
   const now = part === "to" ? s.to : s.from;
   return `<button type="button" class="dl-grab dl-${part}" data-drag="${part}" role="slider" aria-label="${label}" aria-valuemin="0" aria-valuemax="48" aria-valuenow="${now / HOUR}" aria-valuetext="down from ${hours(s.from)} to ${hours(s.to)}" disabled></button>`;
@@ -58,6 +56,6 @@ export function render(s: State = OPENING): string {
 <div class="dl-stairs" data-part="stairs" aria-hidden="true">${stairsHtml(s)}</div>
 <div class="dl-axis" aria-hidden="true">${ticks}</div>
 <p class="dl-said" data-part="said" aria-live="polite">${verdictHtml(s)}</p>
-<div class="dl-foot"><label class="dl-second"><input type="checkbox" name="second"${s.second ? " checked" : ""} disabled> A second server can extend the lease</label><span class="dl-best" data-part="best">${bestText(null)}</span></div>
-<p class="dl-key">Blue: the laptop may use the address. Red line: a Request that nobody answers. Green dot: a Request that renews the lease for 24 hours. Dashed: what was left of the old one.</p>`;
+<div class="dl-foot"><label class="dl-second"><input type="checkbox" name="second"${s.second ? " checked" : ""} disabled> A second server can extend the lease</label><span class="dl-best">With one server, only an outage of ${hours(DAY * (1 - T1))} or more ends the lease.</span></div>
+<p class="dl-key">Blue: the laptop may use the address. Red line: a Request without an answer. Green dot: a Request that renews the lease for 24 hours. Dashed: what was left of the old one.</p>`;
 }

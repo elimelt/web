@@ -10,7 +10,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Lose any packet of six downloads and see which of them stop under HTTP/2 and HTTP/3. How QUIC tells them apart, and why so much less waiting makes most pages only a little faster.
+description: "How one lost packet can stop all HTTP/2 responses on a connection but only the HTTP/3 responses whose data it carried, and how QUIC streams, packet numbers and QPACK work. Also the waits measured on real stacks, and when they delay a page."
 sources:
   - title: RFC 9113, HTTP/2
     url: https://www.rfc-editor.org/rfc/rfc9113
@@ -38,31 +38,39 @@ sources:
     type: paper
 ---
 
-The [HTTP/2 specification](https://www.rfc-editor.org/rfc/rfc9113#section-1) opens with what the protocol improves, and then adds: "Note, however, that TCP head-of-line blocking is not addressed by this protocol." That means one lost packet can stop every download on the connection until a second copy arrives, even those that lost nothing.
+On an HTTP/2 connection, one lost packet can stop every download until a second copy of the packet arrives. This is TCP head-of-line blocking, and the [HTTP/2 specification](https://www.rfc-editor.org/rfc/rfc9113#section-1) says that it "is not addressed by this protocol." HTTP/3 replaces TCP with QUIC, where a lost packet stops only the responses whose data it carried.
 
-TCP promises a program its bytes in the order they were sent, so it has to hold whatever arrives after a gap. HTTP/3 makes that promise for each response separately. Below, six responses of eight packets share one connection, and packet B2 has been lost. A box holds packets that must stay in order. Pick any other packet to lose.
+TCP delivers bytes in the order they were sent, and holds whatever arrives after a gap. QUIC keeps this order for each response separately.
+
+In the figure, six responses of eight packets share one connection, and packet B2 is lost. Each box is one ordered line, in which packets wait for a missing earlier one. Select any other packet to lose it instead.
 
 <LostPacketLines id="lines" />
 
-QUIC holds the three packets that followed B2 in B. TCP holds all 23 that reach the client before the second copy can: three that tell the sender something is missing, and twenty more in the round trip that follows.
+QUIC holds the three packets that follow B2 in response B. TCP holds all 23 that arrive between B2's loss and its second copy: the first three, whose acknowledgments reveal the loss to the sender, and twenty more in the round trip that follows.
 
-Now let the server send <Try on="lines" do="turn:9">one response at a time</Try>, with B2 lost again. TCP still holds 23 packets, but from fewer responses. Two of those, C and D, have arrived complete, and the browser can use neither.
+If the server sends <Try on="lines" do="turn:9">one response at a time</Try>, TCP still holds 23 packets, but from fewer responses. Two of these, C and D, have arrived in full, but the browser can't use them yet.
 
-HTTP/3 ends that wait. Whether the page is finished sooner is another question. When the responses are mixed, the answer can be no.
+HTTP/3 removes this wait, but if the responses are mixed, they [may not finish sooner](#effect-on-completion-times).
 
-## How six lines became one
+<span id="how-six-lines-became-one"></span>
 
-The lower picture is older than HTTP/3. With HTTP/1.1, a browser waits for [one response to end](/systems/networks/5-application/HTTP#thirty-small-files) before it sends the next request on that connection. To fetch several things at once, it opens [six connections](https://github.com/chromium/chromium/blob/main/net/socket/client_socket_pool_manager.cc) to each server. That gave a page six separate lines, and a lost packet stopped one. The price was six handshakes, and six senders competing for the same link.
+## Multiplexing in HTTP/2
 
-HTTP/2 went back to one connection. It cuts each response into frames, labels every frame with the number of its *stream*, one per request, and sends a frame of whichever response is ready.
+With HTTP/1.1, a browser waits for [one response to end](/systems/networks/5-application/HTTP#connection-reuse-and-page-load-time) before it sends the next request on that connection. It opens [six connections](https://github.com/chromium/chromium/blob/main/net/socket/client_socket_pool_manager.cc) to each server to fetch several things at once.
 
-That ended the wait behind a slow response. But the frames travel inside [TCP](/systems/networks/4-transport/tcp), which sees one sequence of bytes and no streams, so a lost packet now stops all six responses.
+A lost packet stops only one of the six, but the page needs six handshakes, and the connections compete for the link.
 
-## One number did two jobs
+HTTP/2 uses one connection, on which each request has a numbered *stream*. Responses are cut into frames labeled with the stream's number, and the server sends a frame of whichever response is ready. A slow response no longer blocks the others.
 
-TCP can't hand over C's bytes while B's are missing, because nothing in its header says whose they are. The header has a single *sequence number*. It tells both ends which bytes arrived, and the receiver where they belong.
+[TCP](/systems/networks/4-transport/tcp) carries the frames of all streams as one sequence of bytes, so a lost packet now stops every stream.
 
-QUIC uses two numbers. A *packet number* counts packets in the order they are sent and is never used twice. Inside the packet, each frame of data names its stream and its *offset* in that stream. Here are a lost packet and its repair, recorded under each protocol:<Side>Stream 12 carries the fourth response: clients count 0, 4, 8. A packet can hold frames of several streams, and losing it then stops each of them.</Side>
+<span id="one-number-did-two-jobs"></span>
+
+## Packet numbers and stream offsets
+
+TCP can't deliver C's bytes while B's are missing, because its header doesn't say which response they belong to. Its single *sequence number* serves both to acknowledge bytes and to place them in order.
+
+QUIC separates the two. A *packet number* counts packets in sending order and is never used twice. Inside the packet, each frame of data names its stream and its *offset* in that stream. A lost packet and its second copy were recorded like this:<Side>Stream 12 carries the fourth response, because clients count 0, 4, 8. A packet can hold frames of several streams, and losing it then stops each of them.</Side>
 
 ```text
 TCP
@@ -74,23 +82,25 @@ lost   packet 209: stream 12, offset 46,504
 again  packet 304: stream 12, offset 46,504
 ```
 
-An acknowledgment of packet 304 can only mean the second copy, so QUIC can time a round trip with it. TCP's acknowledgment names bytes that either copy may have brought, so without timestamps TCP has to leave them out of its [round-trip estimate](/systems/networks/4-transport/TCP#when-nothing-comes-back).
+An acknowledgment of packet 304 can only mean the second copy, so QUIC can time a round trip with it. TCP's acknowledgment names bytes that either copy may have brought, so without timestamps TCP leaves them out of its [round-trip estimate](/systems/networks/4-transport/TCP#when-nothing-comes-back).
 
-For the receiver, only the lines change. It keeps the next byte due on each, and the bytes that came too soon:
+For each ordered line, a receiver keeps the next byte due and the bytes that arrived too early. In this code, the protocols differ only in how they assign data to a line, in the functions `tcp` and `quic`:
 
 <Listing file="quic-http2-http3-experiments/receiver.py" lines="13-40" name="receiver.py, tested against the figure" />
 
-The two functions at the end are all that differs between the figure's pictures.
+Response B itself waits about as long with QUIC as with TCP. Under both, the sender normally detects a loss when the third packet after it is acknowledged, and then sends the second copy.<Side>[RFC 5681 §3.2](https://www.rfc-editor.org/rfc/rfc5681#section-3.2) for TCP, [RFC 9002 §6.1](https://www.rfc-editor.org/rfc/rfc9002#section-6.1) for QUIC. With fewer packets after the lost one, a timer detects the loss, usually later.</Side>
 
-Response B itself waits about as long with QUIC as with TCP. Under either protocol the sender normally learns of a loss when the third packet after it is acknowledged, and the second copy still has to make the trip.<Side>[RFC 5681 §3.2](https://www.rfc-editor.org/rfc/rfc5681#section-3.2) for TCP, [RFC 9002 §6.1](https://www.rfc-editor.org/rfc/rfc9002#section-6.1) for QUIC. With fewer packets after it, a timer has to notice, usually later.</Side>
+<span id="why-it-took-a-new-transport"></span>
 
-## Why it took a new transport
+## Why QUIC runs over UDP
 
-Why not add streams to TCP? [The Google engineers who built QUIC](https://dl.acm.org/doi/10.1145/3098822.3098842) give two reasons. TCP lives in operating system kernels, so a change waits until both ends are upgraded. And firewalls and address translators along the path rewrite TCP's header and drop what they don't recognize.
+TCP is hard to change, according to [the Google engineers who built QUIC](https://dl.acm.org/doi/10.1145/3098822.3098842). It is part of the operating system kernel, so a change waits until both ends are upgraded. Firewalls and address translators also rewrite TCP's header and drop what they don't recognize.
 
-[UDP](/systems/networks/4-transport/udp) usually gets through them. So QUIC puts its streams, acknowledgments and congestion control inside UDP packets, in code that ships with the browser and the server. It encrypts nearly all of each packet, so that nothing along the path can come to depend on it. Where QUIC doesn't work, as for 4.4% of clients in Google's count, browsers stay with TCP.
+[UDP](/systems/networks/4-transport/udp) usually gets through them. QUIC puts its streams, acknowledgments and congestion control inside UDP packets, in code that ships with the browser and the server. It encrypts nearly all of each packet so that devices along the path can't depend on its contents. Where QUIC doesn't work, as for 4.4% of clients in Google's count, browsers use TCP.
 
-A new transport could also start faster. TCP connects before it sets up encryption, while QUIC usually does both in one round trip:
+## Connection setup and migration
+
+TCP connects before TLS sets up encryption, while QUIC usually does both in one round trip:
 
 | Before the first request | Round trips |
 | --- | --- |
@@ -100,17 +110,19 @@ A new transport could also start faster. TCP connects before it sets up encrypti
 | QUIC | 1 |
 | QUIC with early data | 0 |
 
-*Early data* is a request sent with the first packets, under a key kept from an earlier visit. Anyone who records it can send it again, so browsers may use it [only for requests that change nothing](https://www.rfc-editor.org/rfc/rfc8470#section-4), such as GET.
+*Early data* is a request sent with the first packets, under a key kept from an earlier visit. An attacker who records it can send it again, so browsers may use it [only for requests that change nothing](https://www.rfc-editor.org/rfc/rfc8470#section-4), such as GET.
 
-A QUIC connection can also outlive an address. TCP knows a connection by its addresses and ports, but QUIC's packets carry a connection ID, so a phone can [keep its connection](https://www.rfc-editor.org/rfc/rfc9000#section-9) from Wi-Fi to cellular.
+TCP identifies a connection by its addresses and ports, but QUIC's packets carry a connection ID. A phone can [keep its connection](https://www.rfc-editor.org/rfc/rfc9000#section-9) when it moves from Wi-Fi to cellular.
 
-## Header compression wants the line back
+<span id="header-compression-wants-the-line-back"></span>
 
-Streams stay separate only as long as they share nothing. But requests repeat a lot, such as cookies, and HTTP/2 [compresses](/systems/networks/0-foundation/information-theory) that away with a table that both ends build up. Once a header is in it, later requests only name its place.
+## Header compression with QPACK
 
-Over TCP both ends make the same changes in the same order. In QUIC, a request can arrive before the packet that adds the entry it refers to.
+Requests repeat many headers, such as cookies. HTTP/2 [compresses](/systems/networks/0-foundation/information-theory) them with a table that both ends build up. Later requests only name a header's place in it.
 
-HTTP/3's scheme, [QPACK](https://www.rfc-editor.org/rfc/rfc9204#section-2.1.2), lets the receiver choose whether requests may wait for that packet. Take seven similar requests, made up for this, in one burst, and an eighth after the other side confirmed the table's entries. Their headers take this many bytes:
+The table makes streams depend on each other. TCP delivers changes to it in order, but in QUIC a request can arrive before the packet that adds the entry it refers to.
+
+HTTP/3's scheme, [QPACK](https://www.rfc-editor.org/rfc/rfc9204#section-2.1.2), lets the receiver choose whether requests may wait for that packet. These are header sizes in bytes for seven similar, made-up requests in one burst, and for an eighth sent after the receiver confirmed the entries:
 
 | The receiver allows | 1st | 2nd to 7th | 8th |
 | --- | --- | --- | --- |
@@ -118,11 +130,13 @@ HTTP/3's scheme, [QPACK](https://www.rfc-editor.org/rfc/rfc9204#section-2.1.2), 
 | a table, but no waiting | 269 | 269 | 26 |
 | a table, and waiting | 269 | 26 | 26 |
 
-If no request may wait, the sender can refer only to confirmed entries, and the burst gains nothing. If they may, the burst shrinks, but losing the packet with the entries stops every request that names them.
+If no request may wait, the sender can refer only to confirmed entries, and during the burst it has none. If requests may wait, the burst shrinks, but losing the packet with the entries stops every request that names them.
 
-## The same loss on real stacks
+<span id="the-same-loss-on-real-stacks"></span>
 
-Here six responses of 128 KiB crossed an emulated 20 Mbit/s link with a 50 ms round trip, and one packet was dropped on the way. TCP's receive buffer was capped at 256 KiB. A response counts as held if any of its bytes waited over 10 ms after reaching the client.
+## Measured waits after one lost packet
+
+Six responses of 128 KiB crossed an emulated 20 Mbit/s link with a 50 ms round trip, and one packet was dropped. TCP's receive buffer was capped at 256 KiB. A response counts as held if any of its bytes waited over 10 ms after reaching the client.
 
 | Protocol | Server sends | Responses held | Longest wait |
 | --- | --- | --- | --- |
@@ -132,36 +146,40 @@ Here six responses of 128 KiB crossed an emulated 20 Mbit/s link with a 50 ms ro
 | HTTP/3 | mixed | 1 of 6 | 70 ms |
 | HTTP/3 | one at a time | 1 of 6 | 73 ms |
 
-The second copy had to [queue behind](/systems/networks/4-transport/ack-clocking) whatever was already on its way. With HTTP/2 that was about 165 KB, or 67 ms at 20 Mbit/s. Mixed, those were pieces of all six responses. One at a time, they were the rest of the third response, which had lost the packet, and the start of the fourth. TCP held both, QUIC only the third.
+The second copy had to [queue behind](/systems/networks/4-transport/ack-clocking) the data already on its way. With HTTP/2 that was about 165 KB, or 67 ms at 20 Mbit/s. In the mixed order, this data came from all six responses.
 
-Mixing shows the widest gap, but [by default](https://www.rfc-editor.org/rfc/rfc9218#section-10) a server should send equally important responses one at a time. Without any loss, that completed the first response after 221 ms instead of 462, and the last at the same time.
+When the server sent one response at a time, the data was the rest of the third response, which had lost the packet, and the start of the fourth. TCP held both, and QUIC only the third.
 
-## When waiting costs time
+HTTP/2 and HTTP/3 differ most in the mixed order, but [by default](https://www.rfc-editor.org/rfc/rfc9218#section-10) a server should send equally important responses one at a time. Without loss, that order completed the first response after 221 ms instead of 462 ms, and the last at the same time.
 
-A response can be held and still not be late. HTTP/2 ran once more without the cap on its buffer. Mixed, all six responses were held again, for up to 126 ms, yet each was complete within 4 ms of its time without the loss.
+<span id="when-waiting-costs-time"></span>
 
-When the second copy came, each of the six still had packets on the way, as in the figure's <Try on="lines" do="mixed:7">first state</Try>. A shared line delays a download only if the rest of it is already there, like <Try on="lines" do="turn:9">C and D</Try> in the second. That happened when the server sent one response at a time: the third had lost the packet, and the fourth, which had lost nothing, was complete only 30 ms after its last packet had come.
+## Effect on completion times
 
-So HTTP/3 helps most when many small responses are under way, because some of them will be all there. One large download gains nothing, since it is one line anyway.
+A held response doesn't necessarily finish late. In HTTP/2 runs without the buffer cap, all six mixed responses were held for up to 126 ms, but each was complete within 4 ms of its time without the loss.
 
-Held bytes also need [room](/systems/networks/4-transport/flow-control). In the table's runs the 256 KiB filled up while the line stood still. The server had to stop sending, and all six mixed responses were 50 ms late, a whole round trip. QUIC keeps only the bytes of the stream that has the gap.
+When the second copy arrived, each of the six still had packets on the way, as in the figure's <Try on="lines" do="mixed:7">first state</Try>. Sharing a line delays a response only if all of that response has already arrived, like <Try on="lines" do="turn:9">C and D</Try>. When the server sent one response at a time, the fourth, which had lost nothing, was complete 30 ms after its last packet arrived.
 
-The sender also sends less for a while after a loss. That slows all of QUIC's streams, because they share one [congestion window](/systems/networks/4-transport/TCP#each-ack-lets-more-go).
+HTTP/3 therefore helps most when many small responses are under way, because some of them will have arrived in full. A single large download is one ordered line under either protocol and gains nothing.
 
-The faster handshake can do more. In 2017 Google's early version of QUIC made Search 3.6% faster on phones and 8.0% on desktops, mainly through the round trips saved at the start. TLS 1.3 has since given TCP one of the round trips back.
+Held bytes also need [buffer space](/systems/networks/4-transport/flow-control). With the cap, the 256 KiB filled up during the wait and the server had to stop sending. All six mixed responses were 50 ms late, one round trip. QUIC keeps only the bytes of the stream that has the gap.
 
-On a fast link QUIC can lose, because its receiver has [more packets to process](/systems/networks/linux-stack/merging-packets#what-a-buffer-costs) and acknowledges them in the browser instead of the kernel. In [a 2024 study](https://arxiv.org/html/2310.09423v2) of Chrome, HTTP/3 kept up with HTTP/2 to about 500 Mbit/s, and was 45% slower at 1 Gbit/s.
+After a loss the sender also slows down for a while, and all of QUIC's streams with it, because they share one [congestion window](/systems/networks/4-transport/TCP#each-ack-lets-more-go).
+
+The faster handshake can have a larger effect. In 2017 Google's early version of QUIC made Search 3.6% faster on phones and 8.0% on desktops, mainly by saving round trips at the start. TLS 1.3 has since removed one of TCP's round trips.
+
+On a fast link QUIC can be slower than TCP, because its receiver has [more packets to process](/systems/networks/linux-stack/merging-packets#what-a-buffer-costs) and acknowledges them in the browser instead of the kernel. In [a 2024 study](https://arxiv.org/html/2310.09423v2) of Chrome, HTTP/3 matched HTTP/2 up to about 500 Mbit/s and was 45% slower at 1 Gbit/s.
 
 <details>
 <summary>How the loss was measured</summary>
 
 **Link.** [`linkem.c`](quic-http2-http3-experiments/linkem.c) joins two Linux network namespaces, delays packets, limits the rate and drops the 200th large packet from the server, or the 500th for HTTP/1.1. TCP used Reno.
 
-**HTTP/1.1 and HTTP/2** ran on Node.js 22 and Linux 6.18 TCP, without TLS. **HTTP/3** ran on [aioquic](https://github.com/aiortc/aioquic) 1.10, with a connection window of 160 KiB, about what TCP had in flight. Without loss it needed 610 ms for what HTTP/2 did in 495, so compare counts and waits, not speed.
+**HTTP/1.1 and HTTP/2** ran on Node.js 22 and Linux 6.18 TCP, without TLS. **HTTP/3** ran on [aioquic](https://github.com/aiortc/aioquic) 1.10, with a connection window of 160 KiB, about what TCP had in flight. Without loss it needed 610 ms for what HTTP/2 did in 495, so the counts and waits are comparable between protocols, but the speeds are not.
 
-**Runs.** The table gives medians of 20 lossy runs for HTTP/1.1 and 10 for the others, alternating with runs without loss, where nothing waited over 6.1 ms. The HTTP/2 and HTTP/3 counts were the same in every run, and HTTP/2's also with round trips of 20 and 100 ms. In one HTTP/1.1 run a second response waited 29 ms, unexplained.
+**Runs.** The table gives medians of 20 lossy runs for HTTP/1.1 and 10 for the others. They alternated with runs without loss, where nothing waited over 6.1 ms. The HTTP/2 and HTTP/3 counts were the same in every run, and HTTP/2's also with round trips of 20 and 100 ms. In one HTTP/1.1 run a second response also waited, for 29 ms; the cause wasn't found.
 
-**Finishing times** compare medians with and without the loss, from 20 HTTP/2 runs with the cap and 10 without it, which shared the machine with other work. The cap cost about one round trip at 20, 50 and 100 ms alike. Without it, one at a time held 3 of 6, and the link's queue was long enough to hide the sender's halved window.
+**Finishing times** compare medians with and without the loss, from 20 HTTP/2 runs with the cap and 10 without it, which shared the machine with other work. The cap cost about one round trip at 20, 50 and 100 ms alike. Without it, sending one at a time held 3 of 6, and the link's queue was long enough to hide the sender's halved window.
 
 **Scripts and results:** [`run_h3.py`](quic-http2-http3-experiments/run_h3.py) and [`h3-summary.json`](quic-http2-http3-experiments/h3-summary.json) for HTTP/2 against HTTP/3, [`run.py`](quic-http2-http3-experiments/run.py) and [`summary.json`](quic-http2-http3-experiments/summary.json) for the rest ([`summary-default-buffer.json`](quic-http2-http3-experiments/summary-default-buffer.json) without the cap), and [`qpack_cost.py`](quic-http2-http3-experiments/qpack_cost.py) for the headers. The figure is checked against `receiver.py` and a [simulation](quic-http2-http3-experiments/model_reference.py).
 

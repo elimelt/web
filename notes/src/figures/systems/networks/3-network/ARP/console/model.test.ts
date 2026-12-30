@@ -162,14 +162,14 @@ test("each phrase in the note leads to what its sentence says", () => {
   const said = Object.fromEntries([...note.matchAll(/<Try on="arp" do="([^"]+)">([^<]+)<\/Try>/g)].map((m) => [m[2], start(m[1]).seg]));
   const row = (words: string, h: Host, ip: string) => said[words].nodes[h].table.get(ip);
   assert.equal(Object.keys(said).length, 7);
-  assert.equal(row("stranger tell the laptop that it is the router", "laptop", "10.0.0.1")!.mac, mac("stranger"));
-  assert.equal(row("to the printer", "printer", "10.0.0.1"), undefined);
+  assert.equal(row("forged reply to the laptop", "laptop", "10.0.0.1")!.mac, mac("stranger"));
+  assert.equal(row("reply to the printer", "printer", "10.0.0.1"), undefined);
   assert.equal(row("request for the printer's address", "printer", "10.0.0.1")!.mac, mac("stranger"));
   assert.equal(row("request for the printer's address", "laptop", "10.0.0.1")!.mac, mac("stranger"));
-  assert.equal(row("a few seconds pass", "laptop", "10.0.0.1")!.mac, mac("router"));
+  assert.equal(row("A few seconds after the forged reply", "laptop", "10.0.0.1")!.mac, mac("router"));
   assert.equal(row("the stranger answers first", "laptop", "10.0.0.1")!.mac, mac("stranger"));
-  assert.equal(row("switch the printer off and use the stale row", "laptop", "10.0.0.9")!.state, "FAILED");
-  assert.equal(row("nobody has", "laptop", "10.0.0.77")!.state, "FAILED");
+  assert.equal(row("the printer is switched off while its row is stale", "laptop", "10.0.0.9")!.state, "FAILED");
+  assert.equal(row("belongs to no host", "laptop", "10.0.0.77")!.state, "FAILED");
 });
 
 test("the transcript runs in time order", () => {

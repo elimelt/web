@@ -47,10 +47,11 @@ test("a host's only router takes the host with it, in both networks", () => {
 
 test("the figure is finished before any script runs", () => {
   const html = render();
-  assert.equal(OPENING, "");
-  assert.match(html, /All three conversations get through/);
+  assert.equal(OPENING, "off R2, on R2");
+  assert.match(html, /All three conversations get through\. R2 started empty and has 4 rows again/);
+  assert.match(html, /One of the conversations gets through\. R2 started empty and stays empty/);
   assert.match(html, /16 rows/);
-  assert.match(html, /9 rows</);
+  assert.match(html, /7 rows, 4 of broken circuits</);
   assert.equal((html.match(/<svg/g) ?? []).length, 2);
   assert.ok(!html.includes("undefined"));
 });
@@ -58,8 +59,9 @@ test("the figure is finished before any script runs", () => {
 test("what the captions say once R2 is off, and on again", () => {
   const off = parts(view("off R2"));
   assert.equal(off["datagram-say"], "All three conversations get through. R1 and R4 changed 2 rows each.");
-  assert.equal(off["circuit-say"], "One of the conversations gets through. 2 rows went with R2. No other row changed.");
-  assert.equal(off["circuit-count"], "7 rows, 4 of dead circuits");
+  assert.equal(off["circuit-say"], "One of the conversations gets through. R2 lost 2 rows. No other row changed.");
+  assert.equal(parts(view(""))["circuit-count"], "9 rows");
+  assert.equal(off["circuit-count"], "7 rows, 4 of broken circuits");
   assert.deepEqual(ROUTERS.map((r) => stale(play("off R2, on R2"), r).length), [2, 0, 0, 2]);
   assert.equal(parts(view("off R2, on R2, call"))["circuit-count"], "9 rows");
 });

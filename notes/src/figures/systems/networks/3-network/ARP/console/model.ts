@@ -269,7 +269,7 @@ export class Segment {
     const p = f.ip!;
     if (p.dst === n.ip) {
       if (p.kind === "ping") this.sendIp(hid, { src: p.dst, dst: p.src, kind: "pong" });
-      else this.note(`${hid} hears ${p.src} answer.`);
+      else this.note(`${hid} receives the reply from ${p.src}.`);
       return;
     }
     if (hid === "router") {
@@ -277,7 +277,7 @@ export class Segment {
       else if (p.kind === "ping") this.at({ kind: "remote", t: this.now + REMOTE_RTT, packet: { src: p.dst, dst: p.src, kind: "pong" } });
       return;
     }
-    this.note(`${hid} has the packet for ${p.dst}, and drops it.`);
+    this.note(`${hid} receives the packet for ${p.dst} and drops it.`);
   }
 
   // ---- Timers (neigh_timer_handler).
@@ -312,8 +312,8 @@ export class Segment {
     } else if (e.state === "PROBE" || e.state === "INCOMPLETE") {
       const max = e.state === "PROBE" ? UCAST_PROBES : MCAST_PROBES;
       if (e.probes >= max) {
-        if (e.queue.length) this.note(`${hid} gives up on ${ip} and drops ${e.queue.length} queued packet${e.queue.length > 1 ? "s" : ""}.`);
-        else this.note(`${hid} gives up on ${ip}: no answer from its card.`);
+        if (e.queue.length) this.note(`${hid} marks ${ip} as failed and drops ${e.queue.length} queued packet${e.queue.length > 1 ? "s" : ""}.`);
+        else this.note(`${hid} marks ${ip} as failed: no answer from its card.`);
         e.state = "FAILED";
         e.mac = null; // still in memory, but no longer shown or used
         e.updated = this.now;
@@ -405,7 +405,7 @@ export class Segment {
       // An unasked reply adds no row. Say so, or the line seems to have done nothing.
       const deaf = (x: Host) => !this.nodes[x].table.has(claim);
       if (to ? deaf(to) : HOSTS.every((x) => x === h || deaf(x)))
-        this.note(`${to ? `${to} has no` : "no table has a"} row for ${claim}, and a reply nobody asked for adds none.`);
+        this.note(`${to ? `${to} has no` : "no table has a"} row for ${claim}, and an unrequested reply adds none.`);
     } else if (op === "ask") {
       // stranger ask printer [claiming 10.0.0.1]: a request whose sender fields teach the receiver
       const target = ip(w[2]);

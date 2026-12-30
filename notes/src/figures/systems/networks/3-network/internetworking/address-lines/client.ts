@@ -35,7 +35,7 @@ define("address-lines", (root) => {
     draw();
   });
   return {
-    /** "address" or "address route"; "-" for no route of your own. */
+    /** "address" or "address route"; "-" for no added route. */
     apply(state) {
       const [a, r] = state.split(" ");
       address.value = a;

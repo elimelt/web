@@ -33,7 +33,7 @@ export function say(root: number): string {
   const names = by.length > 1 ? `${by.slice(0, -1).join(", ")} and ${by.at(-1)}` : by[0];
   const far = worst.km / KM[worst.link];
   const times = far < 10 ? far.toFixed(1) : String(Math.round(far));
-  return `Worst off are ${a} and ${b}, ${count(Math.round(KM[worst.link]))} km apart. A frame between them travels <b>${count(Math.round(worst.km))} km</b>, ${times} times as far, by ${names}.`;
+  return `Largest detour relative to distance: ${a} to ${b}, ${count(Math.round(KM[worst.link]))} km apart. A frame between them travels <b>${count(Math.round(worst.km))} km</b>, ${times} times as far, through ${names}.`;
 }
 
 export function render(): string {

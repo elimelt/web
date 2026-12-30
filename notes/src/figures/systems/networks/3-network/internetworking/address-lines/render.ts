@@ -22,7 +22,7 @@ const addresses = (n: number) => (n === 1 ? "1 address" : `${count(n)} addresses
 export function solve(s: State) {
   const a = parseAddress(s.address);
   const p = s.mine.trim() ? parsePrefix(s.mine) : null;
-  const mine: Route | null = p && { start: p.start, len: p.len, to: "you", mine: true };
+  const mine: Route | null = p && { start: p.start, len: p.len, to: "the added route", mine: true };
   const routes = mine ? [...TABLE, mine] : TABLE;
   const hits = a === null ? [] : containing(routes, a);
   const twin = mine && TABLE.find((r) => r.start === mine.start && r.len === mine.len);
@@ -31,13 +31,13 @@ export function solve(s: State) {
 
 export function answerHtml(s: State): string {
   const { a, mine, moved, hits, winner, twin } = solve(s);
-  if (a === null) return `${s.address.trim() ? `<b>${esc(s.address)}</b> is not an address. It` : "An address"} takes four numbers from 0 to 255, with dots between.`;
-  if (s.mine.trim() && !mine) return `<b>${esc(s.mine)}</b> is not a route. It takes an address, a slash, and a length from 0 to 32.`;
-  const note = moved ? ` A /${mine!.len} can start only at a multiple of its size, so yours starts at ${dotted(mine!.start)}.` : "";
-  if (twin && winner!.start === twin.start && winner!.len === twin.len) return `<b>${name(twin)}</b> is a tie: you and ${twin.to} offer the same stretch, and width can't decide.${note}`;
-  const who = winner!.mine ? `<b class="al-mine-text">Yours</b> wins` : `<b class="al-win-text">${winner!.to === "the default" ? "The default route" : winner!.to}</b> wins`;
-  const others = hits.slice(0, -1).reverse().map((r) => r.mine ? `<span class="al-nb">/${r.len} (yours)</span>` : `/${r.len}`);
-  return `${who} with ${name(winner!)}, ${addresses(size(winner!.len))} wide.${others.length ? ` Also containing ${dotted(a)}: ${others.join(", ")}.` : ""}${note}`;
+  if (a === null) return `${s.address.trim() ? `<b>${esc(s.address)}</b> is not an address. ` : ""}An address is four numbers from 0 to 255, separated by dots.`;
+  if (s.mine.trim() && !mine) return `<b>${esc(s.mine)}</b> is not a route. A route is an address, a slash and a length from 0 to 32.`;
+  const note = moved ? ` A /${mine!.len} can start only at a multiple of its size, so the added route starts at ${dotted(mine!.start)}.` : "";
+  if (twin && winner!.start === twin.start && winner!.len === twin.len) return `<b>${name(twin)}</b> is a tie: the added route and ${twin.to} have the same prefix, so its length can't decide.${note}`;
+  const who = winner!.mine ? `<b class="al-mine-text">the added route</b>` : `<b class="al-win-text">${winner!.to === "the default" ? "the default route" : winner!.to}</b>`;
+  const others = hits.slice(0, -1).reverse().map((r) => r.mine ? `<span class="al-nb">/${r.len} (added)</span>` : `/${r.len}`);
+  return `Narrowest route: ${who} with ${name(winner!)}, ${addresses(size(winner!.len))} wide.${others.length ? ` Also containing ${dotted(a)}: ${others.join(", ")}.` : ""}${note}`;
 }
 
 // A label on a full-width bar starts beside the address mark, not under it.
@@ -58,11 +58,11 @@ export function lineHtml(s: State, k: number): string {
   const list = bars(routes, at, k).sort((x, y) => Number(!!x.route.mine) - Number(!!y.route.mine));
   const over = k ? cover(hits, k) : undefined;
   const top = over ? `<rect class="${cls(over)}" x="0" y="1.5" width="256" height="${ROW - 3}"/>` : "";
-  const topLabel = over && (over === winner || over === mine) ? label(0, 0, 256, over.mine ? "al-mine-text" : "al-win-text", over.mine ? "yours" : esc(over.to), x) : "";
+  const topLabel = over && (over === winner || over === mine) ? label(0, 0, 256, over.mine ? "al-mine-text" : "al-win-text", over.mine ? "added" : esc(over.to), x) : "";
   const rects = list.map((b) => `<rect class="${cls(b.route)}" x="${b.x}" y="${rowTop(k, b.row) + 1.5}" width="${b.w}" height="${rowHeight(k, b.row)}"/>`).join("");
   const labels = list
     .filter((b) => b.route === winner || (b.route === mine && !(winner && winner.len === mine.len)))
-    .map((b) => label(rowTop(k, b.row), b.x, b.w, b.route.mine ? "al-mine-text" : "al-win-text", b.route.mine ? "yours" : esc(b.route.to), x))
+    .map((b) => label(rowTop(k, b.row), b.x, b.w, b.route.mine ? "al-mine-text" : "al-win-text", b.route.mine ? "added" : esc(b.route.to), x))
     .join("");
   const gutter = (over ? `<span style="top:0">/${over.len}</span>` : "") + hits.filter((r) => r.len >= LINES[k][0] && r.len <= LINES[k][1]).map((r) => `<span style="top:${rowTop(k, r.len - LINES[k][0])}px">/${r.len}</span>`).join("");
   return `<div class="al-gutter" style="height:${h}px">${gutter}</div><div class="al-track" style="height:${h}px"><svg viewBox="0 0 256 ${h}" preserveAspectRatio="none" aria-hidden="true">${top}${rects}<line class="al-mark" x1="${x + 0.5}" x2="${x + 0.5}" y1="0" y2="${h}"/></svg>${topLabel}${labels}</div>`;
@@ -77,7 +77,7 @@ export function render(s: State = START): string {
   const lines = LINES.map((_, k) => `<div class="al-line" data-part="line${k}">${lineHtml(s, k)}</div>
 <div class="al-axis"><span class="al-num" data-part="num${k}" style="${knob(o[k])}">${o[k]}</span><input type="range" min="0" max="255" value="${o[k]}" data-line="${k}" aria-label="${places[k]} number of the address" disabled></div>
 ${k < 3 ? `<div class="al-zoom" data-part="zoom${k}">${wedge(o[k])}</div>` : ""}`).join("");
-  return `<div class="al-form"><label>Address <input name="address" value="${s.address}" size="15" maxlength="40" spellcheck="false" autocomplete="off" inputmode="decimal" disabled></label><label>Your route <input name="mine" value="${s.mine}" size="18" maxlength="40" spellcheck="false" autocomplete="off" disabled></label></div>
+  return `<div class="al-form"><label>Address <input name="address" value="${s.address}" size="15" maxlength="40" spellcheck="false" autocomplete="off" inputmode="decimal" disabled></label><label>Added route <input name="mine" value="${s.mine}" size="18" maxlength="40" spellcheck="false" autocomplete="off" disabled></label></div>
 <p class="al-answer" data-part="answer" aria-live="polite">${answerHtml(s)}</p>
 <p class="al-foot">Each line enlarges the marked 256th of the line above. A bar across its top is the narrowest route that covers all of it.</p>
 ${lines}`;

@@ -58,7 +58,7 @@ export const rowsHtml = (rtt: Rtt): string => KINDS.map((k) => row(rtt, k)).join
 export function render(rtt: Rtt = "100"): string {
   const picks = RTTS.map((r) => `<label><input type="radio" name="hl-rtt" value="${r}"${r === rtt ? " checked" : ""} disabled><span>${r} ms</span></label>`).join("");
   const axis = [0, 10, 20, 30, 40].map((t) => `<span style="left:${(t / SPAN) * 100}%">${t}</span>`).join("");
-  return `<div class="hl-top"><div class="hl-pick" role="radiogroup" aria-label="Round trip"><span>Round trip</span>${picks}</div><button type="button" name="play" disabled>Load the page, at true speed</button></div>
+  return `<div class="hl-top"><div class="hl-pick" role="radiogroup" aria-label="Round trip"><span>Round trip</span>${picks}</div><button type="button" name="play" disabled>Replay the loads at their recorded speed</button></div>
 <ol class="hl-rows" data-part="rows">${rowsHtml(rtt)}</ol>
 <div class="hl-axis" aria-hidden="true">${axis}</div>
 <p class="hl-unit">time, in round trips</p>

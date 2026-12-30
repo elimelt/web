@@ -23,7 +23,7 @@ export function span(minutes: number): string {
   return `${Math.round(minutes / 1440).toLocaleString("en-US")} days`;
 }
 
-const SAY = { sent: "asked, page sent", checked: "asked, 304", copy: "own copy, no request" } as const;
+const SAY = { sent: "requested, page sent", checked: "requested, 304", copy: "own copy, no request" } as const;
 
 export function dayHtml(d: Day, change: number): string {
   const cut = pos(change);
@@ -39,7 +39,7 @@ export function dayHtml(d: Day, change: number): string {
 export function keyHtml(d: Day): string {
   const n = (how: string, old = false) => d.views.filter((v) => v.how === how && v.old === old).length;
   const old = n("copy", true);
-  return `<span><i class="hf-free"></i> copy still fresh</span><span><i class="hf-sent"></i> <b>${n("sent")}</b> asked, page sent</span><span><i class="hf-checked"></i> <b>${n("checked")}</b> asked, 304</span><span><i class="hf-copy"></i> <b>${n("copy")}</b> no request</span><span class="${old ? "hf-bad" : ""}"><i class="hf-copy hf-stale"></i> <b>${old}</b> no request, old price</span>`;
+  return `<span><i class="hf-free"></i> copy still fresh</span><span><i class="hf-sent"></i> <b>${n("sent")}</b> requested, page sent</span><span><i class="hf-checked"></i> <b>${n("checked")}</b> requested, 304</span><span><i class="hf-copy"></i> <b>${n("copy")}</b> no request</span><span class="${old ? "hf-bad" : ""}"><i class="hf-copy hf-stale"></i> <b>${old}</b> no request, old price</span>`;
 }
 
 export function sayHtml(d: Day): string {
@@ -49,10 +49,10 @@ export function sayHtml(d: Day): string {
     : life === 0
       ? "The copy is kept, and checked before every use."
       : guessed
-        ? `Last-Modified says that the page last changed 10 days ago. The browser guesses that it will hold for a tenth of that, ${span(life)}.`
-        : `The copy may be shown for ${span(life)} without asking.`;
+        ? `Last-Modified says that the page last changed 10 days ago. The browser uses a lifetime of a tenth of that, ${span(life)}.`
+        : `The copy may be shown for ${span(life)} without a request.`;
   if (d.open) return `${rule} The old price was still showing at the last view of the day, <b>${span(d.worst)}</b> after the change.`;
-  return d.worst ? `${rule} The old price was last shown <b>${span(d.worst)}</b> after the change.` : `${rule} Nobody saw an old price.`;
+  return d.worst ? `${rule} The old price was last shown <b>${span(d.worst)}</b> after the change.` : `${rule} No view showed an old price.`;
 }
 
 export function render(): string {

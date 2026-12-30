@@ -19,10 +19,10 @@ export function render(): string {
     return `<rect class="tl-route${win ? " tl-on tl-win" : ""}" x="${x(a)}" y="${LINE}" width="${CELL}" height="${HIGH}"/><text class="tl-name tl-mid${win ? " tl-inv" : ""}" x="${x(a) + CELL / 2}" y="${LINE + 18}">${name}</text>`;
   }).join("");
   const mark = x(ADDRESS) + CELL / 2;
-  return `<svg viewBox="0 0 ${LEFT + 16 * CELL + 2} ${LINE + HIGH + 6}" role="img" aria-label="Rows of boxes, each row half as wide as the one above. The walk for address 5 passes route A on the whole line, B on its left half, an empty box, and stops at C. The painted line below reads B B B B C C B B A A A A D A A A.">
+  return `<svg viewBox="0 0 ${LEFT + 16 * CELL + 2} ${LINE + HIGH + 6}" role="img" aria-label="Rows of boxes, each row half as wide as the one above. The lookup of address 5 passes route A on the whole line, B on its left half, an empty box, and stops at C. The lookup table below reads B B B B C C B B A A A A D A A A.">
 <text class="tl-win-text tl-mid" x="${mark}" y="15">address ${ADDRESS}</text>
 <path class="tl-mark" d="M${mark} 21V${LINE}"/>
 ${rows}${drawn}
-<text class="tl-soft" x="${mark + 12}" y="${LINE - 8}">The same routes, painted</text>
+<text class="tl-soft" x="${mark + 12}" y="${LINE - 8}">The same routes as a lookup table</text>
 ${line}</svg>`;
 }

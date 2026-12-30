@@ -50,12 +50,12 @@ export function event(s: Story): string {
 
 const WORDS: [Fate, string, string][] = [
   ["arrives", "reaches", "reach"],
-  ["loops", "sends in circles", "send in circles"],
-  ["dropped", "sends to a dead end", "send to a dead end"],
-  ["no route", "knows no route", "know no route"],
+  ["loops", "forwards into a loop", "forward into a loop"],
+  ["dropped", "forwards towards a router without a route", "forward towards a router without a route"],
+  ["no route", "has no route", "have no route"],
 ];
 
-/** "9 routers reach New York, 1 sends in circles" */
+/** "9 routers reach New York, 1 forwards into a loop" */
 function verdict(m: Moment): string {
   const parts: string[] = [];
   for (const [fate, one, many] of WORDS) {

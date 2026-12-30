@@ -30,7 +30,7 @@ export function plotHtml(rtt: number, proto: Proto, wait: number): string {
   const ticks = [0, 100, 200, 300].map((ms) => `<path class="cp-tick" d="M${LEFT} ${f(y(ms))}H${f(right)}"/><text class="cp-ms" x="${LEFT - 5}" y="${f(y(ms) + 4)}" text-anchor="end">${ms}</text>`).join("");
   const lost = all.flatMap((d, i) => (d === null ? [i] : []));
   const gone = lost.map((i) => `<path class="cp-gone" d="M${f(x(i) - 4)} ${TOP + 2}l8 8m0 -8l-8 8"/>`).join("");
-  const words = lost.map((i) => over(x(i) + 9, TOP + 10, 63, "never came"));
+  const words = lost.map((i) => over(x(i) + 9, TOP + 10, 24, "lost"));
   const marks = all.map((d, i) => {
     if (d === null) return "";
     return `<circle class="${heard(d, wait) ? "cp-heard" : "cp-late"}" cx="${f(x(i))}" cy="${f(y(d))}" r="3.4"/>`;
@@ -52,7 +52,7 @@ export function plotHtml(rtt: number, proto: Proto, wait: number): string {
 function aria(rtt: number, proto: Proto, wait: number): string {
   const all = delays(rtt, proto);
   const came = all.filter((d) => d !== null);
-  return `Delay of each packet over ${proto.toUpperCase()}. The slowest took ${Math.round(Math.max(...came))} milliseconds${came.length < all.length ? ", and one never came" : ""}. Played ${wait} milliseconds after they were sent, ${missed(rtt, proto, wait)} are not heard.`;
+  return `Delay of each packet over ${proto.toUpperCase()}. The slowest took ${Math.round(Math.max(...came))} milliseconds${came.length < all.length ? ", and one was lost" : ""}. Played ${wait} milliseconds after they were sent, ${missed(rtt, proto, wait)} are not heard.`;
 }
 
 export function verdict(rtt: number, proto: Proto, wait: number): string {
@@ -64,7 +64,7 @@ export function verdict(rtt: number, proto: Proto, wait: number): string {
 
 export function render({ rtt, wait } = START): string {
   const panel = (proto: Proto) => `<div class="cp-panel"><p class="cp-name"><strong>${proto.toUpperCase()}</strong> <span data-part="${proto}-verdict" aria-live="polite">${verdict(rtt, proto, wait)}</span></p><div data-part="${proto}">${plotHtml(rtt, proto, wait)}</div></div>`;
-  return `<p class="cp-axis">Each dot is a packet, its height the ms until the program had it. Hollow: too late to be played.</p>
+  return `<p class="cp-axis">Each dot is a packet. Its height is the time in ms until the program had it. Hollow dots came too late to be played.</p>
 <div class="cp-panels">${panel("tcp")}${panel("udp")}</div>
 <label class="cp-slide"><span>Play each packet <output data-part="wait">${wait} ms</output> after it was sent</span><input type="range" name="cp-wait" min="0" max="${MAX_WAIT}" step="5" value="${wait}" disabled></label>
 <fieldset class="cp-trips"><legend>Round trip</legend>${RTTS.map((r) => `<label><input type="radio" name="cp-rtt" value="${r}"${r === rtt ? " checked" : ""} disabled> ${r} ms</label>`).join("")}</fieldset>`;

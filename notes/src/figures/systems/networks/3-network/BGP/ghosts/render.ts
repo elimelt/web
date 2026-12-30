@@ -1,5 +1,5 @@
 // Markup for the withdrawal figure: one row per network, one box per route it
-// goes on believing in, all on one time scale.
+// goes on using, all on one time scale.
 
 import { hunt, type Belief, type Hunt } from "./model.ts";
 
@@ -45,20 +45,20 @@ export function rowsHtml(h: Hunt): string {
 }
 
 export function axisHtml(): string {
-  const ticks = [0, 50, 100, 150].map((ms) => `<span style="left:${pct(ms / 1000)}">${ms ? ms : "you withdraw"}${ms === 50 ? " ms" : ""}</span>`).join("");
+  const ticks = [0, 50, 100, 150].map((ms) => `<span style="left:${pct(ms / 1000)}">${ms ? ms : "withdrawal"}${ms === 50 ? " ms" : ""}</span>`).join("");
   return `<div class="bg-axis" aria-hidden="true">${ticks}</div>`;
 }
 
 export function scoreHtml(h: Hunt, seed: number): string {
-  return `Run ${seed}: <b>${h.messages} messages</b>, and ${Math.round(h.settle * 1000)} ms until the last one has arrived.`;
+  return `Run ${seed}: <b>${h.messages} messages</b>, and ${Math.round(h.settle * 1000)} ms until the last one arrives.`;
 }
 
 export function render(): string {
   const h = hunt(START.others, START.rule, START.seed);
-  return `<div class="bg-set"><label>Networks besides you <input type="range" name="others" min="${FEWEST}" max="${MOST}" value="${START.others}" disabled> <output data-part="count">${START.others}</output></label>
-<label><input type="checkbox" name="rule" disabled> what a peer says is told to customers only</label></div>
+  return `<div class="bg-set"><label>Networks besides the origin <input type="range" name="others" min="${FEWEST}" max="${MOST}" value="${START.others}" disabled> <output data-part="count">${START.others}</output></label>
+<label><input type="checkbox" name="rule" disabled> routes from peers go to customers only</label></div>
 <div class="bg-rows" data-part="rows">${rowsHtml(h)}</div>
 ${axisHtml()}
 <p class="bg-score"><span data-part="score" aria-live="polite">${scoreHtml(h, START.seed)}</span> <button type="button" name="again" disabled>Run again with other delays</button></p>
-<p class="bg-note">A simulation. Each row is a network, each box the route it uses: 4 3 2 leads through 4, then 3, then 2, to you. Grey is its own link to you, and longer routes are stronger orange. In a gap it has no route. After the bar it never finds another.</p>`;
+<p class="bg-note">A simulation. Each row is a network, and each box the route it uses: 4 3 2 leads through 4, then 3, then 2, to the origin. Grey is its own link to the origin, and longer routes are stronger orange. A gap means no route, and the bar marks the loss of the last one.</p>`;
 }

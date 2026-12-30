@@ -129,16 +129,16 @@ export function verdict(s: State, run = play(s)): { lost: boolean; head: string;
     const [from, to] = run.gaps[0];
     const why =
       to >= RANGE
-        ? "Nobody has answered since."
+        ? "No server has answered since."
         : to === from
-          ? "The server is back at that very moment, too late: the laptop has to start again with a Discover."
-          : `It has had none for ${hours(to - from)} when the server is back.`;
+          ? "The server is back at the same moment, but the lease has ended and the laptop has to start again with a Discover."
+          : `It has none for ${hours(to - from)}, until a server answers its Discover.`;
     return { lost: true, head: `The laptop loses its address after ${hours(from)}.`, why };
   }
-  if (!failed) return { lost: false, head: "The laptop keeps its address.", why: "It never noticed: it had nothing to ask while the server was away." };
+  if (!failed) return { lost: false, head: "The laptop keeps its address.", why: "No Request was due while the server was down." };
   const tries = failed === 1 ? "One Request gets" : `${failed} Requests get`;
   const saved = run.tries.find((t, i) => t.by && i && !run.tries[i - 1].by);
-  if (!saved) return { lost: false, head: "The laptop keeps its address.", why: `${tries} no answer, and its lease still runs when the drawing ends.` };
+  if (!saved) return { lost: false, head: "The laptop keeps its address.", why: `${tries} no answer, and its lease still runs at the end of the 48 hours.` };
   const where = saved.by === "B" ? " at the second server" : "";
   return { lost: false, head: "The laptop keeps its address.", why: `${tries} no answer. The next, after ${hours(saved.t)}, renews the lease${where}.` };
 }

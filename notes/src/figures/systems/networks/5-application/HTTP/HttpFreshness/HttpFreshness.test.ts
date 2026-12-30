@@ -44,6 +44,6 @@ test("says when the old price outlasts the day", () => {
   assert.match(sayHtml(day("", 720)), /tenth of that, 24 hours\. The old price was still showing at the last view/);
   assert.match(sayHtml(day("max-age=31536000", 720)), /365 days .* still showing at the last view/);
   assert.match(sayHtml(day("max-age=3600", 720)), /last shown <b>42 minutes<\/b> after/);
-  assert.match(sayHtml(day("no-cache", 720)), /Nobody saw/);
+  assert.match(sayHtml(day("no-cache", 720)), /No view showed an old price/);
   assert.deepEqual([1 / 60, 1, 2].map(span), ["1 second", "1 minute", "2 minutes"]);
 });

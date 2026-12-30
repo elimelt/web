@@ -1,4 +1,4 @@
-// The table in "How long to rent for". Thirty guests an hour, evenly spaced,
+// The table in "Choosing the lease length". Thirty guests an hour, evenly spaced,
 // for ten hours a day, each there for forty minutes. A guest's phone renews at
 // half the lease and leaves without a word.
 import assert from "node:assert/strict";

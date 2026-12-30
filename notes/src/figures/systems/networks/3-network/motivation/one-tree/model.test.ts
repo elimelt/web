@@ -36,5 +36,5 @@ test("the figure is finished before any script runs", () => {
 });
 
 test("what the note says about Chicago", () => {
-  assert.match(say(NAMES.indexOf("Chicago")), /^Worst off are Atlanta and Washington, 873 km apart.*2,424 km<\/b>, 2\.8 times as far, by Indianapolis, Chicago and New York\.$/);
+  assert.match(say(NAMES.indexOf("Chicago")), /^Largest detour relative to distance: Atlanta to Washington, 873 km apart.*2,424 km<\/b>, 2\.8 times as far, through Indianapolis, Chicago and New York\.$/);
 });

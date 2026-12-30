@@ -24,7 +24,7 @@ const said = (s: string): string => esc(s).replace(/\u2026[0-9a-f:]+/g, '<span c
 
 const secs = (ms: number) => (ms / 1000).toFixed(3);
 
-// How long the entry has before its next change, in the host's own words.
+// How long the entry has before its next change, in words.
 function clock(seg: Segment, h: Host, e: Entry): string {
   const n = seg.nodes[h];
   const left = (ms: number) => `${Math.max(0, Math.ceil(ms / 1000))}s`;
@@ -73,7 +73,7 @@ export interface Line {
 }
 
 export function logHtml(lines: Line[]): string {
-  if (!lines.length) return `<p class="arp-hint">The tables are empty. Send the first frame.</p>`;
+  if (!lines.length) return `<p class="arp-hint">The tables are empty, and no frame has been sent.</p>`;
   return lines
     .slice(-60)
     .map((l) => `<p class="arp-l arp-l-${l.kind}">${l.kind === "cmd" ? "<span class=\"arp-prompt\">$</span> " : ""}${l.html}</p>`)
@@ -112,7 +112,7 @@ export function render(props: Props = {}): string {
     `<div class="arp-term">`,
     `<div class="arp-log" data-part="log" role="log" aria-live="polite">${logHtml(lines)}</div>`,
     `<form class="arp-form"><span class="arp-prompt" aria-hidden="true">$</span><input class="arp-in" type="text" name="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="console command" placeholder="laptop ping printer" disabled><button class="arp-btn arp-run" type="submit" name="run" disabled>run</button><button class="arp-btn" type="button" name="reset" disabled>reset</button></form>`,
-    `<div class="arp-chips"><span class="arp-try">try</span>${chips}</div>`,
+    `<div class="arp-chips"><span class="arp-try">examples</span>${chips}</div>`,
     `</div>`,
     `</div>`,
   ].join("");
