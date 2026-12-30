@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GAP, SPAN, boards, links, order, place, range, recorded, run, solved, story, type Board, type Rule, type RunName } from "./model.ts";
+import { GAP, SPAN, boards, links, opening, order, place, range, recorded, run, solved, story, type Board, type Rule, type RunName } from "./model.ts";
 import { render, ONE_LINE } from "./render.ts";
 
 const RUNS: RunName[] = ["checked", "local", "anywhere"];
@@ -46,9 +46,14 @@ test("one wrong read is the best that can be done where no order exists", () => 
   assert.equal(fewest(boards("anywhere", "own")[0], "own"), 1);
 });
 
-test("every figure opens with exactly one wrong read", () => {
+test("the middle of the bars leaves exactly one wrong read", () => {
   for (const [name, rule] of [["checked", "clock"], ["local", "clock"], ["anywhere", "own"], ["anywhere", "each"]] as const)
     assert.equal(boards(name, rule).reduce((n, b) => n + story(b).wrong.length, 0), 1, `${name} ${rule}`);
+});
+
+test("a figure opens with every read right wherever that is possible", () => {
+  const wrong = (n: RunName, r: Rule) => opening(n, r).reduce((k, b) => k + story(b).wrong.length, 0);
+  assert.deepEqual([wrong("checked", "clock"), wrong("local", "clock"), wrong("local", "own"), wrong("anywhere", "own"), wrong("anywhere", "each")], [0, 1, 0, 1, 0]);
 });
 
 test("the arrangements the text shows are allowed and right", () => {
@@ -85,7 +90,7 @@ test("only Ana's read has to leave its bar in the local run", () => {
   assert.deepEqual(out.map((o) => `${o.who} ${o.kind}`), ["Ana saw"]);
 });
 
-test("from the opening of the local run, only Ana's read can be moved to put it right", () => {
+test("from the log order in the local run, only Ana's read can be moved to put it right", () => {
   const [b] = boards("local", "own");
   const works = new Set<string>();
   for (const o of b.ops)
@@ -101,7 +106,7 @@ test("from the opening of the local run, only Ana's read can be moved to put it 
   assert.deepEqual(b.ops.filter((o) => Math.abs(b.at[o.id] - d.at[o.id]) > 0.2).map((o) => o.id), [1]);
 });
 
-test("the shared runs open in the order the text starts from", () => {
+test("the shared runs start from the order of the bars or the log", () => {
   const opens = (n: RunName, r: Rule) => order(boards(n, r)[0]).map((o) => `${o.who} ${o.kind}`);
   assert.deepEqual(opens("checked", "clock"), ["Ben saw", "Ana set", "Cleo set", "Ben saw"]);
   assert.deepEqual(opens("local", "clock"), opens("local", "own"));

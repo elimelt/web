@@ -108,7 +108,7 @@ export function apply(old: Store, id: number, op: Op): { store: Store; step: Ste
     e.files.push(name);
     step.written = size(e.memory);
     e.memory = [];
-    step.text = `The memory became ${name}, and the row names it.`;
+    step.text = `The memory was written out as ${name}, and the row now names it.`;
   } else if (op === "split") {
     // Halve by bytes, at the end of a row.
     const cells = [...inEntry(s, e), ...e.memory];
@@ -123,7 +123,7 @@ export function apply(old: Store, id: number, op: Op): { store: Store; step: Ste
     e.memory = e.memory.filter((c) => has(s, e, c));
     s.entries.splice(i, 0, left);
     chosen = left.id;
-    step.text = `One row became two, and both name ${list(e.files)}.`;
+    step.text = `One row was split into two, and both name ${list(e.files)}.`;
   } else if (op === "crash") {
     const dead = e.server;
     s.servers = s.servers.filter((x) => x !== dead);
@@ -137,7 +137,7 @@ export function apply(old: Store, id: number, op: Op): { store: Store; step: Ste
     }
     s.servers.push(s.nextServer++);
     const to = [...went].sort((a, b) => a - b);
-    step.text = `Server ${dead} is gone. ${moved.length === 1 ? "Its tablet" : `Its ${moved.length} tablets`} went to server${to.length > 1 ? "s" : ""} ${list(to)}.`;
+    step.text = `Server ${dead} crashed. ${moved.length === 1 ? "Its tablet" : `Its ${moved.length} tablets`} moved to server${to.length > 1 ? "s" : ""} ${list(to)}.`;
   } else {
     const cells = inEntry(s, e);
     step.read = size(cells);
@@ -148,7 +148,7 @@ export function apply(old: Store, id: number, op: Op): { store: Store; step: Ste
     e.files = [name];
     s.dead = before.filter((f) => !s.entries.some((x) => x.files.includes(f)));
     const kept = before.filter((f) => !s.dead.includes(f));
-    step.text = `The tablet is now ${name} alone. ${kept.length ? `Another row still names ${list(kept)}.` : `No row names ${list(before)}, so ${before.length > 1 ? "they" : "it"} can go.`}`;
+    step.text = `The tablet's only file is now ${name}. ${kept.length ? `Another row still names ${list(kept)}.` : `No row names ${list(before)}, so ${before.length > 1 ? "they are" : "it is"} deleted.`}`;
   }
   return { store: s, step, chosen };
 }

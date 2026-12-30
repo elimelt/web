@@ -22,7 +22,7 @@ export function rowsHtml(name: string): string {
 }
 
 export function noteHtml(name: string): string {
-  return name === "" ? "A server needs a name." : OLD.includes(name) ? `${esc(name)} is already there.` : "";
+  return name === "" ? "Enter a name." : OLD.includes(name) ? `${esc(name)} is already in the cluster.` : "";
 }
 
 export function render(): string {

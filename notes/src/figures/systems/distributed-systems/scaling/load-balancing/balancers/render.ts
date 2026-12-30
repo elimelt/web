@@ -75,8 +75,8 @@ const about = (n: number): number => (n < 10 ? Math.round(n) : n < 50 ? Math.rou
 
 export function verdict(report: number): string {
   const n = pays(report);
-  if (n === null) return "Up to 100 balancers, the reports <b>never pay</b>.";
-  return `Going by the reports pays from about <b>${about(n)} balancers</b>.`;
+  if (n === null) return "Up to 100 balancers, own counts give the <b>lowest mean time</b>.";
+  return `From about <b>${about(n)} balancers</b>, reports with two servers compared are better than own counts.`;
 }
 
 export const every = (report: number): string => `${REPORTS[report]} service time${REPORTS[report] === 1 ? "" : "s"}`;

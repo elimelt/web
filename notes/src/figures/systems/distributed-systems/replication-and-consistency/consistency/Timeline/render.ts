@@ -1,7 +1,7 @@
 // Markup for a run: one row per client with a bar for each operation, a knob
 // at the instant it is given, and the shared value those instants produce.
 
-import { SPAN, boards, clients, range, story, type Board, type Op, type Rule, type RunName } from "./model.ts";
+import { SPAN, clients, opening, range, story, type Board, type Op, type Rule, type RunName } from "./model.ts";
 
 const ROW = 52;
 const BAR = 19;
@@ -39,7 +39,7 @@ export function look(b: Board, o: Op): Look {
   };
 }
 
-const say = (o: Op): string => `${o.kind} ${o.place}`;
+const say = (o: Op): string => `${o.kind === "set" ? "write" : "read"} ${o.place}`;
 
 export const label = (b: Board, o: Op): string => `${o.who} ${say(o)}, at ${b.at[o.id].toFixed(0)} ms`;
 
@@ -73,7 +73,7 @@ export function boardHtml(b: Board, i: number, rule: Rule, live: boolean): strin
   });
   const h = height(b);
   const ticks = [0, 10, 20, 30, 40, 50].map((t) => `<span style="left:${pct(t)}">${t}${t === 50 ? "<i> ms</i>" : ""}</span>`).join("");
-  return `${b.whose ? `<p class="ex-whose">${b.whose}’s timeline</p>` : ""}<div class="ex-board" data-board="${i}">
+  return `${b.whose ? `<p class="ex-whose">${b.whose}’s order</p>` : ""}<div class="ex-board" data-board="${i}">
 <div class="ex-names" style="height:${h + 30}px">${names.map((n, r) => `<span style="top:${r * ROW + BAR - 7}px">${n}</span>`).join("")}<span style="top:${h + 6}px">place</span></div>
 <div class="ex-plot" data-part="plot" style="height:${h + 48}px">${parts.join("\n")}
 <div class="ex-strip" data-part="strip" style="top:${h}px">${stripHtml(b)}</div>
@@ -84,21 +84,21 @@ export function boardHtml(b: Board, i: number, rule: Rule, live: boolean): strin
 export function sayHtml(bs: Board[]): string {
   const wrong = bs.flatMap((b) => {
     const s = story(b);
-    return s.wrong.map((o) => `${b.whose && bs.length > 1 ? `On ${b.whose}’s timeline, ` : ""}${o.who} saw ${o.place} when it was ${s.was[o.id]}.`);
+    return s.wrong.map((o) => `${b.whose && bs.length > 1 ? `In ${b.whose}’s order, ` : ""}${o.who} read ${o.place}, but the value at that instant was ${s.was[o.id]}.`);
   });
   if (wrong.length) return `<b class="ex-no">×</b> ${wrong.slice(0, 2).join(" ")}`;
-  const ends = bs.length > 1 ? ` The timelines end at ${bs.map((b) => `${story(b).spells.at(-1)!.place} for ${b.whose}`).join(" and ")}.` : "";
-  return `<b class="ex-yes">Every read is right.</b>${ends}`;
+  const ends = bs.length > 1 ? ` ${bs.map((b) => `${b.whose}’s order ends with ${story(b).spells.at(-1)!.place}`).join(", ")}.` : "";
+  return `<b class="ex-yes">Every read is correct.</b>${ends}`;
 }
 
 const WORDS: Record<RunName, { legend: string; rules: Partial<Record<Rule, string>> }> = {
   checked: { legend: "", rules: {} },
-  local: { legend: "An instant may go", rules: { clock: "within its bar", own: "anywhere, in its client’s order" } },
-  anywhere: { legend: "Explain it with", rules: { own: "one timeline for all", each: "a timeline each" } },
+  local: { legend: "Each instant is", rules: { clock: "within its bar", own: "anywhere, in its client’s order" } },
+  anywhere: { legend: "Operations are in", rules: { own: "one order for all", each: "one order per client" } },
 };
 
 export function render(name: RunName, rules: Rule[], caption = ""): string {
-  const bs = boards(name, rules[0]);
+  const bs = opening(name, rules[0]);
   const w = WORDS[name];
   const choice =
     rules.length > 1

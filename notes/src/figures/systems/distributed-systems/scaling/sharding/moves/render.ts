@@ -23,8 +23,8 @@ export function barHtml(n: number, m: number): string {
   // The label stands on the side of the mark that has room for it.
   const side = l > KEYS / 2 ? `right:${(100 - +pct(l)).toFixed(2)}%` : `left:${pct(l)}%`;
   const mark = n === m ? "" : `<em style="left:${pct(l)}%"></em>`;
-  const label = n === m ? "" : `<span style="${side}">${Math.round((l / KEYS) * 100)}% would be enough</span>`;
-  return `<div class="sm-bar" role="img" aria-label="${pct(c)}% of the keys change server, ${pct(l)}% would be enough"><i style="width:${pct(c)}%"></i>${mark}</div><p class="sm-least" aria-hidden="true">${label}</p><p class="sm-words">${words}</p>`;
+  const label = n === m ? "" : `<span style="${side}">${Math.round((l / KEYS) * 100)}% is the minimum</span>`;
+  return `<div class="sm-bar" role="img" aria-label="${pct(c)}% of the keys change server, ${pct(l)}% is the minimum"><i style="width:${pct(c)}%"></i>${mark}</div><p class="sm-least" aria-hidden="true">${label}</p><p class="sm-words">${words}</p>`;
 }
 
 const stepper = (name: string, label: string, value: number): string =>

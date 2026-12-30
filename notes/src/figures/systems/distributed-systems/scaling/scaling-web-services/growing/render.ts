@@ -74,7 +74,7 @@ function copied(): string {
 <rect class="ws-only" x="${x + 10}" y="90" width="140" height="38" rx="3"/>${text(x + 18, 105, "signed in", "ws-name")}${text(x + 18, 121, who)}
 <rect class="ws-only" x="${x + 10}" y="134" width="140" height="50" rx="3"/>${text(x + 18, 149, "database", "ws-name")}${reviews.map((r, i) => text(x + 18, 164 + i * 14, r)).join("")}`;
   const arrow = (x: number, y0: number, y1: number): string => `<path class="ws-arrow" d="M${x} ${y0}V${y1 - 1}m-3.5 -4.5l3.5 4.5l3.5 -4.5"/>`;
-  return `<svg viewBox="0 0 ${W} 234" role="img" aria-label="Two machines, each with a program, a list of who is signed in and a database. A reader signs in and posts a review on the first. The next request reaches the second, which knows neither the reader nor the review.">
+  return `<svg viewBox="0 0 ${W} 234" role="img" aria-label="Two machines, each with a program, a list of who is signed in and a database. A reader signs in and posts a review on the first. The next request reaches the second, which has neither the sign-in nor the review.">
 ${text(0, 11, "1. sign in, post a review")}${arrow(80, 18, 46)}${text(W, 11, "2. open the trail again", "", true)}${arrow(260, 18, 46)}
 ${box(0, "reader 7", ["Ridge Loop, 12 km", "“Bridge is out”"])}${box(180, "nobody", ["Ridge Loop, 12 km"])}
 ${arrow(260, 196, 216)}${text(W, 231, "“Please sign in. No reviews yet.”", "ws-over", true)}</svg>`;
@@ -84,9 +84,9 @@ const pair = (a: [string, string], b: [string, string]): string =>
   `<div class="ws-pair">${[a, b].map(([title, svg]) => `<div><p class="ws-title">${title}</p>${svg}</div>`).join("")}</div>`;
 
 const key = (...items: [string, string][]): string => `<p class="ws-key">${items.map(([cls, s]) => `<span><i class="${cls}"></i> ${s}</span>`).join(" ")}</p>`;
-const ONLY: [string, string] = ["ws-k-only", "must not be lost"];
-const AGAIN: [string, string] = ["ws-k-cache", "can be made again"];
-const NOTHING: [string, string] = ["ws-k-front", "nothing kept"];
+const ONLY: [string, string] = ["ws-k-only", "lasting state"];
+const AGAIN: [string, string] = ["ws-k-cache", "copies of database rows"];
+const NOTHING: [string, string] = ["ws-k-front", "no lasting state"];
 
 function edge(): string {
   const most = Math.max(...trips.map(ms));

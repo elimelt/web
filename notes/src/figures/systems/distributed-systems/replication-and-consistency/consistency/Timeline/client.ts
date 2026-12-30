@@ -2,14 +2,14 @@
 // Knobs, stems and ties are moved in place, so that a drag keeps its element.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { SPAN, boards, place, range, solved, story, type Rule, type RunName } from "./model.ts";
+import { SPAN, opening, place, range, story, type Rule, type RunName } from "./model.ts";
 import { boardHtml, label, look, sayHtml, stripHtml } from "./render.ts";
 
 define("consistency-run", (root) => {
   const name = root.dataset.run as RunName;
   const holder = part(root, "boards");
   let rule = root.dataset.rule as Rule;
-  let bs = boards(name, rule);
+  let bs = opening(name, rule);
   let drag: { board: number; id: number; grab: number } | null = null;
 
   const boardEl = (i: number) => holder.querySelector<HTMLElement>(`[data-board="${i}"]`)!;
@@ -100,7 +100,7 @@ define("consistency-run", (root) => {
   const setRule = (next: Rule) => {
     // Every rule starts from its own opening, the state the text describes.
     rule = next;
-    bs = boards(name, rule);
+    bs = opening(name, rule);
     build();
   };
 
@@ -112,16 +112,12 @@ define("consistency-run", (root) => {
   enable(root);
   build();
   return {
-    /** "own" or "each" picks a rule; "own solved" also arranges the instants. */
+    /** "own" or "each" picks a rule. */
     apply(state) {
-      const [next, how] = state.split(" ") as [Rule, string?];
+      const next = state as Rule;
       const radio = root.querySelector<HTMLInputElement>(`input[value="${next}"]`);
       if (radio) radio.checked = true;
       setRule(next);
-      if (how) {
-        bs = solved(name, rule) ?? bs;
-        build();
-      }
     },
   };
 });

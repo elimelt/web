@@ -1,4 +1,4 @@
-// Browser side: a decision fills in the rest of its log.
+// Browser side: a decision redraws its log.
 
 import { define, enable, part } from "#lib/figure.ts";
 import type { Choice, Log } from "./model.ts";

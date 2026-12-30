@@ -22,7 +22,7 @@ export function outcome(rule: Rule, steps: Record<Phone, Step[]>) {
   return {
     copies: { Iris: copyHtml(m.Iris.cells()), Omar: copyHtml(m.Omar.cells()) } as Record<Phone, string>,
     same,
-    verdict: same ? "Both phones show the same text." : "The phones show different texts, and neither knows.",
+    verdict: same ? "Both phones show the same text." : "The phones show different texts.",
   };
 }
 
@@ -30,12 +30,12 @@ export function render(rule: Rule, scene: string): string {
   const steps = SCENES[scene];
   const o = outcome(rule, steps);
   const phone = (p: Phone) => `<div class="tp-phone">
-    <label><b class="${p.toLowerCase()}-name">${p}</b> types, offline
+    <label><b class="${p.toLowerCase()}-name">${p}</b> edits offline
       <input name="${p}" value="${esc(alone(BASE, steps[p]))}" maxlength="48" autocomplete="off" autocapitalize="off" spellcheck="false" disabled></label>
-    <p class="tp-after">${p}’s phone, after hearing ${p === "Iris" ? "Omar" : "Iris"}’s edits</p>
+    <p class="tp-after">${p}’s phone, after receiving ${p === "Iris" ? "Omar" : "Iris"}’s edits</p>
     <p class="tp-copy" data-part="copy${p}">${o.copies[p]}</p>
   </div>`;
-  const key = `<p class="tp-key"><span class="iris">typed by Iris</span> <span class="omar">typed by Omar</span>${rule === "positions" ? "" : ` <del class="gone">deleted, but kept in the set</del>`}</p>`;
+  const key = `<p class="tp-key"><span class="iris">typed by Iris</span> <span class="omar">typed by Omar</span>${rule === "positions" ? "" : ` <del class="gone">deleted, kept as a tombstone</del>`}</p>`;
   return `<div class="tp-phones">${PHONES.map(phone).join("")}</div>
   ${key}
   <p class="tp-verdict${o.same ? "" : " tp-differ"}" data-part="verdict" aria-live="polite">${o.verdict}</p>`;

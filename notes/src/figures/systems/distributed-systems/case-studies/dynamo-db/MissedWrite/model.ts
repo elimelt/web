@@ -44,5 +44,5 @@ export function parse(state: string): Up {
   return { write: up(w), read: up(r) };
 }
 
-/** What the page opens with: B was down for the write and is back for the read. */
-export const OPENING: Up = parse("write B / read");
+/** What the page opens with: A and B were down for the write and are back for the read, which can miss it. */
+export const OPENING: Up = parse("write AB / read");

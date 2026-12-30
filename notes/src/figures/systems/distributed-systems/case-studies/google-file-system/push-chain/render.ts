@@ -13,7 +13,7 @@ export function plotHtml(way: Way): string {
     .join("");
   const ticks = [0, 80, 160, 240].map((t) => `<span style="left:${pct(t)}%">${t}</span>`).join("");
   return `${rows}<div class="pc-row pc-axis"><span>milliseconds</span><div class="pc-track">${ticks}</div></div>
-<p class="pc-says">All three have it after ${Math.round(finish(way))} ms.</p>`;
+<p class="pc-says">All three replicas have the megabyte after ${Math.round(finish(way))} ms.</p>`;
 }
 
 export function render(): string {

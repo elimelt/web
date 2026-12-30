@@ -47,7 +47,7 @@ test("the states the text describes", () => {
   assert.equal(words("check+id+last+quit").tone, "bad");
 });
 
-test("only the checksum and the id together answer the page's question", () => {
+test("both the checksum and the id are needed to return every word once from every copy", () => {
   const words = RECORDS.map(([, w]) => w).sort().join();
   const { copies } = appendAll(START);
   const enough = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => LINES.filter((_, i) => k & (1 << i)))
@@ -68,8 +68,8 @@ test("with retries the full program returns every word once, in one order, whate
   }
 });
 
-test("the page's first drawing is the opening state", () => {
+test("the page's first drawing is the full program on the opening file", () => {
   const html = render();
-  assert.match(html, /cut off/);
+  assert.match(html, /once each and in the same order/);
   assert.equal(html.match(/class="rb-fault"/g)?.length, START.length);
 });

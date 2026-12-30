@@ -39,7 +39,7 @@ export function servers(s: State): string {
 
 const boardText = (s: State): string => {
   const age = AGES[s.age];
-  if (COMPARE[s.compare] === 1) return "No counts are read";
+  if (COMPARE[s.compare] === 1) return "No counts are used";
   if (!age) return "Counts always current";
   return age >= 5 ? "Counts copied at each line" : `Counts copied every ${age === 1 ? "service time" : `${age} service times`}`;
 };
@@ -88,7 +88,7 @@ export function verdict(s: State): string {
   const v = mean(s);
   const blind = data.means[0][0][0];
   const beside = COMPARE[s.compare] === 1 ? "" : `, against ${plain(blind)} for a random server`;
-  const best = lowest(s) ? ` <span class="ag-best">No other number does better here.</span>` : "";
+  const best = lowest(s) ? ` <span class="ag-best">No other number gives a lower mean.</span>` : "";
   return `<b>${plain(v)}</b> service times on average${beside}.${best}`;
 }
 
@@ -97,7 +97,7 @@ export const ageText = (i: number): string => (AGES[i] ? `${AGES[i]} service tim
 
 export function render(): string {
   const key = `<span><i class="ag-none"></i>none</span>` + STEPS.map((s, i) => `<span><svg class="ag-chip" viewBox="0 0 10 10" aria-hidden="true"><path class="ag-h${i}" d="M0 5h10"/></svg>${i === 0 ? "1 request" : i === STEPS.length - 1 ? `${s} or more` : i === 1 ? "2 to 3" : `${s} to ${STEPS[i + 1] - 1}`}</span>`).join("");
-  return `<div class="ag-two"><div class="ag-left"><p class="ag-title">What the servers hold</p><div data-part="servers">${servers(START)}</div><p class="ag-key">${key}</p></div>
+  return `<div class="ag-two"><div class="ag-left"><p class="ag-title">Requests held by each server</p><div data-part="servers">${servers(START)}</div><p class="ag-key">${key}</p></div>
 <div class="ag-right"><p class="ag-title">Mean time from arrival to answer, in service times (log scale)</p><div data-part="curves" class="ag-curves">${curves(START)}</div>
 <label><span>Servers compared</span><input type="range" name="compare" min="0" max="${COMPARE.length - 1}" value="${START.compare}" aria-valuetext="${compareText(START.compare)}" disabled><output data-part="compare-out">${compareText(START.compare)}</output></label>
 <label><span>Counts copied every</span><input type="range" name="age" min="0" max="${AGES.length - 1}" value="${START.age}" aria-valuetext="${ageText(START.age)}" disabled><output data-part="age-out">${ageText(START.age)}</output></label></div></div>

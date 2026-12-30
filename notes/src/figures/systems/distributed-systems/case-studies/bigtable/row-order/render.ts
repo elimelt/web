@@ -14,13 +14,13 @@ function strip(places: readonly Place[]): string {
   return `<span class="bo-strip" aria-hidden="true">${boxes}${ticks}</span>`;
 }
 
-const inTablets = (p: readonly Place[]): string => (p.length ? `in ${tabletsOf(p).size} of ${TABLETS} tablets` : "nowhere");
+const inTablets = (p: readonly Place[]): string => (p.length ? `in ${tabletsOf(p).size} of ${TABLETS} tablets` : "in no tablet");
 
 export function stripsHtml(o: Outcome): string {
   const back = o.domain.split(".").reverse().join(".");
   const row = (what: string, name: string, p: readonly Place[]) =>
     `<div class="bo-row"><p><span>${what}</span> <code>${esc(name)}</code><strong>${inTablets(p)}</strong></p>${strip(p)}</div>`;
-  return row("As written", `…${o.domain}/…`, o.written) + row("Turned around", `${back}…`, o.turned);
+  return row("As written", `…${o.domain}/…`, o.written) + row("Host reversed", `${back}…`, o.turned);
 }
 
 export const answer = (o: Outcome): string => (!o.domain ? "Type a domain." : o.pages.length ? `${count(o.pages.length)} page${o.pages.length > 1 ? "s" : ""}` : "no page in the table");

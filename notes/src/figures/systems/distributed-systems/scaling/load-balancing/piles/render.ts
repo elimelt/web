@@ -38,7 +38,7 @@ export function caption(i: number, sent: number): string {
 
 export function render(): string {
   const panels = RUNS.map(
-    (r, i) => `<div class="pl-panel pl-${r.looks}"><p class="pl-head"><span>Each takes ${r.name}</span><span data-part="caption${i}">${caption(i, START)}</span></p><div data-part="sky${i}">${skyline(i, START)}</div></div>`,
+    (r, i) => `<div class="pl-panel pl-${r.looks}"><p class="pl-head"><span>Each goes to ${r.name}</span><span data-part="caption${i}">${caption(i, START)}</span></p><div data-part="sky${i}">${skyline(i, START)}</div></div>`,
   ).join("");
   return `<div class="pl-panels">${panels}</div>
 <label class="pl-send"><span><b data-part="sent">${count(START)}</b> requests sent, an even share is <span data-part="fair">${START / SERVERS}</span> <i class="pl-dash"></i></span><input type="range" name="many" min="${STEP}" max="${MOST}" step="${STEP}" value="${START}" aria-label="Requests sent" disabled></label>`;
