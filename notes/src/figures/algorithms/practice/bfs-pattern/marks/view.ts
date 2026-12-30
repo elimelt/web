@@ -58,11 +58,11 @@ const puzzleHtml = (p: Puzzle): string => {
     .join("");
   const h = p.rows.length * U + 2;
   return `<div class="vm-puzzle" data-part="${p.id}-row"><p class="vm-text">${p.text}</p>
-<div class="vm-row"><div><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="The puzzle’s cells, each with the number of vertices the search made of it" data-part="${p.id}-svg">${gridSvg(p, shown)}</svg></div>
+<div class="vm-row"><div><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="The puzzle’s cells, each with its number of vertices when the search ended" data-part="${p.id}-svg">${gridSvg(p, shown)}</svg></div>
 <div><fieldset><legend>Mark the cell and</legend>${radios}</fieldset>
 <p class="vm-answer" aria-live="polite" data-part="${p.id}-answer">${answerHtml(p, shown)}</p></div></div></div>`;
 };
 
 export const render = (): string =>
   `${PUZZLES.map(puzzleHtml).join("\n")}
-<p class="vm-legend"><i>3</i> vertices made of this cell by the end of the search</p>`;
+<p class="vm-legend"><i>3</i> number of vertices at this cell when the search ended</p>`;

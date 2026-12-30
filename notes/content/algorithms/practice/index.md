@@ -29,5 +29,5 @@ The wording of an interview or contest problem usually indicates which algorithm
 
 ## Patterns
 
-- **[[algorithms/practice/sliding-window|Sliding window pattern]]**: two pointers that only move forward, the condition under which they give the correct answer, and nine example problems. The plain loop fails on five of them, and the note gives another method for each. It requires no other note.
-- **[[algorithms/practice/bfs-pattern|Breadth-first search pattern]]**: modeling a puzzle as a graph. In a maze with a locked door, a vertex has to hold the position and whether the key is held. One function solves the maze, the 8-puzzle and a maze with breakable walls. Read **[[algorithms/graphs/BFS|Breadth-first search]]** first.
+- **[[algorithms/practice/sliding-window|Sliding window pattern]]**: two pointers that only move forward, the conditions under which they give the correct answer, and other methods for the five of nine example problems on which they fail.
+- **[[algorithms/practice/bfs-pattern|Breadth-first search pattern]]**: modeling a puzzle as a state graph, and what a vertex has to contain. One search function solves a maze with a locked door, a maze with breakable walls and the 8-puzzle. Read **[[algorithms/graphs/BFS|Breadth-first search]]** first.
