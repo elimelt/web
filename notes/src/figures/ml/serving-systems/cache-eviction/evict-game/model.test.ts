@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import data from "./data.json" with { type: "json" };
 import { BEST, REQUESTS, ROOM, board, by, ideal, longestSilent, reused, total } from "./model.ts";
-import { LRU, render, rowsHtml, statusHtml } from "./render.ts";
+import { LRU, namesHead, render, rowsHtml, statusHtml } from "./render.ts";
 
 /** Plays every possible game. */
 function everyGame(drops: string[] = []): number[] {
@@ -38,11 +38,13 @@ test("a drop that isn't on offer changes nothing", () => assert.deepEqual(board(
 test("the figure starts on the finished LRU replay", () => {
   assert.match(render(), /LRU: 2k of 25k tokens reused.*The optimal choice reuses 8k/);
   assert.ok(!render().includes("more prompts to come"));
+  assert.ok(!render().includes("idle for"));
 });
 
 test("the first board of your own offers a choice", () => {
   const b = board([]);
   assert.ok(b.choices.length > 1);
   assert.match(statusHtml(b, "own"), /Choose one to evict/);
+  assert.match(namesHead(b), /idle for/);
   assert.match(rowsHtml(b), /11 more prompts to come/);
 });

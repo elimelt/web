@@ -3,7 +3,7 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { board, by, ideal, longestSilent } from "./model.ts";
-import { type By, rowsHtml, statusHtml } from "./render.ts";
+import { type By, namesHead, rowsHtml, statusHtml } from "./render.ts";
 
 define("evict-game", (root) => {
   const rows = part(root, "rows");
@@ -14,6 +14,7 @@ define("evict-game", (root) => {
   const draw = () => {
     const b = board(drops);
     part(root, "status").innerHTML = statusHtml(b, who);
+    part(root, "names").textContent = namesHead(b);
     rows.innerHTML = rowsHtml(b);
     again.hidden = drops.length === 0;
     again.textContent = b.over ? "Choose the evictions" : "Start over";

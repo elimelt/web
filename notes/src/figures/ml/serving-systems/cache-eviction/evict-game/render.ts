@@ -23,6 +23,9 @@ export function statusHtml(b: Board, who: By): string {
   return `<b>${NAME[who]}: ${mine}k of ${SENT}k tokens reused.</b> ${others[who]}`;
 }
 
+/** Heads the first column, which has sizes and times only while there is a choice. */
+export const namesHead = (b: Board): string => (b.over ? "conversation" : "size, idle for");
+
 /** A conversation's length at the end of a stay. */
 const sizeIn = (s: Stay): number => REQUESTS.filter((r, k) => r.who === s.who && k >= s.from && k <= s.to - (s.dropped ? 1 : 0)).at(-1)!.size;
 
@@ -59,7 +62,7 @@ export function rowsHtml(b: Board): string {
 export function render(): string {
   const b = board(by(longestSilent));
   return `<p class="eg-status" data-part="status" aria-live="polite">${statusHtml(b, "silent")}</p>
-<p class="eg-head" aria-hidden="true"><span>size, idle for</span><span>prompts in order, in thousand tokens</span></p>
+<p class="eg-head" aria-hidden="true"><span data-part="names">${namesHead(b)}</span><span>prompts in order, in thousand tokens</span></p>
 <div class="eg-board" data-part="rows" style="--n:${N}">${rowsHtml(b)}</div>
 <p class="eg-foot"><span class="eg-key"><i class="eg-computed"></i> computed <i class="eg-reused"></i> reused <i class="eg-held"></i> in memory, thicker for more tokens <i class="eg-x">×</i> evicted</span><button type="button" name="again" hidden>Choose the evictions</button></p>`;
 }
