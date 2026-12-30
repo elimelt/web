@@ -1,6 +1,6 @@
 // Five estimators judge the better and the worse model on the same recorded
-// logs: its mean estimate on logs with no informative row, and how often its advice is right over
-// all logs. data.json is made from gain.py's results by figure_data.py.
+// logs: the mean estimate on logs with no informative row, and how often the
+// sign is right over all logs. data.json is made from gain.py's results by figure_data.py.
 
 import { count } from "#lib/format.ts";
 import data from "./data.json" with { type: "json" };
@@ -32,7 +32,7 @@ const ROWS: [string, string, string][] = [
   ["snips", "SNIPS", "missing rows resemble the rest"],
   ["dm", "Direct method", "rewards are predicted"],
   ["dr", "Doubly robust", "predictions corrected by the log"],
-  ["differ", "SNIPS, differing rows", "no estimate if rows are missing"],
+  ["differ", "SNIPS, differing rows", "needs an informative row"],
 ];
 
 /** Logs in 100 with the right advice, the wrong one and none; they add up to 100. */
