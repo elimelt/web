@@ -1,4 +1,4 @@
-// wait <questions> [resolver]: three ways for a program to wait for an answer, in turn. One line of JSON each.
+// wait <questions> <resolver>: three ways for a program to wait for an answer, in turn. One line of JSON each.
 // One DNS question at a time goes out over eth0, whose card really interrupts. Nothing on eth0 is changed: SO_BUSY_POLL
 // belongs to this program's socket. The program is pinned to CPU 1; the card's interrupt goes to another CPU.
 #define _GNU_SOURCE
@@ -36,7 +36,8 @@ static int ask(const char *resolver, int busy_us)   // a socket of its own for e
 
 int main(int argc, char **argv)
 {
-	int n = argc > 1 ? atoi(argv[1]) : 1000; const char *resolver = argc > 2 ? argv[2] : "203.0.113.53";
+	if (argc < 3) errx(1, "usage: wait <questions> <resolver>");
+	int n = atoi(argv[1]); const char *resolver = argv[2];
 	enum { SLEEP, POLL, SPIN, WAYS }; const char *name[] = { "sleep", "busy_poll", "spin" };
 	int s[] = { ask(resolver, 0), ask(resolver, 1000), ask(resolver, 0) };
 	cpu_set_t set; CPU_ZERO(&set); CPU_SET(1, &set); sched_setaffinity(0, sizeof set, &set); mlockall(MCL_CURRENT | MCL_FUTURE);

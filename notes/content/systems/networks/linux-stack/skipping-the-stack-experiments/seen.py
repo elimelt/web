@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """What each way out of the receive path leaves undone, by sending the same few
 packets at every exit and looking where they left a trace. Counts, not times.
-    ./setup.sh plain; ./seen.py <build dir> > seen.jsonl
-After ./setup.sh without "plain", sk1 is polled every 100 us and UDP_GRO has several packets to merge:
-    ./setup.sh; ./seen.py <build dir> recv_gro > seen-merged.jsonl"""
+    ./setup.sh; ./seen.py <build dir> > seen.jsonl"""
 import json, os, re, select, socket, struct, subprocess as sp, sys, time
 
 NS = os.environ.get("NS", "skip"); B = os.path.abspath(sys.argv[1]); PORT = 9000; N = 100
-EXITS = sys.argv[2:] or "none xdp_drop tc_drop raw_drop input_drop sock_filter xsk recv recvmmsg recv_gro".split()
+EXITS = sys.argv[2:] or "none xdp_drop tc_drop raw_drop input_drop sock_full xsk recv recvmmsg recv_gro".split()
 
 def enter(ns):
     fd = os.open(f"/run/netns/{NS}-{ns}", os.O_RDONLY)
@@ -50,6 +48,9 @@ for turn, x in enumerate(EXITS):
     for probe, frames in PROBES.items():
         hold = sp.Popen([f"{B}/ladder", "recv" if x == "none" else x, "hold"], cwd=B, stdin=sp.PIPE, stdout=sp.PIPE, text=True) if x != "none" else None
         if hold: assert hold.stdout.readline() == "ready\n", x
+        if x == "sock_full":             # fill its queue first
+            for f in PROBES["plain"][:8]: tx.send(f)
+            time.sleep(0.1)
         # What tcpdump opens: a packet socket for every protocol on this device.
         tap = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)); tap.bind(("sk1", 3)); tap.setsockopt(1, 8, 1 << 22)
         a, la = nstat(), link()

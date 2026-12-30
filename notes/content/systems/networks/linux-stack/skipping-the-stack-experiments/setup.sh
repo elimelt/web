@@ -15,6 +15,5 @@ for d in relay0 relay1 sk0; do ip -n $P-tx link set $d up; done
 ip -n $P-rx link set sk1 up; ip -n $P-rx link set lo up
 ip netns exec $P-rx ethtool -K sk1 gro on
 ip netns exec $P-tx ethtool -K sk0 gro on
-[ "$1" = plain ] && exit
 ip netns exec $P-tx ethtool -K sk0 tso off     # only then does veth poll frames that a program sent, too
 ip netns exec $P-rx sh -c 'cd /sys/class/net/sk1; echo 1 > threaded; echo 100000 > gro_flush_timeout; echo 1000000000 > napi_defer_hard_irqs'

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { EXITS, PACKETS, reads, walk } from "./model.ts";
-import { MERGED, cost, render, stateHtml, verdict } from "./render.ts";
+import { COSTS, render, stateHtml, verdict } from "./render.ts";
 
 const lab = new URL("../../../../../../../content/systems/networks/linux-stack/skipping-the-stack-experiments/", import.meta.url);
 type Seen = Record<string, number> & { exit: string; probe: string };
@@ -12,7 +12,7 @@ for (const exit of EXITS) {
   for (const packets of PACKETS) {
     test(`${exit}, ${packets}: the kernel counted the same`, () => {
       const w = walk(exit, packets);
-      const k = seen.find((s) => s.probe === packets && s.exit === (exit))!;
+      const k = seen.find((s) => s.probe === packets && s.exit === exit)!;
       const n = (key: string) => k[key] ?? 0;
       assert.equal(w.at.card, k.interface);
       assert.equal(w.at.tap, k.tap);
@@ -28,18 +28,23 @@ for (const exit of EXITS) {
   }
 }
 
-test("merged packets were counted as a few large ones", () => {
-  const k: Seen = JSON.parse(readFileSync(new URL("seen-merged.jsonl", lab), "utf8").split("\n")[0]);
-  assert.deepEqual([k.tap, k.IpInReceives, k.delivered], [MERGED, MERGED, 100]);
+test("glued packets are counted as a few large buffers at every stage after the driver", () => {
+  const { at, left } = walk("recv_gro", "plain");
+  assert.deepEqual([at.card, at.tap, at.ip, at.udp, at.queue, left], [100, 2, 2, 2, 2, 100]);
+  assert.equal(stateHtml("recv_gro", "plain").match(/glued</g)?.length, 5);
+  assert.doesNotMatch(stateHtml("recv_gro", "fragments"), /glued</);
+});
+
+test("the bars fade for packets they weren't measured with", () => {
+  assert.doesNotMatch(render("recv", "plain"), /se-other/);
+  assert.match(render("recv", "fragments"), /se-other/);
 });
 
 test("the bars are the medians of the recorded runs", () => {
   const summary = JSON.parse(readFileSync(new URL("summary.json", lab), "utf8"));
   for (const exit of EXITS) {
-    for (const apart of reads(exit) ? [false, true] : [false]) {
-      const run = summary.ladder[exit + (apart ? "_other_cpu" : "")];
-      assert.deepEqual(cost(exit, apart), { ...cost(exit, apart), kernel: Math.round(run.kernel_ns), program: Math.round(run.program_ns) }, exit);
-    }
+    const run = summary.ladder[exit];
+    assert.deepEqual(COSTS[exit], { kernel: Math.round(run.kernel_ns), program: Math.round(run.program_ns) }, exit);
   }
 });
 

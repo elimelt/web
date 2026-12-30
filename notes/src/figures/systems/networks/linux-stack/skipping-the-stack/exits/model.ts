@@ -3,16 +3,20 @@
 // net/ipv4/udp.c at v6.18), and the tests hold every count against the
 // recorded runs in skipping-the-stack-experiments/seen.jsonl.
 
-export type Exit = "xdp_drop" | "xsk" | "tc_drop" | "raw_drop" | "input_drop" | "sock_filter" | "recv" | "recvmmsg" | "recv_gro";
+export type Exit = "xdp_drop" | "xsk" | "tc_drop" | "raw_drop" | "input_drop" | "sock_full" | "recv" | "recvmmsg" | "recv_gro";
 export type Packets = "plain" | "fragments" | "badsum";
 export type Station = "card" | "tap" | "ip" | "whole" | "udp" | "queue";
 
-export const EXITS: Exit[] = ["xdp_drop", "xsk", "tc_drop", "raw_drop", "input_drop", "sock_filter", "recv", "recvmmsg", "recv_gro"];
+export const EXITS: Exit[] = ["xdp_drop", "xsk", "tc_drop", "raw_drop", "input_drop", "sock_full", "recv", "recvmmsg", "recv_gro"];
 export const PACKETS: Packets[] = ["plain", "fragments", "badsum"];
 export const N = 100;
 
+/** The kernel glues at most this many datagrams (UDP_GRO_CNT_MAX), and none that are fragments or fail their checksum. */
+const GLUE = 64;
+export const glues = (exit: Exit, packets: Packets): boolean => exit === "recv_gro" && packets === "plain";
+
 export interface Walk {
-  /** How many got as far as each station: frames up to "ip", whole datagrams after it. */
+  /** How many got as far as each station: frames up to "ip", whole datagrams after it, and glued buffers from "tap" on for "recv_gro". */
   at: Record<Station, number>;
   /** How many left at the chosen exit. */
   left: number;
@@ -33,6 +37,10 @@ export function walk(exit: Exit, packets: Packets): Walk {
     left++;
     return true;
   };
+  if (glues(exit, packets)) {
+    const n = Math.ceil(N / GLUE);
+    return { at: { card: N, tap: n, ip: n, whole: n, udp: n, queue: n }, left: N, waiting: 0, damaged: 0 };
+  }
   for (let id = 0; id < N; id++) {
     for (const first of packets === "fragments" ? [true, false] : [true]) {
       at.card++;
@@ -53,7 +61,7 @@ export function walk(exit: Exit, packets: Packets): Walk {
         damaged++;
         continue;
       }
-      if (caught("sock_filter", true)) continue;
+      if (caught("sock_full", true)) continue;
       at.queue++;
       left++;
     }

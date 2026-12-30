@@ -68,10 +68,17 @@ static int udp_socket(void)
 	return s;
 }
 
+static int awake;   // "_awake": the program naps for 20 us when it finds nothing, so the kernel never has to wake it
 static void read_one(void)
 {
 	int s = udp_socket(); char buf[2048]; sh->ready = 1;
-	for (;;) { if (recv(s, buf, sizeof buf, 0) > 0) sh->got++; sh->calls++; }
+	for (;;) { if (recv(s, buf, sizeof buf, awake ? MSG_DONTWAIT : 0) > 0) sh->got++; else if (awake) usleep(20); sh->calls++; }
+}
+
+static void read_header(void)   // one packet a call as well, but with the message header that recvmmsg reads for each packet
+{
+	int s = udp_socket(); char buf[2048]; struct iovec v = { buf, sizeof buf }; struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1 }; sh->ready = 1;
+	for (;;) { if (recvmsg(s, &m, 0) > 0) sh->got++; sh->calls++; }
 }
 
 static void read_merged(void)   // one flow only: GRO glues its packets, and recv returns many at once
@@ -122,6 +129,7 @@ static void read_xsk(int map)
 	sh->ready = 1;
 	for (;;) {
 		unsigned c = *rx.cons, n = __atomic_load_n(rx.prod, __ATOMIC_ACQUIRE) - c, f = *fill.prod;
+		if (!n && awake) { usleep(20); continue; }
 		if (!n) { struct pollfd p = { s, POLLIN }; poll(&p, 1, -1); sh->calls++; continue; }
 		for (unsigned i = 0; i < n; i++) {
 			struct xdp_desc *d = (struct xdp_desc *)rx.desc + ((c + i) & rx.mask);
@@ -181,21 +189,21 @@ int main(int argc, char **argv)
 	enter("tx"); int out = if_nametoindex("sk0"); enter("rx"); int in = if_nametoindex("sk1");
 	struct bpf_object *lab = load("lab.bpf.o", out), *drop = load("drop.bpf.o", !strcmp(x, "recv_xdp")); int xdp = -1;
 	if (!strcmp(x, "xdp_drop") || !strcmp(x, "recv_xdp")) xdp = prog(drop, "drop_udp_port");
-	if (!strcmp(x, "xsk")) xdp = prog(lab, "to_xsk");
+	if (!strncmp(x, "xsk", 3)) xdp = prog(lab, "to_xsk");
 	if (xdp >= 0 && bpf_xdp_attach(in, xdp, XDP_FLAGS_DRV_MODE, 0)) err(1, "attach xdp");
 	LIBBPF_OPTS(bpf_tc_hook, hook, .ifindex = in, .attach_point = BPF_TC_INGRESS);
 	if (!strcmp(x, "tc_drop")) { LIBBPF_OPTS(bpf_tc_opts, t, .prog_fd = prog(lab, "tc_drop")); if (bpf_tc_hook_create(&hook) || bpf_tc_attach(&hook, &t)) errx(1, "attach tc"); }
 	if (!strcmp(x, "raw_drop") && system("nft delete table ip skip 2>/dev/null; nft 'table ip skip { chain c { type filter hook prerouting priority raw; udp dport 9000 drop; }; }'")) errx(1, "nft");
 	if (!strcmp(x, "input_drop") && system("nft delete table ip skip 2>/dev/null; nft 'table ip skip { chain c { type filter hook input priority 0; udp dport 9000 drop; }; }'")) errx(1, "nft");
-	pid_t kid = 0;
-	if (!strncmp(x, "recv", 4) || !strcmp(x, "xsk")) {
-		if (!(kid = fork())) { prctl(PR_SET_PDEATHSIG, SIGKILL); pin(0, reader_cpu); if (*x == 'x') read_xsk(bpf_object__find_map_fd_by_name(lab, "xsks")); else if (!strcmp(x, "recvmmsg")) read_many(); else if (!strcmp(x, "recv_gro")) read_merged(); else read_one(); }
+	pid_t kid = 0; awake = !!strstr(x, "_awake");
+	if (!strncmp(x, "recv", 4) || !strncmp(x, "xsk", 3)) {
+		if (!(kid = fork())) { prctl(PR_SET_PDEATHSIG, SIGKILL); pin(0, reader_cpu); if (*x == 'x') read_xsk(bpf_object__find_map_fd_by_name(lab, "xsks")); else if (!strcmp(x, "recvmmsg")) read_many(); else if (!strcmp(x, "recvmsg")) read_header(); else if (!strcmp(x, "recv_gro")) read_merged(); else read_one(); }
 		while (!sh->ready) usleep(1000);
 	}
 	if (!strcmp(x, "sock_filter") || !strcmp(x, "sock_full")) {
 		int s = udp_socket(), f = prog(lab, "sock_drop"), one = 1;
 		if (x[5] == 'f' && x[6] == 'i' && setsockopt(s, SOL_SOCKET, SO_ATTACH_BPF, &f, sizeof f)) err(1, "filter");
-		if (x[6] == 'u') setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &one, sizeof one);   // full after one packet
+		if (x[6] == 'u') setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &one, sizeof one);   // full after a packet or two
 	}
 	if (!strcmp(argv[2], "hold")) {   // leave the exit in place until stdin closes (seen.py uses this)
 		puts("ready"); fflush(stdout); while (getchar() != EOF) ;
