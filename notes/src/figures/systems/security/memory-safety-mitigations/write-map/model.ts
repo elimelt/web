@@ -28,7 +28,7 @@ export const FRAME = [
   { from: 48, to: LAST, name: "main’s frame" },
 ];
 
-/** ok: in bounds. quiet: out of bounds, nothing noticed. wrong: a wrong role was used. */
+/** ok: in bounds. quiet: out of bounds, not detected. wrong: a wrong role was used. */
 export type Kind = "ok" | "quiet" | "wrong" | "wrong-canary" | "wrong-crash" | "canary" | "crash" | "stopped";
 const KINDS: Record<string, Kind> = { "!": "wrong", c: "wrong-canary", X: "wrong-crash", C: "canary", x: "crash", F: "stopped", S: "stopped", U: "stopped", P: "stopped" };
 
@@ -84,14 +84,14 @@ export function why(build: Build, mode: Mode, at: number): string {
   const k = kind(build, mode, at);
   if (k === "ok") return "In bounds.";
   if (k === "stopped") return "Stopped before anything was written out of bounds.";
-  if (k === "wrong") return at > 19 ? "The wrong role was used, and the run ended normally. Nothing used the bytes past role again." : "The wrong role was used, and the run ended normally.";
+  if (k === "wrong") return at > 19 ? "The wrong role was used, and the run ended normally. The bytes past role were not used again." : "The wrong role was used, and the run ended normally.";
   if (k === "wrong-canary") return "The wrong role was used first. The canary is compared only when handle returns.";
   if (k === "wrong-crash") return `The wrong role was used first. Then handle returned to an address ${at < 47 ? `with ${at - 39} of its 8 bytes overwritten` : "made of As"}.`;
-  if (k === "canary") return `The canary changed, and handle found out when it returned.${but}`;
-  if (k === "crash") return at > 47 ? "The return address of main changed, and main crashed when it returned." : `One byte of the return address changed. Nothing checked it: the crash is only where that address happened to lead.${but}`;
-  if (build === "asan") return at > 63 ? "This byte lies past the poisoned bytes around u, so the write looked fine." : "Out of bounds, and not noticed.";
-  if (at < 24) return "Nobody uses this byte, and nobody noticed.";
-  if (at < 32) return "Without a canary these bytes are unused. Nobody noticed.";
-  if (at < 40) return "The write jumped over the canary’s place into a register that handle saved for main. Main never reads it again, and nobody noticed.";
-  return "The write landed in main’s frame, beyond handle’s own, and nobody noticed.";
+  if (k === "canary") return `The canary changed, and the check at the end of handle detected it.${but}`;
+  if (k === "crash") return at > 47 ? "The return address of main changed, and main crashed when it returned." : `One byte of the return address changed. No check detected it. The run crashed because handle returned to the changed address.${but}`;
+  if (build === "asan") return at > 63 ? "This byte lies past the poisoned bytes around u, so the write was not detected." : "Out of bounds, and not detected.";
+  if (at < 24) return "Out of bounds, and not detected. This byte is unused.";
+  if (at < 32) return "Out of bounds, and not detected. Without a canary these bytes are unused.";
+  if (at < 40) return "Out of bounds, and not detected. The write skipped the canary’s place and changed a register that handle saved for main, which main does not read again.";
+  return "Out of bounds, and not detected. The write landed in main’s frame, beyond handle’s own.";
 }

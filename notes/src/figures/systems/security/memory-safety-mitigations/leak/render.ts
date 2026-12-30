@@ -1,5 +1,5 @@
 // Markup for the leak figure: eight addresses, each a bar as long as the
-// number of bits still unknown. The faint part is what the leak gave away.
+// number of bits still unknown. The faint part is what the leak revealed.
 
 import { MOST, REGIONS, alone, left, places, type Layout, type Region } from "./model.ts";
 
@@ -20,7 +20,7 @@ export function rowsHtml(s: State, live = true): string {
 }
 
 export function render(): string {
-  return `<p class="ml-ask">Leak the address of one of these:</p><div class="ml-rows" data-part="rows">${rowsHtml(START, false)}</div>
+  return `<p class="ml-ask">Leaked address:</p><div class="ml-rows" data-part="rows">${rowsHtml(START, false)}</div>
 <label class="ml-fixed"><input type="checkbox" name="fixed" disabled> compile the program without PIE</label>
-<p class="ml-note">Bars count unknown address bits, 0 to 30: one bit more is twice the places. Pale: before the leak.</p>`;
+<p class="ml-note">Dark bars show the unknown address bits after the leak, on a scale of 0 to 30. Pale bars show them before it. Each bit doubles the number of places.</p>`;
 }

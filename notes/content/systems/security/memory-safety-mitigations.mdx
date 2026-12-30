@@ -6,7 +6,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "One overflowing struct in seven builds, at 73 lengths and two kinds of write: what each mitigation notices, when, and what still gets through. Each one guards a single thing, either with a secret that one leak undoes or with a rule that covers exactly what it names."
+description: "Which overflows stack canaries, FORTIFY, UBSan, AddressSanitizer and Rust detect, from one C program tested with 73 write lengths in seven builds. Also how leaks and forks defeat canaries and ASLR, and what shadow stacks and other deterministic defences cover."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -37,49 +37,57 @@ sources:
     type: source
 ---
 
-Copy 18 bytes into this 16-byte name and the user's role changes too. Ubuntu's default compiler flags don't notice. Neither does AddressSanitizer.
+Compiler mitigations for C each detect only some out-of-bounds writes. In the program below, a `memcpy` of 17 to 20 bytes into the 16-byte `name` changes the user's role, and neither Ubuntu's default compiler flags nor AddressSanitizer detects it. Both stop a copy of 21 bytes or more before it writes anything. Rust stops every copy longer than 16.
 
 <Listing id="code" file="memory-safety-mitigations-experiments/over.c" lines="9-24" />
 
-Every byte in `input` is an `A`, and the role should always print as 0. The function has the same bug twice: a <Try on="code" do="16">copy that runs too long</Try>, as `strcpy` and `memcpy` bugs do, and a <Try on="code" do="18">single store</Try> at an unchecked index.
+Every byte in `input` is an `A`, and the role should always print as 0. The function contains two bugs: a <Try on="code" do="16">copy of unchecked length</Try> and a <Try on="code" do="18">single store</Try> at an unchecked index.
 
-## Seven builds, 73 lengths
+<span id="seven-builds-73-lengths"></span>
 
-We compiled it seven ways, one of them in Rust, and ran every write whose last byte falls 0 to 72 bytes after the start of `name`. "Ubuntu's default" is plain `gcc -O2`, which turns on both the stack canary and FORTIFY.
+## Writes detected by each build
 
-Stay on that row and look for the longest copy that changes the role and gets away with it. Then switch to one byte, and find a write that reaches the return address without the canary noticing.
+The program was built in seven ways, one of them in Rust, and run with every write whose last byte falls 0 to 72 bytes after the start of `name`. "Ubuntu's default" is plain `gcc -O2`, which turns on both the stack canary and FORTIFY.
+
+The figure shows the outcome of each write, and the slider sets where the write ends. No C build detects them all: UBSan <Try on="map" do="ubsan index 17">stops every bad index</Try>, but <Try on="map" do="ubsan copy 38">a copy of 39 bytes</Try> runs to a normal exit with the wrong role. FORTIFY stops long copies and <Try on="map" do="fortify index 30">no single-byte write</Try>.
 
 <WriteMap id="map" />
 
-No C build wins both maps. FORTIFY stops every copy from 21 bytes on, and <Try on="map" do="fortify index 30">not one single-byte write</Try>. UBSan does the opposite: it <Try on="map" do="ubsan index 17">catches every bad index</Try> and lets <Try on="map" do="ubsan copy 38">a copy of 39 bytes</Try> finish as if nothing had happened.
+<span id="each-one-watches-one-place"></span>
 
-## Each one watches one place
+## What each check compares
 
-Every build but the first adds a comparison somewhere. The map shows what each comparison can see.
+Every build but the first adds a comparison, which determines the writes it detects.
 
-| Build | Compares | When |
-| --- | --- | --- |
-| Stack canary | 8 bytes below the saved registers with the value put there at the start | just before `handle` returns |
-| FORTIFY | the length given to `memcpy` with the size of the target | before the copy |
-| UBSan (`bounds`) | an index with the size of its array | before the store |
-| AddressSanitizer | the address with a record of poisoned bytes around each variable | at each load, store and `memcpy` |
-| Rust | an index or a range with the length of its slice | before the store |
+| Build | Compares | When | Copies detected | Single bytes detected |
+| --- | --- | --- | --- | --- |
+| Stack canary | 8 bytes below the saved registers with the value put there at the start | just before `handle` returns | from 25 bytes | at 24 to 31 |
+| FORTIFY | the length given to `memcpy` with the size of the target | before the copy | from 21 bytes | none |
+| UBSan (`bounds`) | an index with the size of its array | before the store | none | from 16 |
+| AddressSanitizer | the address with a record of poisoned bytes around each variable | at each load, store and `memcpy` | from 21 bytes | at 20 to 63 |
+| Rust | an index or a range with the length of its slice | before the store | from 17 bytes | from 16 |
 
-The canary is a value that `handle` puts on its own stack when it starts, between its variables and the saved registers, and looks at again when it returns.
+### Stack canary
 
-So its comparison comes last. A <Try on="map" do="canary copy 24">25-byte copy</Try> trips it, but by then the function has printed the wrong role. If that line had asked "is this user an admin?", the abort would come after the answer.
+The canary is a value that `handle` puts on its own stack when it starts, between its variables and the saved registers, and compares when it returns. A <Try on="map" do="canary copy 24">25-byte copy</Try> trips it only after the function has printed the wrong role. If that line had been an access check, the abort would come too late.
 
-It also looks at one place only. <Try on="map" do="distro index 40">One byte at offset 40</Try> lands beyond the canary, in the return address. The run crashes, but no check caused that: the function went where the changed address pointed, and nothing useful was there.
+A write that skips the canary isn't detected. <Try on="map" do="distro index 40">One byte at offset 40</Try> changes the return address, and the run crashes only because the function returned to the wrong place.
 
-A copy that ends in `role`, at bytes 16 to 19, gets past every C build. AddressSanitizer poisons the space around a variable, and `role` is inside the same variable as `name`.
+### AddressSanitizer and FORTIFY
 
-FORTIFY could know better. For `memcpy`, glibc [asks the compiler](https://github.com/bminor/glibc/blob/glibc-2.39/string/bits/string_fortified.h) how much room is left in the whole struct, 20 bytes. For `strcpy` it asks about the field alone. With the same flags, a `strcpy` of 16 letters and its closing zero is stopped, and a `memcpy` of 20 bytes isn't.<Side>`-fstack-protector-strong` also moves arrays next to the canary, above the other locals. With `role` as a variable of its own at `-O0`, it sat 28 bytes above `name` without the flag and 4 bytes below it with the flag, where an overflow doesn't go. The fields of a struct have to keep their order.</Side>
+AddressSanitizer poisons the space around each variable. `role` is inside the same variable as `name`, so a copy that ends in `role`, at bytes 16 to 19, isn't detected.
 
-## A canary is a secret
+FORTIFY misses the same copies because, for `memcpy`, glibc [asks the compiler](https://github.com/bminor/glibc/blob/glibc-2.39/string/bits/string_fortified.h) for the room left in the whole struct, 20 bytes. For `strcpy` it asks about the field alone, so a `strcpy` of 16 letters and its closing zero is stopped.<Side>`-fstack-protector-strong` also moves arrays next to the canary, above the other locals. With `role` as a variable of its own at `-O0`, it sat 28 bytes above `name` without the flag and 4 bytes below it with the flag, where an overflow doesn't reach. The fields of a struct have to keep their order.</Side>
 
-At its return, the function doesn't ask whether anyone wrote past the array. It asks whether 8 bytes still hold the right value. A write that puts the right value there passes, and the recording caught this by accident: in 1 of 32 runs, <Try on="map" do="distro index 27">the canary's byte 27</Try> already was an `A`, and the function returned as if untouched.
+<span id="a-canary-is-a-secret"></span>
 
-So the protection is worth as much as the value is hard to learn. glibc picks it when a program starts. The lowest byte is always zero, because a `strcpy` can't write a zero and go on, and the other seven are random. Guessing it in one go takes up to 2<sup>56</sup> tries. But look at who shares it:
+## Canary values and forking servers
+
+A write that puts the right 8 bytes in the canary's place passes the check. In 1 of 32 runs, <Try on="map" do="distro index 27">a write to byte 27</Try> passed because that byte of the canary already was an `A`.
+
+The protection therefore depends on a secret value, which glibc picks when a program starts. The lowest byte is always zero, because a `strcpy` can't write a zero and go on. The other seven are random, so guessing them in one go takes up to 2<sup>56</sup> tries.
+
+Forked processes share the value, and a program started with `exec` gets a new one:
 
 ```text
 parent   9881b1366ba93000
@@ -88,29 +96,39 @@ forked   9881b1366ba93000
 exec'd   6051fa231dc25d00
 ```
 
-[Fork copies the process](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), and the canary is in the copy. Think of a server that forks a new worker whenever one crashes. Suppose a client can choose where its write ends. It ends the write on the first unknown byte: a worker that survives says the guess was right, and the client moves on to the next byte. How many tries is that at most?
+[Fork copies the process](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), including its canary, so a server that forks a new worker after each crash keeps reusing one value. A client that can choose where its write ends can test it one byte at a time, because a worker that doesn't crash confirms the byte. The seven unknown bytes take at most 7 × 256 = 1,792 tries. [Hacking Blind](https://www.scs.stanford.edu/brop/) showed in 2014 that real servers, nginx among them, restarted their workers this way.
 
-The zero byte is known, so it is 7 × 256, or 1,792. [Hacking Blind](https://www.scs.stanford.edu/brop/) showed in 2014 that real servers, nginx among them, restarted their workers this way. A server that calls `exec` after each fork gives every worker a canary of its own. No server design helps if some other bug lets a client read past the end of a buffer, because then nothing has to be guessed.
+A server that calls `exec` after each fork gives every worker its own canary. That doesn't help if another bug lets a client read the canary.
 
-## So is an address
+<span id="so-is-an-address"></span>
 
-A corrupted return address is of use only if it holds the address of something. Address space layout randomization (ASLR) makes addresses a secret as well, drawn at `exec` and shared by forks like the canary. We ran one program 20,000 times and noted eight of its addresses. One belongs to the vDSO, a page of kernel code mapped into every process. The program is a position-independent executable (PIE), the default, which can be loaded anywhere.
+## Address space layout randomization
 
-Suppose it prints a single pointer by mistake, one it got from `mmap`. Which of the others are still hard to guess?
+A corrupted return address is useful to an attacker only if it holds the address of something. Address space layout randomization (ASLR) makes addresses secret. Like the canary, they are drawn at `exec` and shared by forks.
+
+The test ran one program 20,000 times and recorded eight of its addresses. The program is a position-independent executable (PIE), the default, which can be loaded anywhere.
+
+The figure shows how many places each address can still be in once one has leaked. A leaked `mmap` pointer, selected at first, also reveals the vDSO (a page of kernel code mapped into every process) and leaves 512 places for libc.
 
 <Leak id="leak" />
 
-There are eight addresses here and only three draws. The stack has one. The program has one, with a second, smaller one for the distance to its heap. Everything in the `mmap` area shares the third, so one pointer from there gives away most of the rest of it, and nothing outside. Without PIE, the program's own code isn't drawn at all.
+The eight addresses depend on three separate draws: one for the stack, one for the program (with a second, smaller one for the distance to its heap) and one for the whole `mmap` area. One pointer from that area reveals most of the rest of it and nothing outside. Without PIE, the program's own code isn't randomized.
 
-libc is the odd one. It starts with 524 thousand places, where the small mapping beside it has 268 million. File systems such as ext4 put any file mapping of 2 MiB or more [on a 2 MiB boundary](https://github.com/torvalds/linux/blob/v7.4/mm/huge_memory.c#L1278), so that [huge pages](/systems/operating-systems/memory/huge-pages) can back it. libc is just over that size, and the alignment costs it 9 of its 28 random bits.
+### Alignment of libc
 
-The 64 MiB `malloc` isn't aligned itself, but it landed just below libc in every run, so it can be in only about twice as many places as libc. [Miller](https://blog.zolutal.io/aslrnt/) described the loss in 2024, for kernels from 5.18 on. It is still there in 7.4.
+Before any leak, libc has 524 thousand possible places, against 268 million for the small mapping beside it. File systems such as ext4 put any file mapping of 2 MiB or more [on a 2 MiB boundary](https://github.com/torvalds/linux/blob/v7.4/mm/huge_memory.c#L1278), so that [huge pages](/systems/operating-systems/memory/huge-pages) can back it. libc is just over that size, and the alignment removes 9 of its 28 random bits.
 
-The kernel hides its own address the same way, in [at most 512 places](https://github.com/torvalds/linux/blob/v7.4/arch/x86/boot/compressed/kaslr.c#L853), drawn once per boot. Reading it doesn't even take a bug. On older Intel processors, [EntryBleed](https://people.csail.mit.edu/mengjia/data/2023.HASP.EntryBleed.pdf) timed which address was already in the [TLB](/systems/operating-systems/memory/tlb), in under half a second. [Speculative execution](/systems/security/speculative-execution) has more ways to read what nobody printed.
+The 64 MiB `malloc` isn't aligned itself, but it landed just below libc in every run, so it has only about twice as many places as libc. [Miller](https://blog.zolutal.io/aslrnt/) described the loss in 2024, for kernels from 5.18 on, and it is still there in 7.4.
 
-## Rules don't leak
+### Kernel addresses
 
-[Szekeres and others](https://people.eecs.berkeley.edu/~dawnsong/papers/Oakland13-SoK-CR.pdf) sorted defences into probabilistic and deterministic ones in 2013. The first kind keeps a secret and the second enforces a rule. A secret covers anything that depends on it until it gets out. A rule can be public, and covers only what it names.
+The kernel randomizes its own address among [at most 512 places](https://github.com/torvalds/linux/blob/v7.4/arch/x86/boot/compressed/kaslr.c#L853), once per boot. On older Intel processors, [EntryBleed](https://people.csail.mit.edu/mengjia/data/2023.HASP.EntryBleed.pdf) found it without exploiting a bug, in under half a second, by timing which address was already in the [TLB](/systems/operating-systems/memory/tlb). [Speculative execution](/systems/security/speculative-execution) can also reveal data that a program never outputs.
+
+<span id="rules-dont-leak"></span>
+
+## Probabilistic and deterministic defences
+
+[Szekeres and others](https://people.eecs.berkeley.edu/~dawnsong/papers/Oakland13-SoK-CR.pdf) divided defences into probabilistic and deterministic ones in 2013. A probabilistic defence keeps a secret, and covers anything that depends on it until it leaks. A deterministic defence enforces a rule, which can be public but covers only what it names.
 
 | Defence | Protects by | What gets past it |
 | --- | --- | --- |
@@ -122,21 +140,27 @@ The kernel hides its own address the same way, in [at most 512 places](https://g
 | Typed calls (kCFI) | rule: an indirect call lands on a function of the right type | the wrong function of that type |
 | Shadow stack | rule: a return goes where its call came from | everything but returns |
 
-The kernel's allocator lets you choose between the two for one job: keeping different kinds of objects in [separate caches](/systems/operating-systems/memory/slab), so that an overflow in one doesn't reach another. The [help text](https://github.com/torvalds/linux/blob/v7.4/mm/Kconfig#L283) for the random mode, `KMALLOC_PARTITION_RANDOM`, says attackers "might circumvent the randomization by retrying attacks across multiple machines".
+The kernel's allocator offers both, to keep different kinds of objects in [separate caches](/systems/operating-systems/memory/slab), so that an overflow in one doesn't reach another. The [help text](https://github.com/torvalds/linux/blob/v7.4/mm/Kconfig#L283) for the random mode, `KMALLOC_PARTITION_RANDOM`, says attackers "might circumvent the randomization by retrying attacks across multiple machines".
 
-The mode added later, `KMALLOC_PARTITION_TYPED`, picks the cache by type, and "guarantees that objects of certain types are not placed in the same cache". Its text admits that anyone can predict the choice. For a rule, that is no loss.
+The mode added later, `KMALLOC_PARTITION_TYPED`, picks the cache by type, and "guarantees that objects of certain types are not placed in the same cache". The choice is predictable, but the guarantee doesn't depend on a secret.
 
-A shadow stack is the rule for the byte at offset 40. The processor [keeps a second copy](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst) of each return address where ordinary stores can't write, and faults when the two differ. No leak helps, because the comparison isn't with a secret. The machine used here has no shadow stack, so we haven't run it.
+### Shadow stacks
 
-Support isn't the same as having it on. Ubuntu's `gcc` marks every program as ready for it, and Linux has had it for user programs since 6.6. The missing piece is glibc, which has to switch it on: in version 2.39, which Ubuntu 24.04 uses, and still in 2.42, the line that would do that by default is [compiled out](https://github.com/bminor/glibc/blob/glibc-2.39/sysdeps/x86/cpu-features.c#L135).
+A shadow stack would detect the one-byte write at offset 40. The processor [keeps a second copy](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst) of each return address where ordinary stores can't write, and faults when the two differ. A leak doesn't defeat it, because neither copy is secret. The test machine has none, so this wasn't measured.
 
-## When only data is wrong
+Shadow stacks are supported but off by default on Ubuntu 24.04. Its `gcc` marks every program as ready, and Linux has had them for user programs since 6.6. glibc has to switch them on, and in its version 2.39, and still in 2.42, the line that would do that by default is [compiled out](https://github.com/bminor/glibc/blob/glibc-2.39/sysdeps/x86/cpu-features.c#L135).
 
-Go back to the copy of 18 bytes. Its addresses were random and its stack wasn't executable, and neither made a difference. A shadow stack and typed calls wouldn't either: no address was used or changed, and the program ran exactly the code it was compiled to run, on a wrong number. This is called a data-only attack.
+<span id="when-only-data-is-wrong"></span>
 
-What stops it is a rule about the write itself, and that rule needs the size of the target. In C, a pointer doesn't carry one. Move the store into a function that receives `char *name`, and UBSan, which caught every bad index above, [lets byte 16 through](memory-safety-mitigations-experiments/pointer.c). A Rust slice brings its length along wherever it goes.
+## Data-only attacks
 
-A pointer can also outlive its object. Here the write is in bounds, but its object has been freed and the memory handed to someone else:
+A data-only attack changes data but no address. The 18-byte copy is an example: the program ran its own code on a wrong number. Random addresses and a non-executable stack didn't prevent it, and a shadow stack or typed calls wouldn't either.
+
+Stopping it takes a rule about the write itself, which needs the size of the target. A C pointer doesn't carry one. If the store is moved into a function that receives `char *name`, UBSan [doesn't detect a write to byte 16](memory-safety-mitigations-experiments/pointer.c). A Rust slice carries its length with it.
+
+### Use after free
+
+A pointer can also outlive its object. Here the write is in bounds, but its object has been freed and the memory reused:
 
 <Listing id="stale" file="memory-safety-mitigations-experiments/stale.c" lines="7-20" />
 
@@ -146,12 +170,12 @@ A pointer can also outlive its object. Here the write is in bounds, but its obje
 | AddressSanitizer | stopped: `heap-use-after-free` |
 | [The same in Rust](memory-safety-mitigations-experiments/stale.rs) | doesn't compile: `cannot move out of old because it is borrowed` |
 
-A bounds check has nothing to say about time. Rust's borrow rules do, outside `unsafe` code. Android began moving its new code to memory-safe languages around 2019, and memory safety's share of its vulnerabilities [fell from 76% in 2019 to 24% in 2024](https://security.googleblog.com/2024/09/eliminating-memory-safety-vulnerabilities-Android.html). For the C and C++ that stays, ask of each flag what the map asks: which write does it see, and when?
+A bounds check doesn't test whether the object still exists. Rust's borrow rules do, outside `unsafe` code. Android began moving its new code to memory-safe languages around 2019, and memory safety's share of its vulnerabilities [fell from 76% in 2019 to 24% in 2024](https://security.googleblog.com/2024/09/eliminating-memory-safety-vulnerabilities-Android.html).
 
 <details>
 <summary>The same defences inside the kernel</summary>
 
-Options as named in Linux 7.4. The [compiler options](https://github.com/torvalds/linux/blob/v7.4/lib/Kconfig.ubsan#L57) come as a pair for the reason the map shows: the help text of the first says it doesn't cover `memcpy`, and names the second for that.
+Options as named in Linux 7.4. The first two [compiler options](https://github.com/torvalds/linux/blob/v7.4/lib/Kconfig.ubsan#L57) complement each other, as UBSan and FORTIFY do above: the help text of the first says it doesn't cover `memcpy`, and names the second for that.
 
 | Option | Secret or rule | Covers |
 | --- | --- | --- |
@@ -170,9 +194,9 @@ Options as named in Linux 7.4. The [compiler options](https://github.com/torvald
 <details>
 <summary>How this was measured</summary>
 
-GCC 13.3, glibc 2.39 and rustc 1.100 on Ubuntu 24.04 with Linux 6.18, x86-64. [`build.sh`](memory-safety-mitigations-experiments/build.sh) has the flags. [`map.py`](memory-safety-mitigations-experiments/map.py) ran each of the 1,022 combinations 32 times, and a cell shows what happened most. A few single-byte cells varied, all inside the canary or the return address, where a random byte sometimes already was an `A`. The five comparisons in the text, written as a dozen lines of code, predict every cell.
+GCC 13.3, glibc 2.39 and rustc 1.100 on Ubuntu 24.04 with Linux 6.18, x86-64. [`build.sh`](memory-safety-mitigations-experiments/build.sh) has the flags. [`map.py`](memory-safety-mitigations-experiments/map.py) ran each of the 1,022 combinations 32 times, and a cell shows the most frequent outcome. A few single-byte cells varied, all inside the canary or the return address, where a random byte sometimes already was an `A`. The five comparisons in the text, written as a dozen lines of code, predict every cell.
 
-The frame belongs to this compiler at `-O2`. Another version may put other things past `role`, and the numbers after 19 will move with them. AddressSanitizer keeps `u` in memory of its own, which is why it goes quiet from byte 64: that is past the end of its poisoned bytes.
+The frame belongs to this compiler at `-O2`. Another version may put other things past `role`, and the numbers after 19 will move with them. AddressSanitizer keeps `u` in memory of its own, and its poisoned bytes end at byte 63, so it doesn't detect single-byte writes from 64 on.
 
 The addresses come from [`probe.c`](memory-safety-mitigations-experiments/probe.c), with 28 random bits for `mmap` and an ext4 root. [`leaks.py`](memory-safety-mitigations-experiments/leaks.py) counts places as the range of a distance divided by its spacing. The other results come from [`others.sh`](memory-safety-mitigations-experiments/others.sh), which runs [`canary.c`](memory-safety-mitigations-experiments/canary.c), [`fields.c`](memory-safety-mitigations-experiments/fields.c) (`strcpy` against `memcpy`) and [`locals.c`](memory-safety-mitigations-experiments/locals.c).
 
