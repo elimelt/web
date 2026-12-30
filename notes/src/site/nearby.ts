@@ -104,3 +104,31 @@ ${map.regions.map((r, k) => {
   }).join("")}</svg>`;
   return { svg, count: own.length, from: [] };
 }
+
+/** The whole map with its names, for the front page. Each section leads to its own page. */
+export function overview(): { svg: string; count: number; sections: number } {
+  const map = notesMap();
+  const [left, top, w, h] = [36, 10, map.width - 72, map.height - 46];
+  // Names as on /graph/: on the border above a section, or below it where another name is in the way.
+  const taken: [number, number, number, number][] = [];
+  const names = map.regions.map((r, k) => ({ r, k })).sort((a, b) => b.r.size - a.r.size).map(({ r, k }) => {
+    const px = Math.round(17 + Math.sqrt(r.size) * 1.65), half = r.name.length * px * 0.245 + 5;
+    const foot = Math.max(...map.places.filter((p) => p.region === k).map((p) => p.y));
+    const free = [0, -18, 18, -36, 36, -54, 54, -72, 72].flatMap((by) => [r.y - 34, foot + 40].map((y) => {
+      const x = Math.min(left + w - half, Math.max(left + half, r.x + by));
+      return { x, y, box: [x - half, y - px * 0.75, x + half, y + px * 0.45] as [number, number, number, number] };
+    })).map((s) => ({ ...s, bad: taken.reduce((n, o) => n + Math.max(0, Math.min(s.box[2], o[2]) - Math.max(s.box[0], o[0])) * Math.max(0, Math.min(s.box[3], o[3]) - Math.max(s.box[1], o[1])), Math.max(0, top - s.box[1]) * 100 + Math.abs(s.x - r.x) * 2 + 70 * map.places.filter((p) => p.x > s.box[0] - 4 && p.x < s.box[2] + 4 && p.y > s.box[1] - 4 && p.y < s.box[3] + 4).length) }))
+      .reduce((a, b) => (b.bad < a.bad ? b : a));
+    taken.push(free.box);
+    return { k, text: `<text x="${Math.round(free.x)}" y="${Math.round(free.y + px * 0.3)}" font-size="${px}">${text(r.name)}</text>` };
+  });
+  const name = new Map(names.map((n) => [n.k, n.text]));
+  const svg = `<svg viewBox="${left} ${top} ${w} ${h}" role="img" aria-label="Map of the notes">
+${map.regions.map((r, k) => {
+    const dots = map.places.filter((p) => p.region === k);
+    const at = (list: typeof dots) => list.map((p) => `M${p.x} ${p.y}h0`).join("");
+    return `<a ${hued(r.hue)} href="${r.url}" tabindex="-1" aria-hidden="true">${r.shape.slice(0, 3).map((d) => `<path class="ground" d="${d}"/>`).join("")}<path class="dots" d="${at(dots.filter((p) => p.r < 6.5))}"/><path class="dots big" d="${at(dots.filter((p) => p.r >= 6.5))}"/></a>`;
+  }).join("\n")}
+<g class="names" aria-hidden="true">${map.regions.map((_, k) => name.get(k)).join("")}</g></svg>`;
+  return { svg, count: map.places.length, sections: map.regions.length };
+}

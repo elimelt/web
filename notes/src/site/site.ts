@@ -48,6 +48,17 @@ export function inside(folder: string): { folders: Entry[]; notes: Entry[] } {
   };
 }
 
+/** The notes written last, no more than two from one folder, so that a new series doesn't fill the list. */
+export function latest(count: number): (Entry & { section: string })[] {
+  const folder = (n: Note): string => n.slug.split("/").slice(0, -1).join("/");
+  const seen = new Map<string, number>();
+  return listed().filter((n) => n.slug && !n.slug.endsWith("/"))
+    .sort((a, b) => (a.front.date > b.front.date ? -1 : a.front.date < b.front.date ? 1 : a.slug < b.slug ? -1 : 1))
+    .filter((n) => (seen.set(folder(n), (seen.get(folder(n)) ?? 0) + 1), seen.get(folder(n))! <= 2))
+    .slice(0, count)
+    .map((n) => ({ ...entry(n), date: n.front.date, section: shortName(folder(n)) }));
+}
+
 export const folderName = (f: string): string => at(f)?.front.title ?? words(f.replace(/\/$/, "").split("/").at(-1)!);
 
 // ---- The tree of all notes
@@ -104,14 +115,18 @@ function series(list: Branch[]): Branch[] {
   return list.map((b) => (part(b)?.[1] === first[1] ? { ...b, title: `${part(b)![2]}. ${part(b)![3]}` } : b));
 }
 
-/** The notes before and after one in its subject, in the tree's order; `folder` is set where the folder changes. */
-export function beside(url: string): Record<"before" | "after", { url: string; title: string; folder?: string } | undefined> {
-  const flat: { b: Branch; folder: string }[] = [];
-  const walk = (list: Branch[], folder: string) => list.forEach((b) => (b.folder ? walk(b.children, b.title) : flat.push({ b, folder })));
-  walk(tree().filter((b) => url.startsWith(b.url)).flatMap((b) => b.children), "");
+interface Step { url: string; title: string; folder?: string }
+/** The notes before and after one in its subject, in the tree's order; `folder` is set where the folder changes. `place` is its number among the notes of its own folder. */
+export function beside(url: string): { before?: Step; after?: Step; place?: { n: number; of: number; url: string; title: string } } {
+  const flat: { b: Branch; folder?: Branch }[] = [];
+  const walk = (list: Branch[], folder?: Branch) => list.forEach((b) => (b.folder ? walk(b.children, b) : flat.push({ b, folder })));
+  walk(tree().filter((b) => url.startsWith(b.url)));
   const i = flat.findIndex(({ b }) => b.url === url);
-  const to = (k: number) => (i < 0 || !flat[k] ? undefined : { url: flat[k].b.url, title: flat[k].b.title, folder: flat[k].folder === flat[i].folder ? undefined : flat[k].folder || undefined });
-  return { before: to(i - 1), after: to(i + 1) };
+  if (i < 0) return {};
+  const { folder } = flat[i];
+  const to = (k: number): Step | undefined => flat[k] && { url: flat[k].b.url, title: flat[k].b.title, folder: flat[k].folder === folder ? undefined : flat[k].folder?.title };
+  const own = folder?.children.filter((b) => !b.folder) ?? [];
+  return { before: to(i - 1), after: to(i + 1), place: folder && own.length > 1 ? { n: own.findIndex((b) => b.url === url) + 1, of: own.length, url: folder.url, title: folder.title } : undefined };
 }
 
 /** The folders above a page, from the top. */
