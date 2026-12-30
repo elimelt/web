@@ -5,9 +5,10 @@
 copied: at least half of the output's runs of four tokens stand in the English
 source. looped: a run of four tokens occurs three times or more. short: less
 than half the reference's length. "without" puts the same rule's output at the
-narrower width in place of those outputs and scores again.
+narrower width in place of those outputs and scores again. several: lines of
+the test set that hold more than one sentence, and BLEU without them.
 """
-import gzip, json, sys
+import gzip, json, re, sys
 from collections import Counter
 from bleu import bleu, stats, tokens
 
@@ -28,6 +29,10 @@ def copied(l, h):
 
 
 looped = lambda l, h: bool(runs(h)) and max(Counter(runs(h)).values()) >= 3
+text = lines_of("data/newstest2021.en-de.src.en")
+# An end of a sentence, but for "Mr." and the company oOh!
+END = re.compile(r'(?<!Mr)(?<!oOh)[.!?]["”’\')]*\s+["“‘\'(]*[A-Z0-9]')
+several = [l for l in by if END.search(text[l].strip())]
 short = lambda l, h: len(h) < 0.5 * len(ref[l])
 
 
@@ -43,6 +48,10 @@ def main():
             "narrow": corpus(lambda l: hyp[l, narrow, rule]), "100": corpus(lambda l: hyp[l, 100, rule]),
             **{f"without {n}": corpus(lambda l: hyp[l, narrow if l in bad[n] else 100, rule]) for n in bad},
             "without any": corpus(lambda l: hyp[l, narrow if any(l in b for b in bad.values()) else 100, rule])}
+    one = [l for l in by if l not in several]
+    out["several"] = {"lines": several, "short at 100": [l for l in out["raw@100"]["short"] if l in several],
+                      **{f"BLEU of the others, {rule}@{k}": round(bleu([sum(x) for x in zip(*(stats(hyp[l, k, rule], ref[l]) for l in one))]), 2)
+                         for rule, k in (("raw", 2), ("raw", 100), ("norm", 5), ("norm", 100))}}
     json.dump(out, sys.stdout, indent=None)
 
 

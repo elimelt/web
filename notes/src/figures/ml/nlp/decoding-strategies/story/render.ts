@@ -56,5 +56,5 @@ export function render(): string {
 </div>
 <p class="ds-text" data-part="text" lang="en">${textHtml(told)}</p>
 <p class="ds-read" data-part="read">${readout(told)}</p>
-<div class="ds-strip" aria-hidden="true"><p>Probability the model gave each token</p><div class="ds-bars"><svg viewBox="0 0 ${MOST} 100" preserveAspectRatio="none" data-part="bars">${barsSvg(told)}</svg><i>1</i><i>0</i></div></div>`;
+<div class="ds-strip" aria-hidden="true"><p>Each token’s probability, <mark>blue</mark> where it was said before</p><div class="ds-bars"><svg viewBox="0 0 ${MOST} 100" preserveAspectRatio="none" data-part="bars">${barsSvg(told)}</svg><i>1</i><i>0</i></div></div>`;
 }

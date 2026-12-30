@@ -56,3 +56,10 @@ test("what the text says of the opening sentence", () => {
   assert.equal(members("english", "norm", 3).length, 4);
   assert.equal(members("english", "norm", 7).length, 21);
 });
+
+test("where width 2 finds less than greedy, the opening sentence included", () => {
+  const at = (rule: Rule, k: number) => texts.map((t) => shown(t, rule, k).logp);
+  const [one, two] = [at("raw", 0), at("raw", 1)];
+  assert.equal(two.filter((s, i) => s < one[i] - 0.005).length, json("summary.json").raw_below_greedy["2"]);
+  assert.deepEqual([one[FIRST], two[FIRST]], [-12.58, -13.26]);
+});

@@ -43,7 +43,8 @@ export function render(): string {
   return `<fieldset class="dd-rule"><legend>Return the finished translation with the best</legend>
 <label><input type="radio" name="dd-rule" value="raw" checked disabled> total score</label>
 <label><input type="radio" name="dd-rule" value="norm" disabled> score per token</label></fieldset>
-<div class="dd-field"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="300 dots, one for each translation, placed by its length as a share of the human translation’s">${circles}</svg>
+<div class="dd-field"><p class="dd-title">One dot per line of news, placed by how long its translation is</p>
+<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="300 dots, one for each translation, placed by its length as a share of the human translation’s">${circles}</svg>
 <p class="dd-axis" aria-hidden="true"><span style="left:0">empty</span><span style="left:${at(0.5)}">half as long</span><span style="left:${at(1)}">as long as a human’s</span></p>
 <p class="dd-counts">${count("short")} ${count("english")}</p></div>
 <div class="dd-width"><label><span>Beam width <output name="width">${WIDTHS[START.k]}</output></span>
@@ -51,5 +52,6 @@ export function render(): string {
 <p class="dd-ticks" aria-hidden="true">${WIDTHS.map((w, k) => `<span style="left:${((100 * k) / (WIDTHS.length - 1)).toFixed(2)}%">${w}</span>`).join("")}</p>
 ${chart("logp", "Mean total score", logp, -18.6, -14.4, 1)}
 ${chart("bleu", "BLEU", bleu, 19.5, 23.1, 1)}</div>
+<p class="dd-ring">The ringed dot. Pick any other to read it.</p>
 <div class="dd-follow" data-part="follow" aria-live="polite">${followedHtml(shown(followed, START.rule, START.k))}</div>`;
 }

@@ -14,6 +14,8 @@ export interface Line {
   kind: string;
   label: string;
   logp: number[];
+  /** Where the label stands from the line's last point. */
+  at?: "right" | "under";
   /** A remark on the line, after so many tokens. */
   note?: [number, string];
 }
@@ -36,31 +38,31 @@ export function chart(lines: Line[], high: number, low: number, wide: number, st
   return `<div class="sc-plot" role="img" aria-label="${aria}">
 ${grid.map((v) => `<span class="sc-grid" style="top:${y(v)}%"><small>${minus(v, 0)}</small></span>`).join("")}
 <svg viewBox="0 0 100 100" preserveAspectRatio="none">${drawn.map((l) => `<polyline data-kind="${l.kind}" points="${l.points.map(([n, v]) => `${x(n)},${y(v)}`).join(" ")}"/>`).join("")}</svg>
-${drawn.map((l) => `<span class="sc-end${l.n > 0.5 * wide ? " sc-left" : ""}" data-kind="${l.kind}" style="left:${x(l.n)}%;top:${y(l.total)}%"><b>${minus(l.total)}</b> ${l.label}</span>`).join("")}
+${drawn.map((l) => `<span class="sc-end" data-at="${l.at ?? "right"}" data-kind="${l.kind}" style="left:${x(l.n)}%;top:${y(l.total)}%"><b>${minus(l.total)}</b> ${l.label}</span>`).join("")}
 ${drawn.map((l) => (l.note ? `<span class="sc-note" style="left:${x(l.note[0])}%;top:${y(l.points[l.note[0]][1])}%">${l.note[1]}</span>` : "")).join("")}</div>
 <p class="sc-foot" aria-hidden="true"><span>0</span><span>tokens written</span><span>${wide}</span></p>`;
 }
 
 const OPTIONS = [
   { value: "full", label: "all of it", kind: "" },
-  { value: "cut", label: "cut short", kind: "short" },
+  { value: "cut", label: "cut short", kind: "short", at: "under" },
   { value: "blank", label: "blank", kind: "blank" },
-];
+] as const;
 
 export function threeHtml(): string {
   const rows = OPTIONS.map((o) => {
     const t = pilot[o.value] as Text;
     return `<label><input type="radio" name="sc-guess" value="${o.value}" disabled><span class="sc-line" lang="de">${t.text || "<i>(blank)</i>"}</span><b class="sc-answer">${minus(sum(t.logp))}</b></label>`;
   }).join("");
-  const lines = OPTIONS.map((o) => ({ kind: o.kind, label: o.label, logp: (pilot[o.value] as Text).logp }));
+  const lines = OPTIONS.map((o) => ({ kind: o.kind, label: o.label, at: "at" in o ? o.at : undefined, logp: (pilot[o.value] as Text).logp }));
   return `<fieldset><legend>Which does the model think most likely?</legend>${rows}</fieldset>
-<div class="sc-after"><p class="sc-title">Total score as each token is added</p>${chart(lines, 0, -14, 25, 2, "Three falling lines. Blank ends at −10.7 after one token, cut short at −10.5 after 14, all of it at −12.6 after 25.")}</div>`;
+<div class="sc-after"><p class="sc-title">Total score as each token is added</p>${chart(lines, 0, -14, 40, 2, "Three falling lines. Blank ends at −10.7 after one token, cut short at −10.5 after 14, all of it at −12.6 after 25.")}</div>`;
 }
 
 export function copyHtml(): string {
   const lines = [
     { kind: "", label: "German", logp: billboards.full.logp },
-    { kind: "english", label: "English", logp: billboards.copy.logp, note: [6, "<i>has</i> instead of <i>hat</i>"] as [number, string] },
+    { kind: "english", label: "English copy", logp: billboards.copy.logp, note: [6, "<i>has</i> instead of <i>hat</i>"] as [number, string] },
   ];
-  return `<p class="sc-title">Total score as each token is added</p>${chart(lines, 0, -16, 45, 4, "Two falling lines: the German translation and the English copy.")}`;
+  return `<p class="sc-title">Total score as each token is added</p>${chart(lines, 0, -16, 70, 4, "Two falling lines. The English copy drops five points at has, stays nearly level after it and ends at −11.8, above the German translation at −13.5.")}`;
 }

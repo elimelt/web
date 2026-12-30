@@ -25,6 +25,10 @@ test("what the text says of places in the beam", () => {
   assert.equal(pilot.cut.place!.at(-1), 58);
   assert.equal(billboards.copy.pieces.indexOf("▁has"), 5);
   assert.equal(billboards.copy.place![5], 24);
+  // The widest it needs: a beam of 26 keeps every beginning of the copy.
+  assert.equal(Math.max(...billboards.copy.place!), 26);
+  // Greedy's own text falls to third place once, so that a beam of 2 drops it.
+  assert.equal(pilot.full.place![15], 3);
   assert.equal(billboards.copy.place!.at(-1), 1);
   close(Math.exp(sum(pilot.cut.logp) - sum(pilot.full.logp)), 8.3, 0.1);
 });
