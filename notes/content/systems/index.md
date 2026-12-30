@@ -6,7 +6,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Index of the systems notes, organized by operating systems, scheduling, networking, distributed systems, data systems, performance, and research papers.
+description: "What the systems notes cover, from one machine to many: where to start, and which sections lean on others."
 sources:
   - title: "Operating Systems: Principles and Practice"
     url: https://www.kea.nu/files/textbooks/ospp/
@@ -16,16 +16,22 @@ sources:
     type: book
 ---
 
-Computer systems studies the software infrastructure that programs run on, including operating systems, networks, storage and distributed services, and the policies that allocate their resources. Its branches overlap. Scheduling is treated as a branch of its own because the same policy questions arise in CPU runtimes, packet handling, load balancing and model serving. Networking and operating systems meet in queues, interrupts and resource scheduling, distributed systems reuse ideas from networking and storage, and performance engineering applies to every branch.
+A program rarely has anything to itself. It shares the processor and memory with other programs, the network with other senders, and often its data with copies on machines that may be down. Most of these sections take something shared and ask who decides, and what the deciding costs.
 
-## Sections
+## Inside one machine
 
-- [[systems/operating-systems/index|Operating systems]]: [[systems/operating-systems/kernels-and-processes/index|kernels and processes]], [[systems/operating-systems/concurrency/index|concurrency]], [[systems/operating-systems/memory/index|memory]], [[systems/operating-systems/storage-and-file-systems/index|storage and file systems]]
-- [[systems/scheduling/index|Scheduling]]: queueing foundations, single-resource and multiprocessor policies, packet, cluster, and model-serving schedulers
-- [[systems/networks/index|Networks]]: from the physical layer through transport to applications
-- [[systems/distributed-systems/index|Distributed systems]]: [[systems/distributed-systems/foundations/index|foundations]], [[systems/distributed-systems/consensus-and-commit/index|consensus and commit]], [[systems/distributed-systems/replication-and-consistency/index|replication and consistency]], [[systems/distributed-systems/scaling/index|scaling]], [[systems/distributed-systems/case-studies/index|case studies]]
-- [[systems/databases/index|Databases and data-intensive systems]]
-- [[systems/kubernetes/index|Kubernetes internals]]: the API server and etcd, controllers, the scheduler, the kubelet and container runtimes, cgroups, Services and kube-proxy, sandboxed runtimes and virtual machines
-- [[systems/security/index|Security]]: reference monitors, identity and capabilities, namespaces, seccomp, Linux Security Modules and Landlock, memory-corruption mitigations, speculative execution, runtime monitoring
-- [[systems/performance/index|Performance engineering]]: bottleneck models, profiling, and [[systems/performance/microbenchmarks/index|hardware microbenchmarks]]
-- [[systems/research/index|Systems research]]: [[systems/research/os-and-virtualization/index|OS and virtualization]], [[systems/research/networking/index|networking]], [[systems/research/design-principles/index|design principles]], [[systems/research/methods/index|research methods]]
+- [[systems/operating-systems/index|Operating systems]] show how one processor, one memory and one disk are made to look private to every program. Start here if the field is new to you. Two series go deeper: [[systems/operating-systems/ebpf/index|eBPF]], for running your own code inside the kernel, and [[systems/operating-systems/virtualization/index|virtualization]], for running a whole kernel inside another.
+- [[systems/security/index|Security]] follows one request past everything that can refuse it, then looks at how attackers get round the checks. It assumes you know what a system call is.
+
+## Between machines
+
+- [[systems/networks/index|Networks]] go up layer by layer, from a signal on a wire to a web page, and need nothing from the other sections.
+- [[systems/distributed-systems/index|Distributed systems]] are about agreeing on anything when messages come late and machines stop without saying so. Begin with the [[systems/distributed-systems/foundations/index|foundations]].
+- [[systems/databases/index|Databases]] keep data findable, and correct through crashes and simultaneous writes. The parts on replicated data are easier after distributed systems.
+- [[systems/kubernetes/index|Kubernetes]] keeps containers running across a cluster. The series follows it part by part, down to what starts a container, and leans on operating systems and security.
+
+## At every scale
+
+- [[systems/scheduling/index|Scheduling]] asks who goes next, on one processor, a network link, a cluster or a model server, and has the queueing theory behind the answers.
+- [[systems/performance/index|Performance engineering]] starts from what you see: a server that slows down under load, cores that stopped helping, one slow loop.
+- [[systems/research/index|Systems research]] holds the notes on papers, from Unix onward, and on how to read them.
