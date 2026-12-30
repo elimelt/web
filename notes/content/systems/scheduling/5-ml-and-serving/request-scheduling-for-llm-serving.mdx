@@ -12,19 +12,13 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How an LLM server decides, before every forward pass, which requests run and how much of each prompt to process, from continuous batching and vLLM's admission to chunked prefill, shortest-job-first and VTC fairness. A simulated replay of the Azure LLM inference trace compares batching and ordering policies."
+description: "Why one pasted document freezes every other stream on an LLM server, what cutting its prompt costs, and why that can shorten the queue more than a better order does. What TTFT and TPOT measure, and which of them shows the freeze."
 sources:
-  - title: "Yu et al. (2022), Orca: A Distributed Serving System for Transformer-Based Generative Models, OSDI"
-    url: https://www.usenix.org/system/files/osdi22-yu.pdf
-    type: paper
-  - title: "Kwon et al. (2023), Efficient Memory Management for Large Language Model Serving with PagedAttention (vLLM), SOSP"
-    url: https://arxiv.org/abs/2309.06180
+  - title: "Agrawal et al. (2024), Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve, OSDI"
+    url: https://arxiv.org/abs/2403.02310
     type: paper
   - title: "Agrawal et al. (2023), SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills"
     url: https://arxiv.org/abs/2308.16369
-    type: paper
-  - title: "Agrawal et al. (2024), Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve, OSDI"
-    url: https://arxiv.org/abs/2403.02310
     type: paper
   - title: "Zhong et al. (2024), DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving, OSDI"
     url: https://arxiv.org/abs/2401.09670
@@ -35,9 +29,6 @@ sources:
   - title: "Sheng et al. (2024), Fairness in Serving Large Language Models (VTC), OSDI"
     url: https://www.usenix.org/conference/osdi24/presentation/sheng
     type: paper
-  - title: "Wu et al. (2023), Fast Distributed Inference Serving for Large Language Models (FastServe)"
-    url: https://arxiv.org/abs/2305.05920
-    type: paper
   - title: "Fu et al. (2024), Efficient LLM Scheduling by Learning to Rank"
     url: https://arxiv.org/abs/2408.15792
     type: paper
@@ -47,200 +38,106 @@ sources:
   - title: SplitwiseSim profiling data (data/perf_model.csv)
     url: https://github.com/Mutinifni/splitwise-sim
     type: code
+  - title: vLLM v0.35.0, optimization and tuning
+    url: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md
+    type: docs
   - title: vLLM v0.6.0 scheduler (vllm/core/scheduler.py)
     url: https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/scheduler.py
     type: code
 ---
 
-An LLM server generates text one forward pass at a time, with passes tens of milliseconds apart. Before each pass, the scheduler chooses which requests are in the batch and how many of each request's tokens the pass processes. In each pass, every request in the batch either digests part of its prompt or produces one more output token.
+Eight people are reading answers as a server writes them. A ninth pastes in a long document, and for half a second nobody gets another word.
 
-Each running request holds KV-cache memory, so deciding whether a waiting request joins the running set is [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|admission control]] with GPU memory as the bounded buffer. Admitting too much forces preemptions later. Within an iteration, the scheduler also decides how many prompt tokens ride along with the output tokens, and a poor mix stalls the token streams users are watching. When there is not room for every request, the order of the queue decides who waits, and a poor order starves some requests or clients.
+Here is that half second, simulated from ten real requests. Each row is one of them, and each cell is one pass of the model, as wide as the time it took.
 
-## Two phases with different costs
+<Stall id="stall" />
 
-- **Prefill** reads the whole prompt in one forward pass and produces the first output token. All prompt tokens are processed in parallel, as large matrix multiplications.
-- **Decode** produces the remaining output tokens, one per request per iteration.
+The server runs the model over all its requests together, and [takes in new ones between passes](/ml/serving-systems/batching). A pass ends for everyone in it at once. A request that is writing gets one token out of it, whether it lasts 30 ms or 500. This one took 500 because the server had also put all 4,073 tokens of request 9 into it.
 
-Both phases write the **KV cache**, which holds the attention keys and values of every token seen so far. It stays on the GPU from admission until the request finishes.
+Writing eight tokens takes far less. Every pass has to fetch the whole model from the GPU's memory, however few tokens it's for, and the arithmetic for [a few hundred tokens](/ml/serving-systems/performance-modeling) fits into that time. Beyond them, each token makes the pass longer. Reading 128 tokens takes 49 ms, 512 take 60, 1,024 take 105, and 4,096 take 457.<Side>Medians that [Splitwise](https://github.com/Mutinifni/splitwise-sim) published for Llama-2-70B on four H100s. All pass times in this note are interpolated from them.</Side>
 
-```mermaid
-flowchart LR
-    P[Prompt: p tokens] --> PF[Prefill: one pass, cost grows with p]
-    PF --> KV[KV cache: held for the request lifetime]
-    KV --> D[Decode: one token per step]
-    D -->|append new token| KV
-    D --> T[Streamed output]
-    style P fill:#e3f2fd
-    style PF fill:#e3f2fd
-    style KV fill:#f9d0d0,stroke:#c00
-    style D fill:#e8f5e9
-```
+Two numbers describe what each user sees. **Time to first token** (TTFT) is the wait before an answer starts: 0.53 s for request 9, and nearly as much for request 10, which has only 91 tokens to read but arrived just after the long pass had begun. **Time per output token** (TPOT) is the average gap between the tokens after that. An average hides the freeze: request 8 has a TPOT of 33.5 ms, one gap of 500 included. Freezes show in the longest gaps.
 
-[Splitwise](https://github.com/Mutinifni/splitwise-sim) (Patel et al., ISCA 2024) published these medians for Llama-2-70B on four H100 GPUs.
+## Cut the prompt
 
-| Iteration | Time |
-|---|---|
-| Prefill of a 512-token prompt | 60 ms |
-| Prefill of a 2,048-token prompt | 200 ms |
-| Prefill of a 4,096-token prompt | 457 ms |
-| Decode step, 1 request | 29 ms |
-| Decode step, 64 requests | 52 ms |
+A prompt doesn't have to be read in one go. The [keys and values](/ml/serving-systems/memory-management) computed from its first part (K,V for short) stay in memory, and the next pass carries on from there. This is called [chunked prefill](https://arxiv.org/abs/2308.16369), and reading the prompt is prefill. With <Try on="stall" do="512">a cut every 512 tokens</Try> the longest gap falls from 500 ms to 77, and request 10 has its first token after 0.10 s instead of 0.51.
 
-Prefill time grows roughly in proportion to prompt length. Decode time barely grows with the batch. A step with 64 requests produces 64 tokens in 1.8 times the time one request needs for one token.
+Request 9 pays for it, with a TTFT of 0.62 s instead of 0.53. The model is now fetched eight times, and each time attention looks back at all the pieces before. On real GPUs the price can be higher. For chat requests to Yi-34B on two A100s, [Sarathi-Serve](https://arxiv.org/abs/2403.02310) found that cutting at 1,024 tokens brought the 99th percentile of the gaps from 0.68 s to 0.14, while the median TTFT rose by 43%.
 
-Decode time stays nearly flat because every decode step reads all of the model's weights from GPU memory, and every request in the batch shares that read. Extra requests mostly add arithmetic the GPU had to spare ([[ml/serving-systems/performance-modeling|Performance Modeling]]).
+<Try on="stall" do="256">Pieces of 256</Try> are a bad deal here. There are twice as many passes, and each is hardly shorter: request 9 waits 0.99 s, and the longest gap only drops to 63 ms.
 
-> [!note]- Deep dive: where the decode cost goes
-> A decode iteration reads the weights once for the whole batch plus each request's own KV cache. Matrix multiplications against weights have an arithmetic intensity close to the number of tokens in the batch, so on an H100 they stay memory bound until the batch holds a few hundred tokens. Decode attention does not gain intensity from batching, because each request reads its own cache.
+A server doesn't plan its cuts. Each pass has a **token budget**. Every answer being written takes one token of it, prompts fill what is left, and a long prompt gets cut wherever the budget runs out. vLLM [does this by default](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#chunked-prefill).<Side>Version 0.6.0, of 2024, still [stopped every answer](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/scheduler.py#L917) to read a new prompt, except for models with [long contexts](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/engine/arg_utils.py#L843-L861).</Side>
 
-Because a larger decode batch adds little time per step, throughput rises with batch size, and the number of running requests is limited by memory rather than compute. Each running request holds KV cache proportional to its length for its whole lifetime ([[ml/serving-systems/memory-management|Memory Management]]).
+The document above would still go through whole. For a server on an H100, vLLM 0.35 sets the budget, `max_num_batched_tokens`, to [8,192](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3055-L3058). Its documentation recommends large budgets for throughput and TTFT, and smaller ones, such as 2,048, for the gaps.
 
-A long prefill delays every request in the batch. If a 4,096-token prompt is prefilled while 60 requests are decoding, those 60 wait about 457 ms for their next token instead of about 50 ms.
+## When a queue forms
 
-## Measuring latency: TTFT and TPOT
+A batch has a limited number of seats, 64 on this server, and whoever finds them taken has to queue.<Side>Seats can run out earlier if the K,V of the running requests fill the memory. Then vLLM [sends the newest one back](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/sched/scheduler.py#L944) to the queue, to be read again later.</Side>
 
-- **Time to first token (TTFT)** runs from a request's arrival to its first output token, including queueing and prefill.
-- **Time per output token (TPOT)** is the mean gap between its later tokens. A single long gap between two tokens is a **stall**.
+Take 50 minutes of the same traffic, 17,300 requests, slowed down to 3.5 a second on average. The rate swells from under 3 to almost 5 and falls again. With whole prompts, served in order of arrival, the typical TTFT is 7.7 s, and one request in a hundred waits longer than 164 s.
 
-A request with a 0.2 s TTFT and 50 ms TPOT that generates 200 tokens finishes in about $0.2 + 199 \times 0.05 \approx 10.2$ s.
+<Cures id="cures" />
 
-**Goodput**, as [DistServe](https://arxiv.org/abs/2401.09670) uses the term, is the highest request rate a server sustains while a target fraction of requests meet both a TTFT and a TPOT objective.
+Shortest answer first [helps the typical request](/systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq): its TTFT is 0.53 s. Many short answers can pass through a seat in the time that one long answer would have sat there. The long ones pay, because they are passed over as long as shorter ones keep arriving. One request in a hundred now waits more than 13 minutes.
 
-## Static versus continuous batching
+A limit on waiting takes that back. If whoever has waited two minutes goes first, the typical TTFT is 0.93 s and the unluckiest 1% wait no longer than in order of arrival. A limit of 30 s is too short: during the rush nearly everyone is past it and served in order of arrival, and the typical TTFT is back up at 3.1 s.
 
-A server with static batching runs a batch until **every** request in it has finished, then takes the next batch. A request that arrives meanwhile waits for the longest reply in the batch. A request that finishes early holds its slot, doing nothing, until then.
+No server knows how long an answer will be, but guesses that put about three pairs in four in the right order make the typical TTFT as short as the true lengths do. [Fu et al.](https://arxiv.org/abs/2408.15792) train a small model to make them from the prompts.
 
-[Orca](https://www.usenix.org/system/files/osdi22-yu.pdf) (Yu et al., OSDI 2022) schedules one iteration at a time instead. A new request joins at the next iteration, and a finished one leaves immediately. This **iteration-level scheduling** is now called continuous batching. To run requests at different positions together, Orca's **selective batching** runs the linear layers on all tokens flattened together and attention per request. On GPT-3 175B, Orca reported 36.9 times the throughput of NVIDIA FasterTransformer, which batches at the request level, at the same latency.
+Cutting prompts into pieces of 512 beats all of these on both counts, in plain order of arrival: 0.39 s, and 15 s for the unluckiest. How can shorter pieces of prompt shorten a queue?
 
-The figure replays ten consecutive requests from the [Azure conversation trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md), with their real arrival times and token counts, through one simulated server under static and continuous batching, one timeline above the other.
+## Seats that come free sooner
 
-<LlmBatchTimeline preset="static" caption="Simulation: ten consecutive requests of the Azure conversation trace (prompt / output tokens on the left) on one Llama-2-70B instance, with iteration times interpolated from Splitwise's measurements. The top row of each timeline is the GPU, one block per iteration or per run of short iterations of one kind. A dot marks each request's first token; the right column is its TTFT." />
+Reading 4,096 tokens takes about half a second either way. If they are read whole, everyone who is writing gets one token in that time. In eight pieces, everyone gets eight, and is done sooner.
 
-Under static batching the first request arrives alone and runs alone. The other nine arrive within 2.6 s but wait for all 172 of its tokens, so their TTFTs are 3.1 to 5.4 s. Under continuous batching, eight of the ten see their first token within 0.1 s.
+The average answer has 204 tokens. With whole prompts each takes 80 ms, which makes 16 s in a seat, and at 3.5 answers a second [57 of the 64 seats are taken](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis) on average. During the rush, more would be needed than there are. With pieces of 512 a token takes 55 ms and 39 seats are taken. A new order only changes who gets the next free seat, while shorter passes free the seats sooner.
 
-Orca still reserved KV-cache space for a request's maximum possible length. Most replies are far shorter, so that reservation capped the batch size. PagedAttention addressed this waste.
+At 2.5 requests a second there is hardly a queue. The order makes no difference to the typical TTFT, and small pieces make it worse:
 
-## Admission and preemption in vLLM
+| Tokens per pass, at most | Longest gap | Typical TTFT at 2.5/&#8288;s | Typical TTFT at 3.5/&#8288;s | Unluckiest 1% at 3.5/&#8288;s |
+| --- | --- | --- | --- | --- |
+| whole prompts | 1.0 s | 0.16 s | 7.7 s | 164 s |
+| 2,048 | 0.30 s | 0.16 s | 0.97 s | 65 s |
+| 1,024 | 0.16 s | 0.20 s | 0.36 s | 17 s |
+| 512 | 0.09 s | 0.22 s | 0.39 s | 15 s |
+| 256 | 0.07 s | 1.4 s | over 4 min | over 11 min |
 
-[vLLM](https://arxiv.org/abs/2309.06180) (Kwon et al., SOSP 2023) stores the KV cache in fixed-size blocks, 16 tokens by default, allocated on demand. Admission becomes a question of free blocks. vLLM admits requests in arrival order while enough blocks remain. It keeps a small reserve (a **watermark**, 1% of the blocks in v0.6.0) so that running requests can keep growing after an admission.
+So choose the budget by the gap you can allow: if that is 0.2 s, take 1,024 here. With 256 the server can't even keep up with 3.5 requests a second. Answers take about 36 of the tokens, which leaves 220 for prompts in a pass of 57 ms, or 3,900 a second. The requests bring 4,100, and the queue only grows.
 
-Output length is unknown at admission, so running requests can outgrow memory. When no block is free, vLLM **preempts** whole requests, newest first. A preempted request's cache is either **swapped** to CPU memory over PCIe, or **discarded and recomputed** on readmission as one prefill over its prompt plus the tokens already generated. Kwon et al. (§7.3) measured the two as comparable end to end for blocks of 16 to 64 tokens. Swapping is slower with small blocks, because each block is a separate small transfer.
+These results depend on two assumptions:
 
-Without chunked prefill, an iteration in vLLM's default scheduler is all prefill or all decode. A comment in the v0.6.0 [`scheduler.py`](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/scheduler.py) states the rule: "Don't schedule decodes if prefills are scheduled". New prompts start quickly, but every prefill pauses every running decode, a **generation stall**.
+- **A pass that reads and writes costs 10% more than one that only reads.** That is the Splitwise simulator's figure, not a measurement. If passes with a piece in them cost another 10%, cutting gives 0.72 s, and 70 s for the unluckiest. Shortest first then has the better typical TTFT, and by far the worse tail.
+- **There are 64 seats,** because the published times stop there. vLLM allows [1,024](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3059-L3062) on an H100, where [memory usually runs out first](/ml/serving-systems/batching#how-large-a-batch-can-get). With 256, and times extended in a straight line, 3.5 requests a second hardly queue, and pieces of 512 do harm. At 4.5 there is a queue, and pieces of 1,024 beat whole prompts again, 0.54 s against 1.3.
 
-## Chunked prefill and disaggregation
+## Sharing between clients
 
-[SARATHI](https://arxiv.org/abs/2308.16369) and [Sarathi-Serve](https://arxiv.org/abs/2403.02310) (Agrawal et al., OSDI 2024) split a long prompt into **chunks** spread over several iterations. Each iteration has a **token budget**, say 512 tokens. The scheduler adds one token for every running decode, then fills the rest of the budget with prompt chunks.
+An order by arrival favors whichever customer sends most. The [virtual token counter](https://www.usenix.org/conference/osdi24/presentation/sheng) keeps a bill for each: one unit per prompt token and two per written one. A free seat goes to the client with the smallest bill among those waiting. Counting requests would be unfair: in this trace the costliest 1% cost at least 17 times as much as the cheapest 1%.
 
-No iteration is then much longer than one 512-token prefill, and the decodes add little time to the prefill's matrix multiplications. The cost is a later first token for long prompts. Sarathi-Serve reported 2.6 to 3.7 times the serving capacity of vLLM on A100s.
+Say one client has sent requests all morning and its bill stands at 900,000. Another, whose bill stopped at 100,000 last night, comes back with a pile of work. By that rule alone, the first gets nothing until the other has caught up, about 500 average requests later.
 
-The next figure replays the same ten requests. Every request is prefilled whole in the same iteration as the running decodes, as in Orca, except the ninth, whose 4,073-token prompt is split at the cuts made on its token bar, one chunk per iteration.
+So a client who returns after having nothing queued has its bill **raised to the smallest one now waiting**, and the two start level. As in [fair queueing](/systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr) of packets, time away earns no credit.
 
-<ChunkedPrefill caption="Simulation: the ten Azure trace requests of the first figure on one Llama-2-70B instance, with iteration times interpolated from Splitwise's measurements. Click the ninth request's prompt bar to cut its prefill, and click a cut to remove it. Each column is one iteration, as wide as it takes: orange is the long prompt's chunk, blue other prompts, green the running decodes. The dots are the gaps before each output token of every request." />
+## Separate machines
 
-Unchunked, the long prefill shares one 500 ms iteration with the decodes, and every request already decoding waits 500 ms for its next token. Under vLLM v0.6.0's rule, which gives the prefill an iteration of its own, the same replay stalls the decodes for 584 ms. Cuts every 512 tokens bring the longest gap to 75 ms and move the long prompt's first token from 0.53 s to 0.57 s after its arrival. Smaller chunks do not shorten the longest gap further, because the remaining 63 ms gap comes from another request's 437-token prompt, and each chunk is an iteration of at least about 55 ms, since measured prefill time is nearly flat below 512 tokens. With 256-token chunks the first token arrives after 0.94 s. Two 2,048-token chunks finish slightly sooner than one unchunked prefill, after 0.49 s, because the measured 4,096-token prefill takes 2.3 times as long as the 2,048-token one.
+Even in pieces, a prompt slows the answers it shares a pass with. A pass that writes for 32 people takes 37 ms here. With 128 prompt tokens in it, the fewest that were measured, it takes about 55, and reads only 2,300 tokens a second. If you have promised shorter gaps than that, prompts can't be read as fast as they come.
 
-Disaggregation runs the two phases on different GPUs instead. [DistServe](https://arxiv.org/abs/2401.09670) and [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/) give prefill and decode separate pools, so TTFT and TPOT stop competing for the same iterations, at the cost of moving each KV cache between pools. Like [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]] for short and long flows, both techniques keep work with different service shapes from blocking each other.
+Then reading and writing need GPUs of their own, as in [DistServe](https://arxiv.org/abs/2401.09670) and [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/). No answer waits for a prompt any more, though a short prompt can still wait behind a long one.
 
-## Ordering the queue
+Every request's K,V then has to move, 1.13 GB for 512 tokens of OPT-66B. Over fast links that is quick (Splitwise measured 5 to 8 ms), but you now have to guess how many GPUs each side needs. DistServe's own authors see less use for it when there are only a few GPUs, or when nobody is watching the words arrive.
 
-When the running set is full, requests queue, and their order starts to matter.
+<details>
+<summary>How this was made</summary>
 
-### Shortest job first
+**Everything here is simulated.** No GPU was used. The requests are the [Azure conversation trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md) of 2023: when each arrived, and how many tokens it read and wrote. The first figure replays requests 37 to 46 at their real times. The rest replays the first 50 minutes in one go, slowed from 5.8 requests a second. It holds one rush, so another trace would give other seconds.
 
-On one server, serving the shortest job first minimizes mean waiting time ([[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR and MLFQ]]). An LLM request holds a slot for roughly its output length times the iteration time, so output length is the job size that matters.
+**A pass** takes the median time that Splitwise measured for its number of prompt tokens, or of writers, with straight lines between the measured sizes. If it does both, it takes 1.1 times what reading that many tokens takes.
 
-Suppose four slots are busy and three requests wait, needing 20, 100 and 400 output tokens. In arrival order (400 first), the 20-token request waits behind the 400-token one. Shortest first lets it take the first free slot and finish quickly, at a small cost to the 400-token request.
+**A piece** costs more the more of its prompt came before it. The extra is set so that four pieces of 1,024 take as long as 4,096 tokens in one go.
 
-Output length is not known on arrival, so it is predicted ([Fu et al. 2024](https://arxiv.org/abs/2408.15792) rank requests with a small model) or learned while serving ([FastServe](https://arxiv.org/abs/2305.05920) demotes a request through a multi-level feedback queue as it generates).
+**Not modeled:** memory for K,V, longer passes for longer answers, prefixes that are already cached, and users who give up.
 
-### Fairness across clients
+**Typical** is the median, and "the unluckiest 1%" begin at the 99th percentile. The rough guesses multiply each true length by a random factor (log-normal, σ = 1).
 
-A shared service also divides capacity among **clients**. Counting requests is not enough when one request can cost a thousand times another.
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving)
 
-The [Virtual Token Counter](https://www.usenix.org/conference/osdi24/presentation/sheng) (VTC; Sheng et al., OSDI 2024) adapts [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|weighted fair queueing]] to tokens. Each client has a counter of service received, $w_p n_p + w_q n_q$ for $n_p$ prompt and $n_q$ output tokens. The experiments use $w_p = 1$, $w_q = 2$, following OpenAI's price ratio. When there is room, VTC admits the waiting request of the client with the smallest counter. Prompt tokens are charged on admission, and output tokens after each decode step.
-
-An idle client must not return with a large accumulated credit. When a client with no queued requests sends one, VTC therefore **lifts** its counter to at least the smallest counter among clients already waiting (or, if none wait, to that of the last client to leave the queue). With this lift, the service of any two continuously backlogged clients differs by at most $2U$ (Theorem 4.4). Here $U = \max(w_p L_{input}, w_q M)$, $L_{input}$ is the longest prompt and $M$ the most tokens a batch can hold.
-
-## What a full trace replay shows
-
-The whole Azure conversation trace (mean prompt 1,179 tokens, mean output 204) was replayed through a simulator of the same server, with arrival times scaled to a target rate. The objective is TTFT at most 2 s and TPOT at most 100 ms for 90% of requests. Numbers are simulated medians over five 10-minute windows.
-
-Static batching sustains under 0.5 requests per second, continuous FCFS 2.60, and chunked prefill with a 512-token budget 3.66, 41% more than FCFS. At 2.5 requests per second, the 99th-percentile gap between tokens is 500 ms under FCFS and 66 ms with chunking. The gain is smaller than Sarathi-Serve's on real GPUs, with a different model and hardware.
-
-The order of the queue matters only near overload. At 3.5 requests per second, SJF by true output length cuts the median TTFT from 24.1 s to 0.69 s but raises the 99th percentile from 64 s to 427 s, as long requests starve. A noisy length predictor (Kendall's $\tau = 0.47$ against the true order) keeps nearly all of the median gain.
-
-> [!note]- How this was measured
-> [`sim.py`](request-scheduling-for-llm-serving/sim.py) advances one iteration at a time. Iteration times are interpolated from the medians of Splitwise's DGX-H100 profiling runs (SplitwiseSim `data/perf_model.csv`, grouped as SplitwiseSim groups them; [`cost_model.json`](request-scheduling-for-llm-serving/cost_model.json)). A mixed iteration with $P$ prompt tokens and $b$ decodes costs $\max(T_{dec}(b),\ 1.1\,T_{pf}(P + b))$, using SplitwiseSim's factor of 1.1 rather than a measurement. Batches hold at most 64 requests and 8,192 prompt tokens per prefill iteration; KV memory is not modeled, since about 490,000 tokens of cache fit. The noisy predictor multiplies the true length by $e^{Z}$ with $Z$ standard normal.
->
-> [`measure.py`](request-scheduling-for-llm-serving/measure.py) downloads the trace and profiling data, checks their SHA-256 and writes [`results.json`](request-scheduling-for-llm-serving/results.json), which also covers the Azure code trace and policies not discussed here. It took 7 minutes on two cores of a shared 4-vCPU cloud VM; the simulation is deterministic, so the machine affects only run time. [`fixture.py`](request-scheduling-for-llm-serving/fixture.py) writes the schedules the figure's TypeScript port is tested against.
->
-> [`chunk_cuts.py`](request-scheduling-for-llm-serving/chunk_cuts.py) computes the chunked-prefill figure's schedules separately on the same cost model. The figure's tests check its schedules against that script, and its schedule with no cuts against `sim.py`'s mixed policy.
-
-## Putting it together: one scheduler iteration
-
-The sketch follows vLLM with chunked prefill and VTC ordering. It schedules running requests first, preempting if memory runs out, and then new prompt chunks under the token budget.
-
-```python
-def on_arrival(req, waiting, vtc):
-    if not any(r.client == req.client for r in waiting):
-        lift = min((vtc[r.client] for r in waiting), default=vtc.last_left)
-        vtc[req.client] = max(vtc[req.client], lift)   # VTC counter lift
-    waiting.append(req)
-
-def schedule_iteration(running, waiting, free_blocks, watermark,
-                       token_budget, max_seqs, vtc):
-    batch = []
-
-    # 1. Decodes, oldest first. Each needs one token and, when its last
-    #    block is full, one more block. Out of memory: preempt the newest.
-    for req in sorted(running, key=lambda r: r.arrival):
-        if req not in running or req.remaining_prompt > 0:
-            continue
-        need = blocks_for_next_token(req)
-        while need > free_blocks:
-            victim = max(running, key=lambda r: r.arrival)
-            running.remove(victim)
-            free_blocks += release(victim)      # recompute it later
-            waiting.appendleft(victim)
-            if victim is req:
-                break
-        if req in running:
-            free_blocks -= need
-            batch.append((req, 1))
-            vtc[req.client] += W_OUTPUT
-
-    # 2. The rest of the token budget: unfinished prompts first,
-    #    then new requests, client with the smallest counter first.
-    budget = token_budget - len(batch)
-    for req in running:
-        if req.remaining_prompt > 0 and budget > 0:
-            chunk = min(req.remaining_prompt, budget)
-            batch.append((req, chunk))
-            budget -= chunk
-    while waiting and budget > 0 and len(running) < max_seqs:
-        req = min(waiting, key=lambda r: vtc[r.client])
-        chunk = min(req.remaining_prompt, budget)
-        if blocks_for(req.prompt_len) > free_blocks - watermark:
-            break                                # keep the reserve
-        waiting.remove(req)
-        running.append(req)
-        free_blocks -= blocks_for(req.prompt_len)
-        batch.append((req, chunk))
-        budget -= chunk
-        vtc[req.client] += W_INPUT * req.prompt_len   # charged at admission
-
-    return batch                                 # one fused forward pass
-```
-
-Production schedulers add priority classes, deadlines and prefix caching. They keep the same checks of memory against the block budget and of latency against the token budget, and they admit requests in counter order.
-
-## Related notes
-
-- [[ml/serving-systems/batching|Batching]]
-- [[ml/serving-systems/performance-modeling|Performance Modeling]]
-- [[ml/serving-systems/memory-management|Memory Management]]
-- [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR and MLFQ]]
-- [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission Control, Backpressure, and Overload Management]]
-- [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|Fair Queueing, WFQ, and DRR]]
-- [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers, Speculation, and Overload]]
+</details>

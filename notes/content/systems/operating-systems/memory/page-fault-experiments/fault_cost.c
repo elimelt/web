@@ -44,13 +44,11 @@ static char *anon(long bytes, int advice) {
   return p;
 }
 
-static void drop_file_cache(int fd, const char *path) {
+// The file is clean by now, so this drops its pages. That it worked shows in
+// the counts: with readahead off, every page is a major fault.
+static void drop_file_cache(int fd) {
   fdatasync(fd);
-  posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-  // As root, also drop the whole page cache so nothing of the file survives.
-  int d = open("/proc/sys/vm/drop_caches", O_WRONLY);
-  if (d >= 0) { if (write(d, "1", 1) < 0) perror("drop_caches"); close(d); }
-  (void)path;
+  if (posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED)) perror("fadvise");
 }
 
 static void emit(const char *name, int rep, long pages, struct sample s) {
@@ -93,6 +91,21 @@ int main(int argc, char **argv) {
     start(); touch_read(p, bytes); emit("anon_read_zero_page", r, pages, stop());
     munmap(p, bytes);
 
+    // The same pages written after they were read: zero page to own frame.
+    p = anon(bytes, MADV_NOHUGEPAGE); touch_read(p, bytes);
+    start(); touch_write(p, bytes); emit("anon_write_after_read", r, pages, stop());
+    munmap(p, bytes);
+
+    // Written after a forked child has exited: nobody shares, nothing is copied.
+    p = anon(bytes, MADV_NOHUGEPAGE); touch_write(p, bytes);
+    {
+      pid_t pid = fork();
+      if (pid == 0) _exit(0);
+      waitpid(pid, NULL, 0);
+    }
+    start(); touch_write(p, bytes); emit("write_after_child_exit", r, pages, stop());
+    munmap(p, bytes);
+
     // Align to 2 MiB so every huge page can be used.
     {
       long len = bytes + (2L << 20);
@@ -125,8 +138,9 @@ int main(int argc, char **argv) {
     // File pages that are in the page cache. Read faults map a block of
     // neighbours at once (fault-around), so there are fewer faults than pages.
     {
+      drop_file_cache(fd);
       p = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
-      touch_read(p, bytes); munmap(p, bytes); // ensure cached
+      touch_read(p, bytes); munmap(p, bytes); // cached again, by readahead
       p = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
       start(); touch_read(p, bytes); emit("file_read_cached", r, pages, stop());
       munmap(p, bytes);
@@ -134,7 +148,7 @@ int main(int argc, char **argv) {
 
     // File pages that are not in memory, with readahead off: one disk read per fault.
     {
-      drop_file_cache(fd, path);
+      drop_file_cache(fd);
       p = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
       madvise(p, bytes, MADV_RANDOM);
       start(); touch_read(p, bytes); emit("file_read_uncached_random", r, pages, stop());
@@ -143,7 +157,7 @@ int main(int argc, char **argv) {
 
     // Same, with the kernel's default readahead.
     {
-      drop_file_cache(fd, path);
+      drop_file_cache(fd);
       p = mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
       start(); touch_read(p, bytes); emit("file_read_uncached_readahead", r, pages, stop());
       munmap(p, bytes);

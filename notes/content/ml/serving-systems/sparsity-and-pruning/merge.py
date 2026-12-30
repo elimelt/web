@@ -10,7 +10,7 @@ import os
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.environ.get("OUT_DIR", "/home/claude/pwork/out")
+OUT = os.environ.get("OUT_DIR", "work/out")
 
 res = {}
 for p in sorted(glob.glob(f"{OUT}/*.json")):

@@ -4,6 +4,7 @@
 //
 //   gcc -O2 -Wall -o spawn_bench spawn_bench.c
 //   ./spawn_bench MIB REPS ITERS     (one JSON line per method and repetition)
+//   ./spawn_bench MIB REPS ITERS huge    the same with 2 MiB pages
 //
 // Each repetition runs ITERS spawns of every method, methods interleaved in
 // a rotating order, and reports the median and quartiles per spawn in
@@ -69,14 +70,15 @@ static double one(int m, double *call) {
 }
 
 int main(int argc, char **argv) {
-  if (argc != 4) { fprintf(stderr, "usage: %s MIB REPS ITERS\n", argv[0]); return 2; }
+  if (argc != 4 && argc != 5) { fprintf(stderr, "usage: %s MIB REPS ITERS [huge]\n", argv[0]); return 2; }
   long mib = atol(argv[1]);
   int reps = atoi(argv[2]), iters = atoi(argv[3]);
   size_t len = (size_t)mib << 20;
+  int huge = argc == 5;
   if (len) {
     char *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) { perror("mmap"); return 1; }
-    madvise(p, len, MADV_NOHUGEPAGE);  // 4 KiB pages: one PTE per page
+    madvise(p, len, huge ? MADV_HUGEPAGE : MADV_NOHUGEPAGE);  // 4 KiB pages: one PTE per page
     for (size_t i = 0; i < len; i += 4096) p[i] = 1;
   }
   struct rusage ru;
@@ -92,9 +94,9 @@ int main(int argc, char **argv) {
     for (int m = 0; m < NMETHOD; m++) {
       double *t = tot + m * iters, *c = call + m * iters;
       double q1 = q(t, iters, 0.25), med = q(t, iters, 0.5), q3 = q(t, iters, 0.75);
-      printf("{\"mib\": %ld, \"rss_kib\": %ld, \"rep\": %d, \"iters\": %d, \"method\": \"%s\", "
+      printf("{\"mib\": %ld, \"huge\": %d, \"rss_kib\": %ld, \"rep\": %d, \"iters\": %d, \"method\": \"%s\", "
              "\"median_us\": %.2f, \"q1_us\": %.2f, \"q3_us\": %.2f, \"call_median_us\": %.2f}\n",
-             mib, ru.ru_maxrss, r, iters, NAME[m], med, q1, q3, q(c, iters, 0.5));
+             mib, huge, ru.ru_maxrss, r, iters, NAME[m], med, q1, q3, q(c, iters, 0.5));
     }
     fflush(stdout);
   }

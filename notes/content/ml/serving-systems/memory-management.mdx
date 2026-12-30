@@ -13,22 +13,25 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Llama-3-8B's KV cache takes 128 KiB per token in BF16, a quarter of what multi-head attention would need, and on an H100 it determines how many requests fit in a batch. Three KV allocators (reserve the maximum length, grow by doubling, PagedAttention) are replayed on the Azure LLM inference traces, alongside prefix sharing and recompute versus offload.
+description: How much GPU memory a server should give a request whose answer nobody has written yet. Works out how many requests fit on one GPU, then replays real ones under fixed promises, perfect forecasts and small blocks.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
   - title: "Kwon et al. (2023), Efficient Memory Management for Large Language Model Serving with PagedAttention"
     url: https://arxiv.org/abs/2309.06180
     type: paper
-  - title: "Patel et al. (2024), Splitwise: Efficient Generative LLM Inference Using Phase Splitting"
-    url: https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/
-    type: paper
+  - title: vLLM v0.35.0 source (scheduler and cache settings)
+    url: https://github.com/vllm-project/vllm/tree/v0.35.0/vllm
+    type: code
+  - title: vLLM v0.6.0 source (block manager, scheduler)
+    url: https://github.com/vllm-project/vllm/tree/v0.6.0/vllm
+    type: code
   - title: Azure LLM inference trace 2023 (Azure Public Dataset)
     url: https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md
     type: dataset
-  - title: vLLM v0.6.0 source (block manager, scheduler, worker)
-    url: https://github.com/vllm-project/vllm/tree/v0.6.0/vllm
-    type: code
+  - title: "Patel et al. (2024), Splitwise: Efficient Generative LLM Inference Using Phase Splitting"
+    url: https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/
+    type: paper
   - title: Llama 3 architecture arguments (meta-llama/llama-models, sku_list.py)
     url: https://github.com/meta-llama/llama-models/blob/main/models/sku_list.py
     type: code
@@ -38,228 +41,126 @@ sources:
   - title: "Ainslie et al. (2023), GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints"
     url: https://arxiv.org/abs/2305.13245
     type: paper
-  - title: "Dao et al. (2022), FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"
-    url: https://arxiv.org/abs/2205.14135
-    type: paper
-  - title: "Dao (2023), FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning"
-    url: https://arxiv.org/abs/2307.08691
-    type: paper
-  - title: Dao, Haziza, Massa and Sizov (2023), Flash-Decoding for long-context inference
-    url: https://crfm.stanford.edu/2023/10/12/flashdecoding.html
-    type: article
-  - title: "Zheng et al. (2024), SGLang: Efficient Execution of Structured Language Model Programs"
-    url: https://arxiv.org/abs/2312.07104
-    type: paper
-  - title: FlashInfer documentation, KV-cache layout
-    url: https://docs.flashinfer.ai/tutorials/kv_layout.html
-    type: docs
 ---
 
-A transformer that decodes a request keeps the key and value vectors of every earlier token. Each decode step then attends over the stored vectors instead of recomputing the prefix. This KV cache is the part of GPU memory that grows with load, because every running request adds entries for each token it holds.
+How much memory should a server set aside for an answer nobody has written yet? Too little, and the request runs out halfway through a sentence. Too much, and the next user waits outside a GPU that is mostly empty.
 
-On an 80 GB H100 serving Llama-3-8B, the weights take a fixed 16 GB. The memory left after them sets how many requests fit in a batch ([[ml/serving-systems/batching|Batching]]), and an allocator that reserves more than a request stores lowers that number. The attention score matrix is a separate memory cost. The kernels in [[ml/serving-systems/attention-kernels|Attention Kernels]] never materialize it.
-
-The lecture material comes from CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Prof. Baris Kasikci with TA Kan Zhu. The allocator comparison in [Replaying a production trace](#replaying-a-production-trace) is a new measurement, not part of the course.
+The memory in question holds K,V: the [key and value vectors](/ml/serving-systems/transformers#kv-cache) of every token a request has read or written so far. Each new token attends to all of them, so they stay on the GPU until the answer is finished. The more requests fit, the better: one pass over the model's weights [writes a token for each](/ml/serving-systems/batching#what-a-newcomer-costs-the-others).
 
 ## KV cache sizing
 
-Per token, the KV cache stores one key vector and one value vector per layer per KV head:
+Llama-3-8B has 32 layers. In each of them, 8 KV heads keep a key and a value of 128 numbers per token, at 2 bytes a number:
 
-$$\text{KV bytes per token} = \underbrace{2}_{K \text{ and } V} \times \text{num\_kv\_heads} \times \text{head\_dim} \times \text{num\_layers} \times \text{dtype bytes}$$
+$$
+2 \times 8 \times 128 \times 32 \times 2 \text{ bytes} = 128 \text{ KiB per token}
+$$
 
-Llama-3-8B has a model dimension of 4096, 32 layers, 32 query heads and 8 KV heads, so head_dim is 128 ([architecture arguments in `llama-models`](https://github.com/meta-llama/llama-models/blob/main/models/sku_list.py)). It was trained on sequences of 8,192 tokens ([model card](https://github.com/meta-llama/llama3/blob/main/MODEL_CARD.md)). In BF16 its KV cache costs
+One GiB therefore holds 8,192 tokens, which is also the longest text this model accepts.<Side>A [user's vLLM log](https://github.com/vllm-project/vllm/issues/12330) for this model agrees: 5,691 blocks of 16 tokens in 11.12 GiB.</Side>
 
-$$2 \times 8 \times 128 \times 32 \times 2 = 131{,}072 \text{ bytes} = 128 \text{ KiB per token.}$$
+The model's weights take 15 GiB of an 80 GB H100. Leave about 9 GiB for everything else a step needs, and 56 GiB remain for K,V: 458,752 tokens.<Side>The card [reports 79.6 GiB](https://iamarchisha.github.io/blog/nvidia-gpu-memory-capacity). vLLM [measures what is free](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#gpu-memory-utilization) after a warm-up and gives K,V nearly all of it.</Side>
 
-The same arguments give 8,030,261,248 parameters, which occupy 16.06 GB in BF16. An [H100 SXM](https://www.nvidia.com/en-us/data-center/h100/) has 80 GB of HBM3. Reserving 56 GiB (60.13 GB) for the KV cache leaves 3.8 GB for activations, the CUDA context and library workspaces. The budget then holds $56 \times 2^{30} / 2^{17} = 458{,}752$ token slots, or 1 GiB per 8,192 tokens. The [trace replays](#replaying-a-production-trace) use this budget.
+A request with a prompt and an answer of 1,024 tokens each holds 1,024 at first and 2,048 at the end. If the running requests are spread evenly in between, they average 1,536, and 298 fit.
 
-A request with $p$ prompt tokens and $d$ output tokens holds $p$ slots after prefill and $p + d$ at its last decode step, so $p + d/2$ on average. For the lecture's example of 1,024 input and 1,024 output tokens that is 1,536 slots (192 MiB), and the budget holds $458{,}752 / 1{,}536 \approx 298$ such requests.
+The formula counts KV heads, not query heads. In [multi-query attention](https://arxiv.org/abs/1911.02150) all query heads read one K,V head, and in [grouped-query attention](https://arxiv.org/abs/2305.13245) each group of them has its own. Fewer of them leave room for more requests, but a single one can cost quality.
 
-That is close to the batch at which decode becomes compute bound. An H100 SXM runs dense BF16 matmul at 989 TFLOPS and has 3.35 TB/s of HBM bandwidth, a ridge point of about 295 FLOPs per byte. A decode GEMM does two FLOPs per two-byte weight for each request in the batch. It reaches the ridge at a batch of about 295. ([[ml/serving-systems/performance-modeling|Performance Modeling]] uses the rounded values 1000 TFLOPS and 3 TB/s, which give 333.) Even with perfect packing the KV budget barely holds that batch, and [the allocators](#the-allocation-problem) fall short of perfect packing by different amounts.
+| KV heads for 32 query heads | K,V per token | Requests of 1,024 + 1,024 |
+| --- | ---: | ---: |
+| 32 (one each) | 512 KiB | 74 |
+| 8 (Llama-3-8B) | 128 KiB | 298 |
+| 1 (multi-query) | 16 KiB | 2,389 |
 
-## A unified memory budget
+## Set aside room for an answer
 
-The KV budget is what GPU memory leaves after the other three uses:
+Those counts suppose that a request occupies only what it has filled. If its K,V are one array, it can't. An array is one unbroken piece of memory and can't grow once another request lives behind it. Its full size has to be promised at the start.
 
-$$\text{GPU memory} = \text{Weights} + \text{Activations} + \text{KV cache} + \text{Framework overhead}$$
+The safe promise is the longest text the model accepts. The figure shows a server with 56 GiB that gives every request that much. The requests come from a real chat service: prompts average 1,179 tokens, and half of the answers are shorter than 120.
 
-Weights take $2P$ bytes in BF16 for $P$ parameters, half that in INT8 and a quarter in INT4. Activations during serving are transient. Their peak scales with the number of tokens processed in one step (a long prefill, or a large batch of decodes), not with the number of tokens cached. Framework overhead covers the CUDA context, library workspaces and communication buffers.
+Drag the promise to where you would set it. A request that fills its room before it is done loses its K,V and goes back to the queue. Its next room is its text so far plus the same promise, and the model has to read that text again.
 
-vLLM sizes the KV cache by this subtraction ([v0.6.0 `worker.py`](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/worker/worker.py)). It profiles the peak memory of a forward pass at the largest configured batch and takes `gpu_memory_utilization` (default 0.90) of the GPU's total memory. What remains after that peak, weights included, goes to KV blocks. Every byte spent on overhead or on a larger prefill step comes out of the KV cache and out of the batch size.
+<Room id="room" />
 
-## MHA, MQA, and GQA: KV-cache comparison
+With the safe promise, 56 requests run and 15% of the memory holds anything. <Try on="room" do="128">A promise of 128 tokens</Try> lets 315 run, but nearly half of all answers are longer, and some requests are sent back again and again. On average that adds 1,511 tokens to read per request, more than its prompt had. With <Try on="room" do="512">512 tokens</Try> only 3 in 100 are sent back, and 248 run.
 
-The KV-cache formula depends on the number of KV heads, not on the number of query heads. Multi-head attention (MHA) gives every query head its own K/V head. [Multi-query attention](https://arxiv.org/abs/1911.02150) (MQA, Shazeer 2019) shares one K/V head among all query heads. The cache shrinks by a factor equal to the head count, at some loss of model quality. [Grouped-query attention](https://arxiv.org/abs/2305.13245) (GQA) splits the query heads into $G$ groups that each share one K/V head. MHA is the case $G = \text{num\_query\_heads}$ and MQA the case $G = 1$.
+Suppose the server knew every answer's length and promised <Try on="room" do="exact">exactly that</Try>. Nobody is sent back, 284 run, and a quarter of the memory still holds nothing.
 
-GQA can be adopted without pretraining a new model. Ainslie et al. convert an MHA checkpoint by mean-pooling the key and value projections of the heads in each group, then continue training for 5% of the original pretraining steps. Llama 2 70B, all Llama 3 models and Mistral 7B were instead pretrained with GQA.
+Part of that is promised and not yet filled. An answer of 1,000 tokens will need all of its room, but averaged over the time it takes to write, half stands empty. Prompts, full from the start, keep this share down to 10% here. The rest is free, but in gaps: a finished request leaves a hole of its own size, and the next in line rarely fits it exactly.
 
-With head_dim = 128, 32 layers, BF16 and 32 query heads fixed, the per-token cost scales linearly with the number of KV heads:
+## Hand out blocks as they fill
 
-| Attention | num_kv_heads | KV per token | Relative to MHA |
-| --------- | -----------: | -----------: | --------------: |
-| MHA       | 32           | 512 KiB      | 1               |
-| GQA-8     | 8            | 128 KiB      | 1/4             |
-| GQA-4     | 4            | 64 KiB       | 1/8             |
-| MQA       | 1            | 16 KiB       | 1/32            |
+[PagedAttention](https://arxiv.org/abs/2309.06180), on which vLLM was built in 2023, gives up the array. It cuts the memory into blocks of 16 tokens. Each request has a table that lists its blocks in order. The blocks can be anywhere.
 
-Llama-3-8B is GQA-8, so it stores, and reads per decode step, a quarter of the KV bytes of an MHA model with the same query heads. An MHA version would fit $458{,}752 / (4 \times 1{,}536) \approx 74$ requests of 1,024 input and 1,024 output tokens in the 56 GiB budget instead of 298.
+<BlockTable />
 
-## The allocation problem
+When its last block is full, this request takes block 6, or whichever is free by then. Any free block will do, which removes both losses: nothing has to be promised, and no hole is too small. The attention code finds a token through the table, as a processor finds an address through a [page table](/systems/operating-systems/memory/paging#the-page-table-is-a-tree).<Side>Two tables can list the same block, which is how requests with the same beginning [share it](/ml/serving-systems/prefix-caching).</Side>
 
-A request's output length is unknown when it is admitted, so the allocator must decide how much memory to give it before knowing how much it will need. Kwon et al. ([PagedAttention, SOSP 2023](https://arxiv.org/abs/2309.06180), §3) name the kinds of memory that a contiguous allocator holds but has not filled.
+With <Try on="room" do="blocks">the same requests in blocks</Try>, 373 run at once, almost a third more than with every length known. The PagedAttention paper compares the same two on GPUs, with shorter prompts and longer answers. There, blocks served 1.7 to 2.7 times as many requests per second.<Side>Speed grows less than the count. Each step also reads all the K,V from memory. At the [H100's](https://www.nvidia.com/en-us/data-center/h100/) data-sheet rate, 373 requests make a step three times as long as 56 do, and the server writes 2.2 times as many tokens a second.</Side>
 
-- **reserved** slots, which the request will fill with tokens it has not generated yet, held for its whole lifetime;
-- **internal fragmentation**, slots past the request's final length, which are never filled and are known to be waste only when the request finishes;
-- **external fragmentation**, free memory between allocations that is too fragmented to hold the next request.
+Only the end of each request's last block is wasted, at most 15 tokens. Larger blocks waste more but are quicker to work through. vLLM's default [is now 64 tokens](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py), with which 365 of these requests run at once.
 
-### Method 1: reserve the maximum length
+## When the last block is gone
 
-Reserving the model's maximum sequence length makes every allocation the same size. A request then never needs more memory, and there is no external fragmentation. For Llama-3-8B that is 8,192 tokens, or 1 GiB, per request, so the 56 GiB budget admits exactly 56 requests whatever their lengths.
+With blocks, 13 requests per 100 are sent back. Every block is in use, a request has filled its last one, and somebody has to give up theirs. vLLM picks the newest request, so that those who came first finish first.
 
-The used fraction of the budget is the mean length of the running requests divided by 8,192. On the Azure code trace, requests average 2,048 prompt and 28 output tokens, and the running requests hold 2,162 tokens on average. Only 26.4% of the budget stores KV, and 72.8% is internal fragmentation.
+In the code, `free` lists the blocks that nobody uses. Finished requests return theirs to it.
 
-<KvAlloc kind="max" trace="code" src="/ml/serving-systems/memory-management/slices.json" caption="Opens on reserve-max and the first 1,000 requests of the Azure code trace, replayed with a saturated queue, Llama-3-8B (128 KiB of KV per token) and a 56 GiB KV budget. Each row of the map is 4 GiB of physical KV memory at the selected iteration. Under reserve-max, 56 requests run and most of each 1 GiB region stays unfilled." />
+<Listing id="code" file="memory-management/blocks.py" lines="10-36" name="blocks.py, tested against a separate simulator" />
 
-### Method 2: grow by doubling
+The newest may turn out to be <Try on="code" do="22-23">the very request</Try> that was asking. In vLLM, the blocks it gives up keep their contents until somebody writes over them. What is left when it returns [is found again](/ml/serving-systems/prefix-caching), and only the rest is computed.
 
-A contiguous region can instead start at the smallest power of two that holds the prompt and double when it fills, as `std::vector` does. A region that ends between half and completely full wastes less than half of itself. On both traces 24% to 25% of the budget is internal fragmentation.
+Filling the memory to the last block invites this. The newcomer gets in, and one step later an older request needs a block and throws it out. So <Try on="code" do="33-34">admission can hold a few blocks back</Try>. With 1% held back, 0.3 requests per 100 are sent back instead of 13, and 369 run instead of 373. Longer answers need more: with these made five times as long, 1% leaves about 8 per 100.
 
-To grow, a region needs a free block twice its size. In a binary buddy allocator (Knowlton 1965) block sizes are powers of two, and a region grows in place when its buddy is free and is copied to a new block otherwise. Free memory still ends up in blocks too small for the next growth or admission. This external fragmentation is 7.1% (code) and 7.4% (conversation) of the budget. When no large enough block exists, a request must be preempted, on average 4.3 times per completed request on the conversation trace.
+vLLM's default was 1% [in 2024](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/block_manager_v1.py). Now [it is 0](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py), and for requests that are often sent back (preempted, in its words) the guide [recommends](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#preemption) more memory for K,V or fewer requests at once.
 
-### Method 3: PagedAttention
+## Throw it away or move it out
 
-[PagedAttention](https://arxiv.org/abs/2309.06180) applies [[systems/operating-systems/memory/paging|virtual memory with paging]] to the KV cache. KV storage is divided into fixed-size blocks. Each request's logical token positions map to physical blocks through a per-request block table, so its blocks need not be contiguous. Because any free block can serve any request, there is no external fragmentation. A request allocates a new block only when its last one fills, so the waste per request is at most one partly filled block.
+The server could also copy the K,V to its ordinary memory and bring them back later. Is that quicker than computing them again? Apart from the work of attention, a token costs the same in a short text and in a long one, and comparing one token is enough. On an [A100](https://www.nvidia.com/en-us/data-center/a100/), with everything at its peak rate:
 
-vLLM's default block holds 16 tokens ([v0.6.0 `EngineArgs`](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/engine/arg_utils.py)), which for Llama-3-8B is 64 KiB per layer and 2 MiB over all 32 layers. Kwon et al. (§7.2) chose 16 as large enough for efficient GPU kernels and small enough to keep internal fragmentation low.
+| For one token | OPT-13B | Llama-3-8B |
+| --- | ---: | ---: |
+| Size of its K,V | 800 KiB | 128 KiB |
+| Compute them: 2 operations for each weight, 312 trillion/s | 83 µs | 51 µs |
+| Load them: PCIe, 32 GB/s | 26 µs | 4 µs |
+| Loading is faster by | 3.3 | 12.6 |
 
-When no block is free, vLLM preempts whole requests, newest first. It either swaps their blocks to CPU memory or discards them and recomputes the prefix when the request is rescheduled (§4.5). Admission keeps 1% of blocks free as a watermark ([`block_manager_v1.py`](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/block_manager_v1.py)).
+The authors of PagedAttention tried both on OPT-13B. With blocks of 16 to 64 tokens, requests were served about equally fast (§7.3). K,V must be copied out before they can come back, which halves the 3.3, and many small copies never reach the full rate of the bus. [Load it or compute it again](/ml/serving-systems/cache-tiers) sets the 12.6 against measured speeds.
 
-<KvAlloc kind="paged" trace="conv" block={16} src="/ml/serving-systems/memory-management/slices.json" caption="Opens on 16-token pages and the first 1,000 requests of the Azure conversation trace. Blocks fill the budget up to the 1% watermark, and the partly filled last block of each request is too small to see at this scale." />
+With 8 K,V heads for 32 query heads, Llama-3-8B has a sixth of the bytes to move, and copying should pay more. vLLM still computes again when a request was sent back. It can copy K,V that somebody will want later, such as those of a conversation waiting for its next message.
 
-### Block tables
+<details>
+<summary>All the policies side by side</summary>
 
-vLLM keeps one block table per request, a list of physical block numbers in logical order, and passes the tables of a batch to the attention kernel as one padded 2D tensor of shape (batch size, maximum blocks per sequence). [FlashInfer](https://docs.flashinfer.ai/tutorials/kv_layout.html) stores the same mapping in compressed sparse row (CSR) form.
+Means over five 10-minute windows of the trace. "Read again" counts tokens whose K,V were computed a second time, per request.
 
-```text
-kv_indptr:        [0, 2, 3, 6, 10]                  # num_requests + 1 prefix sums
-kv_page_indices:  [1, 4, 8, 2, 5, 0, 6, 10, 15, 17] # every request's pages, concatenated
-kv_last_page_len: [16, 3, 9, 1]                     # valid tokens in each last page
-kv_data:          (max_num_pages, 2, page_size, num_kv_heads, head_dim)
-```
+| Room for each request | Running | Memory holding K,V | Sent back, per 100 | Read again |
+| --- | ---: | ---: | ---: | ---: |
+| 8,192 tokens in all | 56 | 15% | 0 | 0 |
+| prompt + 1,024 | 189 | 51% | 0 | 0 |
+| prompt + 512 | 248 | 66% | 2.9 | 46 |
+| prompt + 256 | 289 | 77% | 37 | 501 |
+| prompt + 128 | 315 | 84% | 117 | 1,511 |
+| its exact length | 284 | 75% | 0 | 0 |
+| doubling | 218 | 58% | 428 | 5,067 |
+| blocks of 16, none held back | 373 | 99% | 13 | 149 |
+| blocks of 16, 1% held back | 369 | 98% | 0.3 | 3 |
+| blocks of 64, none held back | 365 | 97% | 13 | 160 |
 
-Request $i$ owns pages `kv_page_indices[kv_indptr[i]:kv_indptr[i+1]]`, and its KV length is `page_size * (number of pages - 1) + kv_last_page_len[i]`. The second axis of `kv_data` separates keys from values.
+Each promise takes the first unbroken piece of memory that is large enough. Doubling gives a request the next power of two, and twice that when it is full, if a piece of that size is free. Often none is.
 
-> [!example] Walking the table
-> Request 2 owns `kv_page_indices[kv_indptr[2]:kv_indptr[3]] = kv_page_indices[3:6]`, the physical pages 2, 5 and 0. With 16-token pages and a last-page length of 9, its tokens 0-15 sit in page 2, tokens 16-31 in page 5 and tokens 32-40 in page 0, for 41 tokens. Logical order and physical placement are independent:
+In the 2023 paper, where prompts averaged 161 tokens and answers 338, servers with one array per request filled 20 to 38% of their K,V memory.
 
-```mermaid
-flowchart LR
-    subgraph Logical["Logical"]
-        B0["tokens 0-15"]
-        B1["tokens 16-31"]
-        B2["tokens 32-40"]
-    end
-    subgraph Physical["Physical"]
-        P0["page 0"]
-        P2["page 2"]
-        P5["page 5"]
-    end
-    B0 --> P2
-    B1 --> P5
-    B2 --> P0
-```
+</details>
 
-## Replaying a production trace
+<details>
+<summary>How this was made</summary>
 
-The [Azure LLM inference trace 2023](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md), released with [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/) (Patel et al., ISCA 2024), records the prompt and output token counts of production requests to two Azure LLM services over about an hour each. The coding service has 8,819 requests (mean prompt 2,048 tokens, mean output 28, median output 13). The conversation service has 19,366 requests (mean prompt 1,155, mean output 211, median output 129).
+The sizing, the comparison of allocators and the question of recomputing or loading come from CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Baris Kasikci with TA Kan Zhu. The replay is not part of the course.
 
-Each trace's five full 10-minute windows were replayed through the three allocators, with Llama-3-8B, the 56 GiB budget, a saturated first-come-first-served queue and vLLM's preemption policy. Each cell is a mean over the windows, with the lowest and highest window in brackets.
+**The requests** are the conversation half of the [Azure trace of 2023](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md), released with [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/): the lengths of 17,300 prompts and answers. Each of its five full 10-minute windows is replayed on its own.
 
-| Trace | Allocator | Concurrent requests | KV in use | Reserved | Internal frag. | External frag. |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Code | Reserve max (8,192) | 56.0 [56.0, 56.0] | 26.4% [25.4, 28.2] | 0.8% | 72.8% | 0 |
-| Code | Doubling, buddy | 146.0 [144.3, 148.3] | 67.5% [65.4, 69.1] | 1.3% | 23.9% | 7.1% [5.6, 9.4] |
-| Code | Paged, 16 tokens | 214.6 [207.3, 227.1] | 98.3% [98.2, 98.4] | 0.3% | 0.1% | 0 |
-| Conversation | Reserve max (8,192) | 56.0 [56.0, 56.0] | 15.0% [13.9, 15.7] | 2.0% | 83.0% | 0 |
-| Conversation | Doubling, buddy | 218.0 [200.7, 242.0] | 58.1% [56.6, 59.7] | 7.4% | 24.8% | 7.4% [5.6, 10.0] |
-| Conversation | Paged, 16 tokens | 369.4 [349.7, 400.4] | 98.2% [98.2, 98.3] | 0.6% | 0.0% | 0 |
+**The server** is a simulation. All requests of a window wait from the start and are admitted in order. In one step, every running request writes one token. The averages cover the steps in which somebody waits. No answer is longer than 1,000 tokens, which is why a promise of 1,024 sends nobody back. Left out are the time a step takes, the time to read a prompt, arrival times, limits on the batch other than memory, and shared prefixes.
 
-Paged allocation runs 3.8 times as many concurrent requests as reserve-max on the code trace and 6.6 times as many on the conversation trace. Compared with doubling, the factors are 1.47 and 1.69. The 1.2% to 1.4% of the budget left over under paging is free memory, mostly the 1% admission watermark.
+**Not measured.** No GPU was used. The times for one token and the length of a step are divisions of data-sheet numbers. They leave out the operations of attention, which grow with the text. They count every weight, though the embedding and output tables aren't needed to rebuild K,V: without those, 12.6 becomes 10.9.
 
-On the conversation trace, 8-, 16- and 32-token blocks give 370.6, 369.4 and 367.1 concurrent requests. The partly filled last block averages half a block, a small fraction of a mean live length of about 1,220 tokens.
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/memory-management)
 
-These numbers are the batch an allocator permits, an upper bound on what a server runs. vLLM also caps the batch at `max_num_seqs` (256 by default in v0.6.0), which would bind on the conversation trace under paging. A saturated replay also ignores the arrival rate.
-
-> [!note]- Deep dive: preemption under doubling
-> A doubling region that fills needs a free block of twice its size at that moment. When admission has filled memory, such a block often does not exist. The scheduler then preempts a request, which returns to the head of the queue and is readmitted at the next iteration. On the conversation trace with no admission headroom, doubling preempts 4.3 requests per completed request (0.4 to 8.3 across windows) and recomputes 22.8 prompt tokens per generated token. Keeping part of the budget free at admission trades concurrency for fewer preemptions:
->
-> | Headroom | Concurrent requests | Preemptions per request | Recomputed tokens per generated token |
-> | ---: | ---: | ---: | ---: |
-> | 0 | 218.0 | 4.28 | 22.8 |
-> | 5% | 220.9 | 1.81 | 10.0 |
-> | 10% | 214.5 | 0.48 | 2.8 |
-> | 20% | 192.3 | 0.006 | 0.04 |
->
-> On the code trace, whose outputs are short, preemptions stay below 0.015 per request at any headroom, but growth copies 1.2 tokens of KV per generated token. Paged allocation copies nothing and preempts 0.003 requests per request on the conversation trace.
-
-### Comparison with the vLLM paper
-
-Kwon et al. (Figure 2) report the same breakdown for their own Orca baselines, running OPT models with ShareGPT and Alpaca at a maximum length of 2,048 (ShareGPT averages 161 input and 338 output tokens). Token states fill 20.4% of KV memory for Orca (Max), 26.8% for Orca (Pow2), 38.2% for Orca (Oracle) and 96.3% for vLLM.
-
-The ratio of mean live length to reserved length accounts for both the 20.4% of Orca (Max) at 2,048 tokens and the 26.4% and 15.0% of the replay at 8,192. Orca (Pow2) is given the true output length and reserves the next power of two of it at admission. Because it never grows, it is not comparable with the doubling allocator above. vLLM's 96.3%, compared with 98.2% in the replay, reflects the shorter ShareGPT sequences. In them a half-filled 16-token block is a larger share of each request.
-
-> [!note]- Simulator, data and step model
-> - **Code:** [`kvsim.py`](memory-management/kvsim.py) is the simulator. [`measure.py`](memory-management/measure.py) downloads the traces, checks their SHA-256, cuts the windows and writes [`results.json`](memory-management/results.json) (every number above) and [`slices.json`](memory-management/slices.json) (the first 1,000 requests of each trace's first window, which the figure replays). Run `python3 content/ml/serving-systems/memory-management/measure.py` from `notes/`; it takes about 15 seconds. The figure's TypeScript allocators are a separate implementation, and its unit test checks that they reproduce every field of the `kvsim.py` output on both slices.
-> - **Data:** `AzureLLMInferenceTrace_code.csv` and `AzureLLMInferenceTrace_conv.csv` (CC-BY). The partial last 10-minute window is dropped, leaving five per trace. One conversation request longer than 8,192 tokens is removed.
-> - **Model of a step:** one iteration is one decode step. Every running request, oldest first, appends one token of KV; if the allocator cannot provide it, the newest running request is preempted and requeued for recomputation, as in vLLM v0.6.0. Finished requests leave and, if nothing was preempted, the queue is admitted in order until its head does not fit. Prefill writes the whole prompt in the admitting iteration. Averages are over the iterations in which requests wait.
-> - **Allocators:** doubling starts at $\max(16, 2^{\lceil \log_2 p \rceil})$ slots. Reserve-max and doubling use a binary buddy allocator over 16,384-slot roots. External fragmentation counts free memory at an iteration where it covers the head request's need but no free block is large enough.
-> - **Not modeled:** iteration time, arrival times, chunked prefill, `max_num_seqs`, swapping, prefix caching and the kernel cost of noncontiguous blocks.
-> - **Environment:** Python 3.13.18, standard library only, on a shared 4-core Intel Xeon cloud VM with no GPU. The simulation is deterministic.
-
-## Prefix sharing
-
-Requests frequently share a prefix, such as the same system prompt across users or the accumulated history in a multi-round conversation.
-
-```text
-1. "You are a helpful assistant. User: Hello, Assistant: Hi!"
-2. "You are a helpful assistant. User: Hello, Assistant: Hi!, User: Solve this problem..."
-3. "You are a helpful assistant. User: What can you do?"
-```
-
-With paged storage, requests that share a prefix can point their block tables at the same physical blocks. Reference counts track the sharers, and a shared block that must be modified is copied on write (Kwon et al., §4.4). Storing a length-$p$ prefix once instead of $n$ times reduces its prefill compute and KV storage from $n \times p$ to $p$ tokens.
-
-A cached prefix occupies memory even when no running request uses it, and so the cache needs an eviction policy. [SGLang](https://arxiv.org/abs/2312.07104) keeps cached prefixes in a radix tree over token sequences (RadixAttention) and matches each new request against the tree without the application marking what is shared. It reference-counts the nodes that running requests use and evicts the least recently used leaf first. SGLang reports up to 6.4x higher throughput than other systems on its benchmarks, which combine prefix reuse with its other optimizations.
-
-## Eviction: recompute or offload?
-
-An evicted KV entry can later be rebuilt by recomputing it from the tokens or by reloading it from CPU memory over PCIe. Recomputing $p$ tokens through a model with $P$ parameters costs about $2pP$ FLOPs in the weight matmuls, and reloading moves $p$ times the KV bytes per token $b$:
-
-$$\frac{T_{recompute}}{T_{load}} = \frac{2pP / \text{Compute}}{p\,b / \text{PCIe}_{BW}} = \frac{2P \times \text{PCIe}_{BW}}{b \times \text{Compute}}$$
-
-Because $p$ cancels, the ratio depends only on the model and the hardware. For Llama-3-8B ($b$ = 131,072 bytes) on an [A100](https://www.nvidia.com/en-us/data-center/a100/), with PCIe Gen4 at 32 GB/s each way (64 GB/s for both directions together) and 312 TFLOPS of dense BF16:
-
-$$\frac{2 \times 8.03 \times 10^9 \times 32 \times 10^9}{131{,}072 \times 312 \times 10^{12}} \approx 12.6$$
-
-At peak rates, loading is about 12.6 times faster than recomputation. Neither peak is reached in practice, since a prefill does not run at peak FLOPs and copying many small KV blocks does not reach peak PCIe bandwidth.
-
-Kwon et al. (§7.3) measured that small blocks make swapping slow, because each block is a separate small transfer, and found the two methods comparable end to end for block sizes 16 to 64. vLLM v0.6.0 recomputes by default for requests with a single sequence ([`scheduler.py`](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/scheduler.py)).
-
-## Attention over the cache
-
-The attention kernel reads this cache through the block tables. [FlashAttention](https://arxiv.org/abs/2205.14135) and [FlashAttention-2](https://arxiv.org/abs/2307.08691) compute exact attention without writing the $N \times N$ score matrix to HBM and so remove the other memory cost of attention. [Flash-Decoding](https://crfm.stanford.edu/2023/10/12/flashdecoding.html) splits one request's KV range across thread blocks, so that a decode step with a small batch occupies the whole GPU. [[ml/serving-systems/attention-kernels|Attention Kernels]] describes the online softmax these kernels share and how they read paged and shared-prefix caches.
-
-## Long-context optimization
-
-The KV cache grows linearly with sequence length. Llama-3.1-8B has the KV shape of Llama-3-8B, so a 128K-token request needs 16 GiB, and that one request takes more than a quarter of the 56 GiB budget. On top of GQA and paging, systems store the KV cache itself in 8 bits (FP8 or INT8, half the size of BF16, and separate from weight [[ml/serving-systems/quantization|quantization]]). They also share long common contexts such as retrieved documents through prefix caching, keep distant context off the GPU and retrieve only the relevant KV blocks ([[ml/serving-systems/inf-llm|InfLLM]]), or cap the context length they admit.
-
-## Related notes
-
-- [[ml/serving-systems/batching|Batching]]
-- [[ml/serving-systems/performance-modeling|Performance Modeling]]
-- [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request Scheduling for LLM Serving]], for admission and preemption in vLLM
-- [[systems/operating-systems/memory/paging|Virtual Memory and Paging]], the mechanism PagedAttention borrows
-- [[ml/serving-systems/inf-llm|InfLLM]]
-- [[ml/serving-systems/attention-kernels|Attention Kernels]], for the kernels that read the paged cache
-- [[ml/serving-systems/transformers|Transformer Architecture]]
-- [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]]
-- [[ml/serving-systems/quantization|Quantization]]
+</details>
