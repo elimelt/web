@@ -33,7 +33,7 @@ export function averageSine(k: number): number {
   return Math.exp(-k / PARTS / 2) * chance.reduce((s, p, j) => s + p * Math.sin((j - mean) * unit), 0);
 }
 
-const NAMES = ["No part swapped", "One swapped", "Two", "Three", "All four"];
+const NAMES = ["None replaced", "One replaced", "Two", "Three", "All four"];
 const signed = (v: number): string => (v < -0.0005 ? `\u2212${(-v).toFixed(3)}` : "0");
 
 const line = (f: (v: number) => number): string => Array.from({ length: 145 }, (_, i) => -SPAN + i * 0.05).map((v, i) => `${i ? "L" : "M"}${px(v)} ${py(f(v))}`).join("");
@@ -46,5 +46,5 @@ export function render(): string {
     return `<li><div class="cs-head"><p class="cs-name">${NAMES[k]}</p><p class="cs-chips" aria-hidden="true">${chips}</p></div><svg viewBox="0 0 ${W} ${H + 1}" role="img" aria-label="${name}"><path class="cs-sum" d="${shape}"/><path class="cs-curve" d="${line(density)}"/></svg><p class="cs-sine"><span>average of sin <i>S</i></span> ${signed(averageSine(k))}</p></li>`;
   }).join("");
   return `<ol>${stages}</ol>
-<p class="cs-key"><span><i class="cs-part"></i>a part that is low four times out of five, else high</span> <span><i class="cs-normal"></i>a normal part of the same mean and variance</span> <span><i class="cs-line"></i>the normal curve</span></p>`;
+<p class="cs-key"><span><i class="cs-part"></i>a part with a low value of probability 4/5 and a high one of probability 1/5</span> <span><i class="cs-normal"></i>a normal part of the same mean and variance</span> <span><i class="cs-line"></i>the normal curve</span></p>`;
 }
