@@ -181,7 +181,7 @@ export function atlas(map: NotesMap, Path: typeof Path2D = Path2D): Atlas {
     };
     const title = (i: number, weight: number, alpha: number, force = false) => {
       const px = weight > 500 ? 13.5 : 12;
-      const font = `${weight} ${px}px ${t.sans}`, words = fold(places[i].title), r = size(i, k) + (i === s.focus ? 6 : 3);
+      const font = `${weight} ${px}px ${t.sans}`, words = fold((i !== s.focus && places[i].name) || places[i].title), r = size(i, k) + (i === s.focus ? 6 : 3);
       const h = words.length * px * 1.2;
       write(words, X(i), Y(i) + r, px, font, t.ink, alpha, 4) || write(words, X(i), Y(i) - r - h, px, font, t.ink, alpha, 4, force);
     };

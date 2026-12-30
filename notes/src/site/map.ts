@@ -5,7 +5,8 @@
 import { corpus, resolve, type Note } from "./corpus.ts";
 import { hue, linksOf, shortName, tree, type Branch } from "./site.ts";
 
-export interface Place { url: string; title: string; about: string; region: number; x: number; y: number; r: number }
+/** `name` is the title as the tree has it, without what its region says already. */
+export interface Place { url: string; title: string; name?: string; about: string; region: number; x: number; y: number; r: number }
 export interface Region { url: string; name: string; subject: string; hue: Hue; x: number; y: number; size: number; shape: string[] }
 export interface Hue { light: string; dark: string }
 /** `links` holds pairs of indexes into `places`: from the note that links to the one it links to. */
@@ -49,8 +50,8 @@ export function notesMap(): NotesMap {
 }
 
 function build(): NotesMap {
-  const order = new Map<string, number>();
-  const walk = (list: Branch[]) => list.forEach((b) => (order.set(b.url, order.size), walk(b.children)));
+  const order = new Map<string, number>(), short = new Map<string, string>();
+  const walk = (list: Branch[]) => list.forEach((b) => (order.set(b.url, order.size), short.set(b.url, b.title), walk(b.children)));
   walk(tree());
   const notes = corpus().notes.filter(isNote).sort((a, b) => order.get(`/${a.slug}`)! - order.get(`/${b.slug}`)!);
   const at = new Map(notes.map((n, i) => [`/${n.slug}`, i]));
@@ -78,7 +79,7 @@ function build(): NotesMap {
 
   return {
     width, height, links,
-    places: notes.map((n, i) => ({ url: `/${n.slug}`, title: n.front.title, about: n.front.description, region: region[i], x: bodies[i].x, y: bodies[i].y, r: radius(degree[i]) })),
+    places: notes.map((n, i) => ({ url: `/${n.slug}`, title: n.front.title, name: short.get(`/${n.slug}`) === n.front.title ? undefined : short.get(`/${n.slug}`), about: n.front.description, region: region[i], x: bodies[i].x, y: bodies[i].y, r: radius(degree[i]) })),
     regions: names.map((f, r) => ({
       url: `/${f}`, name: called.indexOf(called[r]) === called.lastIndexOf(called[r]) ? called[r] : `${called[r]}, ${shortName(`${f.split("/")[0]}/`).toLowerCase()}`, subject: f.split("/")[0], hue: hue(f), size: members[r].length,
       x: Math.round(mean(members[r].map((i) => bodies[i].x))), y: Math.min(...members[r].map((i) => bodies[i].y)), shape: shapes[r],
