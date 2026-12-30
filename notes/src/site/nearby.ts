@@ -108,17 +108,19 @@ ${map.regions.map((r, k) => {
 /** The whole map with its names, for the front page. Each section leads to its own page. */
 export function overview(): { svg: string; count: number; sections: number } {
   const map = notesMap();
-  const [left, top, w, h] = [36, 36, map.width - 72, map.height - 72];
+  const [left, top, w, h] = [36, 10, map.width - 72, map.height - 46];
   // Names as on /graph/: on the border above a section, or below it where another name is in the way.
   const taken: [number, number, number, number][] = [];
   const names = map.regions.map((r, k) => ({ r, k })).sort((a, b) => b.r.size - a.r.size).map(({ r, k }) => {
-    const px = Math.round(18 + Math.sqrt(r.size) * 1.7), half = r.name.length * px * 0.235 + 4;
-    const x = Math.min(left + w - half, Math.max(left + half, r.x));
+    const px = Math.round(18 + Math.sqrt(r.size) * 1.7), half = r.name.length * px * 0.25 + 5;
     const foot = Math.max(...map.places.filter((p) => p.region === k).map((p) => p.y));
-    const spots = [r.y - 34, foot + 40].map((y) => ({ y, box: [x - half, y - px * 0.8, x + half, y + px * 0.4] as [number, number, number, number] }));
-    const free = spots.find(({ box: b }) => b[1] > top && b[3] < top + h && !taken.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) ?? spots[0];
+    const free = [0, -26, 26, -48, 48].flatMap((by) => [r.y - 34, foot + 40].map((y) => {
+      const x = Math.min(left + w - half, Math.max(left + half, r.x + by));
+      return { x, y, box: [x - half, y - px * 0.75, x + half, y + px * 0.45] as [number, number, number, number] };
+    })).map((s) => ({ ...s, bad: taken.reduce((n, o) => n + Math.max(0, Math.min(s.box[2], o[2]) - Math.max(s.box[0], o[0])) * Math.max(0, Math.min(s.box[3], o[3]) - Math.max(s.box[1], o[1])), Math.max(0, top - s.box[1]) * 100) }))
+      .reduce((a, b) => (b.bad < a.bad ? b : a));
     taken.push(free.box);
-    return { k, text: `<text x="${Math.round(x)}" y="${Math.round(free.y + px * 0.3)}" font-size="${px}">${text(r.name)}</text>` };
+    return { k, text: `<text x="${Math.round(free.x)}" y="${Math.round(free.y + px * 0.3)}" font-size="${px}">${text(r.name)}</text>` };
   });
   const name = new Map(names.map((n) => [n.k, n.text]));
   const svg = `<svg viewBox="${left} ${top} ${w} ${h}" role="group" aria-label="Map of the notes">
