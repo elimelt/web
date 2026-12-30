@@ -68,7 +68,7 @@ export function status(w: Walk): string {
   const what = `${C(pair[0])} and ${S(pair[1])} pair up, and so do their former partners, ${C(left[0])} and ${S(left[1])}.`;
   if (!w.again) return what;
   const n = ring(w.seen[w.at]).length;
-  return `${what} <b>This is pairing ${w.at + 1} again.</b>${n ? ` The ${n === 8 ? "eight" : n} shaded pairings form a cycle, because each has only one blocking pair.` : ""}`;
+  return `${what} <b>This is pairing ${w.at + 1} again.</b>${n ? ` The ${n === 8 ? "eight" : n} shaded pairings form a cycle that no step leaves, because each has only one blocking pair.` : ""}`;
 }
 
 /** Small drawings of the pairings seen; selecting one returns to it. */
