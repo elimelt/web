@@ -26,7 +26,7 @@ export function render(): string {
   const first = Math.round(data.pop[0] * 1000) / 10;
   const per100 = (q: number) => Math.round(data.recent[data.places.indexOf(q)] * 100);
   return `<p class="rq-title">Readers shown their next book</p>
-<p class="rq-result">Books like the last few raise it from ${per100(0)}% to ${per100(10)}% with ten places. More places add at most ${((Math.max(...data.recent) - data.recent[1]) * 100).toFixed(1)} points.</p>
+<p class="rq-result">Books like the last few raise the share from ${per100(0)}% to ${per100(10)}% with ten places. More places add at most ${((Math.max(...data.recent) - data.recent[1]) * 100).toFixed(1)} points.</p>
 <svg viewBox="0 0 ${W} ${BOTTOM + 18}" role="img" aria-label="With no second source ${first}% of readers are shown their next book. Giving 25 of 200 places to books like the last few raises that to ${(data.recent[2] * 100).toFixed(0)}%; bestsellers lower it">
 <g class="rq-grid">${grid}${ticks}</g>${line("pop")}${line("recent")}
 <text class="rq-name rq-nr" x="${f(x(50) - 3)}" y="${f(at("recent", 50) - 7)}">like the last few books</text>

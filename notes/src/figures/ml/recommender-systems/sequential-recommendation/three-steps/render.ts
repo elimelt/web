@@ -85,7 +85,7 @@ export function sums(s: State): string {
   return `<ul>${lines}${rest}</ul>`;
 }
 
-export const hint = (s: State): string => (s.who ? `Click a book to add it to the books of ${esc(s.g.readers[s.who])}, or to remove it.` : "Click a book to add it to the books of You, or to remove it. Click another reader to edit theirs.");
+export const hint = (s: State): string => (s.who ? `Click a book to add it to the books of ${esc(s.g.readers[s.who])}, or to remove it.` : "Click a book to add it to your books, or to remove it. Click another reader to edit theirs.");
 
 export function render(): string {
   return `<div class="ts-plot" data-part="plot">${svg(START)}</div>

@@ -50,7 +50,7 @@ export function words(who: number, at: number): string {
 
 export const average = (at: number): string => {
   const a = data.average[at];
-  return `Over 10,000 readers: ${Math.round(a.recall * 100)}% of the best 100 found, ${Math.round(a.kept * 100)}% as many next books among the 100 as a full scan has.`;
+  return `Over 10,000 readers, ${Math.round(a.recall * 100)}% of the best 100 are found. The hidden book is among the 100 returned for ${Math.round(a.kept * 100)}% as many readers as with a full scan.`;
 };
 
 export function render(): string {

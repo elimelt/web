@@ -62,7 +62,7 @@ export function story(i: number, s: Setting): string {
         ? `<b class="rw-t2">Shown</b>, in place ${p + 1}.`
         : `<b class="rw-t1">Lost at ranking:</b> the ranker put it in place ${count(p + 1)}.`;
   return `<p>The circled reader last liked ${listed(r.last.map((t) => `<cite>${esc(t)}</cite>`))}, then <cite>${esc(r.next)}</cite>. ${where}</p>
-<p class="rw-ranks">Of all the books this reader hasn't rated, it comes ${ordinal(r.als)} by long-term taste and ${ordinal(r.recent)} by likeness to the last few.</p>`;
+<p class="rw-ranks">Of all the books this reader hasn't rated, it comes ${ordinal(r.als)} by long-term taste and ${ordinal(r.recent)} by similarity to the last few they liked.</p>`;
 }
 
 export function ordinal(n: number): string {
