@@ -17,6 +17,6 @@ ${text(89, 108, "a ring: holds its bit")}
 <circle cx="224" cy="${Y}" r="3"/><circle cx="224" cy="${Y + 28}" r="3"/><circle cx="257" cy="${Y}" r="3"/>
 ${inverter(272)}${inverter(324)}
 ${text(241, 9, "clock")}${text(196, Y + 4, "D", "rd-bit")}${text(405, Y + 4, "Q", "rd-bit")}
-${text(300, 108, "a latch: the ring with a door")}
+${text(300, 108, "a latch: the ring with a switch")}
 </svg>`;
 }
