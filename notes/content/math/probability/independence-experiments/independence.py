@@ -3,8 +3,10 @@ says otherwise. Run: python3 independence.py > independence.txt"""
 from collections import Counter, defaultdict
 from fractions import Fraction as F
 from itertools import combinations, permutations, product
-from math import ceil, log2
+from pathlib import Path
+from statistics import correlation
 import random
+import re
 
 
 def independent(joint):
@@ -23,6 +25,32 @@ for q in (F(1, 2), F(2, 5)):
     after = {c: joint[1, c] / (joint[0, c] + joint[1, c]) for c in (1, 0)}
     print(f"pad bit is 1 with chance {q}: cipher ink {joint[0, 1] + joint[1, 1]}, "
           f"picture ink after cipher ink {after[1]} = {float(after[1]):.3f}, after cipher paper {after[0]} = {float(after[0]):.3f}, independent {independent(joint)}")
+
+# The figure counts one pad on the fixed ship, 384 pixels of ink and 1,152 of paper.
+rng, shares = random.Random(4), []
+for _ in range(4000):
+    kept, turned = rng.getrandbits(384).bit_count(), rng.getrandbits(1152).bit_count()
+    shares.append(kept / (kept + turned))
+mean = sum(shares) / len(shares)
+print(f"figure, fair pad, 4,000 pads simulated: picture ink where the cipher is ink averages {mean:.4f}, "
+      f"spread (standard deviation) {(sum((s - mean) ** 2 for s in shares) / len(shares)) ** 0.5:.4f}")
+
+model = (Path(__file__).resolve().parents[4] / "src/figures/math/probability/independence/pad-picture/model.ts").read_text()
+ship = [[int(c == "#") for c in row] for row in re.search(r"SHIP = read\(`(.*?)`", model, re.S)[1].split()]
+
+
+def blur(picture):
+    """Each pixel becomes the average of the 5 by 5 block around it, less at the edge."""
+    rows, columns = len(picture), len(picture[0])
+    near = lambda i, n: range(max(0, i - 2), min(n, i + 3))
+    return [sum(picture[b][a] for b in near(y, rows) for a in near(x, columns)) / (len(near(y, rows)) * len(near(x, columns)))
+            for y in range(rows) for x in range(columns)]
+
+
+flat = [v for row in ship for v in row]
+for q in (0.2, 0.4, 0.5):
+    found = [correlation(blur([[v ^ (rng.random() < q) for v in row] for row in ship]), flat) for _ in range(50)]
+    print(f"blurred cipher against the ship, pad bit 1 with chance {q}: correlation {sum(found) / 50:.2f} on average over 50 pads, from {min(found):.2f} to {max(found):.2f}")
 
 print("\n== Two pixels, each ink with chance 1/4, under one fair pad bit")
 two = Counter()
@@ -53,6 +81,7 @@ for _ in range(300):
         first[(m1, m2), c1] += p
         second[(m1, m2), c2] += p
         both[c1, c2][m1, m2] += p
+    # Each cipher against the pair (M1, M2), which is more than against each picture.
     assert independent(first) and independent(second)
     # The two ciphers say what m1 ^ m2 says, and nothing else.
     diff = defaultdict(Counter)
@@ -73,6 +102,18 @@ for keys in (1, 2, 3, 4):
         perfect += all(r == rows[0] for r in rows)
     print(f"{keys} keys: {perfect:,} of {24**keys:,} tables are perfectly secret")
 
+print("\n== One bit of key for a message that is only ever 000 or 111")
+joint = Counter()
+for m, k in product((0b000, 0b111), repeat=2):
+    joint[m, m ^ k] += F(1, 2) * (F(9, 10) if m else F(1, 10))
+print("independent:", independent(joint))
+
+print("\n== Adding modulo 5 in place of XOR, message chances 1/2, 1/3, 1/6, 0, 0")
+joint = Counter()
+for m, k in product(range(5), repeat=2):
+    joint[m, (m + k) % 5] += [F(1, 2), F(1, 3), F(1, 6), F(0), F(0)][m] * F(1, 5)
+print("independent:", independent(joint))
+
 print("\n== k fair bits, XORed over every non-empty subset")
 for k in (2, 3, 4, 5):
     subsets = range(1, 2**k)
@@ -80,16 +121,6 @@ for k in (2, 3, 4, 5):
     for i, j in combinations(range(len(subsets)), 2):
         assert Counter((row[i], row[j]) for row in runs) == {p: 2**k // 4 for p in product((0, 1), repeat=2)}
     print(f"k = {k}: {len(subsets)} bits, every pair fair and independent; all of them 1 at once: {sum(all(r) for r in runs)} runs")
-
-n, edges = 1000, 5000
-rng = random.Random(1)
-graph = set()
-while len(graph) < edges:
-    a, b = rng.sample(range(1, n + 1), 2)  # the node's number is its subset
-    graph.add((min(a, b), max(a, b)))
-bits = ceil(log2(n + 1))
-cuts = [sum((bin(a & r).count("1") ^ bin(b & r).count("1")) & 1 for a, b in graph) for r in range(2**bits)]
-print(f"random graph, {n} nodes, {edges} edges: {bits} bits, {len(cuts)} runs, average cut {F(sum(cuts), len(cuts))}, best {max(cuts)}, worst {min(cuts)}")
 
 print("\n== Von Neumann's fair bit")
 for p in (F(1, 2), F(9, 10)):
@@ -100,7 +131,8 @@ for p in (F(1, 2), F(9, 10)):
 same, turn = F(9, 10), F(1, 10)
 a = (same * turn + turn * same) / (1 - same * same + turn * same)
 print("sticky coin: the next bit differs from the last one with chance", a, f"= {float(a):.3f}")
-rng, side, out, flips = random.Random(7), 0, [], 0
+rng, out = random.Random(7), []
+side = rng.random() < 0.5  # a fair start
 while len(out) < 200_000:
     pair = []
     for _ in range(2):

@@ -46,8 +46,9 @@ define("pb-key-table", (root) => {
   show();
 
   return {
-    /** The keys in use, by name: "00 01 10". */
+    /** The keys in use, by name: "00 01 10". The cipher seen is the drawn one again. */
     apply(to) {
+      seen = START.seen;
       keys = to.split(" ").map((w) => WORDS.indexOf(w));
       show();
     },

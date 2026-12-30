@@ -96,14 +96,14 @@ export const pad = (draw: Draw, chance: number): Picture => Uint8Array.from(draw
 
 export const xor = (a: Picture, b: Picture): Picture => a.map((x, i) => x ^ b[i]);
 
-/** Of the pixels where the picture is `value`, the share that is ink in the cipher. NaN if there are none. */
-export function inkWhere(picture: Picture, value: 0 | 1, cipher: Picture): number {
+/** Of the pixels where the cipher is `value`, the share that is ink in the picture. NaN if there are none. */
+export function inkWhere(cipher: Picture, value: 0 | 1, picture: Picture): number {
   let all = 0;
   let ink = 0;
   for (let i = 0; i < picture.length; i++) {
-    if (picture[i] !== value) continue;
+    if (cipher[i] !== value) continue;
     all++;
-    ink += cipher[i];
+    ink += picture[i];
   }
   return ink / all;
 }

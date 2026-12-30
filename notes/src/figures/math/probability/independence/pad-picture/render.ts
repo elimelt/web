@@ -37,11 +37,18 @@ export function pictures({ first, second, draw, chance }: State): Record<Name, P
   return { first, pad: k, cipher, second, pad2: k, cipher2, sum: xor(first, second), blank: xor(k, k), sum2: xor(cipher, cipher2) };
 }
 
-const percent = (x: number): string => (Number.isNaN(x) ? "none to count" : `${Math.round(x * 100)}%`);
+const percent = (x: number): string => `${Math.round(x * 100)}%`;
 
-export function counts(s: State): { ink: string; paper: string } {
+/** Picture ink among all pixels, then among those that are ink and those that are paper in the cipher. */
+export function count(s: State, twice: boolean): string {
   const { first, cipher } = pictures(s);
-  return { ink: percent(inkWhere(first, 1, cipher)), paper: percent(inkWhere(first, 0, cipher)) };
+  const [picture, seen] = twice ? ["picture 1", "cipher 1"] : ["the picture", "the cipher"];
+  const all = first.reduce((sum, v) => sum + v, 0) / first.length;
+  const where = (value: 0 | 1, name: string) => {
+    const share = inkWhere(cipher, value, first);
+    return Number.isNaN(share) ? `${seen} has no ${name}` : `<b>${percent(share)}</b> where ${seen} is ${name}`;
+  };
+  return `Ink in ${picture}: <b>${percent(all)}</b> of all pixels, ${where(1, "ink")}, ${where(0, "paper")}.`;
 }
 
 const LABEL: Record<Name, string> = {
@@ -67,7 +74,6 @@ function row(names: [Name, Name, Name], captions: [string, string, string], all:
 
 export function render(): string {
   const all = pictures(START);
-  const c = counts(START);
   return `<div class="pp-sheet">
 ${row(["first", "pad", "cipher"], ["picture (draw on it)", "pad", "cipher"], all, "")}
 <div data-part="again" hidden>
@@ -75,7 +81,7 @@ ${row(["second", "pad2", "cipher2"], ["picture 2", "the same pad", "cipher 2"], 
 ${row(["sum", "blank", "sum2"], ["picture 1 ⊕ picture 2", "the pad cancels", "cipher 1 ⊕ cipher 2"], all, " pp-total")}
 </div>
 </div>
-<p class="pp-count">Ink in the cipher: at <output name="ink">${c.ink}</output> of the pixels that are <b>ink</b> in the picture, and at <output name="paper">${c.paper}</output> of those that are paper.</p>
+<p class="pp-count" role="status" data-part="count">${count(START, false)}</p>
 <div class="pp-controls">
 <label class="pp-chance">A pad bit is 1 with chance <output name="chanceText">${START.chance}%</output><input type="range" name="chance" min="0" max="100" step="1" value="${START.chance}" disabled></label>
 <label><input type="checkbox" name="twice" disabled> Use the pad again</label>

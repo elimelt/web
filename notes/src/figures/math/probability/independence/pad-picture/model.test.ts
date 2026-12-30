@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { H, SHIP, W, WORDS, inkWhere, pad, seeded, xor } from "./model.ts";
-import { START, counts, ink, pictures, render } from "./render.ts";
+import { START, count, ink, pictures, render } from "./render.ts";
 
 const total = (p: Uint8Array) => p.reduce((s, v) => s + v, 0);
 
@@ -23,17 +23,18 @@ test("the pad undoes itself, and rows and columns agree", () => {
   assert.deepEqual(pictures({ ...START, chance: 100 }).cipher, SHIP.map((v) => 1 - v));
 });
 
-test("ink where the picture has ink comes 1 minus the chance of the time", () => {
-  for (const q of [0.5, 0.4]) {
+test("picture ink given the cipher, against the chances in the text", () => {
+  // Fair bits leave 1/4. With 40% it is 1/3 where the cipher is ink and 2/11 where it is paper.
+  for (const [q, afterInk, afterPaper] of [[0.5, 1 / 4, 1 / 4], [0.4, 1 / 3, 2 / 11]]) {
     let [ink, paper] = [0, 0];
     for (let seed = 0; seed < 400; seed++) {
       const c = xor(SHIP, pad(seeded(seed), q));
-      ink += inkWhere(SHIP, 1, c) / 400;
-      paper += inkWhere(SHIP, 0, c) / 400;
+      ink += inkWhere(c, 1, SHIP) / 400;
+      paper += inkWhere(c, 0, SHIP) / 400;
     }
-    // 400 pads of 384 and 1,152 pixels: standard errors 0.0013 and 0.0007.
-    assert.ok(Math.abs(ink - (1 - q)) < 0.005, `${ink}`);
-    assert.ok(Math.abs(paper - q) < 0.003, `${paper}`);
+    // One pad strays by about 0.011, the average of 400 by 0.0006.
+    assert.ok(Math.abs(ink - afterInk) < 0.003, `${ink}`);
+    assert.ok(Math.abs(paper - afterPaper) < 0.003, `${paper}`);
   }
 });
 
@@ -45,7 +46,11 @@ test("the drawn path covers exactly the ink", () => {
   }
 });
 
-test("a blank picture says so instead of dividing by nothing", () => {
-  assert.equal(counts({ ...START, first: new Uint8Array(W * H) }).ink, "none to count");
+test("the line of counts", () => {
+  const words = (s: string) => s.replace(/<\/?b>/g, "");
+  assert.equal(words(count(START, false)), "Ink in the picture: 25% of all pixels, 25% where the cipher is ink, 25% where the cipher is paper.");
+  assert.equal(words(count({ ...START, chance: 40 }, false)), "Ink in the picture: 25% of all pixels, 33% where the cipher is ink, 18% where the cipher is paper.");
+  assert.match(words(count({ ...START, chance: 0 }, true)), /picture 1: 25% of all pixels, 100% where cipher 1 is ink, 0% where cipher 1 is paper/);
+  assert.match(count({ ...START, chance: 0, first: new Uint8Array(W * H) }, false), /the cipher has no ink/);
   assert.doesNotMatch(render(), /NaN|undefined/);
 });

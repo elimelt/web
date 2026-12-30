@@ -2,12 +2,11 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { H, SHIP, W, WORDS, type Picture } from "./model.ts";
-import { NAMES, START, counts, ink, pictures, type State } from "./render.ts";
+import { NAMES, START, count, ink, pictures, type State } from "./render.ts";
 
 define("pb-pad-picture", (root) => {
   const chance = part<HTMLInputElement>(root, "chance");
   const twice = part<HTMLInputElement>(root, "twice");
-  const text = (name: string, value: string) => (part(root, name).textContent = value);
   const state: State = { ...START, first: SHIP.slice(), second: WORDS.slice() };
 
   const show = () => {
@@ -15,10 +14,8 @@ define("pb-pad-picture", (root) => {
     part(root, "again").hidden = !twice.checked;
     const all = pictures(state);
     for (const name of NAMES) part(root, name).setAttribute("d", ink(all[name]));
-    const c = counts(state);
-    text("ink", c.ink);
-    text("paper", c.paper);
-    text("chanceText", `${state.chance}%`);
+    part(root, "count").innerHTML = count(state, twice.checked);
+    part(root, "chanceText").textContent = `${state.chance}%`;
   };
   const later = eachFrame(show);
 
