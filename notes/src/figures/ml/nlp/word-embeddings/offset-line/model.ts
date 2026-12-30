@@ -139,6 +139,8 @@ export interface Accuracy {
   topIsB: number;
   /** Questions answered by c's nearest neighbour alone (a, b and c excluded), Linzen's ONLY-B baseline. */
   onlyC: number;
+  /** The same with only c excluded. */
+  onlyCFree: number;
 }
 
 /** Scores every stored question by 3CosAdd, with or without excluding the query words. */
@@ -150,6 +152,7 @@ export function accuracy(e: Embeddings, exclude: boolean): Accuracy {
   let topIsC = 0;
   let topIsB = 0;
   let onlyC = 0;
+  let onlyCFree = 0;
   for (let i = 0; i < q; i++) {
     const [a, b, c, want] = e.questions.subarray(4 * i, 4 * i + 4);
     const t = offset(e, a, b, c);
@@ -159,12 +162,18 @@ export function accuracy(e: Embeddings, exclude: boolean): Accuracy {
     let bestAnyS = -Infinity;
     let nearC = -1;
     let nearCS = -Infinity;
+    let nearAny = -1;
+    let nearAnyS = -Infinity;
     const vc = row(e, c);
     for (let x = 0; x < e.n; x++) {
       const s = dot(e, x, t);
-      if (x !== a && x !== b && x !== c) {
+      if (x !== c) {
         const sc = dot(e, x, vc);
-        if (sc > nearCS) {
+        if (sc > nearAnyS) {
+          nearAnyS = sc;
+          nearAny = x;
+        }
+        if (x !== a && x !== b && sc > nearCS) {
           nearCS = sc;
           nearC = x;
         }
@@ -187,8 +196,9 @@ export function accuracy(e: Embeddings, exclude: boolean): Accuracy {
     if (bestAny === c) topIsC++;
     if (bestAny === b) topIsB++;
     if (nearC === want) onlyC++;
+    if (nearAny === want) onlyCFree++;
   }
-  return { correct, total: q, sections, topIsQuery, topIsC, topIsB, onlyC };
+  return { correct, total: q, sections, topIsQuery, topIsC, topIsB, onlyC, onlyCFree };
 }
 
 /** Normalizes typed input to the vocabulary's form: lowercase, trimmed. */

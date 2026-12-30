@@ -34,7 +34,7 @@ test("neighbours and analogies match NumPy", () => {
 test("scores over all questions match NumPy", () => {
   for (const [key, exclude] of [["excl", true], ["incl", false]] as const) {
     const [got, want] = [accuracy(e, exclude), ref.accuracy[key]];
-    assert.deepEqual([got.correct, got.total, got.topIsQuery, got.onlyC], [want.correct, want.total, want.top_is_query, want.only_c]);
+    assert.deepEqual([got.correct, got.total, got.topIsQuery, got.onlyC, got.onlyCFree], [want.correct, want.total, want.top_is_query, want.only_c, want.only_c_free]);
   }
 });
 

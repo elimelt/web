@@ -52,6 +52,6 @@ export function render(e: Embeddings, right: { barred: number; free: number; alo
   const column = (key: "barred" | "free" | "alone", head: string, rule: string) =>
     `<div class="ol-col"><p class="ol-head"><span data-part="${key}-head">${head}</span><small>${rule}</small></p><ol data-part="${key}">${answers(e, l[key], START)}</ol><p class="ol-score"><b>${right[key]}</b> of ${right.total.toLocaleString("en-US")} test questions right</p></div>`;
   return `<p class="ol-line"><span class="ol-half">${box(0, "First word")} is to ${box(1, "Second word")}</span> <span class="ol-half">as ${box(2, "Third word")} is to …</span></p>
-<div class="ol-cols" aria-live="polite">${column("barred", sum(START), "your three words barred")}${column("free", sum(START), "any word may answer")}${column("alone", alone(START), "nearest to it, no arithmetic")}</div>
+<div class="ol-cols" aria-live="polite">${column("barred", sum(START), "your three words barred")}${column("free", sum(START), "any word may answer")}${column("alone", alone(START), "your three words barred, no arithmetic")}</div>
 <p class="ol-status" data-part="status" role="status"></p>`;
 }

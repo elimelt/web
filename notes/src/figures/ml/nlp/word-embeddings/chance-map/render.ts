@@ -66,11 +66,14 @@ function edgeName(top: Entry[], by: By, least: number): string {
     : `<span class="cm-ten cm-slant" style="left:${f(Math.min(100, px(Y[1] / (0.93 * ratio(last)))))}%">top ten</span>`;
 }
 
-/** Names for as many of the ten as fit, each beside its dot. Boxes are per cent of the map at its narrowest, 330 px. */
-export function labels(top: Entry[]): { word: string; x: number; y: number; side: string; box: number[] }[] {
+/** Names for as many of the ten as fit, each beside its dot. Boxes are per cent of the map at its narrowest, 330 px.
+    A side that crosses the line of chance or the level edge is the last resort. */
+export function labels(top: Entry[], level = 101): { word: string; x: number; y: number; side: string; box: number[] }[] {
   const out: { word: string; x: number; y: number; side: string; box: number[] }[] = [];
   const pts = top.map((e) => [px(e.chance), py(e.met)]);
   const h = 6.6;
+  const chanceAt = (x: number): number => py(X[0] * (X[1] / X[0]) ** (x / 100));
+  const crossed = (b: number[]): boolean => (b[1] < level && level < b[3]) || (b[1] < chanceAt(b[0]) && chanceAt(b[2]) < b[3]);
   top.forEach((e, i) => {
     const [x, y] = pts[i];
     const w = 1.5 + e.word.length * 2.35;
@@ -80,13 +83,14 @@ export function labels(top: Entry[]): { word: string; x: number; y: number; side
       ["over", [x - w / 2, y - h - 1.6, x + w / 2, y - 1.6]],
       ["under", [x - w / 2, y + 1.6, x + w / 2, y + 1.6 + h]],
     ];
-    const free = sides.find(
+    const free = sides.filter(
       ([, b]) =>
         b[0] >= 0 && b[2] <= 101 && b[1] >= 0 && b[3] <= 100 &&
         out.every(({ box: o }) => b[2] <= o[0] || o[2] <= b[0] || b[3] <= o[1] || o[3] <= b[1]) &&
         pts.every(([a, c], j) => j === i || a < b[0] || a > b[2] || c < b[1] || c > b[3]),
     );
-    if (free) out.push({ word: e.word, x, y, side: free[0], box: free[1] });
+    const best = free.find(([, b]) => !crossed(b)) ?? free[0];
+    if (best) out.push({ word: e.word, x, y, side: best[0], box: best[1] });
   });
   return out;
 }
@@ -94,7 +98,7 @@ export function labels(top: Entry[]): { word: string; x: number; y: number; side
 export function map(row: Row, s: State): string {
   const least = MARKS[s.mark];
   const top = strongest(row.entries, s.by, least);
-  const names = labels(top)
+  const names = labels(top, py(0.93 * (s.by === "count" && top.length ? Math.max(least, top.at(-1)!.met) : least)))
     .map((l) => `<span class="cm-name cm-${l.side}" style="left:${f(l.x)}%;top:${f(l.y)}%">${esc(l.word)}</span>`)
     .join("");
   return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="cm-chance" d="M${sx(Y[0])} ${H}L${sx(X[1])} ${sy(X[1])}"/>${dots(row.entries, least)}<path class="cm-edge" d="${edge(top, s.by, least)}"/>${top.map((e) => `<circle class="cm-top" cx="${sx(e.chance)}" cy="${sy(e.met)}" r="3.6"/>`).join("")}</svg>${edgeName(top, s.by, least)}${names}`;
