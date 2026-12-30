@@ -8,7 +8,7 @@
 // churn_from_s and churn_to_s after start:
 //   none   heartbeats only;
 //   churn  two worker threads, each allocating about 200 MB/s, retain small objects so that the
-//          live heap is about slots * 2 KB (arg 6), replacing a random slice of it
+//          live heap is about 2 workers * slots * 2 KB (arg 6), replacing a random slice of it
 //          continuously; with -XX:+UseParallelGC the collector stops all
 //          threads, the heartbeat thread included, for every collection.
 import java.net.*;
