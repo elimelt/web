@@ -18,8 +18,8 @@ export type Sensor = "openat" | "calls" | "sleepable" | "file_open";
 export const SENSORS: { id: Sensor; tab: string; about: string }[] = [
   { id: "openat", tab: "openat", about: "Runs when a process enters openat, and copies the name it passed." },
   { id: "calls", tab: "all four calls", about: "The same for open, openat, openat2 and open_by_handle_at." },
-  { id: "sleepable", tab: "openat, may wait", about: "On openat again, but allowed to wait until a page is loaded." },
-  { id: "file_open", tab: "file_open", about: "Runs inside the kernel, once it has found the file, and asks for that file's path." },
+  { id: "sleepable", tab: "openat, sleepable", about: "Runs when a process enters openat, and can wait until the page with the name is loaded." },
+  { id: "file_open", tab: "file_open", about: "Runs after the kernel has found the file, and logs that file's path." },
 ];
 
 const FULL = "/srv/secret";
@@ -42,25 +42,15 @@ export const named = (sensor: Sensor): number => WAYS.filter((_, i) => verdict(s
 
 export interface State {
   sensor: Sensor;
-  /** The log is on show; otherwise the reader is marking expected misses. */
-  shown: boolean;
-  /** Rows the reader expects not to carry the full name. */
-  misses: number[];
-  /** Whether a guess was made for this sensor at all. */
-  guessed: boolean;
   /** A row the text is talking about. */
   lit?: string;
 }
 
-export const start: State = { sensor: "openat", shown: true, misses: [], guessed: false };
-
-/** Rows where the reader's guess and the recording differ. */
-export const surprises = (s: State): number[] =>
-  s.guessed ? WAYS.map((_, i) => i).filter((i) => (verdict(s.sensor, i) !== "full") !== s.misses.includes(i)) : [];
+export const start: State = { sensor: "openat" };
 
 /** "calls" or "calls/io_uring": that sensor's log, with a row marked. */
 export function parse(text: string): State | null {
   const [sensor, lit] = text.split("/");
   if (!SENSORS.some((s) => s.id === sensor) || (lit && !WAYS.some((w) => w.id === lit))) return null;
-  return { sensor: sensor as Sensor, shown: true, misses: [], guessed: false, lit };
+  return { sensor: sensor as Sensor, lit };
 }
