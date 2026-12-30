@@ -37,13 +37,15 @@ export function path(run: Run): string {
 }
 
 export function said(run: Run): string {
-  if (!run.visitors) return "No visitor yet.";
-  const who = `Visitor ${count(run.visitors)}: `;
+  const last = run.visitors ? `Visitor ${count(run.visitors)} ${run.hit ? "signed up" : "left"}. ` : "";
+  if (run.visitors === LAST) return `${last}That was the last one.`;
   const c = run.compared;
   // Whole percents can look equal when the numbers aren't.
   const show = c && Math.round(c[0] * 100) === Math.round(c[1] * 100) ? (p: number) => `${(p * 100).toFixed(1)}%` : whole;
-  const why = !c ? "" : run.rule === "draw" ? `A drew ${show(c[0])}, B drew ${show(c[1])}. ` : `A's share was ${show(c[0])}, B's ${show(c[1])}. `;
-  return `${who}${why}${NAMES[run.pick]} is shown, and the visitor ${run.hit ? "signs up" : "leaves"}.`;
+  const next = `visitor ${count(run.visitors + 1)}`;
+  if (!c) return `${last}Next, ${next} sees ${NAMES[run.pick]}.`;
+  const why = run.rule === "draw" ? `the draws are ${show(c[0])} for A and ${show(c[1])} for B` : `the shares are ${show(c[0])} for A and ${show(c[1])} for B`;
+  return `${last}For ${next}, ${why}, so ${NAMES[run.pick]} is shown.`;
 }
 
 export interface View {
@@ -67,16 +69,17 @@ export function view(run: Run): View {
     path: path(run),
     dotX: x100(run.visitors),
     dotY: y100(lost(run.toA)),
-    sums: `${count(run.toA)} saw A and ${count(b)} saw B. Sign-ups lost: ${run.toA && lost(run.toA) < 10 ? lost(run.toA).toFixed(1) : Math.round(lost(run.toA))}.`,
+    sums: !run.visitors ? "No new visitor yet." : `Of ${count(run.visitors)} new visitors, ${count(run.toA)} saw A and ${count(b)} saw B. Sign-ups lost: ${run.toA && lost(run.toA) < 10 ? lost(run.toA).toFixed(1) : Math.round(lost(run.toA))}.`,
   };
 }
+
+/** The rules from the highest loss to the lowest, as their averages end. */
+const ORDER: Rule[] = ["turns", "share", "draw"];
 
 const line = (ys: number[]): string => `M${ys.map((y, i) => `${x100(MARKS[i])} ${y100(y)}`).join("L")}`;
 
 export function first(): Run {
-  const run = start("draw", SEED);
-  run.advance(1);
-  return run;
+  return start("draw", SEED);
 }
 
 export function render(): string {
@@ -88,17 +91,18 @@ export function render(): string {
   ).join("\n");
   const ticks = [0, 20, 40, 60, 80].map((t) => `<span style="left:${(t / 80) * 100}%">${t}%</span>`).join("");
   const turns = lost(LAST / 2);
-  const ends: [string, number][] = [["taking turns", turns], ["higher share", SHARE.at(-1) as number], ["draws", DRAW.at(-1) as number]];
-  const names = ends.map(([n, y]) => `<span style="top:${y100(y)}%">${Math.round(y)} <small>${n}</small></span>`).join("");
+  const ends: [string, number][] = [["take turns", turns], ["higher share", SHARE.at(-1) as number], ["draws", DRAW.at(-1) as number]];
+  const names = ends.map(([n, y], i) => `<span data-rule="${ORDER[i]}" style="top:${y100(y)}%">${Math.round(y)} <small>${n}</small></span>`).join("");
+  const means = [`M0 100L100 ${y100(turns)}`, line(SHARE), line(DRAW)].map((d, i) => `<path class="bp-mean" data-rule="${ORDER[i]}" fill="none" stroke="currentColor" d="${d}"/>`).join("");
   return `<fieldset><legend>Show the version with</legend>${radios}</fieldset>
 ${rows}
 <div class="bp-ticks" aria-hidden="true">${ticks}</div>
-<p class="bp-key"><span><i class="bp-real"></i>real rate, unknown to the rule</span> <span><i class="bp-mark"></i>what the rule compared</span></p>
+<p class="bp-key"><span><i class="bp-real"></i>real rate, which the rule doesn't know</span> <span><i class="bp-mark"></i>what the rule compares now</span></p>
 <p class="bp-said" data-part="said" aria-live="polite">${v.said}</p>
 <div class="bp-buttons"><button type="button" name="one" disabled>Next visitor</button><button type="button" name="many" disabled>100 more</button><button type="button" name="all" disabled>All 10,000</button><button type="button" name="again" disabled>Other visitors</button></div>
 <p class="bp-title">Sign-ups lost against showing B to everyone</p>
-<div class="bp-lost"><div class="bp-chart" role="img" aria-label="Sign-ups lost after each number of visitors, in this run and on average for each rule"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="bp-mean" fill="none" stroke="currentColor" d="M0 100L100 ${y100(turns)}"/><path class="bp-mean" fill="none" stroke="currentColor" d="${line(SHARE)}"/><path class="bp-mean" fill="none" stroke="currentColor" d="${line(DRAW)}"/><path class="bp-this" fill="none" stroke="currentColor" data-part="path" d="${v.path}"/></svg><i class="bp-dot" data-part="dot" style="left:${v.dotX}%;top:${v.dotY}%"></i><b style="top:0">500</b></div><div class="bp-names">${names}</div></div>
+<div class="bp-lost"><div class="bp-chart" role="img" aria-label="Sign-ups lost after each number of visitors, in this run and on average for each rule"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${means}<path class="bp-this" fill="none" stroke="currentColor" data-part="path" d="${v.path}"/></svg><i class="bp-dot" data-part="dot" style="left:${v.dotX}%;top:${v.dotY}%"></i><b style="top:0">500</b></div><div class="bp-names">${names}</div></div>
 <div class="bp-ticks bp-visitors" aria-hidden="true"><span style="left:0">0</span><span style="left:50%">5,000</span><span style="left:100%">10,000 visitors</span></div>
-<p class="bp-key"><span><i class="bp-thick"></i>this run</span> <span><i class="bp-thin"></i>average of many simulated runs of each rule</span></p>
+<p class="bp-key"><span><i class="bp-thick"></i>this run</span> <span><i class="bp-thin"></i>average of each rule, from many simulated runs</span></p>
 <p class="bp-sums" data-part="sums" aria-live="polite">${v.sums}</p>`;
 }

@@ -59,9 +59,11 @@ export interface Run {
   shown: [number, number];
   /** Visitors who saw A, the worse version. */
   toA: number;
-  /** What the rule compared for the last visitor. */
+  /** What the rule compares for the next visitor, on the record as it stands. */
   compared: [number, number] | null;
+  /** The version the next visitor will see. */
   pick: 0 | 1;
+  /** What the last visitor did. */
   hit: boolean;
   /** toA after every GRAIN visitors, from 0. */
   path: number[];
@@ -84,22 +86,28 @@ export function start(rule: Rule, seed: number): Run {
     path: [0],
     advance(visitors) {
       for (let i = 0; i < visitors && run.visitors < LAST; i++) {
-        if (rule === "turns") {
-          run.pick = (run.visitors % 2) as 0 | 1;
-        } else {
-          const by = rule === "draw" ? (v: 0 | 1) => drawRate(run.signed[v], run.shown[v], own) : (v: 0 | 1) => run.signed[v] / run.shown[v];
-          run.compared = [by(0), by(1)];
-          run.pick = run.compared[1] > run.compared[0] || (run.compared[1] === run.compared[0] && own() < 0.5) ? 1 : 0;
-        }
         run.hit = luck[run.pick]() < RATES[run.pick];
         run.shown[run.pick]++;
         if (run.hit) run.signed[run.pick]++;
         if (run.pick === 0) run.toA++;
         run.visitors++;
         if (run.visitors % GRAIN === 0) run.path.push(run.toA);
+        choose();
       }
     },
   };
+  function choose(): void {
+    run.compared = null;
+    if (run.visitors === LAST) return;
+    if (rule === "turns") {
+      run.pick = (run.visitors % 2) as 0 | 1;
+      return;
+    }
+    const by = rule === "draw" ? (v: 0 | 1) => drawRate(run.signed[v], run.shown[v], own) : (v: 0 | 1) => run.signed[v] / run.shown[v];
+    run.compared = [by(0), by(1)];
+    run.pick = run.compared[1] > run.compared[0] || (run.compared[1] === run.compared[0] && own() < 0.5) ? 1 : 0;
+  }
+  choose();
   return run;
 }
 

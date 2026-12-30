@@ -17,6 +17,7 @@ define("pb-belief-play", (root) => {
       mark.hidden = !v.mark;
       if (v.mark) mark.style.left = `${v.mark[i]}%`;
     }
+    root.dataset.rule = run.rule;
     part(root, "said").textContent = v.said;
     part(root, "sums").textContent = v.sums;
     part(root, "path").setAttribute("d", v.path);
@@ -41,7 +42,8 @@ define("pb-belief-play", (root) => {
   go("all", LAST);
   part(root, "again").addEventListener("click", () => {
     seed++;
-    begin(run.rule, 1);
+    // As many new visitors as before: at the end, one press shows another ending.
+    begin(run.rule, run.visitors);
   });
   // Another rule meets the same visitors, as many of them as before.
   for (const r of radios) r.addEventListener("change", () => begin(r.value as Rule, run.visitors));

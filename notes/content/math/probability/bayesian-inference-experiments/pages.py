@@ -1,6 +1,6 @@
 """The two pages: every number about them on the Bayesian inference page.
 
-python3 pages.py averages.json > pages.txt      (about four minutes)
+python3 pages.py averages.json > pages.txt      (about six minutes)
 
 Simulated numbers carry their standard error. "Lost" is the expected number of
 sign-ups given up against always showing the better version: the difference of
@@ -47,26 +47,43 @@ def b_beats_a(ka, na, kb, nb):
 # ------------------------------------------------------------ simulations
 
 
-def simulate(rule, runs, n, rates=RATES, start=(A0, B0), seed=312, marks=(), batch=1, swap=None, forget=None):
-    """Shows n visitors one of two versions. Returns lost, signed, shown, lost at marks."""
+def upper(share, room):
+    """The highest rate r with D(share || r) <= room, by Newton's method from above."""
+    r = np.minimum(share + np.sqrt(room / 2), 1 - 1e-9)
+    for _ in range(12):
+        d = -room + (1 - share) * np.log((1 - share) / (1 - r) + 1e-300) + np.where(share > 0, share * np.log(np.maximum(share, 1e-300) / r), 0)
+        r = np.maximum(r - d * r * (1 - r) / np.maximum(r - share, 1e-12), share)
+    return r
+
+
+def simulate(rule, runs, n, rates=RATES, start=(A0, B0), seed=312, marks=(), batch=1, swap=None, forget=None, prior=(1, 1), views_now=False):
+    """Shows n visitors one of two versions. Returns lost, signed, shown, lost at marks.
+
+    batch: results reach the rule after every so many visitors. With views_now
+    the bonus counts every view at once, while the share keeps to known results.
+    """
     rng = np.random.default_rng(seed)
     signed = np.array([[start[0][0]], [start[1][0]]]) * np.ones((1, runs))
     shown = np.array([[start[0][1]], [start[1][1]]]) * np.ones((1, runs))
     seen_s, seen_n = signed.copy(), shown.copy()
-    p = np.array(rates, float)
+    p = np.broadcast_to(np.array(rates, float).reshape(2, -1), (2, runs))
     lost, at, rows = np.zeros(runs), {}, np.arange(runs)
     with np.errstate(divide="ignore", invalid="ignore"):
         for t in range(1, n + 1):
             if swap and t == swap + 1:
                 p, at["swap"] = p[::-1].copy(), lost.copy()
+            views = shown if views_now else seen_n
             if rule == "draw":
-                d = rng.beta(seen_s + 1, seen_n - seen_s + 1)
+                d = rng.beta(seen_s + prior[0], seen_n - seen_s + prior[1])
                 pick = (d[1] > d[0]).astype(int)
             elif rule in ("share", "mean"):  # "mean" is the average of the belief
                 m = seen_s / seen_n if rule == "share" else (seen_s + 1) / (seen_n + 2)
                 pick = np.where(m[1] == m[0], rng.random(runs) < 0.5, m[1] > m[0]).astype(int)
             elif rule == "ucb1":
-                u = seen_s / seen_n + np.sqrt(2 * log(seen_n[:, 0].sum()) / seen_n)
+                u = seen_s / seen_n + np.sqrt(2 * log(views[:, 0].sum()) / views)
+                pick = (u[1] > u[0]).astype(int)
+            elif rule == "klucb":  # the bonus made for yes/no results
+                u = upper(seen_s / seen_n, log(views[:, 0].sum()) / views)
                 pick = (u[1] > u[0]).astype(int)
             elif rule == "test":  # 500 each, then whichever did better in the test
                 if t <= 1000:
@@ -75,7 +92,7 @@ def simulate(rule, runs, n, rates=RATES, start=(A0, B0), seed=312, marks=(), bat
                         tried = np.zeros((2, runs))
                 else:
                     pick = np.where(tried[1] == tried[0], rows % 2, tried[1] > tried[0]).astype(int)
-            hit = rng.random(runs) < p[pick]
+            hit = rng.random(runs) < p[pick, rows]
             if rule == "test" and t <= 1000:
                 tried[pick, rows] += hit
             if forget:
@@ -85,7 +102,7 @@ def simulate(rule, runs, n, rates=RATES, start=(A0, B0), seed=312, marks=(), bat
             shown[pick, rows] += 1
             if t % batch == 0:
                 seen_s, seen_n = signed.copy() if batch > 1 else signed, shown.copy() if batch > 1 else shown
-            lost += p.max() - p[pick]
+            lost += p.max(0) - p[pick, rows]
             if t in marks:
                 at[t] = lost.copy()
     return lost, signed, shown, at
@@ -145,10 +162,11 @@ if __name__ == "__main__":
     grid = (np.arange(20000) + 0.5) / 20000
     inside = sum(stats.binom.pmf(k, 20, grid) * ((ends[k][0] <= grid) & (grid <= ends[k][1])) for k in range(21))
     print(f"held at a rate of 15%: {cover(0.15):.4f}  averaged over all rates {inside.mean():.4f}  worst {inside.min():.4f} at rate {grid[inside.argmin()]:.4f}, best {inside.max():.4f}")
+    print(f" at a rate of 1%: {cover(0.01):.4f}, at 0.1%: {cover(0.001):.4f}")
     print(" rates 10% to 90%: worst", inside[(grid > 0.1) & (grid < 0.9)].min().round(4))
 
     title("Two priors after n visitors: the averages differ by at most s/(s+n)")
-    for s, n in ((10, 24), (10, 1000)):
+    for s, n in ((10, 20), (10, 1000)):
         print(s, n, round(s / (s + n), 4))
 
     title("Always the version with the higher share so far")
@@ -185,10 +203,16 @@ if __name__ == "__main__":
         json.dump({"marks": marks, **lines}, open(sys.argv[1], "w"))
     print("averages", json.dumps({"marks": marks, **lines}))
 
+    title("Other priors, 15% and 20%, 4,000 runs")
+    for prior in ((1, 1), (2, 8), (1.5, 8.5), (20, 80), (1, 19)):
+        a, b = prior
+        d = np.random.default_rng(2).beta([[3 + a], [1 + a]], [[17 + b], [3 + b]], (2, 1_000_000))
+        print(f"worth {a} sign-ups and {b} who left: B better at the start {(d[1] > d[0]).mean():.3f}, lost {say(simulate('draw', 4000, N, seed=41, prior=prior)[0])}", flush=True)
+
     title("Three pairs of rates, 10,000 visitors (share 20,000 runs, draw 10,000, others 4,000)")
     for rates in ((0.15, 0.16), (0.15, 0.20), (0.15, 0.30)):
         print(rates, "even split", round((rates[1] - rates[0]) * N / 2, 1), end="  ")
-        for rule in ("share", "test", "draw", "ucb1"):
+        for rule in ("share", "test", "draw", "ucb1", "klucb"):
             print(rule, say(simulate(rule, RUNS.get(rule, (4000, 77))[0], N, rates=rates, seed=RUNS.get(rule, (4000, 77))[1])[0]), end="  ", flush=True)
         print()
 
@@ -208,7 +232,6 @@ if __name__ == "__main__":
         gap = min(0.05, q - 0.20)
         floor = log(gap * N / (4 * (one.mean() + two.mean()))) / kl(0.15, q)
         print(f"other world with A at {q:.0%}: lost {one.mean():.1f} and {two.mean():.1f}, visitors to A {shown[0].mean() - 20:.0f}, floor from the proof {floor:.0f}")
-    rng = np.random.default_rng(33)
-    for n in (1000, 10_000):
-        lost = np.concatenate([simulate("draw", 1, n, rates=tuple(rng.random(2)), start=((0, 0), (0, 0)), seed=s)[0] for s in range(60)])
-        print(f"rates from the uniform prior, {n:,} visitors: lost {say(lost)}, proved to be at most {4 * sqrt(2 * n * log(n)) + 6:.0f}")
+    for n, runs in ((1000, 4000), (10_000, 1000)):
+        lost, *_ = simulate("draw", runs, n, rates=np.random.default_rng(33).random((2, runs)), start=((0, 0), (0, 0)), seed=34)
+        print(f"rates from the uniform prior, {n:,} visitors, {runs:,} runs: lost {say(lost)}, proved to be at most {4 * sqrt(2 * n * log(n)) + 4:.0f}")

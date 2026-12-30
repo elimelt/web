@@ -29,9 +29,7 @@ test("draws have the mean and variance of the belief", () => {
 test("a first draw favours B as often as B is believed to be better", () => {
   let b = 0;
   for (let s = 1; s <= 20000; s++) {
-    const run = start("draw", s);
-    run.advance(1);
-    b += run.pick;
+    b += start("draw", s).pick;
   }
   assert.ok(Math.abs(b / 20000 - 25137 / 32890) < 0.012);
 });
@@ -64,8 +62,9 @@ test("rules meet the same visitors: the luck of a version doesn't depend on the 
     const run = start(rule, 9);
     let s = "";
     while (s.length < 200) {
+      const saw = run.pick;
       run.advance(1);
-      if (run.pick === 1) s += run.hit ? 1 : 0;
+      if (saw === 1) s += run.hit ? 1 : 0;
     }
     return s;
   };
@@ -75,17 +74,18 @@ test("rules meet the same visitors: the luck of a version doesn't depend on the 
 test("the visitors shown in the figure do what the text says of them", () => {
   const share = start("share", SEED);
   share.advance(LAST);
-  assert.ok(share.toA > 9900);
+  assert.deepEqual([share.toA, share.signed[1], share.shown[1]], [9969, 4, 35]);
   const draw = start("draw", SEED);
   draw.advance(LAST);
-  assert.ok(lost(draw.toA) > 15 && lost(draw.toA) < 30);
+  assert.equal(Math.round(lost(draw.toA)), 22);
+  assert.equal(draw.compared, null);
   draw.advance(50);
   assert.equal(draw.visitors, LAST);
   assert.equal(draw.path.length, LAST / 50 + 1);
 });
 
 test("the markup is finished and holds no NaN at any stage", () => {
-  assert.match(render(), /Visitor 1: A drew \d+%, B drew \d+%\. B is shown/);
+  assert.match(render(), /For visitor 1, the draws are \d+% for A and \d+% for B, so B is shown\./);
   for (const rule of ["draw", "share", "turns"] as const) {
     const run = start(rule, SEED);
     for (const n of [0, 1, 99, 9900]) {
@@ -94,5 +94,6 @@ test("the markup is finished and holds no NaN at any stage", () => {
       assert.doesNotMatch(JSON.stringify(v) + path(run) + said(run) + curve(run.signed[0], run.shown[0]), /NaN|undefined|Infinity/);
     }
   }
-  assert.equal(first().visitors, 1);
+  assert.equal(first().visitors, 0);
+  assert.deepEqual(view(first()).record, ["3 of 20 signed up", "1 of 4 signed up"]);
 });
