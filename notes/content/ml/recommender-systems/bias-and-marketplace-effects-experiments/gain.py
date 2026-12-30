@@ -22,6 +22,7 @@ place where it differs from the old one.
   python gain.py grid   --reps 2000    # -> results-gain.json
   python gain.py splits --reps 1000    # -> results-gain-splits.json
   python gain.py why    --reps 500     # -> results-gain-why.json, seconds
+  python gain.py rivals --reps 2000    # -> results-gain-rivals.json
 """
 import argparse
 import json
@@ -151,6 +152,34 @@ def why(m, reps, seed=0):
     return out
 
 
+def rivals(m, reps, seed=0):
+    """Two more trained models, on 3 and 8 principal components, beside the
+    better one's 16 and the made-up worse one: 5% random answers. "rule" ships
+    when "differ" is above share / sqrt(rows). "prefers_8" is how often an
+    estimator puts the 8-component model above the 16-component one; a log
+    where it gives no answer for either counts as no."""
+    Phi = ope.features(m)
+    news = {"3": make(0, 3)["cand"], "8": make(0, 8)["cand"], "16": m["cand"], "worse": worse_model(m)}
+    assert (make(0)["cand"] == m["cand"]).all()
+    out = []
+    for n in NS:
+        rng = np.random.default_rng(seed + n)
+        logs = [one_log(m, Phi, 0.05, n, list(news.values()), rng) for _ in range(reps)]
+        o = {"eps": 0.05, "n": n, "reps": reps}
+        col = {name: {k: np.array([x[j][k] for x in logs]) for k in logs[0][j]} for j, name in enumerate(news)}
+        for name, c in news.items():
+            share = float((c != m["prod"]).mean())
+            x = col[name]
+            rule = np.nan_to_num(x["differ"], nan=-1) > share / np.sqrt(np.maximum(x["rows"], 1))
+            o[name] = {"truth": float((c == m["y"]).mean() - (m["prod"] == m["y"]).mean()), "differ_share": share,
+                       "says_better": {k: float((x[k] > 0).mean()) for k in NAMES}, "rule": float(rule.mean()),
+                       "mean": {k: float(np.nanmean(x[k])) for k in NAMES}}
+        o["prefers_8"] = {k: float((col["8"][k] > col["16"][k]).mean()) for k in NAMES}
+        out.append(o)
+        print(json.dumps(o), flush=True)
+    return out
+
+
 def show(s):
     print(f"eps {s['eps']} n {s['n']}", s.get("split", ""))
     for m in ("better", "worse"):
@@ -164,7 +193,7 @@ def show(s):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["grid", "splits", "why"])
+    ap.add_argument("cmd", choices=["grid", "splits", "why", "rivals"])
     ap.add_argument("--reps", type=int, default=2000)
     a = ap.parse_args()
     rows = []
@@ -176,6 +205,9 @@ if __name__ == "__main__":
     elif a.cmd == "why":
         res = why(from_json(json.load(open("ope-digits.json"))), a.reps)
         json.dump(res, open("results-gain-why.json", "w"), indent=1); print(json.dumps(res, indent=1))
+    elif a.cmd == "rivals":
+        res = rivals(from_json(json.load(open("ope-digits.json"))), a.reps)
+        json.dump({"rows": res}, open("results-gain-rivals.json", "w"), indent=1)
     else:
         for split in range(5):
             rows.append(simulate(make(split), 0.05, 1000, a.reps, 100 + split) | {"split": split}); show(rows[-1])

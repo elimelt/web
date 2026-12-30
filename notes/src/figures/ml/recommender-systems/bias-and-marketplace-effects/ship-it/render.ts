@@ -46,7 +46,7 @@ export function estimateHtml(r: Round, open: boolean): string {
   const { gain, half, effective } = r.reading;
   const t = truth[r.which];
   const mark = open ? `<span class="si-truth" style="left:${at(t).toFixed(2)}%"><b>truth ${points(t)}</b></span>` : "";
-  return `<div class="si-numbers"><p><small>Estimated gain</small><output>${points(gain)} <span>± ${half.toFixed(1)} points</span></output></p><p><small>Effective sample size</small><output>${count(Math.round(effective))} <span>of ${count(r.n)}</span></output></p></div>
+  return `<div class="si-numbers"><p><small>Estimated gain, 95% interval</small><output>${points(gain)} <span>± ${half.toFixed(1)} points</span></output></p><p><small>Effective sample size</small><output>${count(Math.round(effective))} <span>of ${count(r.n)}</span></output></p></div>
 <div class="si-axis" aria-hidden="true"><span class="si-zero" style="left:${at(0).toFixed(2)}%"></span><span class="si-range" style="left:${at(gain - half).toFixed(2)}%;width:${(at(gain + half) - at(gain - half)).toFixed(2)}%"></span><span class="si-dot" style="left:${at(gain).toFixed(2)}%"></span>${mark}</div>
 <p class="si-ticks" aria-hidden="true">${[0, 25, 50, 75, 100].map((x) => `<span style="left:${at(x).toFixed(2)}%">${x ? points(x, 0) : "0"}</span>`).join("")}</p>`;
 }

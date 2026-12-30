@@ -27,13 +27,14 @@ D_REWARD = 8
 SCALE = 40
 
 
-def make(split=0):
+def make(split=0, parts=16):
+    """parts: how many of the 16 PCA features the candidate model uses."""
     d = load_digits()
     X, y = d.data / 16.0, d.target
     Xtr, Xev, ytr, yev = train_test_split(X, y, test_size=0.5, stratify=y, random_state=split)
     pca = PCA(16, random_state=0).fit(Xtr)
     Ztr, Zev = pca.transform(Xtr), pca.transform(Xev)
-    cand = LogisticRegression(max_iter=5000).fit(Ztr, ytr).predict(Zev)
+    cand = LogisticRegression(max_iter=5000).fit(Ztr[:, :parts], ytr).predict(Zev[:, :parts])
     prod = LogisticRegression(max_iter=5000).fit(Ztr[:, :4], ytr).predict(Zev[:, :4])
     q = np.clip(np.rint(Zev[:, :D_REWARD] * SCALE), -127, 127).astype(np.int8)
     return dict(y=yev.astype(int), prod=prod.astype(int), cand=cand.astype(int), q=q)

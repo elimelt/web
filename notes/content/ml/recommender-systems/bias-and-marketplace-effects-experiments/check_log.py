@@ -9,7 +9,8 @@ def mean(rows):
 
 def gain(log, old, new):
     """Estimated gain, and the number of rows behind it."""
-    differ = [r for r in log if new(r.x) != old(r.x)]
+    differ = [r for r in log
+              if new(r.x) != old(r.x)]
     ours = [r for r in differ if r.shown == new(r.x)]
     theirs = [r for r in differ if r.shown == old(r.x)]
     if not ours or not theirs:
