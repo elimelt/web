@@ -8,7 +8,7 @@ vocabulary cut to the VOCAB most frequent words (ties broken alphabetically,
 as scikit-learn's CountVectorizer(max_features=...) does). nb-figure.json holds
 the per-class token counts; the figure smooths them in the browser.
 nb-figure-expected.json holds scikit-learn MultinomialNB's output on the same
-counts for the preset texts at several smoothing values.
+counts for a few texts at the smoothing values of the slider.
 """
 import argparse
 import json
@@ -21,14 +21,20 @@ from sklearn.naive_bayes import MultinomialNB
 from nb_bench import TOKEN, load
 
 PRESETS = [
-    "predictable with no fun",
-    "a moving, beautifully acted film with a terrific score",
-    "the plot is a mess and the dialogue is laughably bad",
+    "Shrek is a boring mess",
+    "Shrek is a stupid boring mess",
+    "Shrek is a boring mess Shrek is a boring mess",
+    "Seagal is wonderful",
+    "Kung is boring",
+    "Fu is boring",
+    "Kung fu is boring",
+    "good",
+    "not good",
     "not bad at all, and never boring",
-    "seagal stars in this one",
     "the acting was wooden but the script was clever and the ending surprised me",
+    "Barbenheimer",
 ]
-ALPHAS = [0.01, 0.1, 1, 10]
+ALPHAS = [0.01, 0.1, 1, 10, 100, 1000]
 
 
 def main():
@@ -55,7 +61,7 @@ def main():
         lp = m.predict_log_proba(T)
         llr = m.feature_log_prob_[1] - m.feature_log_prob_[0]
         idx = {w: i for i, w in enumerate(words)}
-        probe = ["bad", "boring", "terrific", "seagal", "mess", "the", "wooden", "flawless"]
+        probe = ["bad", "boring", "terrific", "seagal", "shrek", "mess", "the", "nbsp"]
         exp.append({"alpha": alpha,
                     "log_proba": {t: [float(lp[i, 0]), float(lp[i, 1])] for i, t in enumerate(PRESETS)},
                     "predict": {t: int(p) for t, p in zip(PRESETS, m.predict(T))},
