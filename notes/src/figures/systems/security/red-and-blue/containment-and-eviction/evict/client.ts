@@ -1,4 +1,4 @@
-// Browser side: press an hour to turn a look into a cut, or change one of the two assumptions.
+// Browser side: press an hour to switch between search and contain, or change one of the two assumptions.
 import { define } from "#lib/figure.ts";
 import { parse, start, type State } from "./model.ts";
 import { render } from "./render.ts";
