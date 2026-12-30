@@ -65,7 +65,7 @@ export const olds = (modes: Mode[]): string => modes.map((m) => `<path class="iq
 export const names = (modes: Mode[]): string =>
   modes.map((m) => {
     const step = m === "each" ? 38 : STEPS;
-    return `<span class="iq-name ${m === "each" || m === "hold" ? "iq-above" : "iq-under"}" style="left:${f((step * 100) / STEPS)}%;top:${f((y(got(m, step)) / H) * 100)}%">${SHORT[m]}</span>`;
+    return `<span class="iq-name ${m === "each" ? "iq-above" : "iq-under"}" style="left:${f((step * 100) / STEPS)}%;top:${f((y(got(m, step)) / H) * 100)}%">${SHORT[m]}</span>`;
   }).join("");
 
 /** Rows of CPU time: one path for each thing it does. */
