@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Why a database that only appends is slow to read, what a B-tree and a log-structured store each do about it, and what they cost. Includes a merge puzzle, a table to sort, and measurements of SQLite and RocksDB. After the storage chapter of Designing Data-Intensive Applications.
+description: How hash indexes, B-trees, LSM-trees and column stores trade the cost of writes against the cost of reads, with measurements of SQLite and RocksDB. After the storage chapter of Designing Data-Intensive Applications.
 sources:
   - title: Designing Data-Intensive Applications, Martin Kleppmann
     url: https://dataintensive.net/
@@ -31,25 +31,33 @@ sources:
     type: code
 ---
 
-Records arrive in the order things happen. Questions come in another: what does this item cost now, what was sold in December? In between, a database has to sort. It can do that as it writes, in batches later on, or every time somebody asks. The shortest database there is leaves all of it to the asking.
+Storage engines trade the cost of writes against the cost of reads. An append-only file has the lowest write cost and needs a full scan for every read. A hash index makes reads of single keys fast. B-trees and log-structured merge-trees also support ranges of keys, because they sort records: a B-tree at every write, a log-structured merge-tree later, in batches.
+
+These two shell functions are a database that only appends:
 
 <Listing id="bash" file="ch3-storage-and-retrieval-experiments/database.sh" />
 
-`db_set` adds a line to the end of a file, a *log*. Storing something can hardly cost less. The latest line for a key could be anywhere, so `db_get` reads the whole file.<Side>The functions come from Kleppmann's [*Designing Data-Intensive Applications*](https://dataintensive.net/), slightly shortened: chapter 3 of the first edition, 4 of the second.</Side>
+`db_set` appends a line to a file, called a *log*. `db_get` reads the whole file, because the latest line for a key can be anywhere in it.<Side>The functions come from Kleppmann's [*Designing Data-Intensive Applications*](https://dataintensive.net/), slightly shortened: chapter 3 of the first edition, 4 of the second.</Side>
 
-## Remember where each record is
+<span id="remember-where-each-record-is"></span>
 
-The smallest repair is an index: a hash table in memory with the place of each key's latest record. A write is still one append, and a read is now one seek. [Bitcask](https://docs.riak.com/riak/kv/2.0.4/setup/planning/backend/bitcask/), a storage engine for Riak, works this way.
+## Hash indexes
 
-Now suppose each key begins with the date of a sale, and someone asks for all of December. The hash table can't say which keys lie in that range without checking every one, and the records it finds are strewn over the file. It also has to hold every key in memory.
+A hash table in memory maps each key to the position of its latest record in the log. A write is still one append, and a read takes one seek. [Bitcask](https://docs.riak.com/riak/kv/2.0.4/setup/planning/backend/bitcask/), a storage engine for Riak, works this way.
 
-In a file sorted by key, the sales of December lie side by side. The index can shrink to one key in a hundred, because the others are found by reading on from there. But records don't arrive in key order. What remains to decide is when to sort them.
+The index has to hold every key in memory, and it doesn't support range queries: a query for all keys in a range has to check every key, and the records are scattered over the file.
 
-## Sort at every write
+In a file sorted by key, the records of a range are adjacent. The index can then hold one key in a hundred, because a search reads forward from the nearest indexed key. Records don't arrive in key order, so the engine has to sort them.
 
-Put a record into the middle of a sorted file, and everything behind it has to move. A B-tree avoids that by leaving room. It cuts the file into pages of 4 to 16 KiB, keeps some space free in each, and splits a page in two when it is full, so an update disturbs one page, and an insert usually no more. Above these pages lie smaller layers of keys and pointers, and four or five steps down through them lead to any one of a billion records.
+<span id="sort-at-every-write"></span>
 
-SQLite's tables are B-trees. Here it replaces one record of 116 bytes, key included. The indented lines are its system calls, each write ends with its size and its place in the file, and `fdatasync` waits until the disk has what was written. How much does it write?
+## B-trees
+
+Inserting a record into the middle of a sorted file would move everything after it. A B-tree divides the file into pages of 4 to 16 KiB and leaves some space free in each. An update then changes one page, and so does an insert unless the page is full and has to be split.
+
+Above these pages are smaller levels of keys and pointers. A search for one of a billion records passes through four or five levels.
+
+SQLite's tables are B-trees. This trace shows the system calls that replace one record of 116 bytes, key included. Each write ends with its size and file offset, and `fdatasync` waits until the data is on disk.
 
 ```sql
 UPDATE kv SET v = ? WHERE k = ?;
@@ -63,53 +71,57 @@ PRAGMA wal_checkpoint;
 --  fdatasync(kv.db)
 ```
 
-8,216 bytes, or 71 for each byte of the record. SQLite handles pages whole, and it writes this one twice: first to [a log](/systems/databases/write-ahead-logging-and-recovery), then, at a checkpoint, into the table. If a crash cuts the second write short, the log still has the page whole. The bytes written for each byte changed are called *write amplification*.
+SQLite writes whole pages, and this one twice: first to [the write-ahead log](/systems/databases/write-ahead-logging-and-recovery), then, at a checkpoint, into the table. If a crash interrupts the second write, the log still has the complete page. The update writes 8,216 bytes, or 71 for each byte of the record. This ratio is called **write amplification**.
 
-Two changes to one page can share those writes, so it should help to commit many together. Here are a thousand, picked at random from a million. How many does it take to halve the cost?
+Committing updates together lowers the ratio only if several of them change the same page. In the figure, one commit makes 1,000 random updates to a table of a million records. They fall on 984 different pages of 33,012, so the ratio falls only from 71 to 70.
 
 <PageMap id="pages" />
 
-A thousand records save next to nothing. They fall on 984 different pages of 33,012, because random keys rarely meet on one. It takes <Try on="pages" do="50000 scattered">about 50,000</Try>, a twentieth of the table, and a cache with room for the 100 MB of pages they change.<Side>A smaller cache moves changed pages to the log early, and has to write them again if they change again. For 50,000 records, SQLite itself wrote 47 bytes per byte with 32 MiB of cache and 37 with 512.</Side>
+Halving the ratio takes <Try on="pages" do="50000 scattered">about 50,000 updates in one commit</Try>, a twentieth of the table, and a cache with room for the 100 MB of changed pages.<Side>With a smaller cache, SQLite moves changed pages to the log early and writes them again if they change again. For 50,000 records it wrote 47 bytes per byte with 32 MiB of cache and 37 with 512.</Side>
 
-<Try on="pages" do="1000 together">A thousand neighbours</Try> fit in 34 pages and cost 2.4 bytes per byte instead of 70. What a B-tree writes depends mostly on how far apart the changes lie.
+<Try on="pages" do="1000 together">A thousand neighbouring records</Try> fit in 34 pages, and updating them writes 2.4 bytes per byte. A B-tree's write amplification depends mostly on how widely the changed keys are spread.
 
-## Sort later
+<span id="sort-later"></span>
 
-A log-structured merge-tree, or LSM-tree, lets the records wait in memory until there are many, sorts them there, and writes them out together as one new file. The part in memory is called a *memtable*, 64 MiB by default in RocksDB, and such a file an *SSTable*, for sorted string table. RocksDB, Cassandra and [[systems/distributed-systems/case-studies/bigtable|Bigtable]] are built this way. Here a list stands in for each file.
+## Log-structured merge-trees
+
+A **log-structured merge-tree** (LSM-tree) collects records in memory and writes them to disk together as one new sorted file. The part in memory is the *memtable*, 64 MiB by default in RocksDB, and a file on disk is an *SSTable* (sorted string table). RocksDB, Cassandra and [[systems/distributed-systems/case-studies/bigtable|Bigtable]] use this design. In the code below, each file is a list.
 
 <Listing id="later" file="ch3-storage-and-retrieval-experiments/sorted_later.py" />
 
-<Try on="later" do="13-17">A write</Try> never goes back to a file that exists.<Side>What waits in memory would be lost in a crash, so a real engine appends every record to a log as well. It also keeps the memtable sorted from the start, usually in a [skip list](/algorithms/probabilistic/skip-lists-treaps).</Side>
+<Try on="later" do="13-17">A write</Try> never changes an existing file.<Side>A crash would lose the records in memory, so a real engine also appends every record to a log. It also keeps the memtable sorted from the start, usually in a [skip list](/algorithms/probabilistic/skip-lists-treaps).</Side> <Try on="later" do="19-25">A read</Try> searches the files from newest to oldest, because an older file may hold an outdated value, and stops at the first hit. For a key written long ago it may search nearly every file, and for a key that doesn't exist it searches all of them.
 
-<Try on="later" do="19-25">A read</Try> has to go from the newest file to the oldest, since an older file may hold an outdated value, and stops at the first hit. For a key written long ago that can mean nearly every file, and for one that was never written, all of them.
+A [[algorithms/probabilistic/bloom-filters|Bloom filter]], a summary of a file's keys kept in memory, avoids most of these searches. At ten bits per key, it rules out 99 of 100 files that don't contain the key.
 
-A [[algorithms/probabilistic/bloom-filters|Bloom filter]] saves most of those looks. It is a summary of a file's keys, kept in memory at ten bits per key, and it sends a search away from 99 of 100 files that don't have the key.
+Bloom filters test single keys, so they don't help range queries. For those, the number of files has to be reduced by <Try on="later" do="27-32">a merge</Try>, also called **compaction**: the engine reads several files side by side, keeps the newest record of each key, and writes one sorted file. This also frees the space of outdated records.<Side>A delete writes a marker, which hides the key from reads until a merge that includes the oldest file can drop both.</Side>
 
-It can't help with a range, because it knows only single keys. For ranges the number of files itself has to come down, and that takes <Try on="later" do="27-32">a merge</Try>, which engines call *compaction*: read several files side by side, keep the newest record of each key, and write one sorted file. That also gives back the space of the outdated ones.<Side>A delete writes a marker, which hides the key from reads until a merge that includes the oldest file can drop both.</Side>
+<span id="when-to-merge"></span>
 
-## When to merge
+## Compaction and write amplification
 
-Every merge writes records again that were on disk already. Below, sixteen batches arrive, each a full memtable. An orange pile shows how often a batch has been written. The blue blocks are the files, with the number of batches in each.
+Each merge rewrites records that are already on disk. The fewer files a read may open, the more often records are rewritten.
 
-Seven are in, and they make one file too many, so merge first. Then bring in the rest with as few writes as you can.
+The figure counts these writes for sixteen batches, each a full memtable. The orange piles show how often each batch has been written, and the blue blocks are the files, labelled with their number of batches. If a read may open at most three files, <Try on="merge" do="3 best">the best plan</Try> takes 42 writes, or 2.6 per batch.
 
 <Merges id="merge" />
 
-The tempting move is to merge the two newest files, because it is always the least work right now. Do <Try on="merge" do="3 cheapest">only that</Try> from the first batch on, and it takes 120 writes, or 7.5 per batch. Each new batch goes into a file that keeps growing, and all of it is written again every time.
+The best plan merges files of about the same size. The first file of 4 batches, for example, is rewritten only when 5 newer batches are merged into it.
 
-<Try on="merge" do="3 best">The best plan</Try> takes 42, or 2.6 per batch, because it merges files of about the same size. The large one is left alone until as much has gathered beside it: the first file of 4 is written again only when 5 newer batches can go in with it.
+<Try on="merge" do="3 cheapest">Always merging the two newest files</Try> is the least work at each step but takes 120 writes, or 7.5 per batch. Each new batch is merged into one growing file, which is rewritten every time.
 
-The price depends on how many files a read may open. With <Try on="merge" do="1 best">one file</Try> even the best plan writes a batch 9.4 times on average. With <Try on="merge" do="16 best">no limit</Try> it is written once, and a read may open sixteen files, which is nearly the log of `db_set` again, in sorted pieces.
+With a limit of <Try on="merge" do="1 best">one file</Try>, even the best plan writes a batch 9.4 times on average. With <Try on="merge" do="16 best">no limit</Try>, each batch is written once, and a read may open sixteen files.
 
-*Size-tiered* compaction, Cassandra's default, waits for [four files of similar size](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/stcs.html) and merges them. That is the puzzle with a high limit: easy on writes, but a read has more files to try, and the largest merge needs room for a second copy of nearly everything.<Side>For new tables, the same page now recommends the newer *unified* strategy.</Side>
+*Size-tiered* compaction, Cassandra's default, waits for [four files of similar size](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/stcs.html) and merges them. It corresponds to a high limit: write amplification is low, but a read has more files to search, and the largest merge needs space for a second copy of nearly all the data.<Side>For new tables, the same page now recommends the newer *unified* strategy.</Side>
 
-*Leveled* compaction, RocksDB's default, is closer to a low limit. It keeps the data in a few levels, each ten times as large as the one above and sorted from end to end. A search opens at most one file per level.<Side>A level is cut into many files with separate key ranges. Files fresh from memory wait outside the levels, and a read has to try each of those too.</Side> In return, whatever moves down is merged with all it overlaps in the next level, at worst [ten times its size](https://github.com/facebook/rocksdb/wiki/RocksDB-Tuning-Guide).
+*Leveled* compaction, RocksDB's default, corresponds to a lower limit. It keeps the data in a few levels, each sorted from end to end and ten times as large as the one above. A search opens at most one file per level.<Side>A level is divided into many files with separate key ranges. Files newly written from memory stay outside the levels, and a read has to search each of those too.</Side> Data that moves down is merged with everything it overlaps in the next level, at worst [ten times its size](https://github.com/facebook/rocksdb/wiki/RocksDB-Tuning-Guide).
 
-When batches arrive faster than they are merged, files pile up and reads get slower. RocksDB then [slows the writes down, and in the end stops them](https://github.com/facebook/rocksdb/blob/v9.10.0/include/rocksdb/advanced_options.h).
+When batches arrive faster than they are merged, files accumulate and reads get slower. RocksDB then [slows writes down and eventually stops them](https://github.com/facebook/rocksdb/blob/v9.10.0/include/rocksdb/advanced_options.h).
 
-## What two engines wrote
+<span id="what-two-engines-wrote"></span>
 
-SQLite and RocksDB were each loaded with records of 116 bytes, then updated at random, a thousand to a commit. Whose cost grows with the table? The middle columns are the bytes written per byte updated. The last is RocksDB's size on disk, as a multiple of its data.
+## Measurements of SQLite and RocksDB
+
+SQLite and RocksDB were each loaded with records of 116 bytes, then updated at random, a thousand updates to a commit. The middle columns give the bytes written per byte updated: near 70 for SQLite at every table size, and rising with the table for RocksDB. The last gives RocksDB's size on disk as a multiple of its data.
 
 | Records in the table | SQLite, B-tree | RocksDB, LSM-tree | RocksDB on disk |
 | ---: | ---: | ---: | ---: |
@@ -118,13 +130,13 @@ SQLite and RocksDB were each loaded with records of 116 bytes, then updated at r
 | 16 million | 71 | 6.9 | 1.2× |
 | 64 million | not run | 7.8 | 1.1× |
 
-However many pages the table has, SQLite writes one of them twice for each record. At 10,000 updates a second to 16 million records, that is 82 MB a second against RocksDB's 8.
+SQLite writes one page twice for each record, whatever the table's size. At 10,000 updates a second to 16 million records, it writes 82 MB a second and RocksDB 8.
 
-RocksDB writes two bytes for the log and the first file, and the rest is merging. In a larger table, a file that moves down overlaps with more data. The small tables also put merging off, and pay for it in space. SQLite's file was 1.2 times its data at every size.
+RocksDB writes two bytes per byte for the log and the first file, and the rest is compaction. In a larger table, a file that moves down overlaps with more data. The small tables also postpone compaction, and take more space as a result. SQLite's file was 1.2 times its data at every size.
 
-Keys that arrive in order close most of the gap. Loading four million records in ascending order cost SQLite 2.8 bytes per byte, and RocksDB 2.0. At random it was 114 and 3.6.<Side>Inserting costs more than updating, because a full page shares out its records among its neighbours. One insert in five changed four pages or more.</Side> Hence the advice to use an id that begins with the time, such as [UUID version 7](https://www.rfc-editor.org/rfc/rfc9562.html#name-uuid-version-7).
+Most of the difference disappears when keys arrive in order. Loading four million records in ascending order, SQLite wrote 2.8 bytes per byte and RocksDB 2.0. In random order they wrote 114 and 3.6.<Side>Inserting costs more than updating, because a full page distributes its records among its neighbours. One insert in five changed four pages or more.</Side> Ids that begin with the time, such as [UUID version 7](https://www.rfc-editor.org/rfc/rfc9562.html#name-uuid-version-7), are recommended for this reason.
 
-Once the merging is done, the LSM-tree pays little in lookups for its cheap writes, and the filters put it far ahead when a key doesn't exist.<Side>RocksDB kept its filters, about 20 MB, and its indexes outside the 32 MiB of cache that both were given, so it had more memory.</Side> This is one lookup among 16 million keys, in microseconds.
+This is the mean time to look up one key among 16 million, in microseconds, after RocksDB had finished merging.
 
 | Key | Files | SQLite | RocksDB |
 | --- | --- | ---: | ---: |
@@ -133,41 +145,45 @@ Once the merging is done, the LSM-tree pays little in lookups for its cheap writ
 | doesn't exist | in memory | 5.2 | 0.9 |
 | doesn't exist | on disk | 27 | 1.4 |
 
-If your writes are many and scattered, sort later. If they are few, or come in key order, a B-tree costs little, keeps each key in one place, and leaves no merging to compete with your reads. How much that helps, above all with ranges, wasn't measured here.
+RocksDB was about 2 µs slower for keys that exist, and much faster for keys that don't, because its Bloom filters rule out most files.<Side>RocksDB kept its filters, about 20 MB, and its indexes outside the 32 MiB of cache that both were given, so it had more memory.</Side>
 
-## Sort by which column
+An LSM-tree suits many scattered writes. A B-tree suits few writes, or writes in key order: its write cost is then low, each key is in one place, and no compaction competes with reads. How much this helps, especially with range queries, wasn't measured here.
 
-In all of these stores, a query for the average of one column has to read the others too. A column store keeps each column apart, with the rows in the same order in all of them, and reads only those it needs.
+<span id="sort-by-which-column"></span>
 
-Each value is stored as a short code, 3 bits for one of seven ship modes, and a run of equal values as one code and a count. Sorting makes runs, but the rows have only one order, so some column has to come first.
+## Column storage and sort order
 
-Tap a column to sort by it first; your earlier choices then break ties. Make the table as small as you can. The blue marks are the blocks that a query for one month would have to read.
+In all of these stores, a query for the average of one column has to read the other columns too. A **column store** keeps each column separately, with the rows in the same order in all of them, and reads only those it needs.
+
+Each value is stored as a short code (3 bits for one of seven ship modes), and a run of equal values as one code and a count. Sorting creates runs, but the rows have only one order, so some column has to come first.
+
+Sorted by date first, the table in the figure takes 197 KB, the smallest size of any order. The blue marks are the blocks that a query for September 1994 has to read, 4 of 240. Click a column to sort by it first; earlier choices then break ties.
 
 <SortedColumns id="columns" />
 
-The obvious plan is to put <Try on="columns" do="linestatus returnflag shipinstruct shipmode quantity shipdate orderkey">the columns with the fewest different values first</Try>, since they have the longest runs. Five columns then shrink to 8 KB. But they were only 105 KB of 301 to begin with, and by the time the date and the order number get their turn, no runs are left. The table takes 204 KB, and September is spread over half of the blocks.
+Sorting by <Try on="columns" do="linestatus returnflag shipinstruct shipmode quantity shipdate orderkey">the columns with the fewest different values first</Try> gives those columns the longest runs. Five columns shrink from 105 KB to 8, out of 301 KB for the whole table, but the date and the order number have no runs left. The table takes 204 KB, and September is spread over half of the blocks.
 
-Now put <Try on="columns" do="shipdate linestatus returnflag shipinstruct shipmode quantity orderkey">the date before them</Try>. It shrinks from 90 KB to 6, but the five behind it grow back from 8 to 86. The table takes 197 KB, which no other order beats, though it is hardly less than before. What changed is September, which sits in 4 of 240 blocks.
+With <Try on="columns" do="shipdate linestatus returnflag shipinstruct shipmode quantity orderkey">the date before them</Try>, it shrinks from 90 KB to 6, and the five columns after it grow from 8 to 86. The total is only slightly smaller, but September is in 4 blocks.
 
-The lines of one order used to lie side by side, and now they can be four months apart. [C-Store](https://dsl.cds.iisc.ac.in/~course/DBMS/papers/cstore.pdf) therefore keeps copies of a column in several orders.
+The lines of one order can now be four months apart. [C-Store](https://dsl.cds.iisc.ac.in/~course/DBMS/papers/cstore.pdf) therefore keeps copies of a column in several orders.
 
-A new row in the middle would shift every later value in every column, so column stores sort later too. ClickHouse writes new rows as [small sorted tables](https://clickhouse.com/docs/parts) and merges them in the background.
+A new row in the middle would shift every later value in every column, so column stores also sort later. ClickHouse writes new rows as [small sorted tables](https://clickhouse.com/docs/parts) and merges them in the background.
 
 <details>
 <summary>How this was measured</summary>
 
-**The engines.** SQLite 3.54.1 and RocksDB 11.13.2 were driven through the same operations by [one C++ program](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/ch3-storage-and-retrieval-experiments) on a cloud VM with 4 virtual CPUs (Intel Xeon at 2.10 GHz), 15 GiB of memory and Linux 6.18. Keys were 16 random hexadecimal digits and values 100 random bytes. Each run loaded the table in random order, then updated as many records as it held, four million at most. At 64 million that is a sixteenth of the table.
+**The engines.** SQLite 3.54.1 and RocksDB 11.13.2 were driven through the same operations by [one C++ program](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/ch3-storage-and-retrieval-experiments) on a cloud VM with 4 virtual CPUs (Intel Xeon at 2.10 GHz), 15 GiB of memory and Linux 6.18. Keys were 16 random hexadecimal digits and values 100 random bytes. Each run loaded the table in random order, then updated as many records as it held, up to four million. At 64 million that is a sixteenth of the table.
 
-**Settings.** SQLite had 4 KiB pages, a write-ahead log, `synchronous=NORMAL` and a `WITHOUT ROWID` table. Such a table [keeps some records in the upper pages too](https://www.sqlite.org/withoutrowid.html), so fewer pointers fit in one and the tree is deeper than the one described above. RocksDB had its defaults, except for compression, which was off, and Bloom filters of 10 bits per key. Both had a cache of 32 MiB, and RocksDB a memtable of 64 MiB, its default, besides.
+**Settings.** SQLite had 4 KiB pages, a write-ahead log, `synchronous=NORMAL` and a `WITHOUT ROWID` table. Such a table [keeps some records in the upper pages too](https://www.sqlite.org/withoutrowid.html), so fewer pointers fit in one page and the tree is deeper than the one described above. RocksDB had its defaults, except that compression was off and Bloom filters of 10 bits per key were on. Both had a cache of 32 MiB. RocksDB also had a memtable of 64 MiB, its default.
 
-**Bytes written** are those the process passed to `write`, up to the last checkpoint or the last merge that RocksDB had scheduled. They are means of three seeds, except SQLite at 16 million and the ascending loads of 4 million records, which ran once. RocksDB's runs ranged from 6.4 to 7.1 at 16 million and from 6.6 to 8.8 at 64 million, so the step between those two rows may be chance.
+**Bytes written** are those the process passed to `write`, up to the last checkpoint or the last merge that RocksDB had scheduled. They are means of three seeds, except SQLite at 16 million and the ascending loads of 4 million records, which ran once. RocksDB's runs ranged from 6.4 to 7.1 at 16 million and from 6.6 to 8.8 at 64 million, so the difference between those two rows may be chance.
 
-**Lookups** are means over 200,000 random keys, in three passes over one database. Its load and updates were over, RocksDB had finished merging, and nothing wrote during the reads. The pass from disk began with the operating system's cache emptied and ran once.
+**Lookups** are means over 200,000 random keys, in three passes over one database. The load and updates were complete, RocksDB had finished merging, and nothing wrote during the reads. The pass from disk began with the operating system's cache emptied and ran once.
 
-**The system calls** were recorded with SQLite 3.45.1 on a table of 100,000 records, whose log had just been emptied. They ran with `synchronous=FULL`, the default, which adds the sync after the commit. The first write to an empty log also puts a header of 32 bytes in front, and a sync after it. Both are left out above.
+**The system calls** were recorded with SQLite 3.45.1 on a table of 100,000 records, whose log had just been emptied. The statements ran with `synchronous=FULL`, the default, which adds the sync after the commit. The first write to an empty log also puts a header of 32 bytes in front, and a sync after it. Both are left out above.
 
 **Pages and caches.** What 50,000 records cost with each cache, and how many pages an insert changes in a table of 300,000, was counted with the same SQLite 3.45.1.
 
-**The figures.** The page map draws random keys over as many pages as SQLite's leaves for a million records, and assumes that a commit fits in the cache. With 512 MiB its results are within 3% of what SQLite wrote. The merge puzzle counts whole batches and assumes no record replaces another. Its best plans come from trying every plan. The table to sort is generated from the TPC-H specification's distributions for `lineitem`. Each column is stored as runs or as one code per row, whichever is smaller, and a code takes as few bits as its column allows.
+**The figures.** The page map draws random keys over as many pages as SQLite's leaves for a million records, and assumes that a commit fits in the cache. With 512 MiB its results are within 3% of what SQLite wrote. The merge figure counts whole batches and assumes that no record replaces another. Its best plans come from trying every plan. The table of seven columns is generated from the TPC-H specification's distributions for `lineitem`. Each column is stored as runs or as one code per row, whichever is smaller, and a code takes as few bits as its column allows.
 
 </details>
