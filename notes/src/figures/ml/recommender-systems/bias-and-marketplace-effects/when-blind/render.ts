@@ -77,5 +77,5 @@ const pick = (name: string, values: number[], chosen: number, show: (v: number) 
 export function render(): string {
   const s = find(0.05, 1000);
   return `<p class="wb-setting">Logs of ${pick("size", SIZES, s.n, count, "Rows in each log")} rows, with ${pick("rate", RATES, s.eps, (v) => `${Math.round(100 * v)}%`, "Share of random answers")} random answers</p>
-<p class="wb-key"><span>Of 100 logs, the advice to ship or not is</span> <span><i class="wb-right"></i>right</span> <span><i class="wb-wrong"></i>wrong</span> <span><i class="wb-none"></i>not given</span></p><div data-part="grid">${gridHtml(s)}</div>`;
+<p class="wb-key"><span>Of 100 logs, the sign of the estimate is</span> <span><i class="wb-right"></i>right</span> <span><i class="wb-wrong"></i>wrong</span> <span><i class="wb-none"></i>not given</span></p><div data-part="grid">${gridHtml(s)}</div>`;
 }
