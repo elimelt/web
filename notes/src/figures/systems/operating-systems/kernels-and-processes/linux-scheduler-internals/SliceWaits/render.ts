@@ -29,7 +29,7 @@ export const pack = (scores: Score[]): string => scores.map((s) => `${s.atOnce.t
 export function render(): string {
   const scores = [false, true].flatMap((onTime) => STOPS.map((s) => score(s, onTime)));
   return `<label class="sw-ask"><span>The editor’s slice: <output data-part="slice">${label(STOPS[START])}</output></span><input type="range" name="stop" min="0" max="${STOPS.length - 1}" step="1" value="${START}" aria-label="The editor’s slice" aria-valuetext="${label(STOPS[START])}" disabled></label>
-<div class="sw-plot" role="img" aria-label="Each row is one wakeup; the editor's run starts at the upright line, or later if it has to wait">
+<div class="sw-plot" role="img" aria-label="Each row is one wakeup; the editor's run starts at the vertical line, or later if it has to wait">
 <div class="sw-rows" data-part="rows">${rowsHtml(STOPS[START], false)}</div>
 <span class="sw-woke" style="left:${x(0)}"></span>
 <div class="sw-axis"><span style="left:${x(0)}">wakes</span>${[2, 4, 6].map((t) => `<span style="left:${x(t * 1000)}">${t} ms</span>`).join("")}</div>

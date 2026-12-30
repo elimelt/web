@@ -35,5 +35,5 @@ export function render(): string {
 <div class="nt-rows" data-part="rows">${rowsHtml(PICKS[0])}</div>
 <div class="nt-foot"><span class="nt-given-label">CPU given</span><span class="nt-given" data-part="given" role="img" aria-label="CPU time given so far, in order">${givenHtml(0)}</span></div>
 <div class="nt-act"><button type="button" class="nt-step" data-part="previous" disabled>Previous choice</button> <button type="button" class="nt-step" data-part="next" disabled>Next choice</button></div>
-<p class="nt-key">The outlined task is the one that ran. The upright mark is an even share, and both numbers are distances from it, in ms of CPU time. The dot is the task's position, filled if the task is eligible and hollow if it is ahead, and its line ends at its deadline. Slices: ${slices}. A line shorter than the slice is a request partly used.</p>`;
+<p class="nt-key">The outlined task is the one that ran. The vertical mark is the fair share, and both numbers are distances from it, in ms of CPU time. The dot is the task's position, filled if the task is eligible and hollow if it is ahead. Its line ends at its deadline. Slices: ${slices}. A line shorter than the slice is a request partly used.</p>`;
 }

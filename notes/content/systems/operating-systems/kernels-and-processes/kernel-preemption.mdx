@@ -42,13 +42,13 @@ authors:
   - claude-opus-5-5
 ---
 
-While a task is executing a system call, Linux can switch its CPU to another task only at certain points in the kernel's code. The boot parameter `preempt=` determines which points count, and so how long a woken task can wait. On a Xeon running Linux 6.18 with `preempt=none`, a task woken during a long memory copy in the kernel waited 337 µs at the median.
+While a task is executing a system call, Linux can switch its CPU to another task only at certain points in the kernel's code. The boot parameter `preempt=` determines which points count, and therefore how long a woken task can wait. On a Xeon running Linux 6.18 with `preempt=none`, a task woken during a long memory copy in the kernel waited 337 µs at the median.
 
-The figure compares one wakeup under three settings. A timer fires half a millisecond into such a call and wakes a second task, which waits 691 µs under `none`, 11 µs under `full` and 2,991 µs under `lazy`. Below each wait is the kernel's call stack at the switch, innermost function first.
+The figure compares one wakeup under three settings. A timer fires half a millisecond into such a call and wakes a second task, which waits 691 µs under `none`, 11 µs under `full` and 2,991 µs under `lazy`. Below each wait is the kernel's call stack at the switch, innermost function first. That function is the switch point.
 
 <PreemptStacks />
 
-The times in this figure and those below are emulated: QEMU counted each instruction as one nanosecond, which makes a run repeat exactly. The switch points are the real ones, but on a real CPU the times differ, and so does their division among the steps of the call.
+The times in this figure and those below are emulated: QEMU counted each instruction as one nanosecond, which makes a run repeat exactly. A real CPU has the same switch points, but the times and their division among the steps of the call differ.
 
 <span id="a-request-to-switch-is-only-a-flag"></span>
 
@@ -56,7 +56,7 @@ The times in this figure and those below are emulated: QEMU counted each instruc
 
 When a woken task should run, the scheduler only [sets a flag](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c#L1223) on the task that has the CPU. [The switch](/systems/operating-systems/concurrency/4-concurrency-and-threads#one-call-two-stacks) happens later, when the running code reaches a point that reads the flag and may act on it.
 
-While a program runs its own code, that point is near: the timer interrupt returns to the program [through the kernel's exit path](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction#the-same-rule-in-linux), which reads the flag under every setting. Inside a system call the next point can be far away. In 6.18 the setting determines which points count:
+While a program runs its own code, the wait is short, because the timer interrupt returns to the program [through the kernel's exit path](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction#the-same-rule-in-linux), which reads the flag under every setting. Inside a system call the next point can be far away, depending on the setting (Linux 6.18):
 
 | Switch point | none | voluntary | full | lazy |
 | --- | :-: | :-: | :-: | :-: |
@@ -67,71 +67,71 @@ While a program runs its own code, that point is near: the timer interrupt retur
 | the end of an interrupt that arrived in kernel code | | | yes | yes |
 | `preempt_enable()`, the end of a non-preemptible section | | | yes | yes |
 
-The first line of each stack above is the switch point. Under `none` the call continued until it reached a `cond_resched()`. Under `full` the switch happened at the end of the timer interrupt. Under `lazy` it happened at the end of a later interrupt, almost 3 ms after the wakeup.
+In the figure above, the call continued under `none` until it reached a `cond_resched()`. Under `full` the switch happened at the end of the timer interrupt, and under `lazy` at the end of a later interrupt.
 
-Which task should run is a separate decision, made by [a scheduling policy](/systems/scheduling/1-single-resource/uniprocessor-scheduling), for ordinary tasks [EEVDF](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals).
+Which task runs is decided separately by [a scheduling policy](/systems/scheduling/1-single-resource/uniprocessor-scheduling), [EEVDF](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals) for ordinary tasks.
 
 <span id="the-wait-is-a-sawtooth"></span>
 
 ## Wait times without kernel preemption
 
-The system call is [`process_vm_readv()`](https://github.com/torvalds/linux/blob/v6.18/mm/process_vm_access.c), which reads another process's memory. It takes 1,024 pages at a time and loops over them three times: to pin them in memory, to copy them, and to release them.
+The system call used here is [`process_vm_readv()`](https://github.com/torvalds/linux/blob/v6.18/mm/process_vm_access.c), which reads another process's memory. It takes 1,024 pages at a time and loops over them three times: to pin them in memory, to copy them, and to release them.
 
 In the figure each dot is one call under `preempt=none`, with the timer 100 µs later than in the call before. The woken task is a real-time one, so the scheduler requests a switch at every wakeup.
 
 <PreemptChecks id="checks" />
 
-The pin loop reads the flag at every page, and a task woken there runs within 12 µs. The copy and release loops never read it. A task woken at the start of a copy waits for the whole copy and the release, and one woken later waits for the rest of them, which gives a sawtooth with one tooth per batch.
+The pin loop reads the flag at every page, and a task woken there runs within 12 µs. The copy and release loops never read it. A task woken during them waits until the release ends. The result is a sawtooth with one tooth per batch.
 
-The longest wait is the longest stretch without a check, whatever the length of the call and the number of checks elsewhere.
+The longest wait equals the longest stretch without a check, whatever the length of the call and the number of checks elsewhere.
 
-On the real Xeon, one batch took 728 µs by the wall clock, and the median wait of a task woken at random moments was [337 µs](kernel-preemption-experiments/summary.json), a little under half a batch. Pinning takes a smaller share of the time there, so nearly the whole batch is one tooth, and the median wakeup falls halfway down it.
+On the real Xeon, one batch took 728 µs, and the median wait of a task woken at random moments was [337 µs](kernel-preemption-experiments/summary.json), a little under half a batch. Pinning takes a smaller share of the time there, so nearly the whole batch is one tooth.
 
 <span id="placing-the-checks-by-hand"></span>
 
 ## Adding `cond_resched()` checks
 
-Under `none`, a long wait is shortened by adding checks to the loops that cause it. The dashed lines in the figure are three possible places.
+Under `none`, a long wait is shortened by adding checks to the loops that cause it. The dashed lines in the figure are possible places.
 
-A check <Try on="checks" do="2">between the loops</Try> reduces the longest wait only from 752 to 663 µs of emulated time, because the copy is most of the stretch. One <Try on="checks" do="1">inside the copy loop</Try> reduces it to 98 µs. What remains is the release loop, in another file, [`mm/gup.c`](https://github.com/torvalds/linux/blob/v6.18/mm/gup.c#L401). With <Try on="checks" do="5">a check there as well</Try>, no wait is longer than 11 µs.
+A check <Try on="checks" do="2">between the loops</Try> reduces the longest wait only from 752 to 663 µs of emulated time, because the copy is most of the stretch. One <Try on="checks" do="1">inside the copy loop</Try> reduces it to 98 µs. The longest stretch is then the release loop, in another file, [`mm/gup.c`](https://github.com/torvalds/linux/blob/v6.18/mm/gup.c#L401). With <Try on="checks" do="5">a check there as well</Try>, no wait is longer than 11 µs.
 
-That fixes one system call. Linux 6.18 calls `cond_resched()` in about 1,230 places, each chosen by a developer who judged that a loop can run long. A missing check goes unnoticed until a task waits there.
+These checks shorten the waits in one system call. Linux 6.18 calls `cond_resched()` in about 1,230 places, and a missing check goes unnoticed until a task waits there.
 
-Under `full` and `lazy` the checks do nothing. The end of any interrupt is already a switch point, so new loops need no check.
+Under `full` and `lazy` the checks do nothing, because the end of any interrupt is already a switch point.
 
 <span id="lazy-wait-but-not-past-a-tick"></span>
 
 ## Lazy preemption
 
-In this call `full` never took longer than 13 µs, without any added check. Its drawback is that the interrupted task may hold a lock. If that is a mutex and the woken task needs it too, the CPU has to switch away again at once. The kernel's documentation gives [this reason](https://github.com/torvalds/linux/blob/v7.4/Documentation/scheduler/sched-preemption.rst), along with the cost of refilling caches, for a model between `none` and `full`.
+Under `full` no wait in this call was longer than 13 µs, without any added check. The drawback is that the interrupted task may hold a lock. If that is a mutex and the woken task needs it too, the CPU has to switch away again at once. The kernel's documentation gives [this reason](https://github.com/torvalds/linux/blob/v7.4/Documentation/scheduler/sched-preemption.rst), and the cost of refilling caches, for a model between `none` and `full`.
 
-`lazy` uses two flags. For a real-time task the scheduler sets the usual one, and the switch happens as under `full`. For an ordinary task it sets a second flag, which is read only at the return to user space. By then the system call has finished and released its locks.
+`lazy` uses two flags. For a <Try on="models" do="realtime">real-time task</Try> the scheduler sets the usual one, and the switch happens as under `full`. For an ordinary task it sets a second flag, which is read only at the return to user space. By then the system call has finished and released its locks.
 
 If the call is still running at the scheduler's next tick, the tick sets the usual flag, and the switch happens at the end of that interrupt.
 
-Up to 6.19 kernels were built as `none` by default, and since 7.0 the default is `lazy`. In this call the change makes an ordinary task wait about eight times as long: 1,610 µs of emulated time at the median under `lazy`, against 191 µs under `none`.
+The default model was `none` up to 6.19 and is `lazy` since 7.0. In this call the change makes an ordinary task wait about eight times as long: 1,610 µs of emulated time at the median under `lazy`, against 191 µs under `none`.
 
 <PreemptModels id="models" />
 
-Under `none` a tooth is as long as the stretch without a check. Under `lazy` it is as long as a tick, 4 ms in this kernel and 1 ms with `HZ=1000`. The last tooth is shorter because the call returns before the next tick.
+Under `none` a tooth is as long as the stretch without a check. Under `lazy` it is as long as a tick, 4 ms in this kernel and 1 ms with `HZ=1000`.
 
-One dot under `none` is far above its tooth, at 3,390 µs. EEVDF did not request a switch at that wakeup, so no switch point found the flag set, including the return to user space. A later tick set it.
+One dot under `none` is far above its tooth, at 3,390 µs. EEVDF did not request a switch at that wakeup, and the flag was set only by a later tick.
 
-In exchange, `lazy` limits the wait in every loop, with or without a check. This call is also unusually long. One that takes 20 µs is nearly always over before the tick, so the wait is at most 20 µs and the switch happens with no kernel lock held.
-
-If the woken task is <Try on="models" do="realtime">real-time</Try>, `lazy` does what `full` does.
+In exchange, `lazy` limits the wait in every loop, with or without a check. This call is unusually long. One that takes 20 µs is nearly always over before the tick, so the wait is at most 20 µs.
 
 <span id="where-even-full-may-not-switch"></span>
 
 ## Non-preemptible sections
 
-Even `full` cannot switch while preemption is disabled. If <Try on="models" do="realtime off">preemption is disabled for the copy</Try>, with `preempt_disable()` before the loop and `preempt_enable()` after it, the sawtooth appears under `full` as well. The longest wait is 672 µs, the length of the copy alone.
+Even `full` cannot switch while preemption is disabled. If <Try on="models" do="realtime off">preemption is disabled for the copy</Try>, the sawtooth appears under `full` as well. The longest wait is 672 µs, the length of the copy alone.
 
-`preempt_disable()` adds one to a counter, [`preempt_count`](https://github.com/torvalds/linux/blob/v7.4/include/linux/preempt.h), and an interrupt that ends in kernel code may switch only if the counter is zero. Otherwise the flag stays set. `preempt_enable()` subtracts one and reads the flag itself if the result is zero. The waits during the copy ended this way.
+`preempt_disable()` adds one to a counter, [`preempt_count`](https://github.com/torvalds/linux/blob/v7.4/include/linux/preempt.h), and an interrupt that ends in kernel code may switch only if the counter is zero. Otherwise the flag stays set. `preempt_enable()` subtracts one and reads the flag itself if the result is zero. The waits during the copy ended at such a call.
 
-Most code raises the counter indirectly. `spin_lock()` raises it, because [others would spin for as long as the holder is switched out](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#when-the-holder-stops). An interrupt handler also raises it, in other bits of the same word, so a handler is never switched out halfway.
+Most code raises the counter indirectly. `spin_lock()` raises it, because [others would spin for as long as the holder is switched out](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#when-the-holder-stops). An interrupt handler also raises it, in other bits of the same word, so a handler is never switched out.
 
-Under `full`, once the scheduler has requested a switch, the wait is at most the longest stretch with the counter raised or with interrupts disabled, which delays the timer itself. `PREEMPT_RT` shortens those stretches. It turns most spinlocks into locks that sleep, whose holder can be switched out, and gives that holder [the priority of the task it blocks](/systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic).
+Under `full`, once the scheduler has requested a switch, the wait is at most the longest stretch with the counter raised or with interrupts disabled. Disabling interrupts also delays the timer itself.
+
+`PREEMPT_RT` shortens those stretches by turning most spinlocks into locks that sleep. Their holder can be switched out, and it gets [the priority of the task it blocks](/systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic).
 
 With the copy <Try on="models" do="ordinary">as Linux has it</Try>, 17 of the 94 waits under `full` still ended at a `preempt_enable()`. Sixteen of those switches had this stack:
 
@@ -143,7 +143,7 @@ follow_page_pte
 __get_user_pages
 ```
 
-The pin loop was holding the lock of a page table when the timer fired, so the end of the interrupt left the flag set. Releasing the lock brought the counter to zero, and the `preempt_enable()` inside the unlock called `preempt_schedule`.
+The pin loop held a page table's lock when the timer fired, so the end of the interrupt left the flag set. Releasing the lock brought the counter to zero, and the `preempt_enable()` inside the unlock called `preempt_schedule`.
 
 <span id="what-is-left-in-74"></span>
 
@@ -159,31 +159,29 @@ In 7.4 `lazy` also has a shorter bound. For the ordinary task in the same call, 
 
 Since 7.1 the scheduler on x86, though not on arm64, [also sets a precise timer](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/features.h#L68) for the end of the running task's slice, and that timer sets the usual flag. An ordinary task now waits for the end of the slice, the tick or the return to user space, whichever comes first.
 
-Most of the 7.4 line is flat, at the length of one slice. The running task had the CPU to itself and had long used up its last slice, so the wakeup [gives it a new one](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/fair.c#L1234), and the woken task waits for all of it.
+Most of the 7.4 line is flat, at the length of one slice. The running task had the CPU to itself and had used up its last slice, so the wakeup [gives it a new one](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/fair.c#L1234), and the woken task waits for all of it. The wait is shorter just before a tick, which comes sooner than the end of the slice, and just after one, which has already started a slice.
 
-The wait is shorter just before a tick, which comes sooner than the end of the slice, and just after one, which has already started a slice.
-
-A slice is 0.7 ms on one CPU, as here, and grows to 2.8 ms on eight or more. With the timer turned off (`NO_HRTICK`), the 4 ms teeth return.
+A slice is 0.7 ms on one CPU, as here, and grows to 2.8 ms on eight or more. With the timer turned off (`NO_HRTICK`), the teeth are 4 ms long again.
 
 ## The PostgreSQL regression under `lazy`
 
-Days before the release of 7.0, an engineer at Amazon proposed restoring `none` as the default and reported that PostgreSQL on a 96-CPU Arm server handled [50,752 transactions a second under `lazy` and 98,566 under `none`](https://patchew.org/linux/20260403191942.21410-1-dipiets@amazon.it/).
+Shortly before the release of 7.0, an engineer at Amazon reported that PostgreSQL on a 96-CPU Arm server handled [50,752 transactions a second under `lazy` and 98,566 under `none`](https://patchew.org/linux/20260403191942.21410-1-dipiets@amazon.it/), and proposed restoring `none` as the default.
 
-Its large buffer pool was in 4 KiB pages, and the server [took page faults with a database lock held](https://lkml.iu.edu/2604.0/07184.html). A PostgreSQL developer's best guess was that `lazy` switched out the lock holder more often, in the middle of a fault, while others waited for the lock. This is the mutex problem above, with a lock that the kernel can't detect.
+Its large buffer pool was in 4 KiB pages, and the server [took page faults with a database lock held](https://lkml.iu.edu/2604.0/07184.html). A PostgreSQL developer's best guess was that `lazy` switched out the lock holder more often, in the middle of a fault, while others waited for the lock. The effect is the same as with a mutex in the kernel, but the kernel can't detect a database lock.
 
 With [huge pages](/systems/operating-systems/memory/huge-pages) [the gap closed](https://lkml.iu.edu/2604.1/01725.html), to 186,665 against 189,934, and [`lazy` stayed the default](https://lwn.net/Articles/1067029/).
 
-For such locks 7.0 added [a time-slice extension](https://github.com/torvalds/linux/blob/v7.4/Documentation/userspace-api/rseq.rst). A thread marks its critical section, and when it is due to be switched out on its way back to user space, the kernel may give it 5 µs more to finish.
+For such locks 7.0 added [a time-slice extension](https://github.com/torvalds/linux/blob/v7.4/Documentation/userspace-api/rseq.rst). A thread marks its critical section, and if it is due to be switched out on its return to user space, the kernel may give it 5 µs more to finish.
 
 <span id="catch-your-own"></span>
 
 ## Tracing the switch point of a wakeup
 
-A kernel that can choose its model at boot lists the models in `/sys/kernel/debug/sched/preempt`, with the active one in parentheses. This script traces the wakeups of the task whose name it is given. Both need root:
+A kernel that can choose its model at boot lists the models in `/sys/kernel/debug/sched/preempt`, with the active one in parentheses. This script traces the wakeups of a named task. Both need root:
 
 <Listing file="kernel-preemption-experiments/watch.sh" name="watch.sh" />
 
-Each `sched_waking` line is a wakeup, and the next `sched_switch` line is the task getting the CPU. The time between them is the wait. The stack names the switch point, and below that name is the code that delayed the switch:
+The wait is the time from each `sched_waking` line to the next `sched_switch` line, where the task gets the CPU. The stack names the switch point, and below that name is the code that delayed the switch:
 
 | On the stack | Switch point |
 | --- | --- |
@@ -201,7 +199,7 @@ Each `sched_waking` line is a wakeup, and the next `sched_switch` line is the ta
 
 The kernel is 6.18, built from [`kernel.config`](kernel-preemption-experiments/kernel.config) with [`checks.patch`](kernel-preemption-experiments/checks.patch), which adds the three checks and the pair around the copy, each switched on by a boot parameter. With all of them off the call takes 9,463 µs under `none`, against 9,439 on an unpatched kernel. 7.4 is unpatched. The calls to `cond_resched()` were counted with `grep` in the `.c` and `.h` files, without comments and definitions.
 
-The ordinary task has a slice of 0.1 ms, with which EEVDF requests a switch at nearly every wakeup. The exceptions are the dots far above their teeth: one call of 94 under `none`, and two under `full` with preemption off for the copy. In every other call under those two it waited as long as the real-time task, to within 2 µs.
+The ordinary task has a slice of 0.1 ms, with which EEVDF requests a switch at nearly every wakeup. The exceptions are one call of 94 under `none`, and two under `full` with preemption off for the copy. In every other call under those two its wait was within 2 µs of the real-time task's.
 
 The real Xeon was a virtual machine that ran 6.18 as `none`, measured with [`run.py`](kernel-preemption-experiments/run.py): three runs of 10 s, about 30,000 wakeups.
 
