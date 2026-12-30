@@ -53,7 +53,7 @@ test("the markup names every vertex and line, and the status says what is seen",
   const html = render();
   for (const v of VERTICES) assert.ok(html.includes(`data-v="${v}"`));
   for (const l of EDGES) assert.ok(html.includes(`data-l="${l}"`));
-  assert.match(statusHtml(paint("a", "bi")), /Two colors are enough/);
+  assert.match(statusHtml(paint("a", "bi")), /the graph is bipartite/);
   assert.match(statusHtml(paint("a", "bg")), /still/);
   assert.match(statusHtml(paint("a")), /^Colored from <b>a<\/b>: .*a–e–g–b–i–a\.$/);
 });

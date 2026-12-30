@@ -43,7 +43,7 @@ const list = (ls: string[]): string => ls.map((l) => `<b>${spell(l)}</b>`).join(
 
 export function statusHtml(p: Painting): string {
   const n = p.clash.length;
-  if (!n) return `<span class="oc-done">Without <b>${spell(p.cut!)}</b> no edge joins equal colors. Two colors are enough.</span>`;
+  if (!n) return `<span class="oc-done">Without <b>${spell(p.cut!)}</b>, no edge joins equal colors, and the graph is bipartite.</span>`;
   const which = `${list(p.clash)} ${n > 1 ? "join" : "joins"} equal colors`;
   return p.cut ? `Without <b>${spell(p.cut)}</b>, ${which.replace(" join", " still join")}.` : `Colored from <b>${p.start}</b>: ${which}. The band marks the odd cycle ${route(p)}.`;
 }
