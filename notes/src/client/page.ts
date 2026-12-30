@@ -1,13 +1,20 @@
-// What every page does: switch theme, draw Mermaid diagrams.
+// What every page does: switch theme, draw Mermaid diagrams, copy, link to a section.
 const root = document.documentElement;
 
+declare global {
+  interface Window { setTheme(): void }
+}
 document.querySelector(".theme")!.addEventListener("click", () => {
-  const next = root.dataset.theme === "dark" ? "light" : "dark";
-  root.dataset.theme = next;
-  root.setAttribute("saved-theme", next);
-  localStorage.setItem("theme", next);
-  document.dispatchEvent(new CustomEvent("themechange", { detail: { theme: next } }));
+  localStorage.setItem("theme", root.dataset.theme === "dark" ? "light" : "dark");
+  // Every colour changes at once, not each after its own transition.
+  root.dataset.still = "";
+  window.setTheme();
+  requestAnimationFrame(() => requestAnimationFrame(() => delete root.dataset.still));
 });
+// A page from the back button, one made ready ahead of time, or one in another tab follows too.
+addEventListener("pageshow", () => window.setTheme());
+document.addEventListener("prerenderingchange", () => window.setTheme());
+addEventListener("storage", (event) => event.key === "theme" && window.setTheme());
 
 const diagrams = [...document.querySelectorAll<HTMLElement>("pre.mermaid")];
 if (diagrams.length) {
@@ -75,6 +82,17 @@ for (const pre of document.querySelectorAll<HTMLElement>("pre.astro-code[data-wr
   box.append(pre, button);
 }
 
+// A link to each section, beside its heading.
+for (const h of document.querySelectorAll<HTMLElement>("article > :is(h2, h3)[id]")) {
+  const a = document.createElement("a");
+  a.className = "anchor";
+  a.href = `#${h.id}`;
+  a.tabIndex = -1;
+  a.setAttribute("aria-hidden", "true");
+  a.textContent = "#";
+  h.prepend(a);
+}
+
 // The note's own Markdown.
 document.querySelector<HTMLButtonElement>("[data-copy-note]")?.addEventListener("click", async (event) => {
   const button = event.currentTarget as HTMLButtonElement;
@@ -89,3 +107,4 @@ document.querySelector<HTMLButtonElement>("[data-copy-note]")?.addEventListener(
   }
   setTimeout(() => (button.textContent = words), 1800);
 });
+export {};
