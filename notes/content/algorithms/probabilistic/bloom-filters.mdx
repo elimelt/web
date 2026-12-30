@@ -52,15 +52,15 @@ sources:
     type: dataset
 ---
 
-At 50 bits per key, RocksDB's old Bloom filter let through about 2,300 of every million absent keys. [Its replacement](https://github.com/facebook/rocksdb/pull/6007), in the same memory, lets through fewer than one. The two differ in the loop that chooses which bits a key uses.
+At 50 bits per key, RocksDB's old Bloom filter let through about 2,300 of every million absent keys. [Its replacement](https://github.com/facebook/rocksdb/pull/6007), in the same memory, lets through fewer than one. The difference comes from the loop that chooses which bits a key uses.
 
-RocksDB checks the filter before it reads a [[systems/databases/foundations/ch3-storage-and-retrieval|table file]] from disk. A negative answer is always right and saves the read. A positive answer can be wrong. Such a *false positive* costs an unnecessary read, which takes hundreds of times longer than checking the filter.
+RocksDB checks the filter before it reads a [[systems/databases/foundations/ch3-storage-and-retrieval|table file]] from disk. A negative answer is always right and saves the read. A positive answer for a key that is not in the file, a *false positive*, costs an unnecessary read, which takes hundreds of times longer than checking the filter.
 
 <span id="seven-bits-to-look-at"></span>
 
 ## Adding and looking up keys
 
-A [Bloom filter](https://doi.org/10.1145/362686.362692) is an array of bits, all zero at first. To add a key, [[algorithms/probabilistic/hashing-for-sketches#Choosing a hash function|hash it]] to a few positions, say seven, and set the bit at each. To look a key up, read the same seven positions. A single zero proves that the key was never added. Seven ones do not prove that it was, since other keys may have set them.
+A [Bloom filter](https://doi.org/10.1145/362686.362692) is an array of bits, all zero at first. To add a key, [[algorithms/probabilistic/hashing-for-sketches#Choosing a hash function|hash it]] to a few positions, say seven, and set the bit at each. To look a key up, read the same seven positions. A single zero proves that the key was never added, because adding it would have set that bit. Seven ones do not prove that it was, since other keys may have set them.
 
 Each read of a bit is called a *probe*. If half of the bits are set, every probe stops half of the absent keys that reach it, and seven probes let through one in 128.<Side>A lookup can stop at the first zero. With half of the bits set, an absent key takes about two probes on average, and an added key always takes all seven.</Side>
 
@@ -106,11 +106,11 @@ In the old filter's loop, `h` is a 32-bit hash of the key, and the step is the s
 
 <Listing id="old" file="bloom-experiments/old_loop.c" lines="7-13" name="RocksDB's old loop, reduced to 64-byte lines" />
 
-Only the step's remainder modulo 512 matters, so there are 512 different steps. If the step is a multiple of 32, the probes soon return to bits that they have already read. With a step of 96, thirty probes read only sixteen different bits.
+Only the step's remainder modulo 512 matters, so there are 512 different steps. Thirty probes return to bits that they have already read only if the step is a multiple of 32. With a step of 96, thirty probes read only sixteen different bits.
 
 <StepLine id="step" />
 
-The drawing has 32 bits to a row, so such a step stays in one column of sixteen bits. A step of <Try on="step" do="64">64</Try> reads eight bits, <Try on="step" do="256">256</Try> reads two, and with <Try on="step" do="0">a step of 0</Try> all thirty probes read the same bit.
+The drawing has 32 bits to a row, so a multiple of 32 stays in one column of sixteen bits. A step of <Try on="step" do="64">64</Try> reads eight bits, <Try on="step" do="256">256</Try> reads two, and with <Try on="step" do="0">a step of 0</Try> all thirty probes read the same bit.
 
 One key in 512 has a step of 0, and it gets through whenever its only bit is set. At 50 bits per key the added keys, with thirty probes each, set 44.5% of the bits, so this step alone lets through 870 of every million absent keys.
 
@@ -140,7 +140,7 @@ Adding a step is not a flaw in itself. If the step is a second, independent hash
 
 One more probe halves the share let through if the array stays half ones, which takes $1/\ln 2 = 1.44$ more bits per key. A tenfold reduction is 3.3 halvings, or 4.8 bits. With probes anywhere in the array, 1% takes 9.6 bits per key and 0.1% takes 14.4, however long the keys are. Inside one cache line the same rates take 9.9 and 15.5.
 
-A filter without false negatives needs [at least one bit per key for each halving](https://doi.org/10.1145/800133.804332), if the possible keys far outnumber the added ones.<Side>Halving the rate halves the number of keys that pass. The added keys are among those, so identifying them takes one bit less per key, and the filter must hold that bit.</Side> [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters|Xor and ribbon filters]] come closer to this minimum. RocksDB's ribbon filter saves [about 30% of the memory](https://github.com/facebook/rocksdb/blob/main/HISTORY.md#6150-2020-11-13) and takes three to four times as long to build.
+A filter without false negatives needs [at least one bit per key for each halving](https://doi.org/10.1145/800133.804332), if the possible keys far outnumber the added ones.<Side>Halving the rate halves the number of keys that pass. Picking out the added keys among them then takes one bit less per key, and the filter must hold that bit instead.</Side> [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters|Xor and ribbon filters]] come closer to this minimum. RocksDB's ribbon filter saves [about 30% of the memory](https://github.com/facebook/rocksdb/blob/main/HISTORY.md#6150-2020-11-13) and takes three to four times as long to build.
 
 <span id="nothing-to-see-at-10-bits-per-key"></span>
 
@@ -150,7 +150,7 @@ LevelDB's manual [uses 10 bits per key](https://github.com/google/leveldb/blob/m
 
 The flaw shows only with more memory. At 100 bits per key the old filter still let through 970 absent keys in a million, and the new one [needs only 16 bits](https://github.com/facebook/rocksdb/blob/main/HISTORY.md#660-2019-11-25) to get below that.
 
-A filter should therefore be tested with far more memory than it will have in use. If more than a few absent keys in a million still get through at 50 bits per key, the probes repeat or the hash is too short.
+A filter should therefore be tested with far more memory than it will have in use. At 50 bits per key, fewer than one absent key in a million should get through. If more do, the probes repeat or the hash is too short.
 
 <span id="measured-on-the-benchmark"></span>
 
@@ -172,7 +172,7 @@ Absent keys let through, per million, by filters of the 5,843,219 page names in 
 | 24, 17 | 9.8 | 9.7 | 9.5 | 72.3 |
 </WideTable>
 
-The formula assumes an evenly filled array, so its results are too low for filters of one line. The [exact rate](bloom-experiments/theory.py) for lines of unequal load agrees with the last column to within 0.2%.
+The formula assumes an evenly filled array, so its results are too low for small filters such as a single line. The [exact rate](bloom-experiments/theory.py) for lines of unequal load agrees with the last column to within 0.2%.
 
 </details>
 
