@@ -43,9 +43,9 @@ sources:
     type: paper
 ---
 
-In a simulation with requests from a real chat service, reserving memory for the longest text that Llama-3-8B accepts leaves 85% of it empty. The length of an answer isn't known in advance, and a request with too small a reservation runs out of memory before its answer is complete.
+In a simulation with requests from a real chat service, reserving memory for the longest text that Llama-3-8B accepts leaves 85% of the memory empty. The length of an answer isn't known in advance, and a request with too small a reservation runs out of memory before its answer is complete.
 
-This memory is the **KV cache**, the [key and value vectors](/ml/serving-systems/transformers#kv-cache) of every token that a request has read or written so far. They stay on the GPU until the answer is finished, because each new token attends to all of them. The more requests fit, the higher the throughput, because one pass over the model's weights [writes a token for each request in the batch](/ml/serving-systems/batching#static-batching).
+The memory holds the **KV cache**, the [key and value vectors](/ml/serving-systems/transformers#kv-cache) of every token that a request has read or written so far. They stay on the GPU until the answer is finished, because each new token attends to all of them. The more requests fit, the higher the throughput, because one pass over the model's weights [writes a token for each request in the batch](/ml/serving-systems/batching#static-batching).
 
 ## KV cache sizing
 
@@ -58,13 +58,13 @@ $$
 \end{aligned}
 $$
 
-One GiB holds 8,192 tokens, also the longest text this model accepts.
+One GiB holds 8,192 tokens, which is also the longest text this model accepts.
 
-An 80 GB H100 [reports 79.6 GiB](https://iamarchisha.github.io/blog/nvidia-gpu-memory-capacity), and the model's weights take 15 GiB. The examples below give 56 GiB to the KV cache, or 458,752 tokens, and about 9 to everything else.<Side>vLLM [measures what is free](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#gpu-memory-utilization) after a warm-up and gives nearly all of it to the KV cache.</Side>
+An 80 GB H100 [reports 79.6 GiB](https://iamarchisha.github.io/blog/nvidia-gpu-memory-capacity), and the model's weights take 15 GiB. The examples below give 56 GiB to the KV cache, or 458,752 tokens.<Side>vLLM [measures what is free](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#gpu-memory-utilization) after a warm-up and gives nearly all of it to the KV cache.</Side>
 
-A request with a prompt and an answer of 1,024 tokens each grows from 1,024 to 2,048 tokens. If the running requests are spread evenly over that range, 298 fit, at 1,536 on average.
+A request with a prompt and an answer of 1,024 tokens each grows from 1,024 to 2,048. If the running requests are spread evenly over that range, 298 fit, at 1,536 on average.
 
-The cache size depends on the number of key-value heads. In [multi-query attention](https://arxiv.org/abs/1911.02150) all query heads share one key-value head, which can make the model's answers worse. In [grouped-query attention](https://arxiv.org/abs/2305.13245) each group of them shares one.
+The cache size depends on the number of key-value heads. In [multi-query attention](https://arxiv.org/abs/1911.02150) all query heads share one key-value head, which can make the model's answers worse. In [grouped-query attention](https://arxiv.org/abs/2305.13245) each group of query heads shares one.
 
 | Key-value heads for 32 query heads | KV cache per token | Requests of 1,024 + 1,024 |
 | --- | ---: | ---: |
@@ -76,19 +76,19 @@ The cache size depends on the number of key-value heads. In [multi-query attenti
 
 ## Contiguous allocation
 
-These counts assume that a request occupies only what it has filled. A contiguous array can't grow once another request is stored behind it, so its full size has to be reserved at the start.
+The counts above assume that a request occupies only what it has filled. A contiguous array can't grow once another request is stored behind it, so its full size has to be reserved in advance.
 
-The figure simulates those requests on a server with 56 GiB of KV cache. Prompts average 1,179 tokens, and half of the answers are shorter than 120. Each request reserves its prompt plus a fixed number of tokens.
+The figure simulates the chat requests on a server with 56 GiB of KV cache. Prompts average 1,179 tokens, and half of the answers are shorter than 120. Each request reserves its prompt plus a fixed number of tokens.
 
-A request that fills its reservation before it finishes is **preempted**: it loses its KV cache and returns to the queue. It then reserves its current length plus the same number, and the model has to compute its cache again.
+A request that fills its reservation before it finishes is **preempted**: it loses its KV cache and returns to the queue. It then reserves its current length plus the same number, and its cache is computed again.
 
 <Room id="room" />
 
-With <Try on="room" do="8192">8,192 tokens reserved</Try> for every request, 56 run at once and 85% of the memory is empty. With <Try on="room" do="128">128 tokens for the answer</Try>, 315 run, but nearly half of all answers are longer, and one of 1,000 tokens is preempted seven times. On average, 1,511 tokens per request are recomputed, more than the average prompt has. With <Try on="room" do="512">512 tokens</Try>, 248 run, with 3 preemptions per 100 requests.
+With <Try on="room" do="8192">8,192 tokens reserved</Try> for every request, 56 run at once and 85% of the memory is empty. With <Try on="room" do="128">128 tokens for the answer</Try>, 315 run, but nearly half of the answers are longer, and one of 1,000 tokens is preempted seven times. On average, 1,511 tokens per request are recomputed. With <Try on="room" do="512">512 tokens</Try>, 248 run, with 3 preemptions per 100 requests.
 
-If every answer's length were known, the server could reserve <Try on="room" do="exact">exactly that</Try>. In that case 284 run and none is preempted, but a quarter of the memory still holds nothing:
+If every answer's length were known, the server could <Try on="room" do="exact">reserve exactly what is needed</Try>. Then 284 run and none is preempted, but a quarter of the memory still holds nothing:
 
-- **Reserved, not yet filled:** 10%. While an answer is written, on average half of its reservation is empty. Prompts are full from the start.
+- **Reserved, not yet filled:** 10%. While an answer is written, on average half of its reservation is empty.
 - **Free, in gaps:** the rest. A finished request leaves a gap of its own size, which the next in line rarely fits exactly.
 
 <span id="hand-out-blocks-as-they-fill"></span>
@@ -99,35 +99,35 @@ If every answer's length were known, the server could reserve <Try on="room" do=
 
 <BlockTable />
 
-When its last block is full, the request in the figure takes block 6, or another that is free by then. Nothing is reserved in advance and every free block fits, which removes both kinds of waste. The attention code finds a token through the table, as a processor finds an address through a [page table](/systems/operating-systems/memory/paging#the-page-table-is-a-tree).<Side>Two tables can list the same block, which is how requests with the same beginning [share it](/ml/serving-systems/prefix-caching).</Side>
+When its last block is full, the request in the figure takes block 6. Nothing is reserved in advance and every free block fits, which removes both kinds of waste. The attention code finds a token through the table, as a processor finds an address through a [page table](/systems/operating-systems/memory/paging#the-page-table-is-a-tree).<Side>Two tables can list the same block, which is how requests with the same beginning [share it](/ml/serving-systems/prefix-caching).</Side>
 
 With <Try on="room" do="blocks">the same requests in blocks</Try>, 373 run at once, almost a third more than with exact lengths. Throughput rises less, because every step reads the KV cache as well as the weights, and a fuller cache takes longer. At the [H100's](https://www.nvidia.com/en-us/data-center/h100/) data-sheet bandwidth, blocks generate 7% more tokens per second than exact lengths, and 2.2 times as many as reserving 8,192 tokens.
 
 The difference grows with the length of the answers. If prompt and answer lengths are swapped, 172 requests run with exact lengths and 376 with blocks.
 
-In the PagedAttention paper's comparison on GPUs, with answers twice as long as the prompts, blocks ran 2.2 times as many requests at once and served 1.7 to 2.7 times as many per second.<Side>One reason why throughput kept up: that model has 26 GB of weights and at most 12 GB of KV cache, so a fuller cache adds less to a step. The paper's server for known lengths also used another allocator. For the swapped requests here, the data sheet gives 1.3 times the throughput.</Side>
+The PagedAttention paper compared blocks with exact lengths on GPUs, with answers twice as long as the prompts. Blocks ran 2.2 times as many requests at once and served 1.7 to 2.7 times as many per second.<Side>Throughput rose more than here partly because that model has 26 GB of weights and at most 12 GB of KV cache, so a fuller cache adds less to a step. The paper's server for known lengths also used another allocator.</Side>
 
-Only the end of each request's last block is wasted, at most 15 tokens. Larger blocks waste more, but very small ones are slower to read (§7.2 of the paper). vLLM's default [is now 64 tokens](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py), with which 365 of these requests run at once.
+Only the end of each request's last block is wasted, at most 15 tokens. Larger blocks waste more, but very small ones are slower to read (§7.2 of the paper). vLLM's default [is now 64 tokens](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py).
 
 <span id="when-the-last-block-is-gone"></span>
 
 ## Preemption
 
-Paged allocation still causes 13 preemptions per 100 requests. If a request needs a block and none is free, some request has to give up its own. vLLM preempts the newest. In the code, `free` lists the unused blocks.
+Paged allocation still causes 13 preemptions per 100 requests. If a request needs a block and none is free, vLLM preempts the newest request. In the code, `free` lists the unused blocks.
 
 <Listing id="code" file="memory-management/blocks.py" lines="10-36" name="blocks.py, tested against a separate simulator" />
 
-The newest request can be <Try on="code" do="22-23">the one that needs the block</Try>. In vLLM, freed blocks keep their contents until they are overwritten, and a returning request [reuses what is left](/ml/serving-systems/prefix-caching). The counts of recomputed tokens here ignore this.
+The newest request can be <Try on="code" do="22-23">the one that needs the block</Try>. In vLLM, freed blocks keep their contents until they are overwritten, and a returning request [reuses what is left](/ml/serving-systems/prefix-caching). The simulation recomputes everything.
 
 Most preemptions occur because a new request takes the last free blocks and an older one needs a block one step later. To avoid this, <Try on="code" do="33-34">admission can keep a few blocks free</Try>. With 1% kept free, preemptions fall from 13 to 0.3 per 100, and 369 requests run instead of 373. Long answers need a larger share: with the lengths swapped, 1% only reduces preemptions from 213 to 78 per 100.
 
-vLLM's default for this share was 1% [in 2024](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/block_manager_v1.py) and [is 0 now](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py). We found no reason given.
+By default vLLM kept 1% free [in 2024](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/block_manager_v1.py) and [keeps none now](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py).
 
 <span id="throw-it-away-or-move-it-out"></span>
 
 ## Recomputation and swapping
 
-Instead of recomputing the cache of a preempted request, the server can copy it to CPU memory and load it back later. At the peak rates of an [A100](https://www.nvidia.com/en-us/data-center/a100/), loading is faster than computing, even without counting attention's own work, which grows with the text.
+Instead of recomputing the cache of a preempted request, the server can swap it: copy it to CPU memory and load it back later. At the peak rates of an [A100](https://www.nvidia.com/en-us/data-center/a100/), loading is faster than computing. The table leaves out attention's own work, which makes computing slower still and is included in [measured speeds](/ml/serving-systems/cache-tiers).
 
 | For one token | OPT-13B | Llama-3-8B |
 | --- | ---: | ---: |
@@ -136,14 +136,14 @@ Instead of recomputing the cache of a preempted request, the server can copy it 
 | Load it: PCIe, 32 GB/s | 26 µs | 4 µs |
 | Loading is faster by | 3.3 | 12.6 |
 
-The authors of PagedAttention tested both on OPT-13B. With blocks of 16 to 64 tokens, requests were served about equally fast (§7.3). The cache also has to be copied out first, which halves the 3.3, and many small copies don't reach the full rate of the bus. The 12.6 can be compared with [measured speeds](/ml/serving-systems/cache-tiers).
+The authors of PagedAttention tested both on OPT-13B. With blocks of 16 to 64 tokens, requests were served about equally fast (§7.3). Swapping is slower than the table suggests. The cache also has to be copied out first, which halves the 3.3, and many small copies don't reach the full rate of the bus.
 
-Llama-3-8B has a sixth of OPT-13B's bytes to move, because it is smaller and four query heads share each key-value head. This favors swapping, but vLLM recomputes after a preemption. Its guide says that this [has lower overhead](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#preemption) in the current version.
+Llama-3-8B has a sixth of OPT-13B's bytes to move, because it is smaller and four query heads share each key-value head. This favors swapping, but vLLM recomputes, which according to its guide [has lower overhead](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#preemption) in the current version.
 
 <details>
 <summary>All allocation policies compared</summary>
 
-Means over the five full 10-minute windows of the trace, each replayed on its own. "Recomputed" counts tokens whose KV cache was computed a second time.
+Means over the five full 10-minute windows of the trace, each replayed on its own.
 
 | Allocation for each request | Running | Memory holding KV cache | Preemptions per 100 requests | Recomputed tokens per request |
 | --- | ---: | ---: | ---: | ---: |
@@ -165,13 +165,13 @@ Each reservation is placed in the first contiguous free region that is large eno
 <details>
 <summary>How the simulation was run</summary>
 
-The sizing, the comparison of allocators and the question of recomputing or loading come from CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Baris Kasikci with TA Kan Zhu. The replay is not part of the course.
+The sizing and the comparisons of allocators and of recomputing with loading come from CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Baris Kasikci with TA Kan Zhu. The simulation is not from the course.
 
 **The requests** are the conversation half of the [Azure trace of 2023](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md), released with [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/): the lengths of 17,300 prompts and answers.
 
-**The server** is a simulation. All requests of a window wait from the start and are admitted in order. In one step, every running request writes one token. The averages cover the steps in which a request waits. The simulation leaves out the time a step takes, the time to read a prompt, arrival times, limits on the batch other than memory, and shared prefixes.
+**The simulated server** has all requests of a window waiting from the start and admits them in order. In one step, every running request writes one token. The averages cover only steps in which some request is still waiting. Step times, prompt processing, arrival times, limits on the batch other than memory, and shared prefixes are left out.
 
-**Times** were not measured, and no GPU was used. Times per token and tokens per second are computed from data-sheet numbers. Tokens per second leave out recomputed tokens. Times per token count every weight, though the embedding and output tables aren't needed to recompute the KV cache: without them, 12.6 becomes 10.9.
+**Times per token and tokens per second** are computed from data-sheet numbers; no GPU was used. Tokens per second leave out recomputed tokens.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/memory-management)
 

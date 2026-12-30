@@ -38,7 +38,7 @@ A static batch of 64 requests runs until its longest answer is done, and on a tr
 
 The loop below does static batching. Deleting its two `if` lines makes it continuous.
 
-<SeatMap id="loop">Each row is one slot, a place in the batch for one request (`seats` in the code). The chart covers two minutes of the Azure trace of chat requests, with a queue that never empties. Pass times are Splitwise's measurements for Llama-2-70B on four H100 GPUs, with prompts of 512 tokens. The two numbers are for the whole trace.</SeatMap>
+<SeatMap id="loop">Each row is one slot, a place in the batch for one request (`seats` in the code). The chart covers two minutes of the Azure trace of chat requests, with a queue that never empties. Pass times are Splitwise's measurements for Llama-2-70B on four H100 GPUs, with prompts of 512 tokens. The two numbers cover the whole trace.</SeatMap>
 
 <span id="seats-that-nobody-uses"></span>
 
@@ -54,16 +54,16 @@ A smaller batch wastes less: the longest of <Try on="loop" do="16 printed">16 an
 
 ## Continuous batching
 
-With <Try on="loop" do="64 both">both `if` lines deleted</Try>, the answers are the same, but requests leave and join before every pass. Every slot is always writing, and throughput is 2.9 times as high.
+With <Try on="loop" do="64 both">both `if` lines deleted</Try>, the answers are the same, but requests leave and join before every pass. Every slot is writing in every pass, and throughput is 2.9 times as high if prompts are not counted.
 
 Deleting only the <Try on="loop" do="64 join">first</Try> changes nothing here, because every batch starts full and stays full until all requests are done. Deleting only the <Try on="loop" do="64 leave">second</Try> lets requests leave when they finish, but their slots stay empty. The gain depends on how much shorter a pass is with fewer requests:
 
-- With 64 slots, a full pass takes 52 ms and one for a single request 29. Throughput rises from 421 to 618 tokens per second.
+- With 64 slots, a full pass takes 52 ms and a single request's pass 29. Throughput rises from 421 to 618 tokens per second.
 - With <Try on="loop" do="16 leave">16 slots</Try>, a full pass takes 33 ms, and an empty slot costs almost as much as a full one. Throughput rises only from 209 to 222. <Try on="loop" do="16 both">Filling the slots</Try> raises it to 487.
 
-[Orca](https://www.usenix.org/conference/osdi22/presentation/yu) introduced continuous batching for Transformers in 2022, under the name iteration-level scheduling.<Side>Orca reports 36.9 times the throughput of FasterTransformer, which uses static batches, for GPT-3 175B at the same 190 ms per token. The two also split the model differently.</Side>
+[Orca](https://www.usenix.org/conference/osdi22/presentation/yu) introduced continuous batching for Transformers in 2022, under the name iteration-level scheduling.<Side>Orca reports 36.9 times the throughput of FasterTransformer, which uses static batches, for GPT-3 175B at the same 190 ms per token. The two systems also split the model differently.</Side>
 
-Requests that start together can be padded to one length and then grow in step. One that joins later has a different length, and `one_pass` can no longer treat the batch as one block of numbers. Orca computes attention separately for each request, and the rest of the model, where the weights are, for all at once.
+Requests that start together can be padded to one length and then grow in step. One that joins later has a different length, and `one_pass` can no longer treat the batch as one block of numbers. Orca computes attention separately for each request, and the products with the weights for all of them at once.
 
 <span id="what-a-newcomer-costs-the-others"></span>
 
@@ -81,9 +81,9 @@ A larger batch also increases the time between two tokens of an answer. The tabl
 | 32 | 37 | 57 | 565 |
 | 64 | 52 | 92 | 696 |
 
-A limit on the average time per token sets the batch size. For 40 ms, the largest size here is 8. Ignoring prompts would give 32, which takes 57 ms.
+A limit on the average time per token sets the batch size. For 40 ms, the largest size here is 8. Ignoring prompts would give 32.
 
-With 8 slots most tokens take 31 ms, and the one after each new request about 160. Fewer slots make the pauses rarer, every 0.83 seconds of writing instead of 0.17, but no shorter. To shorten them, servers [process a prompt in pieces](/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving#cut-the-prompt).
+With 8 slots most tokens take 31 ms, and the one after each new request about 160. Fewer slots make the pauses rarer but no shorter. To shorten them, servers [process a prompt in pieces](/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving#cut-the-prompt).
 
 <details>
 <summary>The same comparison on two CPU cores</summary>
@@ -97,7 +97,7 @@ A Llama-shaped model of 294 million 32-bit parameters, in NumPy and C, on two co
 | 16 | 117 | 137 |
 | 64 | 251 | 255 |
 
-Here every additional request lengthens the pass, and letting requests leave has a larger effect. On the trace, with 16 slots, static batching generates 37 tokens per second. If requests leave it's 65, and if others join as well, 92. The table's 137 is for shorter requests: each token of context adds about 3.1 µs to a pass, by a rough fit.
+Here every additional request lengthens the pass, so letting requests leave has a larger effect. On the trace, with 16 slots, static batching generates 37 tokens per second. If requests leave when they finish, it's 65, and if others join as well, 92.
 
 </details>
 
@@ -105,32 +105,30 @@ Here every additional request lengthens the pass, and letting requests leave has
 
 ## Memory limit on the batch
 
-Each request has its own [KV cache](/ml/serving-systems/memory-management), a key and a value in each layer for every token so far. [[ml/serving-systems/attention-kernels#When every piece waits for memory|Every pass reads the whole cache]].
+Each request has its own [KV cache](/ml/serving-systems/memory-management), which holds a key and a value in each layer for every token so far. [[ml/serving-systems/attention-kernels#When every piece waits for memory|Every pass reads the whole cache]].
 
-For Llama-2-70B that is 320 KiB per token, and adds about 1 ms to the table's pass over 64 requests. The increase from 37 ms to 52 must have another cause, which the profile doesn't show.
+For Llama-2-70B the cache takes 320 KiB per token. A request of this trace holds 1,227 tokens on average, or 0.4 GB. The table's four GPUs have room for about 400 such requests, but with 64 a token already takes 92 ms, so latency is the limit.
 
-A request of this trace holds 1,227 tokens on average while it writes, or 0.4 GB. The table's four GPUs have room for about 400 of those, but with 64 a token already takes 92 ms, so latency is the limit.
-
-Llama-3-8B needs one H100 and [128 KiB of KV cache per token](/ml/serving-systems/memory-management#kv-cache-sizing). With 56 GiB for the cache, the memory is full at 374 requests. A token then takes at least 23 ms, or 56 on average if writing stops for each new prompt.<Side>These are lower bounds from the GPU's peak rates: 3.35 TB/s, and [989 trillion operations a second](/ml/serving-systems/performance-modeling), two for each weight and prompt token.</Side> A limit of 40 ms would keep the batch smaller here too, but under a looser one memory can run out first.
+Llama-3-8B needs one H100 and [128 KiB of KV cache per token](/ml/serving-systems/memory-management#kv-cache-sizing). With 56 GiB for the cache, the memory is full at 374 requests. A token then takes at least 23 ms, or 56 on average if writing stops for each new prompt.<Side>These are lower bounds from the GPU's peak rates: 3.35 TB/s, and [989 trillion operations a second](/ml/serving-systems/performance-modeling), two for each weight and prompt token.</Side> A limit of 40 ms would keep the batch smaller here too, but under a looser limit memory can run out first.
 
 ### Average length of a running request
 
 Long answers are overrepresented in a running batch, because each request stays for as many passes as its answer has tokens.
 
-In an example from class, prompts have 1K tokens, answers are uniformly distributed up to 4K, and there is room for 512K tokens. The average request in the queue would hold its prompt and half of a 2K answer over its stay, which suggests 256 requests. The memory is full at 219, because the answers in the batch average 2.7K tokens.
+In an example from class, prompts have 1K tokens, answers are uniformly distributed up to 4K, and there is room for 512K tokens. An average request holds its prompt and half of a 2K answer over its stay, which suggests 256 requests. The memory is full at 219, because the answers in the batch average 2.7K tokens.
 
-In the Azure trace the difference is small, 374 requests against an estimate of 364. Requests there are mostly prompt, and long answers tend to have shorter prompts.
+In the Azure trace the difference is small, 374 requests against an estimate of 364. Requests there are mostly prompt, and long answers tend to follow shorter prompts.
 
 ### Admission when answer lengths are unknown
 
-In vLLM the number of slots is `max_num_seqs`, [1,024 by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3059-L3062) on an H100 server. With the trace's requests, the memory is full first. The server admits requests while there is room. If an answer has to grow and nothing is free, the newest request is [preempted](/ml/serving-systems/memory-management#preemption) and read again later.
+In vLLM the number of slots is `max_num_seqs`, [1,024 by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3059-L3062) on an H100 server. With the trace's requests, the memory is full first. If an answer has to grow and no memory is free, the newest request is [preempted](/ml/serving-systems/memory-management#preemption) and its text is processed again later.
 
-A replay of the trace for the 8B model keeps 371 requests running, with one preemption for every seven served. Admitting requests only while 1% of the memory stays free costs three slots and reduces that to one in a thousand.
+A replay of the trace for the 8B model keeps 371 requests running, with one preemption for every seven served. Admitting requests only while 1% of the memory stays free reduces that to one in a thousand and runs three requests fewer.
 
 <details>
 <summary>Formula for the number of running requests, and tokens per pass</summary>
 
-A request has $p$ tokens of prompt and $d$ of answer, a bar is a plain average over all requests, and the memory holds $C$ tokens. By [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis#mean-latency-without-timing-a-request), the number of requests in the batch is the rate $\lambda$ at which they join times the time they stay. With time counted in passes, $B = \lambda\,\overline{d}$. The same law applies to tokens: a request holds $p + d/2$ tokens on average for $d$ passes, so $C = \lambda\,(\overline{p\,d} + \tfrac12\overline{d^2})$. Dividing one by the other removes $\lambda$:
+A request has $p$ tokens of prompt and $d$ of answer, a bar is a plain average over all requests, and the memory holds $C$ tokens. By [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis#mean-latency-without-timing-a-request), the number of requests in the batch is the rate $\lambda$ at which they join times the time they stay. With time counted in passes, $B = \lambda\,\overline{d}$. The same law applies to tokens. A request holds $p + d/2$ tokens on average for $d$ passes, so $C = \lambda\,(\overline{p\,d} + \tfrac12\overline{d^2})$. Dividing one by the other removes $\lambda$:
 
 $$
 B = \frac{C}{\;\overline{p\,d}\,/\,\overline{d} \;+\; \tfrac{1}{2}\,\overline{d^2}\,/\,\overline{d}\;} .
@@ -138,7 +136,7 @@ $$
 
 In the example from class, $\overline{d}$ = 2K, $\overline{p\,d}$ = 2M and $\overline{d^2}$ = (4K)²/3 ≈ 5.3M, so $B$ ≈ 219. For the trace, the denominator is 1,059 + 168 = 1,227 tokens.
 
-The same class counted the tokens in a pass. The pass that reads a request's $p$ prompt tokens also gives the first token of its answer, and $d - 1$ more passes write the rest. That is $(p + d - 1)/d$ tokens per pass, or about $1 + p/d$. With 512 requests and prompts twice as long as answers, a pass computes 512 × 3 = 1,536 tokens on average.
+A pass also computes prompt tokens. The pass that reads a request's $p$ prompt tokens gives the first token of its answer, and $d - 1$ more passes write the rest. That is $(p + d - 1)/d$ tokens per pass, or about $1 + p/d$. With 512 requests and prompts twice as long as answers, a pass computes 512 × 3 = 1,536 tokens on average.
 
 Both examples are from CSE 599K, LLM Serving Systems (University of Washington, Spring 2025, Baris Kasikci and Kan Zhu).
 
@@ -147,9 +145,9 @@ Both examples are from CSE 599K, LLM Serving Systems (University of Washington, 
 <details>
 <summary>How the numbers were made</summary>
 
-**The replay.** The trace is the [Azure LLM inference trace of 2023](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md), conversations: 19,366 requests, answers up to 1,000 tokens. The whole trace goes through a fast count, which is checked against the printed file, with and without its `if` lines, on the first 2,000. The full memory is replayed with the simulator of [memory management](/ml/serving-systems/memory-management), in 56 GiB, for the trace and for 4,000 synthetic requests. The figure starts at request 2,650, a stretch whose shares are close to the whole trace's.
+**The replay.** The trace is the [Azure LLM inference trace of 2023](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md), conversations: 19,366 requests, answers up to 1,000 tokens. A faster program replays the whole trace. On the first 2,000 requests it is checked against the printed code. Runs with full memory use the simulator from [memory management](/ml/serving-systems/memory-management). The figure starts at request 2,650, where the shares are close to the whole trace's.
 
-**The GPU times** are medians of five or more runs in [Splitwise's published profile](https://github.com/Mutinifni/splitwise-sim/blob/main/data/perf_model.csv), with linear interpolation between the batch sizes it measured. Prompts are timed alone, by their length, in the same way. No GPU was used here.
+**The GPU times** are medians of five or more runs in [Splitwise's published profile](https://github.com/Mutinifni/splitwise-sim/blob/main/data/perf_model.csv), with linear interpolation between the batch sizes and prompt lengths it measured. Prompts are timed alone.
 
 [Scripts, raw timings and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/batching-experiments)
 
