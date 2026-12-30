@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How a timing analyzer bounds every path without trying an input, why some of its paths can never happen, what slack at a wire means, and how to read the critical path of real FPGA adders.
+description: How a timing analyzer bounds every path of a circuit from its delays alone, why some of those paths are false, how setup and hold slack are computed, and how to read the critical path of FPGA adders.
 sources:
   - title: UW CSE/EE 371 lecture notes
     type: lecture
@@ -38,53 +38,69 @@ sources:
     type: code
 ---
 
-Two 64-bit numbers can be added in 2¹²⁸ ways, and a timing report vouches for every one of them without trying any. All it knows is how long each gate takes and which gate feeds which.
+Static timing analysis bounds a circuit's delay for every possible input, using only the gate delays and the connections between gates. Trying every input is rarely possible: a 64-bit adder has 2¹²⁸ of them. The bound can be too high, because it includes paths that no input can activate.
 
-The circuit below is small enough to try. Its longest route from an input to `y` adds up to 8 ns, and the report says that `y` has settled by then. Press `a`, `b` or `s` to flip it, and try to make `y` move as late as that.
+In the circuit below, the longest path from an input to `y` adds up to 8 ns, so the analyzer reports that `y` has settled by then. Over <Try on="late" do="all">all 56 changes</Try> from one settled input to another, `y` never moves later than 5 ns. Press `a`, `b` or `s` to show a single change.
 
 <TryToBeLate id="late" />
 
-## Where the other 3 ns went
+<span id="one-visit-to-each-gate"></span>
 
-Nothing lands beyond 5 ns, even if you <Try on="late" do="all">try all 56 changes</Try> from one settled input to another.
+## Arrival times
 
-The 8 ns route starts at `a` and runs through both slow blocks. To get past the first multiplexer, a change in `a` needs `s` to be 1. To get from the second slow block to `y`, it needs `s` to be 0. The two multiplexers share one `s`, so one of them turns the change away. A route like this is called a **false path**.
+The analyzer keeps one latest arrival time for each wire. A gate may finish only after its last input arrives, so its output gets the largest arrival among its inputs plus the gate's own delay.
 
-The report isn't wrong. Whatever the input, `y` doesn't move before 1 ns and has settled by 8, and that is all it promised. [[hardware/digital-design/waveform-diagram|Following one change through the gates]] is the opposite bargain: the exact time for that change, and nothing about the other 55.
+In the circuit above, `a` reaches the first multiplexer at 3 ns, after a slow block, and `b` and `s` at 0. The multiplexer's output gets 3 + 1 = 4, the second slow block's 4 + 3 = 7, and `y` 7 + 1 = 8. The smallest arrivals and shortest delays give the earliest time in the same way, 1 for `y`.
 
-## One visit to each gate
+Each gate is visited once, after the gates that feed it. This is the longest-path calculation on a [[algorithms/graphs/DAGs|directed acyclic graph]], and its cost grows with the number of gates and wires, not of paths.<Side>[Donath and Hitchcock's patent](https://patents.google.com/patent/US4263651) for IBM shows that the largest value kept at each block is the largest over all paths to it.</Side> Thirty stages of two gates, each feeding both gates of the next stage, take 60 visits for about a billion paths.
 
-The analyzer doesn't try the routes one by one either. It keeps one latest time for each wire. A gate can't be counted on to finish before its last input arrives, so its output gets the largest arrival among its inputs, plus the gate's own delay.
+<span id="where-the-other-3-ns-went"></span>
 
-In the circuit above, slowed `a` reaches the first multiplexer at 3 ns, `b` and `s` at 0. The multiplexer's output is written down as 3 + 1 = 4, the slow block's as 7, and `y` as 7 + 1 = 8. A second number per wire, built from the smallest arrivals and the shortest delays, gives the earliest time: 1 for `y`.
+## False paths
 
-Each gate waits until the gates that feed it are done, and is then visited once. This is the longest-path calculation on a [[algorithms/graphs/DAGs|directed acyclic graph]], and its cost grows with the number of gates and wires, not of routes.<Side>[Donath and Hitchcock's patent](https://patents.google.com/patent/US4263651) for IBM shows that nothing is lost: the largest value kept at each block is the largest over all paths to it.</Side> Take thirty stages of two gates, each feeding both gates of the next stage. That is 60 visits, for about a billion routes.
+The 8 ns path starts at `a` and runs through both slow blocks. The first multiplexer passes a change in `a` only if `s` is 1, and the second passes the slow block's output only if `s` is 0. Both read the same `s`, so one of them blocks the change. Such a path is called a **false path**.
 
-The false alarm comes from the same shortcut. When the first multiplexer writes down 4, it keeps the number and drops the condition that came with it, `s` = 1. At the second multiplexer, nothing is left to contradict `s` = 0.<Side>A tool can [put some conditions back](https://research.ibm.com/publications/timing-analysis-using-functional-relationships). Checking all of them is expensive: whether any input opens a given route is, in general, the satisfiability problem.</Side>
+The analyzer counts it because the 4 ns stored for the first multiplexer doesn't include the condition `s` = 1, so nothing contradicts `s` = 0 at the second.<Side>A tool can [put some conditions back](https://research.ibm.com/publications/timing-analysis-using-functional-relationships). Whether any input activates a given path is, in general, the satisfiability problem.</Side>
 
-## Slack belongs to a wire
+The report is still a correct bound: for every input, `y` doesn't move before 1 ns and has settled by 8. [[hardware/digital-design/waveform-diagram|Tracing one change through the gates]] gives the exact time for that change alone.
 
-Arrival times matter at a register, which sets [[hardware/digital-design/sequential-logic|two deadlines]]. A new value must arrive a setup time before the next clock edge, and no sooner than a hold time after the last one.
+<span id="when-a-false-path-comes-true"></span>
 
-Below, the clock period is 10 ns, the setup time 2 and the hold time 1.5. Counted from a clock edge, new values have to reach Q1, Q2 and Q3 by 10 − 2 = 8 ns and not before 1.5. R1, R2 and R3 put theirs out 1 ns after the edge.
+## False-path exceptions
 
-Arrivals are worked out from left to right, deadlines from right to left. The MUX takes 2.5 ns and must finish by 8, so it needs its inputs by 5.5. **Slack** is the time a signal is needed minus the time it arrives, and each box carries the numbers of the wire that leaves it.
+A constraint file can exclude a false path, so that no effort goes into making it faster. With `set_false_path` on the 8 ns path, the report for `y` drops to 5 ns, the latest time among the 56 changes.
+
+In those changes, all inputs change together. On a chip, one can arrive later than another. If `s` falls more than 3 ns after `a` changes, `a` passes the first multiplexer before it switches, and the excluded path is activated.
+
+With only that path excluded, the report still holds, because it includes the path from `s` through the second slow block to `y`. That path takes 5 ns, so when `s` falls more than 3 ns after `a` changes, it ends after 8. With `s` <Try on="crossed" do="3.5">3.5 ns late</Try>, `y` moves at 8 and the report says 8.5. If the paths from `s` are <Try on="crossed" do="3.5 drop">excluded as well</Try>, the report says 5 while `y` moves at 8.
+
+<RouteReopens id="crossed" />
+
+Excluding the paths from an input is common for a mode bit [written once at power-up](https://www.intel.com/content/www/us/en/docs/programmable/683068/18-1/false-paths-set-false-path.html). It is valid only while the bit doesn't change with `y` in use, and the tool can't verify that.
+
+<span id="slack-belongs-to-a-wire"></span>
+
+## Setup slack, hold slack and skew
+
+A register sets [[hardware/digital-design/sequential-logic|two deadlines]]. A new value must arrive at least a setup time before the next clock edge, and no sooner than a hold time after the last one.
+
+In the example, the clock period is 10 ns, the setup time 2 and the hold time 1.5. New values have to reach Q1, Q2 and Q3 by 10 − 2 = 8 ns after a clock edge and not before 1.5. R1, R2 and R3 put theirs out at 1 ns.
+
+Arrival times are computed from left to right, and required times from right to left. The MUX takes 2.5 ns and must finish by 8, so it needs its inputs by 5.5. **Slack** is the required time minus the arrival time. Each box carries the numbers of the wire that leaves it.
 
 <AnnotatedNetlist id="netlist" />
 
-The XOR feeds two places. On the way to Q2 there are 5 ns to spare, on the way to Q1 only 1, and its own slack is 1. The slack of a wire is that of the worst path through it, so following the smallest slack leads along the longest, or **critical**, path. That path leaves 1 ns unused, and the clock could run with a period of 9 ns, at 111 MHz.
+The slack of a wire is that of the worst path through it. The XOR has 5 ns to spare on the way to Q2 and 1 ns on the way to Q1, so its slack is 1. The wires with the smallest slack form the longest, or **critical**, path. It leaves 1 ns unused, so the clock period could be 9 ns, or 111 MHz.
 
-The purple rows are the hold check, which turns the subtraction round: earliest arrival minus the time before which nothing may change. R3's new value reaches Q3 at 1.3 ns, 0.2 too soon. The period appears nowhere in that sum, so a slower clock doesn't help.<Side>The release of an asynchronous reset gets the same pair of checks. Reports list them as [recovery and removal](https://www.intel.com/content/www/us/en/docs/programmable/683068/18-1/recovery-and-removal-analysis.html).</Side>
+The purple rows are the hold check, the earliest arrival minus the earliest time at which the wire may change. R3's new value reaches Q3 at 1.3 ns, 0.2 too soon. The clock period isn't part of that, so a slower clock doesn't help.<Side>Reports list the same two checks for the release of an asynchronous reset as [recovery and removal](https://www.intel.com/content/www/us/en/docs/programmable/683068/18-1/recovery-and-removal-analysis.html).</Side>
 
-The cure is at least 0.2 ns of extra delay. R3's wire forks, to the XOR and to the buffer: would you put the delay before the fork or after it?
+The repair is at least 0.2 ns of extra delay on the buffer's branch of R3's wire, which has 6.6 ns of setup slack. Before the wire forks, the delay would also lower Q1's setup slack, from 1.0 to 0.8.
 
-Before the fork, it also lands on a path to Q1, whose setup slack drops from 1.0 to 0.8. On the buffer's branch, it comes out of 6.6 ns that nobody was using. After any hold repair, look at the setup slack of the wire you slowed.
-
-Now suppose the clock edge comes 0.6 ns later to Q1, Q2 and Q3 than to the other registers. This is **clock skew**, and it moves both deadlines later. One check gains what the other loses: Q1's setup slack rises from 1.0 to 1.6, and Q3's hold slack falls from −0.2 to −0.8.
+**Clock skew** is a difference in when the clock edge reaches different registers. If it reaches Q1, Q2 and Q3 0.6 ns after the others, both of their deadlines move by 0.6. Q1's setup slack rises from 1.0 to 1.6, and Q3's hold slack falls from −0.2 to −0.8.
 
 ## Timing reports from an FPGA flow
 
-This is the worst path of an 8-bit counter, placed and routed for a Lattice iCE40 HX8K by [Yosys](https://github.com/YosysHQ/yosys) and [nextpnr](https://github.com/YosysHQ/nextpnr). Like every delay in this section it comes from nextpnr's model of the chip, and no board was measured.
+This is the worst path of an 8-bit counter, placed and routed for a Lattice iCE40 HX8K by [Yosys](https://github.com/YosysHQ/yosys) and [nextpnr](https://github.com/YosysHQ/nextpnr). All FPGA delays here come from nextpnr's model; no board was measured.
 
 ```text
 clock to Q    0.540 ns
@@ -95,48 +111,36 @@ setup         0.335
               2.737 ns
 ```
 
-The target was 250 MHz, a period of 4 ns, so the slack is +1.263. The maximum frequency in the report is 1 / 2.737 ns, or 365 MHz.<Side>The setup line includes the lookup table in front of the flip-flop. For this chip nextpnr sets setup to [that table's delay plus 20 ps](https://github.com/YosysHQ/nextpnr/blob/nextpnr-0.11.1/ice40/arch.cc#L1162), and hold to 0.</Side>
+The target period was 4 ns (250 MHz), so the slack is +1.263. The reported maximum frequency is 1 / 2.737 ns, or 365 MHz. The setup line includes [the lookup table](https://github.com/YosysHQ/nextpnr/blob/nextpnr-0.11.1/ice40/arch.cc#L1162) in front of the flip-flop.
 
-Now two ways to add 64-bit numbers. Written as `a + b`, the adder uses the chip's carry chain, and the carry may pass through 64 cells in a row. A [[hardware/digital-design/combinational-logic|Kogge–Stone adder]] works out all carries in parallel, and its worst path crosses 5 lookup tables. How much faster would you expect it to be?
+A 64-bit adder written as `a + b` uses the chip's carry chain, where a carry may pass through 64 cells. A [[hardware/digital-design/combinational-logic|Kogge–Stone adder]] computes all carries in parallel, and its worst path crosses 5 lookup tables.
 
 | 64 bits | Logic, ns | Wires, ns | Whole path, ns | Cells |
 | --- | ---: | ---: | ---: | ---: |
 | Carry chain | 8.51 | 3.00 | 12.52 | 219 |
 | Kogge–Stone | 1.70 | 6.33 | 8.97 | 1142 |
 
-Kogge–Stone's logic is five times faster, and its whole path only 1.4 times. About half of what it saves on logic goes into wires, which have to take its signals across as many as 32 bit positions. In the chain, a carry goes to the cell next door, at 0.126 ns a bit.
+Kogge–Stone's whole path is 1.4 times faster. About half of the time saved on logic goes into its wires, which cross as many as 32 bit positions. In the chain, a carry goes to the adjacent cell, at 0.126 ns a bit.
 
-At 16 bits the chain even wins, with 189 MHz against 176. Its sixteen steps take 2 ns, and the wires between Kogge–Stone's four lookup tables take 3.3. Each doubling of the width then doubles the chain and gives Kogge–Stone at most one more table to cross, so at 32 bits it is ahead, with 139 MHz against 130.
+At 16 bits the chain is faster, at 189 MHz against 176. Its sixteen steps take 2 ns, less than the 3.3 ns of wires between Kogge–Stone's four lookup tables. From there, each doubling of the width doubles the chain and adds at most one table to Kogge–Stone's path, which is faster at 32 bits, at 139 MHz against 130.
 
-So read the split between logic and wires before you rewrite anything. When half of a path is wires, faster logic can win back only the other half. Wires get shorter when the path crosses fewer lookup tables, when the blocks sit closer together, or when a register in the middle [[hardware/computer-architecture/pipelining-hazards-branch-prediction|splits the path]] over two cycles.
+Wire delay falls when the path crosses fewer lookup tables, when the blocks sit closer together, or when a register in the middle [[hardware/computer-architecture/pipelining-hazards-branch-prediction|splits the path]] over two cycles.
 
-Before any of that, make sure the report is about your design. In Quartus, which runs its analyzer at the end of a [[hardware/digital-design/quartus-workflow|full compilation]], look for these:
+Quartus runs its analyzer at the end of a [[hardware/digital-design/quartus-workflow|full compilation]]. Check its report for these before using the numbers:
 
 | In the report | What it means |
 | --- | --- |
 | Almost every path is red, against a period of 1 ns | No clock was declared, and the Standard edition [assumes 1 GHz](https://www.intel.com/content/www/us/en/docs/programmable/683068/18-1/launch-and-latch-edges.html). |
-| A list of unconstrained paths | These weren't checked. For a signal from a pin, you have to say [when it arrives](https://www.intel.com/content/www/us/en/docs/programmable/683068/18-1/input-constraints-set-input-delay.html). |
-| Several corners | The same design with the chip slow and fast. Setup tends to fail in the slow one and hold in the fast one, and [each has to pass](https://intel.com/content/www/us/en/docs/programmable/683068/18-1/multicorner-analysis.html). |
+| A list of unconstrained paths | These weren't checked. A signal from a pin needs a constraint for [when it arrives](https://www.intel.com/content/www/us/en/docs/programmable/683068/18-1/input-constraints-set-input-delay.html). |
+| Several corners | The same design with the chip slow and with it fast. Setup tends to fail in the slow one and hold in the fast one, and [each has to pass](https://intel.com/content/www/us/en/docs/programmable/683068/18-1/multicorner-analysis.html). |
 
 > [!note]- How this was measured
 > [`run.py`](static-timing-analysis-experiments/run.py) synthesizes [`counter.v`](static-timing-analysis-experiments/counter.v) and [`adders.v`](static-timing-analysis-experiments/adders.v) with `synth_ice40`, adding `-nocarry` for all adders but the first. It then runs `nextpnr-ice40 --hx8k --package ct256 --freq 250 --timing-allow-fail` with five placement seeds, 110 runs in all. The table and the text give medians over the seeds ([`summary.txt`](static-timing-analysis-experiments/summary.txt), [`results.jsonl`](static-timing-analysis-experiments/results.jsonl)).
 >
-> The seed changed nothing for the counters and at most 1.3% for the carry chain. Kogge–Stone moved most, from 135.5 to 149.1 MHz at 32 bits. The operands sit in shift registers so that every width fits the chip's pins, and the timed path runs from those registers to the sum register.
+> The seed changed nothing for the counters and at most 1.3% for the carry chain. Kogge–Stone varied most, from 135.5 to 149.1 MHz at 32 bits. The operands sit in shift registers so that every width fits the chip's pins. The timed path runs from them to the sum register.
 >
-> Yosys proved both hand-written adders equal to `a + b` at all four widths ([`equiv.sh`](static-timing-analysis-experiments/equiv.sh), [`equiv.txt`](static-timing-analysis-experiments/equiv.txt)). The two designs in lookup tables that the text leaves out are slower than both at every width: `a + b` without the chain reaches 192, 94, 75 and 69 MHz, and ripple carry 192, 94, 51 and 25.
+> Yosys proved both hand-written adders equal to `a + b` at all four widths ([`equiv.sh`](static-timing-analysis-experiments/equiv.sh), [`equiv.txt`](static-timing-analysis-experiments/equiv.txt)). Two designs that the text leaves out, `a + b` without the chain and a ripple-carry adder in lookup tables, are slower than the two in the table at every width.
 >
-> Versions: Yosys 0.71 and nextpnr 0.11.1, as the YoWASP Python packages `yowasp-yosys` 0.71.0.0.post1285 and `yowasp-nextpnr-ice40` 0.11.1.0.post826. The delays are modelled, so they don't depend on the machine. The clock that nextpnr estimates before routing was between 10% below and 14% above the final one.
+> The tools came from the Python packages `yowasp-yosys` 0.71.0.0.post1285 and `yowasp-nextpnr-ice40` 0.11.1.0.post826.
 >
 > The two-multiplexer circuit in the figures is checked against the same circuit in Verilog ([`late.sv`](static-timing-analysis-experiments/late.sv)), run in Icarus Verilog.
-
-## When a false path comes true
-
-Nobody wants to speed up a route that can't happen, so a constraint file may cross it out. With `set_false_path` on the 8 ns route, the report for the first circuit drops to 5 ns, which is exactly what the 56 changes showed.
-
-In all of those, the inputs changed together. On a chip each comes over a wire of its own. Below, `s` is 3.5 ns late: `a` slips through the first multiplexer just before it switches, and the crossed-out route delivers. Can you make `y` move later than the report says?
-
-<RouteReopens id="crossed" />
-
-The slider alone won't do it. To let `a` through, `s` has to come more than 3 ns late. From there its own route to `y` takes another 5 ns, which ends after 8, and the report still counts it.
-
-<Try on="crossed" do="3.5 drop">Cross out the routes from `s` as well</Try>, and the report promises 5 while `y` moves at 8. That second exception is a common one: a mode bit [written once at power-up](https://www.intel.com/content/www/us/en/docs/programmable/683068/18-1/false-paths-set-false-path.html) has no deadline worth checking. It is right for as long as nobody flips the bit while `y` is in use, and the tool has no way to know if somebody does.

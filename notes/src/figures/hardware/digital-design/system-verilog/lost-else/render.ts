@@ -26,7 +26,7 @@ export const buttonsHtml = (s: State): string => (["SEL", "I", "J"] as Input[]).
 
 export const sayHtml = (s: State): string =>
   both(s)
-    ? "<strong>With these same inputs, this <code>V</code> has been 0 and has been 1.</strong>"
+    ? "<strong>With the same inputs, this <code>V</code> has been both 0 and 1.</strong>"
     : `<code>V</code> is made from ${s.in.SEL ? "<code>I</code>" : "<code>V</code>"}.`;
 export const sayWhole = (s: State): string => `<code>V</code> is made from <code>${s.in.SEL ? "I" : "J"}</code>.`;
 

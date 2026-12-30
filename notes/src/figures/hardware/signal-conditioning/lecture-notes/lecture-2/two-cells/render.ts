@@ -50,7 +50,7 @@ function phone(p: Pack): string {
 
 export function schematic(s: State): string {
   const p = pack(s);
-  const turn = `<g class="tc-tap tc-turn" role="button" tabindex="0" data-do="turned" aria-label="Turn cell 1 the other way up"><rect x="4" y="${Y.cell - 48}" width="106" height="116" stroke="none" fill="transparent"/>${link([X.c1 - 33, Y.cell + 29], "turn it")}</g>`;
+  const turn = `<g class="tc-tap tc-turn" role="button" tabindex="0" data-do="turned" aria-label="Reverse cell 1"><rect x="4" y="${Y.cell - 48}" width="106" height="116" stroke="none" fill="transparent"/>${link([X.c1 - 33, Y.cell + 29], "reverse")}</g>`;
   const posts = [X.c1, X.c2].flatMap((x) => [Y.top, Y.bottom].map((y) => `<circle class="tc-post" cx="${x}" cy="${y}" r="4.4"/>`)).join("");
   return drawing(
     [360, 236],
@@ -71,16 +71,16 @@ export function schematic(s: State): string {
 
 /** What the wires do, in a line, for the figure and for a screen reader. */
 export function says(s: State, shorts: number[] = []): string {
-  if (shorts.length === 2) return "Not that way round: each cell would push into the other through plain wire.";
-  if (shorts.length) return `Not both wires: together they would join cell ${shorts[0]}’s + and −, a short.`;
+  if (shorts.length === 2) return "Not possible: this would short both cells.";
+  if (shorts.length) return `Not possible: both wires together would short cell ${shorts[0]}.`;
   const p = pack(s);
-  if (p.volts < -0.05) return "The phone’s leads are the wrong way round.";
-  if (s.slant && !p.runs) return "The cells push against each other, equally hard. There are 22 Wh inside, and none comes out.";
-  if (s.slant) return "Every coulomb goes through both cells, and gets 3.8 J in each.";
-  if (!p.runs) return "No way round: the phone gets nothing.";
+  if (p.volts < -0.05) return "The voltage across the phone is reversed.";
+  if (s.slant && !p.runs) return "The two voltages cancel, so no current flows. The cells still hold 22 Wh.";
+  if (s.slant) return "Every coulomb goes through both cells and gains 3.8 J in each.";
+  if (!p.runs) return "The circuit is open, so no current flows.";
   const [one, two] = p.cells.map((i) => i > 1e-9);
-  if (one && two) return "Every coulomb goes through one cell or the other, and gets 3.8 J there.";
-  return `Only cell ${one ? 1 : 2} has a way round.`;
+  if (one && two) return "Every coulomb goes through one of the two cells and gains 3.8 J there.";
+  return `Only cell ${one ? 1 : 2} is in a closed circuit.`;
 }
 const spoken = (s: State): string => {
   const p = pack(s);

@@ -64,7 +64,7 @@ ${out.join("")}${names.join("")}</svg>`;
 export function readout(c: Chart): string {
   const load = need(c, "a3").bubbles;
   const branch = need(c, "address").bubbles;
-  return `${c.cycles} cycles a turn: 4 instructions, ${load === 0 ? "no bubble" : plural(load)} after the load, ${branch} after the branch.`;
+  return `${c.cycles} cycles per iteration: 4 instructions, ${load === 0 ? "no bubble" : plural(load)} after the load, ${branch} after the branch.`;
 }
 
 export const draw = (state: State): string => {

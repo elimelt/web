@@ -1,5 +1,5 @@
-// Five recorded curves under one axis: how long a turn of the two-load loop
-// takes against the number of fillers between the loads (ooo-lab/summary.json,
+// Five recorded curves under one axis: how long an iteration of the two-load
+// loop takes against the number of fillers between the loads (ooo-lab/summary.json,
 // the second pass, the only one that has all five).
 
 export interface Curve {
@@ -10,7 +10,7 @@ export const ROWS = [
   { id: "dep", filler: "waiting additions", out: "scheduler full" },
   { id: "store", filler: "stores", out: "store queue full" },
   { id: "load", filler: "loads", out: "load queue full" },
-  { id: "add", filler: "additions", out: "registers used up" },
+  { id: "add", filler: "additions", out: "no free registers" },
   { id: "nop", filler: "no-ops", out: "reorder buffer full" },
 ];
 export const X_MAX = 560;
@@ -40,5 +40,5 @@ export function svg(curves: Record<string, Curve>, width: number, kind: string):
   }).join("");
   const h = ROWS.length * row;
   const ticks = [0, 100, 200, 300, 400, 500].map((n) => `<text class="fl-x" font-size="12" text-anchor="middle" x="${x(n)}" y="${h + 14}">${n}</text>`).join("");
-  return `<svg class="${kind}" font-size="${narrow ? 12 : 13}" viewBox="0 0 ${width} ${h + 36}" role="img" aria-label="${ROWS.map((r) => `${r.filler}: time per turn doubles at ${curves[r.id].first_n_above}, ${r.out}`).join("; ")}">${body}${ticks}<text class="fl-x" font-size="12" text-anchor="middle" x="${(left + width) / 2}" y="${h + 32}">fillers between the two loads</text></svg>`;
+  return `<svg class="${kind}" font-size="${narrow ? 12 : 13}" viewBox="0 0 ${width} ${h + 36}" role="img" aria-label="${ROWS.map((r) => `${r.filler}: time per iteration doubles at ${curves[r.id].first_n_above}, ${r.out}`).join("; ")}">${body}${ticks}<text class="fl-x" font-size="12" text-anchor="middle" x="${(left + width) / 2}" y="${h + 32}">fillers between the two loads</text></svg>`;
 }

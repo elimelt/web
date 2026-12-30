@@ -62,7 +62,7 @@ export function describe(cycles: Cycle[], at: number): string {
   const waits = Object.entries(c.waiting).map(([r, v]) => `${r} ← ${v}`);
   if (c.next !== c.state) waits.push(c.next);
   const list = waits.length > 1 ? `${waits.slice(0, -1).join(", ")} and ${waits.at(-1)}` : waits[0];
-  return `Cycle ${at}. ${tests}${tests ? " " : ""}${list ? `Waiting for the edge: ${list}.` : "Nothing changes at the edge."}`;
+  return `Cycle ${at}. ${tests}${tests ? " " : ""}${list ? `At the edge: ${list}.` : "Nothing changes at the edge."}`;
 }
 
 export const buttonHtml = (last: boolean): string =>

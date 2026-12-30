@@ -1,7 +1,7 @@
 // The circuit, with the wires that the last change reached, and under it the
 // time axis on which every edge of y lands and stays.
 
-import { INPUTS, OPENING, STATES, WIRES, bounds, change, key, settled, type Bit, type Edge, type Input, type Inputs, type Tried, type Wire } from "./model.ts";
+import { CHANGES, INPUTS, OPENING, STATES, WIRES, bounds, change, key, settled, type Bit, type Edge, type Input, type Inputs, type Tried, type Wire } from "./model.ts";
 
 export interface View {
   last: Tried;
@@ -9,7 +9,8 @@ export interface View {
   tried: Set<string>;
   all: boolean;
 }
-export const opening = (): View => ({ last: OPENING, tried: new Set([key(OPENING.from) + key(OPENING.to)]), all: false });
+export const everything = (last: Tried): View => ({ last, tried: new Set(CHANGES.map((c) => key(c.from) + key(c.to))), all: true });
+export const opening = (): View => everything(OPENING);
 
 const W = 520;
 const PINS: Record<Input, number> = { a: 58, b: 104, s: 178 };
@@ -118,25 +119,24 @@ function story({ last }: View): string {
   const did = `${list(turned.map((i) => `${i} went to ${to[i]}`))}`;
   if (e.y.length) {
     const end = e.slow2.at(-1);
-    const missed = to.s === 1 && from.s === 1 && end ? ` The same change came to the second multiplexer again at ${end.t}, by the slow way, and found it passing the other input.` : "";
-    return `${did}, and y followed ${ns(e.y)} ns later.${missed}`;
+    const missed = to.s === 1 && from.s === 1 && end ? ` The same change reached the second multiplexer again at ${end.t} ns, through the slow block, while it was passing its other input.` : "";
+    return `${did}, and y changed ${ns(e.y)} ns later.${missed}`;
   }
-  if (turned.length === 1 && turned[0] !== "s") return `${did}. The first multiplexer was passing ${to.s ? "slowed a" : "b"}, so y never moved.`;
-  return `${did}. y never moved.`;
+  if (turned.length === 1 && turned[0] !== "s") return `${did}. The first multiplexer was passing ${to.s ? "slowed a" : "b"}, so y did not move.`;
+  return `${did}. y did not move.`;
 }
 
 const latest = (tried: Set<string>): number =>
   Math.max(0, ...[...tried].flatMap((k) => change(STATES.find((x) => key(x) === k.slice(0, 3))!, STATES.find((x) => key(x) === k.slice(3))!).y.map((e) => e.t)));
 
 export function readout(view: View): string {
-  if (view.all) return `All 56 changes tried, two or three inputs at once included. y never moved later than ${latest(view.tried)} ns.`;
-  const n = view.tried.size;
-  return `${story(view)} <span class="sl-tally">${n} of 56 changes tried, latest ${latest(view.tried)} ns.</span>`;
+  if (view.all) return `All 56 changes, including those of two or three inputs at once: y never moves later than ${latest(view.tried)} ns.`;
+  return story(view);
 }
 
 export function render(): string {
   const v = opening();
   return `<div data-part="drawing">${svg(v, false)}</div>
-<button type="button" class="sl-all" data-part="all" disabled>Try all 56</button>
+<button type="button" class="sl-all" data-part="all" disabled>Show all 56 changes</button>
 <p class="sl-readout" data-part="readout" aria-live="polite">${readout(v)}</p>`;
 }

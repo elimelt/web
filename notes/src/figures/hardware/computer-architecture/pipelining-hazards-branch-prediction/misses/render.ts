@@ -38,4 +38,4 @@ function plot(r: Results, program: string): string {
 
 export const render = (r: Results): string => `<div class="ms-grid-of">${ORDER.map((p) => plot(r, p)).join("")}
 <ul class="ms-key"><li><svg viewBox="0 0 26 10"><path class="ms-counters" d="M1 5H25"/></svg> 2-bit counters</li><li><svg viewBox="0 0 26 10"><path class="ms-gshare" d="M1 5H25"/></svg> gshare</li><li><svg viewBox="0 0 26 10"><circle class="ms-tage" cx="13" cy="5" r="3.6"/></svg> TAGE</li></ul></div>
-<p class="ms-axes">Up: mispredictions per 1000 instructions. Across: storage, doubling. “Branches” counts the different ones that make up 99% of those executed.</p>`;
+<p class="ms-axes">Vertical axis: mispredictions per 1000 instructions. Horizontal axis: storage, logarithmic. The branch count is the number of distinct branches that make up 99% of those executed.</p>`;

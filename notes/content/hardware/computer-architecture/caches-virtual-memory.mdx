@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: The bits of an address decide which few places in a cache it may use. From that follow which blocks evict each other, which matrix sizes are slow, and why an L1 grows by ways and an L2 is harder to predict. With measured runs and two figures to work on.
+description: "How an address selects a cache set, and what follows from it: conflict misses in a loop of 13 blocks and in matrix transposes, padding and tiling, L1 and L2 lookup under address translation, and average memory access time."
 sources:
   - title: Hill and Smith (1989), Evaluating Associativity in CPU Caches, IEEE Transactions on Computers 38(12)
     url: https://doi.org/10.1109/12.40842
@@ -27,27 +27,31 @@ sources:
     type: dataset
 ---
 
-An L1 cache can be almost empty and still evict the block you need next. It never looks for free space: six bits of the address name one set of twelve places, and the block goes into one of those or nowhere.
+A set-associative cache can evict a block while most of the cache is empty, because each block may be stored in only one small group of places, its set. In a 48 KiB L1 cache with sets of twelve, six bits of the address select the set, and a thirteenth block with the same six bits evicts one of the twelve.
 
-That makes the trouble predictable. The addresses alone tell you which blocks can push each other out, before the program has run.
+<span id="which-bits-choose-the-set"></span>
 
-## Which bits choose the set
+## Offset, set index and tag
 
-Memory moves in **blocks** of 64 bytes, also called cache lines. The L1 data cache on this page holds 48 KiB, or 768 blocks, in 64 **sets** of 12 places each. The places are called ways.
+Caches hold memory in **blocks** of 64 bytes, also called cache lines. The L1 data cache measured here holds 48 KiB, or 768 blocks, in 64 **sets** of 12 places, or ways, each.
 
-Take a load from `0x403b628`. Its lowest six bits say which byte of the block it wants, here 40. The next six say which set, here 24. What is left, `0x403b`, is the **tag**. The cache keeps a tag beside every block, and compares this one with the twelve in set 24 to see whether the block is there.
+A load from `0x403b628` uses three fields of the address:
 
-Below, a second address lies 4,096 bytes further on. Change the distance, or click single bits, until you know which distances put two addresses in one L1 set.
+- The lowest six bits are the **offset**, the position of the byte in its block, here 40.
+- The next six bits are the **set index**, here 24.
+- The rest, `0x403b`, is the **tag**. The cache stores a tag with every block, and compares this one with the twelve in set 24.
+
+The 64 sets of 64 bytes cover 4,096 bytes, so addresses that differ by a multiple of 4,096, such as <Try on="ruler" do="8192">8,192</Try>, have the same L1 set. <Try on="ruler" do="4160">At 4,160 bytes</Try> the second address is in the next set, and neither block can evict the other from the L1. Type a distance or click a bit to change the second address.
 
 <AddressRuler id="ruler" />
 
-<Try on="ruler" do="4160">Move the second address 64 bytes on</Try>, and it names the next set. The two can no longer evict each other from the L1, however full it gets. <Try on="ruler" do="8192">At 8,192 bytes</Try> they are rivals again, as at every multiple of 4,096, because 64 sets of 64 bytes is where the numbering starts over.
+The L2, the next level of cache, has more sets and uses five more bits in its index. On 4 KiB pages a program can't determine those five, because [address translation can change them](#address-translation-and-the-set-index).
 
-The L2, the larger cache that a load tries next, chooses among more sets and reads five bits further. On 4 KiB pages a program can't know those five, for [a reason to do with the page](#twelve-bits-that-translation-leaves-alone).
+<span id="the-thirteenth-block"></span>
 
-## The thirteenth block
+## A loop of 13 blocks that always misses
 
-If only distance counts, a handful of blocks should be able to break a cache of 768. Take blocks 4,096 bytes apart, let each hold the address of the next, and walk them in a loop. Every load has to wait for the one before it, so the time per step is the time to fetch one block.
+In the test below, blocks 4,096 bytes apart are linked into a loop, each holding the address of the next. Every load has to wait for the one before it, so the time per step is the time to fetch one block.
 
 | Blocks in the loop | 4,096 bytes apart | 4,160 bytes apart |
 |---:|---:|---:|
@@ -55,103 +59,101 @@ If only distance counts, a handful of blocks should be able to break a cache of 
 | 13 | 4.16 ns | 1.31 ns |
 | 64 | 4.19 ns | 1.31 ns |
 
-Thirteen blocks are 832 bytes. In a 48 KiB cache they miss, and not once in thirteen loads but every time: 4.2 ns is what a load from the L2 takes on this machine, a Granite Rapids VM. The set throws out the block that has gone unused the longest, and in a loop that is always the one coming up next.<Side>That policy is called LRU, least recently used. Real caches approximate it. The [approximation measured on Intel's Ice Lake](https://uops.info/cache.html) has 12 ways too, and [in a simulation](caches-experiments/out/replacement.txt) it also misses on every load of this loop.</Side>
+Thirteen blocks are only 832 bytes, but at 4,096 bytes apart every load misses in the 48 KiB L1 and takes the 4.2 ns of an L2 access. All 13 share one set, and a set that evicts its least recently used block (LRU) always evicts the one that the loop needs next.<Side>Real caches approximate LRU. The [approximation in Intel's Ice Lake](https://uops.info/cache.html), also with 12 ways, misses on every load of this loop too [in a simulation](caches-experiments/out/replacement.txt).</Side> This machine is a Granite Rapids VM.
 
-## Row lengths to avoid
+<span id="row-lengths-to-avoid"></span>
 
-Nobody writes that loop by mistake. A program that walks down the columns of a matrix does much the same, though, and a transpose has to. Here is one, on doubles:
+## Row length and misses in a matrix transpose
+
+Reading a matrix column by column can produce the same pattern. A transpose reads one of its two matrices this way:
 
 <Listing id="loop" file="caches-experiments/transpose.c" lines="18-20" name="transpose.c" />
 
-`pitch` is the length of a row in memory, for now the same as `n`. `src` is read down a column, one row per step. Each load brings in a block of eight doubles, and the loop has use for only one of them now. The other seven belong to the next seven columns, so they pay off only if the block is still there when the loop comes back to its row.
+`pitch` is the length of a row in memory, here equal to `n`. The loop reads `src` down a column, and each load fetches a block of eight doubles but uses one of them. The other seven belong to the next seven columns. They save misses only if the block is still in the cache when the loop returns to its row.
 
-For a 256 × 256 matrix that should be easy: a column touches 256 blocks, and the L1 has room for 768. The lower drawing shows where they go. Drag the chart to 240 and then to 224, two sizes that look equally harmless, and watch how the blocks spread.
+A column of a 256 × 256 matrix touches 256 blocks, and the L1 has room for 768. The transpose is still slower at sizes 224, 256 and 288 than at the sizes around them, because at those row lengths a column uses at most 16 of the 64 sets. Drag along the chart to see how a column's blocks are distributed at each size.
 
 <RowLength id="rows" />
 
-The grey 0.25 can't be avoided. A block holds eight doubles and has to be fetched at least once, which makes an eighth of a miss per element in `src` and another in `dst`. The red part is `src` fetching the same block again for each of its other seven doubles.
+The grey 0.25 is the minimum. Fetching every block of eight doubles once makes an eighth of a miss per element in `src` and another in `dst`. The red part is blocks of `src` fetched again for their other seven doubles.
 
-At <Try on="rows" do="256">256</Try> a row is 32 blocks long. Each step down the column moves 32 sets along, two steps come full circle, and all 256 blocks crowd into two sets. At <Try on="rows" do="240">240</Try> the step is 30, and the column visits 32 sets before it comes back to the first. At <Try on="rows" do="224">224</Try> the step is 28 and it visits only 16, with 14 blocks for each.
+- At <Try on="rows" do="256">256</Try> a row is 32 blocks long, so each step down the column moves 32 sets along, and all 256 blocks fall into two sets.
+- At <Try on="rows" do="240">240</Try> the step is 30, and the column uses 32 sets.
+- At <Try on="rows" do="224">224</Try> the step is 28, and it uses only 16, with 14 blocks in each.
 
-So 256 isn't slow for being a power of two. Walk round a ring of 64 sets in steps of 28 and you meet only every fourth set, because 28 and 64 share a factor of 4. The larger the shared factor, the fewer sets a column can use:
+A step of 28 reaches only every fourth set, because 28 and 64 have the common factor 4. The larger this factor, the fewer sets a column can use:
 
 <Listing id="rule" file="caches-experiments/row_rule.py" lines="5-16" name="row_rule.py, checked against the simulation for every multiple of 8 from 64 to 640" />
 
-Work out 320, 336 and 368 before you open this.
-
 <details>
-<summary>Three more sizes</summary>
+<summary>A size that the rule misclassifies</summary>
 
-320 has rows of 40 blocks. They share a factor of 8 with 64, which leaves 8 sets and 96 places for 320 blocks: slow. 336 has rows of 42 blocks, so 32 sets and 384 places: fine.
-
-368 also gets 384 places, and the rule calls it fine. The simulation finds 0.58 misses per element, a good third of the way from 0.25 to the worst case of 1.125. The blocks of `dst` being written need places too, and here there are almost none to spare. Of the multiples of 8 up to 640, it is the only one where the rule and the simulation part ways. Sizes that are not multiples of 8 spread out and stay fine up to about 560.
+At 368 a row is 46 blocks long, the common factor is 2, and the column gets 384 places. The rule doesn't classify this size as slow, but the simulation finds 0.58 misses per element, between the minimum of 0.25 and the worst case of 1.125, because the blocks of `dst` need places too. The rule and the simulation agree on every other multiple of 8 up to 640. Sizes that are not multiples of 8 spread out and stay near the minimum up to about 560.
 
 </details>
 
-**Padding** is the cheap repair: leave the matrix alone and make each row in memory longer. A row of 257 doubles is 32⅛ blocks, so every step lands a little further along, and the column spreads over all 64 sets. That took a 256 × 256 transpose from 0.85 to 0.31 ns per element, for 2 KiB of unused memory in each matrix.<Side>This pair ran on the machine of the table above. The figure's times are from a different one, where the same change goes from 1.17 to 0.41 ns.</Side>
+**Padding** makes each row in memory longer without changing the matrix. A row of 257 doubles is 32⅛ blocks, so successive steps shift gradually and the column uses all 64 sets. On the Granite Rapids VM this reduced a 256 × 256 transpose from 0.85 to 0.31 ns per element, for 2 KiB of unused memory in each matrix. The chart's times come from another machine, where size 256 takes 1.17 ns and 257 takes 0.41.
 
-`dst` stays out of trouble because it is written in order: eight stores fill one block before the next is needed. The first of the eight still misses. A store to a block that isn't in the cache makes the core [[systems/performance/microbenchmarks/bandwidth|fetch it first]], and make sure that [[hardware/computer-architecture/multiprocessors-cache-coherence|no other core's L1 has a copy]].
+`dst` is written in order, so eight stores fill one block, and only the first of them misses. On a store miss the core [[systems/performance/microbenchmarks/bandwidth|fetches the block first]] and ensures that [[hardware/computer-architecture/multiprocessors-cache-coherence|no other core's L1 has a copy]].
 
-## More places or a bigger cache
+<span id="more-places-or-a-bigger-cache"></span>
 
-When a program misses too much, "get a bigger cache" and "change the layout" answer different problems. To tell which one you have, replay the same accesses through an imaginary cache with 768 places and no sets, where a block may go anywhere.
+## Compulsory, capacity and conflict misses
 
-| Kind of miss | How you know | In the transpose | What helps |
+Misses fall into [three classes](https://doi.org/10.1109/12.40842) with different remedies. A simulated cache with 768 places and no sets, where a block may go anywhere, separates them.
+
+| Kind of miss | Test | In the transpose | Remedy |
 |---|---|---|---|
-| First use | the block was never loaded before | about one access in eight, at every size | [prefetching](/systems/performance/microbenchmarks/prefetch) hides many of them |
-| Capacity | the cache without sets would miss too | from 683 rows on: a column of `src`, plus the blocks of `dst` written meanwhile, is more than 768 | touching less at a time |
-| Conflict | the cache without sets would hit | 224, 256, 288 | another row length, more ways |
+| Compulsory | the block was never loaded before | about one access in eight, at every size | [prefetching](/systems/performance/microbenchmarks/prefetch) hides many of them |
+| Capacity | the cache without sets misses too | from 683 rows on, where a column of `src` and the blocks of `dst` written meanwhile exceed 768 | touching less at a time |
+| Conflict | the cache without sets hits | 224, 256, 288 | another row length, more ways |
 
-The [usual names](https://doi.org/10.1109/12.40842) for these are compulsory, capacity and conflict misses, or the three Cs. At 256 the simulated transpose misses 73,728 times. Without sets, 57,344 of those would be hits.
-
-Padding does nothing about capacity misses, but another repair works for both kinds. Transpose the matrix in small **tiles**, so that all eight doubles of a block are used before the loop moves on.
+Padding removes conflict misses only. Transposing the matrix in small **tiles** removes capacity misses too, because all eight doubles of a block are used before the loop moves on.
 
 <Listing id="tiles" file="caches-experiments/transpose_tiled.c" lines="9-13" name="transpose_tiled.c" />
 
-Now only sixteen blocks have to stay put at a time, eight of `src` and eight of `dst`. In the simulation this is back to first-use misses alone at 224 and 256, and at 1,000 and 1,024 as well. It hasn't been timed.
+Only sixteen blocks have to stay in the cache at a time, eight of `src` and eight of `dst`. In the simulation only the compulsory misses remain at 224, 256, 1,000 and 1,024. The tiled version was not timed.
 
-## Twelve bits that translation leaves alone
+<span id="twelve-bits-that-translation-leaves-alone"></span>
 
-The addresses so far are virtual. Before memory is touched, a [[systems/operating-systems/memory/paging|page table]] replaces the page number by the number of a physical frame. With 4 KiB pages, the low twelve bits pass through unchanged, and the L1's set number lies entirely inside them.
+## Address translation and the set index
 
-So the core doesn't have to wait for the frame number to open the right set. It reads the twelve tags while the page number is being looked up, and compares them when the answer comes. The tags are taken from the physical address, which is what tells two programs' blocks apart.
+A [[systems/operating-systems/memory/paging|page table]] replaces the page number of a virtual address by the number of a physical frame. With 4 KiB pages the low twelve bits don't change, and they include the whole set index of the L1.
 
-Now make this L1 bigger. Would you add sets or places per set?
+The core can therefore read the twelve tags of the set while the page number is being translated, and compare them once the frame number is known. In this **virtually indexed, physically tagged** lookup the tags come from the physical address, which distinguishes blocks of different programs.
 
-Twice as many sets would need one more bit, bit 12, and translation may change that one. The core would have to wait for it. More places per set need no bit at all, only more tags to compare. Intel's L1 went [from 32 to 48 KiB](https://uops.info/cache.html) with the same 64 sets, and 12 ways instead of 8.<Side>This is a habit of x86, not a law. Arm's [Neoverse N1](https://documentation-service.arm.com/static/5f561d50235b3560a01e03b5) has 64 KiB in 4 ways, so its set number reaches two bits past a 4 KiB page, and the hardware has to deal with those two.</Side>
+Such an L1 grows by ways instead of sets. Twice as many sets would need bit 12 in the index, and the core would have to wait for its translation. Intel's L1 grew [from 32 to 48 KiB](https://uops.info/cache.html) with the same 64 sets, and 12 ways instead of 8.<Side>Arm's [Neoverse N1](https://documentation-service.arm.com/static/5f561d50235b3560a01e03b5) has 64 KiB in 4 ways, so its set index extends two bits past a 4 KiB page, and the hardware has to handle those two.</Side>
 
-The L2 is looked up later, with the physical address. It has 2,048 sets and uses bits 6 to 16, and on 4 KiB pages the kernel settles the top five of those when it [[systems/operating-systems/memory/page-frames|picks a frame]]. The program can't see them. Here is the ruler again, with two addresses 128 KiB apart.
+The L2 is accessed later, with the physical address. It has 2,048 sets, selected by bits 6 to 16. On 4 KiB pages the top five of those are set when the kernel [[systems/operating-systems/memory/page-frames|picks a frame]]. The two addresses below are 128 KiB apart.
 
 <AddressRuler id="far" distance={131072} />
 
-<Try on="far" do="131072 2m">On 2 MiB pages</Try> all eleven lie inside the page, and L2 collisions are as predictable as the L1's. A loop over 16 blocks at this distance took 4.2 ns a step. Over 17, one more than the L2 has ways, it took 20.8 ns, and over 64 it took 37, about what a load from the L3 takes.
+<Try on="far" do="131072 2m">On 2 MiB pages</Try> all eleven index bits lie inside the page, so L2 conflicts are as predictable as those of the L1. A loop over 16 blocks at this distance took 4.2 ns a step. With 17, one more than the L2 has ways, it took 20.8 ns, and with 64 it took 37 ns, about the latency of the L3.
 
-Some layouts are slow whichever frames the kernel picks. In a 1,024 × 1,024 matrix a row is exactly two pages, so every block of a column has the same bits 6 to 11. The five hidden bits offer at most 32 sets, which is 512 places for 1,024 blocks. On the machine of the row length chart that transpose took 4.5 ns per element, and 0.8 at 1,023 and at 1,025.
+Some layouts are slow whichever frames the kernel picks. In a 1,024 × 1,024 matrix a row is exactly two pages, so every block of a column has the same bits 6 to 11. The other five index bits select among at most 32 sets, which is 512 places for 1,024 blocks. On the machine of the row length chart that transpose took 4.5 ns per element, compared with 0.8 at 1,023 and at 1,025.
 
-The lookup itself is cached as well, in the **TLB**, which is divided into sets too and may have had a share in those 4.5 ns. Finding the frame number in its second level instead of the first cost [[systems/performance/microbenchmarks/tlb|2.4 to 2.9 ns]] on another machine, and walking the page table about 14 ns or more. When the kernel changes a mapping, it has to [[systems/operating-systems/memory/tlb|chase the old one out of every core's TLB]].
+Translations are cached in the translation lookaside buffer (**TLB**), which is also divided into sets. [[systems/performance/microbenchmarks/tlb|TLB misses]] may have contributed to those 4.5 ns. When the kernel changes a mapping, it has to [[systems/operating-systems/memory/tlb|remove the old one from every core's TLB]].
 
-## What each miss costs
+<span id="what-each-miss-costs"></span>
 
-A load that hits takes 1.31 ns here, and one that has to go to the L2 takes 2.88 ns more. If a fraction $m$ of loads misses, the average should be
+## Average memory access time
+
+A load that hits in the L1 takes 1.31 ns here, and one that has to go to the L2 takes 2.88 ns more. The **average memory access time** (AMAT) is the hit time plus the miss rate $m$ times the time that a miss adds:
 
 $$
 1.31 + 2.88\,m \text{ ns.}
 $$
 
-This is the **average memory access time**, or AMAT: the hit time plus the share of misses times what a miss adds. On a loop of linked blocks built so that half of them miss, it says 2.75 ns, and the clock says 2.75 ns.
+On a loop of linked blocks built so that half of the loads miss, both the formula and the measurement give 2.75 ns.
 
-Try it on the padding. A row of 257 doubles instead of 256 removes 0.87 misses per element, and the L2 holds both matrices. How much time should that save?
+The formula overestimates the cost of misses in the transpose. Rows of 257 doubles instead of 256 remove 0.87 misses per element, and the L2 holds both matrices, so the predicted saving is 2.5 ns per element. The measured saving was 0.54 ns, about a fifth of that.
 
-The formula says 2.5 ns per element. But the whole transpose took only 0.85 ns to begin with, and padding brought it to 0.31.
+AMAT assumes that the core waits for each miss. This holds in the linked loop, where the next address is inside the block being fetched. In the transpose every address follows from `i` and `j`, so [[hardware/computer-architecture/out-of-order-execution|the core runs ahead]] and requests several blocks while the first is on its way. The measured saving corresponds to about five misses sharing each wait. The overlap is limited by [[systems/performance/microbenchmarks/mlp|how many misses a core can have in progress]].
 
-The formula charges for every miss as if the core stood still for it. In the linked loop it does, because the next address is inside the block it is waiting for. In the transpose every address follows from `i` and `j`, so [[hardware/computer-architecture/out-of-order-execution|the core runs ahead]] and sends for several blocks while the first is on its way.
-
-Padding saved about a fifth of what the formula promised, as if five misses shared each wait. There is a limit to that, because [[systems/performance/microbenchmarks/mlp|the core can only have so many under way]].
-
-So the addresses settle which accesses miss, and not what a miss costs. In the row length chart, 224, 256 and 288 all have 1.125 misses per element, under exact LRU and under Ice Lake's approximation alike. Their times are 0.77, 1.17 and 1.26 ns, and nothing measured here explains the difference.
+Equal miss counts can also take different times. In the row length chart, 224, 256 and 288 all have 1.125 misses per element, under exact LRU and under Ice Lake's approximation, but their times are 0.77, 1.17 and 1.26 ns. These measurements don't explain the difference.
 
 <details>
-<summary>All four levels on this machine</summary>
+<summary>Latency of all four levels on this machine</summary>
 
 A loop of linked blocks in random order, on 2 MiB pages:
 
@@ -162,19 +164,19 @@ A loop of linked blocks in random order, on 2 MiB pages:
 | L3 | 480 MiB, shared | 2 to 11 MiB | 36 to 87 |
 | DRAM | 15 GB | 16 MiB to 1 GiB | 115 to 194 |
 
-The guest is told of a 480 MiB L3 but shares it with other tenants, and its times varied by a factor of two and more between runs. [[systems/performance/microbenchmarks/README|What happens inside DRAM]] has its own note. Which [part of the L3](https://link.springer.com/doi/10.1007/978-3-319-26362-5_3) and which [bank of the DRAM](https://www.usenix.org/conference/usenixsecurity16/technical-sessions/presentation/pessl) an address goes to is decided by functions of the physical address that Intel hasn't documented and others have worked out by experiment.
+Other tenants share the L3, and its times varied by a factor of two or more between runs. The [[systems/performance/microbenchmarks/README|DRAM benchmarks]] measure the last level in detail. Which [part of the L3](https://link.springer.com/doi/10.1007/978-3-319-26362-5_3) and which [bank of the DRAM](https://www.usenix.org/conference/usenixsecurity16/technical-sessions/presentation/pessl) an address uses depends on functions of the physical address that Intel hasn't documented and the linked papers worked out by experiment.
 
 </details>
 
 <details>
 <summary>How this was measured</summary>
 
-**The linked loops, padding and AMAT** ran on a shared 4-vCPU KVM guest: Intel Xeon family 6 model 173 (Granite Rapids), Linux 6.18.44, gcc 13.3 `-O2`. Other jobs were running on the other cores. [`cache_chase.c`](caches-experiments/cache_chase.c) was pinned to one core and used 2 MiB pages, with 20 million loads per point; numbers are medians of five runs. AMAT was within 1% for every mix measured except one: with a quarter of the loads hitting, it says 3.47 ns and the clock 3.71. [`transpose_bench.c`](caches-experiments/transpose_bench.c) timed the transposes; it asks for no huge pages.
+**The linked loops, padding and AMAT** ran on a shared 4-vCPU KVM guest: Intel Xeon family 6 model 173 (Granite Rapids), Linux 6.18.44, gcc 13.3 `-O2`. Other jobs were running on the other cores. [`cache_chase.c`](caches-experiments/cache_chase.c) was pinned to one core and used 2 MiB pages, with 20 million loads per point; numbers are medians of five runs. AMAT was within 1% of the measurement for every mix except one. With a quarter of the loads hitting, it gives 3.47 ns and the measurement 3.71. [`transpose_bench.c`](caches-experiments/transpose_bench.c) timed the transposes and doesn't request huge pages.
 
 **The times in the figure**, and those at 1,023 to 1,025, are medians of three runs of the same program on another guest, with nothing else running: family 6 model 207 (Emerald Rapids), 2.1 GHz, 29 December 2026.
 
-**The misses in the figure** are counted, not measured. [`row_sweep.c`](caches-experiments/row_sweep.c) replays the loop's addresses through an L1 of this shape with exact LRU, starting empty. The counts above 640, with rows padded and in tiles are in [`row_checks.txt`](caches-experiments/out/row_checks.txt). At 256 it agrees with an [older simulator](caches-experiments/sim3c.py) that was fed the program's recorded trace and checked against Cachegrind.
+**The misses in the figure** are simulated. [`row_sweep.c`](caches-experiments/row_sweep.c) replays the loop's addresses through an L1 of this shape with exact LRU, starting empty. The counts for sizes above 640, padded rows and tiles are in [`row_checks.txt`](caches-experiments/out/row_checks.txt). At 256 the count agrees with an [older simulator](caches-experiments/sim3c.py) that was checked against Cachegrind.
 
-[`results.json`](caches-experiments/results.json) has every number from the first machine, [`transpose-sweep.jsonl`](caches-experiments/out/transpose-sweep.jsonl) those from the second, and [`run.sh`](caches-experiments/run.sh) runs everything again.
+[`results.json`](caches-experiments/results.json) holds the numbers from the first machine and [`transpose-sweep.jsonl`](caches-experiments/out/transpose-sweep.jsonl) those from the second. [`run.sh`](caches-experiments/run.sh) repeats the experiments.
 
 </details>

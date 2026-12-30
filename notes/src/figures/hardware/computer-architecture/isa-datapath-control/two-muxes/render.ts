@@ -10,4 +10,4 @@ const panel = (dx: number, asm: string, imm: boolean, left: string, sum: string)
 <g class="on"><polyline points="62,144 62,160"/></g><text x="62" y="174" text-anchor="middle">${left} ← ${sum}</text></g>`;
 
 export const render = (): string =>
-  `<svg viewBox="0 0 356 180" role="img" aria-label="An adder whose second input comes through a switch: from register a1 for add, from the number 4 in the instruction for addi">${panel(0, "add a1, a0, a1", false, "a1", "a0 + a1")}${panel(190, "addi a0, a0, 4", true, "a0", "a0 + 4")}</svg>`;
+  `<svg viewBox="0 0 356 180" role="img" aria-label="An adder whose second input comes through a multiplexer: from register a1 for add, from the number 4 in the instruction for addi">${panel(0, "add a1, a0, a1", false, "a1", "a0 + a1")}${panel(190, "addi a0, a0, 4", true, "a0", "a0 + 4")}</svg>`;

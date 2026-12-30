@@ -6,7 +6,7 @@ export const resolve = (a: Level, b: Level): Level => (a === "z" ? b : b === "z"
 
 export const CASES: { a: Level; b: Level; why: string }[] = [
   { a: "1", b: "1", why: "They agree." },
-  { a: "1", b: "0", why: "A short. The simulator can't tell who wins." },
-  { a: "z", b: "1", why: "One has let go." },
-  { a: "z", b: "z", why: "Nobody is driving." },
+  { a: "1", b: "0", why: "They disagree: a short circuit." },
+  { a: "z", b: "1", why: "One is disconnected." },
+  { a: "z", b: "z", why: "Neither drives the wire." },
 ];

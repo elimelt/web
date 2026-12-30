@@ -55,5 +55,5 @@ test("every path of a chart has a drawn line, and every state renders", () => {
   for (const c of [...Object.values(COUNTERS), GCD])
     for (const n of c.nodes) for (const e of n.kind === "test" ? [`${n.id}:yes`, `${n.id}:no`] : [n.id]) assert.ok(c.edges[e], e);
   assert.match(render("first", 4), /as-wait[^>]*>4</);
-  assert.equal(describe(run(COUNTERS.first), 4), "Cycle 4. n = 3? Yes. Waiting for the edge: n ← 4 and S_idle.");
+  assert.equal(describe(run(COUNTERS.first), 4), "Cycle 4. n = 3? Yes. At the edge: n ← 4 and S_idle.");
 });

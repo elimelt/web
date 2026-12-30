@@ -28,21 +28,21 @@ export function step([a, b]: [State, State], { core, op }: Access, withE: boolea
 
   if (op === "load") {
     if (mine !== "I") return done(mine, theirs, ".", false, `${me} may read the line, so nothing leaves the core.`);
-    if (theirs === "M" || theirs === "E") return done("S", "S", "c", true, `${me} waits until ${you}, which may write the line, hands over the data and keeps only the right to read.`);
-    if (theirs === "S") return done("S", "S", "m", false, `${me} waits for the data. Nobody has to give anything up: now both may read.`);
+    if (theirs === "M" || theirs === "E") return done("S", "S", "c", true, `${me} waits until ${you}, which may write the line, hands over the data and keeps only read permission.`);
+    if (theirs === "S") return done("S", "S", "m", false, `${me} waits for the data. No copy has to be invalidated, and now both may read.`);
     return withE
-      ? done("E", "I", "m", false, `${me} waits for the data. No other core has the line, so the right to write comes with it.`)
-      : done("S", "I", "m", false, `${me} waits for the data, and gets the right to read.`);
+      ? done("E", "I", "m", false, `${me} waits for the data. No other core has the line, so it gets write permission too.`)
+      : done("S", "I", "m", false, `${me} waits for the data, and gets read permission.`);
   }
   if (mine === "M") return done("M", "I", ".", false, `${me} may write the line, so nothing leaves the core.`);
-  if (mine === "E") return done("M", "I", ".", false, `${me} may write: it was told that nobody else has the line. Nothing leaves the core.`);
+  if (mine === "E") return done("M", "I", ".", false, `${me} may write, because its copy is the only one. Nothing leaves the core.`);
   if (mine === "S") {
     return theirs === "S"
-      ? done("M", "I", "p", true, `${me} has the data and waits all the same, until ${you} drops its copy.`)
-      : done("M", "I", "p", false, `${me} has the data and is alone with it, but wasn't told so. It waits for the right to write.`);
+      ? done("M", "I", "p", true, `${me} has the data, but waits until ${you}’s copy is invalidated.`)
+      : done("M", "I", "p", false, `${me} has the only copy, but the protocol without E doesn’t record that. It waits for write permission.`);
   }
-  if (theirs === "S") return done("M", "I", "m", true, `${me} waits for the data, and for ${you} to drop its copy.`);
-  if (theirs === "I") return done("M", "I", "m", false, `${me} waits for the data, and gets the right to write with it.`);
+  if (theirs === "S") return done("M", "I", "m", true, `${me} waits for the data, and for ${you}’s copy to be invalidated.`);
+  if (theirs === "I") return done("M", "I", "m", false, `${me} waits for the data, and gets write permission with it.`);
   return done("M", "I", "c", true, `${me} waits until ${you} hands over the data and gives up its copy.`);
 }
 

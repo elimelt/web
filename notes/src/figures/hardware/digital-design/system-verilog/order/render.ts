@@ -2,10 +2,10 @@
 
 import { esc } from "#lib/format.ts";
 import { dot, name, wire } from "../gates/gates.ts";
-import { FROM, isChain, REGS, say, START, wiring, type Block, type Sig } from "./model.ts";
+import { chainOrders, FROM, isChain, REGS, say, START, wiring, type Block, type Sig } from "./model.ts";
 
 export const gripLabel = (b: Block, i: number): string => `${REGS[i]} ${b.ops[i]} ${FROM[i]}, line ${b.order.indexOf(i) + 1} of 3. Arrow keys move it.`;
-const opLabel = (op: string): string => (op === "=" ? "Blocking. Press for <=" : "Nonblocking. Press for =");
+const opLabel = (op: string): string => (op === "=" ? "Blocking. Press to change it to <=" : "Nonblocking. Press to change it to =");
 
 const GRIP = `<svg viewBox="0 0 8 14" aria-hidden="true">${[2, 7, 12].map((y) => `<circle cx="2" cy="${y}" r="1.2"/><circle cx="6" cy="${y}" r="1.2"/>`).join("")}</svg>`;
 
@@ -42,13 +42,14 @@ export function flopsSvg(b: Block): string {
   return out.join("");
 }
 
-export function sayHtml(b: Block, tried: number, chains: number): string {
+export function sayHtml(b: Block): string {
   const done = isChain(wiring(b));
-  return `<span class="${done ? "so-chain" : ""}">${say(wiring(b))}</span> <span class="so-tried">${tried} of 6 orders tried with these operators, ${chains === 0 ? (tried === 1 ? "and it doesn't work" : "none works") : tried === 1 ? "and it works" : chains === tried ? "all work" : chains === 1 ? "1 works" : `${chains} work`}.</span>`;
+  const n = chainOrders(b);
+  return `<span class="${done ? "so-chain" : ""}">${say(wiring(b))}</span> <span class="so-tried">With these operators, ${n === 6 ? "all 6 orders" : `${n} of the 6 orders`} ${n === 1 ? "gives" : "give"} the chain.</span>`;
 }
 
 export const render = (): string => `<div class="so-both"><div class="so-code"><code>always_ff @(posedge clk) begin</code>
 <ol data-part="lines">${linesHtml(START)}</ol>
 <code>end</code></div>
 <svg class="sv-svg" data-part="flops" viewBox="0 14 356 152" role="img" aria-label="The flip-flops the block describes. The sentence below says how they are wired.">${flopsSvg(START)}</svg></div>
-<p data-part="say" aria-live="polite">${sayHtml(START, 1, 0)}</p>`;
+<p data-part="say" aria-live="polite">${sayHtml(START)}</p>`;

@@ -49,5 +49,5 @@ test("every state draws and says something", () => {
     const view: View = { last: c, tried: new Set([key(c.from) + key(c.to)]), all: false };
     assert.doesNotMatch(svg(view, true) + readout(view), /NaN|undefined/);
   }
-  assert.match(render(), /y followed 5 ns later/);
+  assert.match(render(), /All 56 changes.*y never moves later than 5 ns/);
 });

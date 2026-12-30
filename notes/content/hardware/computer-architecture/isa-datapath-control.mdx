@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: A processor is fixed wiring, and an instruction is a setting of its switches. One small loop buys the nine control lines of an RV32I machine, and jamming a line shows what each is for.
+description: "The datapath and the nine control lines of a single-cycle RV32I processor, derived from one compiled loop. Covers the decoder, stuck control lines, the encoding of branch offsets, and single-cycle and multicycle clocks compared on 18 Embench programs."
 sources:
   - title: RISC-V ISA manual source, RV32I chapter (riscv/riscv-isa-manual, src/unpriv/rv32.adoc)
     url: https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc
@@ -30,37 +30,39 @@ sources:
     type: source
 ---
 
-Take `add a1, a0, a1` and `addi a0, a0, 4`. A machine that runs both needs one thing that a machine for either alone does not: a switch in front of the adder, to pick between a register and a number carried in the instruction.
+A processor's datapath contains every part that any of its instructions needs, and its control logic selects the parts that the current instruction uses. For example, `add a1, a0, a1` and `addi a0, a0, 4` can share an adder if a multiplexer in front of it picks either a register or a number carried in the instruction.
 
 <TwoMuxes />
 
-The instruction turns that switch itself. Some of its 32 bits name registers, some may hold a number, and the rest say what kind of instruction it is, which settles how every switch must stand. The whole processor works this way: the wiring is fixed, and an instruction is a setting of its switches.
+Some of an instruction's 32 bits name registers, some may hold a number, and the rest identify the kind of instruction. From the last group the processor derives its **control lines**, which set the multiplexers and enable writes.
 
-## Run a loop and buy what it needs
+<span id="run-a-loop-and-buy-what-it-needs"></span>
 
-Here is a loop that adds up an array, and what clang makes of it for RV32I, the base 32-bit RISC-V instruction set. On entry `a0` holds `p` and `a1` holds `n`.
+## Control lines that each instruction needs
+
+The function below sums an array, and clang compiled it for RV32I, the base 32-bit RISC-V instruction set. On entry `a0` holds `p` and `a1` holds `n`.
 
 <Listing file="isa-datapath-control-experiments/figure/sum.c" lines="6-10" name="sum.c" />
 
 <Listing file="isa-datapath-control-experiments/figure/sum.s" lang="riscv" name="sum.s, clang 18 at -O2" />
 
-The first line needs very little. A register called the PC, or program counter, holds the address of the instruction, and a memory hands over the word stored there. One of the 32 registers is read, here `zero`, which always holds 0. An adder adds the instruction's own number to it, the sum goes into `a2`, and the PC moves on by 4. A machine that did only this would need no switch at all.
+The first instruction needs only fixed wiring. The program counter (PC) holds its address, and instruction memory returns the word stored there. One of the 32 registers is read, here `zero`, which always holds 0. An adder adds the number in the instruction, the sum is written to `a2`, and the PC increases by 4.
 
-The later lines ask for more. In the drawings, `rs1` and `rs2` are the registers an instruction reads, `rd` is the one it writes, and `imm`, for immediate, is the number it carries. The blue name is the control line that sets the switch.
-
-What the branch needs is covered. Work out each switch from the words beside it, then press.
+The figure lists what later instructions add, with the control lines in blue. `rs1` and `rs2` are the registers an instruction reads, `rd` is the one it writes, and `imm`, the immediate, is the number it carries.
 
 <Purchases />
 
-`bne` costs the most because it has two jobs at once: compare `a0` with `a1`, and work out where `loop` is, 12 bytes back from the PC. A separate comparator takes the first job. That leaves the adder free for the second, once a switch can put the PC on its left input.
+`bne` performs two operations in one cycle. A separate comparator compares `a0` with `a1`, while the adder computes the address of `loop`, 12 bytes before the PC.
 
-The last two rows come from around the loop. `sum` ends with a `jalr`, which jumps to the address in `ra` and offers `PC + 4` as its result. A call would keep that result. Here it goes to `zero`, where writes are lost, and the jump is a plain return. The `sw` is in `main`, which stores the answer.
+The `jalr` at the end of `sum` jumps to the address in `ra`. Its result, `PC + 4`, is the return address when `jalr` makes a call. Here it goes to `zero`, which ignores writes. The `sw` is in `main`, which stores the sum.
 
-That makes eight lines. Six choose among inputs, while `RegWEn`, register write enable, and `MemRW` only say whether something is written. The ninth, `BrUn`, has the comparator read its inputs as unsigned numbers, which a loop over an `int` never asks for.
+`RegWEn` (register write enable) and `MemRW` control whether something is written. The other six lines select among inputs. A ninth line, `BrUn`, makes the comparator treat its inputs as unsigned, which a loop over an `int` doesn't need.
 
-## The word is the setting
+<span id="the-word-is-the-setting"></span>
 
-All nine lines leave one block of logic, the decoder. It looks at the instruction word and, for a branch, at the comparator's answer. This is the word for `bne a0, a1, loop`, `0xfeb51ae3`, cut where the decoder cuts it:
+## The decoder
+
+The **decoder** computes all nine lines from the instruction word and, for a branch, the comparator's result. The word for `bne a0, a1, loop` is `0xfeb51ae3`, which has these fields:
 
 ```text
 1111111 01011 01010 001 10101 1100011
@@ -68,84 +70,82 @@ imm     rs2   rs1   f3  imm   opcode
         a1    a0    bne       branch
 ```
 
-The two pieces marked `imm` hold the offset, −12. The opcode says what kind of instruction it is, and most lines depend on it alone. The three bits of `f3` tell relatives apart, such as `bne` from `beq`.
+The two `imm` fields hold the offset, −12. The opcode gives the kind of instruction, and most lines depend on it alone. The three bits of `f3` distinguish variants such as `bne` and `beq`.
 
-Now be the decoder. The settings for `lw` are covered: say each one before you press it.
+The table shows the decoder's output for five instructions. An X marks a line whose value doesn't affect the result.
 
 <DecoderTable />
 
-An X marks a line that may stand either way. `add` takes both numbers from registers, so `BSel` points away from the immediate, and nothing sees what `ImmSel` makes. `bne` only asks whether two numbers are equal, and the answer is the same signed or unsigned. `RegWEn` and `MemRW` never get an X, because a stray write always lands somewhere.
+`ImmSel` is X for `add`, which takes both numbers from registers. `BrUn` is X for `bne`, because equality is the same for signed and unsigned numbers. `RegWEn` and `MemRW` are never X, because an unintended write would change a register or memory.
 
-An X is also a saving. The design tools may fill in 0 or 1, whichever makes the logic smaller, as with a [[karnaugh-maps|don't-care]] on a Karnaugh map. In a decoder for these nine lines, that takes the count from 130 gates to 116.
+Design tools may set each X to 0 or 1, whichever makes the logic smaller, as with a [[karnaugh-maps|don't-care]] on a Karnaugh map. This reduces a decoder for these nine lines from 130 gates to 116.
 
-Rocket, an open RISC-V core, writes its decoder as a table of the same kind, 27 columns wide, with X where nothing listens. Its row for `bne` differs from ours, because Rocket compares in the ALU and has another adder for the target.<Side>[`IDecode.scala`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/IDecode.scala). `BNE` there sets the ALU to `FN_SNE`, "set if not equal". A word that matches no row gets X in every column but the first, `legal`, which is N. The trap that follows throws everything else away. The adder for the target is in [`RocketCore.scala`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/RocketCore.scala#L622).</Side> The instruction set fixes only what `bne` means, and each design buys its own parts for it. [[rtl-reading-lab|The RTL lab]] reads more of that core.
+Rocket, an open RISC-V core covered in [[rtl-reading-lab|the RTL lab]], defines its decoder as a table of the same kind. Its row for `bne` differs from the column above, because Rocket compares in the ALU and computes the target in another adder.<Side>In [`IDecode.scala`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/IDecode.scala), `BNE` sets the ALU to `FN_SNE`, "set if not equal". The adder for the target is in [`RocketCore.scala`](https://github.com/chipsalliance/rocket-chip/blob/55bcad0f59436de98ea510334121de8546b9e9d7/src/main/scala/rocket/RocketCore.scala#L622).</Side>
 
-## Jam one switch
+<span id="jam-one-switch"></span>
 
-Suppose one of those lines breaks. Below, `sum` adds 3, −1, 4 and 1, stored from address 8192 on, while `WBSel` is stuck at ALU: whatever the ALU makes is what gets written back. All 22 instructions still run, and `sum` returns.
+## Effects of a stuck control line
+
+A control line that is stuck at one value directly affects only the instructions that need another value. In the figure, `sum` adds 3, −1, 4 and 1, stored from address 8192 on, and `WBSel` is stuck at ALU.
 
 <JammedDatapath id="machine" />
 
-The cells with a red edge are the instructions that asked for something else. The `jalr` loses nothing, since its result goes to `zero`. Each of the four loads leaves an address in `a3` where a number should be, and `sum` adds up four addresses. It still stops on time, because the two registers that decide that, `a0` and `a1`, never take anything from a load.
+Cells with a red edge are instructions that need a different setting. Each of the four loads writes its address to `a3` instead of the word stored there, so `sum` returns the sum of four addresses instead of 7. The `jalr` loses nothing, because its result goes to `zero`. The loop still ends after four passes, because `a0` and `a1`, which control it, never receive a loaded value.
 
-Any jam can be read this way: find the instructions that wanted something else, and ask what each one loses. How does `sum` end with `RegWEn` stuck at 0, and how with `ASel` stuck at `rs1`? Decide, then press.
+With <Try on="machine" do="RegWEn=0">`RegWEn` stuck at 0</Try>, no register is written, so `a0` never changes and the loop doesn't end. With <Try on="machine" do="ASel=rs1">`ASel` stuck at `rs1`</Try>, the first `bne` computes its target from `a0` instead of the PC, and jumps to an address just below the array, outside the program.
 
-With no register ever written, `a0` stays where it is and the loop never ends. With `ASel` at `rs1`, the first `bne` counts its 12 bytes back from `a0` instead of the PC, and lands just below the array, where there is no program.
+Some faults leave the result correct. With <Try on="machine" do="BrUn=1">`BrUn` stuck at unsigned</Try>, `sum` still returns 7, because 0 and 4 compare the same way signed and unsigned. If `n` were −1, `bge` would read it as 4,294,967,295, and the loop would run past the end of the array.
 
-Some jams cost nothing. <Try on="machine" do="BrUn=1">`BrUn` at unsigned</Try> goes unnoticed here, because 0 and 4 compare the same either way. If `n` were −1, `bge` would read it as 4,294,967,295, and the loop would run off the array.
+With <Try on="machine" do="RegWEn=1@8">`RegWEn` stuck at 1</Try>, `sum` also returns 7, but `s5` and `t3`, which it doesn't use, have changed. A branch has no destination register, and bits 11 to 7, where `rd` would be, hold part of its offset. The register file reads them as a register number: 10101 in `bne` is 21, or `s5`, and 11100 in `bge` is 28, or `t3`.
 
-<Try on="machine" do="RegWEn=1@8">`RegWEn` at 1</Try> returns 7 as well. But two registers have changed, `s5` and `t3`, and the listing mentions neither. Where do they come from?
+The value written there is whatever `WBSel` selects, which the decoder leaves as X for a branch. That X is safe only while `RegWEn` is 0. The calling convention requires a function to preserve `s5`, so this fault could corrupt a value that one of its callers uses.
 
-A branch has no destination, and the bits where one would be, 11 to 7, hold part of its offset. With the write line stuck, the register file takes them for a name. In `bne` they read 10101, which is register 21, or `s5`. In `bge` they read 11100, which is 28, or `t3`.
+<span id="why-a-branch-hides-bit-11-in-bit-7"></span>
 
-What gets written there is whatever `WBSel` lets through, and the decoder had left that line open, because a branch writes nothing. An X is safe only as long as the lines around it work.
+## Immediate encoding in branches and jumps
 
-Neither `sum` nor `main` uses those registers, so nobody notices. But the calling convention says that a function must leave `s5` as it found it. Some caller further up would lose a value, far from the fault.
+`ImmSel` selects one of five ways to assemble an immediate from the instruction word, one for each format. A store (format S) keeps bits 11 to 5 of its immediate at the left end of the word, and bits 4 to 0 where other instructions name `rd`. A branch (format B) keeps bits 12 and 10 to 5 in the first of these fields, and bits 4 to 1 and 11 in the second. Branch targets are always even, so bit 0 is not stored.
 
-## Why a branch hides bit 11 in bit 7
+An alternative layout would keep the store's fields and shift the immediate left by one. Bits 1 to 10 would then each come from one instruction bit in a store and from its neighbor in a branch, so each would need another wire and a wider multiplexer.
 
-`ImmSel` chooses among five ways to gather a number from the word, one for each format. A store keeps bits 11 to 5 of its number at the left end of the word, and bits 4 to 0 where other instructions name `rd`. A branch uses the same two places but fills them with bits 12 and 10 to 5, then 4 to 1 and 11.
-
-A branch target is always even, so bit 0 needn't be stored. The obvious plan is then to keep the store's layout and shift the number left by one. Choose that plan and see what happens to the wires.
+RISC-V leaves those ten bits where the store has them. Only bit 11 moves, into the position that bit 0 doesn't use. <Try on="wires" do="riscv S">The store's wires</Try> and <Try on="wires" do="riscv B">the branch's</Try> differ in that one wire, apart from the sign. `jal` shares positions with `lui` and the loads in the same way.
 
 <ImmediateWires id="wires" />
 
-A shift moves every bit. Bits 1 to 10 would each come from one instruction bit in a store and from its neighbour in a branch, and that takes one more wire and a wider switch for all ten. RISC-V leaves those ten where the store has them.
+This layout takes 37 wires, and <Try on="wires" do="shifted B">the shifted one</Try> takes 65. In gates the counts are 128 and 194. The [manual](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc) gives the saving as "around a factor of 2".
 
-Only bit 11 has to move, into the place that bit 0 no longer needs. <Try on="wires" do="riscv S">The store's wires</Try> and <Try on="wires" do="riscv B">the branch's</Try> differ in that one line, apart from the sign. `jal` borrows from `lui` and the loads in the same way.
+In every format the sign is bit 31, so sign extension can begin before the format is known. The fields that name registers never move, so the registers can be read during decoding.
 
-The [manual](https://github.com/riscv/riscv-isa-manual/blob/b5c67aeee77d1b7c2f5c31c5205f137c72863ade/src/unpriv/rv32.adoc) puts the saving at "around a factor of 2". By this count it is 37 wires against 65, and in gates 128 against 194. The assembler scrambles each offset once, and no hardware has to shift it back.
+<span id="everyone-waits-for-the-load"></span>
 
-Two more choices in the format save time instead of wires. The sign is always bit 31, so extending it can begin before the decoder knows the format. And the register names never move, so the registers can be read while the decoder is still working.
+## The single-cycle clock period
 
-## Everyone waits for the load
-
-This machine finishes one instruction at every tick of its clock, so a tick has to be long enough for the slowest. Follow the black wires in the machine above and add up the parts they pass, with round numbers: 200 ps for a memory or the ALU, 100 ps to read or write a register.
+The machine above is a **single-cycle** design. It finishes one instruction in every clock cycle, so the cycle must be long enough for the slowest one. The figure assumes 200 ps for a memory or the ALU and 100 ps to read or write a register. These are round numbers for illustration.
 
 <ClockPaths clock="long" />
 
-A load uses all five parts one after another, so its 800 ps becomes the [[static-timing-analysis|clock period]]. `add` has its answer after 600 ps and then waits, every time. And 200 ps is generous to memory: a [[caches-virtual-memory|cache]] can answer that fast when it has the word, but main memory can't.
+A load uses all five parts in sequence, so its 800 ps sets the [[static-timing-analysis|clock period]]. A memory access as short as the ALU's delay assumes a [[caches-virtual-memory|cache]] that holds the word, because main memory is slower.
 
-## Short cycles, several of them
+<span id="short-cycles-several-of-them"></span>
 
-The other way is to tick every 200 ps and do one part per tick, with registers between the parts to hold what the next one needs. The decoder becomes a [[algorithmic-state-machines|state machine]], because its lines now depend on the word and on the step. In return, one memory can serve both instructions and data, and the ALU can also add 4 to the PC. That saves a memory and an adder.
+## Multicycle execution
+
+A **multicycle** design performs one part per 200 ps cycle, with registers between the parts to hold what the next one needs. Its decoder is a [[algorithmic-state-machines|state machine]], because the control lines depend on the step as well as the instruction word. One memory can serve both instructions and data, and the ALU can also add 4 to the PC, which saves a memory and an adder.
 
 <ClockPaths clock="short" />
 
-An instruction now takes only the cycles it needs, and still `add` gains nothing: 800 ps, as before. A register step fills half of its cycle and pays for all of it. The branch gets faster, the load gets slower, and the rest stay where they were.
+Compared with the single-cycle design, branches become faster and loads slower. The others still take 800 ps, because reading or writing a register occupies a whole cycle and uses half of it.
 
-Loads take 5 cycles, conditional branches 3 and the rest 4. The average is therefore 4, plus the share of loads, minus the share of branches. At exactly 4 the two machines tie, so short cycles win where branches outnumber loads. Guess for how many of 18 real programs that is. They come from the Embench suite.<Side>Compiled for RV32IM. RV32I alone has no multiplication, and without it the same programs run 1.46 times as many instructions at the median, and 25.3 times at worst.</Side>
+Loads take 5 cycles, conditional branches 3 and other instructions 4. The average number of cycles per instruction is therefore 4, plus the share of loads, minus the share of branches. The multicycle design is faster when this is below 4, which means that a program runs more conditional branches than loads. This holds for only four of 18 programs from the Embench suite, and none gains more than about 4%.
 
 <LoadsBranches id="mix" />
 
-Only four gain, and none by more than about 4%, because most programs load more often than they branch.
+Programs in the shaded region are faster on the multicycle design. Faster registers shrink that region, because they shorten the single cycle, while the short cycle still has to fit a memory or the ALU. At <Try on="mix" do="80">80 ps</Try> per register access the single cycle takes 760 ps, and no program is faster on the multicycle design. At <Try on="mix" do="125">125 ps</Try> all of them are. Dividing the work into cycles is most effective when the parts take equal time, because the longest part sets the cycle.
 
-Faster registers don't help the short cycles. They shorten the long clock, while the short one still has to fit a memory or the ALU. At <Try on="mix" do="80">80 ps</Try> the long clock is down to 760 ps, and no program gains from short cycles. At <Try on="mix" do="125">125 ps</Try> all of them do. Cutting the work into cycles pays when the pieces are equal, because the longest piece sets the cycle for all.
-
-Look at the bars once more. In each short cycle one part works on the instruction, and the others wait for it to arrive. Giving them the next instructions in the meantime is [[pipelining-hazards-branch-prediction|pipelining]]. It needs both of the saved parts back, because one instruction is then fetched while others load and add.
+In each short cycle one part works and the others are idle. [[pipelining-hazards-branch-prediction|Pipelining]] uses the idle parts for the next instructions, but needs the second memory and the extra adder again, because one instruction is fetched while others load and add.
 
 <details>
-<summary>The other instructions, as settings</summary>
+<summary>Control settings of the other instructions</summary>
 
 | Instruction | What it does | Settings that differ from `addi` |
 |---|---|---|
@@ -157,23 +157,16 @@ Look at the bars once more. In each short cycle one part works on the instructio
 | `lb`, `lh`, `lbu`, `lhu` | load 1 or 2 bytes | as `lw`; then pick the bytes and extend them |
 | `sb`, `sh` | store 1 or 2 bytes | as `sw`; only those bytes are written |
 
-`sub` and `sra` differ from `add` and `srl` in bit 30 of the word. `addi` has no such twin, because its bit 30 belongs to the number. The decoder must therefore look at the opcode before it believes bit 30.
+`sub` and `sra` differ from `add` and `srl` in bit 30 of the word. In `addi`, bit 30 belongs to the number, so the decoder must check the opcode before it interprets that bit.
 
-A trap, for an illegal word or an interrupt, is one more input to the switch in front of the PC. The machine saves the PC in `mepc` and the reason in `mcause`, and goes on at the address in `mtvec`. `mret` goes back and restores the [[kernel-abstraction|privilege mode]]. In a machine that has several instructions under way, [[out-of-order-execution|stopping cleanly]] is harder.
+A trap, for an illegal word or an interrupt, adds one more input to the multiplexer in front of the PC. The machine saves the PC in `mepc` and the reason in `mcause`, and continues at the address in `mtvec`. `mret` returns and restores the [[kernel-abstraction|privilege mode]]. With several instructions in progress, [[out-of-order-execution|precise traps]] are harder to implement.
 
 </details>
 
 <details>
-<summary>Three words put together by hand</summary>
+<summary>Two instructions encoded by hand</summary>
 
-`add x5, x6, x7` has opcode 0110011, `rd` 00101, `rs1` 00110, `rs2` 00111, and zeros in both function fields:
-
-```text
-0000000 00111 00110 000 00101 0110011
-= 0x007302b3
-```
-
-`addi x5, x6, -1` puts twelve ones, −1, where `add` has a function field and `rs2`:
+`addi x5, x6, -1` starts with its immediate, twelve ones for −1. The registers follow, `rs1` as 00110 and `rd` as 00101, on either side of the function field:
 
 ```text
 111111111111  00110 000 00101 0010011
@@ -187,19 +180,17 @@ A trap, for an illegal word or an interrupt, is one more input to the switch in 
 = 0xfe628ce3
 ```
 
-All three agree with `llvm-mc -triple=riscv32 -show-encoding`.
+Both agree with `llvm-mc -triple=riscv32 -show-encoding`.
 
 </details>
 
 <details>
-<summary>How the numbers were made</summary>
+<summary>How the numbers were obtained</summary>
 
-**The machine.** Its model runs in the page. It matches the [Unicorn](https://github.com/unicorn-engine/unicorn) emulator after each of the 36 instructions of the whole program and on 518 random ones that cover 37 instructions of RV32I, all but `fence`, `ecall` and `ebreak`. Every jammed run ends as it does in [a second machine](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/figure/jammed.py), written separately in Python. An open line carries its first setting: I, signed, `rs1`, ALU.
+**The machine.** The figure's model matches the [Unicorn](https://github.com/unicorn-engine/unicorn) emulator after each of the 36 instructions of the whole program and on 518 random ones that cover 37 instructions of RV32I, all but `fence`, `ecall` and `ebreak`. Every run with a stuck line ends as it does in [a second machine](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/figure/jammed.py), written separately in Python. A line that the decoder leaves as X carries its first setting: I, signed, `rs1`, ALU.
 
-**Gates.** AND, OR and NOT cells after `yosys` 0.33 with `abc`, from [these files](https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/gates). The decoder covers the same 37 instructions and doesn't check for illegal words. The wire count leaves out the sign's wires, which are the same in both layouts.
+**Gates.** AND, OR and NOT cells after `yosys` 0.33 with `abc`, from [these files](https://github.com/elimelt/web/tree/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/gates). The decoder covers the same 37 instructions and doesn't check for illegal words.
 
-**The 18 programs.** All of [Embench-IoT](https://github.com/embench/embench-iot/tree/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70) but wikisort, which needs floating point in software. Built with clang 18.1.3 at `-O2`, with `memcpy` and its like copying one byte at a time, which adds loads and stores. Each program's own check of its result passed, and [`mix.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness/mix.py) counted every instruction of the timed part in Unicorn. Jumps, multiplications and divisions are taken as 4 cycles, which flatters a divider. Loads are 0.2% to 61% of the instructions, median 18%, and conditional branches 2% to 38%, median 11%. That gives 3.84 to 4.23 cycles per instruction, median 4.04.
-
-The delays are round numbers for the argument, not measurements.
+**The 18 programs.** All of [Embench-IoT](https://github.com/embench/embench-iot/tree/09c2ed8c3b7008c95d08b038de4a3f6dc103ed70) except wikisort, which needs floating point in software. They were built for RV32IM with clang 18.1.3 at `-O2`, with `memcpy` and similar functions copying one byte at a time, which adds loads and stores. [`mix.py`](https://github.com/elimelt/web/blob/main/notes/content/hardware/computer-architecture/isa-datapath-control-experiments/harness/mix.py) counted every instruction of the timed part in Unicorn. Jumps, multiplications and divisions are counted as 4 cycles, which is optimistic for a divider. The multicycle design takes 3.84 to 4.23 cycles per instruction, median 4.04.
 
 </details>

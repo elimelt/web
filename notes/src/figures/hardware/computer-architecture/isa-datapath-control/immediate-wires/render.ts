@@ -46,7 +46,7 @@ export const tally = (layout: Layout): string => `<b>${wires(layout).length}</b>
 export function render(): string {
   return `<div class="iw-pick"><fieldset><legend>Branch and jump offsets</legend>${radio("iw-layout", "riscv", "as in RISC-V", true, false)}${radio("iw-layout", "shifted", "shifted left by one", false, false)}</fieldset>
 <fieldset><legend>ImmSel</legend>${FORMATS.map((f) => radio("iw-format", f, f, f === "B", false)).join("")}</fieldset></div>
-<p class="iw-row">Sources each immediate bit must choose from</p>
+<p class="iw-row">Sources of each immediate bit, one bar per source</p>
 <div data-part="picture">${picture("riscv", "B")}</div>
 <p class="iw-row">Bits of the instruction <span data-part="words">In blue: ${WORDS.B}</span></p>
 <p class="iw-tally" data-part="tally" aria-live="polite">${tally("riscv")}</p>`;

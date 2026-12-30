@@ -65,11 +65,11 @@ export const draw = (h: number): string => drawing(h, WIDE) + drawing(h, PHONE);
 
 export function readout(h: number): string {
   const n = piles(h).length;
-  return `${n} pile${n === 1 ? "" : "s"}. Always guessing ${n === 1 ? "the" : "each pile's"} majority is wrong <b>${share(bestGuessWrong(h))}</b> of the time. A 2-bit counter${n === 1 ? "" : " for each"}, learning as it goes: <b>${share(counterWrong(h))}</b>.`;
+  return `${n} group${n === 1 ? "" : "s"}. Mispredicted when the prediction is ${n === 1 ? "the" : "each group's"} majority: <b>${share(bestGuessWrong(h))}</b>. With a 2-bit counter${n === 1 ? "" : " per group"}: <b>${share(counterWrong(h))}</b>.`;
 }
 
 export function render(): string {
-  return `<form><fieldset disabled><legend>Outcomes remembered</legend>${Array.from({ length: LONGEST + 1 }, (_, h) => `<label><input type="radio" name="h" value="${h}"${h === OPENING ? " checked" : ""}><span>${h}</span></label>`).join("")}</fieldset></form>
+  return `<form><fieldset disabled><legend>Outcomes in the history</legend>${Array.from({ length: LONGEST + 1 }, (_, h) => `<label><input type="radio" name="h" value="${h}"${h === OPENING ? " checked" : ""}><span>${h}</span></label>`).join("")}</fieldset></form>
 <p class="pl-readout" data-part="readout" aria-live="polite">${readout(OPENING)}</p>
 <div data-part="chart">${draw(OPENING)}</div>
 <p class="pl-key"><i class="pl-literal"></i> literal <i class="pl-match"></i> match <i class="pl-both"></i> solid: the minority. Column width: how many of the ${count(RUNS)} runs had that history. T taken, N not taken.</p>`;

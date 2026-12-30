@@ -8,7 +8,7 @@ export const MAX_RUNS = 40;
 export const MACHINES = {
   settles: { name: "slows, then settles", time: (k: number) => 1 + 0.12 * (1 - Math.exp(-k / 8)) },
   steady: { name: "slows steadily", time: (k: number) => 1 + 0.003 * k },
-  stumbles: { name: "stumbles on every fourth run", time: (k: number) => (k % 4 === 0 ? 1.1 : 1) },
+  stumbles: { name: "one slow run in four", time: (k: number) => (k % 4 === 0 ? 1.1 : 1) },
 } as const;
 export type Machine = keyof typeof MACHINES;
 

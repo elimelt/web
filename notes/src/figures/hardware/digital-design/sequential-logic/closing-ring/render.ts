@@ -61,16 +61,16 @@ export function scene(r: Run, t: number): string {
     const cx = x + GATE / 2 + 2;
     const y = open ? Y : Y + 12;
     const gate = inverted ? `<path class="cr-line" d="M${cx - 6} 17H${cx + 6}L${cx} 28Z"/><circle class="cr-line cr-bubble" cx="${cx}" cy="30.5" r="2.5"/>` : "";
-    return `<path class="cr-clock" d="M${cx} 9V${inverted ? 17 : y - 4}${inverted ? `M${cx} 33V${y - 4}` : ""}"/>${gate}<text x="${cx + 10}" y="28" class="cr-door">${open ? "open" : "shut"}</text>`;
+    return `<path class="cr-clock" d="M${cx} 9V${inverted ? 17 : y - 4}${inverted ? `M${cx} 33V${y - 4}` : ""}"/>${gate}<text x="${cx + 10}" y="28" class="cr-door">${open ? "transparent" : "closed"}</text>`;
   };
-  return `<svg viewBox="0 0 ${W} 122" role="img" aria-label="First door ${shut ? "shut" : "open"}, second door ${clk ? "open" : "shut"}">
+  return `<svg viewBox="0 0 ${W} 122" role="img" aria-label="First latch ${shut ? "closed" : "transparent"}, second latch ${clk ? "transparent" : "closed"}">
 <path class="cr-clock" d="M57 9H${x2 + GATE / 2 + 2}"/>
 <text x="0" y="13">Clock = ${clk ? 1 : 0}</text>
 ${lead(x1, !shut, true)}${lead(x2, clk, false)}
 ${wire(r, t, "d", `M16 ${Y}H${x1 - 3}`)}<text x="2" y="${Y + 4}" class="cr-name">D</text>
 ${wire(r, t, "mf", `M${end1} ${Y}H${x2 - 3}`)}
-${ring(r, t, x1, ["in1", "m", "mi", "mf"], shut, "first ring")}
-${ring(r, t, x2, ["in2", "s", "si", "sf"], !clk, "second ring")}
+${ring(r, t, x1, ["in1", "m", "mi", "mf"], shut, "first latch")}
+${ring(r, t, x2, ["in2", "s", "si", "sf"], !clk, "second latch")}
 ${wire(r, t, "sf", `M${end2} ${Y}H${W - 20}`)}<text x="${W - 15}" y="${Y + 4}" class="cr-name">Q</text>
 </svg>`;
 }
@@ -95,7 +95,7 @@ const axis = (t: number): string => {
 
 export const waves = (r: Run, t: number) => ({
   top: wave(r, "clk", "Clock", t) + wave(r, "d", "D", t),
-  rest: wave(r, "mf", "First ring", t) + wave(r, "sf", "Q", t) + axis(t),
+  rest: wave(r, "mf", "First latch", t) + wave(r, "sf", "Q", t) + axis(t),
 });
 
 const units = (v: number) => `${v} ${v === 1 ? "gate delay" : "gate delays"}`;
@@ -118,5 +118,5 @@ export function render(): string {
 <div class="cr-row"><span class="cr-label">Move D</span><input type="range" name="x" aria-label="When D changes, in gate delays after the clock edge" min="${FROM / UNIT}" max="${LATEST / UNIT}" step="0.25" value="${START.x / UNIT}" style="--from:${pct(FROM)}%;--to:${pct(LATEST)}%" disabled></div>
 <div data-part="rest">${w.rest}</div>
 <p class="cr-readout" data-part="readout" aria-live="polite">${readout(r)}</p>
-<p class="cr-key"><i class="cr-new"></i> D’s new value <i class="cr-old"></i> the old one <span>Time in gate delays after the clock edge. The upper slider picks the moment drawn above.</span></p>`;
+<p class="cr-key"><i class="cr-new"></i> D’s new value <i class="cr-old"></i> the old value <span>Time in gate delays after the clock edge. The upper slider picks the moment drawn above.</span></p>`;
 }
