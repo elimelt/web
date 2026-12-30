@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { COST, FETCH, HOLD, MODES, RING, ROW, SHOWN, SOCKET, STEPS, at, perSecond, rateAt, run, stepAt } from "./model.ts";
+import type { Mode } from "./model.ts";
 import measured from "./measured.json" with { type: "json" };
 import { TOP, curve, dots, got, names, places, render, rows, say, shares, table } from "./render.ts";
 
@@ -56,8 +57,10 @@ test("the drawing holds what the text says", () => {
   assert.equal(say("poll", stepAt(316000)), "Of 316,000 packets a second, the program gets 211,000.");
   assert.equal(say("poll", STEPS), "Of 1,000,000 packets a second, the program gets 126,000.");
   assert.equal(say("ask", STEPS), "Of 1,000,000 packets a second, the program gets 400,000.");
-  const mid = at("poll", stepAt(56000)).busy, top = at("poll", STEPS).busy;
-  assert.ok(mid.interrupt > 2 * mid.program);
+  const mid = at("poll", stepAt(20000)).busy, waits = at("hold", stepAt(20000)), top = at("poll", STEPS).busy;
+  near(mid.interrupt, 3 * mid.program, 0.15, "interrupts at 20,000");
+  near(waits.busy.interrupt, 0.55 * mid.interrupt, 0.05, "what the card's wait saves");
+  assert.deepEqual([at("poll", stepAt(20000)).wait, waits.wait].map(Math.round), [16, 61]);
   near(top.interrupt, 1 / 3, 0.03, "interrupts at a million");
   near(top.kernel + top.waste, 0.4, 0.02, "the kernel's work at a million");
   assert.ok(top.waste > 5 * top.kernel);
@@ -95,8 +98,22 @@ test("a card never interrupts more often than packets come", () => {
   assert.match(table("poll", stepAt(56000)), /<td class="iq-cell">29,000.*<td class="iq-cell">56,000</);
 });
 
-test("names at the right end stand clear of each other", () => {
-  assert.ok(got("hold", STEPS) - got("poll", STEPS) > 0.2 * TOP);
+test("on a phone, no name lies on a line", () => {
+  // The plot is about 293 by 192 px there.
+  const px = (step: number) => (step / STEPS) * 293, py = (n: number) => 192 * (1 - Math.min(n, TOP) / TOP);
+  const WIDE: Record<string, number> = { "one per packet": 85, "off for the kernel": 95, "card waits 50 µs": 94, "off for the program": 108 };
+  const MOVE: Record<string, [number, number]> = { above: [0, -19.2], under: [0, 13.2], beside: [-9.6, -6] };
+  for (const shown of [["each", "poll", "hold"], ["poll", "ask"]] as Mode[][])
+    for (const m of shown) {
+      const [, side, left, top, word] = names([m]).match(/iq-(above|under|beside)" style="left:([\d.]+)%;top:([\d.]+)%">([^<]+)/)!;
+      const right = 2.93 * Number(left) + MOVE[side][0], from = right - WIDE[word], up = 1.92 * Number(top) + MOVE[side][1];
+      for (const line of shown)
+        for (let s = 0; s < STEPS; s++)
+          for (let k = 0; k < 1; k += 0.1) {
+            const at = px(s + k), h = py(got(line, s) * (1 - k) + got(line, s + 1) * k);
+            assert.ok(at < from || at > right || h < up || h > up + 12, `${word} lies on ${line} at ${s}`);
+          }
+    }
   assert.equal(names(["each", "poll", "hold"]).match(/<span/g)!.length, 3);
   assert.equal(dots("each", STEPS), "");
 });
