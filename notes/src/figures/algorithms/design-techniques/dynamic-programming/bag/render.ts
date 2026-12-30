@@ -34,7 +34,7 @@ export function scoreHtml(weights: number[]): string {
 export function render(): string {
   const ticks = [W, 50, 40, 30, 20, 10, 0].map((t) => `<span style="left:${((x(t) / COL / (W + 1)) * 100).toFixed(2)}%">${t}</span>`).join("");
   const items = WEIGHTS.map((w, i) => `<label><span>Item ${i + 1}</span><input type="number" name="w${i}" min="1" max="${W}" step="1" value="${w}" inputmode="numeric" autocomplete="off" aria-label="Weight of item ${i + 1} in kilos" disabled></label>`).join("");
-  return `<div class="bg-head"><span>Weight, kg</span><span>Space left in the bag, kg</span><span class="bg-ticks" aria-hidden="true">${ticks}</span></div>
+  return `<div class="bg-head"><span>Weight, kg</span><span>Space left, kg</span><span class="bg-ticks" aria-hidden="true">${ticks}</span></div>
 <div class="bg-main"><div class="bg-items">${items}</div>
 <svg data-part="paths" viewBox="0 0 ${(W + 1) * COL} ${WEIGHTS.length * ROW + MARK}" preserveAspectRatio="none" role="img" aria-label="After each item, every amount of space that can be left, joined by the decisions that lead there">${svgHtml(WEIGHTS)}</svg></div>
 <p class="bg-foot" data-part="score" aria-live="polite">${scoreHtml(WEIGHTS)}</p>`;
