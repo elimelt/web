@@ -55,7 +55,7 @@ A zigzag assignment gives every GPU the same work by pairing the first slice of 
 
 The work grows by a constant amount from each slice to the next, so the two slices of every pair add up to the same work. Of the 105 ways to assign eight slices in pairs, <Try on="deal" do="ABCDDCBA">zigzag</Try> is the only balanced one. With $2N$ slices it works for any number of GPUs.
 
-With one slice each, in order, the GPU that holds the end of the sequence takes $2 - 1/N$ times as long as an equal split. On 8 GPUs attention then runs at 53% of its balanced speed. An [open-source implementation](https://github.com/zhuzilin/ring-flash-attention#performance-summary) reached 54% on 8 H800s with the slices in order, and 90% with zigzag.
+With one slice each, in order, the GPU that holds the end of the sequence takes $2 - 1/N$ times as long as an equal split. On 8 GPUs attention then runs at 53% of its balanced speed. An [open-source implementation](https://github.com/zhuzilin/ring-flash-attention#performance-summary) reached 54% of eight times one GPU's speed on 8 H800s with the slices in order, and 90% with zigzag.
 
 The [rotary encoding](/ml/serving-systems/transformers#rotary-positional-encoding) of queries and keys must still use each token's position in the original sequence.
 
@@ -91,7 +91,7 @@ The next table is for the notes of this site, packed into sequences of 65,536 to
 
 Each token's query needs the keys and values of all tokens before it, and most of them are on other GPUs. They can arrive in parts, because the outputs of attention over separate groups of keys can be [[ml/serving-systems/attention-kernels|merged exactly]].
 
-In **ring attention**, every GPU computes with the keys and values it holds while it sends them to the next GPU and receives the previous one's. After $N - 1$ transfers every query has been compared with every key. A GPU needs memory for at most two GPUs' keys and values. A GPU gets its next keys only after its neighbour has started on them, so a GPU with more work delays those behind it. For the documents above, zigzag on 16 GPUs then takes 1.93 times as long as an equal split instead of 1.64.
+In **ring attention**, every GPU computes with the keys and values it holds while it sends them to the next GPU and receives the previous one's. After $N - 1$ transfers every query has been compared with every key. A GPU needs memory for at most two GPUs' keys and values. A GPU gets its next keys only after its neighbour has started on them, so a GPU with more work delays those behind it. For this site's notes, zigzag on 16 GPUs then takes 1.93 times as long as an equal split instead of 1.64.
 
 An **all-gather** sends the same bytes in one operation. Every GPU first receives all of the layer's keys and values and needs memory for them. The GPUs then compute independently and wait for the slowest once, at the end.
 
@@ -117,7 +117,7 @@ The number of key heads also limits Ulysses. Llama 3 8B has eight, and [DeepSpee
 
 For its longest sequences, [Llama 3 405B](https://arxiv.org/abs/2407.21783) split the heads of each layer over 8 GPUs, which is [[ml/training-systems/distributed/tensor-and-sequence-parallelism|tensor parallelism]], and each sequence of 131,072 tokens over 16 such groups (Table 4). The model has eight key heads, so every GPU had one. Ulysses would have had to send it whole to all 16 GPUs, as an all-gather does, and the queries and outputs too, for twice the bytes.
 
-In a ring, the keys and values could have arrived during the computation. This requires at most 2,473 tokens per GPU (derived in the first fold), and each had 8,192. The authors used an all-gather, which has to finish before the computation starts.
+In a ring, the keys and values could have arrived during the computation. Over a 50 GB/s network, 2,473 tokens per GPU are enough for this even at an H100's peak speed (derived in the first fold), and each GPU had 8,192. The authors used an all-gather, which has to finish before the computation starts.
 
 Waiting for it adds about 6% to the layer's forward pass. If each group of 8 fills a machine, every GPU has its own 50 GB/s network adapter, and receives 60 MiB per layer in 1.3 ms. The forward pass takes 20 ms at 55% of an H100's peak speed.<Side>Calculated from the published sizes, without the masked pairs. With them the forward pass takes 28 ms. The paper only calls the overhead negligible.</Side> With a key head for every query head, the wait would be 16 times as long and double the forward pass.
 
@@ -134,7 +134,7 @@ PyTorch also [uses an all-gather by default](https://github.com/pytorch/pytorch/
 | 262,144 | 8, in one machine | 36% | 33% |
 | 1 million | 32 | 12% | 26% |
 
-The developers point to the ring's 31 transfers, against one for an all-gather. The ring took 7.8 seconds longer for each layer, and sending its bytes at 50 GB/s would take 0.34 seconds.
+The developers point to the ring's 31 transfers, against one for an all-gather. By calculation from the reported speeds, a training step with a million tokens took 7.8 seconds longer per layer with the ring. Sending all of the ring's bytes for a layer at 50 GB/s would take 0.34 seconds.
 
 <details>
 <summary>When a ring's transfers fit within the computation</summary>
@@ -192,7 +192,7 @@ One reduce-scatter can then add up the gradients and leave each GPU with those o
 
 The code is in [`context-parallelism/`](context-parallelism/README.txt). No GPU was used.
 
-**Exactness.** Four processes ran the ring, the all-gather and Ulysses on 1,024 tokens, with 8 query heads and 4 key heads, under causal and document masks. Outputs and the gradients of Q, K and V differ from attention in a single process by at most $2 \times 10^{-14}$ in FP64, and those of Ulysses are identical. Run with PyTorch 2.16.0 in December 2026.
+**Exactness.** Four processes ran the ring, the all-gather and Ulysses on 1,024 tokens, with 8 query heads and 4 key heads of size 16, under causal and document masks. Outputs and the gradients of Q, K and V differ from attention in a single process by at most $2 \times 10^{-14}$ in FP64, and those of Ulysses are identical. Run with PyTorch 2.16.0 in December 2026.
 
 **Bytes.** Each process received 786,432 bytes in the forward pass with a ring or an all-gather and 589,824 with Ulysses.
 
