@@ -112,5 +112,5 @@ export function render(): string {
 <div class="ts-ticks" aria-hidden="true">${ticks}</div>
 <p class="ts-shares" data-part="shares" aria-live="polite">${sharesHtml(s)}</p>
 <div class="ts-strip" data-part="strip" aria-hidden="true">${stripHtml(every, COSTS[cost])}</div>
-<p class="ts-note">Simulated with 419 interruptions at random moments in 54 days. The lines are expected values, and the dot is this run. The strip shows its first day, four hours to a row. Restarts take no time.</p>`;
+<p class="ts-note">Simulated with 419 interruptions at random moments in 54 days. The lines are expected values, and the dot is the simulated run. The strip shows its first day, four hours to a row. Restarts take no time.</p>`;
 }
