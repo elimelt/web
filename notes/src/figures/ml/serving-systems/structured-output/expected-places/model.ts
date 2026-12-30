@@ -1,5 +1,5 @@
 // 1,269 places in the Go blog, each with P(L), the probability the model gave
-// to the allowed words, and who picked the author's word (places.py).
+// to the allowed words, and whose likeliest word is the author's (places.py).
 
 export interface Data { expected: number[]; right: string }
 /** Who was right at a place. */

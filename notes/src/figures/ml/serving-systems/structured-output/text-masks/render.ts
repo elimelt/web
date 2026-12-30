@@ -17,7 +17,7 @@ export function stripHtml(s: Shown, at: number): string {
     const m = s.masks[state] as Mask | undefined;
     const fresh = s.states[i - 1] !== state;
     const label = `${i ? `After ${chars.slice(0, i).join("")}` : "At the start"}: state ${state}${m ? `, ${count(m.count)} tokens allowed` : ""}`;
-    return `<button type="button" name="at" value="${i}" aria-pressed="${i === at}" aria-label="${esc(label)}"${state === lit ? " data-same" : ""} disabled><span class="tm-count">${fresh && m ? count(m.count) : ""}</span><i style="height:${m ? barHeight(m.count) : 0}"></i><b>${i ? glyph(chars[i - 1]) : "start"}</b><small>${state}</small></button>`;
+    return `<button type="button" name="at" value="${i}" aria-pressed="${i === at}" aria-label="${esc(label)}"${state === lit ? " data-same" : ""} disabled><span class="tm-count">${fresh && m ? (m.count || !s.ends.includes(state) ? count(m.count) : "end") : ""}</span><i style="height:${m ? barHeight(m.count) : 0}"></i><b>${i ? glyph(chars[i - 1]) : "start"}</b><small>${state}</small></button>`;
   });
   const dead = chars.slice(s.states.length - 1).map((ch) => `<span class="tm-dead"><b>${glyph(ch)}</b></span>`);
   return [...cells, ...dead].join("");
@@ -37,7 +37,7 @@ export function tallyHtml(s: Shown): string {
   const taken = s.states.length - 1;
   const used = new Set(s.states).size;
   const wrong = taken < chars ? `<span class="tm-wrong">The pattern has no place for “${glyph([...s.text][taken])}” after character ${taken}, so no token could have written it.</span> ` : "";
-  return `${wrong}${count(taken)} character${taken === 1 ? "" : "s"}, <b>${used} mask${used === 1 ? "" : "s"}</b>. The pattern has ${s.size} states, so no text will ever need more than ${s.size}.`;
+  return `${wrong}${count(taken)} character${taken === 1 ? "" : "s"}, <b>${used} state${used === 1 ? "" : "s"}</b>, each with one mask. The pattern has ${s.size} states, so no text will ever need more masks than that.`;
 }
 
 export function render(s: Shown, at: number): string {

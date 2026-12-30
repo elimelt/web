@@ -85,7 +85,7 @@ export function labelsHtml(d: Drawing, t: Mix): string {
   for (const { branch: b, y, leaves } of rows) {
     out.push(
       `<li class="tq-node" style="top:${y}rem"><b>${piece(b.piece)}</b><span>${percent(b.p)} × <i>${exact ? chance(b.c) : "yes"}</i></span></li>`,
-      ...leaves.map(({ leaf: l, y: at }) => `<li class="tq-leaf" style="top:${at}rem">${l.rest.length ? `<span class="tq-rest">${l.rest.map(piece).join("·")}</span>` : ""}<b>${esc(l.word)}</b> <output>${share(l)}</output></li>`),
+      ...leaves.map(({ leaf: l, y: at }) => `<li class="tq-leaf" style="top:${at}rem">${l.rest.length ? `<span class="tq-rest">then ${l.rest.map(piece).join(" ")}</span>` : ""}<b>${esc(l.word)}</b> <output>${share(l)}</output></li>`),
     );
   }
   if (other !== null) out.push(`<li class="tq-leaf tq-other" style="top:${other}rem">others <output>${share(d.other)}</output></li>`);
@@ -113,8 +113,8 @@ export function render(drawings: Drawing[], at = 0): string {
   return `<div class="tq-places" role="group" aria-label="Four places in the Go blog">${places}</div>
 <p class="tq-ctx" data-part="ctx">${sentence(d)}</p>
 <div class="tq-ask" role="group" aria-label="What is asked of each token">${questions}</div>
-<p class="tq-heads"><span>next token (␣ begins a word)<small>model’s own probability × answer</small></span><span>word<small>share of output</small></span></p>
-<div class="tq-tree" data-part="tree" style="height:${height(d)}"><div data-part="branches">${branchesSvg(d, 0)}</div><ul data-part="labels">${labelsHtml(d, 0)}</ul></div>
+<p class="tq-heads"><span>next token (␣ begins a word)<small>model’s own probability × answer</small></span><span>word<small>share, rescaled</small></span></p>
+<div class="tq-tree" data-part="tree" style="height:${height(d)}"><div data-part="branches">${branchesSvg(d, 0)}</div><ul class="tq-labels" data-part="labels">${labelsHtml(d, 0)}</ul></div>
 <p class="tq-result" data-part="result" aria-live="polite">${resultHtml(d, 0)}</p>`;
 }
 

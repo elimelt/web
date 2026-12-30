@@ -11,10 +11,10 @@ const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} $
 
 test("places.json is one line per place of distortion-prompts.json", () => {
   const { expected, right } = read("places.json");
-  const p = read("distortion-prompts.json") as { PL: number; word: string; greedy: string; exact_argmax: string }[];
+  const p = read("distortion-prompts.json") as { PL: number; word: string; masked_argmax: string; exact_argmax: string }[];
   assert.equal(expected.length, 1269);
   assert.equal(right.length, 1269);
-  const code = (x: (typeof p)[number]) => Number(x.greedy === x.word) + 2 * Number(x.exact_argmax === x.word);
+  const code = (x: (typeof p)[number]) => Number(x.masked_argmax === x.word) + 2 * Number(x.exact_argmax === x.word);
   for (const k of [0, 1, 2, 3]) assert.equal([...right].filter((c) => Number(c) === k).length, p.filter((x) => code(x) === k).length);
   assert.deepEqual(expected, p.map((x) => Number(x.PL.toPrecision(3))).sort((a, b) => a - b));
 });
@@ -25,14 +25,14 @@ test("the cuts at 1% and 10% agree with distortion.json", () => {
   near(edge(40), 0.1);
   const [low] = split(B, 30);
   assert.equal(low.places, by["0-0.01"].n);
-  near(low.filter, by["0-0.01"].greedy_acc);
+  near(low.filter, by["0-0.01"].masked_argmax_acc);
   near(low.exact, by["0-0.01"].exact_argmax_acc);
   const [, high] = split(B, 40);
   assert.equal(high.places, by["0.1-0.5"].n + by["0.5-1.01"].n);
   const all = read("distortion.json").all;
   const [none, whole] = split(B, 0);
   assert.equal(none.places, 0);
-  near(whole.filter, all.greedy_acc);
+  near(whole.filter, all.masked_argmax_acc);
   near(whole.exact, all.exact_argmax_acc);
 });
 

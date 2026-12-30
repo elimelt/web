@@ -6,8 +6,10 @@ import { BINS, BOTH, EXACT, FILTER, NEITHER, bins, edge, split, type Side } from
 
 export const B = bins(data);
 const TALL = Math.max(...B.map((b) => b.reduce((s, x) => s + x, 0)));
-/** Bottom to top: the filter alone wrong or alone right is what the figure is about. */
-const ORDER: [number, string][] = [[EXACT, "ep-exact"], [FILTER, "ep-filter"], [BOTH, "ep-both"], [NEITHER, "ep-neither"]];
+/** Bottom to top: the places where only one of the two is right are what the figure is about. */
+const ORDER: [number[], string][] = [[[EXACT], "ep-exact"], [[FILTER], "ep-filter"], [[BOTH, NEITHER], "ep-same"]];
+/** A line to read the height of the columns by. */
+const MARK = 40;
 export const START = 40;
 
 const pc = (x: number): string => `${Math.round(x * 100)}`;
@@ -16,10 +18,11 @@ export const probability = (p: number): string => (p >= 0.095 ? `${Math.round(p 
 function barsSvg(): string {
   const out = B.map((b, i) => {
     let y = TALL;
-    return ORDER.map(([k, cls]) => {
-      if (!b[k]) return "";
-      y -= b[k];
-      return `<rect class="${cls}" x="${i + 0.06}" y="${y}" width="0.88" height="${b[k]}"/>`;
+    return ORDER.map(([kinds, cls]) => {
+      const n = kinds.reduce((s, k) => s + b[k], 0);
+      if (!n) return "";
+      y -= n;
+      return `<rect class="${cls}" x="${i + 0.06}" y="${y}" width="0.88" height="${n}"/>`;
     }).join("");
   }).join("");
   return `<svg viewBox="0 0 ${BINS} ${TALL}" preserveAspectRatio="none" aria-hidden="true">${out}</svg>`;
@@ -39,8 +42,8 @@ export function sidesHtml(cut: number): string {
 
 export function render(): string {
   const ticks = [-5, -4, -3, -2, -1, 0].map((e) => `<span style="left:${((e + 5) / 5) * 100}%">${["0.001%", "0.01%", "0.1%", "1%", "10%", "100%"][e + 5]}</span>`).join("");
-  return `<p class="ep-key"><span><i class="ep-exact"></i> only exact conditioning picks the author’s word</span> <span><i class="ep-filter"></i> only the filter does</span> <span><i class="ep-both"></i> both</span> <span><i class="ep-neither"></i> neither</span></p>
-<div class="ep-plot">${barsSvg()}<span class="ep-cut" data-part="line" style="left:${(START / BINS) * 100}%"></span></div>
+  return `<p class="ep-key"><span>The author’s word is the likeliest under</span> <span><i class="ep-exact"></i>exact conditioning only</span> <span><i class="ep-filter"></i>the filter only</span> <span><i class="ep-same"></i>both or neither</span></p>
+<div class="ep-plot">${barsSvg()}<span class="ep-mark" style="bottom:${((MARK / TALL) * 100).toFixed(2)}%">${MARK} places</span><span class="ep-cut" data-part="line" style="left:${(START / BINS) * 100}%"></span></div>
 <input type="range" name="cut" min="0" max="${BINS}" value="${START}" aria-label="Where to split the places" disabled>
 <p class="ep-axis">${ticks}</p>
 <p class="ep-name">probability the model gave, unasked, to the eighteen names together</p>
