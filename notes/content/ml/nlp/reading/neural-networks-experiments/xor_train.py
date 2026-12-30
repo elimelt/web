@@ -125,4 +125,6 @@ if __name__ == "__main__":
         for seed in (0, 1, 2):
             rows.append(summary(2, seed, bend=bend)[0])
             print(rows[-1], flush=True)
+    rows.append(summary(2, 0, steps=50000, bend="leaky relu")[0])
+    print(rows[-1], flush=True)
     Path(__file__).with_name("xor.json").write_text(json.dumps(rows, indent=1))

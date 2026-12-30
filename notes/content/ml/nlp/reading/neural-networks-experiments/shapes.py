@@ -1,4 +1,4 @@
-"""The forward pass of a 300-100-3 network, for one text and for a batch."""
+"""The forward pass of a 300-100-3 network, for one input and for a batch."""
 import numpy as np
 
 
@@ -20,7 +20,7 @@ def forward(x, W, b, g):
 
 
 def forward_batch(X, W, b, g):
-    # one text per row: transposed
+    # one input per row: transposed
     A = X
     for l in range(1, len(W)):
         A = g[l](A @ W[l].T + b[l])

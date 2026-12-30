@@ -140,7 +140,7 @@ const list = (g: number[]): string => {
 
 export function say(v: Verdict): string {
   if (v.kind === "split") return `<b class="nf-good">Split.</b> ${v.merged ? "Two inputs share a point, and they share an answer." : "No two inputs share a point here, and it works all the same."}`;
-  if (v.kind === "clash") return `<b class="nf-bad">No line can do it.</b> ${list(v.group)} land on one point and need different answers.`;
+  if (v.kind === "clash") return `<b class="nf-bad">No line can do it.</b> ${list(v.group)} land on one point ${v.group.length > 2 ? "but don't all need the same answer" : "and need different answers"}.`;
   if (v.kind === "flat") return `<b class="nf-bad">No line can do it.</b> Neither unit gives 0 at a corner, so the square is slanted but still flat.`;
   return `<b class="nf-bad">No line can do it.</b> The two dashed segments still touch.`;
 }
