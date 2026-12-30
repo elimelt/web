@@ -1,4 +1,4 @@
-// When does a test of two identical versions first show p < 0.05?
+// When does a test of two identical pages first show p < 0.05?
 
 import { EVERY, RUNS, SALES, eachSale } from "../walk.ts";
 

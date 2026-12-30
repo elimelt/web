@@ -2,7 +2,7 @@
 
     python3 check.py > check.txt
 
-The model: each sale comes from version A (+1) or version B (-1), so the lead
+The model: each sale comes from page A (+1) or page B (-1), so the lead
 after n sales is a walk with steps +1 and -1. "share" is the chance of A.
 """
 
@@ -54,7 +54,7 @@ def peeking(total, every, first=None, share=0.5):
     return out, by
 
 
-title("1. chance that a difference between identical versions is ever 'significant' (p < 0.05, two-sided, normal)")
+title("1. chance that a difference between identical pages is ever 'significant' (p < 0.05, two-sided, normal)")
 peek = {}
 for every, first in ((10000, None), (1000, None), (500, None), (100, None), (10, 100), (1, 100)):
     p, _ = peeking(10000, every, first)
@@ -526,7 +526,7 @@ def line(share, N, h):
 
 
 for N in (1000, 3140, 10000):
-    print(f"N={N}, line {ceil(2.25*sqrt(N))}: identical versions, wrong with chance {line(0.5, N, ceil(2.25*sqrt(N)))[0]:.4f}")
+    print(f"N={N}, line {ceil(2.25*sqrt(N))}: identical pages, wrong with chance {line(0.5, N, ceil(2.25*sqrt(N)))[0]:.4f}")
 for N in (3140, 4000, 4900, 4950, 5000):
     p, m = line(0.525, N, ceil(2.25 * sqrt(N)))
     print(f"N={N}, line {ceil(2.25*sqrt(N))}: share 0.525 found with chance {p:.4f}, mean sales {m:.0f}")

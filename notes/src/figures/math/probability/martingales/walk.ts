@@ -1,4 +1,4 @@
-// 100 simulated experiments of 10,000 sales. Each sale comes from version A
+// 100 simulated experiments of 10,000 sales. Each sale comes from page A
 // with chance `share`. Both figures use the same random numbers, so at a share
 // of one half they show the same experiments.
 
