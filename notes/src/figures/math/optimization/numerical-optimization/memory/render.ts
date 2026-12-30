@@ -40,7 +40,7 @@ export function chart(s: State): string {
     const plain = `<path class="oc-other" d="${curve(without, x, y)}"/>${text(r, y(Math.abs(without[first])) - 7, name, "", "end")}`;
     const axis = [0, 100, STEPS].map((k) => text(x(k), base + 18, k === STEPS ? `${k} steps` : String(k), "", k === 0 ? "start" : k === STEPS ? "end" : "middle")).join("");
     const lines = `<path class="om-along" d="${curve(errors(s, 1, STEPS), x, y)}"/><path class="om-across" d="${curve(errors(s, 100, STEPS), x, y)}"/>`;
-    return { h, body: `${text(l, 13, "Error, on either side")}${rules}${goal}${plain}${lines}${axis}` };
+    return { h, body: `${text(l, 13, "Size of the error")}${rules}${goal}${plain}${lines}${axis}` };
   }, `Error along the floor and across the valley after 0 to ${STEPS} steps of ${s.size} with momentum ${s.keep}`);
 }
 
