@@ -44,5 +44,5 @@ export function render(doors: string[], was: string, state: string, off = false)
 <p class="line was"><span>before</span><code>${esc(code(was))}</code></p>
 <p class="line now"><span>now</span><code>${now(state, off)}</code></p>
 <div class="record" role="table" aria-label="struct seccomp_data">${rows}</div>
-<p class="count" aria-live="polite">${n === 0 ? "<b>No byte changed.</b> Whatever a filter answers to one call, it answers to the other." : `<b>${n} of 64 bytes changed.</b> A filter can tell these two calls apart.`}</p>`;
+<p class="count" aria-live="polite">${n === 0 ? "<b>No byte changed.</b> Every filter gives the same answer to both calls." : `<b>${n} of 64 bytes changed.</b> A filter can distinguish these two calls.`}</p>`;
 }
