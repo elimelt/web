@@ -79,7 +79,7 @@ export function view(c: Curve): View {
     meanText: a.mean.toFixed(0),
     boundText: power(a.bound),
     boundSpoken: power(a.bound, true),
-    verdict: a.bound >= 1 ? "True of any probability, so it says nothing." : `${count(Number((a.bound / EXACT).toPrecision(2)))} times the true value`,
+    verdict: a.bound >= 1 ? "Above 1, so it gives no information." : `${count(Number((a.bound / EXACT).toPrecision(2)))} times the exact value`,
     formula: formula(c),
   };
 }
@@ -97,14 +97,14 @@ export function render(): string {
 <label class="cb-steep">Steepness <input type="range" name="steep" min="${min}" max="${max}" step="${step}" value="${START.value}" aria-valuetext="bound ${v.boundSpoken}" disabled></label></div>
 <div class="cb-stage">
 ${plot("top", "The step from 0 to 1 at 100 failures, with the chosen curve above it", `<path class="cb-step" fill="none" stroke="currentColor" d="M0 100H${ALERT}V50H${LAST}"/><path class="cb-curve" fill="none" stroke="currentColor" data-part="curve" d="${v.curve}"/>`, `<b class="cb-one">1</b><span class="cb-label cb-right">the step</span><output class="cb-label cb-formula" name="formula">${v.formula}</output>`)}
-${plot("low", "How likely each number of failures is, and each number's share of the curve's average", `<path class="cb-chance" fill="currentColor" fill-opacity="0.38" d="${columns(chance)}"/><path class="cb-hump" data-part="hump" fill="currentColor" fill-opacity="0.45" d="${v.hump}"/>`, "")}
+${plot("low", "The probability of each number of failures, and each number's share of the curve's average", `<path class="cb-chance" fill="currentColor" fill-opacity="0.38" d="${columns(chance)}"/><path class="cb-hump" data-part="hump" fill="currentColor" fill-opacity="0.45" d="${v.hump}"/>`, "")}
 <div class="cb-ticks" aria-hidden="true"><i data-part="mean" style="left:${v.mean}%"></i>${ticks}</div>
-<p class="cb-under cb-key"><span><i class="cb-gray"></i>chance of each number of failures</span> <span><i class="cb-green"></i>that chance × the curve, scaled to the same area</span> <span><i class="cb-balance"></i>average of the green, <output name="meanText">${v.meanText}</output></span></p>
+<p class="cb-under cb-key"><span><i class="cb-gray"></i>probability of each number of failures</span> <span><i class="cb-green"></i>that probability × the curve, scaled to the same area</span> <span><i class="cb-balance"></i>mean of the green shape, <output name="meanText">${v.meanText}</output></span></p>
 </div>
-<p class="cb-result" aria-live="polite"><span>At 100 or more: at most</span> <output name="bound">${v.boundText}</output> <span data-part="verdict">${v.verdict}</span></p>
+<p class="cb-result" aria-live="polite"><span>Probability of 100 or more: at most</span> <output name="bound">${v.boundText}</output> <span data-part="verdict">${v.verdict}</span></p>
 <div class="cb-scale" aria-hidden="true"><i class="cb-void" style="left:${onScale(1)}%"></i><i class="cb-gap" data-part="gap" style="left:${onScale(EXACT)}%;width:${v.bound - onScale(EXACT)}%"></i><i class="cb-true" style="left:${onScale(EXACT)}%"></i><i class="cb-mark" data-part="mark" style="left:${v.bound}%"></i></div>
-<div class="cb-ticks cb-powers" aria-hidden="true">${powers}<span style="left:${(onScale(1) + 100) / 2}%">says nothing</span></div>
-<p class="cb-under"><i class="cb-true"></i> true value, ${power(EXACT)}</p>`;
+<div class="cb-ticks cb-powers" aria-hidden="true">${powers}<span style="left:${(onScale(1) + 100) / 2}%">no information</span></div>
+<p class="cb-under"><i class="cb-true"></i> exact value, ${power(EXACT)}</p>`;
 }
 
 export const TRUE_AT = onScale(EXACT);

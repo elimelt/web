@@ -45,5 +45,5 @@ ${LAWS.map(
 <div class="rj-days" data-part="${law}">${rows(law, START)}</div><div class="rj-limit" aria-hidden="true"><i style="left:${pct(LIMIT)}%"></i></div></div>`,
   ).join("\n")}
 <div class="rj-ticks" aria-hidden="true"><div>${ticks}</div></div>
-<div class="rj-foot"><p>In each group, the pale strip on top is an ordinary day and the four below are days that took 150 minutes or more without a time limit. A strip is 100 jobs end to end, with the longest in <span class="rj-orange">orange</span>. The drawing ends at ${WIDE} minutes.</p><button type="button" name="again" disabled>Other days</button></div>`;
+<div class="rj-foot"><p>In each group, the pale strip on top is an ordinary day and the four below are days that took 150 minutes or more without a time limit. A strip is 100 jobs end to end, with the longest in <span class="rj-orange">orange</span>. The drawing ends at ${WIDE} minutes.</p><button type="button" name="again" disabled>Draw other days</button></div>`;
 }
