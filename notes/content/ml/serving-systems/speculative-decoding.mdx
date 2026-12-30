@@ -50,31 +50,31 @@ sources:
 
 Two models wrote these 100 tokens, going on from the grey lines of Python's standard library. The small one guessed four at a time. The one eight times its size checked them and ended every pass with a token of its own, in 32 passes instead of 100. The result is distributed exactly as if the large one had written it alone.
 
-Checking doesn't mean correcting. The large model keeps what it might well have written itself, right or wrong, and at this size it is often wrong: the `8` in the first `0x8A` is its own, where the real table has `0x2A`.
+The large model keeps what it might well have written itself, right or wrong, and at this size it is often wrong: the `8` in the first `0x8A` is its own, where the real table has `0x2A`.
 
 ## Checking is cheaper than writing
 
 To write a token (a word or a piece of one, and a *word* from here on), a model reads all of its weights from memory, and on a GPU serving one request [the reading takes far longer than the arithmetic](/ml/serving-systems/performance-modeling). Five words sent through together share one reading and take little longer than one.
 
-A model writing alone can't use that, because it needs the first word before it can begin the second. A guess can stand in for it: under [causal attention](/ml/serving-systems/transformers#self-attention), what a model computes at a word depends only on that word and the ones before it. One pass over a prompt and four guesses therefore tells what it would say after the prompt and after each guess: five answers.
+A model writing alone needs the first word before it can begin the second. A guess can stand in for it: under [causal attention](/ml/serving-systems/transformers#self-attention), what a model computes at a word depends only on that word and the ones before it. The [keys and values](/ml/serving-systems/transformers#kv-cache) of the text so far are kept, and a pass computes only what is new: the last word written and four guesses. It tells what the model would say after each of the five.
 
-The checking model is called the *target*, and the source of guesses the *draft*. Each round, the draft writes its guesses, the target runs once over all of them, and they are checked from left to right. At the first rejection the target puts in a word of its own and drops the remaining guesses, whose answers assumed the rejected one. If none is rejected, the fifth answer gives one more word for free.
+The checking model is called the *target*, and the source of guesses the *draft*. Each round, the draft guesses, the target runs once, and the guesses are checked from left to right. At the first rejection the target puts in a word of its own. The guesses after it assumed the rejected one and are dropped, and the kept keys and values are cut back to match. If none is rejected, the fifth answer gives one more word for free.
 
 ## Try to change what comes out
 
-If the target always wrote its likeliest word, a guess would stay if it is that word. But a model that [samples](/ml/nlp/decoding-strategies) has only chances. In the transcript, the draft once gave `8` a chance of 0.72 where the target gave it 0.29. Keep every such guess, and `8` appears far too often.
+If the target always wrote its likeliest word, only that guess would stay. A model that [samples](/ml/nlp/decoding-strategies) has only chances. In the transcript, the draft once gave `8` a chance of 0.72 where the target gave it 0.29. Keep every such guess, and `8` appears far too often.
 
 The target therefore keeps that one with a chance of 0.29 / 0.72 = 0.41. A guess that it finds at least as likely as the draft did, it always keeps.
 
-What should it write when it rejects a guess? Drawing a word from its own chances looks safe. The figure does that for one word, 20,000 times, with made-up chances for both models. Drag the draft's bars and change the rule until the target's own mix of words comes out.
+What should it write when it rejects a guess? Drawing from its own chances looks safe. The figure does that 20,000 times, with made-up chances for both models. Drag the draft's bars and change the rule until the target's own mix of words comes out.
 
 <SpecBend id="bend" />
 
-Drawing again from the target gives too few *doors*: 28% instead of 42%. With <Try on="bend" do="again close">a draft close to the target</Try>, the same mistake moves *door* by only three points. The text still reads well, which makes this bug hard to notice.
+Drawing again from the target gives too few *doors*: 28% instead of 42%. With <Try on="bend" do="again close">a draft close to the target</Try>, the same mistake moves *door* by only three points and is hard to notice.
 
-Filling what is short works for any draft you can make, even for <Try on="bend" do="left fridge">one that always says *fridge*</Try>, the target's rarest word. It only costs time: with 4% of the guesses kept, nearly every pass writes a single word, as it would without a draft, and the guessing comes on top.
+Filling what is short works for any draft you can make, even for <Try on="bend" do="left fridge">one that always says *fridge*</Try>, the target's rarest word. It only costs time: with 4% of the guesses kept, nearly every pass writes a single word, and the guessing comes on top.
 
-## Why it can't change
+## Why filling the gaps is exact
 
 The draft guesses a word $x$ with chance $d(x)$. The target, whose own chance is $t(x)$, keeps it with chance $t/d$, or always if $t$ is the larger. Multiply the two, and $x$ comes out as a kept guess with chance $\min(d, t)$. That is its blue bar, under every rule.
 
@@ -86,13 +86,13 @@ $$
 
 Drawing from the target instead gives a second share to words that the kept guesses had already covered.
 
-The argument needs the chances that each model really draws with, after temperature, top-k and top-p. A guess that was looked up somewhere has all its chance on one word, $d(x) = 1$, and is kept with chance $t(x)$.<Side>vLLM [does this by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/speculative.py#L686-L692) even with a draft model. Keeping the draft's other chances would take more GPU memory.</Side>
+The argument needs the chances that each model really draws with, after temperature, top-k and top-p. A guess that was looked up somewhere has all its chance on one word, $d(x) = 1$, and is kept with chance $t(x)$.<Side>vLLM [does this by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/speculative.py#L686-L692) even with a draft model, which then guesses its likeliest word. Using the draft's real chances would take more GPU memory.</Side>
 
 <Listing id="code" file="speculative-decoding/check_round.py" lines="6-18" name="check_round.py, tested exactly on a five-word vocabulary" />
 
 <Try on="code" do="14-16">A rejection</Try> and <Try on="code" do="17">the free word</Try> both end the round with a word of the target's, so no round writes fewer than plain decoding would.
 
-One number says how good a draft is: the sum of the blue bars, or $\sum_x \min(d(x), t(x))$, the *overlap* of the two models. It is the chance that a guess is kept once those before it have been. For the two models here it averages 0.58 on Python they hadn't seen, and 0.80 in the transcript, which is an easy stretch.
+One number says how good a draft is: the sum of the blue bars, or $\sum_x \min(d(x), t(x))$, the *overlap* of the two models. It is the chance that a guess is kept once those before it have been. For a looked-up guess, only $t(x)$ is left of the sum. For the two models here the overlap averages 0.58 on Python they hadn't seen, and 0.80 where the transcript's guesses were checked, an easy stretch.
 
 ## How long to guess
 
@@ -102,23 +102,25 @@ $$
 1 + \alpha + \alpha^2 + \dots + \alpha^{\gamma}
 $$
 
-words. With $\alpha = 0.8$ and four guesses that is 3.36. Suppose that each guess costs 5% of a target pass, and that checking five words costs no more than writing one.<Side>Drafts that fill in a whole block in one pass, like [DFlash](https://arxiv.org/abs/2602.06036), pay once for the block and can guess further.</Side> The round then takes as long as 1.2 passes, and writing is 2.8 times as fast.
+words. With $\alpha = 0.8$ and four guesses that is 3.36. Suppose that each guess costs 5% of a target pass, and that checking five words costs no more than writing one. The round then takes as long as 1.2 passes, and writing is 2.8 times as fast.
 
 | Guesses per pass | $\alpha = 0.5$ | $\alpha = 0.8$ | $\alpha = 0.95$ |
 | --- | ---: | ---: | ---: |
 | 1 | 1.43× | 1.71× | 1.86× |
 | 2 | 1.59× | 2.22× | 2.59× |
-| 4 | 1.61× | 2.80× | 3.77× |
-| 8 | 1.43× | 3.09× | 5.28× |
-| 16 | 1.11× | 2.72× | 6.47× |
+| 4 | **1.61×** | 2.80× | 3.77× |
+| 8 | 1.43× | **3.09×** | 5.28× |
+| 16 | 1.11× | 2.72× | **6.47×** |
 
-Each further guess costs as much as the last and counts less often. At $\alpha = 0.8$ the eighth counts one time in six, which just pays for it, and the ninth no longer does.
+Each further guess costs as much as the last and counts less often. With eight guesses at $\alpha = 0.8$, the time of one pass yields 3.09 words. The 5% of a pass that a guess costs must therefore bring in 0.15 words. The eighth brings in $0.8^8 = 0.17$, and a ninth would bring in only 0.13.
 
-On the CPU where these two models ran, both assumptions fail. A guess cost 23% of a target pass, because calls this small are mostly overhead, and checking five words took 1.35 times as long as writing one. That alone cancels the gain of four guesses. With the work between the passes, the transcript's settings ran at 0.76 times the speed of the large model alone. The best result was 1.17 times as fast, on code, with two guesses per pass and both models always taking their likeliest word.
+On the CPU where these two models ran, both assumptions fail. A guess cost 23% of a target pass, and checking five words took 1.35 times as long as writing one, which makes a round of four guesses as long as 2.28 passes. The transcript got 3.1 words from each round, but over 16 pieces of code the average was 2.25, which is no gain.
+
+The measured speed was lower still, 0.76 times that of the large model alone, for reasons outside the passes, which we didn't trace. The best result was 1.17 times as fast, on code, with two guesses per pass and both models always taking their likeliest word.
 
 ## On a busy server
 
-Checking is cheap only while the arithmetic units wait for memory. On a busy server a whole [batch of requests](/ml/serving-systems/batching) shares each reading of the weights and keeps those units occupied. Every guess then takes time that another request could have used.
+Checking is cheap only while the arithmetic units wait for memory. On a busy server a whole [batch of requests](/ml/serving-systems/batching) shares each reading of the weights and keeps those units occupied. Every guess then takes time from another request.
 
 The SGLang team [measured](https://arxiv.org/abs/2503.01840) two drafts, EAGLE and its successor EAGLE-3, with three guesses per pass for an 8B Llama on one H100. Throughput against the same server without guesses:
 
@@ -131,25 +133,25 @@ The SGLang team [measured](https://arxiv.org/abs/2503.01840) two drafts, EAGLE a
 | 48 | 0.88× | 1.38× |
 | 64 | 0.99× | 1.38× |
 
-Past 32 requests neither has a clear trend, but on the same full server the better guesser still helps while the other does harm. In 2024 vLLM [reported](https://vllm.ai/blog/2024-10-17-spec-decode) summaries 2.8 times as fast at one request per second, and 1.8 times slower at high rates. Measure at your own busiest load before you leave it on.
+From 32 requests on, EAGLE gains nothing or slows the server down, while EAGLE-3 still adds about a third. In 2024 vLLM [tried](https://vllm.ai/blog/2024-10-17-spec-decode) copying its guesses from the article to be summarised: up to 2.8 times as fast at one request per second, 1.8 times slower at high rates. Measure at your own busiest load before you leave it on.
 
-A server can also guess less as it fills up. vLLM takes [a table of lengths by batch size](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/dynamic_speculative_decoding.md), down to zero. But overlap varies from word to word: for my two models it is 0.3 or less at one position in ten and over 0.9 at one in eight. [Adaptive verification](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/adaptive_verification.md), off by default, therefore estimates how likely each guess in the batch is to survive, along with all before it, and checks only the likeliest.
+A server can also guess less as it fills up. vLLM takes [a table of lengths by batch size](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/dynamic_speculative_decoding.md), down to zero. But overlap varies from word to word: for our two models on code it is about 0.3 or less at one position in ten and over 0.9 at one in eight. vLLM's [adaptive verification](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/adaptive_verification.md), off by default, estimates how likely each guess in the batch is to survive, along with all before it, and checks only the likeliest.
 
 ## Where guesses come from
 
-Since a draft can't spoil the output, anything may guess, and it needn't be a second model.
+Since a draft can't spoil the output, anything may guess.
 
 | Source | What it needs | Reported gain |
 | --- | --- | --- |
 | A small model | Usually the same vocabulary, and memory of its own | [2.6 to 3.4×](https://arxiv.org/abs/2211.17192), T5 translating |
-| Copying: find the last few tokens earlier in the text and guess what followed | Output that repeats its input | [2 to 4×](https://github.com/apoorvumang/prompt-lookup-decoding), summaries and answers from documents |
+| Copying: find the last few words earlier in the text and guess what followed | Output that repeats its input | [2 to 4×](https://github.com/apoorvumang/prompt-lookup-decoding), summaries and answers from documents |
 | A small network fed by the target's inner layers (EAGLE-3) | Training for each target | [3.5 to 4.4×](https://arxiv.org/abs/2503.01840), Llama 8B |
 | The same, guessing a block in one pass (DFlash) | Training for each target | [4.9×](https://arxiv.org/abs/2602.06036), Qwen3 8B |
 | An extra output trained into the target (DeepSeek-V3) | To be planned before pretraining | [1.8×](https://arxiv.org/abs/2505.09343), one guess per pass |
 
-The gains don't rank the rows, since each paper picks its own model, texts and baseline. EAGLE-3 reaches 4.4× on an 8B model in its own paper, 2.0× on another in DFlash's, and 1.8× on the server above. Try copying first when answers repeat their input, as in code edits and summaries: it needs no training and no second model.
+The gains don't rank the rows, since each paper picks its own model, texts and baseline. When answers repeat their input, as in code edits and summaries, copying is the cheapest to try. On a busy server it can still cost more than it saves, as vLLM's summaries did.
 
-All five leave the output alone if the check is the one above, but some systems loosen it to keep more. [Medusa](https://arxiv.org/abs/2401.10774) by default keeps any guess that the target finds plausible enough. vLLM's [FLy option](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/fly.md) forgives some rejections, and its documentation warns that the output may get worse.
+All five leave the output alone if the check is the one above, but some systems loosen it to keep more. [Medusa](https://arxiv.org/abs/2401.10774) by default keeps any guess that the target finds plausible enough. vLLM's [FLy option](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/fly.md) forgives some rejections, and its documentation warns of worse output.
 
 <details>
 <summary>Several guesses for one position</summary>
@@ -163,14 +165,14 @@ Under one parent, the guesses are tried in turn. Each rejected one lowers the ma
 <details>
 <summary>Exact, but not to the last bit</summary>
 
-The proof is about real numbers. Checking five words and writing one use matrices of different shapes, a GPU may add up the products in another order, and the last bits can differ. If two words are nearly tied, that can change which one is written, and the texts part there. In the runs below it never happened: for 32 prompts and seven guess lengths, the greedy texts of 128 tokens were identical with and without guesses.
+The proof is about real numbers. Checking five words and writing one use matrices of different shapes, a GPU may add up the products in another order, and the last bits can differ. If two words are nearly tied, that can change which one is written. In our CPU runs it never happened: for 32 prompts and seven guess lengths, the texts of 128 likeliest words were identical with and without guesses.
 
 </details>
 
 <details>
 <summary>The same test on the two real models</summary>
 
-For six prompts, we drew 3,000 four-token texts with guesses and 3,000 without, and compared how often each token occurred at each position with a chi-square test. That is 24 tests, of which about one should fall under $p = 0.05$ by luck.
+For six prompts, we drew 3,000 four-word texts with guesses and 3,000 without, and compared how often each word occurred at each position with a chi-square test. About one of the 24 tests should fall under $p = 0.05$ by luck.
 
 | Compared with plain sampling | Tests under $p = 0.05$ | Smallest $p$ |
 | --- | ---: | ---: |
@@ -185,11 +187,11 @@ For six prompts, we drew 3,000 four-token texts with guesses and 3,000 without, 
 
 **The subject** follows a lecture of CSE 599K, LLM Serving Systems, by Baris Kasikci with Kan Zhu (University of Washington, spring 2025).
 
-**The models** are transformers of 4.2 and 0.51 million parameters, trained for 3,500 steps on Python's standard library and Shakespeare. The transcript is a recorded run on held-out code at temperature 1. The timings are from December 2026, one request at a time, PyTorch 2.15 on 4 CPU threads: 16 prompts per kind of text, 128 new tokens, three repeats, medians.
+**The models** are transformers of 4.2 and 0.51 million parameters, trained for 3,500 steps on Python's standard library and Shakespeare. The transcript is a recorded run on held-out code at temperature 1. The timings are from December 2026, one request at a time, PyTorch 2.15 on 4 CPU threads: medians over 16 prompts per kind of text, 128 new words, three repeats.
 
 **The formula** and its speedup are Theorem 3.8 of [Leviathan et al.](https://arxiv.org/abs/2211.17192), who found the method independently of [Chen et al.](https://arxiv.org/abs/2302.01318).
 
-**Not measured.** Nothing here ran on a GPU. The gains in the last two sections are the papers' and projects' own.
+**Not measured.** Nothing here ran on a GPU.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/speculative-decoding)
 

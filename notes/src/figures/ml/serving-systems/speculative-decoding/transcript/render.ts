@@ -18,5 +18,5 @@ export function render(): string {
     ended = p.text.endsWith("\n");
   }
   return `<div class="st-text" tabindex="0" role="group" aria-label="Transcript">${lines.map((l) => `<div class="st-line">${l}</div>`).join("")}</div>
-<p class="st-key"><span class="st-before">given text</span> <span class="st-draft">small model’s guess, kept</span> <span class="st-target">large model’s own, one per pass</span> <s>rejected guess</s></p>`;
+<p class="st-key"><span class="st-before">given text</span> <span class="st-draft">small model’s guess, kept</span> <span class="st-target">large model’s own, one per pass</span> <span><s>rejected guess</s> (later ones in its pass left out)</span></p>`;
 }
