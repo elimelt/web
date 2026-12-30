@@ -13,7 +13,7 @@ export function barClass(v: View, i: number): string {
 export function barLabel(v: View, i: number): string {
   const [s, e] = v.jobs[i];
   const number = v.rule === "fewest" ? `, overlaps ${v.keys[i]}` : "";
-  return `Job from ${s} to ${e}${number}, ${v.kept.includes(i) ? "kept" : "not kept"}${v.better.includes(i) ? ", in the better answer" : ""}. Arrow keys move it, Shift and arrows change its end, Delete removes it.`;
+  return `Job from ${s} to ${e}${number}, ${v.kept.includes(i) ? "kept" : "not kept"}${v.better.includes(i) ? ", in the optimum" : ""}. Arrow keys move it, Shift and arrows change its end, Delete removes it.`;
 }
 
 export const rowHtml = (v: View, i: number, live: boolean): string =>
@@ -26,15 +26,15 @@ export const pinsHtml = (v: View): string => v.pins.map((p) => `<span${p.after ?
 export function statusHtml(v: View, pinned = false): string {
   const name = RULES.find((r) => r.id === v.rule)!.name;
   const says = `<b>${name[0].toUpperCase()}${name.slice(1)} keeps ${v.kept.length === 1 ? "only the blue job" : `the ${v.kept.length} blue jobs`}</b>`;
-  if (!v.jobs.length) return "No jobs, and nothing to get wrong.";
-  const result = v.better.length ? `${says}. The ${v.most} underlined in green fit together.` : `${says}, and no choice keeps more.`;
+  if (!v.jobs.length) return "No jobs.";
+  const result = v.better.length ? `${says}. The optimum is ${v.most}, underlined in green.` : `${says}, the optimum.`;
   if (!pinned) return result;
-  // Shortest first leaves two pins in each job it keeps, which the text explains only later.
-  const two = v.rule === "shortest" && v.kept.length > 1 ? ", two for each kept job," : "";
-  return `${result} ${v.pins.length === 1 ? "The pin touches every job." : `The ${v.pins.length} pins${two} touch every job.`}`;
+  // The shortest-job rule leaves two pins in each job it keeps.
+  const two = v.rule === "shortest" && v.kept.length > 1 ? ", two for each kept job" : "";
+  return `${result} ${v.pins.length === 1 ? "Every job contains the pin." : `Every job contains at least one of the ${v.pins.length} pins${two}.`}`;
 }
 
-export const keyHtml = (v: View): string => `The number on a job is ${RULES.find((r) => r.id === v.rule)!.key}. The lowest goes first, and where jobs tie, luck goes against the rule.`;
+export const keyHtml = (v: View): string => `The number on a job is ${RULES.find((r) => r.id === v.rule)!.key}. The lowest goes first. Ties are broken in the order that keeps the fewest jobs.`;
 
 export const scoreText = (kept: number, most: number): string => `${kept} of ${most}`;
 
@@ -52,5 +52,5 @@ export function render(pinned = false): string {
 <div class="gb-axis" aria-hidden="true">${axis}</div>
 <p class="gb-status" data-part="status" aria-live="polite">${statusHtml(v, pinned)}</p>
 <p class="gb-key" data-part="key">${keyHtml(v)}</p>
-<button type="button" class="gb-reset" data-part="reset" disabled>Back to the first jobs</button>`;
+<button type="button" class="gb-reset" data-part="reset" disabled>Reset the jobs</button>`;
 }

@@ -1,5 +1,5 @@
-// Browser side of the contest: press a pod, press a node. A mouse can drag
-// too. From the keyboard, Enter on a pod moves on to the nodes and Enter on a
+// Browser side. It opens on the recorded run: press a pod to see its scores.
+// By hand, press a pod and then a node, or drag with a mouse. From the keyboard, Enter on a pod moves on to the nodes and Enter on a
 // node back to the pods; arrow keys walk along either.
 
 import { define, part } from "#lib/figure.ts";
@@ -13,7 +13,7 @@ define("pod-contest", (root) => {
   const status = part(root, "status");
   const restart = part<HTMLButtonElement>(root, "again");
   const radios = [...root.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-  let g: Game = start();
+  let g: Game = start("least");
 
   const chip = (i: number) => tray.querySelector<HTMLButtonElement>(`[data-pod="${i}"]`)!;
   const nodeAt = (name: string) => nodes.querySelector<HTMLButtonElement>(`[data-node="${name}"]`)!;

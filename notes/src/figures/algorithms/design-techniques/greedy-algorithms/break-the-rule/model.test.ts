@@ -64,11 +64,19 @@ test("the best is the best, ends first reaches it, and both kinds of pins touch 
   }
 });
 
-test("chains: no rule loses at the opening, and two more jobs beat fewest overlaps", () => {
+test("at the opening, three rules keep 3 of 4 and the earliest finish keeps 4", () => {
   const { rule, jobs } = parse(OPENING);
+  assert.equal(jobs.length, 8);
+  const v = view(jobs, rule);
+  assert.equal(v.most, 4);
+  assert.deepEqual(v.score, { starts: 3, shortest: 3, fewest: 3, ends: 4 });
+});
+
+test("chains: no rule loses on five jobs, and two more jobs beat fewest overlaps", () => {
+  const { rule, jobs } = parse("fewest 0-2 1-4 3-5 4-7 6-8");
   assert.equal(rule, "fewest");
   for (const { id } of RULES) assert.equal(greedy(jobs, id).length, 3);
-  // Pressing "add a job" twice from the opening.
+  // Pressing "add a job" twice.
   const six = [...jobs, next(jobs)];
   const seven = [...six, next(six)];
   assert.equal(greedy(six, "fewest").length, most(six));

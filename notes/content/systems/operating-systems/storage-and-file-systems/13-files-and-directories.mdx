@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Find one line of a file on a raw ext4 disk by reading its blocks yourself, then see what large directories, large files and Linux's caches change about the walk. Follows chapter 13 of Operating Systems, Principles and Practice.
+description: "How ext4 resolves a path to blocks on disk, shown on a small disk image and in 40 lines of Python. Covers the dentry cache, indexed directories, the block indexes of FAT, ext2 and ext4, block allocation, and symbolic links. Follows chapter 13 of Operating Systems, Principles and Practice."
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 13"
     url: https://ospp.cs.washington.edu/
@@ -35,25 +35,29 @@ sources:
     type: paper
 ---
 
-This page holds a small but real disk, formatted as ext4: 256 numbered blocks of 4,096 bytes. One of them holds the only line of `/home/ada/notes.txt`. Say which block to read, and you get its bytes.
+To resolve a path such as `/home/ada/notes.txt`, ext4 alternates between inodes and directories. A file's **inode** is a record that gives the blocks of its contents. A directory is a file whose contents are names, each with the number of an inode. The walk starts at the root directory, which is always inode 2.
 
-Two kinds of number lead there. An <Key c="blue">inode number</Key> names a file, and the file's record, its inode, says where the contents are. A <Key c="orange">block number</Key> names a place on the disk. A directory is a file too: its contents are names, each with an inode number. The root directory is always inode 2.
+An <Key c="blue">inode number</Key> identifies a file, and a <Key c="orange">block number</Key> a place on the disk.
+
+The figure shows this walk on a real ext4 disk of 256 blocks, 4,096 bytes each. Reading the text of `notes.txt` takes ten reads if nothing is kept between them: 0, 1, 34, 3, 34, 8, 34, 9, 34, 87.
+
+Blocks 0 and 1 give the position of the <Try on="walk" do="0 1 34">inode table</Try>, block 34. Each directory, and the file itself, then takes two reads: one of the inode table and one of the contents. Enter a number to read any block.
 
 <DiskWalk id="walk" />
 
-If you keep nothing between reads, ten will do it: 0, 1, 34, 3, 34, 8, 34, 9, 34, 87. The first two find the inode table. After that one pair of steps repeats. The inode gives the block with the contents, and the contents give the number of the next inode.
+`home` is inode 12, with its record in block 34 and its contents in block 8. The inode number isn't a block number: <Try on="walk" do="0 1 34 3 12">block 12</Try> holds part of an unrelated file.
 
-The trap is that both numbers are small integers. Once `home` turns out to be inode 12, <Try on="walk" do="0 1 34 3 12">reading block 12</Try> gets you a piece of somebody's large file. The record of inode 12 is in block 34, and what it leads to is in block 8.
+Block 8 also lists `todo.txt` with inode 15, the inode of `notes.txt`. They are one file with [two names](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview).
 
-Block 8 also lists a `todo.txt`, with inode 15, and block 9 gives that same 15 for `notes.txt`. They are one file with [two names](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview), and nothing in the inode says which came first.
+<span id="the-walk-as-a-program"></span>
 
-## The walk as a program
+## A path walk in 40 lines of Python
 
-Forty lines of Python can do what you just did, with no file system underneath. The offsets 1064 and 8 are ones you saw above, and the rest come from [ext4's documentation](https://github.com/torvalds/linux/tree/v7.4/Documentation/filesystems/ext4). Finding an inode takes only arithmetic, because inodes lie in the table in order, 256 bytes each:
+This program does the same walk on the raw disk image, with offsets from [ext4's documentation](https://github.com/torvalds/linux/tree/v7.4/Documentation/filesystems/ext4). Finding an inode takes only arithmetic, because inodes lie in the table in order, 256 bytes each:
 
 <Listing id="read" file="13-files-and-directories-experiments/walk.py" lines="1-19" name="walk.py, first half" />
 
-Contents and names take a search. `data` goes through the inode's list of **extents**, each a run of consecutive blocks, and `lookup` goes through a directory entry by entry:
+Finding contents and names takes a search. `data` goes through the inode's list of **extents**, each a run of consecutive blocks, and `lookup` through a directory's entries:
 
 <Listing id="walk-py" file="13-files-and-directories-experiments/walk.py" lines="21-40" name="walk.py, second half" />
 
@@ -67,15 +71,19 @@ $ python3 walk.py disk.img /home/ada/notes.txt
 34 87 -> Every block told you the number of the next one.
 ```
 
-`/home/ada/../todo.txt` works as well, though no line of the program mentions `..`: every directory lists its parent under that name. To run it, unpack [the disk](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/disk.img.gz) with `gunzip`.
+It also resolves `/home/ada/../todo.txt`, because every directory lists its parent under the name `..`. To run it, unpack [the disk](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/disk.img.gz) with `gunzip`.
 
-On a larger disk it would miss things. `lookup` sees only the first block of a directory, and `data` only the four extents that fit in the inode.<Side>It also counts on 32 bytes for each group's entry in block 1. `mkfs.ext4` now makes them 64 unless told otherwise.</Side> Both limits come back below, after what a read costs.
+The program reads only the first block of a directory and the four extents that fit in the inode.<Side>It also assumes 32 bytes for each group's entry in block 1. `mkfs.ext4` now uses 64 by default.</Side> ext4 has further structures for [large directories](#indexed-directories) and [large files](#block-indexes-in-fat-ext2-and-ext4).
 
-## What Linux doesn't read twice
+<span id="what-linux-doesnt-read-twice"></span>
 
-A path of $k$ names takes $4 + 2k$ reads this way, and many of them fetch a block you already had. Linux, given the same disk, asked for less. Mounting it read blocks 0 and 1 and the inode table, because a mount needs the root directory's inode. Then `cat` read <Try on="walk" do="0 1 34 3 8 9 87">3, 8, 9 and 87</Try>: one block per directory and one of text. Block 34, with every inode in use, was still in memory from the mount.<Side>On a larger disk the inodes don't all fit in one block, but ext4 reads up to 32 blocks of the table at a time. That is 512 inodes, and files made together sit together.</Side>
+## The dentry cache
 
-A second `cat` reads nothing. Linux [keeps the text in memory](/systems/operating-systems/memory/page-cache), and for every step it remembers which inode the name led to. These results go in a hash table called the [dentry cache](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/path-lookup.rst). A known path then costs one hash lookup per name and no search of any directory:
+With nothing kept in memory, a path of $k$ names takes $4 + 2k$ reads, many of them of the same block. After mounting the disk, Linux needed only four.
+
+The mount had read blocks 0 and 1 and the inode table, because it needs the root directory's inode. `cat` then read <Try on="walk" do="0 1 34 3 8 9 87">blocks 3, 8, 9 and 87</Try>: one per directory and one of text. Block 34, which holds every inode in use, was still in memory.<Side>On a larger disk the inodes don't all fit in one block, but ext4 reads up to 32 blocks of the table, or 512 inodes, at a time.</Side>
+
+A second `cat` reads nothing from the disk. Linux [keeps the text in memory](/systems/operating-systems/memory/page-cache), and records which inode each name led to in a hash table, the [dentry cache](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/path-lookup.rst). A cached path costs one hash lookup per name and no search of a directory:
 
 | Names in the path | Blocks read, first time | First time, from disk | From the cache |
 | --: | --: | --: | --: |
@@ -83,11 +91,13 @@ A second `cat` reads nothing. Linux [keeps the text in memory](/systems/operatin
 | 8 | 8 | 499 µs | 0.38 µs |
 | 32 | 32 | 1,857 µs | 0.88 µs |
 
-The cache also remembers names that don't exist, which it answers in 0.16 µs. Programs ask for those all the time. A shell that looks for a command tries the directories of `PATH` in turn, and every try before the right one fails.
+The cache also records names that don't exist, and answers for one in 0.16 µs. Shells often look up such names, because they try each directory in `PATH` until they find a command.
 
-## A directory with 100,000 names
+<span id="a-directory-with-100000-names"></span>
 
-`lookup` reads a directory from the start. With 100,000 short names in it, a directory fills 393 blocks. Before you look at the table, guess how many reads it takes to find the first name, the last one, and one that isn't there.
+## Indexed directories
+
+Without an index, a directory is searched from the start. One with 100,000 short names fills 393 blocks, and a lookup of a missing name reads them all. With ext4's index, the lookup takes 5 reads:
 
 | Name looked up | Reads, in order | µs | Reads, with ext4's index | µs |
 | --- | --: | --: | --: | --: |
@@ -95,62 +105,56 @@ The cache also remembers names that don't exist, which it answers in 0.16 µs. P
 | the last one made | 397 | 4,845 | 7 | 378 |
 | one that isn't there | 395 | 4,971 | 5 | 287 |
 
-Two reads in every count go to finding the directory's own blocks, and two more, for the last name, to an inode that lies far from the others. The rest is the search.
+Every count includes two reads that find the directory's blocks. The last name takes two more, because its inode is far from the others.
 
-The index is a tree over the directory's own blocks, ordered by a hash of the name, much like the trees [databases use to find rows](/systems/databases/foundations/ch3-storage-and-retrieval). Its root gives the number of an index block, which gives the number of the one block where a name with this hash can be. If the name isn't there, it isn't anywhere.<Side>Names with equal hashes can spill into the next block. The index marks where that happened, and the search goes on.</Side>
+The index is a tree over the directory's own blocks, ordered by a hash of the name, like the trees [databases use to find rows](/systems/databases/foundations/ch3-storage-and-retrieval). Its root gives the number of an index block, which gives the number of the one block where a name with this hash can be.<Side>Names with equal hashes can spill into the next block. The index marks where that happened, and the search continues there.</Side>
 
-In the first row, though, ten reads were faster than five. A search in order knows which blocks come next, so ext4 [asks for eight at once](https://github.com/torvalds/linux/blob/v7.4/fs/ext4/namei.c#L51), and the ten reads make three rounds of waiting. The tree's five make five, because each has to finish before anyone knows the number of the next.
+For the first name, ten reads in order took less time than five through the index. When it searches in order, ext4 [requests eight blocks at once](https://github.com/torvalds/linux/blob/v7.4/fs/ext4/namei.c#L51), so the ten reads take three rounds of waiting. The five reads through the index take five rounds, because each block gives the number of the next. The reads for a path of many names can't overlap either, for the same reason.
 
-A path of many names is slow for the same reason: none of its reads can start early.
+<span id="where-is-byte-5000000"></span>
 
-## Where is byte 5,000,000?
+## Block indexes in FAT, ext2 and ext4
 
-The other limit was in `data`, which knows four extents at most. When a file's list of blocks outgrows the inode, it has to go somewhere, and three designs are still in use:
+A long list of blocks doesn't fit in the inode. File systems store it in different ways:
 
 - **FAT** has one table for the whole disk. The entry for a block, which FAT calls a cluster, holds the number of the file's next block.
-- **ext2**, like [the Unix file systems before it](/systems/research/os-and-virtualization/unix-timesharing-system#names-that-lead-somewhere-else), has 12 block numbers in the inode. After those comes the *single pointer*, to a block full of block numbers, and the *double pointer*, to a block of such blocks. Files over 4 GiB need a triple one.
+- **ext2**, like [the Unix file systems before it](/systems/research/os-and-virtualization/unix-timesharing-system#names-that-lead-somewhere-else), has 12 block numbers in the inode. The *single pointer* after them leads to a block full of block numbers, and the *double pointer* to a block of pointers to such blocks. Files over 4 GiB need a triple pointer.
 - **ext4** has extents in the inode, and a tree of them when there are more than four.
+
+The figure finds one byte of a 1 GiB file with each design. For byte 5,000,000 of a file in one run, FAT and ext2 each read two index blocks and ext4 reads one.
 
 <ByteFinder id="byte" />
 
-For ext2 this is easy to check by hand. 5,000,000 / 4,096 gives block 1,220 of the file. The inode covers 12 blocks and the single pointer 1,024 more, which leaves 184. That is entry 184 in the first of the blocks under the double pointer.
+For ext2, 5,000,000 / 4,096 gives block 1,220 of the file. The inode covers 12 blocks and the single pointer 1,024 more, which leaves entry 184 in the first block under the double pointer.
 
-Now ask for <Try on="byte" do="1073741823 run">the last byte</Try>. The trees need no more reads than before. The chain has 262,143 links to follow. In a file that lies in one run they are neighbours in the table, 1,024 to a block, and that still makes 256 blocks to read if none are in memory.<Side>A zero in the FAT marks a free block, so the table is the free space map too. A file's size sits in its directory entry, in 32 bits, so files end at 4 GiB. [Anderson and Dahlin](https://ospp.cs.washington.edu/) note that Word's `.doc` format, up to 2007, had a FAT-like layout inside.</Side>
+For <Try on="byte" do="1073741823 run">the last byte</Try>, the trees need no more reads, but the FAT chain has 262,143 links. For a file in one run they are neighbours in the table, 1,024 to a block, which makes 256 blocks to read if none are in memory.<Side>A zero in the FAT marks a free block, so the table is also the free space map. A file's size is in its directory entry, in 32 bits, which limits files to 4 GiB.</Side>
 
-Then <Try on="byte" do="5000000 scattered">scatter the file</Try>. Every link of the chain can now be in a different block of the table. Pointers cost the same as before, since they spend an entry on every block wherever it is.
+If the file is <Try on="byte" do="5000000 scattered">scattered</Try>, every link of the chain can be in a different block of the table. The cost of pointers doesn't change, because every block has one in either case.
 
-Extents spend an entry on every *piece*. When each block is a piece, they need as many entries as pointers do, and theirs are three times as large, 12 bytes against 4. Their index grows from one block to 775, and the pointers still take 257.
+Extents then need as many entries as pointers do, one for each block, at 12 bytes each against 4. The index grows from one block to 775, against 257 for pointers.
 
-The small index depends on files that lie in long runs, and something has to put them there.
+<span id="keep-together-what-is-read-together"></span>
 
-## Keep together what is read together
+## Block allocation and locality
 
-Your walk had no use for block 2. It is the free space map, one bit for each block, and the file system consults it whenever a file grows. Any free block would be correct, but the choice decides how fast the file can be read from then on.
+Block 2 of the disk above is the free space map, with one bit for each block. The choice among free blocks determines how fast a file can be read later.
 
-An early Unix file system kept its free blocks in a list, and as files came and went the order of the list became random. Freshly made, it could read files at up to 175 KB/s. After a few weeks of use, the same one [managed 30](https://dsf.berkeley.edu/cs262/2005/FFS.pdf), because nearly every block needed [a seek of its own](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage).
+An early Unix file system kept its free blocks in a list, whose order became random as files were created and deleted. After a few weeks of use, its read rate [fell from up to 175 KB/s to 30 KB/s](https://dsf.berkeley.edu/cs262/2005/FFS.pdf), because nearly every block needed [a seek of its own](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage).
 
-Berkeley's Fast File System divided the disk into groups of neighbouring cylinders. It put the inodes of a directory's files in one group, their contents in the same group, and new directories in emptier ones. With that and with larger blocks, reads went from 3% of the disk's bandwidth to 22%, and to 47% with a faster bus.
+Berkeley's Fast File System divided the disk into groups of neighbouring cylinders. It put the inodes and contents of a directory's files in one group, and new directories in emptier groups. With that and with larger blocks, reads went from 3% of the disk's bandwidth to 22%, and to 47% with a faster bus.
 
-ext4 [places files by the same rules](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/allocators.rst). Flash has no arm to move, but there too a file in one piece needs fewer, larger requests and a smaller index.
+ext4 [places files by the same rules](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/allocators.rst). On flash too, a file in one piece needs fewer, larger requests and a smaller index.
 
-## Which way is up from a link
+<span id="which-way-is-up-from-a-link"></span>
 
-A symbolic link `x` points to `a/b`. What do these print?
+## Symbolic links, `..` and permissions in a path
+
+The kernel and the shell treat `..` after a symbolic link differently. Here `x` points to `a/b`:
 
 ```text
 $ ls -F
 a/
 x@
-$ cd x; cd ..; ls -F
-?
-$ ls -F x/..
-?
-```
-
-<details>
-<summary>Answer</summary>
-
-```text
 $ cd x; cd ..; ls -F
 a/
 x@
@@ -158,29 +162,27 @@ $ ls -F x/..
 b/
 ```
 
-The kernel replaces `x` with `a/b` and walks on from there, and the parent of `b` is `a`. The shell keeps the path as text, and its `cd ..` drops the last name. `cd -P` makes the shell do what the kernel does.
+The kernel replaces `x` with `a/b`, and the parent of `b` is `a`. The shell keeps the path as text, and its `cd ..` drops the last name. `cd -P` follows the kernel's rule.
 
-</details>
+The kernel's walk, one name at a time, also explains these results:
 
-A few more results that follow from walking one name at a time:
-
-| You ask for | You get | Because |
+| Path | Result | Reason |
 | --- | --- | --- |
-| `a/b/f.txt`, when you may search `a` but not read it | the file | a walk looks one name up; only a listing reads them all |
-| `a/b/f.txt`, when you may read `a` but not search it | `Permission denied` | you can see the names in `a`, but not walk through it |
-| a path through 41 links | `ELOOP` | one lookup follows 40 links, counted over the whole path |
-| `..` at the root of a mounted volume | the directory that holds the mount point | the walk first steps back from the volume's root to the mount point, then up |
-| `/..` | `/` | the walk can't climb above its root, which `chroot` can move |
+| `a/b/f.txt`, with search but no read permission on `a` | the file | a walk looks up one name; a listing reads them all |
+| `a/b/f.txt`, with read but no search permission on `a` | `Permission denied` | the names can be listed, but a walk can't pass through `a` |
+| a path through 41 links | `ELOOP` | one lookup follows at most 40 links in all |
+| `..` at the root of a mounted volume | the directory that holds the mount point | the walk steps from the volume's root to the mount point, then up |
+| `/..` | `/` | the walk can't go above its root, which `chroot` can move |
 
 <details>
 <summary>How this was measured</summary>
 
 **The disk.** [`make_image.sh`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/make_image.sh) makes it with e2fsprogs 1.47.0, without a journal or checksums. [`check_walk.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/check_walk.py) mounts it and compares `walk.py` with Linux on all three file names. [`check_pointers.sh`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/check_pointers.sh) writes a byte at 5,000,000 on an ext2 volume and prints the pointer entries that e2fsprogs used.
 
-**Reads.** [`trace_reads.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/trace_reads.py) mounts a volume cold on a loop device and records every request (Linux 6.18). The recorded block numbers are in [`reads.json`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/reads.json).
+**Reads.** [`trace_reads.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/trace_reads.py) mounts a volume cold on a loop device and records every request (Linux 6.18). The block numbers are in [`reads.json`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/reads.json).
 
 **Times.** One `fstatat()` relative to an open directory, on a 256 MiB ext4 volume, in a shared virtual machine with 4 vCPUs (Xeon, 2.3 GHz, Linux 6.18). First-time figures are medians of 15 calls, each after a fresh mount, reading the virtual disk through a loop device, whose overhead is included. Cached ones are medians of 7 runs of 200,000 calls. An earlier run gave 1,588 µs and 1.11 µs for 32 names, and 237 µs against 292 µs for the first name in the large directory. [`lookup_bench.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/lookup_bench.py), [`summary.json`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/summary.json).
 
-**Index sizes** in the last figure are computed for full index blocks, not read from a disk. The rules in the last section come from [`path_rules.sh`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/path_rules.sh), [`symlink_limit.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/symlink_limit.py) and [path_resolution(7)](https://man7.org/linux/man-pages/man7/path_resolution.7.html).
+**Index sizes** of files are computed for full index blocks, not read from a disk. The path rules come from [`path_rules.sh`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/path_rules.sh), [`symlink_limit.py`](/systems/operating-systems/storage-and-file-systems/13-files-and-directories-experiments/symlink_limit.py) and [path_resolution(7)](https://man7.org/linux/man-pages/man7/path_resolution.7.html).
 
 </details>

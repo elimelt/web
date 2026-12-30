@@ -22,7 +22,7 @@ const frame = `<path class="cd-mark" d="M${L} ${TOP}H${R}M${L} ${BASE}H${R}"/>${
 
 const sramCell = drawing(
   [300, 274],
-  "SRAM: two inverters in a ring, joined to two bit lines by two transistors. While the word line is open the ring pulls one line down to 0.",
+  "SRAM: two inverters in a ring, joined to two bit lines by two transistors. While the word line is open the ring drives one line down to 0.",
   text([150, 9], "SRAM cell", { bold: true, size: 13.5 }),
   wire([20, 32], [280, 32]), text([150, 44], "word line", small),
   wire([30, 22], [30, 142]), wire([270, 22], [270, 142]),
@@ -36,12 +36,12 @@ const sramCell = drawing(
   frame, mark(OPEN),
   curve(() => 1, "cd-dim"), curve(sram, "cd-line"),
   text([X(OPEN), BASE + 13], "word line opens", { ...small, anchor: "start" }),
-  text([X(53), Y(0.42)], "the cell keeps pulling", { size: 12, anchor: "start" }),
+  text([X(53), Y(0.42)], "cell drives the line", { size: 12, anchor: "start" }),
 );
 
 const dramCell = drawing(
   [300, 274],
-  "DRAM: one transistor and one capacitor on a bit line. The line starts at half the supply, the cell nudges it slightly, and then an amplifier drives line and cell all the way.",
+  "DRAM: one transistor and one capacitor on a bit line. The line starts at half the supply, the cell shifts it slightly, and then an amplifier drives line and cell all the way.",
   text([150, 9], "DRAM cell", { bold: true, size: 13.5 }),
   wire([20, 32], [280, 32]), text([230, 44], "word line", small),
   wire([70, 22], [70, 116]),
@@ -55,10 +55,10 @@ const dramCell = drawing(
   curve((t) => dram(t).cell, "cd-cell"), curve((t) => dram(t).line, "cd-line"),
   text([X(OPEN), BASE + 13], "word line opens", { ...small, anchor: "start" }),
   text([X(AMP) + 5, Y(0.12)], "amplifier switches on", { size: 12, anchor: "start" }),
-  text([X(66), Y(0.7)], "cell fills up", { size: 12, anchor: "start" }),
+  text([X(66), Y(0.7)], "cell recharges", { size: 12, anchor: "start" }),
   text([X(1), Y(1) + 13], "cell", { size: 12, anchor: "start" }),
   text([X(1), Y(0.5) + 12], "bit line", { size: 12, anchor: "start" }),
 );
 
 export const render = (): string => `<div class="cd-pair">${sramCell}${dramCell}</div>
-<p class="cd-key">Voltages on the bit lines during a read, sketched and not measured. The SRAM cell holds a 0 on its left side, the DRAM cell a 1.</p>`;
+<p class="cd-key">Sketch of the voltages on the bit lines during a read. The SRAM cell holds a 0 on its left side, the DRAM cell a 1.</p>`;

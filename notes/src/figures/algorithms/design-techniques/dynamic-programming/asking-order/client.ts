@@ -21,7 +21,7 @@ define("dp-asking-order", (root) => {
     });
     all = leftovers(order);
     strips.innerHTML = stripsHtml(all);
-    strips.setAttribute("aria-label", `${all.length} strips, one for every set of people the answers can leave open`);
+    strips.setAttribute("aria-label", `${all.length} strips, one for every set of requests that can remain`);
     part(root, "score").innerHTML = scoreHtml(all);
     part(root, "before").innerHTML = beforeHtml(all);
     pick(-1);

@@ -105,8 +105,8 @@ export function command(op: Op): string {
 function fate(s: State, vol: number, no: number, was: File): string {
   const left = names(s, vol, no);
   if (left.length) return `File ${no} stays: ${list(left)} still ${left.length > 1 ? "lead" : "leads"} to it.`;
-  if (isHeld(s, vol, no)) return `No name leads to file ${no} now, but logger has it open, ${blocks(was) ? `so its ${size(was.size)} stay in use` : "so it stays"}.`;
-  return `Nothing referred to file ${no} any more, so it is gone${blocks(was) >= MB ? `, and ${size(was.size)} came free` : ""}.`;
+  if (isHeld(s, vol, no)) return `No name leads to file ${no} now, but logger has it open, ${blocks(was) ? `so its ${size(was.size)} stay in use` : "so it is kept"}.`;
+  return `Nothing refers to file ${no} any more, so it was deleted${blocks(was) >= MB ? `, and ${size(was.size)} were freed` : ""}.`;
 }
 
 /** Runs a command. After an error the tables are as they were, but for a copy that ran out of room. */
@@ -162,7 +162,7 @@ export function run(from: State, op: Op): Result {
       if (room < blocks(file)) {
         const got = Math.floor(room / PIECE) * PIECE;
         s.files[op.to.vol].set(n, { size: got });
-        return { state: s, error: `mv: error writing '${show(op.to)}': No space left on device`, note: `Another volume needs a copy, and this one didn't fit. mv left the first ${size(got)} behind as file ${n}, and the original is where it was.` };
+        return { state: s, error: `mv: error writing '${show(op.to)}': No space left on device`, note: `Another volume needs a copy, and there was no room for this one. mv left the first ${size(got)} behind as file ${n}, and the original is where it was.` };
       }
       s.files[op.to.vol].set(n, { ...file });
       cut(op.from);
@@ -183,7 +183,7 @@ export function run(from: State, op: Op): Result {
       const what = `ln: failed to create hard link '${show(op.to)}'`;
       if (row(s, op.to) && !op.force) return no(`${what}: File exists`, `A name can be in a directory only once.`);
       if (op.to.vol) return no(`${what} => '${HELD}': Invalid cross-device link`, `Number ${n} belongs to /srv. A row can lead only to a file on its own volume.`);
-      return no(`${what} => '${HELD}': No such file or directory`, `File ${n} still exists, but the kernel gives no new name to a file that has lost its last one.`);
+      return no(`${what} => '${HELD}': No such file or directory`, `File ${n} still exists, but Linux does not create a link to a file that has lost its last name.`);
     }
     case "ln -s": {
       if (row(s, op.to) && !op.force) return no(`ln: failed to create symbolic link '${show(op.to)}': File exists`, `A name can be in a directory only once.`);
@@ -192,13 +192,13 @@ export function run(from: State, op: Op): Result {
       const at = follow(s, op.path, 0);
       const itself = op.path === op.to.name || op.path === `${VOLUMES[op.to.vol]}/${op.to.name}`;
       if (old && at?.vol === op.to.vol && at.no === old.no && (itself || names(s, at.vol, at.no).length === 1)) {
-        return no(`ln: '${op.path}' and '${show(op.to)}' are the same file`, "The link would replace the very file it is meant to lead to.");
+        return no(`ln: '${op.path}' and '${show(op.to)}' are the same file`, "The link would replace the file that it leads to.");
       }
       const n = lowest(s.files[op.to.vol]);
       s.files[op.to.vol].set(n, { size: new TextEncoder().encode(op.path).length, path: op.path });
       const more = put(op.to, n);
       const to = follow(s, op.path, op.to.vol);
-      return { state: s, note: `File ${n} is new, and all it holds is the path ${op.path}. ${to ? `That leads to file ${to.no}${to.vol === op.to.vol ? "" : ` on ${VOLUMES[to.vol]}`} now.` : "Nothing has that name now, so it leads nowhere."}${more}` };
+      return { state: s, note: `File ${n} is new and contains only the path ${op.path}. ${to ? `That leads to file ${to.no}${to.vol === op.to.vol ? "" : ` on ${VOLUMES[to.vol]}`} now.` : "Nothing has that name now, so it leads nowhere."}${more}` };
     }
     case "sed": {
       const a = row(s, op.at)!;
@@ -210,7 +210,7 @@ export function run(from: State, op: Op): Result {
     case "empty": {
       const f = s.files[0].get(s.held!)!;
       s.files[0].set(s.held!, { size: 0 });
-      return { state: s, note: `File ${s.held} is still there and still open, with nothing in it. ${size(f.size)} came free.` };
+      return { state: s, note: `File ${s.held} is still open, and is now empty. ${size(f.size)} were freed.` };
     }
     case "kill": {
       const n = s.held!;
@@ -228,8 +228,8 @@ export function edit(s: State, vol: number, i: number, name: string, target: str
   target = target.trim();
   if (!name && !target && !old) return null;
   if (old && (!name || !target)) return { do: "rm", at: { vol, name: old.name } };
-  if (!target) return { why: `Which file should ${name} lead to? Write its number, or a path for a symbolic link.` };
-  if (!name) return { why: "A row needs a name too." };
+  if (!target) return { why: `Enter a file number for ${name}, or a path to make a symbolic link.` };
+  if (!name) return { why: "A row also needs a name." };
   const m = /^(\/srv|\/mnt)\/(.*)$/.exec(name);
   const to: Place = m ? { vol: VOLUMES.indexOf(m[1] as "/srv"), name: m[2] || old?.name || "" } : { vol, name };
   if (!to.name || to.name === "." || to.name === ".." || to.name.includes("/")) return { why: "A name can't be empty, . or .., and can't contain a slash." };

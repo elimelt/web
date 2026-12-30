@@ -8,7 +8,7 @@ export function words(r: Result, asked: number): { found: string; wrong: string;
   return {
     found: `${r.found} of ${EARN}`,
     wrong: `${r.wrong} of ${PEOPLE - EARN}`,
-    off: asked ? `Each answer is off by ${off} people on average.` : "Nothing asked yet.",
+    off: asked ? `Each answer is off by ${off} people on average.` : "No counts asked for.",
   };
 }
 

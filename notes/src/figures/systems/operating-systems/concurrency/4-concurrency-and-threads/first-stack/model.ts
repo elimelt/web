@@ -13,7 +13,7 @@ export interface Outcome {
   end: "fault" | "zero" | "printf" | "f returned" | "works";
   /** For each word, counted from 1 at the top: the instruction that took it. */
   taken: Record<number, string>;
-  /** The instruction at which the thread died, if swap() itself did. */
+  /** The instruction at which the thread crashed, if it did so in swap(). */
   at?: string;
   /** The word that a ret took its address from. */
   word?: number;

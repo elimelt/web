@@ -28,16 +28,16 @@ function cell(r: Row): string {
     case "arrives":
       return `<small>its</small> <code>${name} = ${r.value}</code> <small>reaches memory</small>`;
     case "looks":
-      return `<small>sees</small> <code>${name}</code> <small>is ${r.value}</small>`;
+      return `<small>reads</small> <code>${name}</code> <small>as ${r.value}</small>`;
     case "enters":
-      return `<small>sees</small> <code>${name}</code> <small>is ${r.value},</small> <b>goes in</b>`;
+      return `<small>reads</small> <code>${name}</code> <small>as ${r.value},</small> <b>enters</b>`;
   }
 }
 
 export function runHtml(fences: ReadonlySet<Gap>): string {
   const { states, run } = search(fences);
   if (!run) {
-    return `<p class="pf-say"><b>One at a time.</b> The search went through all ${states} states this program can reach, and none has both threads inside.</p>`;
+    return `<p class="pf-say"><b>Mutual exclusion holds.</b> None of the ${states} reachable states has both threads inside.</p>`;
   }
   const body = rows(run)
     .map((r) => {
@@ -47,7 +47,7 @@ export function runHtml(fences: ReadonlySet<Gap>): string {
       return `<tr class="pf-${r.kind}"><td>${r.thread === 0 ? text : ""}</td>${memory}<td>${r.thread === 1 ? text : ""}</td></tr>`;
     })
     .join("");
-  return `<p class="pf-say"><b>Both get in.</b> The shortest run, with memory in the middle:</p>
+  return `<p class="pf-say"><b>Both threads enter.</b> The shortest such run, with the values in memory in the middle columns:</p>
 <table><thead><tr><th scope="col">Thread 0</th><th scope="col" class="pf-m">flag<br>[0]</th><th scope="col" class="pf-m">flag<br>[1]</th><th scope="col" class="pf-m">turn</th><th scope="col">Thread 1</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 

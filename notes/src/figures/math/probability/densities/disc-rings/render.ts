@@ -46,7 +46,7 @@ export function view(power: number): View {
   return {
     code: power.toFixed(2),
     ratio: ratio > 1.04 ? `${about(ratio)} : 1` : ratio < 0.96 ? `1 : ${about(1 / ratio)}` : "1 : 1",
-    say: `power ${power.toFixed(2)}, ${ratio > 1.04 ? `center ${about(ratio)} times as crowded as the edge` : ratio < 0.96 ? `edge ${about(1 / ratio)} times as crowded as the center` : "evenly crowded"}`,
+    say: `power ${power.toFixed(2)}, ${ratio > 1.04 ? `center ${about(ratio)} times as dense as the edge` : ratio < 0.96 ? `edge ${about(1 / ratio)} times as dense as the center` : "even density"}`,
     paths,
   };
 }

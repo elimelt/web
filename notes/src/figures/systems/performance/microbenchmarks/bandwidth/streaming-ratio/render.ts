@@ -15,7 +15,7 @@ ${marks.map(([v, t]) => `<span class="sr-mark" style="left:${pc(x(v))}"><b>${t}<
 <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><path fill="none" class="sr-four" d="${line(4)}"/><path fill="none" class="sr-single" d="${line(1)}"/></svg>
 <span class="sr-label sr-l1" style="left:${pc(x(330))};bottom:${pc(y(0.4))}">1 core</span>
 <span class="sr-label sr-l4" style="left:${pc(x(2 * MIB) + 2)};bottom:${pc(y(0.24))}">4 cores</span>
-<span class="sr-side" style="bottom:${pc(y(1.13))}">streaming wins</span><span class="sr-side" style="bottom:${pc(y(0.59))}">streaming loses</span>
+<span class="sr-side" style="bottom:${pc(y(1.13))}">streaming faster</span><span class="sr-side" style="bottom:${pc(y(0.59))}">streaming slower</span>
 </div><div class="sr-x" aria-hidden="true">${xs.map(([v, t]) => `<span style="left:${pc(x(v))}">${t}</span>`).join("")}</div>
 <p class="sr-unit">size of the two arrays together</p></div>`;
 }

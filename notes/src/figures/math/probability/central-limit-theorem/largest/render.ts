@@ -12,7 +12,7 @@ export function render(): string {
     return `<div class="cl-law"><p>${LAWS[l].name}</p>${rows}</div>`;
   }).join("");
   const buttons = COUNTS.map((n) => `<button type="button" data-count="${n}" aria-pressed="${n === START}" disabled>${n.toLocaleString("en-US")}</button>`).join("");
-  return `<p class="cl-buttons" role="group" aria-label="Draws in each sum">${buttons}<span>draws in each sum, new ones at every press</span></p>
+  return `<p class="cl-buttons" role="group" aria-label="Draws in each sum">${buttons}<span>draws in each sum; each press makes new draws</span></p>
 ${laws}
 <p class="cl-key"><span><i class="cl-one"></i>the draw furthest from the average, with its share of the squared distances</span> <span><i class="cl-nine"></i>the next nine</span> <span><i class="cl-rest"></i>all the others</span></p>`;
 }

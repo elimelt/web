@@ -1,12 +1,12 @@
-// Let one unhappy pair go at a time; the strip below keeps every pairing seen.
+// Resolves one blocking pair at a time; the strip below keeps every pairing seen.
 
 import { define, part } from "#lib/figure.ts";
 import { LOOP, finish, matching } from "../market.ts";
 import { lightLines } from "../sides.ts";
-import { actions, sides, status, step, strip, walk } from "./render.ts";
+import { actions, cycle, sides, status, step, strip, walk } from "./render.ts";
 
 define("match-settle", (root) => {
-  let w = walk();
+  let w = cycle();
   const show = (m: number[], text: string) => {
     part(root, "sides").innerHTML = sides(m);
     part(root, "actions").innerHTML = actions(m);
@@ -32,14 +32,14 @@ define("match-settle", (root) => {
   lightLines(root);
   draw();
   return {
-    /** "favorites": every company with its first choice, which nobody wants to leave. */
+    /** "start": pairing 1 alone. "favorites": every company with its first choice, which is stable. */
     apply(state) {
       if (state === "start") {
         w = walk();
         return draw();
       }
       w = { ...w, at: -1, again: false, moved: null };
-      show(matching(finish(LOOP)), "Every company has its favorite, so no company wants to move, and nobody can go off alone.");
+      show(matching(finish(LOOP)), "Every company has its first choice, so there is no blocking pair.");
       part(root, "strip").innerHTML = strip(w);
     },
   };

@@ -6,8 +6,8 @@ export interface Run { order: string; steps: number[]; total: number }
 export interface Chain { sizes: number[]; tried: string[]; first: string; last: string }
 
 export const CHAINS: Record<string, Chain> = {
-  loss: { sizes: [1, 10, 512, 512, 784], tried: ["A(B(CD))"], first: "loss", last: "input" },
-  waist: { sizes: [50, 100, 2, 100, 50], tried: ["((AB)C)D", "A(B(CD))"], first: "outputs", last: "inputs" },
+  loss: { sizes: [1, 10, 512, 512, 784], tried: ["((AB)C)D", "A(B(CD))"], first: "loss", last: "input" },
+  waist: { sizes: [50, 100, 2, 100, 50], tried: ["((AB)C)D", "A(B(CD))", "(AB)(CD)"], first: "outputs", last: "inputs" },
 };
 
 const LETTERS = "ABCDEFGH";

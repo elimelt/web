@@ -1,6 +1,6 @@
-// Markup for the contest: pods to place, and the eight nodes drawn to scale,
-// one CPU as wide as 4 GiB. Everything the reader sees comes from here, so
-// the page is a finished picture before its script runs.
+// Markup for the figure: the fourteen pods, and the eight nodes drawn to scale,
+// one CPU as wide as 4 GiB. It opens on the recorded spreading run, and the
+// same markup is on the page before the script runs.
 
 import { board, canAsk, current, finished, isReader, placed, start, type Game } from "./game.ts";
 import { ARRIVAL, EXISTING, HUGE, NODES, PODS, before, decide, free, freeCpu, nodesUsed, refusals, type Decision, type Marks, type Node, type Places, type Pod, type Reason } from "./model.ts";
@@ -14,7 +14,7 @@ export const asks = (p: Pod): string => (p.bare ? "no requests" : `${cpu(p.cpu)}
 
 const inWords = (p: Pod): string => (p.bare ? "nothing" : `${cpu(p.cpu)} CPU and ${gib(p.mem)} GiB`);
 
-const NOTE: Record<string, string> = { "gpu-a": "taint: GPU pods only", "spot-c": "taint: better avoided", "cordoned-b": "cordoned" };
+const NOTE: Record<string, string> = { "gpu-a": "taint: GPU pods only", "spot-c": "taint: avoid if possible", "cordoned-b": "cordoned" };
 const WISH: Record<string, string> = { "gpu-1": "GPU nodes only", "spot-1": "prefers spot", "zonec-1": "prefers zone c" };
 const NO: Record<Reason, string> = { cordoned: "cordoned", taint: "taint", label: "no such label", cpu: "too few CPUs", memory: "too little memory" };
 
@@ -66,14 +66,14 @@ export function nodeLabel(g: Game, n: Node): string {
     `${n.name}: free ${cpu(left.cpu)} of ${cpu(n.cpu)} CPU and ${gib(left.mem)} of ${gib(n.mem)} GiB`,
     NOTE[n.name] ?? "",
     on.length ? `holds ${on.join(", ")}` : "",
-    mark ? `total mark ${mark.total}` : "",
+    mark ? `total score ${mark.total}` : "",
   ].filter(Boolean).join("; ");
 }
 
 /** Whether a press on the node does anything. */
 export const pressable = (g: Game, n: Node): boolean => isReader(g) || canAsk(g, n.name);
 
-/** The nodes that get a coloured edge: the winner of the step shown. */
+/** The node that gets a coloured edge: the one chosen at the step shown. */
 export function chosen(g: Game): string | null {
   return isReader(g) || g.step === null ? null : (g.replay.places[g.replay.order[g.step]] ?? null);
 }
@@ -90,8 +90,8 @@ export function chips(g: Game): Chip[] {
     const hidden = g.view === "arrive" && at === undefined && i !== now;
     const state = i === now ? "next" : hidden ? "later" : at ? "on" : at === null ? "waits" : "tray";
     const where = at ? at : at === null ? "waits" : WISH[p.name] ?? "";
-    const html = hidden ? `<b>?</b><span>not here yet</span>` : `<b>${p.name}</b><span>${asks(p)}</span><span class="pc-at">${where}</span>`;
-    return { pod: i, html, state, press: g.view !== "arrive" || i === now, label: hidden ? "A pod that hasn't arrived" : `${p.name}, ${asks(p)}${WISH[p.name] ? `, ${WISH[p.name]}` : ""}${at ? `, on ${at}` : at === null ? ", waiting" : ""}` };
+    const html = hidden ? `<b>?</b><span>not arrived</span>` : `<b>${p.name}</b><span>${asks(p)}</span><span class="pc-at">${where}</span>`;
+    return { pod: i, html, state, press: g.view !== "arrive" || i === now, label: hidden ? "A pod that has not arrived" : `${p.name}, ${asks(p)}${WISH[p.name] ? `, ${WISH[p.name]}` : ""}${at ? `, on ${at}` : at === null ? ", waiting" : ""}` };
   });
 }
 
@@ -100,23 +100,23 @@ const sum = (g: Game, m: Marks): string => PART.filter(([k]) => m[k] !== undefin
 
 function replayText(g: Game): string {
   const { recorded, order, places, moved } = g.replay;
-  const source = recorded ? `<span class="pc-src">Recorded from the real scheduler.</span>` : `<span class="pc-src">Recomputed, not recorded: huge-1 comes ${ORDINAL[moved!]}.</span>`;
+  const source = recorded ? `<span class="pc-src">Recorded run.</span>` : `<span class="pc-src">Computed, not recorded: huge-1 arrives ${ORDINAL[moved!]}.</span>`;
   if (g.step === null) {
     const waits = PODS.filter((_, i) => places[i] === null).map((p) => p.name);
     const at = waits.length ? order.indexOf(HUGE) : -1;
     const room = at < 0 ? 0 : freeCpu(PODS.map((_, i) => (order.indexOf(i) < at ? places[i] : undefined)));
-    return `${source} <b>${placed(places)} of 14</b> placed, on ${nodesUsed(places)} nodes.${waits.length ? ` ${waits[0]} found ${cpu(room)} CPUs free and none of it in one piece of 10.` : ""} Press a pod to see what its nodes were marked.`;
+    return `${source} <b>${placed(places)} of 14</b> placed, on ${nodesUsed(places)} nodes.${waits.length ? ` ${waits[0]} waits: the six nodes that it was allowed to use had ${cpu(room)} CPUs free in total, but none had the 10 it asks for.` : ""} Press a pod to see its scores.`;
   }
   const i = order[g.step];
   const d = decision(g)!;
   const p = PODS[i];
-  if (!d.feasible.length) return `${source} <b>${p.name}</b> asks for ${inWords(p)}. Every node refuses, so nothing is marked and it waits.`;
-  if (d.feasible.length === 1) return `${source} <b>${p.name}</b> can only go to ${d.feasible[0]}, so nothing is marked.`;
+  if (!d.feasible.length) return `${source} <b>${p.name}</b> asks for ${inWords(p)}. No node can take it, so none is scored and it waits.`;
+  if (d.feasible.length === 1) return `${source} <b>${p.name}</b> can only go to ${d.feasible[0]}, so no node is scored.`;
   const win = places[i]!;
   const next = d.feasible.filter((n) => n !== win).sort((a, b) => d.marks[b].total - d.marks[a].total)[0];
   const line = (n: string) => `${n}: ${d.marks[n].total} = ${sum(g, d.marks[n])}`;
   const other = g.asked && g.asked !== win ? g.asked : next;
-  const how = d.marks[other].total === d.marks[win].total ? "Level with it is" : other === next ? "Next is" : "Behind it is";
+  const how = d.marks[other].total === d.marks[win].total ? "Tied with it is" : other === next ? "Next is" : "Behind it is";
   return `${source} <b>${p.name}</b> goes to ${line(win)}. ${how} ${line(other)}.${g.asked ? "" : " Press a node to compare it."}`;
 }
 
@@ -128,29 +128,29 @@ export function statusHtml(g: Game): string {
   const i = current(g);
   const waits = places.map((p, k) => (p === null ? k : -1)).filter((k) => k >= 0);
   if (finished(g)) {
-    if (!waits.length) return `<b>All 14 placed.</b> ${g.view === "arrive" ? "The real scheduler, given the same pods in the same order, placed 13." : "There is room for every one of them."}`;
+    if (!waits.length) return `<b>All 14 placed.</b> ${g.view === "arrive" ? "Given the same order, the real scheduler placed 13." : "The real scheduler, which placed them in arrival order, placed 13."}`;
     const then = freeCpu(before(places, ARRIVAL, waits[0]));
-    return `<b>You placed ${placed(places)} of 14.</b> ${waits.map((k) => PODS[k].name).join(" and ")} found no node, though ${cpu(then)} CPUs were free on the six ordinary ones. ${waits.length === 1 && waits[0] === HUGE ? "The real scheduler lost the same pod." : "The real scheduler placed 13."}`;
+    return `<b>You placed ${placed(places)} of 14.</b> ${waits.map((k) => PODS[k].name).join(" and ")} fits on no node, although ${cpu(then)} CPUs were free on the six open nodes. ${waits.length === 1 && waits[0] === HUGE ? "The real scheduler also left it waiting." : "The real scheduler placed 13."}`;
   }
   if (g.refused) {
     const p = PODS[g.refused.pod];
     const why: Record<Reason, string> = {
       cordoned: "is cordoned: it takes no new pods",
       taint: `has a taint that ${p.name} doesn't tolerate`,
-      label: `lacks the label ${p.name} insists on`,
+      label: `lacks the label ${p.name} requires`,
       cpu: `has too few CPUs left for ${p.name}, which asks for ${cpu(p.cpu)}`,
       memory: `has too little memory left for ${p.name}, which asks for ${gib(p.mem)} GiB`,
     };
     return `${g.refused.node} ${why[g.refused.why[0]]}.`;
   }
-  if (i === null) return `${s(PODS.length - placed(places), "pod")} to place. Pick one, then its node. Pick it again to take it back.`;
+  if (i === null) return `${s(PODS.length - placed(places), "pod")} to place. Press a pod, then a node. Press a placed pod to take it back.`;
   const p = PODS[i];
   const wish = WISH[p.name] ? ` (${WISH[p.name]})` : "";
-  const lost = g.view === "arrive" ? waits.filter((k) => k === i - 1).map((k) => `<span class="pc-no">${PODS[k].name} asked for ${inWords(PODS[k])} and fits nowhere: it waits.</span> `).join("") : "";
-  return `${lost}<b>${p.name}</b> asks for ${inWords(p)}${wish}. Which node?`;
+  const lost = g.view === "arrive" ? waits.filter((k) => k === i - 1).map((k) => `<span class="pc-no">${PODS[k].name} asked for ${inWords(PODS[k])} and fits on no node, so it waits.</span> `).join("") : "";
+  return `${lost}<b>${p.name}</b> asks for ${inWords(p)}${wish}. Press a node to place it.`;
 }
 
-export const VIEWS: [Game["view"], string][] = [["arrive", "One at a time"], ["all", "All in view"], ["least", "Kubernetes, spreading"], ["most", "Kubernetes, packing"]];
+export const VIEWS: [Game["view"], string][] = [["least", "Scheduler, spreading"], ["most", "Scheduler, packing"], ["arrive", "By hand, in order"], ["all", "By hand, any order"]];
 
 export function chipHtml(c: Chip): string {
   return `<button type="button" class="pc-chip pc-${c.state}" data-pod="${c.pod}" aria-label="${c.label}" disabled>${c.html}</button>`;
@@ -162,5 +162,5 @@ export function render(): string {
 <div class="pc-chips" data-part="chips" role="group" aria-label="The fourteen pods">${chips(g).map(chipHtml).join("")}</div>
 <p class="pc-status"><span data-part="status" aria-live="polite">${statusHtml(g).replace(/ Press a pod.*$/, "")}</span> <button type="button" name="again" hidden>Start again</button></p>
 <div class="pc-nodes" data-part="nodes" role="group" aria-label="The eight nodes">${NODES.map((n) => `<button type="button" class="pc-node" data-node="${n.name}" style="--w:${wide(n)}" aria-label="${nodeLabel(g, n)}" disabled>${nodeHtml(g, n)}</button>`).join("")}</div>
-<p class="pc-key">Each node: CPU above, memory below, drawn to scale. The figures are what is still free. <i class="pc-old"></i> was taken before the first pod came.</p>`;
+<p class="pc-key">Each node shows its CPU above and its memory below, to scale, and what is still free. <i class="pc-old"></i> was taken before the first pod arrived.</p>`;
 }

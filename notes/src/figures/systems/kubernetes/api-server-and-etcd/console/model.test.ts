@@ -176,6 +176,8 @@ test("reads what people type", () => {
   assert.deepEqual(read("151 writes elsewhere"), { verb: "flood", count: 151 });
   assert.deepEqual(read("wait 60 seconds"), { verb: "wait", seconds: 60 });
   assert.deepEqual(read("Mira: limit=70"), { verb: "mira", set: { limit: "70" } });
+  assert.deepEqual(read("client B: limit=70"), { verb: "mira", set: { limit: "70" } });
+  assert.deepEqual(read("client b limit=70"), { verb: "mira", set: { limit: "70" } });
   assert.deepEqual(read("mira limt=70"), { verb: "mira", set: { limit: "70" } });
   assert.deepEqual(read("post thrid log=info"), { verb: "post", name: "thrid", set: { log: "info" } });
   for (const line of ["", "   ", "hello world", "=", "put demo =3", "log=", "<script>alert(1)</script>", "x".repeat(500), "patch demo", "gut demo"]) {

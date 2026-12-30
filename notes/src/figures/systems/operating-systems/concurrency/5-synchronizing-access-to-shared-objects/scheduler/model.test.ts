@@ -39,16 +39,16 @@ test("one consumer never shows the `if`, except when woken for no reason", () =>
   assert.ok(!search(CODE.if, { puts: [3], takes: [3], spurious: true }).ok);
 });
 
-test("the orders told in the text", () => {
+test("the orders in the text", () => {
   const story = (v: Version, who: string) => {
     const moves = play(v, at(who));
     return [...moves.map((m) => moveText(v, m)), ending(moves.at(-1)!.after, moves.at(-1))];
   };
   assert.deepEqual(story("if", "C1,P,C2,C1"), ["C1 finds it empty, sleeps", "P puts 1, wakes C1", "C2 takes 1", "C1 takes 1 again", "wrong"]);
-  assert.deepEqual(story("split", "P,C1,C2,P,C2"), ["P puts 1, nobody to wake", "C1 takes 1", "C2 finds it empty, unlocks", "P puts 2, nobody to wake", "C2 sleeps", "stuck"]);
+  assert.deepEqual(story("split", "P,C1,C2,P,C2"), ["P puts 1, no thread to wake", "C1 takes 1", "C2 finds it empty, unlocks", "P puts 2, no thread to wake", "C2 sleeps", "stuck"]);
   assert.deepEqual(story("bell", "C1,C2,P,P,C1,C2"), ["C1 finds it empty, sleeps", "C2 finds it empty, sleeps", "P puts 1, wakes C1", "P finds it full, sleeps", "C1 takes 1, wakes C2", "C2 finds it empty, sleeps", "stuck"]);
-  assert.match(sayHtml("bell", play("bell", at("C1,C2,P,P,C1,C2"))), /P and C2 are asleep for good.*the queue has room/);
-  assert.match(sayHtml("split", play("split", at("P,C1,C2,P,C2"))), /C2 is asleep for good.*item 2 is waiting/);
+  assert.match(sayHtml("bell", play("bell", at("C1,C2,P,P,C1,C2"))), /P and C2 are never woken.*the queue has room/);
+  assert.match(sayHtml("split", play("split", at("P,C1,C2,P,C2"))), /C2 is never woken.*item 2 is still in the queue/);
 });
 
 test("no shorter way to break any of them", () => {

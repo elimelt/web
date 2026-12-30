@@ -20,7 +20,7 @@ export function size(log: number): string {
   return `${m} \u00d7 ${power(e)}`;
 }
 
-/** A piece, one mark a step, and its factor written on the free side of its line. */
+/** A component, one mark a step, and its factor written on the free side of its line. */
 function piece(cls: string, words: string, at0: number, slope: number, cross = 0): string {
   const log = (k: number) => at0 + slope * k;
   let marks = "";
@@ -44,14 +44,14 @@ export function plotHtml(r: Run): string {
       return `<i${cls ? ` class="${cls}"` : ""} style="left:${pct(x(k))};top:${zero ? "100%" : pct(y(t.log))}"></i>${zero ? `<em style="left:${pct(x(k))}">0</em>` : ""}`;
     })
     .join("");
-  return `${piece("xr-shrinking", "\u00d7 \u22120.618 a step", r.shrinking, -LOG_PHI)}${piece("xr-growing", "\u00d7 1.618 a step", r.growing, LOG_PHI, (r.shrinking - r.growing) / (2 * LOG_PHI))}${dots}`;
+  return `${piece("xr-shrinking", "\u00d7 \u22120.618 per step", r.shrinking, -LOG_PHI)}${piece("xr-growing", "\u00d7 1.618 per step", r.growing, LOG_PHI, (r.shrinking - r.growing) / (2 * LOG_PHI))}${dots}`;
 }
 
 export function verdictHtml(r: Run): string {
   const at = r.terms[r.turn].log;
-  if (r.turn === 0) return `<b>It never gets smaller</b> than the 1 it starts from.`;
+  if (r.turn === 0) return `No later number is smaller than the starting 1.`;
   const lead = at === -Infinity ? `It reaches 0 at step <b>${r.turn}</b>` : `Smallest at step <b>${r.turn}</b>, where it is ${size(at)}`;
-  return `${lead}. ${r.turn >= GOAL ? `<b class="xr-done">Past ${GOAL}.</b>` : "After that it grows."}`;
+  return `${lead}. ${r.turn >= GOAL ? `<b class="xr-done">It shrinks up to step ${GOAL}.</b>` : "After that it grows."}`;
 }
 
 export const digitsText = (n: number): string => `${n} digit${n === 1 ? "" : "s"} after the point`;
@@ -63,5 +63,5 @@ export function render(): string {
   return `<label class="xr-number"><span>1, then</span><input type="text" name="number" value="${esc(START)}" aria-label="Second number, a decimal" maxlength="${MAX_CHARS}" inputmode="text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" disabled></label>
 <label class="xr-digits"><input type="range" name="digits" min="0" max="${MOST}" value="${r.digits}" aria-label="Correct digits of (1 \u2212 \u221a5)/2 after the point" disabled><output data-part="count">${digitsText(r.digits)}</output></label>
 <div class="xr-chart"><p class="xr-title">Size of each number <span><i></i> positive <i class="xr-neg"></i> negative</span></p><div class="xr-frame">${rows}${cols}<div class="xr-plot" data-part="plot">${plotHtml(r)}</div></div></div>
-<p class="xr-foot"><span data-part="verdict" aria-live="polite">${verdictHtml(r)}</span><label class="xr-show" data-part="show" hidden><input type="checkbox" name="pieces" disabled> draw both pieces</label></p>`;
+<p class="xr-foot"><span data-part="verdict" aria-live="polite">${verdictHtml(r)}</span><label class="xr-show" data-part="show"><input type="checkbox" name="pieces" checked disabled> draw both components</label></p>`;
 }

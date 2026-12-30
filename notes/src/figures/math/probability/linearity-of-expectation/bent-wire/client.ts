@@ -30,7 +30,7 @@ define("pb-bent-wire", (root) => {
       label.textContent = percent(s);
       label.style.bottom = `${above(s, c)}%`;
     });
-    bars.setAttribute("aria-label", `Your wire: ${said(shares)}. Straight wire${straight}`);
+    bars.setAttribute("aria-label", `This wire: ${said(shares)}. Straight wire${straight}`);
     part(root, "averages").innerHTML = averages(t);
     part(root, "rest").textContent = rest(t);
     part(root, "turned").textContent = shape;

@@ -1,5 +1,5 @@
-// Browser side: the kubelet looks once a period, from a moment the reader
-// isn't told. A kill is noticed at the next look.
+// Browser side: the simulated kubelet relists once a period, from a random
+// phase. An exit is detected at the next relist.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { PERIOD, mean, wait } from "./model.ts";
@@ -17,7 +17,7 @@ define("kubelet-kill", (root) => {
   let busy = false;
 
   const set = (el: HTMLElement, up: boolean) => {
-    el.textContent = up ? "running" : "dead";
+    el.textContent = up ? "running" : "exited";
     el.classList.toggle("kk-dead", !up);
   };
 
@@ -32,14 +32,14 @@ define("kubelet-kill", (root) => {
       waits.push(w);
       part(root, "yours").innerHTML = dotsHtml(waits.slice(-60));
       const ms = Math.round(w);
-      say.textContent = `Noticed after ${ms} ms.${waits.length > 2 ? ` Your ${waits.length} kills waited ${Math.round(mean(waits))} ms on average.` : ""}`;
+      say.textContent = `Detected after ${ms} ms.${waits.length > 2 ? ` Mean of ${waits.length} simulated exits: ${Math.round(mean(waits))} ms.` : ""}`;
       setTimeout(() => {
-        // The next container is started, and looked at straight away.
+        // The next container is started, and its pod relisted immediately.
         set(real, true);
         set(seen, true);
         busy = false;
         kill.removeAttribute("aria-disabled");
-        // At a random moment, or a quick reader would always kill at the same distance from a look.
+        // At a random moment, or quick presses would all fall at the same distance from a relist.
       }, 400 + Math.random() * PERIOD);
     }, w);
   };

@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: "A loop meant to read whole cache lines loads one byte of each, and still prints eight times the bandwidth of its neighbour. What the program counted, what its numbers still say, and what reading a whole line really costs."
+description: "A benchmark reported eight times the bandwidth for reading whole cache lines, but compilers remove most of the loads and the program still counts their bytes. Corrected results, what the laptop run supports, the measured cost of reading a whole line, and a test for which bytes a loop uses."
 sources:
   - title: benchmark.c and Makefile in the same directory
     type: code
@@ -33,13 +33,15 @@ sources:
     type: dataset
 ---
 
-This page used to say that a loop earns eight times the bandwidth by using whole cache lines. Its evidence was two loops over the same gigabyte. `seq8` takes 8 bytes out of every 64. `seq64` takes all 64, and on a laptop it printed 55 GB/s, about eight times what `seq8` did.
+An earlier version of this page concluded that a loop gets eight times the bandwidth by using whole cache lines. That factor of eight was most likely a measurement error. As compiled by gcc 13 or clang 18, the loop that was meant to read all 64 bytes of each line loads only one, and the program still counts 64.
 
-The program is [still here](benchmark.c), unchanged. One of the two loops doesn't do what its name says.
+The [program](benchmark.c), which hasn't changed, compares two sequential loops over the same gigabyte. `seq8` reads 8 bytes out of every 64, and `seq64` was written to read them all. On a laptop, `seq64` printed 55 GB/s, about eight times what `seq8` did.
 
-## Two names for one loop
+<span id="two-names-for-one-loop"></span>
 
-Both loops go through the buffer in steps of 64 bytes. `seq8` loads one 8-byte number per step:
+## What the compiled loops load
+
+Both loops take steps of 64 bytes. `seq8` loads one 8-byte number per step:
 
 <Listing file="benchmark.c" lines="24-25" name="benchmark.c, seq_partial" />
 
@@ -47,23 +49,25 @@ Both loops go through the buffer in steps of 64 bytes. `seq8` loads one 8-byte n
 
 <Listing id="copy" file="benchmark.c" lines="36-41" name="benchmark.c, seq_full" />
 
-The counter `s` is `volatile`, to keep the compiler from deleting the loop. Does that make `seq64` read the whole buffer? Below is what clang 18 makes of both loops for an arm64 Mac, with the flags of the Makefile. The buffer starts at `x20`, and the counter is at `[sp, #8]`. How many bytes does each loop take from it per step?
+clang 18 compiles them as follows for an arm64 Mac, with the flags of the Makefile. The buffer starts at `x20`, and the counter `s` is at `[sp, #8]`.
 
 <Listing id="arm" file="README-experiments/loops-arm64.s" lang="asm" name="both loops, compiled" />
 
-Only the first instruction differs. <Try on="arm" do="2">`ldr`</Try> into an `x` register loads 8 bytes, and <Try on="arm" do="11">`ldrb`</Try> loads one. The loop named after the full line reads an eighth of what its neighbour reads.
+Only the first instruction differs. <Try on="arm" do="2">`ldr`</Try> into an `x` register loads 8 bytes, and <Try on="arm" do="11">`ldrb`</Try> loads one, so `seq64` loads an eighth as many bytes as `seq8`.
 
-`volatile` did its job: every addition to `s` is there, with <Try on="arm" do="12-14">a load and a store of the counter</Try>. But the addition only needs `tmp[0]`. The other 63 bytes would go into an array that nobody looks at, and C lets a compiler leave out work that can't affect what the program does.
+The counter is `volatile`, so the compiler has to keep every addition to it, with <Try on="arm" do="12-14">a load and a store of the counter</Try>. The addition only needs `tmp[0]`, however. C lets a compiler leave out work that can't affect the program's behavior, such as copying the other 63 bytes, which are never read.
+
+The figure shows the bytes loaded and the bytes counted in two steps of each loop:
 
 <LoadedCounted />
 
-The binary that ran on the laptop wasn't kept, and Apple's own clang wasn't tried. But gcc 13 and clang 18 both drop the copy for x86 too, from `-O1` up. If the laptop's compiler did the same, the two loops made the same number of loads there, and something else must account for the factor of eight.
+The binary that ran on the laptop wasn't kept, and Apple's own clang wasn't tried. gcc 13 and clang 18 both drop the copy for x86 too, from `-O1` up. If the laptop's compiler did the same, the two loops made equally many loads there, and the factor of eight came from the byte count.
 
-## Where the factor of eight came from
+<span id="where-the-factor-of-eight-came-from"></span>
 
-On a cloud machine, `seq8` printed 1.44 GB/s. The other loop takes the same number of steps over the same lines. What did it print?
+## How the byte count creates the factor of eight
 
-The clock supplies only the seconds. The bytes come from the expression that each function returns:
+Each function returns a byte count from the source code, divided by the measured time:
 
 ```c
 /* seq8  */
@@ -72,7 +76,7 @@ The clock supplies only the seconds. The bytes come from the expression that eac
 (n) / (t1 - t0) / 1e9
 ```
 
-One credits itself with 8 bytes a step, the other with 64. If the steps take equally long, `seq64` has to print eight times 1.44, which is 11.5. It printed 11.94. Here are all three runs, with the time put back:
+`seq8` counts 8 bytes per step and `seq64` counts 64, so `seq64` prints eight times as much if the steps take equally long. Three runs on a cloud machine gave about that ratio. The last two columns convert the printed figures to times:
 
 | Run | `seq8`, GB/s | `seq64`, GB/s | `seq8`, ns per step | `seq64`, ns per step |
 | --: | --: | --: | --: | --: |
@@ -80,37 +84,31 @@ One credits itself with 8 bytes a step, the other with 64. If the steps take equ
 | 2 | 1.44 | 11.94 | 5.6 | 5.4 |
 | 3 | 1.41 | 11.88 | 5.7 | 5.4 |
 
-The steps are nearly the same.<Side>Those of `seq64` are 4 to 6% shorter. It always ran right after `seq8`, and nobody varied the order, so the reason is open.</Side> The gap that the page used to explain with cache lines was typed into the program.
+The steps of the two loops take nearly the same time. At 5.4 ns per step, `seq64` passes over 11.9 GB of memory a second and loads 0.19 GB of it. The program prints the first figure, and the earlier version of the page treated it as the second.
 
-Even for `seq64` alone, one time makes two figures. At 5.4 ns a step, the loop walks past 11.9 GB of memory a second and loads 0.19 GB of it. It printed the first, and this page took it for the second.
+<span id="what-the-laptop-run-still-says"></span>
 
-## What the laptop run still says
+## What the laptop results support
 
-On the laptop, `seq64` printed about 55 GB/s, which makes 1.16 ns for a step with one load. This page called that "near the machine's peak". But laptops with 24 GB came with chips rated from [100 GB/s](https://support.apple.com/en-gb/118552) to [273 GB/s](https://support.apple.com/en-gu/121553). If the memory could do more, what else could hold up a step?
+On the laptop, `seq64` printed about 55 GB/s, or 1.16 ns for a step with one load. The earlier version of the page called that "near the machine's peak". Laptops with 24 GB came with chips rated from [100 GB/s](https://support.apple.com/en-gb/118552) to [273 GB/s](https://support.apple.com/en-gu/121553), so the memory may not have been the limit.
 
-The counter could. Each addition to a `volatile` has to wait for [[systems/performance/microbenchmarks/store_fwd|the store before it]]. On an M1 that takes [6.4 cycles](https://www.complang.tuwien.ac.at/anton/memdep), which is longer than 1.16 ns, so this laptop's chip must be quicker at it.<Side>To fit 6.4 cycles into 1.16 ns, a chip would have to run at 5.5 GHz.</Side> How much quicker isn't known. The run can't say whether it timed the memory or its own counter.
+The counter could be the limit instead, because each addition to a `volatile` waits for [[systems/performance/microbenchmarks/store_fwd|the store before it]]. On an M1 that takes [6.4 cycles](https://www.complang.tuwien.ac.at/anton/memdep), which would fit into 1.16 ns only at 5.5 GHz, so this laptop's chip must be faster at it. The run can't show whether it timed the memory or the counter.
 
-The third loop, `rand8`, visits the lines in random order. It counts 8 bytes a step and printed 0.07 GB/s, and this page called that "three orders of magnitude" slower than `seq64`. Is it?
+The third loop, `rand8`, visits the lines in random order. It counts 8 bytes per step and printed 0.07 GB/s, which the earlier version called "three orders of magnitude" slower than `seq64`. The printed figures do differ by a factor of 790. A step takes about 114 ns, however, only about 100 times as long as 1.16 ns. The remaining factor of eight is again the byte count.
 
-In GB/s, nearly: 55 is 790 times 0.07. But 8 bytes at 0.07 GB/s take about 114 ns, and that is only about 100 times as long as 1.16 ns.<Side>Between 107 and 123 ns, because the program prints two decimals.</Side> The rest, a factor of eight, is the byte count again.
-
-And what took 114 ns? Each step loads from two places. Which of them does the next step have to wait for?
+Each step of `rand8` loads from the buffer and from a separate table:
 
 <Listing id="chase" file="benchmark.c" lines="68-73" name="benchmark.c, rand_chase" />
 
-The address of the next step comes from <Try on="chase" do="72">`next[p]`</Try>, a separate table of 128 MiB. No address depends on the value from <Try on="chase" do="70-71">the buffer</Try>, so those loads [[systems/performance/microbenchmarks/mlp|can overlap]] with the ones after them. What `rand8` timed is mostly a miss in the table. A cleaner chase stores each next address [[systems/performance/microbenchmarks/README|in the line itself]].
+The address of the next step comes from <Try on="chase" do="72">`next[p]`</Try>, a table of 128 MiB. No address depends on the value from <Try on="chase" do="70-71">the buffer</Try>, so those loads [[systems/performance/microbenchmarks/mlp|can overlap]] with the ones after them. The 114 ns are therefore mostly a miss in the table. To time the buffer, a chase has to store each next address [[systems/performance/microbenchmarks/README|in the line itself]].
 
-The program also took for granted that a line has 64 bytes. On Apple's chips [the size differs](https://developer.apple.com/documentation/apple-silicon/addressing-architectural-differences-in-your-macos-code.md): an M1 [reports 128](https://golang.org/issue/53075). This laptop probably would too, though its chip wasn't recorded. Which loop would then use a smaller share of each line it fetches than the program assumed?
+The program assumes lines of 64 bytes. On Apple's chips [the size differs](https://developer.apple.com/documentation/apple-silicon/addressing-architectural-differences-in-your-macos-code.md): an M1 [reports 128](https://golang.org/issue/53075), and this laptop probably would too. With 128-byte lines, `seq8` would still use an eighth of every line, as two numbers. `rand8` would use a sixteenth, because a line has usually left the cache by the time its other half is visited.
 
-Not the two that go in order. `seq8` would find two of its numbers in every line, and 16 bytes of 128 are still an eighth. `rand8` would take 8 bytes and leave. By the time it came back for the other half, the line would usually be gone from the cache, so its share would drop to a sixteenth. The times stay what they were.
+<span id="what-reading-the-whole-line-costs"></span>
 
-## What reading the whole line costs
+## The cost of reading a whole line
 
-The question behind the program is still a good one. Once you have paid for a line, are its other bytes free?
-
-Another benchmark did load those bytes. It [[systems/performance/microbenchmarks/reductions|adds up 2 GiB of 8-byte numbers]] on a cloud machine with 64-byte lines. One version takes a single number from each line and gets 1.9 GB/s of numbers. The second takes all eight, one by one. The third takes all eight with one 64-byte load. If the rest of the line were free, both of these would get eight times as much, 15.3.
-
-One of them doesn't come close. A core has only so many places for loads that haven't finished, and a load keeps its place even if it waits for the same line as the one before. Which one should fall short?
+A [[systems/performance/microbenchmarks/reductions|sum over 2 GiB of 8-byte numbers]] does load the bytes that it counts. On a cloud machine with 64-byte lines, three versions were timed. The first loads a single number from each line, the second all eight one by one, and the third all eight at once.
 
 | Loads per line | Time per line | Fetched, GB/s | Used, GB/s |
 | --- | --: | --: | --: |
@@ -118,29 +116,33 @@ One of them doesn't come close. A core has only so many places for loads that ha
 | eight of 8 bytes | 9.6 ns | 6.7 | 6.7 |
 | one of 64 bytes | 3.9 ns | 16.3 | 16.3 |
 
-Eight loads per line deliver 3.5 times as many numbers, not eight times. Each line now takes more than twice as long. The likely reason is that eight places go to one line, so fewer lines are on their way at any time. (The places themselves weren't counted.)
+If the rest of the line cost no extra time, both full versions would deliver eight times the 1.9 GB/s of the first, or 15.3. Eight separate loads deliver only 3.5 times as much, because each line takes more than twice as long.
 
-With the wide load, a line takes one place, and its other bytes are free after all. So filling your cache lines with data you need does pay, and how much depends on how wide you load it.
+The likely reason is that a core tracks a limited number of unfinished loads, and each load counts even if it waits for the same line as the one before. With eight loads per line, fewer lines are on their way at any time. The number of unfinished loads wasn't measured.
 
-## Checking your own
+With one 64-byte load per line, the other bytes of the line add no time. The gain from using whole cache lines therefore depends on the width of the loads.
 
-You could have caught `seq64` without reading assembly. The clue is two loops whose steps take equally long, though one should load eight times as much. That can be honest, as the wide load has just shown. To find out, ask whether the bytes are used: if they are, changing one can change the sum.
+<span id="checking-your-own"></span>
+
+## Testing which bytes a loop uses
+
+Equal step times in loops that should load different amounts suggest that the compiler removed loads. They don't prove it, as the 64-byte load shows. A direct test is to change one byte of the buffer and compare the sums:
 
 <Listing file="README-experiments/flip.c" lines="45-52" />
 
-Do that for every byte of a line, and print a `#` where the sum changed:
+The output has one character for each byte of a line, with a `#` where the sum changed:
 
 <Listing file="README-experiments/flip.txt" lines="1-6" lang="text" />
 
-A `#` is proof. The sum depends on that byte, so the compiler has to load it. A dot is only a hint, because a loop could use a byte and miss one flipped bit. But 63 dots in a row are a reason to open the assembly.
+A `#` proves that the sum depends on that byte, so the compiler has to load it. A dot is weaker evidence, because a loop could use a byte and miss one flipped bit. A row of 63 dots is a reason to check the assembly.
 
-To make the compiler load all 64 bytes, use all 64:
+The repaired loop adds all 64 bytes to the sum, so the compiler has to load them:
 
 <Listing file="README-experiments/flip.c" lines="36-40" name="flip.c, the repaired loop" />
 
-This one gets 64 `#`. For the same Mac, clang loads the line with four loads of 16 bytes each.
+The test prints 64 `#` for this loop. For an arm64 Mac, clang compiles it to four loads of 16 bytes each.
 
-[`lines.c`](README-experiments/lines.c) asks the original question again, with loops whose sums are checked first. It goes from eight loads per line down to one every 512 bytes, times the `volatile` counter separately, and prints the time per step beside the GB/s. It also [[hardware/computer-architecture/experiments-and-benchmarking|writes down the machine]], which would have spared this page most of its guesses. It hasn't been run on an Apple laptop yet.
+[`lines.c`](README-experiments/lines.c) repeats the original comparison with loops whose sums are checked first. It times the `volatile` counter separately, prints the time per step beside the GB/s, and [[hardware/computer-architecture/experiments-and-benchmarking|records the machine]]. It hasn't been run on an Apple laptop yet.
 
 <details>
 <summary>Machines and commands</summary>
@@ -155,7 +157,7 @@ Manufacturer: Hynix
 
 **The cloud machine with the three runs.** A 4-vCPU KVM guest on an Intel Granite Rapids Xeon at 2.3 GHz, Linux 6.18.44, gcc 13.3 with `-O3 -march=native`, one core, 2026. [The output](README-experiments/vm-results.txt) also has `rand8`, at 0.04 GB/s or about 200 ns a step.
 
-**The one with the loads per line.** A 4-vCPU guest on an Emerald Rapids Xeon at 2.1 GHz, gcc 13.3, November 2026. Medians of five runs. In the order of the table, they ranged from 14.4 to 15.9, 6.5 to 6.9 and 15.7 to 16.9 GB/s fetched.
+**The cloud machine with the loads per line.** A 4-vCPU guest on an Emerald Rapids Xeon at 2.1 GHz, gcc 13.3, November 2026. The figures are medians of five runs, which ranged from 14.4 to 15.9, 6.5 to 6.9 and 15.7 to 16.9 GB/s fetched, in the order of the table.
 
 `make && ./benchmark` builds and runs the original on an ARMv8.5 machine. [`check.py`](README-experiments/check.py) compiles it for arm64 macOS and x86, compares the loops with those printed here, and recomputes the tables.
 

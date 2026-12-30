@@ -7,12 +7,12 @@ import { chips, nodeHtml, nodeLabel, render, statusHtml } from "./render.ts";
 const at = (name: string) => PODS.findIndex((p) => p.name === name);
 const clean = (html: string) => assert.doesNotMatch(html, /undefined|NaN|null/);
 
-test("following the scheduler loses the pod it lost, and says so", () => {
+test("following the scheduler leaves the same pod waiting, and says so", () => {
   let g = start();
   for (const name of RECORDED.LeastAllocated) if (name) g = put(g, name);
   assert.deepEqual(g.mine.arrive, RECORDED.LeastAllocated);
   assert.ok(finished(g));
-  assert.match(statusHtml(g), /placed 13 of 14.*huge-1 found no node, though 24 CPUs.*lost the same pod/);
+  assert.match(statusHtml(g), /placed 13 of 14.*huge-1 fits on no node, although 24 CPUs.*also left it waiting/);
   assert.equal(placed(again(g).mine.arrive), 0);
 });
 
@@ -73,9 +73,11 @@ test("every moment of every replay can be drawn, and says where it comes from", 
       for (const step of [null, ...ARRIVAL]) {
         const g = { ...look(start(), view, replay), step };
         clean(statusHtml(g) + NODES.map((n) => nodeHtml(g, n)).join() + chips(g).map((c) => c.html).join());
-        assert.match(statusHtml(g), replay ? /Recomputed, not recorded/ : /Recorded from the real scheduler/);
+        assert.match(statusHtml(g), replay ? /Computed, not recorded/ : /Recorded run/);
       }
   assert.match(render(), /13 of 14/);
+  // The page opens on the recorded spreading run.
+  assert.match(render(), /value="least" checked/);
 });
 
 test("the sentences beside the figure", () => {

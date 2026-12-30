@@ -94,7 +94,7 @@ test("the states the text names say what the text says", () => {
   is("rename-d-raw saved", "empty", 1, 1);
   is("rename-f-raw saved", "O6000", 1, 1);
   is("truncate-x gap1", "empty", 4, 4);
-  assert.match(foundHtml(at(OPENS)), /already said/);
+  assert.match(foundHtml(at(OPENS)), /already printed/);
   assert.match(render(), /6 to 31 seconds after/);
 });
 

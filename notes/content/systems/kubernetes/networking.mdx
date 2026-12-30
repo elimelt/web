@@ -10,7 +10,7 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "A Service's address belongs to no machine: it is a rewrite, chosen at a connection's first packet and remembered for the rest. What that does to open connections when pods come and go, what it costs with 10,000 Services, and where pod addresses and names come from."
+description: "How kube-proxy maps a Service's virtual address to pods with iptables or nftables rules and connection tracking. Also covers open connections when pods change, the cost with 10,000 Services, eBPF socket load balancing, CNI and DNS search lists."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -74,20 +74,22 @@ sources:
     type: source
 ---
 
-Pick a Service in a running cluster and look for the machine that has its address. With the default proxy there is none: no interface on any node holds it, and nothing listens on it.<Side>In the older IPVS mode every node put the address on a dummy interface. That mode is [deprecated and on its way out](https://github.com/kubernetes/enhancements/blob/master/keps/sig-network/5495-deprecate-ipvs-mode-in-kube-proxy/README.md).</Side>
+A Service's address, called its ClusterIP, belongs to no network interface, and no process listens on it. It exists as packet-rewriting rules that kube-proxy, the default proxy, writes into the kernel of every node.<Side>The [deprecated IPVS mode](https://github.com/kubernetes/enhancements/blob/master/keps/sig-network/5495-deprecate-ipvs-mode-in-kube-proxy/README.md) also puts the address on a dummy interface on every node.</Side> When a pod connects to a Service, its node replaces the destination address with that of one of the Service's pods.
 
-Connections to it work all the same. This is the destination written on the first packet of one, captured as it left the client's pod and again as it reached the pod that answered:
+These are the destinations of one connection's first packet, captured at both ends:
 
 ```text
 leaving the client    10.96.144.234:80
 reaching the pod      10.250.2.4:8080
 ```
 
-In between, the client's node replaced the destination, and nobody told the client: ask its socket who is at the other end, and it still says 10.96.144.234.
+The client's socket still reports 10.96.144.234 as its peer.
 
-## Where the address is kept
+<span id="where-the-address-is-kept"></span>
 
-The address, which Kubernetes calls a ClusterIP, is a line in the kernel's packet rules on every node. kube-proxy runs on each node, [[systems/kubernetes/controllers|watches]] the Services and the list of ready pods behind each one, and turns them into rules. Here are [the ones it wrote](/systems/kubernetes/networking-experiments/raw/demo-iptables-nat.txt) for this Service, which has five pods. They are abridged, and two that change a packet's source are left for later.
+## The rules kube-proxy writes for a Service
+
+kube-proxy runs on each node, [[systems/kubernetes/controllers|watches]] the Services and the list of ready pods behind each one, and turns them into rules. These are [its iptables rules](/systems/kubernetes/networking-experiments/raw/demo-iptables-nat.txt) for a Service with five pods, abridged and without the two that change a packet's source:
 
 ```text
 KUBE-SERVICES
@@ -104,15 +106,15 @@ KUBE-SEP-Y5DL
   rewrite to 10.250.2.3:8080
 ```
 
-A packet to the Service's address jumps to the Service's own chain. There it meets one rule per pod, and each but the last applies with the probability given. Whichever applies leads to that pod's rewrite, shown here for the third.
+A packet to the Service's address jumps to the Service's chain, which has one rule per pod. Each rule applies with the probability shown and leads to its pod's rewrite, printed here only for the third pod.
 
-The third rule says 0.333. What share of the connections does its pod get?
+The rules are tried in order, and the probabilities give every pod the same share. The third rule is reached with probability 4/5 × 3/4 and then applies with probability 1/3, so its pod gets 1/5 of the connections. Over 60,000 connections each of the five pods got between 19.9% and 20.2%.
 
-One fifth, like the others. The third rule is reached only when the first two have let the packet by, which happens 4/5 × 3/4 of the time, and a third of that is 1/5. Over 60,000 real connections each of the five pods got between 19.9% and 20.2%.
+<span id="one-throw-of-the-dice-per-connection"></span>
 
-## One throw of the dice per connection
+## Connection tracking
 
-If every packet went through those rules, one connection would be scattered over five pods. So the kernel throws the dice for the first packet only, and writes the result in its connection tracking table. This is the entry for the connection above:
+The kernel evaluates these rules only for a connection's first packet and stores the result in its connection tracking table. The connection above has this entry:
 
 ```text
 src=10.244.0.7 dst=10.96.144.234
@@ -121,65 +123,70 @@ src=10.250.2.4 dst=10.244.0.7
   sport=8080 dport=42914
 ```
 
-The upper half is what the client sends, and the lower half is what a reply to it looks like. Every later packet is matched to this entry and rewritten from it, [without consulting the rules](https://github.com/torvalds/linux/blob/v7.4/net/netfilter/nf_nat_core.c). One connection carried a thousand requests and replies while the Service's chain counted the packets it saw. The count was one.
+The first half describes the client's packets and the second half the pod's replies. Every later packet is rewritten from this entry, [without consulting the rules](https://github.com/torvalds/linux/blob/v7.4/net/netfilter/nf_nat_core.c). In a test, one connection carried a thousand requests and replies, and the Service's chain counted one packet.
 
-The entry exists only on the node that made it, so replies have to pass through that node to have the Service's address put back. A pod's own node sees its traffic in both directions, so this works by itself.
+The entry exists only on the node that made it, so replies have to pass through that node to have the Service's address restored. Replies to a client in a pod normally do, because the pod's own node carries its traffic in both directions.
 
-It doesn't when the caller is outside the pod network, or is itself the pod that was picked. The answer could then take a shorter way and arrive from an address the caller never called. For those connections kube-proxy has the node put in its own address as the source, which brings replies back to it, and the server sees a node where it expected a client.<Side>`externalTrafficPolicy: Local` avoids this for callers outside the cluster. The node that receives the packet then picks only among its own pods, and leaves the source alone.</Side>
+A client outside the pod network, or a pod that was itself chosen as the destination, could get the reply by a shorter path, from an address that it never contacted. For these connections kube-proxy has the node substitute its own address as the source (masquerading). Replies then return through the node, and the server receives the node's address instead of the client's.<Side>With `externalTrafficPolicy: Local`, the node that receives a connection from outside the cluster chooses only among its own pods and leaves the source unchanged.</Side>
 
-## Old connections don't notice
+<span id="old-connections-dont-notice"></span>
 
-The rules change whenever the set of ready pods does. The entries don't. Here one connection stayed open while a script edited the rules under it, as kube-proxy would.
+## Open connections keep their pod
+
+kube-proxy updates the rules when the set of ready pods changes, but it leaves existing TCP entries in the tracking table. Its [cleanup code](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/conntrack/cleanup.go) removes stale entries for UDP alone, because a UDP flow has no end that the kernel can observe, and each new packet would renew the entry of a deleted pod.
+
+In a test, one connection stayed open while a script edited the rules as kube-proxy would:
 
 | What changed | New connections | 1,000 requests on the open one |
 | --- | --- | --- |
 | its pod left the Service | 1,000 made, none to that pod | all answered by that pod |
 | the Service was deleted | can't be made | all answered by that pod |
 
-This is deliberate. Changes to a Service "should not affect existing flows", says [kube-proxy's cleanup code](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/conntrack/cleanup.go), which removes stale entries for UDP alone. A UDP flow has no end that the kernel could see, and each new packet would keep a dead pod's entry alive.
-
-Because old connections stay put, a pod that is shutting down can finish its work. The same thing decides what happens when you add pods. Below, one pod has just left the rules and kept its connections. Guess how many connections a new pod will get, then add one.
+A pod that is shutting down can therefore finish its work, and a new pod gets no requests until a client opens a connection. In the figure, 10.250.2.2 has left the rules and still holds its four connections.
 
 <Switchboard id="board" />
 
-A new pod gets nothing until somebody connects. If your clients open a connection per request, you'll never notice. A gRPC client sends all its requests down one connection and may keep it for days, so <Try on="board" do="scale">going from three pods to six</Try> can leave the first three as busy as before.
+A gRPC client sends all its requests over one connection and may keep it for days, so <Try on="board" do="scale">scaling from three pods to six</Try> can leave the first three as busy as before.
 
-Reconnecting everyone helps less than you'd hope. Twelve connections over six pods should be two each, yet the busiest pod gets 3.9 on average, because [[systems/distributed-systems/scaling/load-balancing|a single random choice leaves hot spots]].<Side>With `sessionAffinity: ClientIP` even a reconnect may change nothing: the rules remember the client's address and send it to the same pod, for up to three hours by default.</Side>
+The load stays uneven even if every client reconnects. Twelve connections over six pods average two each, but the busiest pod gets 3.9 on average, because [[systems/distributed-systems/scaling/load-balancing|a single random choice leaves hot spots]].<Side>With `sessionAffinity: ClientIP`, a client that reconnects is sent to the same pod, for up to three hours by default.</Side>
 
-A <Try on="board" do="roll">rolling update</Try> tilts the load although nothing went wrong. Each old pod's connections are thrown among the pods that exist when it stops, and the pod that starts last is there for the fewest throws.
+A <Try on="board" do="roll">rolling update</Try> also skews the load. When an old pod stops, its connections are assigned at random to the pods that exist at that moment, and the last pod to start is present for the fewest of these assignments. If three pods are replaced one at a time, the new ones end up with 46%, 35% and 20% of the connections on average, in the order they started.
 
-One update of twelve connections may hide that. On average, if three pods are replaced one at a time, the new ones end up with 46%, 35% and 20% of the connections, in the order they started. With ten pods the first has 16% and the last 2%.
+<span id="getting-the-dice-thrown-again"></span>
 
-### Getting the dice thrown again
+### Rebalancing long-lived connections
 
-Either end connections sooner, or stop choosing by connection.
+- **Limit a connection's age.** The server has clients reconnect after a set time, which gRPC calls [`MAX_CONNECTION_AGE`](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md) and leaves unlimited by default. New pods get work within that time, though the shares are still random.
+- **Balance in the client.** A [headless Service](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services) (`clusterIP: None`) has no address, and its name resolves to the addresses of all its pods. The client keeps a connection to each and alternates between them. gRPC does this with its `round_robin` policy, but its [default, `pick_first`](https://github.com/grpc/grpc/blob/master/doc/load-balancing.md), uses one address.
+- **Balance in a proxy.** A proxy that understands HTTP/2 can choose a pod for each request.
 
-- **Limit a connection's age.** The server asks clients to reconnect after a while. gRPC calls it [`MAX_CONNECTION_AGE`](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md), and it is unlimited unless you set it. New pods then get work within that time, though who gets how much is still up to the dice.
-- **Choose for every request.** Give the client the pods themselves. A [headless Service](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services) (`clusterIP: None`) has no address at all, and its name resolves to every pod's. The client keeps a connection to each and takes turns. gRPC does that only if you ask for its `round_robin` policy, because the [default, `pick_first`](https://github.com/grpc/grpc/blob/master/doc/load-balancing.md), connects to one address and stays there. Or put a proxy that understands HTTP/2 in between, and let it choose.
+<span id="when-the-pod-dies"></span>
 
-### When the pod dies
+### Pod termination and node failure
 
-If the process ends, the kernel under it closes its connections. The client reads an end of stream, connects again and gets one of the remaining pods, provided its node has heard the news.
+If the server process ends, its kernel closes its connections. The client reads an end of stream, connects again and gets one of the remaining pods, provided its own node's rules are up to date.
 
-It may not have. A pod is told to stop [while its address is still being taken off the list](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/), so for a moment some nodes still send it new connections. If the server has stopped listening, those are refused. It should keep accepting for a few seconds after it is told to stop.
+A pod is told to stop [while its address is still being removed from the list](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/), so for a short time some nodes still send it new connections. Those are refused once the server stops listening, so it should keep accepting for a few seconds after it is told to stop.
 
-If the node loses power, nobody is left to close anything. With a pod's network interface removed in the middle of a connection, the client sent a request, and twenty seconds and six retransmissions later its socket was still `ESTABLISHED`, with no error.
+If the node loses power, nothing closes the connections. In a test, the server pod's network interface was removed while a connection was open. The client then sent a request, and after twenty seconds and six retransmissions its socket was still `ESTABLISHED`, with no error.
 
-Linux keeps trying for [at least 924 seconds](https://github.com/torvalds/linux/blob/v7.4/Documentation/networking/ip-sysctl.rst) by default. The rules will have dropped the pod long before that, but only a new connection reads them, so the client needs [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|a timeout of its own]].
+By default Linux keeps retransmitting for [at least 924 seconds](https://github.com/torvalds/linux/blob/v7.4/Documentation/networking/ip-sysctl.rst), so the client needs [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|a timeout of its own]].
 
-## What ten thousand Services cost a packet that uses none
+<span id="what-ten-thousand-services-cost-a-packet-that-uses-none"></span>
 
-`KUBE-SERVICES` holds a rule for every port of every Service, and a first packet is compared with them from the top until one matches. A connection to a pod's own address, or to a database outside the cluster, uses no Service. Does that make it cheap?
+<span id="connection-cost-with-10000-services"></span>
 
-| Median `connect()` to | iptables, 100 Services | iptables, 10,000 | nftables, 10,000 |
+## Connection and update cost with 10,000 Services
+
+In iptables mode, `KUBE-SERVICES` holds a rule for every port of every Service, and a connection's first packet is compared with them in order until one matches. A connection to a pod's own address, or to a database outside the cluster, is compared with all of them. With 10,000 Services such a connection took 42.5 µs longer than with 100:<Side>Measured over loopback on one machine, so only the differences are meaningful.</Side>
+
+| Median `connect()` to | iptables, 100 Services | iptables, 10,000 (one run) | nftables, 10,000 |
 | --- | --- | --- | --- |
 | the first Service in the chain | 7.2 µs | 7.4 µs | 7.3 µs |
 | the last one | 7.7 µs | 50.9 µs | 7.3 µs |
 | a pod's address, no Service | 6.7 µs | 49.2 µs | 6.4 µs |
 
-No, it pays nearly the most, since a packet is known to match nothing only after it has been compared with everything. Every pod on the node pays that each time it connects to something that isn't a Service.<Side>Measured over loopback on one machine, so the differences count, not the totals. The 10,000-Service iptables column is one run. The others are medians of three.</Side>
-
-kube-proxy's nftables mode replaces the list with [one hash map](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/nftables/proxier.go) from address, protocol and port to the Service's chain, and the row of dice with one draw:
+kube-proxy's nftables mode replaces the list with [one hash map](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/nftables/proxier.go) from address, protocol and port to the Service's chain. The chain chooses a pod with a single random number:
 
 ```text
 service-ips:
@@ -195,40 +202,27 @@ service-SV3BECUM:
     4 : 10.250.2.5 . 8080 }
 ```
 
-Packets no longer pay for the number of Services. Updates still do. Changing the pods of one Service among 10,000 took kube-proxy 823 ms with iptables and 215 ms with nftables, against 44 and 19 ms among 100. In iptables mode kube-proxy [writes the whole `KUBE-SERVICES` chain again](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/iptables/proxier.go) for any change, and in both modes it goes through its own list of all Services first.
+Connection cost then no longer depends on the number of Services, but update cost still does. Changing the pods of one Service among 10,000 took kube-proxy 823 ms with iptables (one run) and 215 ms with nftables, against 44 and 19 ms among 100. In iptables mode kube-proxy [rewrites the whole `KUBE-SERVICES` chain](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/iptables/proxier.go) for any change, and in both modes it first goes through its own list of all Services.
 
-iptables is still the default in v1.38. kube-proxy [now warns at start-up](https://github.com/kubernetes/kubernetes/blob/v1.38.0/cmd/kube-proxy/app/server_linux.go) that the default becomes nftables in 1.40 for clusters that don't name a mode.
+kube-proxy writes all rules when it starts, after a failed update and once an hour. In iptables mode it skips the hourly write when Services list more than 1,000 pods. Until the write is done, the node's rules are out of date. With 1,000 Services a full write took 0.80 s in iptables mode and 0.14 s in nftables mode, and with 10,000 it took 400 s (one run) and 14.9 s.
 
-<details>
-<summary>Writing all the rules from scratch</summary>
+iptables is the default in v1.38, but kube-proxy [warns at start-up](https://github.com/kubernetes/kubernetes/blob/v1.38.0/cmd/kube-proxy/app/server_linux.go) that the default becomes nftables in 1.40 for clusters that don't name a mode.
 
-kube-proxy writes everything when it starts, after a failed update, and once an hour, though iptables mode skips the hourly one when Services list more than 1,000 pods. Until it is done, the node's rules are out of date. In between it sends what changed, at most once a second by default, plus the whole `KUBE-SERVICES` chain in iptables mode.
+<span id="rewriting-before-there-is-a-packet"></span>
 
-| Services | iptables rules | write all, iptables | write all, nftables | change one, iptables | change one, nftables |
-| --- | --- | --- | --- | --- | --- |
-| 100 | 1,430 | 0.10 s | 0.035 s | 44 ms | 19 ms |
-| 1,000 | 14,030 | 0.80 s | 0.14 s | 59 ms | 28 ms |
-| 2,500 | 35,030 | 5.95 s | 0.81 s | 116 ms | 43 ms |
-| 5,000 | 70,030 | 84.9 s | 2.56 s | 251 ms | 87 ms |
-| 10,000 | 140,030 | 400 s (one run) | 14.9 s | 823 ms (one run) | 215 ms |
+## eBPF load balancing at `connect()`
 
-Almost all of the long times is spent in `iptables-restore`, `nft` and the kernel. At 5,000 Services kube-proxy computed its iptables rules in 0.12 s, and `iptables-restore` then ran for 81 s. This was the version of iptables that sits on top of nf_tables. The older one wasn't measured.
+Cilium, which can replace kube-proxy, attaches an eBPF program to [the `connect()` call](/systems/operating-systems/ebpf/hooks). The program looks the Service up in [[systems/operating-systems/ebpf/maps|a BPF hash map]] and gives the kernel a pod's address in its place. The socket is then connected to the pod, [no packet carries the Service's address, and none has to be rewritten](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
 
-</details>
+The choice is still made once per connection, so new pods start without connections and rolling updates skew the load. When a pod goes away, Cilium closes the sockets connected to it, but [by default only UDP ones](https://github.com/cilium/cilium/blob/main/pkg/loadbalancer/config.go).
 
-## Rewriting before there is a packet
-
-The rewrite can happen earlier still. Cilium, which can replace kube-proxy, attaches an eBPF program to [the `connect()` call itself](/systems/operating-systems/ebpf/hooks). The program looks the Service up in [[systems/operating-systems/ebpf/maps|a BPF hash map]] and hands the kernel a pod's address in its place. The socket is then connected to the pod, [no packet carries the Service's address and none needs rewriting](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
-
-What was remembered in the tracking table is now remembered in the socket. The dice are still thrown once per connection, so new pods still start idle and a rolling update still ends lopsided. Even the exception is the same: when a pod goes away, Cilium closes the sockets connected to it, but [by default only UDP ones](https://github.com/cilium/cilium/blob/main/pkg/loadbalancer/config.go).
-
-Rewriting this early breaks anything that expects to see the Service's address in packets leaving the pod, such as a sidecar proxy that routes by it. Cilium has a setting for that, `socketLB.hostNamespaceOnly`, which leaves pods' sockets alone and rewrites their packets at the node.
+Rewriting at `connect()` breaks anything that expects the Service's address in packets leaving the pod, such as a sidecar proxy that routes by it. With Cilium's `socketLB.hostNamespaceOnly` setting, pods' sockets keep the Service's address and their packets are rewritten at the node.
 
 ## Where pod addresses come from
 
-The rewrite needs somewhere real to point. Kubernetes [asks of the network](https://kubernetes.io/docs/concepts/services-networking/) that every pod have its own address and that any pod can reach any other at that address with no translation on the way. It leaves the how to a plugin.
+Kubernetes [requires](https://kubernetes.io/docs/concepts/services-networking/) that every pod have its own address, and that any pod can reach any other at that address without translation. The implementation is left to a Container Network Interface (CNI) plugin.
 
-The container runtime [[systems/kubernetes/kubelet-and-runtimes|makes the pod's network namespace]] and runs [the plugin, an ordinary program](https://github.com/containernetworking/cni/blob/main/SPEC.md), with a configuration like this one from a single-node cluster:
+The container runtime [[systems/kubernetes/kubelet-and-runtimes|makes the pod's network namespace]] and runs [the plugin](https://github.com/containernetworking/cni/blob/main/SPEC.md), an executable, with a configuration like this one from a single-node cluster:
 
 ```json
 {"cniVersion": "1.0.0", "name": "lab", "plugins": [
@@ -240,18 +234,20 @@ The container runtime [[systems/kubernetes/kubelet-and-runtimes|makes the pod's 
   {"type": "portmap", "capabilities": {"portMappings": true}}]}
 ```
 
-This time there is an interface to find. In one pod of that cluster, `eth0` holds 10.244.0.105. It is one end of a virtual cable whose other end is plugged into `cni0`, [[systems/networks/2-direct-links/switching|a Linux bridge]] that holds 10.244.0.1 and is the pod's gateway. The address is reserved by a file of that name on the node.
+In one pod of that cluster the interface `eth0` holds 10.244.0.105. It is one end of a virtual Ethernet (veth) pair. The other end is attached to `cni0`, [[systems/networks/2-direct-links/switching|a Linux bridge]] that holds 10.244.0.1 and is the pod's gateway.
 
-`host-local` hands addresses out [in rotation](https://github.com/containernetworking/plugins/blob/v1.10.0/plugins/ipam/host-local/backend/allocator/allocator.go) instead of reusing the lowest free one. Some client may still hold a connection to a dead pod's address, and this way the address goes to a stranger only after the whole range has been used.
+`host-local` reserves each address with a file of that name on the node. It allocates addresses [in rotation](https://github.com/containernetworking/plugins/blob/v1.10.0/plugins/ipam/host-local/backend/allocator/allocator.go), so a deleted pod's address isn't reused until the rest of the range has been used. A client may still hold a connection to that address.
 
-Between nodes, a plugin has two choices.
+Between nodes, a plugin uses routes or an overlay:
 
-- **Routes.** Each node gets a block of pod addresses, and the network learns which node has which, from [[systems/networks/3-network/BGP|BGP]] or a cloud's route table. Packets travel unchanged, but the network has to cooperate.
-- **An overlay.** The node wraps each packet in one addressed to the other node, usually with VXLAN. Any network will carry that, at the price of 50 bytes a packet. If pods aren't set up to send smaller packets, the network has to [[systems/networks/3-network/ICMP#Path MTU discovery|tell them that one didn't fit]].
+- **Routes.** Each node gets a block of pod addresses, and the network learns which node has which block from [[systems/networks/3-network/BGP|BGP]] or a cloud's route table.
+- **An overlay.** The node wraps each packet in one addressed to the other node, usually with VXLAN. This works on any network and adds 50 bytes to each packet. Unless pods are configured to send smaller packets, the network has to [[systems/networks/3-network/ICMP#Path MTU discovery|report packets that are too large]].
 
-## Ten questions to find one name
+<span id="ten-questions-to-find-one-name"></span>
 
-A client learns a Service's address from its name, and names have a cost of their own. When a pod looks up `api.example.org`, its [[systems/networks/5-application/DNS|DNS server]] is asked for all of these, each once for an IPv4 address and once for IPv6:
+## DNS search lists and `ndots:5`
+
+The settings that let pods look up Services by short names add queries for names outside the cluster. When a pod looks up `api.example.org`, its [[systems/networks/5-application/DNS|DNS server]] gets ten queries, one for an IPv4 and one for an IPv6 address for each of these:
 
 ```text
 api.example.org.default.svc.cluster.local.
@@ -261,22 +257,22 @@ api.example.org.corp.example.
 api.example.org.
 ```
 
-The kubelet writes each pod's `/etc/resolv.conf`, with a list of suffixes to try and [`ndots:5`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/network/dns/dns.go). With that option a name with fewer than five dots is tried with every suffix before it is tried as it stands. A pod can then say `web` or `web.default` and reach a Service, and names outside the cluster pay for it. The fourth line's suffix came from the node's own configuration.
+The kubelet writes each pod's `/etc/resolv.conf` with a list of suffixes (the search list) and [`ndots:5`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/network/dns/dns.go). A name with fewer than five dots is then tried with every suffix before it is tried as written. The suffix in the fourth line came from the node's own configuration.
 
-How many queries does `web.default` take, from a pod in the `default` namespace? Four: `web.default.default.svc.cluster.local` is tried first and doesn't exist, and the next suffix finds the Service.
+A pod can therefore reach a Service as `web` or `web.default`.
 
-A dot at the end, `api.example.org.`, says the name is complete, and brings ten queries down to two. Setting `ndots:1` in the pod's `dnsConfig` does the same for every outside name, but now `web.default` is first asked for as if it were a site on the internet, [[systems/research/networking/development-of-the-dns|the kind of stray question that root servers were already getting in the 1980s]].
+A dot at the end, `api.example.org.`, marks the name as complete and leaves two queries. Setting `ndots:1` in the pod's `dnsConfig` does the same for every outside name, but `web.default` is then first looked up as a public internet name, [[systems/research/networking/development-of-the-dns|a kind of stray query that root servers already received in the 1980s]].
 
-The DNS server is itself a Service, so all these questions go to an address that no machine has. The IPv4 and the IPv6 one leave the same socket almost together. If the second meets the rules before the first is in the tracking table, the dice are thrown for it too. The two may then go to different pods, although the table takes them for one connection.
+The DNS server is itself reached through a Service, so queries to it go through the same rules. The IPv4 and IPv6 queries leave the same socket almost together. If the second reaches the rules before the first is in the tracking table, the two may go to different pods, although the table treats them as one connection.
 
-Linux used to drop the packet that came second, and the program waited until its resolver asked again. Since 5.6 the kernel [keeps a short-lived second entry](https://github.com/torvalds/linux/blob/v7.4/net/netfilter/nf_conntrack_core.c) for the reply. You can also skip the rules altogether, with [a DNS cache on every node](https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/) at an address the node really does have.
+Older Linux kernels dropped the second packet, and the program waited until its resolver sent the query again. Since 5.6 the kernel [keeps a short-lived second entry](https://github.com/torvalds/linux/blob/v7.4/net/netfilter/nf_conntrack_core.c) for the reply. [A DNS cache on every node](https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/), at an address that the node holds, avoids the rules altogether.
 
 <details>
 <summary>How this was measured</summary>
 
-**The open connection.** [`held.py`](/systems/kubernetes/networking-experiments/held.py) builds a node, a client and five pods from network namespaces and a bridge on Linux 6.18.44. It loads the rules that kube-proxy v1.38.0 had written for a five-pod Service ([iptables](/systems/kubernetes/networking-experiments/raw/demo-iptables-nat.txt), [nftables](/systems/kubernetes/networking-experiments/raw/demo-nft.txt)), then makes the edits kube-proxy would make, because kube-proxy itself wasn't running. Both modes gave the same result: [iptables](/systems/kubernetes/networking-experiments/held-iptables.txt), [nftables](/systems/kubernetes/networking-experiments/held-nftables.txt). The packets and the tracking entry shown are from the nftables run.
+**The open connection.** [`held.py`](/systems/kubernetes/networking-experiments/held.py) builds a node, a client and five pods from network namespaces and a bridge on Linux 6.18.44. It loads the rules that kube-proxy v1.38.0 had written for a five-pod Service ([iptables](/systems/kubernetes/networking-experiments/raw/demo-iptables-nat.txt), [nftables](/systems/kubernetes/networking-experiments/raw/demo-nft.txt)), then makes the edits kube-proxy would make. kube-proxy itself wasn't running. Both modes gave the same result: [iptables](/systems/kubernetes/networking-experiments/held-iptables.txt), [nftables](/systems/kubernetes/networking-experiments/held-nftables.txt). The packets and the tracking entry shown are from the nftables run.
 
-**Costs, shares and the packet count.** kube-proxy v1.38.0 ran in a private network namespace against an API server holding N Services of four pods each, with iptables 1.8.10 (nf_tables backend) and nftables 1.0.9, on 4 virtual CPUs of a 2.3 GHz Xeon. Each latency is the median over three runs of the run's median over 2,000 new connections, except iptables at 10,000 Services, which ran once. Pods were addresses in the same namespace, so no packet left the machine. Shares are from three runs of 20,000 connections per mode. Scripts and data: [`bench.py`](/systems/kubernetes/networking-experiments/bench.py), [`results.jsonl`](/systems/kubernetes/networking-experiments/results.jsonl), [`dist.jsonl`](/systems/kubernetes/networking-experiments/dist.jsonl), [`summarize.py`](/systems/kubernetes/networking-experiments/summarize.py).
+**Costs, shares and the packet count.** kube-proxy v1.38.0 ran in a private network namespace against an API server holding N Services of four pods each, with iptables 1.8.10 (nf_tables backend) and nftables 1.0.9, on 4 virtual CPUs of a 2.3 GHz Xeon. Each latency is the median over three runs (one for iptables at 10,000 Services) of the run's median over 2,000 new connections. Shares are from three runs of 20,000 connections per mode. Scripts and data: [`bench.py`](/systems/kubernetes/networking-experiments/bench.py), [`results.jsonl`](/systems/kubernetes/networking-experiments/results.jsonl), [`dist.jsonl`](/systems/kubernetes/networking-experiments/dist.jsonl), [`summarize.py`](/systems/kubernetes/networking-experiments/summarize.py).
 
 **DNS.** glibc 2.39's `getaddrinfo()` with the kubelet's `resolv.conf` and one extra suffix, asking a server that logs every query: [`dns.sh`](/systems/kubernetes/networking-experiments/dns.sh), [the log](/systems/kubernetes/networking-experiments/dns-queries.txt).
 

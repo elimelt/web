@@ -35,20 +35,20 @@ export function chart(s: State): string {
     const goal = `<path class="om-goal" d="M${l} ${y(GOAL).toFixed(1)}H${r}"/>${text(l - 8, y(GOAL) + 4, "a millionth", "", "end")}`;
     // Its name ends where the dotted line does, clear of the line at both ends of the words.
     const without = errors(PLAIN, 1, STEPS);
-    const [name, words] = (narrow ? ["without memory", 88] : ["0.0198 without memory", 145]) as [string, number];
+    const [name, words] = (narrow ? ["no momentum", 86] : ["0.0198, no momentum", 140]) as [string, number];
     const first = Math.round(STEPS * (1 - words / (r - l)));
     const plain = `<path class="oc-other" d="${curve(without, x, y)}"/>${text(r, y(Math.abs(without[first])) - 7, name, "", "end")}`;
     const axis = [0, 100, STEPS].map((k) => text(x(k), base + 18, k === STEPS ? `${k} steps` : String(k), "", k === 0 ? "start" : k === STEPS ? "end" : "middle")).join("");
     const lines = `<path class="om-along" d="${curve(errors(s, 1, STEPS), x, y)}"/><path class="om-across" d="${curve(errors(s, 100, STEPS), x, y)}"/>`;
-    return { h, body: `${text(l, 13, "Error, on either side")}${rules}${goal}${plain}${lines}${axis}` };
-  }, `Error along the floor and across the valley after 0 to ${STEPS} steps of ${s.size} with memory ${s.keep}`);
+    return { h, body: `${text(l, 13, "Size of the error")}${rules}${goal}${plain}${lines}${axis}` };
+  }, `Error along the floor and across the valley after 0 to ${STEPS} steps of ${s.size} with momentum ${s.keep}`);
 }
 
 export function scoreHtml(s: State): string {
   const n = stepsNeeded(s);
-  if (n === "grows") return "Across the valley, each bounce is wider than the last.";
-  if (n === "never") return "Across the valley, you bounce for ever.";
-  return `Down to a millionth after <b>${n.toLocaleString("en-US")} steps</b>.`;
+  if (n === "grows") return "Across the valley, the error grows with each oscillation.";
+  if (n === "never") return "Across the valley, the error oscillates without shrinking.";
+  return `The error falls to a millionth after <b>${n.toLocaleString("en-US")} steps</b>.`;
 }
 
 const slider = (name: string, label: string, at: number, from: number, to: number, shown: number): string =>
@@ -57,7 +57,7 @@ const slider = (name: string, label: string, at: number, from: number, to: numbe
 export function render(s: State = OPENING): string {
   return `<p class="om-key"><span class="om-k-along">Along the floor</span> <span class="om-k-across">Across the valley</span></p>
 <div data-part="chart">${chart(s)}</div>
-<div class="om-controls">${slider("size", "Step size", Math.round(s.size * 1000), SIZES.from, SIZES.to, s.size)}${slider("keep", "Memory", Math.round(s.keep * 100), KEEPS.from, KEEPS.to, s.keep)}</div>
+<div class="om-controls">${slider("size", "Step size", Math.round(s.size * 1000), SIZES.from, SIZES.to, s.size)}${slider("keep", "Momentum β", Math.round(s.keep * 100), KEEPS.from, KEEPS.to, s.keep)}</div>
 <p class="om-score" data-part="score" aria-live="polite">${scoreHtml(s)}</p>
-<figcaption>A line dips each time you pass the lowest point.</figcaption>`;
+<figcaption>Each dip marks a change of sign, where the error passes the lowest point.</figcaption>`;
 }

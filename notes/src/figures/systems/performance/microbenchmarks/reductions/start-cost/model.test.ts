@@ -22,7 +22,7 @@ test("moving the start cost gives the runs that created threads, within 17%", ()
   four(START.create).forEach((t, i) => assert.ok(Math.abs(t / SPAWNED[i] - 1) < 0.17, `${size(KIB[i])}: ${t} and ${SPAWNED[i]}`));
 });
 
-test("where threads win", () => {
+test("where threads are faster", () => {
   assert.deepEqual([at(START.pool), at(START.create), at(START.create / 2), at(START.asleep)], ["256 KiB", "4 MiB", "4 MiB", "8 MiB"]);
   assert.deepEqual([at(9), at(9.5), at(70), at(73)], ["2 MiB", "4 MiB", "4 MiB", "8 MiB"]);
   const i = KIB.indexOf(128);

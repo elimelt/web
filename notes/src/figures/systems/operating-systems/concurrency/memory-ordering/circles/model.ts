@@ -40,14 +40,14 @@ const W = (thread: number, place: "x" | "y", value: number): Op => ({ thread, ki
 const R = (thread: number, reg: string, place: "x" | "y", value: number): Op => ({ thread, kind: "R", place, value, reg });
 
 export const TESTS: Test[] = [
-  { id: "SB", name: "Store buffering", title: "Raise a flag, look at the other", ring: [W(0, "x", 1), R(0, "a", "y", 0), W(1, "y", 1), R(1, "b", "x", 0)] },
-  { id: "MP", name: "Message passing", title: "Write data, then raise a flag", ring: [W(0, "x", 1), W(0, "y", 1), R(1, "a", "y", 1), R(1, "b", "x", 0)] },
-  { id: "LB", name: "Load buffering", title: "Each reads what the other writes later", ring: [R(0, "a", "x", 1), W(0, "y", 1), R(1, "b", "y", 1), W(1, "x", 1)] },
-  { id: "S", title: "Overwrite the data after seeing the flag", ring: [W(0, "x", 2), W(0, "y", 1), R(1, "a", "y", 1), W(1, "x", 1)], end: { x: 2 } },
-  { id: "R", title: "Both write y, and the last one looks at x", ring: [W(0, "x", 1), W(0, "y", 1), W(1, "y", 2), R(1, "a", "x", 0)], end: { y: 2 } },
-  { id: "2+2W", title: "Two places, written in opposite orders", ring: [W(0, "x", 1), W(0, "y", 2), W(1, "y", 1), W(1, "x", 2)], end: { x: 1, y: 1 } },
-  { id: "WRC", name: "Write-to-read causality", title: "Pass the news on through a third thread", ring: [W(0, "x", 1), R(1, "a", "x", 1), W(1, "y", 1), R(2, "b", "y", 1), R(2, "c", "x", 0)] },
-  { id: "IRIW", name: "Independent reads of independent writes", title: "Two readers, two writers", ring: [W(0, "x", 1), R(2, "a", "x", 1), R(2, "b", "y", 0), W(1, "y", 1), R(3, "c", "y", 1), R(3, "d", "x", 0)] },
+  { id: "SB", name: "Store buffering", title: "Each thread stores, then loads what the other stores", ring: [W(0, "x", 1), R(0, "a", "y", 0), W(1, "y", 1), R(1, "b", "x", 0)] },
+  { id: "MP", name: "Message passing", title: "Write data, then set a flag", ring: [W(0, "x", 1), W(0, "y", 1), R(1, "a", "y", 1), R(1, "b", "x", 0)] },
+  { id: "LB", name: "Load buffering", title: "Each thread loads, then stores what the other loads", ring: [R(0, "a", "x", 1), W(0, "y", 1), R(1, "b", "y", 1), W(1, "x", 1)] },
+  { id: "S", title: "Overwrite the data after reading the flag", ring: [W(0, "x", 2), W(0, "y", 1), R(1, "a", "y", 1), W(1, "x", 1)], end: { x: 2 } },
+  { id: "R", title: "Both threads write y, and one then reads x", ring: [W(0, "x", 1), W(0, "y", 1), W(1, "y", 2), R(1, "a", "x", 0)], end: { y: 2 } },
+  { id: "2+2W", title: "Two locations, written in opposite orders", ring: [W(0, "x", 1), W(0, "y", 2), W(1, "y", 1), W(1, "x", 2)], end: { x: 1, y: 1 } },
+  { id: "WRC", name: "Write-to-read causality", title: "Data and flag written by different threads", ring: [W(0, "x", 1), R(1, "a", "x", 1), W(1, "y", 1), R(2, "b", "y", 1), R(2, "c", "x", 0)] },
+  { id: "IRIW", name: "Independent reads of independent writes", title: "Two writers, and two readers in opposite orders", ring: [W(0, "x", 1), R(2, "a", "x", 1), R(2, "b", "y", 0), W(1, "y", 1), R(3, "c", "y", 1), R(3, "d", "x", 0)] },
 ];
 
 export const test = (id: string): Test => TESTS.find((t) => t.id === id) ?? TESTS[0];
@@ -105,7 +105,7 @@ export function threads(t: Test): string[][] {
 }
 
 export const MACHINES: { id: string; name: string; kept: Pair[] }[] = [
-  { id: "sc", name: "One at a time", kept: ["WR", "WW", "RR", "RW"] },
+  { id: "sc", name: "Sequential consistency", kept: ["WR", "WW", "RR", "RW"] },
   { id: "x86", name: "x86", kept: ["WW", "RR", "RW"] },
   { id: "weak", name: "ARM, POWER, RISC-V", kept: [] },
 ];

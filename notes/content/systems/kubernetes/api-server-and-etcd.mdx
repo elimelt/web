@@ -9,7 +9,7 @@ tags:
 date: 2026-12-19
 updated: 2026-12-21
 status: evergreen
-description: "What any read, write or watch of a Kubernetes object will return, worked out from one fact: a resourceVersion is a position in a log of all the cluster's writes, and only the recent end of that log is kept."
+description: "What a Kubernetes resourceVersion is and what it is used for: conditional updates and status 409, watches, compaction and status 410, and lists. Also the order in which the API server checks a write, and etcd's write throughput and size limits."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -61,29 +61,35 @@ sources:
     type: documentation
 ---
 
-You edit one word in a ConfigMap and save it. Its `resourceVersion` was 230 and is now 251, though nobody else has touched it.
+Every Kubernetes object carries a `metadata.resourceVersion`, a string such as `"228"`. The number is the position of the object's last write in a log of all writes to etcd, the database behind the API server.
 
-## Who wrote the other twenty
+Clients use it to avoid overwriting each other's changes, to continue a watch after a broken connection, and to state how recent a list must be. Only the recent part of the log is kept, and a request that needs an older position is refused with status 410.
 
-The number doesn't count versions of the ConfigMap. It counts writes to etcd, the database behind the API server, and every object in the cluster draws from the same counter. While you were typing, the control plane wrote twenty times for its own bookkeeping.
+<span id="who-wrote-the-other-twenty"></span>
 
-That was on a test cluster with two API servers, no nodes and nothing to run. Each API server [renews a Lease](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/apiserver/server.go) and [refreshes its own address](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/instance.go) every ten seconds to show that it's alive.<Side>The recording kept the numbers and not the keys, so these are the likely writers of most of them. One is certain: 244 was written by the job that trims the log, described further down.</Side> With 5,000 nodes, each [renewing a Lease every ten seconds](https://kubernetes.io/docs/reference/node/node-status/#heartbeats) too, the number grows by 500 a second before anyone edits anything.
+## One counter for all objects
 
-etcd calls the number a **revision**. An object lives under a key such as `/registry/configmaps/default/demo`, and the API server hands out the revision of that key's last write as `metadata.resourceVersion`. It is a position in a log: the one list, in order, of every write to the cluster's store.<Side>Unless `--etcd-servers-overrides` sends some types to an etcd of their own, which then has its own counter.</Side>
+etcd calls the number a **revision**, and every write to any object raises it by one.<Side>Unless `--etcd-servers-overrides` sends some types to an etcd of their own, which then has its own counter.</Side> An object is stored under a key such as `/registry/configmaps/default/demo`, and the API server returns the revision of that key's last write as `resourceVersion`.
 
-A position says more than a version count would, because it can be compared between objects. Of two Pods, the one with the higher number was written later, even in another namespace. [The documentation](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions) promises this order within one type since v1.35; older advice says to test only for equality.
+The number therefore isn't a count of the object's versions. On a test cluster with two API servers, no nodes and no workload, a single edit moved a ConfigMap from 230 to 251, because the control plane wrote twenty times in between. The recording doesn't name the objects, but most of those writes are probably the API servers [renewing their Leases](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/apiserver/server.go) and [refreshing their addresses](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/instance.go), which each does every ten seconds.
 
-## Saving from an old copy
+With 5,000 nodes, each [renewing a Lease every ten seconds](https://kubernetes.io/docs/reference/node/node-status/#heartbeats), the number grows by 500 a second without any edits.
 
-A save sends the whole object back, including the fields you left alone. Here Mira raised `limit` to 50 while your copy of `demo` still said 10, and your save was refused.
+Because the counter is shared, of two Pods the one with the higher number was written later, even in another namespace. [The documentation](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions) guarantees this order within one type since v1.35.
 
-Get your new `log` level saved in two ways: one that keeps her change and one that wipes it out.
+<span id="saving-from-an-old-copy"></span>
+
+## Conditional updates and status 409
+
+An update sends the whole object back, including the fields that didn't change. If another client has written the object since it was read, that change would be undone. The API server therefore refuses it with `409 Conflict` if the `resourceVersion` sent is no longer the stored one.
+
+In the figure, client B has raised `limit` to 50. Your copy of `demo` still says 10, and your update was refused.
 
 <Console id="save" kind="save" />
 
-Reading `demo` again and making the change in the new copy keeps both edits. <Try on="save" do="fresh; put demo log=warn rv=none">Leaving out the resourceVersion</Try> throws Mira's away, and the server answers `200 OK`.
+<Try on="save" do="fresh; get demo; put demo log=warn">Reading `demo` again</Try> and making the change in the new copy keeps both edits. <Try on="save" do="fresh; put demo log=warn rv=none">Leaving out the resourceVersion</Try> discards client B's change, and the server answers `200 OK`.
 
-With the number in place, the save carries a condition. The API server compares it with the object it holds, then hands etcd the comparison and the write as [one transaction](https://github.com/etcd-io/etcd/blob/v3.7.3/client/v3/kubernetes/client.go):
+The API server compares the number with the object it holds, then hands etcd the comparison and the write as [one transaction](https://github.com/etcd-io/etcd/blob/v3.7.3/client/v3/kubernetes/client.go):
 
 ```text
 If    mod_revision(key) == 251
@@ -91,135 +97,138 @@ Then  Put(key, your object)
 Else  Get(key)
 ```
 
-Nobody holds a lock while you think, and no other save can slip in between the check and the write. Wiping out someone's change without having seen it is called a lost update, and [[systems/databases/transactions-serializability-isolation|some database isolation levels allow it]].
+No other write can take effect between the check and the `Put`. Overwriting a change without having seen it is called a lost update, and [[systems/databases/transactions-serializability-isolation|some database isolation levels allow it]].
 
-Without the number, the server fills in the newest version itself and tries again if that has moved. Whatever happened in between, the save gets through. ConfigMaps, Pods and Deployments may be saved that way. A custom resource may not: its update is [rejected as invalid](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiextensions-apiserver/pkg/registry/customresource/strategy.go) unless it names a version.
+If the update has no number, the server fills in the newest version itself and tries again if that has changed. ConfigMaps, Pods and Deployments may be updated that way. For a custom resource, an update without a version is [rejected as invalid](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiextensions-apiserver/pkg/registry/customresource/strategy.go).
 
-A <Try on="save" do="fresh; patch demo log=warn">patch</Try> avoids the question by sending only what changes, and the server makes that change in whatever is newest. [Server-side apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/) goes further and records which client set each field. Apply a different value to a field that another client manages, and you get a 409 that names the client, unless you force it.
+A <Try on="save" do="fresh; patch demo log=warn">patch</Try> sends only the fields that change, and the server applies them to the newest version. [Server-side apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/) also records which client set each field. Changing a field that another client manages returns a 409 that names the client, unless the request forces the change.
 
-Saving <Try on="save" do="fresh; get demo; put demo">an unchanged copy</Try> writes nothing, so the number stays. That lets a [[systems/kubernetes/controllers|controller]] send the same object again and again without waking everyone who watches it.
+Saving <Try on="save" do="fresh; get demo; put demo">an unchanged copy</Try> writes nothing. A [[systems/kubernetes/controllers|controller]] can therefore send the same object repeatedly without causing watch events.
 
-## Reading on from where you stopped
+<span id="reading-on-from-where-you-stopped"></span>
 
-The same number tells the server where you stopped reading. A watch with `resourceVersion=229` delivers every change after 229, in order, each with the whole object as it then was. If the connection breaks, remember the number of the last event, ask again from there, and nothing is missed.
+## Watching from a revision
 
-A new client has no number yet, so it starts with a list. The list has a `resourceVersion` of its own: the position at which the whole collection was read. The watch has to go on from that one, not from the number of some item in it. An object that hasn't changed for a month still carries its month-old position, and the server may no longer know what came after.
+A watch with `resourceVersion=229` delivers every change after 229, in order, each with the whole object as it then was. If the connection breaks, the client continues from the number of the last event it received and misses nothing.
 
-Many clients want to follow the same objects, so the API server follows etcd on their behalf. For each type it keeps one watch on etcd, a copy of every object and a buffer of recent events, together called the **watch cache**.
+A new client starts with a list. The list has a `resourceVersion` of its own, the position at which the whole collection was read, and the watch has to continue from that one. An item's own number dates from its last change, and the server may no longer have the events after it.
 
-A hundred watchers then cost etcd one watch instead of a hundred. In our measurements the last of them had an event about 3 ms after the write was sent, against 5 to 6 ms with the cache switched off.
+Because many clients follow the same objects, the API server keeps, for each type, one watch on etcd, a copy of every object and a buffer of recent events, together called the **watch cache**. In a benchmark with 100 watchers, the last of them had an event 2.9 to 3.3 ms after the write was sent, and 5.3 to 6.1 ms with the cache switched off.
 
-## The log is cut behind you
+<span id="the-log-is-cut-behind-you"></span>
 
-Keeping every version would fill the disk. So every five minutes the API server [notes the current revision](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/etcd3/compact.go) and has etcd drop the history before the revision that it noted last time. That leaves between five and ten minutes of history.
+## Compaction and status 410
 
-The test cluster did it every 20 seconds, so that its history ran out while we watched. A client that last saw revision 227 comes back after half a minute and asks to go on. The API server it reaches has no cache for ConfigMaps, and etcd has been cut to 231.
+Keeping every version would fill the disk. Every five minutes the API server [notes the current revision](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/etcd3/compact.go) and has etcd drop the history before the one it noted last time. This **compaction** leaves between five and ten minutes of history.
 
-Put the question to the other server, and then find out what makes that one refuse too.
+The watch cache's buffer starts with space for 100 events. When full, it [doubles if the oldest event is younger than 75 seconds](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/watch_cache_history.go), up to 102,400.
+
+One API server can therefore refuse a watch that another accepts. In the figure, compaction runs every 20 seconds and has reached 231. A client asks to continue from 227. The API server without a cache for ConfigMaps reads from etcd and refuses. The one with a cache <Try on="cut" do="fresh; cache; watch rv=227">still has the events</Try>.
 
 <Console id="cut" kind="cut" />
 
-The two servers read from two histories, and each forgets by its own rule. etcd forgets by the clock. The cache forgets when it needs the room: its buffer starts with space for 100 events, and when it's full it [doubles if the oldest is younger than 75 seconds](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/watch_cache_history.go), up to 102,400.
+Below that maximum, the cache drops an event only when it is old and its space is needed. A <Try on="cut" do="fresh; cache; flood 151; watch rv=227">burst of writes alone</Try> makes the buffer grow, and <Try on="cut" do="fresh; cache; wait 60; watch rv=227">waiting alone</Try> removes nothing. After <Try on="cut" do="fresh; cache; wait 60; flood 151; watch rv=227">a wait and then a burst</Try>, the watch is refused.
 
-That's why a burst alone <Try on="cut" do="fresh; cache; flood 151; watch rv=227">changes nothing</Try> and waiting alone <Try on="cut" do="fresh; cache; wait 60; watch rv=227">changes nothing</Try>. It takes <Try on="cut" do="fresh; cache; wait 60; flood 151; watch rv=227">a wait and then a burst</Try>. A watch on a quiet type can be resumed hours later, long after etcd has forgotten. A restart of the API server ends that, because it starts with an empty buffer.
+A watch on a type with few writes can thus be continued hours later, unless the API server has restarted, which empties the buffer.
 
-The message says which history ran out:
+The message shows whether the cache or etcd had dropped the events:
 
-| Message | Who forgot |
+| Message | Dropped by |
 | --- | --- |
 | `too old resource version: 227 (250)` | the cache, whose oldest starting point is now 250 |
 | `The resourceVersion for the provided watch is too old.` | etcd |
 
-In both cases the status line said `200 OK`. The 410 comes as an `ERROR` event inside the stream, and a client that checks only the status may take it for a change to some object.
+In both cases the status line says `200 OK`, and the 410 comes as an `ERROR` event in the stream.
 
-You can also be refused though nothing you care about has changed. The buffer is shared by all ConfigMaps, so a watch on one quiet object falls out of it when others are busy. Ask for `allowWatchBookmarks=true`, and the server sends an event now and then that holds only a newer position to resume from. In v1.38 that's about once a minute, though no interval is promised.
+All ConfigMaps share one buffer, so a watch on one quiet object can expire because others change often. With `allowWatchBookmarks=true`, the server occasionally sends an event that holds only a newer position to continue from, in v1.38 about once a minute. No interval is guaranteed.
 
-After a 410 you need a new list and a watch from there. In this loop, `get` stands for your HTTP library: a list comes back as one parsed page, a watch as a stream of events that ends when the connection does.
+The loop below keeps a copy of a collection up to date. `get` stands for an HTTP library that returns a list as one parsed page and a watch as a stream of events, which ends when the connection does.
 
 <Listing id="loop" file="api-server-and-etcd-experiments/follow.py" name="follow.py" />
 
-A 410 leads to <Try on="loop" do="18-19">a new list</Try>, while a broken connection only starts <Try on="loop" do="11-13">the next watch</Try> from the last position. The copy has to be <Try on="loop" do="7">emptied first</Try>, because an object deleted while you were away is just missing from the new list, and no event will ever mention it. [A test](/systems/kubernetes/api-server-and-etcd-experiments/follow_test.py) runs this loop against a small fake server that cuts its log and drops connections at random.
+A 410 leads to <Try on="loop" do="18-19">a new list</Try>, while a broken connection only starts <Try on="loop" do="11-13">the next watch</Try> from the last position. The copy has to be <Try on="loop" do="7">emptied first</Try>, because an object deleted during the gap is missing from the new list, and no event will report it. [A test](/systems/kubernetes/api-server-and-etcd-experiments/follow_test.py) runs this loop against a fake server.
 
-A real client needs two more things: a pause between attempts, and a way to catch the exception that most HTTP libraries raise when a connection breaks. In Go, [[systems/kubernetes/controllers|an informer]] does all of this for you, and saves itself the list: its first watch asks to be sent everything that exists before it goes on.
+A real client also needs a pause between attempts, and has to catch the exceptions of its HTTP library. In Go, [[systems/kubernetes/controllers|an informer]] does all of this.
 
-## Four ways to ask for a list
+<span id="four-ways-to-ask-for-a-list"></span>
 
-The number you send decides how new the answer has to be. The last two rows need `resourceVersionMatch` beside it.
+## Choosing how recent a list must be
 
-| Number sent | You get | Refused with 410 |
+The number sent with a list sets how recent the answer has to be. The last two rows also need `resourceVersionMatch`.
+
+| Number sent | Result | Refused with 410 |
 | --- | --- | --- |
-| none | the newest state, with every write that finished before you asked | never |
+| none | the newest state, with every write that finished before the request | never |
 | `0` | whatever this server has in memory, perhaps old | never |
 | `252`, `NotOlderThan` | whatever this server has in memory, once that includes 252 | never |
-| `228`, `Exact` | the collection as it stood at 228 | once 228 has been cut |
+| `228`, `Exact` | the collection as it stood at 228 | once 228 has been dropped |
 
-Send no number unless you have a reason to. `resourceVersion=0` is often added for speed, and it gains little now. A plain list [comes from the cache too](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache), as a stable feature since v1.34. The server asks etcd only for its current revision, waits until the cache has got that far, and answers from memory.
+Without a specific reason, send no number. `resourceVersion=0` is often sent for speed, but a plain list [comes from the cache too](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/2340-Consistent-reads-from-cache), as a stable feature since v1.34. The server asks etcd only for its current revision and answers once the cache has reached it.
 
-With 50,000 ConfigMaps and no writes going on, the plain list took 961 ms and the one with `resourceVersion=0` 925 ms, a difference well within the spread between runs. Read from etcd, the same list took 1,312 ms.
+With 50,000 ConfigMaps and no writes in progress, the plain list took 961 ms and the one with `resourceVersion=0` 925 ms, a difference well within the spread between runs.
 
-With the zero you may also [[systems/databases/distributed-data/ch5-replication#The furthest position you have seen|go back in time]]: reconnect to an API server that lags, and it can show you a state from before the one you've already seen. If you know a position you must not fall behind, such as that of your own last save, send that one with `NotOlderThan`.
+With `resourceVersion=0`, a client that reconnects to a lagging API server may also [[systems/databases/distributed-data/ch5-replication#The furthest position you have seen|see an older state than before]]. To prevent this, send a known position, such as that of the client's own last write, with `NotOlderThan`.
 
-An exact list follows etcd's cut even when the cache answers it, because the cache [drops its old snapshots](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/store/snapshotter.go) within 15 seconds of a compaction. So a minute later <Try on="cut" do="fresh; cache; wait 60; list rv=228; watch rv=227">the list at 228 is refused and the watch from 227 still works</Try>. Here the 410 is the response's own status.
+An exact list is limited by etcd's compaction even when the cache answers it, because the cache [drops its old snapshots](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/store/snapshotter.go) within 15 seconds of a compaction. A minute later, <Try on="cut" do="fresh; cache; wait 60; list rv=228; watch rv=227">the list at 228 is refused and the watch from 227 still works</Try>. The refused list has status 410.
 
-A list read in pages is an exact list too. The `continue` token holds the position of the first page, so that all pages fit together, and a client that takes too long over them gets a 410 halfway. It comes with a token for going on anyway, from newer state than the pages before.
+A list read in pages is also exact, because the `continue` token holds the position of the first page. A client that takes too long gets a 410 partway, with a token for continuing from newer state.
 
 <details>
 <summary>Times for a list of 50,000 ConfigMaps</summary>
 
-74.7 MB as JSON, 64.9 MB as protobuf. Medians of eight, with the smallest and largest. The client and both servers shared four CPUs.
+74.7 MB as JSON, 64.9 MB as protobuf. Medians of eight, with the smallest and largest.
 
-| Request | Read from | Time (ms) | First byte (ms) | CPU, API server (s) | CPU, etcd (s) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `resourceVersion=0`, JSON | cache | 925 (798 to 1,181) | 25 | 0.87 | 0.01 |
-| plain, JSON | cache | 961 (782 to 1,073) | 22 | 0.96 | 0.01 |
-| plain, JSON | etcd | 1,312 (995 to 1,566) | 275 | 1.40 | 0.28 |
-| `resourceVersion=0`, protobuf | cache | 576 (526 to 719) | 53 | 0.56 | 0.00 |
-| plain, protobuf | cache | 673 (466 to 889) | 52 | 0.55 | 0.01 |
-| plain, protobuf | etcd | 885 (649 to 1,096) | 266 | 0.87 | 0.24 |
+| Request | Read from | Time (ms) | First byte (ms) |
+| --- | --- | ---: | ---: |
+| `resourceVersion=0`, JSON | cache | 925 (798 to 1,181) | 25 |
+| plain, JSON | cache | 961 (782 to 1,073) | 22 |
+| plain, JSON | etcd | 1,312 (995 to 1,566) | 275 |
+| `resourceVersion=0`, protobuf | cache | 576 (526 to 719) | 53 |
+| plain, protobuf | cache | 673 (466 to 889) | 52 |
+| plain, protobuf | etcd | 885 (649 to 1,096) | 266 |
 
 </details>
 
-## What a write waits for
+<span id="what-a-write-waits-for"></span>
 
-A write isn't done until it's on disk. etcd confirms it once a majority of its members have [[systems/distributed-systems/consensus-and-commit/raft|appended it to their logs]] and flushed it.
+## Write throughput and size limits
 
-A client that waits for each answer gets at most one write out of each flush, so on a disk that needs 5 ms it can't pass 200 a second. Many clients together can, because etcd writes everything that has queued up [[systems/databases/write-ahead-logging-and-recovery|with one flush]].
+etcd confirms a write once a majority of its members have [[systems/distributed-systems/consensus-and-commit/raft|appended it to their logs]] and flushed it to disk.
 
-Our test machine can't show that limit, because its flush doesn't wait for the device and takes under 0.2 ms. A single member took about 1,700 writes a second from one client and 21,000 to 25,000 from 128. With flushing switched off the gain was still about tenfold, so most of it came from having many requests under way at once.
+A client that waits for each answer gets at most one write per flush, or 200 a second on a disk that needs 5 ms. Many clients together can exceed that, because etcd writes everything that is queued [[systems/databases/write-ahead-logging-and-recovery|with one flush]].
 
-Through the API server, 32 clients created 50,000 ConfigMaps at about 2,300 a second on the same four CPUs. etcd alone took 18,000 or more from 32 clients, so it wasn't what held them up.
+The test machine can't show that limit, because its flush doesn't wait for the device. A single member took about 1,700 writes a second from one client and 21,000 to 25,000 from 128. With flushing switched off the gain was still about tenfold, so most of it came from having many requests in progress at once.
 
-etcd also limits what it will hold:
+Through the API server, 32 clients created about 2,300 ConfigMaps a second. etcd alone took at least 18,000 writes a second from 32 clients, so it wasn't the bottleneck.
 
-| Limit | Default |
+By default etcd limits one request, and so one object, to 1.5 MiB, and the whole database to 2 GiB. Its documentation suggests at most 8 GiB.
+
+When the database is full, [etcd accepts only reads and deletes](https://etcd.io/docs/v3.7/op-guide/maintenance/#space-quota). Compaction frees pages inside the file, and defragmenting returns them to the disk. Kubernetes is designed for [at most 5,000 nodes and 150,000 pods](https://kubernetes.io/docs/setup/best-practices/cluster-large/) in one cluster.
+
+<span id="refused-before-it-reaches-the-log"></span>
+
+## Checks before a write is stored
+
+A refused write uses no revision. [The checks](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/server/config.go) run in this order, and the status shows which one failed:
+
+| Check | Refused with |
 | --- | --- |
-| one request, and so one object | 1.5 MiB |
-| the whole database | 2 GiB, and 8 GiB is the most suggested |
-
-When the database is full, [etcd takes only reads and deletes](https://etcd.io/docs/v3.7/op-guide/maintenance/#space-quota). Cutting the log doesn't make the file smaller: it frees pages inside it, and only defragmenting gives them back to the disk. Kubernetes itself is designed for [at most 5,000 nodes and 150,000 pods](https://kubernetes.io/docs/setup/best-practices/cluster-large/) in one cluster.
-
-## Refused before it reaches the log
-
-A refused save uses up no number. The recorded 409 left etcd at 230, where it had been. [The checks](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/server/config.go) all run before etcd is asked to write anything, and the status tells you how far your request got:
-
-| In this order | Refused with |
-| --- | --- |
-| Who is asking? | 401 |
-| Is there room for the request now? | 429 |
-| May they do this? | 403 |
+| Authentication: who sent the request | 401 |
+| Priority and fairness: whether there is capacity now | 429 |
+| Authorization: whether the user may do this | 403 |
 | Mutating admission, which may change the object | the plugin's choice |
-| Is it still at the version you read? | 409 |
-| Is the object valid? | 422 |
+| Whether the version is still the one that was read | 409 |
+| Whether the object is valid | 422 |
 | Validating admission, which sees the final object | the plugin's choice |
 
-The server has to know who is asking before it can say whether there's room, because each user gets a share of it. That way one noisy client can't starve the rest. The version is checked [before validation](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/registry/generic/registry/store.go), so a save that is both stale and invalid gets the 409. etcd's transaction then checks it a second time, in case another save got in between.
+Authentication comes before the capacity check because capacity is shared between users. The version is checked [before validation](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/registry/generic/registry/store.go), so an update that is both stale and invalid gets the 409. etcd's transaction checks the version again, in case another write was stored in between.
 
-A rule such as `object.spec.replicas <= 5` used to need a webhook, a server of your own whose outage could block your writes. A [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/), stable since v1.30, evaluates it inside the API server.
+A rule such as `object.spec.replicas <= 5` used to need a webhook, a separate server whose outage could block writes. A [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/), stable since v1.30, evaluates it inside the API server.
 
 <details>
-<summary>How room is shared out: priority and fairness</summary>
+<summary>How capacity is shared: priority and fairness</summary>
 
-A FlowSchema assigns each request to a priority level and to a flow, usually its user or namespace. Every level has a share of the server's seats, 600 by default. Within a level, each flow is hashed to a few of the queues and the queues are served in turn, in the order that [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]] gives. A flow that floods its own queues delays only the flows that share all of them.
+A FlowSchema assigns each request to a priority level and to a flow, usually its user or namespace. Every level has a share of the server's seats, 600 by default. Within a level, each flow is hashed to a few queues, which are served by [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]]. A flow that fills its own queues delays only the flows that share all of them.
 
 A big request takes more than one seat. A list [takes one for each 100 kB](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/util/flowcontrol/request/list_work_estimator.go) it's expected to load, up to 100 when read from etcd and up to 10 from the cache. Members of `system:masters` skip the queues.
 
@@ -228,12 +237,14 @@ A big request takes more than one seat. A list [takes one for each 100 kB](https
 <details>
 <summary>How this was recorded and measured</summary>
 
-etcd 3.7.3 with one member and kube-apiserver v1.38.0, the official binaries, on 21 December 2026. One virtual machine with 4 CPUs (Intel Xeon, 2.1 GHz), 15 GB of memory and Linux 6.18.44. Its file system is mounted without barriers, so a flush doesn't wait for the device. No controller manager, scheduler or nodes ran. The clients were Go programs on the same machine.
+etcd 3.7.3 with one member and kube-apiserver v1.38.0, on 21 December 2026. The virtual machine had 4 CPUs (Intel Xeon, 2.1 GHz), 15 GB of memory and Linux 6.18.44, with a file system mounted without barriers. No controller manager, scheduler or nodes ran. The clients ran on the same machine.
 
-**The consoles** compute their answers from a small model of etcd's log and of the cache's buffer, written from the v1.38.0 source. Its test replays two recorded sessions, [trace1.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/trace1.jsonl) and [trace2.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/trace2.jsonl), and all 36 answers from the API servers agree in status, events and message. The revisions up to 251 are the recording's. The fields `log` and `limit`, Mira, and everything after 251 are made up. The control plane writes on at the recorded average rate, and paths leave out `/api/v1/namespaces/default`.
+**The consoles** run a model of etcd's log and the cache's buffer, written from the v1.38.0 source. Its test replays two recorded sessions, [trace1.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/trace1.jsonl) and [trace2.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/trace2.jsonl), and all 36 answers agree in status, events and message. Revisions up to 251 are the recording's. The fields `log` and `limit`, client B, and everything after 251 are made up. Paths leave out `/api/v1/namespaces/default`.
 
-**Watches:** one ConfigMap written 200 times, 20 ms apart, three runs. The times are medians for the last of 100 watchers: 2.9 to 3.3 ms with the cache, 5.3 to 6.1 ms without ([watch.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/watch.jsonl)). **Lists:** [list.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/list.jsonl). **Writes to etcd:** 1 KiB values, three runs each. One client 1,624 to 1,746 a second, 32 clients 18,378 to 20,588, 128 clients 21,443 to 24,971; without flushing 2,643 to 3,078 for one and 23,702 to 29,897 for 128 ([etcd.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/etcd.jsonl)). **Creates:** [create.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/create.jsonl).
+**Watches:** one ConfigMap written 200 times, 20 ms apart, in three runs. The times are medians.
 
-Commands and programs are listed in the [README](/systems/kubernetes/api-server-and-etcd-experiments/README.txt).
+**Writes to etcd:** 1 KiB values, three runs each.
+
+Results: [watches](/systems/kubernetes/api-server-and-etcd-experiments/watch.jsonl), [lists](/systems/kubernetes/api-server-and-etcd-experiments/list.jsonl), [writes](/systems/kubernetes/api-server-and-etcd-experiments/etcd.jsonl), [creates](/systems/kubernetes/api-server-and-etcd-experiments/create.jsonl). Commands and programs: [README](/systems/kubernetes/api-server-and-etcd-experiments/README.txt).
 
 </details>

@@ -9,6 +9,8 @@ import recorded from "./recorded.json" with { type: "json" };
 /** Just before %rsp changes. */
 export const OPENING = 7;
 export const LAST = SWAP.length;
+/** Shown first: %rsp has just changed. */
+export const SHOWN = OPENING + 1;
 
 const STRINGS: Record<string, string> = recorded.strings;
 const SYMBOLS: Record<string, string> = recorded.symbols;
@@ -53,15 +55,15 @@ export function codeHtml(k: number): string {
 
 export function sayHtml(k: number): string {
   if (k < 6) return k ? "a’s registers go onto a’s stack, one at a time." : "a has printed <code>a2</code> and called <code>yield()</code>, which has just called <code>swap()</code>.";
-  if (k === 6) return "All six of a’s registers are on its stack. Only where that stack ends is still to be written down.";
+  if (k === 6) return "All six of a’s registers are on its stack. The next instruction stores a’s stack pointer.";
   if (k === 7) return "a’s stack pointer is stored in a’s <code>thread</code>. The next instruction loads b’s.";
   if (k === 8) return "<code>rsp</code> now points into b’s stack. Every other register still holds what a had in it.";
   if (k < 14) return "The pops read b’s stack, and b’s registers come back in the order opposite to the pushes.";
-  if (k === 14) return "All six registers are b’s. Only <code>ret</code> is left, and it takes the word that <code>rsp</code> points at. Whose <code>yield()</code> is that?";
-  return "In b’s <code>yield()</code>, which returns into b’s <code>count()</code>, where <code>i</code> becomes 2. The next thing printed is <code>b2</code>.";
+  if (k === 14) return "All six registers are b’s. <code>ret</code> takes the word that <code>rsp</code> points at, an address in b’s call of <code>yield()</code>.";
+  return "Now in b’s <code>yield()</code>, which returns into b’s <code>count()</code>, where <code>i</code> becomes 2. The next thing printed is <code>b2</code>.";
 }
 
-export function render(k = OPENING): string {
+export function render(k = SHOWN): string {
   return `<div class="ss-grid">
 <div class="ss-code"><p>swap</p><ol data-part="code">${codeHtml(k)}</ol></div>
 <div class="ss-col ss-left"><p>a’s stack</p><ol data-part="a">${stackHtml("a", k)}</ol></div>

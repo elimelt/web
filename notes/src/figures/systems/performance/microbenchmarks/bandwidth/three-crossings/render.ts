@@ -34,7 +34,7 @@ export function panel(kind: "ordinary" | "streaming"): string {
   const trips = TRIPS[kind];
   const h = 34 + 3 * STEP;
   const side = (x: number, words: string): string => `<rect class="bc-end" x="${x}" y="18" width="56" height="${h - 24}" rx="4"/><text class="bc-name" x="${x + 28}" y="${h / 2 + 10}" text-anchor="middle">${words}</text>`;
-  return `<figure><figcaption>${kind === "ordinary" ? "Ordinary store: three lines" : "Streaming store: two lines"}</figcaption>
+  return `<figure><figcaption>${kind === "ordinary" ? "Copy with ordinary stores: three lines" : "Copy with streaming stores: two lines"}</figcaption>
 <svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${trips.map((t) => `${t.out ? "To" : "From"} memory: ${t.words}`).join(". ")}">
 ${side(2, "caches")}${side(W - 58, "memory")}${trips.map(trip).join("\n")}</svg></figure>`;
 }

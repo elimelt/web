@@ -47,7 +47,7 @@ export const ARROWS: Arrow[] = [
   { from: "uniform-on-a-range", to: "exponential", how: [`−ln ${v("U")}`], line: [M + 40, ROW[0] + H, 272, ROW[2] - H], at: [246, 62, "start"] },
   { from: "hypergeometric", to: "binomial", how: [`${v("N")} large`, `against ${v("n")}`], limit: true, line: down(L - 24, 1), at: [L - 18, 150, "start"] },
   { from: "bernoulli", to: "binomial", how: [`sum of ${v("n")}`], line: [M - 24, ROW[1] + H, L + 34, ROW[2] - H], at: [M - 55, 138, "end"] },
-  { from: "bernoulli", to: "geometric", how: ["tries until", "the first 1"], line: down(M, 1), at: [M + 6, 150, "start"] },
+  { from: "bernoulli", to: "geometric", how: ["trials until", "the first 1"], line: down(M, 1), at: [M + 6, 150, "start"] },
   { from: "exponential", to: "pareto", how: [`${v("m")} ${v("e")}<tspan dy="-4" font-size="9" font-style="italic">X</tspan>`], line: [298, ROW[2] - H, 290, ROW[1] + H], at: [289, 145, "end"] },
   { from: "exponential", to: "laplace", how: [`${v("X")} − ${v("Y")}`], line: [337, ROW[2] - H, 345, ROW[1] + H], at: [336, 145, "end"] },
   { from: "geometric", to: "exponential", how: [`${v("p")} → 0`], limit: true, line: [M + 50, ROW[2], R - 50, ROW[2]], at: [251, ROW[2] - 6, "middle"] },
@@ -83,6 +83,6 @@ export function render(): string {
     (n) =>
       `<a href="#${n.id}"${n.steps ? ' class="fm-steps"' : ""}><rect x="${n.x - n.w / 2}" y="${n.y - H}" width="${n.w}" height="${2 * H}" rx="${n.steps ? 0 : 13}"/><text x="${n.x}" y="${n.y + 4}">${n.name}</text></a>`,
   ).join("");
-  return `<svg viewBox="0 0 372 500" role="group" aria-label="Map of ${NODES.length} distributions, with an arrow from each to those it turns into">${arrows}${nodes}</svg>
-<ul class="fm-key"><li><span class="fm-box fm-steps"></span>whole numbers</li><li><span class="fm-box"></span>any number</li><li><svg viewBox="0 0 26 8" aria-hidden="true"><path class="fm-line" d="M0 4H26"/></svg>exact</li><li class="fm-limit"><svg viewBox="0 0 26 8" aria-hidden="true"><path class="fm-line" d="M0 4H26"/></svg>in the limit</li></ul>`;
+  return `<svg viewBox="0 0 372 500" role="group" aria-label="Map of ${NODES.length} distributions, with an arrow from each to those derived from it">${arrows}${nodes}</svg>
+<ul class="fm-key"><li><span class="fm-box fm-steps"></span>discrete</li><li><span class="fm-box"></span>continuous</li><li><svg viewBox="0 0 26 8" aria-hidden="true"><path class="fm-line" d="M0 4H26"/></svg>exact</li><li class="fm-limit"><svg viewBox="0 0 26 8" aria-hidden="true"><path class="fm-line" d="M0 4H26"/></svg>in the limit</li></ul>`;
 }

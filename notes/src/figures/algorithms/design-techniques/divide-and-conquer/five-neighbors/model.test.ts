@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FULL, START, allowed, nearest, room, slide, type Pt } from "./model.ts";
+import { FULL, allowed, nearest, room, slide, type Pt } from "./model.ts";
+
+const START: Pt[] = [{ x: -0.97, y: 0 }, { x: 0.45, y: 0.5 }];
 
 const fits = (p: Pt[]): boolean => p.every((q, i) => allowed(q, p.filter((_, j) => j !== i)));
 
@@ -22,10 +24,12 @@ test("three points fit in a side lower than delta, and four only when it is delt
   assert.equal(most(15, 16), 4); // heights 0..15: the four corners
 });
 
-test("the two arrangements shown are legal, and the full one has no room left", () => {
+test("both arrangements are legal, and the full one has no room left", () => {
   assert.ok(fits(START) && fits(FULL));
   assert.equal(FULL.length, 6);
   assert.equal(room(FULL).length, 0);
+  // Removing points makes room again.
+  for (let n = 1; n < FULL.length; n++) assert.ok(room(FULL.slice(0, n)).length > 0);
   assert.ok(room(START).length > 0);
   assert.ok(room(START).every((c) => c.x < 0)); // the middle of a side blocks all of it
 });

@@ -1,7 +1,7 @@
 // Markup for the box above p. Shaded places are closer than delta to a point
 // on their own side of the line, so no other point can stand there.
 
-import { START, room, type Pt } from "./model.ts";
+import { FULL, room, type Pt } from "./model.ts";
 
 /** Pixels in one delta; the drawing is scaled to its column. */
 export const S = 300;
@@ -39,12 +39,12 @@ ${squares ? `<path class="fn-squares" d="M0 ${S / 2}H${2 * S}M${S / 2} 0V${S}M${
 export function statusHtml(points: Pt[]): string {
   const above = points.length - 1;
   const free = room(points).length > 0;
-  const say = above === 5 ? "Nobody gets a sixth in." : free ? "There is still room for another." : "No room left, unless you move one.";
+  const say = above === 5 ? "This is the maximum." : free ? "There is room for another." : "There is no room for another unless a point moves.";
   return `<b>${word(above)}</b> above p. ${say}`;
 }
 
 export function render(): string {
-  return `<div class="fn-box"><svg viewBox="-34 -14 ${2 * S + 46} ${S + 50}" data-part="box" role="group" aria-label="The box above p">${boxSvg(START, false)}</svg></div>
-<p class="fn-foot"><span data-part="status" aria-live="polite">${statusHtml(START)}</span><button type="button" name="add" disabled>Add a point</button></p>
+  return `<div class="fn-box"><svg viewBox="-34 -14 ${2 * S + 46} ${S + 50}" data-part="box" role="group" aria-label="The box above p">${boxSvg(FULL, false)}</svg></div>
+<p class="fn-foot"><span data-part="status" aria-live="polite">${statusHtml(FULL)}</span><span><button type="button" name="remove" disabled>Remove a point</button> <button type="button" name="add" disabled>Add a point</button></span></p>
 <p class="fn-key"><i></i> Too close to a point on the same side of the line for another to be there</p>`;
 }
