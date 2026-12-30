@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ACROSS, ALL_OPEN, CUTS, EVERY, START, WIRES, checks, circuit, display, known, note, snap, value, watts, type State } from "./model.ts";
+import { ACROSS, ALL_CLOSED, ALL_OPEN, CUTS, EVERY, START, WIRES, checks, circuit, display, known, note, snap, value, watts, type State } from "./model.ts";
 import { render } from "./render.ts";
 
 const near = (a: number, b: number): void => assert.ok(Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(b)), `${a} is not ${b}`);
@@ -44,9 +44,10 @@ test("probes snap to a wire and know its node; across the open switch they read 
   near(display({ ...START, closed: true, plus, minus }).value, 0);
 });
 
-test("the second figure starts with the open rows full and the closed ones empty", () => {
+test("the first figure starts with the open rows full and the closed ones empty, the second with all of them full", () => {
   assert.ok(Object.values(checks(ALL_OPEN, false)).flat().every((x) => x !== null));
   assert.ok(Object.values(checks(ALL_OPEN, true)).flat().every((x) => x === null));
+  for (const closed of [false, true]) assert.ok(Object.values(checks(ALL_CLOSED, closed)).flat().every((x) => x !== null));
 });
 
 test("a swapped pair of probes reads negative and still counts as that part", () => {
@@ -56,5 +57,5 @@ test("a swapped pair of probes reads negative and still counts as that part", ()
 });
 
 test("every state draws", () => {
-  for (const s of [START, ALL_OPEN, all(false), all(true), { ...all(true), cut: "iL" as const }]) assert.doesNotMatch(render(s), /NaN|undefined/);
+  for (const s of [START, ALL_OPEN, ALL_CLOSED, all(false), all(true), { ...all(true), cut: "iL" as const }]) assert.doesNotMatch(render(s), /NaN|undefined/);
 });

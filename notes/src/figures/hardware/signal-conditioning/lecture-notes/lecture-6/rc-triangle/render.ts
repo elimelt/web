@@ -97,7 +97,7 @@ export function curves(hertz: number): string {
 export function said(hertz: number): string {
   const z = arrows(hertz);
   const [r, c] = [peak(z.r), peak(z.c)];
-  return `Peaks together: <b>${(r + c).toFixed(2)} V</b>`;
+  return `Sum of the two peaks: <b>${(r + c).toFixed(2)} V</b>`;
 }
 export const spoken = (hertz: number): string => {
   const z = arrows(hertz);

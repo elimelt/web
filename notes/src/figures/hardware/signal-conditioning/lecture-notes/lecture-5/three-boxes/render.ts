@@ -118,5 +118,5 @@ export const render = (s: State = START, id = "boxes"): string => `<div data-par
 <div class="tb-side"><div class="tb-load"><label for="tb-load-${id}">Across the terminals: <output data-part="name">${name(s.load)}</output></label>
 <div class="tb-slide"><button type="button" data-load="short" disabled>a short</button><input id="tb-load-${id}" data-part="load" type="range" min="0" max="${LOADS.length - 1}" step="1" value="${LOADS.indexOf(s.load)}" aria-valuetext="${name(s.load)}" disabled><button type="button" data-load="nothing" disabled>nothing</button></div></div>
 <div data-part="plot">${plot(s)}</div>
-<div class="tb-foot"><p class="tb-key">${key()}</p><button type="button" data-part="lids" disabled>${s.open ? "Close the lids" : "Open the lids"}</button></div></div>
+<div class="tb-foot"><p class="tb-key">${key()}</p><button type="button" data-part="lids" disabled>${s.open ? "Hide the circuits" : "Show the circuits"}</button></div></div>
 <p class="tb-spoken" data-part="spoken" aria-live="polite"></p>`;

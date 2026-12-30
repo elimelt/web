@@ -133,6 +133,6 @@ export function spoken(s: State): string {
 }
 
 export const render = (s: State = START): string =>
-  `<div class="pr-draw"><div data-part="drawing">${schematic(s)}</div><p class="pr-hint">${s.taken.size === EVERY.length ? "Close the switch, tap any part to read it, or drag a probe." : "Tap a <b>?</b> or any part to read it, or drag a probe."}</p></div>
+  `<div class="pr-draw"><div data-part="drawing">${schematic(s)}</div><p class="pr-hint">${s.taken.size === EVERY.length ? "Tap the switch to open or close it, tap any part to read it, or drag a probe." : "Tap a <b>?</b> or any part to read it, or drag a probe."}</p></div>
 <div class="pr-checks" data-part="checks">${table(s)}</div><p class="pr-spoken" data-part="spoken" aria-live="polite"></p>`;
 
