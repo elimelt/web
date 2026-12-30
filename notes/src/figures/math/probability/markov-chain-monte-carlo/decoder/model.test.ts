@@ -91,7 +91,7 @@ test("factors are written as people would", () => {
   assert.equal(times(Math.log(2.5)), "2.5");
   assert.equal(times(-Math.log(1234)), "1,234");
   assert.equal(times(-Math.log(3.2e8)), "3.2 × 10<sup>8</sup>");
-  assert.match(tried({ a: 1, b: 2, change: -Math.log(30), taken: true }, false, new Set([1])), /30 times less likely, so accepted with probability 1\/30. Accepted/);
+  assert.match(tried({ a: 1, b: 2, change: -Math.log(30), taken: true }, false, new Set([1])), /30 times less likely, so the probability of acceptance is 1 in 30. Accepted/);
 });
 
 test("the numbers beside the figure: 72% right as drawn, 68 better and 9 worse keys, and 8 of the next 20 walks read the text", () => {

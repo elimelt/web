@@ -56,7 +56,7 @@ export function tried(t: Try | null, climb: boolean, used: Set<number>): string 
   const by = times(t.change);
   if (t.change > 0) return `${swap}${by} times likelier. Accepted.`;
   if (climb) return `${swap}${by} times less likely. Rejected.`;
-  return `${swap}${by} times less likely, so accepted with probability 1/${by}. ${t.taken ? "Accepted." : "Rejected."}`;
+  return `${swap}${by} times less likely, so the probability of acceptance is 1 in ${by}. ${t.taken ? "Accepted." : "Rejected."}`;
 }
 
 export const count = (run: Run): string => run.walk.tries.toLocaleString("en-US");
