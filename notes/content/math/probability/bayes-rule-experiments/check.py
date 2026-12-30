@@ -9,7 +9,6 @@ from fractions import Fraction as F
 from pathlib import Path
 
 import numpy as np
-from scipy.optimize import minimize
 
 HERE = Path(__file__).parent
 
@@ -33,6 +32,8 @@ assert F(broken, 1) / again == prior * ratio / (1 + prior * ratio)
 p_again = again / 1000
 print("average belief afterwards:", pct(p_again), "x", pct(broken / again), "+", pct(1 - p_again), "x 0 =", pct(p_again * broken / again))
 twice = prior * ratio**2
+print("read backwards: flaky, given a failed rerun", pct(flaky * r / again), "; fails the rerun, given flaky", pct(r))
+print("the ratio alone, without the prior:", pct(ratio / (1 + ratio)))
 print("two reruns, if independent:", float(twice), pct(twice / (1 + twice)))
 
 
@@ -63,6 +64,8 @@ def ratios(events, s, r):
 head("the machine is at fault in 1 flaky failure of 5")
 s = F(1, 5)
 steps = ratios("SSSO", s, r)
+print("flaky test fails the first rerun", float(s + (1 - s) * r), " both of two", float(s + (1 - s) * r**2), " the second given the first", float((s + (1 - s) * r**2) / (s + (1 - s) * r)))
+assert steps[0] == 1 / (s + (1 - s) * r) and steps[1] == (s + (1 - s) * r) / (s + (1 - s) * r**2)
 print("ratio of each rerun:", [f"{float(x):.3g}" for x in steps])
 same = steps[0] * steps[1] * steps[2]
 print("three on the same machine together:", float(same), "; cap", float(1 / s))
@@ -70,15 +73,17 @@ print("odds after them", float(prior * same), pct(prior * same / (1 + prior * sa
 end = prior * same * steps[3]
 print("and one on another machine:", float(end), pct(end / (1 + end)))
 first = ratios("O", s, r)[0]
-print("one rerun on another machine alone:", float(first), " odds", float(prior * first))
+print("one rerun on another machine alone:", float(first), " odds", float(prior * first), pct(prior * first / (1 + prior * first)))
 print("four on fresh machines would be", float(prior * 10**4))
 assert ratios("OSSS", s, r)[0] * ratios("OSSS", s, r)[1] * ratios("OSSS", s, r)[2] * ratios("OSSS", s, r)[3] == same * steps[3]
-print("another branch failed too:", float(ratios("B", s, r)[0]))
+print("another branch failed too, on a third machine:", float(ratios("B", s, r)[0]), pct(end * F(3, 20) / (1 + end * F(3, 20))))
+sound = 1 / ((1 - s) * r**4) / same
+print("if the machine's failures never happened elsewhere, the rerun elsewhere would be worth", float(sound))
 
 cases = []
 for ev in ("", "S", "SS", "SSS", "SSSO", "O", "SO", "B", "SSSOB", "SB"):
     for sh in (F(0), F(1, 5), F(3, 5)):
-        for rr in (F(1, 20), F(1, 10), F(1, 2)):
+        for rr in (F(1, 10), F(1, 4), F(1, 2)):
             for fl in (F(84, 100), F(1, 2)):
                 st = ratios(ev, sh, rr)
                 o = (1 - fl) / fl
@@ -88,31 +93,39 @@ for ev in ("", "S", "SS", "SSS", "SSSO", "O", "SO", "B", "SSSOB", "SB"):
 (HERE / "odds-scale.json").write_text(json.dumps(cases))
 
 # --------------------------------------------- 3. 107 flaky tests, Lam et al.
-head("107 flaky tests: mean rate 2.7%, one at 50%, seven at 10% or more")
-N = 107
+head("107 flaky tests: mean rate 2.7%, one at 50%, six more at 10%, the other hundred equal")
+kinds = [(1, F(1, 2)), (6, F(1, 10))]
+kinds.append((100, (107 * F(27, 1000) - sum(n * q for n, q in kinds)) / 100))
+print("rate of the hundred:", pct(kinds[2][1], 2), " if all were average, a failed rerun is worth", f"x{1 / 0.027:.0f}")
 
 
-def least(m, mean, top):
-    """Smallest possible sum of rate^m. The 100 tests under 10% share what is left equally."""
-    rest = N * mean - top - 6 * 0.1
-    return top**m + 6 * 0.1**m + 100 * (rest / 100) ** m
+def shares(k):
+    """Share of each kind among tests that passed once, then failed once, then failed k reruns."""
+    w = [n * (1 - q) * q ** (k + 1) for n, q in kinds]
+    return [x / sum(w) for x in w]
 
 
-for k in (1, 2, 3):
-    # published figures are rounded, so take the worst case within the rounding
-    cap = max(N * mean / least(k + 1, mean, top) for mean in np.linspace(0.0265, 0.0275, 41) for top in np.linspace(0.495, 0.505, 41))
-    exact = N * 0.027 / least(k + 1, 0.027, 0.5)
-    print(f"{k} reruns fail: naive x{0.027 ** -k:,.0f}   at most x{cap:.1f} (x{exact:.1f} without rounding), so fails again at least {pct(1 / cap)}")
-    # the same minimum found by a numerical optimiser, over all 107 rates
-    rng = np.random.default_rng(k)
-    x0 = np.r_[0.5, np.full(6, 0.12), rng.uniform(0.005, 0.03, 100)]
-    x0[7:] *= (N * 0.027 - 0.5 - 0.72) / x0[7:].sum()
-    res = minimize(lambda x: (x ** (k + 1)).sum() * 1e2, x0, jac=lambda x: (k + 1) * x**k * 1e2, method="SLSQP",
-                   bounds=[(0.5, 0.5)] + [(0.1, 0.5)] * 6 + [(0.00025, 0.1)] * 100,
-                   constraints={"type": "eq", "fun": lambda x: x.sum() - N * 0.027, "jac": lambda x: np.ones(N)}, options={"maxiter": 500, "ftol": 1e-14})
-    assert abs(res.fun / 1e2 / least(k + 1, 0.027, 0.5) - 1) < 2e-3, (res.fun / 1e2, least(k + 1, 0.027, 0.5))
-print("the seven tests make at least", pct((0.495 + 0.6) / (N * 0.0275)), "of all failures")
-print("chance that a failure picked at random comes from the 50% test:", pct(0.5 / (N * 0.027)))
+print("share of tests      ", [pct(F(n, 107), 0) for n, _ in kinds])
+odds = prior
+for k in range(4):
+    sh = shares(k)
+    nxt = sum(x * q for x, (_, q) in zip(sh, kinds))
+    print(f"pass, fail, {k} reruns fail", [pct(x) for x in sh], f" odds that the change broke it {float(odds):.2f} = {pct(odds / (1 + odds))}   the next fails {pct(nxt)}, worth x{float(1 / nxt):.2f}")
+    odds /= nxt
+print("sums for the first column:", [f"{float(n * (1 - q) * q):.3f}" for n, q in kinds])
+# the same by simulation: draw a test, run it, keep those that pass and then fail
+rng = np.random.default_rng(1)
+n = 20_000_000
+rate = np.repeat([float(q) for _, q in kinds], [m for m, _ in kinds])[rng.integers(0, 107, n)]
+rate = rate[rng.random(n) >= rate]
+rate = rate[rng.random(len(rate)) < rate]
+for k in (1, 2):
+    failed = rng.random(len(rate)) < rate
+    p, se = failed.mean(), (failed.mean() * (1 - failed.mean()) / len(rate)) ** 0.5
+    exact = float(sum(x * q for x, (_, q) in zip(shares(k - 1), kinds)))
+    print(f"simulated: rerun {k} fails {100 * p:.2f}% (standard error {100 * se:.2f}), exact {100 * exact:.2f}%")
+    assert abs(p - exact) < 4 * se
+    rate = rate[failed]
 
 # ------------------------------------------------------ 4. how it reached you
 head("one failing log, three CI systems, each run of a flaky test fails 1 time in 10")
@@ -130,14 +143,16 @@ red = 1 - 0.985**1000
 print("1,000 healthy tests, 1.5% of runs flaky: expected", 1000 * 0.015, " no red at all:", f"{0.985 ** 1000:.2g}", " ratio of 'the build is red':", 1 / red)
 
 head("three doors: you pick 1, door 3 opens on a goat")
-for host in ("knows", "stumbles"):
+for host in ("knows", "stumbles", "lowest door"):
     w = {1: F(0), 2: F(0)}
     for car in (1, 2, 3):
-        options = [d for d in (2, 3) if d != car] if host == "knows" else [2, 3]
+        options = [2, 3] if host == "stumbles" else [d for d in (2, 3) if d != car]
+        if host == "lowest door":
+            options = options[:1]
         for d in options:
             if d == 3 and car != 3:
                 w[car] += F(1, 3) / len(options)
-    print(f"{host}: car behind 2 against 1 =", w[2] / w[1], " switching wins", w[2] / (w[1] + w[2]))
+    print(f"{host}: car behind 2 against 1 = {w[2] / w[1] if w[1] else 'certain'}", " switching wins", w[2] / (w[1] + w[2]))
 
 # ------------------------------------------------------------- 5. the archive
 head("1,000 incidents: 200 long, 100 hit a key customer, independent; written up if either")
@@ -149,8 +164,8 @@ print("long, of all written up", pct(F(cell[1, 0] + cell[1, 1], sum(pm.values())
 for b in (1, 0):
     n = sum(v for k, v in pm.items() if k[1] == b)
     print(("key customer" if b else "no key customer"), int(n), "long", int(pm[1, b]), pct(pm[1, b] / n))
-# written up with these chances instead of always: the sign stays
-for both, one, none in ((0.9, 0.6, 0.1), (0.9, 0.3, 0.1)):
+# written up with these chances instead of always
+for both, one, none in ((0.9, 0.6, 0.1),):
     soft = {(1, 1): both, (1, 0): one, (0, 1): one, (0, 0): none}
     w = {k: float(v) * soft[k] for k, v in cell.items()}
     print(f"written up {both:.0%} / {one:.0%} / {none:.0%}: long given key customer", pct(w[1, 1] / (w[1, 1] + w[0, 1])), " given not", pct(w[1, 0] / (w[1, 0] + w[0, 0])))
@@ -169,3 +184,18 @@ for t, g in T.items():
 print("shared mix: small", small_all, "of 700", pct(F(small_all, 700)))
 o = {t: F(T[t]["large"][1], T[t]["small"][1]) for t in T}
 print("odds of a larger stone: open", float(o["open"]), " keyhole", float(o["keyhole"]), " ratio", float(o["open"] / o["keyhole"]))
+
+head("the same counts as requests: load has a common cause with the version, or is caused by it")
+print("overloaded: new version", pct(F(263, 350)), " old", pct(F(80, 350)), " totals: new", pct(F(273, 350)), " old", pct(F(289, 350)))
+# Pearl's model (c): hidden U drives version and load, hidden V drives load and success; the version does nothing.
+half = F(1, 2)
+hit = {}
+for u, v, ver, load, ok in itertools.product((0, 1), repeat=5):
+    a = F(9, 10) if ver == u else F(1, 10)
+    b = F(1 + 4 * (u + v), 10)
+    c = F(9, 10) if v == 0 else F(1, 10)
+    pr = half * half * a * (b if load else 1 - b) * (c if ok else 1 - c)
+    hit[ver, load, ok] = hit.get((ver, load, ok), 0) + pr
+for ver in (0, 1):
+    tot = sum(hit[ver, l, 1] for l in (0, 1)) / sum(hit[ver, l, o] for l in (0, 1) for o in (0, 1))
+    print("version", ver, "in all", pct(tot), " by load", [pct(hit[ver, l, 1] / (hit[ver, l, 0] + hit[ver, l, 1])) for l in (0, 1)])

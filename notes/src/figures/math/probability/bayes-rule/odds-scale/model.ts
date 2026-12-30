@@ -1,7 +1,7 @@
 // A test failed once and is one of two things: broken by the change, so that it
-// fails every run, or flaky. A flaky failure has a cause that is either the
-// machine's (then every run on that machine fails) or not (then each run fails
-// with chance `again`, on whatever machine).
+// fails every run, or flaky. A flaky test fails each run on a healthy machine with
+// chance `again`. For a share of the flaky failures the machine was at fault, and
+// then every run on that machine fails; elsewhere the test is as flaky as the others.
 
 export interface Setup {
   /** Share of new failures that are flaky, before any rerun. */
@@ -14,17 +14,18 @@ export interface Setup {
 
 export type Piece = "same1" | "same2" | "same3" | "other" | "branch";
 export const PIECES: { id: Piece; text: string }[] = [
-  { id: "same1", text: "Rerun fails" },
-  { id: "same2", text: "Second rerun fails" },
-  { id: "same3", text: "Third rerun fails" },
-  { id: "other", text: "Rerun elsewhere fails" },
-  { id: "branch", text: "Fails on a branch without your change" },
+  { id: "same1", text: "Rerun on the same machine fails" },
+  { id: "same2", text: "Second rerun there fails" },
+  { id: "same3", text: "Third rerun there fails" },
+  { id: "other", text: "Rerun on another machine fails" },
+  { id: "branch", text: "Branch without your change fails, on a third machine" },
 ];
 
 export const START: Setup = { flaky: 0.84, again: 0.1, shared: 0.2 };
-export const SHOWN: Piece[] = ["same1", "same2", "same3"];
+export const SHOWN: Piece[] = ["same1", "same2", "same3", "other"];
 
-/** Google's share of flaky results among all runs: how often some branch fails a test that your change broke. */
+/** Google's share of flaky results among all runs, a stand-in for how often a test that
+ * your change broke would fail on a branch without it. */
 const ELSEWHERE = 0.015;
 
 export interface Step {
