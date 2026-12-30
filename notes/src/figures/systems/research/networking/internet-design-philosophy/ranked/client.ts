@@ -1,7 +1,7 @@
 // Browser side: a press puts a goal first, and the decisions are settled again.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { GOALS, toTop, type Goal } from "./model.ts";
+import { GOALS, named, toTop, type Goal } from "./model.ts";
 import { decisionsHtml, goalHtml, tally } from "./render.ts";
 
 define("ranked-goals", (root) => {
@@ -23,15 +23,11 @@ define("ranked-goals", (root) => {
   root.addEventListener("click", (event) => {
     const b = (event.target as Element).closest("button");
     if (!b) return;
-    if (b.name === "clark") set([...GOALS]);
-    else if (b.name === "reverse") set([...GOALS].reverse());
-    else set(toTop(order, b.value as Goal));
+    set(b.name ? named(b.name) : toTop(order, b.value as Goal));
     b.focus();
   });
   return {
-    /** "clark", "reverse", or a goal to put first in Clark's order. */
-    apply(state) {
-      set(state === "clark" ? [...GOALS] : state === "reverse" ? [...GOALS].reverse() : toTop(GOALS, state as Goal));
-    },
+    /** "clark", "business", "reverse", or a goal to put first in Clark's order. */
+    apply: (state) => set(named(state)),
   };
 });
