@@ -59,7 +59,7 @@ export function render(t: Trade): string {
   const name = (kind: string, x: number, y: number, words: string[]) =>
     `<text class="pr-name pr-${kind}">${words.map((w, i) => `<tspan x="${x}" y="${y + 21 * i}">${w}</tspan>`).join("")}</text>`;
   return [
-    `<svg viewBox="0 0 ${W} 378" role="img" aria-label="Rise in perplexity against bits per weight. At the same size, perplexity rises far more with pruning to 16-bit values than with rounding. With pruning and 4-bit rounding combined, it rises more than with rounding alone at 3.25 bits and less at 2.25.">`,
+    `<svg viewBox="0 0 ${W} 378" role="img" aria-label="Rise in perplexity against bits per weight. At the same size, perplexity rises far more when weights are pruned and the rest kept at 16 bits than when all are rounded. With pruning and 4-bit rounding combined, it rises more than with rounding alone at 3.25 bits and less at 2.25.">`,
     `<rect class="pr-floor" x="${BOX.left}" y="${SPLIT}" width="${BOX.right - BOX.left}" height="${BOX.bottom - SPLIT}"/>`,
     ...[0.1, 1, 10, 100].map((v) => `<line class="pr-grid" x1="${BOX.left}" x2="${BOX.right}" y1="${r1(Y(v))}" y2="${r1(Y(v))}"/><text x="${BOX.left - 8}" y="${r1(Y(v) + 4)}" text-anchor="end">+${v}%</text>`),
     `<text x="${BOX.left - 8}" y="${BOX.bottom - 8}" text-anchor="end">less</text>`,
