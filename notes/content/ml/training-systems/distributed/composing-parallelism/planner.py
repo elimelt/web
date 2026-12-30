@@ -22,8 +22,25 @@ Conventions
 * Mesh order, innermost (stride 1) first: tp, cp, then dp and pp in the
   order given by `order` ("dp-pp": PP outermost, torchtitan and Megatron;
   "pp-dp": DP outermost, Llama 3). EP has stride tp.
-* A group stays on NVLink when stride * size <= gpus_per_node; otherwise its
-  bandwidth is the per-GPU network bandwidth and each step pays alpha_ib.
+* A group with k members in each of N nodes has k network ports to share, so
+  its collectives run at min(k x ib_bw, nvl_bw). On a ring of n = k N ranks,
+  N - 1 steps pay alpha_ib and the rest alpha_nvl, as in NCCL's tuner.
+* Data-parallel traffic is moved layer by layer, in the pass that needs it:
+  weights are gathered during the forward pass, gradients reduced (and, for
+  ZeRO-3, weights gathered again) during the backward pass. What does not fit
+  under that pass is waited for.
+
+Corrected 29 December 2026. Until then the model charged Megatron's sequence
+parallelism 8 messages per layer instead of 10, hid all data-parallel traffic
+under the backward pass, counted one gather per step for the whole model, gave
+a group with 8 members per node one network port instead of 8, used the
+pipeline formula for m >= p microbatches below that range too, and let the
+later stages of an interleaved pipeline hold too little. The same day, after a
+review: gradients of the Llama runs are kept in FP32, as the report says, not
+in BF16; the keys and values that context parallelism gathers are counted as
+saved until the backward pass; and a pipeline's link is NVLink only if the
+whole pipeline is inside one machine. test_planner.py checks each of these
+against a separate reference.
 """
 from __future__ import annotations
 
@@ -34,7 +51,10 @@ import math
 # per GPU over both directions (450 GB/s each way), one 400 Gb/s ConnectX-7
 # per GPU (50 GB/s each way). Per-step latencies are NCCL's tuner constants
 # for the Simple protocol (3.4 us per NVLink ring step, 14 us per network
-# step; src/graph/tuning.cc). capacity is 80e9 bytes.
+# step; src/graph/tuning.cc, v2.28.9-1). For AllReduce between nodes, and only
+# for it, the tuner multiplies the ring's latency by 1.4 (ncclTopoGetAlgoTime).
+# capacity is 80e9 bytes.
+RING_AR_PLATEAU = 1.4
 GPUS = {
     "h100": dict(name="H100 SXM 80 GB", peak=989e12, capacity=80e9, nvl_bw=450e9, ib_bw=50e9,
                  alpha_nvl=3.4e-6, alpha_ib=14e-6, gpus_per_node=8),
@@ -71,6 +91,8 @@ MODELS = {
 PRECISIONS = {
     # ZeRO's mixed-precision Adam: 2 + 2 + 12.
     "bf16": dict(name="BF16 mixed precision, FP32 Adam", w=2, g=2, o=12, gc=4, act=2, fp8=False),
+    # Llama 3, Section 3.3.2: gradients are summed over microbatches in FP32, and reduced in FP32.
+    "llama3": dict(name="BF16 weights, FP32 gradients and Adam", w=2, g=4, o=12, gc=4, act=2, fp8=False),
     # DeepSeek-V3 Section 3.3: FP32 master weights and gradients, BF16 Adam moments, FP8 GEMMs.
     # Section 3.3 also caches activations in FP8; here only the routed experts' inputs.
     "fp8-dsv3": dict(name="FP8 GEMMs, FP32 master and grads, BF16 moments", w=2, g=4, o=8, gc=4, act=2, fp8=True,
@@ -83,6 +105,7 @@ DEFAULTS = dict(
     gpu="h100", model="llama3-8b", precision="bf16", world=64, tp=1, cp=1, pp=1, ep=1,
     seq=8192, global_batch=256, micro_batch=1, zero=1, recompute="selective", schedule="1f1b", v=1,
     order="dp-pp", efficiency=0.55, tp_style="megatron", stage_layers=None, overlap_ep=False,
+    shard=0,  # ranks that share one sharded copy (hybrid sharding); 0 = the whole dp x cp group
 )
 
 
@@ -152,7 +175,7 @@ def layer_split(L, pp, override=None):
 # Activations
 
 
-def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none"):
+def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none", cp=1):
     """Bytes saved for backward per token of one layer on one GPU.
 
     Megatron-style TP + sequence parallelism: every tensor is divided by tp
@@ -171,7 +194,12 @@ def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none")
 
     tp_style="dtensor" (recompute="none" only) models torch's
     parallelize_module, which saves the all-gathered linear inputs (h instead
-    of h / tp) and a contiguous copy of the attention output."""
+    of h / tp) and a contiguous copy of the attention output.
+
+    cp > 1: attention runs on this GPU's queries and the keys and values of
+    the whole sequence, gathered from the cp group. It saves all of them, so
+    a GPU holds cp shares of K and V, for the key heads it works on. (Gathering
+    them again in the backward pass would save this and cost a third message.)"""
     a = prec["act"]
     h = m["h"]
     qkvo = m["q_dim"] + m["k_dim"] + m["v_dim"] + m["o_dim"] + m["attn_act_extra"]
@@ -193,6 +221,8 @@ def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none")
         b = a * (attn + mlp) / tp + lse + 4 * moe["n_routed"] / tp
     if tp_style == "dtensor" and tp > 1 and not sel:
         b += a * (2 * (h - h / tp) + m["o_dim"] / tp)
+    if cp > 1:
+        b += a * (m["k_dim"] + m["v_dim"]) * (cp - 1) / min(tp, m["n_kv"])
     return b
 
 
@@ -200,30 +230,60 @@ def act_per_token(m, moe_layer, tp, prec, tp_style="megatron", recompute="none")
 # Links
 
 
-def axis_stride(c, axis):
-    tp, cp, pp, dp = c["tp"], c["cp"], c["pp"], c["dp"]
+def axis_dims(c, axis):
+    """[(stride, size), ...] of the ranks in one group of an axis, innermost
+    first. "dp" is the dense data-parallel group, cp x dp."""
+    tp, cp, pp, dp, ep = c["tp"], c["cp"], c["pp"], c["dp"], c["ep"]
+    outer = c["order"] == "pp-dp"  # DP outermost
     if axis == "tp":
-        return 1
+        return [(1, tp)]
     if axis == "cp":
-        return tp
+        return [(tp, cp)]
     if axis == "ep":
-        return tp
+        return [(tp, ep)]
+    if axis == "pp":
+        return [(tp * cp * (1 if outer else dp), pp)]
     if axis == "edp":  # Megatron's expert order tp-ep-dp-pp
-        return tp * c["ep"] * (pp if c["order"] == "pp-dp" else 1)
-    if c["order"] == "dp-pp":
-        return tp * cp if axis == "dp" else tp * cp * dp
-    return tp * cp if axis == "pp" else tp * cp * pp
+        return [(tp * ep * (pp if outer else 1), max(1, dp * cp // ep))]
+    return [(tp, cp), (tp * cp * (pp if outer else 1), dp)]
 
 
-def link(c, g, axis, size):
-    """'nvlink' when the whole group fits in one node, else 'network'."""
-    if size <= 1:
-        return "none"
-    return "nvlink" if axis_stride(c, axis) * size <= g["gpus_per_node"] else "network"
+def split_dims(dims, inner):
+    """Cuts a group into its first `inner` ranks and the replicas of those."""
+    a, b = [], []
+    for stride, size in dims:
+        k = min(size, inner)
+        inner //= k
+        a.append((stride, k))
+        b.append((stride * k, size // k))
+    return a, b
 
 
-def bw_alpha(g, lk):
-    return (g["nvl_bw"], g["alpha_nvl"]) if lk == "nvlink" else (g["ib_bw"], g["alpha_ib"])
+def ring_cost(g, kind, dims):
+    """(size, link, bandwidth, latency of one collective) of a ring over the
+    group. kind: "ag", "rs" or "ar"."""
+    n = k = 1
+    for stride, size in dims:
+        n *= size
+        k *= min(size, max(1, g["gpus_per_node"] // stride))
+    passes = 2 if kind == "ar" else 1
+    if k == n:
+        return n, "nvlink", g["nvl_bw"], passes * (n - 1) * g["alpha_nvl"]
+    nodes = n // k
+    lat = passes * ((nodes - 1) * g["alpha_ib"] + (n - nodes) * g["alpha_nvl"])
+    if kind == "ar":
+        lat *= RING_AR_PLATEAU
+    return n, "network", min(k * g["ib_bw"], g["nvl_bw"]), lat
+
+
+def pipeline_idle(pp, m, v):
+    """Idle time over busy time of a pipeline of pp stages, m microbatches and
+    v chunks per stage. With m >= pp it is the textbook (pp - 1) / (v m).
+    Below that, a microbatch must come round before the next chunk can start,
+    and the step takes pp + (m - 1) / v stage times."""
+    if m >= pp:
+        return (pp - 1) / (v * m)
+    return (pp + (m - 1) / v) / m - 1
 
 
 # --------------------------------------------------------------------------
@@ -262,6 +322,10 @@ def plan(cfg):
         errors.append("ep must divide dp x cp and the number of routed experts")
     edp = max(1, dp * cp // ep) if moe else 0
     n_dp = dp * cp
+    shard = c["shard"] or n_dp
+    if n_dp % shard:
+        errors.append("the shard group must divide dp x cp")
+        shard = n_dp
     split = layer_split(m["L"], pp, c["stage_layers"])
     starts = [sum(split[:i]) for i in range(pp)]
     a = prec["act"]
@@ -289,8 +353,8 @@ def plan(cfg):
                 p_dense += m["dense_layer"] / tp
                 flops_tok += 6 * m["dense_layer"]
             flops_tok += 6 * c["seq"] * m["n_heads"] * (m["d_qk"] + m["d_v"])
-            at = act_per_token(m, moe_l, tp, prec, c["tp_style"], c["recompute"])
-            at_none = act_per_token(m, moe_l, tp, prec, c["tp_style"], "none")
+            at = act_per_token(m, moe_l, tp, prec, c["tp_style"], c["recompute"], cp)
+            at_none = act_per_token(m, moe_l, tp, prec, c["tp_style"], "none", cp)
             act_tok += at
             act_tok_max = max(act_tok_max, at_none)
         if i == 0:
@@ -307,10 +371,12 @@ def plan(cfg):
             return 1.0
         if sched == "dualpipe":
             return float(min(pp + 1, 2 * mmb))
-        base = float(min(pp - i, mmb))
-        if sched == "interleaved":
-            return base * (1 + (pp - 1) / (pp * v))
-        return base
+        if sched == "interleaved" and v > 1:
+            # Megatron-LM's order: stage i runs (v - 1) pp + 2 (pp - 1 - i)
+            # chunks forward, then one more before each backward; with
+            # m <= pp it runs every forward first
+            return float(mmb) if mmb <= pp else min(float(mmb), ((v - 1) * pp + 2 * (pp - 1 - i) + 1) / v)
+        return float(min(pp - i, mmb))
 
     def shard_bytes(P, n):
         """(weights, grads, optimizer) bytes for P parameter elements sharded
@@ -337,7 +403,7 @@ def plan(cfg):
             nd, ne = 2 * n_dp, 2 * edp
             act_layers_tok = (s["act_tok"] + stages[j]["act_tok"]) / 2
         else:
-            Pd, Pe, nd, ne = s["p_dense"], s["p_exp"], n_dp, edp
+            Pd, Pe, nd, ne = s["p_dense"], s["p_exp"], shard, edp
             act_layers_tok = s["act_tok"]
         wd, gd, od = shard_bytes(Pd, nd)
         we, ge, oe = shard_bytes(Pe, ne) if Pe else (0.0, 0.0, 0.0)
@@ -386,8 +452,10 @@ def plan(cfg):
     elif sched == "dualpipe":
         bubble = 2 * (pp / 2 - 1) / (3 * mmb)
     else:
-        bubble = (pp - 1) / (v * mmb)
-    t_bwd = t_comp * (2 / 3)
+        bubble = pipeline_idle(pp, mmb, v)
+    # one part forward, two backward; recomputing adds a forward to the backward
+    t_fwd = t_comp / (4 if full_rc else 3)
+    t_bwd = t_comp - t_fwd
 
     # ---- communication per GPU per step, on the busiest stage
     def n_moe(i):
@@ -398,52 +466,86 @@ def plan(cfg):
     moe_layers = n_moe(s0)
     comm = {}
 
-    def add(axis, kind, nbytes, n, count, exposed_frac=1.0):
-        lk = link(c, g, axis, n)
-        if n <= 1 or nbytes <= 0:
-            return
-        bw, al = bw_alpha(g, lk)
-        steps = (2 * (n - 1) if kind == "ar" else (n - 1) if kind in ("ag", "rs") else 1) * count
-        sent = nbytes
-        e = comm.setdefault(axis, dict(bytes=0.0, time=0.0, link=lk, ops=0))
-        e["bytes"] += sent
-        e["time"] += sent / bw + steps * al
+    def add(axis, kind, nbytes, count, dims=None):
+        """Books `count` collectives that send nbytes in all; returns their time."""
+        if nbytes <= 0:
+            return 0.0
+        if kind == "p2p":
+            # NVLink only if no two neighbours are in different machines
+            stride, size = axis_dims(c, axis)[0]
+            lk = "nvlink" if size * stride <= g["gpus_per_node"] else "network"
+            bw, lat = (g["nvl_bw"], g["alpha_nvl"]) if lk == "nvlink" else (g["ib_bw"], g["alpha_ib"])
+        else:
+            _, lk, bw, lat = ring_cost(g, kind, dims or axis_dims(c, axis))
+        t = nbytes / bw + count * lat
+        e = comm.setdefault(axis, dict(bytes=0.0, time=0.0, link=lk, ops=0, exposed=0.0))
+        if lk == "network":
+            e["link"] = lk
+        e["bytes"] += nbytes
+        e["time"] += t
         e["ops"] += count
+        return t
 
     ring = lambda n: (n - 1) / n  # noqa: E731
     if tp > 1:
-        per_mb_ops = (12 if full_rc else 8) * st["layers"] + (2 if s0 == 0 else 0) + (2 if s0 == pp - 1 else 0)
+        # Per layer 4 messages forward and their 4 mirror images backward.
+        # Megatron saves the inputs of its two column-split layers ungathered
+        # and gathers them again for the weight gradients: 10. The head is a
+        # third such layer. DTensor saves them gathered: 8.
+        again = c["tp_style"] == "megatron"
+        per_mb_ops = ((12 if full_rc else 8) + (2 if again else 0)) * st["layers"]
+        per_mb_ops += (2 if s0 == 0 else 0) + ((3 if again else 2) if s0 == pp - 1 else 0)
         cnt = per_mb_ops * mmb
-        add("tp", "ag", cnt * ring(tp) * n_tok * h * a, tp, cnt)
+        comm_t = add("tp", "ag", cnt * ring(tp) * n_tok * h * a, cnt)
+        comm["tp"]["exposed"] = comm_t
     if cp > 1:
         kv_shard = min(tp, m["n_kv"])
         per = (cp - 1) * n_tok * (m["k_dim"] + m["v_dim"]) / kv_shard * a
         cnt = (3 if full_rc else 2) * st["layers"] * mmb
-        add("cp", "ag", cnt * per, cp, cnt)
+        comm_t = add("cp", "ag", cnt * per, cnt)
+        comm["cp"]["exposed"] = comm_t
     if pp > 1:
         per = n_tok * h * a / tp
         # an inner stage sends one activation forward and one gradient backward per
         # microbatch and chunk; with pp = 2 and one chunk each device sends one of them
         cnt = mmb if (pp == 2 and v == 1) else 2 * mmb * v
-        add("pp", "p2p", cnt * per, 2, cnt)
-    # data parallel
-    for axis, P, n in (("dp", st["p_dense"], n_dp), ("edp", st["p_exp"], edp)):
+        comm_t = add("pp", "p2p", cnt * per, cnt)
+        comm["pp"]["exposed"] = comm_t
+
+    # Data parallelism. Each entry is one kind of collective: how many layers'
+    # worth, the bytes sent, in which pass, and in how many microbatches.
+    # Frameworks cut the traffic into layers (FSDP) or buckets (DDP) so that it
+    # can overlap the pass; one collective per layer is assumed for all.
+    free = dict(fwd=t_fwd / mmb, bwd=t_bwd / mmb)  # what one microbatch can hide
+    for axis, P, n, sh in (("dp", st["p_dense"], n_dp, shard), ("edp", st["p_exp"], edp, edp)):
         if sched == "dualpipe":
-            P, n = 2 * P, 2 * n
+            P, n, sh = 2 * P, 2 * n, 2 * sh
         if n <= 1 or P <= 0:
             continue
+        units = (st["layers"] if axis == "dp" else moe_layers) * (2 if sched == "dualpipe" else 1)
+        dims = axis_dims(c, axis)
+        if sched == "dualpipe":  # the mirrored stage's GPUs hold the same layers
+            dims = dims + [(g["gpus_per_node"], 2)]
+        inner, outer = split_dims(dims, sh)
         gb, wb = P * prec["gc"], P * prec["w"]
+        every = mmb if (zero == 3 and pp == 1) else 1  # gathers in every microbatch?
+        reduces = mmb if (zero >= 2 and pp == 1) else 1
+        jobs = []
         if zero == 0:
-            add(axis, "ar", 2 * ring(n) * gb, n, 1)
-        elif zero == 1 or pp > 1:
-            add(axis, "rs", ring(n) * gb, n, 1)
-            add(axis, "ag", ring(n) * wb, n, 1)
-        elif zero == 2:
-            add(axis, "rs", mmb * ring(n) * gb, n, mmb)
-            add(axis, "ag", mmb * ring(n) * wb, n, mmb)
+            jobs.append(("bwd", "ar", 2 * ring(n) * gb, dims, 1))
         else:
-            add(axis, "rs", mmb * ring(n) * gb, n, mmb)
-            add(axis, "ag", 2 * mmb * ring(n) * wb, n, 2 * mmb)
+            jobs.append(("fwd", "ag", ring(sh) * wb, inner, every))
+            if zero == 3 and pp == 1:
+                jobs.append(("bwd", "ag", ring(sh) * wb, inner, mmb))
+            jobs.append(("bwd", "rs", ring(sh) * gb, inner, reduces))
+            if n > sh:
+                jobs.append(("bwd", "ar", 2 * ring(n // sh) * gb / sh, outer, 1))
+        for when, kind, nbytes, dd, times in jobs:
+            t_one = add(axis, kind, times * nbytes, times * units, dd) / times
+            if t_one:
+                over = max(0.0, t_one - free[when])
+                free[when] -= t_one - over
+                comm[axis]["exposed"] += times * over
     ep_ratio = None
     if ep > 1 and moe_layers:
         tok = n_tok / tp  # sequence-sharded tokens enter the dispatch
@@ -452,10 +554,10 @@ def plan(cfg):
         per_layer_bytes = tok * k * h * (disp_b + a + a + a) * ring(ep)  # fwd dispatch, fwd combine, two bwd
         if full_rc:
             per_layer_bytes += tok * k * h * (disp_b + a) * ring(ep)
-        span = math.ceil(ep * axis_stride(c, "ep") / g["gpus_per_node"])
+        span = math.ceil(ep * tp / g["gpus_per_node"])
         cnt = (6 if full_rc else 4) * moe_layers * mmb
         lk = "nvlink" if span <= 1 else "network"
-        e = comm.setdefault("ep", dict(bytes=0.0, time=0.0, link=lk, ops=0))
+        e = comm.setdefault("ep", dict(bytes=0.0, time=0.0, link=lk, ops=0, exposed=0.0))
         if span <= 1:
             t_ep = per_layer_bytes * moe_layers * mmb / g["nvl_bw"]
             ib_bytes = 0.0
@@ -476,24 +578,16 @@ def plan(cfg):
         e["network_bytes"] = ib_bytes
         e["time"] += t_ep
         e["ops"] += cnt
+        e["exposed"] = 0.0 if c["overlap_ep"] else e["time"]
         # communication time per MoE layer per microbatch against that layer's compute
         moe_fl = 6 * (m["moe_shared"] + k * 3 * h * moe["ffn_e"]) + 6 * c["seq"] * m["n_heads"] * (m["d_qk"] + m["d_v"])
         moe_fl *= mb * c["seq"] / (tp * cp)
         t_layer = moe_fl / (peak * eff * (2 if prec["fp8"] else 1))
         ep_ratio = (t_ep / (moe_layers * mmb)) / t_layer
 
-    # ---- exposure
-    exposed = {}
-    for axis, e in comm.items():
-        if axis in ("dp", "edp"):
-            window = t_bwd if pp == 1 else t_bwd / mmb  # only the last microbatch's backward
-            x = max(0.0, e["time"] - window)
-        elif axis == "ep" and c["overlap_ep"]:
-            x = 0.0
-        else:
-            x = e["time"]
-        e["exposed"] = x
-        exposed[axis] = x
+    # TP, CP and PP traffic is charged in full, which is an upper bound: Llama 3
+    # and Megatron overlap part of it.
+    exposed = {axis: e["exposed"] for axis, e in comm.items()}
     t_step = t_comp * (1 + bubble) + sum(exposed.values())
     mfu = model_flops / (t_step * c["world"] * peak)
     hfu = mfu * (4 / 3 if full_rc else 1.0)
@@ -514,13 +608,13 @@ PUBLISHED = {
     # Table 4 of the Llama 3 paper, 8K-context stage on 8,192 GPUs. FSDP "shards
     # optimizer states and gradients" without resharding after forward (zero=2
     # under PP). Interleaving depth v is not reported; v = 4 here.
-    "llama3-405b-8k": dict(model="llama3-405b", gpu="h100", precision="bf16", world=8192, tp=8, cp=1, pp=16,
+    "llama3-405b-8k": dict(model="llama3-405b", gpu="h100", precision="llama3", world=8192, tp=8, cp=1, pp=16,
                            seq=8192, global_batch=2048, micro_batch=1, zero=2, recompute="selective",
                            schedule="interleaved", v=4, order="pp-dp", stage_layers=[7] + [8] * 14 + [7]),
-    "llama3-405b-16k": dict(model="llama3-405b", gpu="h100", precision="bf16", world=16384, tp=8, cp=1, pp=16,
+    "llama3-405b-16k": dict(model="llama3-405b", gpu="h100", precision="llama3", world=16384, tp=8, cp=1, pp=16,
                             seq=8192, global_batch=2048, micro_batch=1, zero=2, recompute="selective",
                             schedule="interleaved", v=4, order="pp-dp", stage_layers=[7] + [8] * 14 + [7]),
-    "llama3-405b-128k": dict(model="llama3-405b", gpu="h100", precision="bf16", world=16384, tp=8, cp=16, pp=16,
+    "llama3-405b-128k": dict(model="llama3-405b", gpu="h100", precision="llama3", world=16384, tp=8, cp=16, pp=16,
                              seq=131072, global_batch=128, micro_batch=1, zero=2, recompute="selective",
                              schedule="interleaved", v=4, order="pp-dp", stage_layers=[7] + [8] * 14 + [7]),
     # DeepSeek-V3 Section 3.2 and 4.2: 2048 H800s, PP16 (DualPipe), EP64 over 8

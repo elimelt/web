@@ -7,7 +7,7 @@ import { archived, corpus, noteSlug } from './site/corpus.ts';
 // quick look. Links are still checked against every note.
 const only = process.env.NOTES_ONLY?.replace(/^\/|\/$/g, '');
 const pattern = only
-  ? corpus().notes.map((n) => n.file).filter((f) => f === 'index.md' || f.toLowerCase().startsWith(only.toLowerCase()))
+  ? corpus().notes.map((n) => n.file).filter((f) => /^index\.mdx?$/.test(f) || f.toLowerCase().startsWith(only.toLowerCase()))
   : ['**/*.{md,mdx}', '!templates/**', '!**/node_modules/**', ...archived().map((f) => `!${f}`)];
 
 const text = z.union([z.string(), z.number(), z.boolean()]).transform(String);
