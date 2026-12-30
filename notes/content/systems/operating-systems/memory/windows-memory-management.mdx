@@ -75,9 +75,9 @@ The cost of touching a page depends on where its contents are:
 
 Since 2015, Windows 10 [compresses unused pages](https://blogs.windows.com/windows-insider/2015/08/18/announcing-windows-10-insider-preview-build-10525/) under memory pressure and keeps the result in memory at first. If memory stays short, that store can [go to the page file too](https://i.blackhat.com/USA-19/Thursday/us-19-Sardar-Paging-All-Windows-Geeks-Finding-Evil-In-Windows-10-Compressed-Memory-wp.pdf).
 
-Standby pages count both as cached and as [available](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex) memory, because the disk has a copy and the frame can be reused at once. A machine with almost no *free* memory may therefore have plenty available.
+Standby pages count as cached memory, because their contents are still valid. They also count as [available](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex) memory, because the disk has a copy and the frame can be reused at once. Modified pages become available only after they are written out. A machine with almost no *free* memory may therefore have plenty available.
 
-Calling [`EmptyWorkingSet`](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-emptyworkingset) on every process raises the available figure by trimming pages that Windows could have trimmed itself when it needed them. Pages still in use then come back through soft faults, or from disk if their frames were reused.
+Calling [`EmptyWorkingSet`](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-emptyworkingset) on every process raises the available figure by trimming pages that Windows could have trimmed itself when it needed them. Pages that a program still uses then come back through soft faults, or from disk if their frames were reused.
 
 A small working set doesn't show that a program is short of memory. In a simulation of gcc and bzip2 sharing 8 MiB, capping each working set at 512 pages raised gcc's soft faults from 215 to 19,833, while its disk reads fell from 476 to 446.
 
@@ -91,7 +91,7 @@ The figure shows a simulation with 16 MiB of memory. gcc has compiled a file and
 
 <span id="the-idle-user-problem"></span>After xz has made <Try on="lunch" do="oldest 5">5 million memory accesses</Try>, 865 of gcc's pages need a disk read. When xz has finished, 2,718 of 3,640 do. The pages of an idle program have gone unused longer than those of a running one, so they are trimmed first.
 
-The UW CSE 451 slides call this "LRU on top of FIFO". Trimming takes [[systems/operating-systems/memory/page-faults#Now memory is full: you choose|roughly the least recently used pages]], and the lists give up their frames in the order they arrived.
+The UW CSE 451 slides call the replacement scheme "LRU on top of FIFO". Trimming takes [[systems/operating-systems/memory/page-faults#Now memory is full: you choose|roughly the least recently used pages]], and the lists give up their frames in the order they arrived.
 
 Before Windows Vista there was a single standby list. Mark Russinovich called the resulting delay on returning to an idle program ["after lunch syndrome"](https://learn.microsoft.com/en-us/previous-versions/technet-magazine/cc162480(v=msdn.10)).
 
@@ -113,7 +113,7 @@ SuperFetch, whose service is now called [SysMain](https://learn.microsoft.com/en
 <details>
 <summary>How the simulation works and what it leaves out</summary>
 
-The page references were recorded with [Valgrind's Lackey tool](https://valgrind.org/docs/manual/lk-manual.html) on Linux: gcc's `cc1 -O1` compiling Lua's `lzio.c`, `xz -6` on 32 KiB of text, and `bzip2 -9` on 128 KiB for the runs with 8 MiB.
+The page references were recorded with [Valgrind's Lackey tool](https://valgrind.org/docs/manual/lk-manual.html) on Linux: gcc's `cc1 -O1` compiling Lua's `lzio.c`, `xz -6` on 32 KiB of text, and `bzip2 -9` on 128 KiB for the runs with 8 MiB. gcc touches 3,640 different pages of 4 KiB.
 
 A step replays a million memory accesses. When unused and standby frames together fall below 4% of memory, pages that weren't touched in the last step are trimmed until 8% are available. Modified pages are written out when they pass 8% of memory or when frames stay short. Windows doesn't document its own percentages; these are the model's.
 
@@ -148,7 +148,7 @@ New memory is taken from the zeroed list, because a process must never see [[sys
 
 A process starts with a working set [minimum of 50 pages and a maximum of 345](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-setprocessworkingsetsizeex). Both are soft limits: the set may exceed its maximum when memory is plentiful and be trimmed below its minimum when memory is short. `SetProcessWorkingSetSizeEx` can make either one hard, with `QUOTA_LIMITS_HARDWS_MAX_ENABLE` for the maximum. Russinovich said in 2010 that Windows [ignores the maximum](https://learn.microsoft.com/en-us/archive/blogs/tims/pdc10-mysteries-of-windows-memory-management-revealed-part-two) by default.
 
-Teaching slides [from 2006](https://osm.hpi.de/bsArch/2006/Slides/Unit05/5.4_WinPhysMemManagement.pdf) describe two kernel threads that maintain the lists. The balance set manager wakes once a second and trims if memory is short or paging is heavy. The zero page thread runs at priority 0, when no other thread needs the processor, and is woken once 8 frames are free.
+Teaching slides [from 2006](https://osm.hpi.de/bsArch/2006/Slides/Unit05/5.4_WinPhysMemManagement.pdf) describe two kernel threads that maintain the lists. The balance set manager wakes once a second and trims if memory is short or paging is heavy. The zero page thread runs at priority 0, when no other thread needs the processor, and is woken once 8 frames are free. Current versions of Windows may use other numbers.
 
 </details>
 
@@ -176,6 +176,8 @@ The exam asks for the cause of three effects, and what the operating system coul
 2. Stride 1 is slower than stride 2 on Linux, but not on Windows.
 3. Some strides take much longer than their neighbours.
 
+The slides give hints for these questions but no solutions.
+
 <span id="question-1-how-soon-the-program-comes-back"></span>
 
 ### Question 1: cache reuse between sweeps
@@ -192,7 +194,7 @@ The time can stay high even where the lines of a sweep would fit in the cache. A
 
 A line can be stored only in the [[hardware/computer-architecture/caches-virtual-memory|cache set]] that its address selects. This cache has 2,048 sets with 16 places each, and addresses 128 KiB apart select the same set. Stride $2^{15}$ is exactly 128 KiB, so 8,192 lines compete for 16 places. At the longer stride, each write goes to the next set.<Side>For the rise past stride $2^{10}$, where each write is on a new page, the slides hint at the [[systems/operating-systems/memory/tlb|TLB]]. Larger pages remove most TLB misses, and here they make the curve higher, so misses alone can't explain it.</Side>
 
-With 4 KiB pages, part of the set number depends on which frame a page is in. Scattered frames spread those lines over 32 sets, which is still too few. The pass takes 3 to 5 s, depending on the frames each run was given, probably because the lines now fit in the larger level 3 cache.
+With 4 KiB pages, part of the set number depends on which frame a page is in. Scattered frames spread those lines over 32 sets, which is still too few. The pass takes 3 to 5 s, depending on the frames each run was given. It is faster than with 2 MiB pages probably because the lines now fit in the larger level 3 cache.
 
 An operating system can reduce such conflicts by *page coloring*: it chooses frames so that a program's pages spread evenly over the sets.
 
@@ -208,7 +210,7 @@ On the 2026 server, which runs Linux, touching every page before the clock start
 
 ### Question 3: slow passes at single strides
 
-On the 2026 server, the 64 MiB run has four blips, at 704, 730, 736 and 768. The map shows which of the 2,048 sets a sweep touches. A line's column is its place within a 4 KiB page, and its row depends on the page's frame.
+On the 2026 server, the 64 MiB run with 4 KiB pages has four blips, at 704, 730, 736 and 768. The map shows which of the 2,048 sets a sweep touches. A line's column is its place within a 4 KiB page, and its row depends on the page's frame.
 
 <CacheSets id="sets" />
 
