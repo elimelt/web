@@ -23,7 +23,7 @@ sources:
     type: book
 ---
 
-These ten notes cover how a recommender system finds, scores and orders items, and how to measure whether it does so well. [Recommender systems](/ml/recommender-systems/recommender-systems) comes first: it takes about ten minutes, and several of the others build on it.
+These ten notes cover how a recommender system finds, scores and orders items, and how to measure whether it does so well. [Recommender systems](/ml/recommender-systems/recommender-systems) takes about ten minutes to read, and several of the others build on it.
 
 <span id="if-you-have-a-question"></span>
 
@@ -56,7 +56,7 @@ These ten notes cover how a recommender system finds, scores and orders items, a
 4. [Two-tower retrieval](/ml/recommender-systems/two-tower-retrieval), which is easier after the third
 5. [Bias and marketplace effects](/ml/recommender-systems/bias-and-marketplace-effects), which needs none of the others
 
-The third and fourth are enough for candidate generation alone. Sequential recommenders, wide and deep, and the notes on the two papers take about ten minutes each.
+The third and fourth are enough for candidate retrieval alone. Sequential recommenders, wide and deep, and the notes on the two papers take about ten minutes each.
 
 <span id="the-two-papers-themselves"></span>
 
@@ -72,4 +72,4 @@ The most useful parts of [Facebook's paper](https://quinonero.net/Publications/p
 
 Each note links its scripts and results. Most use [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k), six million public book ratings. The smallest model to run is in the [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb), which the two-tower note introduces.
 
-[Chapter 9](/ml/recommender-systems/Chapter-9-Recommendation-Systems.pdf) of *Mining of Massive Datasets* has exercises. Its 35 pages treat recommendation mostly as predicting missing ratings, which the first note argues against.
+[Chapter 9](/ml/recommender-systems/Chapter-9-Recommendation-Systems.pdf) of *Mining of Massive Datasets* has exercises. Its 35 pages treat recommendation mostly as predicting missing ratings, which the note on recommender systems argues against.

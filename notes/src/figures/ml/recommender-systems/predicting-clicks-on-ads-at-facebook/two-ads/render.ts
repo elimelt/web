@@ -39,7 +39,7 @@ export function lanesHtml(o: Outcome, fix: Fix, keep: number): string {
     const verdict = won ? `<b class="${right ? "ta-good" : "ta-bad"}">${right ? "wins" : "wins, wrongly"}</b>` : "";
     return `<div class="ta-lane${won ? " ta-won" : ""}">
 <p class="ta-head"><span><b>${ad.name}</b>, bids $${ad.bid} a click</span><span class="ta-sum">$${ad.bid} × ${finer(used)} = ${cents(o.score[i])} ${verdict}</span></p>
-<div class="ta-track" role="img" aria-label="${ad.name}: true click rate ${percent(rate)}, the model says ${percent(model)}, the auction receives ${percent(used)}">
+<div class="ta-track" role="img" aria-label="${ad.name}: true click rate ${percent(rate)}, the model predicts ${percent(model)}, the auction receives ${percent(used)}">
 <i class="ta-line"></i>${TICKS.map((t) => `<i class="ta-tick" style="${left(t)}"></i>`).join("")}
 <i class="ta-step" style="${between(rate, model)}"></i>${far ? `<span class="ta-by" style="left:${((at(rate) + at(model)) / 2).toFixed(2)}%">rate × ${factor(model / rate)}</span>` : ""}${roomy ? `<span class="ta-by ta-odds" style="left:${((at(rate) + at(model)) / 2).toFixed(2)}%">odds × ${count(keep)}</span>` : ""}
 <i class="ta-true" style="${left(rate)}"></i><span class="ta-below" style="${left(rate)}">${percent(rate)}</span>
