@@ -14,8 +14,8 @@ for (const m of ["none", "mask", "axis", "transpose", "frozen", "extra", "sum", 
     const g = backward(load(json), m);
     const ref = reference[m as keyof typeof reference];
     for (const n of NAMES) {
-      near(g[n].reduce((s, v) => s + v, 0), ref.sum[n]);
-      near(g[n].reduce((s, v) => s + v * v, 0), ref.square[n]);
+      near(Array.from(g[n]).reduce((s, v) => s + v, 0), ref.sum[n]);
+      near(Array.from(g[n]).reduce((s, v) => s + v * v, 0), ref.square[n]);
     }
     assert.deepEqual(wrong(checkAll(load(json), m)), Object.fromEntries(NAMES.map((n) => [n, ref.wrong[n]])));
   });

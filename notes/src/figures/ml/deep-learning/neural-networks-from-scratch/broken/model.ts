@@ -128,7 +128,7 @@ export function backward(net: Net, mistake: Mistake): Params {
       for (let i = 0; i < IN; i++) g.W1[mistake === "transpose" ? i * IN + j : j * IN + i] += d1 * X[e * IN + i];
     }
   }
-  if (mistake === "axis") g.b1.fill(g.b1.reduce((s, v) => s + v, 0));
+  if (mistake === "axis") g.b1.fill(Array.from(g.b1).reduce((s, v) => s + v, 0));
   return g;
 }
 

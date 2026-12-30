@@ -45,19 +45,20 @@ export function stage({ P, edge }: State, live: boolean): string {
   const hits = ids.map((id) =>
     line(id, `class="te-hit" data-edge="${id}" role="button"${live ? ` tabindex="${id === edge ? 0 : -1}"` : ""} aria-pressed="${id === edge}" aria-label="${edgeName(id)}, derivative ${num(analytic(s, id))}"`),
   );
-  const chip = (kind: "came" | "blame", v: string, on: boolean, title: string) => `<span class="te-${kind}${on ? " te-pick" : ""}" title="${title}">${v}</span>`;
+  // The number on the side where the lines that use it end, with its name.
+  const chip = (kind: "came" | "blame", name: string, v: string, on: boolean) => `<span class="te-${kind}${on ? " te-pick" : ""}"><i>${name}</i> ${v}</span>`;
   const node = (x: number, y: number, body: string, cls = "") => `<div class="te-node${cls}" style="left:${x.toFixed(2)}%;top:${y}px">${body}</div>`;
 
   const outs = Array.from({ length: N_OUT }, (_, k) => {
     const t = k === P.y ? 1 : 0;
     const on = at.kind === "W2" && at.a === k;
-    return node(X.out(k), Y.out, `<b>${CLASSES[k]}</b><small>${num(s.p[k])} − ${t} =</small>${chip("blame", num(s.d2[k]), on, "blame")}`, t ? " te-target" : "");
+    return node(X.out(k), Y.out, `<b>${CLASSES[k]}</b><small>${num(s.p[k])} − ${t} =</small>${chip("blame", "blame", num(s.d2[k]), on)}`, t ? " te-target" : "");
   });
   const hids = Array.from({ length: N_HID }, (_, j) => {
     const off = s.z1[j] <= 0;
-    return node(X.hid(j), Y.hid, `${chip("blame", num(off ? 0 : s.d1[j]), at.kind === "W1" && at.a === j, "blame")}<b>${unit(j)}${off ? " silent" : ""}</b>${chip("came", num(s.a1[j]), at.kind === "W2" && at.b === j, "output, which comes in to the weights above")}`, off ? " te-off" : "");
+    return node(X.hid(j), Y.hid, `${chip("came", "output", num(s.a1[j]), at.kind === "W2" && at.b === j)}<b>${unit(j)}${off ? " silent" : ""}</b>${chip("blame", "blame", num(off ? 0 : s.d1[j]), at.kind === "W1" && at.a === j)}`, off ? " te-off" : "");
   });
-  const ins = Array.from({ length: N_IN }, (_, i) => node(X.in(i), Y.in, chip("came", num(P.x[i]), at.kind === "W1" && at.b === i, "input")));
+  const ins = Array.from({ length: N_IN }, (_, i) => node(X.in(i), Y.in, chip("came", "scaled", num(P.x[i]), at.kind === "W1" && at.b === i)));
   return `<svg width="100%" height="${H}" aria-hidden="${!live}">${drawn.join("")}${hits.join("")}</svg>${outs.join("")}${hids.join("")}${ins.join("")}`;
 }
 
@@ -72,7 +73,9 @@ export function readout({ P, edge }: State): string {
       : s.z1[a] > 0
         ? `The blame at ${unit(a)} is the blame of the three outputs, each times the weight that leads there.`
         : `The outputs send ${num(s.da1[a])} down to ${unit(a)}. It is silent, so nothing gets past it.`;
-  return `<p class="te-sum"><span class="te-name">${edgeName(edge)}</span> <span class="te-came">${num(came, 3)}</span> came in × <span class="te-blame">${num(blame, 3)}</span> blame = <b>${num(came * blame, 3)}</b></p><p class="te-why">${why}</p>`;
+  const g = came * blame;
+  const then = Number(g.toFixed(3)) === 0 ? "A step leaves this weight where it is." : `A step makes this weight ${g < 0 ? "larger" : "smaller"}.`;
+  return `<p class="te-sum"><span class="te-name">${edgeName(edge)}</span> <span class="te-came">${num(came, 3)}</span> came in × <span class="te-blame">${num(blame, 3)}</span> blame = <b>${num(g, 3)}</b></p><p class="te-why">${then} ${why}</p>`;
 }
 
 export const cm = (P: Params, i: number): string => toCm(P, i).toFixed(1);

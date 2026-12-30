@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as m from "./model.ts";
-import { num, stage } from "./render.ts";
+import { num, readout, stage } from "./render.ts";
 
 const ref = JSON.parse(readFileSync(new URL("../../../../../../content/ml/deep-learning/neural-networks-from-scratch-experiments/results/figure-net.json", import.meta.url), "utf8"));
 const close = (a: unknown, b: unknown, tol: number, what: string) => {
@@ -66,6 +66,16 @@ test("the text: petal width at its average, at its largest, and petal length at 
   assert.ok(sure.p[2] > 0.9999 && m.edgeIds().every((id) => Math.abs(m.analytic(sure, id)) < 0.001));
   const off = m.compute(m.read("2=3.8").P);
   assert.ok(off.p[2] < 0.011 && off.z1[0] < 0 && off.d1[0] === 0 && off.da1.slice(1).every((v) => Math.abs(v) < Math.abs(off.da1[0])));
+});
+
+test("each number stands on the side its lines end, and the readout says where a step goes", () => {
+  const st = m.read(m.OPENING);
+  const h1 = stage(st, true).split('<div class="te-node')[4];
+  assert.ok(h1.indexOf("te-came") < h1.indexOf("<b>h₁") && h1.indexOf("<b>h₁") < h1.indexOf("te-blame"), h1);
+  assert.match(readout(st), /−1\.521<\/b>.*larger\./);
+  assert.match(readout(m.read("W1:3:2")), /where it is\./);
+  const P = m.setParam(st.P, st.edge, m.getParam(st.P, st.edge) + 0.01);
+  assert.ok(lossRef(P) < lossRef(st.P));
 });
 
 test("the drawing has a line for every weight, dashed where the derivative is zero", () => {

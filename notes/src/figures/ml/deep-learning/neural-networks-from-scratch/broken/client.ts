@@ -25,7 +25,7 @@ define("nn-broken", (root) => {
       const until = performance.now() + 12;
       let done = false;
       while (!done && performance.now() < until) done = !!rows.next().done;
-      maps.innerHTML = mapsHtml(marks);
+      maps.innerHTML = mapsHtml(marks, done);
       if (done) maps.removeAttribute("aria-busy");
       else requestAnimationFrame(slice);
     };

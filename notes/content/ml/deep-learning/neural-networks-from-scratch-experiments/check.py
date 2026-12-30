@@ -10,6 +10,7 @@ Run: python check.py > results/check.txt
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -36,21 +37,24 @@ def check(net, p, X, y, h=1e-5):
 
 
 def sizes(net, p, X, y, h):
-    """Relative errors of every derivative that isn't zero on both sides."""
-    slopes, out, count = net.backward(p, X, y), [], 0
+    """Relative errors of every derivative that isn't zero on both sides, and for
+    each whether some unit's sum changed sign between w - h and w + h."""
+    slopes, out, crossed, count = net.backward(p, X, y), [], [], 0
+    active = lambda: net.forward(p, X)[0] > 0
     for name, array in p.items():
         for i in np.ndindex(array.shape):
             keep = array[i]
             array[i] = keep + h
-            up = net.loss(p, X, y)
+            up, on_up = net.loss(p, X, y), active()
             array[i] = keep - h
-            down = net.loss(p, X, y)
+            down, on_down = net.loss(p, X, y), active()
             array[i] = keep
             n, a = (up - down) / (2 * h), slopes[name][i]
             count += 1
             if max(abs(a), abs(n)) > 1e-9:
                 out.append(abs(a - n) / max(abs(a), abs(n)))
-    return np.array(out), count
+                crossed.append(bool((on_up != on_down).any()))
+    return np.array(out), np.array(crossed), count
 
 
 if __name__ == "__main__":
@@ -85,10 +89,15 @@ if __name__ == "__main__":
         print(f"{name or 'none':8s}", " ".join(f"{k} {int(v.sum())}/{total[k]}" for k, v in wrong.items()))
 
     right = load()
+    # The same mistake in loss and backward: both read every label as the next digit.
+    shifted = SimpleNamespace(loss=lambda p, X, y: right.loss(p, X, (y + 1) % 10),
+                              backward=lambda p, X, y: right.backward(p, X, (y + 1) % 10))
+    print("labels shifted in both", sum(int(v.sum()) for v in check(shifted, p, X, y).values()), "wrong of", sum(total.values()))
     for h in (1e-3, 1e-4, 1e-5, 1e-6, 1e-7):
-        e, n = sizes(right, p, X, y, h)
+        e, c, n = sizes(right, p, X, y, h)
         print(f"float64 h={h:g}: {n} derivatives, {n - e.size} zero on both sides; of the rest "
-              f"median error {np.median(e):.1e}, largest {e.max():.1e}")
+              f"median error {np.median(e):.1e}, largest {e.max():.1e}; "
+              f"{(e > 1e-2).sum()} off by over 1%, {((e > 1e-2) & c).sum()} of them where a unit crosses 0")
     g = np.concatenate([np.abs(v).ravel() for v in right.backward(p, X, y).values()])
     p32 = {k: v.astype(np.float32) for k, v in p.items()}
     X32 = X.astype(np.float32)
@@ -96,9 +105,10 @@ if __name__ == "__main__":
     print(f"float32: loss {lo:.4f} {lo.dtype}, spacing there {np.spacing(lo):.2e}, median derivative {np.median(g[g > 1e-9]):.2e}, "
           f"so the loss moves by {2e-5 * np.median(g[g > 1e-9]):.1e} at h=1e-5")
     for h in (1e-5, 1e-4, 1e-3, 1e-2):
-        e, _ = sizes(right, p32, X32, y, np.float32(h))
+        e, c, _ = sizes(right, p32, X32, y, np.float32(h))
         w = check(right, p32, X32, y, np.float32(h))
-        print(f"float32 h={h:g}: median error {np.median(e):.1e}, share over 1e-2 {np.mean(e > 1e-2):.2f}; "
+        print(f"float32 h={h:g}: median error {np.median(e):.1e}, share over 1e-4 {np.mean(e > 1e-4):.2f}, over 1e-2 {np.mean(e > 1e-2):.2f}; "
+              f"a unit crosses 0 for {c.sum()} of {len(c)}; "
               "marked wrong " + " ".join(f"{k} {int(v.sum())}/{total[k]}" for k, v in w.items()))
     print("numpy", np.__version__)
 
