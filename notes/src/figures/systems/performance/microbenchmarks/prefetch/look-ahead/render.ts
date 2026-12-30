@@ -53,9 +53,9 @@ export function render(work = 16, ahead = 0): string {
   <label class="la-group"><span class="la-head">Prefetch</span><input type="range" name="ahead" min="0" max="6" step="1" value="${AHEAD.indexOf(ahead)}" aria-valuetext="${name(ahead)}" disabled><output data-part="ahead">${name(ahead)}</output></label>
 </div>
 <p class="la-said" data-part="said" aria-live="polite">${said(work, ahead)}</p>
-<p class="la-title">Model scheduler: ${PLACES} places for waiting instructions</p>
+<p class="la-title">Scheduler in the model: ${PLACES} entries for waiting instructions</p>
 <div class="la-strip" data-part="strip" aria-hidden="true">${strip}</div>
-<p class="la-title">The cache line each element needs, from the oldest element on</p>
+<p class="la-title">Cache line of each element, from the oldest element on</p>
 <div class="la-lines" data-part="lines" aria-hidden="true">${lines}</div>
 <div class="la-ticks" aria-hidden="true">${ticks}</div>
 <p class="la-legend"><span data-line="here">in the cache</span><span data-line="loop">under way, requested by the load</span><span data-line="prefetch">under way, requested by a prefetch</span><span data-line="none">not requested yet</span></p>
