@@ -38,7 +38,7 @@ export function verdict(zones: Zone[]): string {
   }
   const parts = [...served].map(([name, os]) => `${ranges(os)} from ${esc(name)}`);
   const yes = parts.length ? `Served: ${parts.join(", ")}.` : "";
-  const no = refused.length ? ` <b class="tq-no">Nothing for ${ranges(refused)}.</b>` : "";
+  const no = refused.length ? ` <b class="tq-no">Refused: ${ranges(refused)}.</b>` : "";
   return `${yes}${no}`.trim();
 }
 

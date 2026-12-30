@@ -38,13 +38,13 @@ export function sumHtml(free: boolean[]): string {
   const top = largest(free);
   const run = longestRun(free);
   const most = top < 0 ? "no request can be served" : `largest free block <b>${size(top)}</b>`;
-  return `<b>${n * 4} KB</b> free, ${run * 4} KB of it in a row, ${most}.`;
+  return `<b>${n * 4} KB</b> free, ${run * 4} KB of it contiguous, ${most}.`;
 }
 
 const WHY = {
   used: "is in use",
   pieces: "is only partly free",
-  outside: "lies outside the picture and has a page in use",
+  outside: "is outside the figure and has a page in use",
 };
 
 /** The kernel's walk up the sizes after one frame came back. */

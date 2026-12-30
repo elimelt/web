@@ -102,7 +102,7 @@ const NAMED: Record<string, string> = {
   "": "memory allocated by the program or its libraries",
   "[heap]": "the heap",
   "[stack]": "the stack",
-  "huge page": "memory allocated with huge pages on",
+  "huge page": "memory in a 2 MiB page",
   "only read": "allocated memory that has been read and never written",
   "never touched": "memory that was allocated and never touched",
   "no access": "a page whose permissions were all taken away",
@@ -117,8 +117,8 @@ const underStack = (va: bigint): boolean => {
 
 export function resultHtml(w: Walk): string {
   const m = w.mapping;
-  if (w.end === "malformed") return `<b>Refused before the first read.</b> Bits 48 to 63 do not repeat bit 47.`;
-  if (w.end === "kernel") return `<b>The kernel's half.</b> A program may not use these entries, and they weren't recorded.`;
+  if (w.end === "malformed") return `<b>Rejected before the first read.</b> Bits 48 to 63 do not repeat bit 47.`;
+  if (w.end === "kernel") return `<b>This address is in the kernel's half.</b> A program may not use these entries, and they weren't recorded.`;
   if (w.end === "refused") return `<b>Page fault at the fourth read.</b> The slot isn't empty, but the lowest bit of its entry, <em>present</em>, is 0. This is ${named(m!)}, and the program gets a segmentation fault.`;
   if (w.end === "empty") {
     const why = m?.name.startsWith("[vv") ? "The kernel maps a few pages into every program here, and may have left this one empty." : m ? `This address is in ${named(m)}, so the kernel would fill in the missing entries and run the instruction again.` : underStack(w.va) ? "This address is just below the stack, so the kernel would let the stack grow down to it." : "The process has nothing mapped at this address, so it gets a segmentation fault.";
