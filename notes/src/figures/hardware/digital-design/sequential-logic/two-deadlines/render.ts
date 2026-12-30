@@ -30,9 +30,9 @@ export function render(): string {
     const c = late ? "td-bad" : "td-ok";
     const start = p.reg ? `<path class="td-clkq" d="M${X(0)} ${y}H${X(1)}"/>` : "";
     const sum = p.reg ? `clk-to-Q ${CELL.clkToQ} + logic ${p.logic} = ${arrival(p)} ns` : `logic ${p.logic} ns`;
-    return `${start}<path class="${c}" d="M${X(p.reg ? 1 : 0)} ${y}H${n(end - (late ? 3 : 5))}"/><path class="${c} td-head" d="M${n(end - (late ? 5 : 7))} ${y - 4}L${n(end)} ${y}L${n(end - (late ? 5 : 7))} ${y + 4}Z"/><text x="${n(X(0.62))}" y="${y - 7}"${late ? ' class="td-soon"' : ""}>${p.from}: ${sum}${late ? ", too soon" : ""}</text>`;
+    return `${start}<path class="${c}" d="M${X(p.reg ? 1 : 0)} ${y}H${n(end - (late ? 3 : 5))}"/><path class="${c} td-head" d="M${n(end - (late ? 5 : 7))} ${y - 4}L${n(end)} ${y}L${n(end - (late ? 5 : 7))} ${y + 4}Z"/><text x="${n(X(0.62))}" y="${y - 7}"${late ? ' class="td-soon"' : ""}>${p.from}: ${sum}${late ? ", violates hold" : ""}</text>`;
   }).join("");
-  return `<svg viewBox="0 0 ${W} ${bottom + 30}" role="img" aria-label="One clock cycle of 8 nanoseconds. D must not change for 0.5 nanoseconds after this edge or for 1 nanosecond before the next. The slowest path arrives at 7, just in time; the fastest at 0.3, too soon.">
+  return `<svg viewBox="0 0 ${W} ${bottom + 30}" role="img" aria-label="One clock cycle of 8 nanoseconds. D must not change for 0.5 nanoseconds after this edge or for 1 nanosecond before the next. The slowest path arrives at 7, which just meets the setup time. The fastest arrives at 0.3, which violates the hold time.">
 ${zone(0, CELL.hold)}${zone(PERIOD - CELL.setup, PERIOD)}
 <path class="td-clk" d="M4 30H${X(0)}V14H${X(4)}V30H${X(8)}V14H${W - 4}"/>
 <path class="td-edge" d="M${X(0)} 14V${bottom}M${X(8)} 14V${bottom}"/>

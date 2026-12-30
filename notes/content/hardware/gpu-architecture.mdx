@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: Why running more warps hides some delays and not others. A small GPU written in Verilog and simulated cycle by cycle shows what a waiting warp gives back, what it takes from the rest, and what it keeps. The same rule then sizes registers and loads on an H100.
+description: Why more warps hide latency but not contention for shared hardware, shown on a small GPU written in Verilog and simulated cycle by cycle. The same counting gives the limits that registers and memory loads set on an H100.
 sources:
   - title: Huerta et al. (2025), Analyzing Modern NVIDIA GPU cores
     url: https://arxiv.org/abs/2503.20481
@@ -43,143 +43,132 @@ sources:
     type: paper
 ---
 
-In the small GPU on this page, rename one register and a lone warp hardly notices: each instruction takes nine cycles instead of eight. Run eight warps, and the same rename halves the output of the whole machine.
+A GPU runs threads in [warps](/hardware/computer-architecture/simd-vectors-gpus-accelerators), groups of 32 that execute one instruction together, and hides the latency of one warp by issuing instructions from others. This doesn't help when a shared part of the hardware is the limit. If every instruction occupies the same register bank for two cycles, at most one can issue every two cycles, however many warps run.
 
-A [warp](/hardware/computer-architecture/simd-vectors-gpus-accelerators) is 32 threads that execute one instruction together. Every warp here repeats a single multiply-add, `R3 = R1 × R2 + R3`, so each instruction needs the result of the one before. Below, a row is a part of the machine and a column is a clock cycle.
+The figure shows a small GPU written in Verilog, with a row for each part of the machine and a column for each clock cycle. Every warp repeats the multiply-add `R3 = R1 × R2 + R3`, so each instruction needs the result of the previous one.
 
 <Waveform id="wave" />
 
-Change the middle register. Two of the other seven slow the machine down. Find them, then set the warps to 1 and try the same two again.
+With eight warps an instruction starts every cycle. If R5 <Try on="wave" do="R5 8">replaces R2</Try>, one starts every two cycles. For a <Try on="wave" do="R5 1">single warp</Try> the same change only lengthens each instruction from eight cycles to nine.
 
-## A waiting warp blocks nobody
+<span id="a-waiting-warp-blocks-nobody"></span>
 
-Run <Try on="wave" do="R2 1">a single warp with R2</Try>. Its instruction moves on every cycle and leaves each part free behind it. After eight cycles the result is in R3, and the next instruction may start. A CPU would [forward the result](/hardware/computer-architecture/pipelining-hazards-branch-prediction) to shorten that wait. A GPU fills it with other warps.
+## Latency is hidden by other warps
 
-One warp leaves every part empty in seven cycles of eight, so seven more fit in between. With <Try on="wave" do="R2 8">eight warps</Try> none of them delays another, and each still waits its eight cycles.
+A <Try on="wave" do="R2 1">single warp with R2</Try> occupies each part for one cycle in eight, and its next instruction can start only when the result is in R3. A CPU would [forward the result](/hardware/computer-architecture/pipelining-hazards-branch-prediction) to shorten that wait. A GPU issues from other warps in the meantime. With <Try on="wave" do="R2 8">eight warps</Try> none delays another.
 
-To put a warp aside, the machine needs one bit for each of the warp's registers. The bit is set when an instruction that will write the register starts, and cleared when it has written, as in a CPU's scoreboard. A warp is ready when none of the four registers in its next instruction has its bit set:
+The machine keeps one bit for each of a warp's registers, as in a CPU's scoreboard. The bit is set when an instruction that will write the register starts, and cleared once the result is written. A warp is ready when none of the four registers in its next instruction has its bit set:
 
 <Listing id="ready" file="gpu-architecture-rtl/excerpts/ready.sv" name="from toy_partition.sv" />
 
-While `ready` is low, the arbiter passes over the warp and issues from the next one that is ready.
+The arbiter skips a warp whose `ready` is low.
 
-Now split the multiply-add into eight stages instead of four, to [allow a faster clock](/hardware/digital-design/static-timing-analysis). Which one issues less for it: a machine with 16 warps, or one with 4?
+If each warp waits $L$ cycles between instructions, [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis) says that $W$ warps issue $W/L$ per cycle, up to one. Splitting the multiply-add into eight stages instead of four, to [allow a faster clock](/hardware/digital-design/static-timing-analysis), raises $L$ from 8 to 12. Sixteen warps still issue every cycle, while four warps drop from an instruction every two cycles to one every three.
 
-Only the one with 4. If each warp waits $L$ cycles between instructions, [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis) says that $W$ warps issue $W/L$ per cycle, up to one. The change takes $L$ from 8 to 12. Sixteen warps still cover that, while four drop from an instruction every two cycles to one every three.
+<span id="a-second-read-blocks-everybody"></span>
 
-## A second read blocks everybody
+## Register bank conflicts limit throughput
 
-The registers live in two banks, the even numbers in one and the odd numbers in the other. Each bank can read two registers per cycle. R1, R5 and R3 are all odd, so bank 1 reads two of them, and the third a cycle later. In that second cycle no other warp can read, though bank 0 is idle throughout.
+The registers are in two banks, even numbers in one and odd numbers in the other. Each bank can read two registers per cycle. R1, R5 and R3 are all odd, so bank 1 reads two of them in one cycle and the third in the next. In that second cycle no other warp can read its registers, although bank 0 is idle.
 
 <Waveform id="held" b={5} />
 
-R7 is odd too, and costs the same. R1 and R3 are odd and cost nothing, because the instruction names them already, and a register named twice is read once.
+As the middle source, R7 has the same cost as R5. R1 and R3 add no read, because a register named twice is read once.
 
-These two lines are the hold. While a source is still unread, `in_ready` stays low:
+While a source is still unread, the register file keeps `in_ready` low:
 
 <Listing id="hold" file="gpu-architecture-rtl/excerpts/hold.sv" name="from banked_regfile.sv" />
 
-The next instruction then has to stay in the latch, and with the latch full, nothing can issue. A <Try on="held" do="R5 1">lone warp</Try> has nobody behind it. The second read just makes its own wait nine cycles long instead of eight.
+The next instruction then stays in the latch, and nothing can issue while the latch is full. A <Try on="held" do="R5 1">single warp</Try> has no second instruction to delay. With eight warps there is always one, and <Try on="held" do="R5 16">sixteen warps</Try> don't raise the rate.
 
-With eight warps there is always somebody behind it. Every instruction occupies bank 1 for two cycles, so at most one gets through every two cycles, and <Try on="held" do="R5 16">sixteen warps</Try> only make a longer queue.
-
-So two things limit the rate. If an instruction holds the busiest shared part for $b$ cycles,
+If an instruction holds the busiest shared part for $b$ cycles,
 
 $$
 \text{instructions per cycle} = \min\left(\frac{W}{L},\ \frac{1}{b}\right).
 $$
 
-More warps raise the first term and never the second.<Side>With the start and the end of a run counted in, this gives the exact cycle count of all 96 simulated runs of dependent instructions, on four register files and two pipeline depths. The hold is part of the wait too: with R5, $L$ is 9.</Side> A long wait can be hidden behind other warps. A long hold has to be made shorter, and here that is the compiler's job: use R2, not R5.
+More warps raise only the first term.<Side>With the start and the end of a run counted in, this gives the exact cycle count of all 96 simulated runs of dependent instructions. The hold is part of the wait too: with R5, $L$ is 9.</Side> The second rises only if the hold gets shorter, which here depends on the compiler: it can assign R2 instead of R5.
 
-## What NVIDIA builds instead
+<span id="what-nvidia-builds-instead"></span>
 
-The machine above is a teaching model. NVIDIA doesn't publish its own at this level, but others have measured it. The same two limits are there, at other prices.
+## Differences from NVIDIA's GPUs
 
-| | This page | NVIDIA |
+NVIDIA doesn't publish its design at this level, but others have measured it. The two limits apply with different values.
+
+| | Model | NVIDIA |
 | --- | --- | --- |
-| Who knows that a result is ready | a bit per register | the compiler, for arithmetic |
+| What marks a result as ready | a bit per register | the compiler, for arithmetic |
 | Wait before a dependent multiply-add | 8 cycles | 4 in floating point, on [Volta](https://arxiv.org/pdf/1804.06826) and [Hopper](https://arxiv.org/html/2507.10789v2) |
 | Reads per bank in a cycle | 2 | 2 on Volta, 1 on [Ampere](https://arxiv.org/pdf/2503.20481) |
 | Extra cycles for three sources in one bank | 1 | 2 on Ampere |
 
-**The compiler does the bookkeeping.** It knows how long an addition takes, so it writes into each instruction how many cycles the warp must sit out. For a load, whose time it can't know, it names one of six counters that each warp has, and a later instruction waits until that counter is back to zero.
+**The compiler tracks dependences.** The latency of an addition is known in advance, so the compiler writes into each instruction how many cycles the warp has to wait. The latency of a load isn't. For a load the compiler names one of the warp's six counters, and a later instruction waits until that counter is back to zero.
 
-On an Ampere GPU, [Huerta et al.](https://arxiv.org/pdf/2503.20481) found that nothing checks the cycle count. If it is too small, the program computes a wrong result. What this saves is area: the counters take 0.09% as much as the register file, where the authors estimate 5.32% for a scoreboard.
+On an Ampere GPU, [Huerta et al.](https://arxiv.org/pdf/2503.20481) found that the hardware doesn't check the cycle count, so a count that is too small gives a wrong result. The design saves area: the counters take 0.09% of the register file's area, and the authors estimate 5.32% for a scoreboard.
 
-**No stage collects operands.** NVIDIA once [patented one](https://patents.google.com/patent/US7834881B2/en), which gathers the operands of several instructions at a time to get around busy banks, and many descriptions of GPUs still show it. The same measurements found no sign of it.
+**No operand collector was found.** Such a stage gathers the operands of several instructions at a time to avoid busy banks. NVIDIA [patented one](https://patents.google.com/patent/US7834881B2/en), and many descriptions of GPUs show it, but the same measurements found none.
 
-An H100 has 132 streaming multiprocessors (SMs), and each contains four machines like the one above, every one with its own scheduler and its own warps. To hide a wait of 4 cycles, each needs four warps, or 16 for the SM. The SM has room for 64.
+An H100 has 132 streaming multiprocessors (SMs), and each contains four machines like the model, with their own schedulers and warps. To hide a wait of 4 cycles, each scheduler needs four warps, or 16 for the SM.
 
-## What a waiting warp keeps
+<span id="what-a-waiting-warp-keeps"></span>
 
-The other 48 are there for longer waits, and they aren't free. A warp that waits gives back the arbiter, the ports and the lanes, but its slot and its registers stay taken, because it needs them when it wakes.
+## Registers and shared memory limit occupancy
 
-An H100's SM has 65,536 registers. That is 32 for each thread of 64 warps, with nothing left over. What does the 33rd cost?
+An SM has slots for 64 warps, which can cover longer waits. A waiting warp releases the arbiter, the ports and the lanes, but keeps its slot and its registers.
+
+An H100's SM has 65,536 registers, which is 32 for each thread of 64 warps. A warp is allocated registers in units of 256, eight per thread, so a kernel with <Try on="regs" do="33">33 registers per thread</Try> takes as much space as one with <Try on="regs" do="40">40</Try>. Only 48 warps then fit.<Side>The unit is the one in `cuda_occupancy.h`, NVIDIA's own calculator.</Side>
 
 <Registers id="regs" />
 
-A quarter of the warps. A warp is given registers in units of 256, eight per thread, so <Try on="regs" do="33">33</Try> takes as much as <Try on="regs" do="40">40</Try>.<Side>The unit is the one in `cuda_occupancy.h`, NVIDIA's own calculator. The step at 33 is computed from it: the calculator itself hasn't been run at 33.</Side>
+Warps are launched in blocks, and a waiting block also keeps its shared memory. If each block needs 100 KB, two fit in an SM's 228 KB. With blocks of 128 threads, as in the figure, that is 8 warps, however few registers they use.
 
-A block of warps also keeps its shared memory while it waits. If each block asks for 100 KB, two fit in an SM's 228 KB. With blocks of 128 threads, as in the figure, that is 8 warps, however few registers they use.
+The number of warps that fit is called *occupancy*. It limits a kernel only when that many warps can't cover the wait.
 
-The number of warps that fit is called *occupancy*. It limits a kernel only when the warps that do fit can't cover the wait.
+<span id="covering-353-nanoseconds"></span>
 
-## Covering 353 nanoseconds
+## Loads in flight needed to saturate HBM
 
-The longest wait is for memory. On an H100 a load from an idle HBM takes [about 353 ns](https://arxiv.org/pdf/2608.15764), or some 700 cycles at full clock. To keep HBM busy, the loads that are on their way must add up to what it delivers in that time:
+The longest waits are usually for the GPU's main memory, which on an H100 is HBM. A load from an idle HBM takes [about 353 ns](https://arxiv.org/pdf/2608.15764), or some 700 cycles at full clock. To keep HBM busy, the loads in flight must add up to the data that it delivers in that time:
 
 $$
 3.35\ \text{TB/s} \times 353\ \text{ns} = 1.18\ \text{MB}.
 $$
 
-That is 8,959 bytes for each SM. Suppose every thread asks for one 4-byte value and waits. Are 64 warps enough?
+That is 8,959 bytes for each SM. If every thread has one 4-byte load in flight, a warp has 32 × 4 = 128 bytes in flight, and an SM needs 70 warps. With all 64 it reaches at most 91% of the bandwidth, and less in practice, because latency is higher when HBM is busy.
 
-Not quite. A warp has 32 × 4 = 128 bytes on their way, so the SM would need 70. With all 64 it reaches 91% of the bandwidth at best, and less in practice, since a busy HBM answers later than an idle one.
+With 16-byte loads, 18 warps are enough. [Measured on an H100](https://arxiv.org/pdf/2608.15764), one block of 32 warps on each SM reached 91 to 93% of the full rate, with two such loads per thread.
 
-There are no more slots, but each warp can wait for more. With 16-byte loads, 18 warps are enough. [Measured on an H100](https://arxiv.org/pdf/2608.15764), one block of 32 warps on each SM reached 91 to 93% of the full rate, with two such loads per thread.
+More loads in flight can also reduce bandwidth. With eight loads per thread instead of two, the same test fell from about 3,070 GB/s to 1,985. Latency alone can't explain a decrease, and the authors don't identify the cause.
 
-This too has a limit. With eight loads per thread instead of two, the same test fell from about 3,070 GB/s to 1,985. If waiting were the only cost, more loads could not have hurt, so something that they share must have served them less well. The authors leave open what.
+Kernels that work on large tiles of a matrix run [few warps with wide loads](/ml/gpu-programming/optimizing-gpu-kernels) and use the registers and the shared memory for the tiles. [GPU basics](/ml/gpu-programming/gpu-basics) applies the same counting to real machine code, and covers the other limits on bandwidth.
 
-Kernels that work on large tiles of a matrix rely on wide loads. They keep [few warps with a lot in flight](/ml/gpu-programming/optimizing-gpu-kernels) and spend the registers and the shared memory on the tiles. [GPU basics](/ml/gpu-programming/gpu-basics) does the same counting on real machine code, and has the other limits on bandwidth.
+<span id="would-more-warps-help"></span>
 
-## Would more warps help?
+## When more warps help
 
-<details>
-<summary>An H100's SM runs 8 warps, two on each scheduler. Every instruction waits 4 cycles for the result of the one before.</summary>
+Examples for one SM of an H100:
 
-Yes. Two warps leave a scheduler idle half the time. With 16 warps the SM does twice the work.
+- **8 warps, every instruction waits 4 cycles for the previous result.** Two warps per scheduler fill half of its cycles, so 16 warps would double the throughput.
+- **32 warps, every instruction reads three different odd registers.** More warps don't help, because the register bank is the limit. Renaming a register shortens the hold.
+- **24 warps with 40 registers per thread, one 16-byte load per thread.** The warps have 12 KB in flight, above the 9 KB that an idle HBM needs. A few more may still help, since a busy HBM has a higher latency. Reducing the registers to 32 isn't necessary for that, because 48 warps already fit at 40 registers.
 
-</details>
+<span id="the-machine-and-the-numbers"></span>
 
-<details>
-<summary>The same work with 32 warps, except that every instruction reads three different odd registers.</summary>
-
-No. The wait is covered twice over. What limits it is the bank, and the cure is to rename a register.
-
-</details>
+## Details of the model and the H100
 
 <details>
-<summary>A kernel makes 16-byte loads, one per thread, and its 24 warps use 40 registers per thread. Somebody proposes getting it down to 32, to fit 64 warps.</summary>
+<summary>Errors in the first version of the Verilog</summary>
 
-Hardly. 48 warps would already fit at 40 registers, so registers aren't why there are 24. And 24 warps have 12 KB in flight, above the 9 KB that an idle HBM needs. A loaded HBM answers later, so a few more may help. Try that before rewriting anything.
-
-</details>
-
-## The machine and the numbers
-
-<details>
-<summary>Four sketches, four bugs</summary>
-
-The machine began as four short Verilog sketches, kept as they were in [`original/`](https://github.com/elimelt/web/tree/main/notes/content/hardware/gpu-architecture-rtl/original). Three became parts of it. The multiply-add chain is only tested by itself. Each had one mistake that is easy to make.
+The model started from four short Verilog sketches, kept unchanged in [`original/`](https://github.com/elimelt/web/tree/main/notes/content/hardware/gpu-architecture-rtl/original). Three became parts of it, and the multiply-add chain is only tested on its own. Each had one mistake.
 
 | Sketch | Mistake | What a test found |
 | --- | --- | --- |
-| Arbiter | After a grant the pointer moved on by one, not past the warp that was served | With two warps ready, one got 36 of 48 turns |
+| Arbiter | After a grant the pointer moved on by one instead of past the warp that was served | With two warps ready, one got 36 of 48 turns |
 | Register file | Every lane had a bank of its own, and all got the same address | It is one wide bank: one register per cycle |
-| Multiply-add chain | Each stage read its operands from the input, not from the stage before | 1,999 of 2,000 sums wrong |
+| Multiply-add chain | Each stage read its operands from the input instead of from the stage before | 1,999 of 2,000 sums wrong |
 | Issue handshake | `valid` rose in the transfer cycle, the data a cycle later | 1,357 of 1,358 transfers wrong |
 
-The sketches had testbenches, which held their inputs still or read outputs at the edge on which they change. Verilator reported nothing wrong with any of the four, and Icarus failed three and refused the fourth. The new testbenches drive inputs and read outputs on the falling edge, so the result can't depend on the order in which a simulator handles events at the rising one.
+The original testbenches held their inputs constant or read outputs at the edge on which they change, and in Verilator they reported none of these errors. In Icarus Verilog three of them failed and the fourth sketch didn't compile. The new testbenches drive inputs and read outputs on the falling edge, so the result doesn't depend on the order in which a simulator handles events at the rising one.
 
 </details>
 
@@ -201,22 +190,12 @@ The clock of 1.98 GHz follows from NVIDIA's 67 TFLOPS: 132 SMs × 128 lanes × 2
 </details>
 
 <details>
-<summary>How the machine was simulated and checked</summary>
+<summary>Simulation and checks</summary>
 
-The [Verilog](https://github.com/elimelt/web/tree/main/notes/content/hardware/gpu-architecture-rtl) is an arbiter, a one-entry latch, a register file and a four-stage multiply-add for 32 lanes. Up to 16 warps run on it. After every run each register is compared with a plain in-order model: 384 runs of four programs, no wrong value.
+The [Verilog](https://github.com/elimelt/web/tree/main/notes/content/hardware/gpu-architecture-rtl) is an arbiter, a one-entry latch, a register file and a four-stage multiply-add for 32 lanes. Up to 16 warps run on it. After every run each register is compared with a plain in-order model. All values were correct in 384 runs of four programs.
 
-The first figure is drawn by a short model of the same machine. Its 40 settings match the simulated Verilog in every cell for 40 cycles, in both Icarus Verilog 12.0 and Verilator 5.020. The second figure's rules give the same occupancy as NVIDIA's calculator for 6,188 launches, but nearly all of those use a multiple of 8 registers, so they don't test the rounding. For the opening's claim, 256 instructions per warp take 2,049 cycles with R2 and 2,305 with R5 for one warp, and 2,056 and 4,104 for eight.
+The waveform is drawn by a short model of the same machine. Its 40 settings match the simulated Verilog in every cell for 40 cycles, in both Icarus Verilog 12.0 and Verilator 5.020. The register figure's rules give the same occupancy as NVIDIA's calculator for 6,188 launches, but nearly all of those use a multiple of 8 registers, so they don't test the rounding, and the step at 33 registers is computed from the rules alone.
 
-Of all 512 ways to choose three of eight registers, 48 need a second read. With four banks of one port each, the layout of the older Maxwell and Pascal, it would be 168.
-
-Nothing here ran on a GPU. Every number about a real one comes from the source linked beside it, or is worked out from those.
-
-</details>
-
-<details>
-<summary>Two things to try</summary>
-
-- Eight loads per thread gave less bandwidth than two. A queueing model with a limited number of outstanding requests per SM might show the same rise and fall. It would also say which loaded latency belongs in the formula.
-- The register file here reads for one instruction at a time. If a second could read from bank 0 while bank 1 is busy, how much of the lost half would a mix of programs win back?
+Nothing was run on a GPU. Numbers about real ones come from the linked sources or are computed from them.
 
 </details>
