@@ -1,4 +1,4 @@
-// Two sales on two pages, a write-ahead log, a crash at any step and the
+// Two transactions, each a sale, on two pages, a write-ahead log, a crash at any step and the
 // recovery after it. The same rules as wal.py in the note's experiments, which
 // the test compares with this over every schedule.
 
@@ -7,27 +7,27 @@ export const PAGES: PageId[] = ["stock", "sold"];
 export const START: Record<PageId, number> = { stock: 10, sold: 0 };
 
 export interface Step {
-  tx: "Noor" | "Leo";
+  tx: "T1" | "T2";
   /** Absent on a commit. */
   page?: PageId;
   delta?: number;
 }
 
 export const STEPS: Step[] = [
-  { tx: "Noor", page: "stock", delta: -2 },
-  { tx: "Noor", page: "sold", delta: 2 },
-  { tx: "Noor" },
-  { tx: "Leo", page: "stock", delta: -3 },
-  { tx: "Leo", page: "sold", delta: 3 },
-  { tx: "Leo" },
+  { tx: "T1", page: "stock", delta: -2 },
+  { tx: "T1", page: "sold", delta: 2 },
+  { tx: "T1" },
+  { tx: "T2", page: "stock", delta: -3 },
+  { tx: "T2", page: "sold", delta: 3 },
+  { tx: "T2" },
 ];
 
 export interface Rules {
   /** A page's log records are flushed before the page is written. */
   logFirst: boolean;
-  /** The log is flushed before a commit is answered with "done". */
+  /** The log is flushed before a commit is acknowledged. */
   commitFlushes: boolean;
-  /** Redo skips what the page's LSN says it has seen. */
+  /** Redo skips the records that the page's LSN covers. */
   compares: boolean;
 }
 export const SOUND: Rules = { logFirst: true, commitFlushes: true, compares: true };
@@ -54,9 +54,9 @@ export interface Outcome {
   final: Record<PageId, number>;
   told: string[];
   kept: string[];
-  /** Someone was told "done" and the sale is gone. */
+  /** A transaction was acknowledged and is lost. */
   lost: boolean;
-  /** The pages hold something other than the committed sales. */
+  /** The pages hold something other than the committed transactions. */
   mixed: boolean;
   right: boolean;
 }
