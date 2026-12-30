@@ -43,5 +43,5 @@ export function render(): string {
   return `<fieldset class="nr-pick"><legend>Translate</legend>${NAMES.map((n, k) => `<label><input type="radio" name="nr-walk" value="${k}"${k ? "" : " checked"} disabled> ${n} <code>${hex(WALKS[k].va)}</code></label>`).join("")}</fieldset>
 <div data-part="grid">${gridHtml(0, null)}</div>
 <p class="nr-foot"><span data-part="score" aria-live="polite">${scoreHtml(0)}</span> <span class="nr-key"><i class="nr-host"></i> host's table <i class="nr-guest"></i> guest's table <i class="nr-again"></i> read before</span></p>
-<p class="nr-detail" data-part="detail" aria-live="polite">Each column is read downwards, the leftmost first.</p>`;
+<p class="nr-detail" data-part="detail" aria-live="polite">The reads go down each column, starting with the leftmost. Select an address to see what it holds and how often it is read.</p>`;
 }

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import runs from "../../../../../../../content/systems/operating-systems/virtualization/introspection-experiments/hide.json" with { type: "json" };
-import { PLACES, SAMPLED, SAMPLES, UNTOUCHED, accounts, edits, parse } from "./model.ts";
+import { HIDDEN, PLACES, SAMPLED, SAMPLES, UNTOUCHED, accounts, edits, parse } from "./model.ts";
 import { bodyHtml, sentence } from "./render.ts";
 
 const lab = fileURLToPath(new URL("../../../../../../../content/systems/operating-systems/virtualization/introspection-experiments/", import.meta.url));
@@ -54,6 +54,7 @@ test("slots", () => {
   assert.deepEqual(accounts(parse("12340 000")).ps.slice(-2), [42, 43]);
   assert.equal(accounts(parse("12340 101")).changed, 1);
   assert.equal(accounts(UNTOUCHED).changed, 0);
+  assert.deepEqual(HIDDEN, parse("12300 110"));
   assert.throws(() => parse("12350 111"));
 });
 

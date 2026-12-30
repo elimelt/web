@@ -101,6 +101,8 @@ export interface State {
   slots: boolean[];
 }
 export const UNTOUCHED: State = { aim: [1, 2, 3, 4, 0], slots: [true, true, true] };
+/** Process 52 off the task list and out of the pid table: what the figure shows first. */
+export const HIDDEN: State = { aim: [1, 2, 3, 0, 0], slots: [true, true, false] };
 
 const linkOf = (pid: number): bigint => (pid ? TASKS.get(pid)! : INIT) + BigInt(at.tasks);
 
