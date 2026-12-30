@@ -15,8 +15,8 @@ const percent = (x: number): string => `${(Math.abs(x) * 100).toFixed(1).replace
 
 export function verdict(speedup: number): string {
   if (Number.isNaN(speedup)) return "Give each version at least one run.";
-  if (Math.abs(speedup) < 0.0005) return "They say that <strong>B is no faster and no slower</strong>.";
-  return `They say that <strong>B is ${percent(speedup)} ${speedup > 0 ? "faster" : "slower"}</strong>.`;
+  if (Math.abs(speedup) < 0.0005) return "Measured: <strong>B is no faster and no slower</strong>.";
+  return `Measured: <strong>B is ${percent(speedup)} ${speedup > 0 ? "faster" : "slower"}</strong>.`;
 }
 
 /** What A would take at each moment, as a line through the middles of the runs. */
@@ -54,10 +54,10 @@ export function render(id = "session", { order, machine } = START): string {
     .join("");
   return `<p class="ro-top">Time of each run, simulated</p>
 <div class="ro-plot ${dense(order)}" data-part="plot">${plot(order, machine)}</div>
-<p class="ro-key"><span><i class="ro-line"></i> what A takes at that moment</span> <span><i class="ro-dash ro-A"></i><i class="ro-dash ro-B"></i> averages</span> <span>(100 = A undisturbed)</span></p>
+<p class="ro-key"><span><i class="ro-line"></i> time of A at that moment</span> <span><i class="ro-dash ro-A"></i><i class="ro-dash ro-B"></i> averages</span> <span>(100 = A undisturbed)</span></p>
 <div class="ro-order"><label for="order-${id}">Runs, in order</label>
 <input id="order-${id}" name="order" type="text" value="${order}" maxlength="${MAX_RUNS}" spellcheck="false" autocomplete="off" autocapitalize="characters" disabled>
 <button type="button" name="shuffle" disabled>Shuffle</button></div>
-<p class="ro-verdict"><span data-part="verdict" aria-live="polite">${verdict(session(order, machine).speedup)}</span> In truth B is 2% faster.</p>
-<fieldset class="ro-machines"><legend>The machine</legend>${machines}</fieldset>`;
+<p class="ro-verdict"><span data-part="verdict" aria-live="polite">${verdict(session(order, machine).speedup)}</span> True: B is 2% faster.</p>
+<fieldset class="ro-machines"><legend>Simulated machine</legend>${machines}</fieldset>`;
 }
