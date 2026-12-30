@@ -29,5 +29,5 @@ function rule(policy: Policy, title: string, note: string): string {
 }
 
 export const render = (): string =>
-  rule("fixed", "Shorter period first.", "At 5 ms the second task has 1 ms to go, and is pushed aside for a job due at 10.") +
-  rule("edf", "Nearer deadline first.", "At 5 ms the job due at 7 goes on, and the job due at 10 waits.");
+  rule("fixed", "Rate monotonic.", "At 5 ms the second task has 1 ms left, and is preempted by a job due at 10.") +
+  rule("edf", "Earliest deadline first.", "At 5 ms the job due at 7 continues, and the job due at 10 waits.");
