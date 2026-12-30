@@ -30,7 +30,7 @@ The sketches and filters in this section are small because each keeps only what 
 | Is this key there, if keys can also be deleted? | [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters\|Cuckoo and quotient filters]] | The same way, as long as you delete only keys that were added |
 | Is this key there, if the set never changes and the filter has to be smaller? | [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters\|Xor and ribbon filters]], in the same note | The same way |
 | How many different users came today? | [[algorithms/probabilistic/hyperloglog-count-min\|HyperLogLog]] | Too high or too low. With 12 KiB, two answers in three are within 0.8% |
-| How often did this one come? | [[algorithms/probabilistic/hyperloglog-count-min#Frequency estimation\|Count-Min]], in the same note | Sometimes too high, never too low |
+| How often did this one come? | [[algorithms/probabilistic/hyperloglog-count-min#Add instead\|Count-Min]], in the same note | Sometimes too high, never too low |
 | Which few senders cause most of a router's traffic? | [[algorithms/probabilistic/heavy-hitters\|Heavy hitters]] | Given enough counters, no sender above the cut-off is missed, but a smaller one can be listed |
 | What is the 99th percentile latency across all servers? | [[algorithms/probabilistic/quantile-sketches\|Quantile sketches]] | You choose: milliseconds that are up to 1% off, say, or a value that may really be the 98th percentile |
 | Which of these pages are near copies? | [[algorithms/probabilistic/minhash-lsh\|MinHash]] | Some similar pairs are missed, and some of the pairs it proposes aren't similar |

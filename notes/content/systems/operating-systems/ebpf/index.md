@@ -3,7 +3,6 @@ title: eBPF
 category: Operating Systems
 tags:
   - ebpf
-  - linux
 date: 2026-12-14
 updated: 2026-12-22
 status: evergreen

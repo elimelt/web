@@ -15,13 +15,6 @@ from dataclasses import dataclass
 from .corpus import ROOT, Corpus, Note
 from .taxonomy import Taxonomy, nearest
 
-BASELINE = ROOT / ".notes" / "links-to-weave.txt"
-BASELINE_HEADER = """\
-# Notes whose links still stand in a list at the end. The site build lets these
-# through and nothing else; `npm run validate:notes` still reports one of them
-# when you edit it. `npm run catalog -- check --prune` drops the notes that are fixed.
-"""
-
 MIN_NOTES = 3  # a tag with fewer notes does not group anything
 MAX_SHARE = 0.15  # a tag on more of the site than this narrows nothing down
 MIN_CATEGORY, MAX_CATEGORY = 5, 50
@@ -60,7 +53,7 @@ def links_wait_at_end(note: Note) -> bool:
     return waiting > min(MAX_LIST, in_text)
 
 
-def check_note(note: Note, taxonomy: Taxonomy, baseline: set[str] = frozenset()) -> list[Finding]:
+def check_note(note: Note, taxonomy: Taxonomy) -> list[Finding]:
     findings: list[Finding] = []
     where = note.path.relative_to(ROOT).as_posix()
 
@@ -85,7 +78,7 @@ def check_note(note: Note, taxonomy: Taxonomy, baseline: set[str] = frozenset())
     for link in note.links:
         if link.resolved is None:
             report("error", "broken", f"line {link.line}: the link to {link.target} reaches no note")
-    if links_wait_at_end(note) and note.id not in baseline:
+    if links_wait_at_end(note):
         waiting = only_in_list(note)
         report(
             "error",
@@ -112,7 +105,7 @@ def check_note(note: Note, taxonomy: Taxonomy, baseline: set[str] = frozenset())
 def check_corpus(corpus: Corpus, taxonomy: Taxonomy) -> list[Finding]:
     findings: list[Finding] = []
     where = ".notes/taxonomy.yml"
-    notes = [note for note in corpus.published if not note.is_hub]
+    notes = [note for note in corpus.listed if not note.is_hub]
     tags = Counter(tag for note in notes for tag in note.tags)
     for tag, entry in taxonomy.tags.items():
         if tags[tag] < MIN_NOTES and not entry.growing:
@@ -128,7 +121,7 @@ def check_corpus(corpus: Corpus, taxonomy: Taxonomy) -> list[Finding]:
             findings.append(
                 Finding("warning", where, f"tag {tag!r} is on {tags[tag]} notes, too many to browse", "large")
             )
-    categories = Counter(note.category for note in corpus.published)
+    categories = Counter(note.category for note in corpus.listed)
     for name in taxonomy.categories:
         if not MIN_CATEGORY <= categories[name] <= MAX_CATEGORY:
             findings.append(
@@ -140,14 +133,3 @@ def check_corpus(corpus: Corpus, taxonomy: Taxonomy) -> list[Finding]:
                 )
             )
     return findings
-
-
-def load_baseline() -> set[str]:
-    if not BASELINE.exists():
-        return set()
-    lines = BASELINE.read_text(encoding="utf-8").splitlines()
-    return {line.strip() for line in lines if line.strip() and not line.startswith("#")}
-
-
-def save_baseline(ids: set[str]) -> None:
-    BASELINE.write_text(BASELINE_HEADER + "".join(f"{i}\n" for i in sorted(ids)), encoding="utf-8")

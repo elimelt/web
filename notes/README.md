@@ -236,11 +236,9 @@ generator. Notes can be named by path, id, or any unique part of an id.
 | --- | --- |
 | `summary` | Counts of notes, categories, tags and links by place |
 | `tags [tag]`, `categories [name]` | How each one is used, or the notes that carry it |
-| `note <note>` | One note's tags, each link with its line and place, what links to it, and its link proposals |
+| `note <note>` | One note's tags, each link with its line and place, and what links to it |
 | `links end`, `links unlinked`, `links broken` | Notes whose links wait in a list at the end, notes that no other text links, and dead links |
 | `map` | Writes `work/catalog.html`, a page that shows every note with its tags and the position of each link |
-| `proposals [note]` | Recorded decisions on where a link belongs, and why |
-| `weave <note> [--write]` | Carries out a note's proposals: puts the links in the text and trims the list at the end |
 | `rename-tag <old> <new>` | Renames or merges a tag everywhere and keeps its old page working |
 | `check [note]` | Reports what breaks the rules below |
 
@@ -248,16 +246,11 @@ generator. Notes can be named by path, id, or any unique part of an id.
 fewer than three notes, more than five tags, a broken link, and a note with more
 links in a list at its end than in its text (or more than three). The site build
 runs it, so a pull request that breaks a rule fails; a deploy of `main` only
-warns. Notes that had such a list when the rule began are in
-`.notes/links-to-weave.txt`, and the build lets those through until they are
-rewritten.
+warns. Hidden notes are checked too, but don't count towards a tag.
 
-Three files hold the decisions:
+Two files hold the decisions:
 
 - `.notes/taxonomy.yml` lists every category and tag with what it covers.
-- `.notes/link-proposals.jsonl` holds the link decisions from a reading of every
-  note in December 2026. Before rewriting a note, run
-  `npm run catalog -- proposals <note>` and place those links in the new text.
 - `.notes/retired-tags.txt` says where the page of a former tag leads.
 
 `linkdiscovery/` is a separate experiment that finds related pairs of notes with

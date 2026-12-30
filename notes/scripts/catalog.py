@@ -18,7 +18,7 @@ from pathlib import Path
 
 from catalog import check as rules
 from catalog import corpus as notes_on_disk
-from catalog import edit, proposals, retired, taxonomy
+from catalog import edit, retired, taxonomy
 from catalog.corpus import ROOT, Corpus, Note
 from catalog.retired import slug_tag
 
@@ -28,7 +28,7 @@ def bar(count: int, scale: float = 1.0) -> str:
 
 
 def summary(corpus: Corpus) -> None:
-    notes = corpus.published
+    notes = corpus.listed
     tags = Counter(slug_tag(tag) for note in notes for tag in note.tags)
     places = Counter(link.place for note in notes for link in note.links)
     pages = [note for note in notes if not note.is_hub]
@@ -37,7 +37,7 @@ def summary(corpus: Corpus) -> None:
         len({x.resolved for x in n.links if x.parked} & {x.resolved for x in n.links if not x.parked})
         for n in pages
     )
-    print(f"{len(notes)} published notes, {len(notes) - len(pages)} of them index pages")
+    print(f"{len(notes)} notes, {len(notes) - len(pages)} of them index pages, and {len(corpus.published) - len(notes)} hidden")
     print(f"{len({note.category for note in notes if note.category})} categories")
     print(
         f"{len(tags)} tags: {sum(c == 1 for c in tags.values())} on one note, "
@@ -46,15 +46,12 @@ def summary(corpus: Corpus) -> None:
     print("links by place: " + ", ".join(f"{place} {count}" for place, count in places.most_common()))
     print(f"{len(waiting)} notes whose links wait in a list at the end")
     print(f"{repeats} links in those lists that the text already has")
-    states = Counter(proposals.status(item, corpus) for item in proposals.load())
-    if states:
-        print("link proposals: " + ", ".join(f"{state} {count}" for state, count in states.most_common()))
 
 
 def show_tags(corpus: Corpus, name: str | None) -> None:
     vocabulary = taxonomy.load().tags
     by_tag: dict[str, list[Note]] = defaultdict(list)
-    for note in corpus.published:
+    for note in corpus.listed:
         for tag in note.tags:
             by_tag[tag].append(note)
     if name:
@@ -76,7 +73,7 @@ def show_tags(corpus: Corpus, name: str | None) -> None:
 def show_categories(corpus: Corpus, name: str | None) -> None:
     vocabulary = taxonomy.load().categories
     by_category: dict[str, list[Note]] = defaultdict(list)
-    for note in corpus.published:
+    for note in corpus.listed:
         by_category[note.category or "(none)"].append(note)
     if name:
         for note in by_category.get(name, []):
@@ -98,21 +95,10 @@ def show_note(corpus: Corpus, name: str) -> None:
     print("\nlinked from:")
     for source, link in corpus.inbound()[note.id]:
         print(f"  {source.id} ({link.place}) {link.label!r}")
-    mine = [item for item in proposals.load() if item.note == note.id]
-    if mine:
-        print("\nproposals:")
-        for item in mine:
-            print_proposal(item, corpus)
-
-
-def print_proposal(item: proposals.Proposal, corpus: Corpus) -> None:
-    print(f"  [{proposals.status(item, corpus)}] {item.do} {item.target}\n      why: {item.why}")
-    if item.places_link:
-        print("      at:  " + (item.to or item.at).replace(item.anchor, f"[[{item.anchor}]]", 1))
 
 
 def show_links(corpus: Corpus, which: str) -> None:
-    pages = [note for note in corpus.published if not note.is_hub]
+    pages = [note for note in corpus.listed if not note.is_hub]
     if which == "end":
         found = [note for note in pages if rules.links_wait_at_end(note)]
         for note in sorted(found, key=lambda n: -len(rules.only_in_list(n))):
@@ -130,42 +116,6 @@ def show_links(corpus: Corpus, which: str) -> None:
             if not sources:
                 hubs = sum(source.is_hub for source, _ in inbound[note.id])
                 print(f"{note.id}  (in {hubs} index pages, {len(inbound[note.id]) - hubs} lists at the end)")
-
-
-def show_proposals(corpus: Corpus, name: str | None, state: str | None) -> None:
-    items = proposals.load()
-    if name:
-        note = corpus.find(name).id
-        items = [item for item in items if item.note == note]
-    if state:
-        items = [item for item in items if proposals.status(item, corpus) == state]
-    if not name and not state:
-        by_note: dict[str, Counter[str]] = defaultdict(Counter)
-        for item in items:
-            by_note[item.note][proposals.status(item, corpus)] += 1
-        for note_id, states in by_note.items():
-            print(f"{note_id}: " + ", ".join(f"{s} {c}" for s, c in states.items()))
-        return
-    last = None
-    for item in items:
-        if item.note != last:
-            print(item.note)
-            last = item.note
-        print_proposal(item, corpus)
-
-
-def weave(corpus: Corpus, names: list[str], write: bool) -> None:
-    everything = proposals.load()
-    for name in names:
-        note = corpus.find(name)
-        text, log = proposals.weave(note, [p for p in everything if p.note == note.id], corpus)
-        print(note.id)
-        for line in log or ["nothing to do"]:
-            print(f"  {line}")
-        if write and log:
-            note.path.write_text(text, encoding="utf-8")
-    if not write:
-        print("\nNothing was written. Add --write to change the notes, then read each sentence again.")
 
 
 def rename_tag(corpus: Corpus, old: str, new: str) -> None:
@@ -236,14 +186,8 @@ def site_findings(corpus: Corpus, vocabulary: taxonomy.Taxonomy) -> list[rules.F
     return found
 
 
-def run_check(corpus: Corpus, names: list[str], prune: bool, build: bool, changed: bool) -> int:
+def run_check(corpus: Corpus, names: list[str], build: bool, changed: bool) -> int:
     vocabulary = taxonomy.load()
-    baseline = rules.load_baseline()
-    if prune:
-        still = {n.id for n in corpus.published if n.id in baseline and rules.links_wait_at_end(n)}
-        rules.save_baseline(still)
-        print(f"{len(baseline) - len(still)} notes fixed, {len(still)} left")
-        return 0
     if changed:
         paths = changed_files()
         names = [note.id for note in corpus.notes if note.path in paths]
@@ -251,9 +195,7 @@ def run_check(corpus: Corpus, names: list[str], prune: bool, build: bool, change
             print("No notes changed.")
             return 0
     chosen = [corpus.find(name) for name in names] or corpus.published
-    # Someone who names a note is working on it, so the baseline does not excuse it.
-    excused = set() if names else baseline
-    findings = [f for note in chosen for f in rules.check_note(note, vocabulary, excused)]
+    findings = [f for note in chosen for f in rules.check_note(note, vocabulary)]
     if not names:
         findings += site_findings(corpus, vocabulary)
     errors = [f for f in findings if f.level == "error"]
@@ -287,12 +229,6 @@ def main() -> int:
         choices=["end", "broken", "unlinked"],
         help="links waiting at the end, links to nothing, or notes that no other note's text links",
     )
-    p = command("proposals", "Recorded decisions on links, for one note or in one state.")
-    p.add_argument("note", nargs="?")
-    p.add_argument("--state", choices=["open", "moved", "done", "gone"])
-    p = command("weave", "Carry out the link proposals of some notes.")
-    p.add_argument("notes", nargs="+")
-    p.add_argument("--write", action="store_true", help="change the files; without it, only show what would change")
     p = command("rename-tag", "Rename a tag, or merge it into another, and keep its old page working.")
     p.add_argument("old")
     p.add_argument("new")
@@ -300,7 +236,6 @@ def main() -> int:
     p = command("check", "Report tags, categories and links that break the rules.")
     p.add_argument("notes", nargs="*", help="notes to check; every note when none is named")
     p.add_argument("--changed", action="store_true", help="only notes that git shows as changed")
-    p.add_argument("--prune", action="store_true", help="drop fixed notes from .notes/links-to-weave.txt")
     p.add_argument("--build", action="store_true", help="print only errors, and never stop a deploy of main")
     command("map", "Write a page that shows every note, tag and link position.").add_argument(
         "output", type=Path, nargs="?", default=ROOT / "work" / "catalog.html"
@@ -319,16 +254,12 @@ def main() -> int:
             show_note(corpus, args.note)
         case "links":
             show_links(corpus, args.which)
-        case "proposals":
-            show_proposals(corpus, args.note, args.state)
-        case "weave":
-            weave(corpus, args.notes, args.write)
         case "rename-tag":
             rename_tag(corpus, args.old, args.new)
         case "retag":
             retag(corpus, args.plan)
         case "check":
-            return run_check(corpus, args.notes, args.prune, args.build, args.changed)
+            return run_check(corpus, args.notes, args.build, args.changed)
         case "map":
             from catalog import page
 

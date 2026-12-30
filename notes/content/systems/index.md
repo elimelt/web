@@ -20,12 +20,12 @@ A program rarely has anything to itself. It shares the processor and memory with
 
 ## Inside one machine
 
-- [[systems/operating-systems/index|Operating systems]] show how one processor, one memory and one disk are made to look private to every program. Start here if the field is new to you. Two series go deeper: [[systems/operating-systems/ebpf/index|eBPF]], for running your own code inside the kernel, and [[systems/operating-systems/virtualization/index|virtualization]], for running a whole kernel inside another.
+- [[systems/operating-systems/index|Operating systems]] show how one processor, one memory and one disk are made to look private to every program. Start here if the field is new to you. Three series go deeper: [[systems/operating-systems/memory/index|Linux memory under pressure]], for what happens when memory runs short, [[systems/operating-systems/ebpf/index|eBPF]], for running your own code inside the kernel, and [[systems/operating-systems/virtualization/index|virtualization]], for running a whole kernel inside another.
 - [[systems/security/index|Security]] follows one request past everything that can refuse it, then looks at how attackers get round the checks. It assumes you know what a system call is.
 
 ## Between machines
 
-- [[systems/networks/index|Networks]] go up layer by layer, from a signal on a wire to a web page, and need nothing from the other sections.
+- [[systems/networks/index|Networks]] go up layer by layer, from a signal on a wire to a web page, and need nothing from the other sections. Only the series on the [[systems/networks/linux-stack/index|Linux network stack]] expects you to know what a system call is.
 - [[systems/distributed-systems/index|Distributed systems]] are about agreeing on anything when messages come late and machines stop without saying so. Begin with the [[systems/distributed-systems/foundations/index|foundations]].
 - [[systems/databases/index|Databases]] keep data findable, and correct through crashes and simultaneous writes. The parts on replicated data are easier after distributed systems.
 - [[systems/kubernetes/index|Kubernetes]] keeps containers running across a cluster. The series follows it part by part, down to what starts a container, and leans on operating systems and security.

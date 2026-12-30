@@ -79,6 +79,14 @@ class Note:
     def archived(self) -> bool:
         return str(self.meta.get("archive", "")).strip("\"'").lower() in {"true", "yes", "1"}
 
+    @cached_property
+    def hidden(self) -> bool:
+        """Left out of every list, search and tag page: see `.hidden` in src/site/corpus.ts."""
+        if str(self.meta.get("hidden", "")).lower() == "true":
+            return True
+        folders = [f for f in self.path.parents if f == CONTENT or CONTENT in f.parents]
+        return any((folder / ".hidden").exists() for folder in folders)
+
     @property
     def is_hub(self) -> bool:
         """An index page. Its job is to list other notes, so list links are fine there."""
@@ -122,6 +130,11 @@ class Corpus:
     @property
     def published(self) -> list[Note]:
         return [note for note in self.notes if not note.archived]
+
+    @property
+    def listed(self) -> list[Note]:
+        """What a reader can come across. Hidden notes have a page and nothing that leads there."""
+        return [note for note in self.published if not note.hidden]
 
     def inbound(self) -> dict[str, list[tuple[Note, Link]]]:
         result: dict[str, list[tuple[Note, Link]]] = {note.id: [] for note in self.notes}

@@ -3,8 +3,6 @@ title: How to Get a Return Offer
 aliases:
   - slides/getting-a-return-offer
 category: Essays and Practice
-tags:
-  - interview-prep
 date: 2025-03-05
 updated: 2026-12-22
 authors:

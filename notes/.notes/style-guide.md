@@ -93,7 +93,7 @@ place. A link that fits no sentence is left out; do not write a sentence to hold
 one. A list of related notes is optional, holds at most three, and never repeats
 a link that the text already has. Index pages are lists of links and may stay so.
 
-`npm run catalog -- proposals <note>` shows the places already found for a note.
+`npm run catalog -- links unlinked` lists the notes that no other text leads to yet.
 
 ## Claims
 

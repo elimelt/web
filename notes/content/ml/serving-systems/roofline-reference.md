@@ -56,9 +56,9 @@ $S$ is the bytes per number, 2 for BF16 (16-bit) and 4 for FP32. Each operand is
 | $M$ rows, short form for $K$ and $N$ much larger than $M$ | ${2M / S}$ | $M$ |
 | Decode attention, one new token per request, $g$ query heads per key head | ${2g / S}$ | $g$ |
 
-- On a CPU with ordinary stores, elementwise is ${1/(4S)}$, because the line that is written gets read first.
+- On a CPU with ordinary stores, elementwise is ${1/(4S)}$, because [[systems/performance/microbenchmarks/bandwidth#The read nobody wrote|the line that is written gets read first]].
 - For a square matrix the short form is 25% too high at ${M = K/8}$.
-- Decode attention doesn't gain from a batch, because each request reads its own keys and values. The exception is a shared prefix that the [kernel](/ml/serving-systems/attention-kernels) reads once for all.
+- Decode attention doesn't gain from a batch, because each request reads its own keys and values. The exception is a shared prefix that the [kernel reads once for all](/ml/serving-systems/attention-kernels#hydragen-where-the-prompts-part-ways).
 
 ## Ridge points
 
@@ -82,7 +82,7 @@ One pass of a model split over $N$ GPUs, with [NanoFlow's](https://www.usenix.or
 | --- | --- |
 | **Memory time**, if weights and KV cache fill memory and each byte is read once. Otherwise use the bytes really read. | ${\text{MemSize} / \text{MemBW}}$ |
 | **Compute time**, if attention's own arithmetic is small beside that of the weight matrices | ${2BP / \text{Compute}}$ |
-| **Network time**, for two ring AllReduces per layer over all $N$ GPUs, bandwidth only | ${4(N - 1)BDSL / \text{NetBW}}$ |
+| **Network time**, for two [ring AllReduces](/ml/gpu-programming/gpu-interconnects#steps-against-bytes) per layer over all $N$ GPUs, bandwidth only | ${4(N - 1)BDSL / \text{NetBW}}$ |
 | **Highest rate**, tokens/s of all GPUs together. Divide by $N$ for one GPU. Reached only if compute time is the largest. | ${\text{Compute} / (2P)}$ |
 | **Batch at which memory and compute time are equal**, in tokens, if memory time doesn't change with the batch | highest rate × memory time |
 
@@ -93,7 +93,7 @@ For requests with $p$ prompt tokens and $d$ output tokens on average, at a rate 
 | Requests/s | ${R / (p + d)}$ |
 | Output tokens/s | ${R\,d / (p + d)}$ |
 
-With a prefix cache, $p$ counts only the prompt tokens that still have to be computed.
+With a [[ml/serving-systems/prefix-caching|prefix cache]], $p$ counts only the prompt tokens that still have to be computed.
 
 ## Example: Llama 2 70B on eight A100s
 
