@@ -1,7 +1,6 @@
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { FRAMES } from "../lost/plot.ts";
-import { worst } from "./model.ts";
-import { START, type State, TERMS, X_MAX, parts } from "./render.ts";
+import { START, type State, X_MAX, parts } from "./render.ts";
 
 define("numa-patience", (root) => {
   const s: State = { ...START };
@@ -12,9 +11,8 @@ define("numa-patience", (root) => {
     for (const name of ["chart", "say", "ratio"]) part(root, name).innerHTML = p[name];
     axis.setAttribute("aria-valuetext", `${s.wait} seconds`);
   });
-  const set = (wait: number, byHand = true) => {
+  const set = (wait: number) => {
     s.wait = wait;
-    if (byHand) s.low = Math.min(s.low, worst(TERMS, wait));
     axis.value = `${wait}`;
     draw();
   };
@@ -37,8 +35,7 @@ define("numa-patience", (root) => {
     /** A number of seconds, or "linux" to mark when it moves the pages. */
     apply(state) {
       s.linux = state === "linux";
-      if (s.linux) set(6, false);
-      else set(+state);
+      set(s.linux ? 6 : +state);
     },
   };
 });

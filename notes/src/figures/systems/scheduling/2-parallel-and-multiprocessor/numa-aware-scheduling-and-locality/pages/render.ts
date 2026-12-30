@@ -3,7 +3,7 @@ import { CONTROLLER, LINK, PLACES, type Reads, THREADS, WANT, flow, nodeOf } fro
 export interface State {
   home: number[];
   reads: Reads;
-  /** GB/s a thread reads when nothing holds it up. */
+  /** GB/s a thread reads from local memory when nothing is full. */
   want: number;
 }
 export const WANTS = [5, 20];
@@ -37,12 +37,12 @@ export function parts(s: State): Record<string, string> {
 export function render(s: State = START): string {
   const p = parts(s);
   const radio = (v: Reads, words: string) => `<label><input type="radio" name="reads" value="${v}"${s.reads === v ? " checked" : ""} disabled /> ${words}</label>`;
-  return `<p class="pg-head">One array in 16 blocks, and the node each is on</p>
+  return `<p class="pg-head">One array in 16 blocks, labelled with the node of each</p>
 <div class="pg-blocks" data-part="blocks">${p.blocks}</div>
 <ol class="pg-threads" data-part="threads">${p.threads}</ol>
 <div class="pg-nodes"><span>4 threads on node 0</span><span>4 threads on node 1</span></div>
 <fieldset class="pg-reads"><legend>Each thread reads</legend>${radio("own", "the two blocks above it")}${radio("all", "the whole array")}</fieldset>
-<label class="pg-want"><span>and wants, when its memory is local</span> <output data-part="want-out">${p.want}</output><input type="range" name="want" min="${WANTS[0]}" max="${WANTS[1]}" step="1" value="${s.want}" disabled /></label>
+<label class="pg-want"><span>Demand of each thread, with local memory</span> <output data-part="want-out">${p.want}</output><input type="range" name="want" min="${WANTS[0]}" max="${WANTS[1]}" step="1" value="${s.want}" disabled /></label>
 <ul class="pg-loads" data-part="loads">${p.loads}</ul>
 <p class="pg-total" data-part="total" aria-live="polite">${p.total}</p>`;
 }
