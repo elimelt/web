@@ -46,7 +46,7 @@ export function ringSvg(r: Result): string {
 
 /** The middle of the ring: how long the small packet needs, and how much of that is over before it is in the ring. */
 export function centreSvg(r: Result): string {
-  return `<text class="wr-big" x="${C}" y="152">${time(r.wait)}</text><text x="${C}" y="174">until your packet is out</text><text class="wr-less" x="${C}" y="199">${time(r.above)} before it got in</text>`;
+  return `<text class="wr-big" x="${C}" y="152">${time(r.wait)}</text><text x="${C}" y="174">until your packet is out</text><text class="wr-less" x="${C}" y="199">${time(r.above)} of it in the scheduler</text>`;
 }
 
 const W = 1000;
@@ -119,8 +119,8 @@ export function render(s: State = START): string {
 <input id="wr-limit" name="limit" type="range" min="0" max="${STEPS}" step="1" value="${s.limit === "ring" ? STEPS : stepOf(r.limit)}" aria-valuetext="${speak(s, r)}" disabled>
 <p class="wr-ends" aria-hidden="true"><span>one frame</span><span>256 frames</span></p>
 <p><button type="button" name="linux" aria-pressed="false" disabled>Let Linux find it</button></p>
-<p class="wr-says"><span data-part="says" aria-live="polite">${saysHtml(s, r)}</span></p>
 <p class="wr-kinds">${choice("rate", "Link", RATES, s.rate, rate)} ${choice("report", "Card reports after", REPORTS, s.report, (v) => `${v / 1e3} µs`)}</p>
+<p class="wr-says"><span data-part="says" aria-live="polite">${saysHtml(s, r)}</span></p>
 </div></div>
 <div class="wr-wire"><p class="wr-flag"><span data-part="flag" style="${flagStyle(r)}"${r.wait > WINDOW ? ' class="wr-off"' : ""}>${markHtml(r)}</span></p>
 <svg viewBox="0 0 ${W} 36" preserveAspectRatio="none" role="img" aria-label="The wire in the 500 microseconds after your packet asks: frames, and gaps where it is idle" data-part="wire">${wireSvg(r)}</svg>
