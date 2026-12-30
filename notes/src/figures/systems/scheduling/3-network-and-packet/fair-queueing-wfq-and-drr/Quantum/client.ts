@@ -1,4 +1,4 @@
-// Browser side: the quantum, and whether a new flow skips the circle.
+// Browser side: the quantum, and whether a new flow goes first.
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { SMALL } from "../link/cases.ts";
 import { bytes, leanHtml, spoken, wireHtml } from "../link/render.ts";

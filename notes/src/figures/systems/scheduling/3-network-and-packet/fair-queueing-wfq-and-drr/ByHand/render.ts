@@ -9,11 +9,11 @@ export function sayHtml(r: Result): string {
   const sent = r.out.filter((t) => t !== undefined).length;
   const worst = r.late.toSorted((a, b) => r.out[b.id]! - FLUID.finish[b.id] - (r.out[a.id]! - FLUID.finish[a.id]))[0];
   if (sent === ABC.length) {
-    if (!worst) return `<span class="fl-good">Each packet is out by the time the fluid link ends it.</span> Of the 4,200 possible orders, 4 manage that.`;
+    if (!worst) return `<span class="fl-good">No packet is late.</span> This holds for 4 of the 4,200 possible orders.`;
     return `${r.late.length} of ${ABC.length} packets are late, ${name(worst)} by ${ms(r.out[worst.id]! - FLUID.finish[worst.id])}.`;
   }
   if (worst) return `${name(worst)} is ${ms(r.out[worst.id]! - FLUID.finish[worst.id])} late.`;
-  if (r.doomed.length) return `Too late for ${name(r.doomed[0])}: it can't be out by ${ms(FLUID.finish[r.doomed[0].id])} any more.`;
+  if (r.doomed.length) return `${name(r.doomed[0])} will be late: it can no longer leave by ${ms(FLUID.finish[r.doomed[0].id])}.`;
   return `${sent} sent, none late.`;
 }
 
@@ -27,7 +27,7 @@ export function queuesHtml(picks: string, live: boolean): string {
 
 export function render(): string {
   const r = send(TURNS);
-  return `${plotHtml({ ps: ABC, f: FLUID, out: r.out, total: TOTAL, wireName: IN_TURN, fluidName: "Fluid link, 8 Mb/s: a packet is through at the coloured right edge of its strip" })}
+  return `${plotHtml({ ps: ABC, f: FLUID, out: r.out, total: TOTAL, wireName: IN_TURN, fluidName: "Fluid link, 8 Mb/s: a packet finishes at the coloured right edge of its strip" })}
 <p class="fl-say" data-part="say" aria-live="polite">${sayHtml(r)}</p>
-<div class="fl-row bh-queues"><span>Send from</span><span class="bh-buttons" data-part="queues">${queuesHtml(TURNS, false)}</span><button type="button" name="back" class="bh-back" disabled>take one back</button></div>`;
+<div class="fl-row bh-queues"><span>Send from</span><span class="bh-buttons" data-part="queues">${queuesHtml(TURNS, false)}</span><button type="button" name="back" class="bh-back" disabled>undo last</button></div>`;
 }
