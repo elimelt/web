@@ -45,7 +45,7 @@ sources:
 
 When an instruction touches a page whose page table entry is missing or forbids the access, the processor stops the instruction and enters the kernel. This is a page fault. If the access is allowed, the kernel supplies what is missing, such as a zeroed frame or a page of a file, and runs the instruction again.
 
-Faults are part of normal execution, because Linux postpones work until an access needs it. A large `malloc` returns addresses without memory behind them, and each page gets a frame in a fault at its first use.
+Faults are part of normal execution, because Linux postpones work until an access needs it. A large `malloc` returns addresses without memory behind them, and each page gets a frame of its own in a fault, when it is first written.
 
 <span id="the-instruction-that-hasnt-happened-yet"></span><span id="what-the-handler-does"></span>
 
@@ -68,7 +68,7 @@ Segmentation fault
 
 The load of `sq[3]` faults, <Try on="lazy" do="18-19">`fill` opens the page and computes it</Try>, and on return the load runs again.
 
-The last line of `main` reads just below the array. The handler <Try on="lazy" do="13-16">restores the default action and returns</Try>, the load runs again, and the second fault ends the process.<Side>`sq` is `volatile` because the compiler doesn't expect a load to call a function. Without it, GCC 13 at `-O2` stored the pointer only after the first load.</Side>
+The last line of `main` reads just below the array. The handler <Try on="lazy" do="13-16">restores the default action and returns</Try>, the load runs again, and the second fault ends the process.<Side>`sq` is `volatile` because the compiler doesn't expect a load to call a function. Without it, GCC 13 at `-O2` stored the pointer only after the first load, and `fill` found it still zero.</Side>
 
 <span id="count-the-faults"></span>
 
@@ -106,13 +106,13 @@ The cost of a fault depends on the work that is left for it. Here one thread tou
 
 Reading a new array before writing it therefore costs 2.8 µs a page, against 1.7 µs for writing first.
 
-A fault that the kernel can resolve from memory is called *minor*, and one that has to wait for a disk *major*. Windows calls them [[systems/operating-systems/memory/windows-memory-management|soft and hard]]. On the virtual disk used here, a major fault costs about 25 times as much as a first write.
+A fault that the kernel can resolve from memory is called *minor*, and one that has to wait for a disk *major*. Windows calls them [[systems/operating-systems/memory/windows-memory-management|soft and hard]]. On the fast virtual disk used here, a major fault costs about 25 times as much as a first write.
 
 The first write to a page of a file mapped with `MAP_PRIVATE` copies it, as after `fork`. A `MAP_SHARED` mapping writes to the cached page itself.
 
 When a page of a mapped file is already in [the kernel's page cache](/systems/operating-systems/memory/page-cache), one fault maps its cached neighbours too, and the time falls to 0.06 µs a page. From disk, the kernel reads ahead, and the same 64 MiB costs 1.9 µs a page.<Side>How many neighbours depends on how the file got into the cache. [The same file](page-fault-experiments/file_faults.c) took 1,024 faults if written 4 KiB at a time, 516 if read in by readahead and 79 if written 1 MiB at a time.</Side>
 
-Suppose a database holding 8 GiB forks to write a snapshot. If the parent writes every page before the child is done, that takes two million faults, about 7 seconds in all, and another 8 GiB of memory.
+Suppose a database holding 8 GiB forks to write a snapshot. If the parent writes every page before the child is done, that takes two million faults at 3.2 µs, about 7 seconds in all, and another 8 GiB of memory.
 
 <span id="huge-pages"></span>With `MAP_POPULATE`, `mmap` gives every page a frame before it returns. Reusing a buffer avoids faulting it in again. [Huge pages](/systems/operating-systems/memory/huge-pages) do the work of 512 pages in one fault, at 0.9 µs a page, but the access that faults waits half a millisecond.
 
@@ -128,7 +128,7 @@ The figure applies all three to 24 page uses recorded from `bzip2`, with memory 
 
 <Evictions />
 
-LRU takes 14 faults where 9 are enough, and random eviction takes 12.4 on average. Page D is used throughout, while A, E and B are used in rotation. The least recently used page is then the next in the rotation, and nine of LRU's eleven evictions remove the page that causes the next fault.
+LRU takes 14 faults where 9 are enough, and random eviction takes 12.4 on average. From the fifth use on, every second use is of page D, and A, E and B are used in rotation between them. The least recently used page is then the next in the rotation, and nine of LRU's eleven evictions remove the page that causes the next fault.
 
 These 24 uses were picked because LRU does badly on them. Over 2,500 stretches of this length in a million references, LRU averages 6.2 faults and the best possible rule 5.6.
 
@@ -136,7 +136,7 @@ These 24 uses were picked because LRU does badly on them. Over 2,500 stretches o
 
 ## Fault counts for four complete programs
 
-Over the complete runs of four programs, LRU takes fewer faults than random eviction at both sizes. The other columns are multiples of LRU's faults ([CLOCK](#approximating-lru-with-the-accessed-bit) approximates LRU):
+Over the complete runs of four programs, LRU takes fewer faults than random eviction at both sizes. The last four columns are multiples of LRU's faults ([CLOCK](#approximating-lru-with-the-accessed-bit) approximates LRU):
 
 | Program | Frames | LRU faults | CLOCK | Random | FIFO | Best possible |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -167,7 +167,7 @@ Under FIFO, more memory can cause more faults. `bzip2` takes 5,777 with 173 fram
 
 ## Approximating LRU with the accessed bit
 
-Exact LRU needs a record of every use. The processor only sets one bit in the page table entry, *accessed*, when it reads the entry to fill its [[systems/operating-systems/memory/tlb|TLB]]. Later uses that hit in the TLB aren't recorded. The kernel can check and clear the bit from time to time.
+Exact LRU needs a record of every use. The processor records uses only in one bit of the page table entry, *accessed*, which it sets when it reads the entry to fill its [[systems/operating-systems/memory/tlb|TLB]]. Later uses that hit in the TLB aren't recorded. The kernel can check and clear the bit from time to time.
 
 CLOCK is based on that bit ([Corbató 1968](https://dps8m.gitlab.io/w3/multicians.org/paging-experiment.pdf)). A hand moves round the frames. Where the bit is set, it clears the bit and keeps the page. It evicts the first page whose bit is already clear.
 
