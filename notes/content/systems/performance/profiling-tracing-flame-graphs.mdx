@@ -9,7 +9,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How sampling profilers work and how to read a flame graph, on a recorded profile of Python-Markdown: own time, functions split over several boxes, sampling error, lockstep sampling, the cost of tracing, and the use of perf and py-spy on a running program."
+description: "How to read a flame graph, on a recorded profile of Python-Markdown: own time, functions split over several boxes, sampling error, lockstep sampling and the cost of tracing. Also how to profile a running program with perf and py-spy."
 sources:
   - title: Gregg (2016), The Flame Graph, ACM Queue 14(2)
     url: https://queue.acm.org/detail.cfm?id=2927301
@@ -43,19 +43,19 @@ sources:
     type: docs
 ---
 
-A sampling profiler interrupts a program at intervals and records its **call stack** each time: the function that is running, its caller, and so on back to the start of the program. The share of samples in which a function appears estimates its share of the running time. A **flame graph** merges the recorded stacks into one picture. Each box is a function reached by one call path, it stands on the box of its caller, and its width is the share of samples taken on that path.
+A sampling profiler interrupts a program at intervals and records its **call stack** each time: the function that is running, its caller, and so on back to the start of the program. The share of samples in which a function appears estimates its share of the running time. A **flame graph** merges the recorded stacks into one picture. Each box is a function reached by one call path and stands on the box of its caller. Its width is the share of samples taken on that path.
 
-The profile below was recorded while Python-Markdown, a library that turns Markdown into web pages, processed 203 notes from this site. Two functions account for 42% of the time. <Try on="profile" do="InlineProcessor.__applyPattern">`__applyPattern`</Try> has 22.0%. <Try on="profile" do="LinkInlineProcessor._findBracketEnds">`_findBracketEnds`</Try> has 20.1%, split over the two highlighted boxes.
+The profile below was recorded while Python-Markdown, a library that turns Markdown into web pages, processed 203 notes from this site. The code of two functions accounts for 42% of the time: <Try on="profile" do="InlineProcessor.__applyPattern">`__applyPattern`</Try> with 22.0% and <Try on="profile" do="LinkInlineProcessor._findBracketEnds">`_findBracketEnds`</Try> with 20.1%, split over the two highlighted boxes.
 
 <FlameHunt id="profile" />
 
-The width of a box includes the functions that it called. <Try on="profile" do="InlineProcessor.run">`InlineProcessor.run`</Try> spans 61% of the graph, but its own code was running for only 2.5% of the time. This is its **own time**, or self time, and it appears as the part of the box that no other box stands on. The code that uses the time is therefore found along the top edge, in the widest uncovered stretches.
+The width of a box includes the functions that it called. <Try on="profile" do="InlineProcessor.run">`InlineProcessor.run`</Try> spans 61% of the graph, but its own code was running for only 2.5% of the time. This is its **own time**, or self time: the part of the box that no other box stands on. The code that uses the most time is therefore under the widest uncovered stretches of the top edge.
 
 <span id="a-box-is-a-pile-of-interrupted-moments"></span>
 
 ## How a flame graph is built
 
-The profiler py-spy sampled the program about a thousand times a second and recorded 6,971 stacks. Counting identical ones gives the *folded* format, one line for each distinct stack with its number of samples.<Side>Brendan Gregg [invented flame graphs](https://queue.acm.org/detail.cfm?id=2927301) while investigating a MySQL server that used about 40% more CPU than expected. As text, its profile had 591,622 lines, and no stack accounted for more than 1.6% of the time.</Side> Three lines of this profile, shortened:
+The profiler py-spy sampled the program about a thousand times a second and recorded 6,971 stacks. Counting identical ones gives the *folded* format, one line for each distinct stack with its number of samples. Three lines of this profile, shortened:
 
 ```text
 …;__applyPattern 1488
@@ -75,21 +75,21 @@ The horizontal axis does not show time, because the file doesn't record when a s
 
 ## Functions split over several boxes
 
-A function has a separate box for each call path that leads to it. Markdown has two kinds of link, `[text](url)` and `[text][label]`, and Python-Markdown handles each in a class of its own. Both classes call `_findBracketEnds`, whose 20.1% therefore appears as boxes of 12.1% and 7.9%. A function with ten callers can be split into ten narrow boxes.
+A function has a separate box for each call path that leads to it. Markdown has two kinds of link, `[text](url)` and `[text][label]`, and Python-Markdown handles them in two classes, `Link…` and `Reference…` in the lines above. Both call `_findBracketEnds`, whose 20.1% therefore appears as boxes of 7.9% and 12.1%.
 
 Adding up own time by name, without the path, finds such functions:
 
 <Listing id="own" file="profiling-tracing-flame-graphs-experiments/flame.py" lines="19-24" />
 
-The search box in most flame graphs also adds up the boxes of a function. In the figure, a search for <Try on="profile" do="search:bracket">*bracket*</Try> gives the same 20.1%.
+The search box in most flame graphs also adds up a function's boxes. Searching the figure for <Try on="profile" do="search:bracket">*bracket*</Try> gives the same 20.1%.
 
-Own time limits what an optimization can gain. If `_findBracketEnds` took no time at all, 79.9% of the work would remain, and the program would run 1.25 times as fast. No rewrite of that function alone can [[systems/performance/amdahl-gustafson-scalability|exceed that speedup]].
+Own time limits what an optimization can gain. If `_findBracketEnds` took no time at all, 79.9% of the work would remain, and the program would run 1.25 times as fast. That is [[systems/performance/amdahl-gustafson-scalability|the largest speedup]] a rewrite of this function alone can give.
 
 <span id="slow-or-called-too-often"></span>
 
 ## Finding which caller causes the cost
 
-The separate boxes show which caller is responsible for the cost. This is the relevant part of the [source](https://github.com/Python-Markdown/markdown/blob/3.11.4/markdown/inlinepatterns.py#L1276-L1314), shortened:
+The separate boxes show how much of the cost each caller causes. The reason for the scans is in the [source](https://github.com/Python-Markdown/markdown/blob/3.11.4/markdown/inlinepatterns.py#L1276-L1314), shortened:
 
 ```python
 def getText(self, data, index):
@@ -107,17 +107,17 @@ def _findBracketEnds(data):
 
 One scan finds the closing bracket for every position, because searching forward from every `[` could take quadratic time. `getText` keeps the result for as long as it is given the same string.
 
-An accepted link is replaced by a placeholder, which makes a new string, and the next link starts a new scan from the first character. In a paragraph with ten `[text](url)` links, the class for such links scans ten times. The class for `[text][label]` rejects all ten, so its string never changes and it scans once.
+An accepted link is replaced by a placeholder. This makes a new string, which has to be scanned again for the next link. Texts with many `[text](url)` links would therefore give the link class the wider box, but here its box is the narrower one.
 
-These repeated scans can't be the main cost here, because the box under the `[text](url)` class is the narrower one. The widths fit another case better: a bracket that never becomes a link, such as this site's own `[[page]]`. Each pattern scans the text once and rejects it. The class for labels serves two patterns, since a bare `[label]` can be a link too, so it scans twice where the other class scans once. The measured 12.1% and 7.9% are much closer to two to one than to one to ten.
+The widths fit another case better: a bracket that never becomes a link, such as this site's own `[[page]]`. Each pattern scans such a text once and rejects it. The reference class serves two patterns, since a bare `[label]` can be a link too, and scans twice where the link class scans once. That would give a ratio of two to one, and the measured 12.1% and 7.9% give 1.5 to one.
 
-These notes define no labels, so every scan by the label class is wasted. Testing first whether any label is defined would avoid those scans and the calls that lead to them, 13.9% of the time in total. The program would run 1.16 times as fast without a change to `_findBracketEnds`. That gain is computed from the profile and has not been measured.
+These notes define no labels, so every scan by the reference class is wasted. Testing first whether any label is defined would avoid those scans and the calls that lead to them, 13.9% of the time in total. By this estimate, which was not tested, the program would run 1.16 times as fast.
 
 ## Call counts and the cost of tracing
 
-A sampled profile does not show how often a function was called. A sample doesn't record when the call began, so a million short calls and one long call can produce the same box.
+A sample doesn't record when a call began, so a million short calls and one long call can produce the same box.
 
-Counting calls requires **tracing**, which records every event, at a cost for each. This program makes 8.5 million calls a second, including those to Python's built-in functions:
+Counting calls requires **tracing**, which records every event at a cost for each. This program makes 8.5 million calls a second, built-in functions included:
 
 | What is recorded | With | Time relative to no profiler |
 | --- | --- | ---: |
@@ -128,11 +128,11 @@ Counting calls requires **tracing**, which records every event, at a cost for ea
 
 The ratio below 1 is noise: the program's own time varied by 7% between rounds. `cProfile` adds about 240 ns to each call, however short, so it overstates the share of short functions that are called often.
 
-Tracing a single function costs far less. This wrapper counts its calls and adds up the work given to each, here the length of the text:
+Tracing a single function costs far less. This wrapper counts its calls and adds up the lengths of the texts passed to it:
 
 <Listing id="counted" file="profiling-tracing-flame-graphs-experiments/count_calls.py" lines="13-19" />
 
-If the function scans far more characters than the notes contain, it is called too often. Otherwise the scan itself is slow. Kernel tracing follows the same approach: attach to [[systems/operating-systems/ebpf/hooks|few events]], and [[systems/operating-systems/ebpf/maps|aggregate them in the kernel]] instead of sending each one out.
+If the function scans far more characters than the notes contain, it is called too often. Otherwise the scan itself is slow. Kernel tracing also limits its cost this way: attach to [[systems/operating-systems/ebpf/hooks|few events]], and [[systems/operating-systems/ebpf/maps|aggregate them in the kernel]] instead of sending each one out.
 
 <span id="how-many-samples-are-enough"></span>
 
@@ -144,15 +144,15 @@ $$
 \sqrt{\frac{p(1-p)}{n}}.
 $$
 
-For a share of 5%, that is 2.7 percentage points with 65 samples and a quarter of a point with 7,000. A function seen in 3 of 65 samples has a 95% confidence interval from 1% to 13%.
+For a share of 5%, that is 2.7 percentage points with 65 samples and a quarter of a point with 7,000.
 
-Halving the error takes four times as many samples. The formula gives the same error for 30 seconds at 99 Hz and 3 seconds at 990 Hz. The longer recording is preferable, because it costs no more and covers more of the program's behavior.
+Recording for 30 seconds at 99 Hz takes as many samples as 3 seconds at 990 Hz, and the error is the same. The longer recording costs no more and covers more of the program's behavior.
 
-The figure shows five recordings of the same work at each of three rates. At 10 Hz the order of the two functions is unreliable: in the second recording `_findBracketEnds` has almost three times the share of `__applyPattern`, and in the fifth about half. At 100 and 1000 Hz `__applyPattern` always has the larger share.
+The figure shows five recordings at each of three rates. At 10 Hz the order of the two functions is unreliable: `_findBracketEnds` has almost three times the share of `__applyPattern` in one recording and about half in another. At 100 and 1000 Hz `__applyPattern` always has the larger share.
 
 <FifteenRecordings id="fifteen" />
 
-The grey band covers only the sampling error. Several points lie outside it, because the runs themselves also differ. To test whether a change affected a function's share, record both versions several times, [[hardware/computer-architecture/experiments-and-benchmarking|as for any comparison of two timings]].
+The grey band covers only the sampling error. Several points lie outside it, because the runs themselves also differ. To test whether a change affected a function's share, [[hardware/computer-architecture/experiments-and-benchmarking|record both versions several times]].
 
 <span id="never-sample-in-step"></span>
 
@@ -164,7 +164,7 @@ If the program repeats with the same period as the sampler, the profile is wrong
 
 At <Try on="step" do="200 0.5">200 Hz</Try> the samples fall at two points of the cycle, and no starting time gives 20%. At <Try on="step" do="99">99 Hz</Try>, each sample falls a tenth of a millisecond later in the cycle than the one before. One second of samples covers the whole cycle, and the share is close to 20% for any starting time.
 
-Many profiling commands use 99 Hz for this reason. [Gregg chose it](https://queue.acm.org/detail.cfm?id=2927301) "to avoid lock-step sampling". py-spy waits a [random time](https://github.com/benfred/py-spy/blob/v0.4.4/src/timer.rs) between samples, which also prevents lockstep.
+Many profiling commands use 99 Hz for this reason. Brendan Gregg, who invented flame graphs, [chose it](https://queue.acm.org/detail.cfm?id=2927301) "to avoid lock-step sampling". py-spy waits a [random time](https://github.com/benfred/py-spy/blob/v0.4.4/src/timer.rs) between samples, which also prevents lockstep.
 
 The figure is computed. Five recorded runs of five seconds per sampler show the same effect:
 
@@ -180,9 +180,9 @@ The figure is computed. Five recorded runs of five seconds per sampler show the 
 
 Check the number of samples before reading the boxes, because a flame graph is drawn at full width however few it has. A CPU profile records only running code. One busy thread gives 2,970 samples in 30 seconds at 99 Hz. If the bottom box shows 130, the thread's [[systems/performance/latency-throughput-and-utilization|utilization]] was about 4%, and it spent the rest of the time waiting for a disk, a lock or another server.
 
-For the waiting time, record the stacks of threads that are *off* the CPU: `offcputime` from [BCC](https://github.com/iovisor/bcc) does that, and its `-f` option prints them folded.
+For the waiting time, `offcputime -f` from [BCC](https://github.com/iovisor/bcc) records the stacks of threads that are *off* the CPU and prints them folded.
 
-If the processor is busy, record thirty seconds of a running Python program with:
+For a busy Python program, record thirty seconds with py-spy:
 
 ```bash
 sudo py-spy record -d 30 -F -f raw \
@@ -198,44 +198,42 @@ perf script | ./stackcollapse-perf.pl > out.folded
 ./flamegraph.pl out.folded > out.svg
 ```
 
-Both produce folded stacks. [`flame.py`](profiling-tracing-flame-graphs-experiments/flame.py), which contains the first two listings, prints the functions with the most own time.
+Both produce folded stacks, from which [`flame.py`](profiling-tracing-flame-graphs-experiments/flame.py) prints the functions with the most own time.
 
-If `perf stat` reports far less than one instruction per cycle, the code in the wide boxes is often waiting for memory. The fix is then in [[hardware/computer-architecture/caches-virtual-memory|how the data is laid out]] rather than in the code.
+If `perf stat` reports far less than one instruction per cycle, the code in the wide boxes is often waiting for memory. The remedy is then to change [[hardware/computer-architecture/caches-virtual-memory|how the data is laid out]].
 
-A faulty profile still produces a flame graph, without any warning:
+A faulty profile still produces a flame graph, without a warning:
 
 | Symptom | Cause and fix |
 | --- | --- |
 | Broken towers, many on `[unknown]` | `perf -g` finds each caller through a frame pointer, and this code was compiled without them. Rebuild with <span style="white-space:nowrap">`-fno-omit-frame-pointer`</span>, or record with <span style="white-space:nowrap">`--call-graph dwarf`</span>, which copies 8 KB of stack for each sample. |
 | <code>{"_PyEval_"}<wbr/>EvalFrame<wbr/>Default</code>, and no Python functions | `perf` records the Python interpreter and not the program it runs. Use <span style="white-space:nowrap">py-spy</span>, or start Python (3.12 or later) with <span style="white-space:nowrap">`-X perf`</span>. |
 | Java functions as bare addresses | `perf` has no names for code compiled while the program runs. Start Java with <span style="white-space:nowrap">`-XX:+PreserveFramePointer`</span>, and run `jcmd PID Compiler.perfmap` before `perf script`. |
-| No wide box | One helper may have many callers. Add up its boxes by name. |
 | A Python function with more own time than its code explains | py-spy attributes C code to the Python function that called it. Record with <span style="white-space:nowrap">`--native`</span>. |
 
-The last row may apply to `__applyPattern`. It passes text to the regular expression engine, which is written in C, so most of its 22% may be matching. This recording was made without `--native` and can't show it.
+`__applyPattern` calls the regular expression engine, which is written in C, so most of its 22% may be matching. This recording was made without `--native` and can't show it.
 
 <details>
 <summary>Related graphs</summary>
 
 | Name | Difference from a flame graph |
 | --- | --- |
-| Icicle graph | Upside down: the start of the program is at the top |
-| Flame chart | Left to right is time, and nothing is merged. Browser developer tools draw these |
+| Icicle graph | The start of the program is at the top |
+| Flame chart | The horizontal axis is time, and nothing is merged. Browser developer tools draw these |
 | Reversed flame graph | Stacks are merged from the running function down, so a helper with many callers is one box |
 | Differential flame graph | Two profiles: widths from the second, colours for what grew or shrank. A path that vanished isn't drawn |
-| Off-CPU flame graph | Width is time spent waiting |
 
 </details>
 
 <details>
 <summary>How the profiles were recorded</summary>
 
-The [workload](profiling-tracing-flame-graphs-experiments/workload.py) renders every `.md` file of this site as it was at commit `0c4a927` (203 files, 1.6 MB) with Python-Markdown 3.11.4 and four of its extensions, eight times over for a profile and four times for the overhead table. [py-spy 0.4.4](profiling-tracing-flame-graphs-experiments/record_profiles.sh) recorded it five times at each rate, with `-F -f raw`. The first figure is the first recording at 1000 Hz, extracted from the [raw output](profiling-tracing-flame-graphs-experiments/profiles.tar.gz) by [`case.py`](profiling-tracing-flame-graphs-experiments/case.py).
+The [workload](profiling-tracing-flame-graphs-experiments/workload.py) renders every `.md` file of this site at commit `0c4a927` (203 files, 1.6 MB) with Python-Markdown 3.11.4 and four of its extensions, eight times for a profile and four for the overhead table. [py-spy 0.4.4](profiling-tracing-flame-graphs-experiments/record_profiles.sh) recorded it five times at each rate, with `-F -f raw`. The first figure is the first recording at 1000 Hz, extracted from the [raw output](profiling-tracing-flame-graphs-experiments/profiles.tar.gz) by [`case.py`](profiling-tracing-flame-graphs-experiments/case.py).
 
-For the [overhead](profiling-tracing-flame-graphs-experiments/overhead.sh), every variant ran once in each of five rounds. The [ratios](profiling-tracing-flame-graphs-experiments/overhead.txt) are medians of the time against the bare run of the same round; py-spy at 1000 Hz ranged from 1.01 to 1.17. The [periodic program](profiling-tracing-flame-graphs-experiments/aliasing.py) samples itself with a timer started at five different points of its cycle ([results](profiling-tracing-flame-graphs-experiments/aliasing.txt)).
+For the [overhead](profiling-tracing-flame-graphs-experiments/overhead.sh), every variant ran once in each of five rounds. The [ratios](profiling-tracing-flame-graphs-experiments/overhead.txt) are medians of the time against the bare run of the same round. The [periodic program](profiling-tracing-flame-graphs-experiments/aliasing.py) samples itself with a timer started at five different points of its cycle ([results](profiling-tracing-flame-graphs-experiments/aliasing.txt)).
 
-Everything ran on a virtual machine with 4 vCPUs of an Intel Xeon (family 6, model 173, 2.3 GHz), Linux 6.18.44 and CPython 3.13.18, pinned to two cores while other jobs used the other two. Some of the spread between runs comes from those jobs.
+Everything ran on a virtual machine with 4 vCPUs of an Intel Xeon (family 6, model 173, 2.3 GHz), Linux 6.18.44 and CPython 3.13.18, pinned to two cores. Other jobs on the other two cores cause some of the spread between runs.
 
-How often `_findBracketEnds` is called on these notes was not counted. Which pattern scans when was read from the source and [checked](profiling-tracing-flame-graphs-experiments/test_count_calls.py) on a small imitation of it. That no label is defined was checked on the notes of December 2026, not on the recorded commit. In none of the fifteen recordings was a sample taken while the label class made a link.
+The calls to `_findBracketEnds` on these notes were not counted. When each pattern scans was read from the source and [checked](profiling-tracing-flame-graphs-experiments/test_count_calls.py) on a small imitation of it. The absence of labels was checked on the notes of December 2026 instead of the recorded commit. None of the fifteen recordings has a sample taken while the reference class made a link.
 
 </details>
