@@ -10,39 +10,52 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Notes on who is served next when a CPU, a link, a cluster or a model server has more work than it can do, sorted by the question that brings you here.
+description: "Notes on scheduling for processors, network links, clusters and model servers: queueing theory, single-processor policies, multiprocessors, fair sharing, overload and LLM serving."
 ---
 
-More work is ready than can be served at once, whether the server is a CPU, a network link, a cluster or a GPU. Someone waits. These notes are about who that should be, and for how long.
+A scheduler decides which of the waiting jobs a processor, link, cluster or model server handles next. These notes cover scheduling policies and the queueing theory that predicts waiting times.
 
-If the subject is new to you, read [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law]] first, for what a system can carry at best, and then [[systems/scheduling/0-foundations/queueing-theory|queueing theory]], for why waits explode near full load. After those two, start from your own question.
+## Queueing theory
 
-## My requests are slow
+If the subject is new to you, read the first two before the other sections.
 
-- [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing models and tail latency]]: which of several changes brings the slowest 1% down.
-- [[systems/distributed-systems/scaling/load-balancing|Load balancing]]: which server a request should go to.
-- [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission control]]: what to refuse, so that a service recovers after a spike.
-- [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request scheduling for LLM serving]]: how an inference server fills each batch.
+1. [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law]]: the bounds that it places on throughput and response time.
+2. [[systems/scheduling/0-foundations/queueing-theory|Queueing theory]]: the mean wait in a queue, and why it grows as $1/(1-\rho)$ with the load $\rho$ when jobs arrive at random.
+3. [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing models and tail latency]]: five changes to a service compared by p99.
 
-## Tasks share one processor
+<span id="my-requests-are-slow"></span>
 
-- [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR and MLFQ]]: jobs should finish early.
-- [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor scheduling]]: each task was promised a share.
-- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|EDF and rate monotonic]]: each task has a deadline.
-- [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|Linux scheduler internals]]: what the kernel does. Read uniprocessor scheduling first.
+## Request scheduling in services
 
-## One program runs on many cores
+- [[systems/distributed-systems/scaling/load-balancing|Load balancing]]: how many servers to compare before sending a request, and whose load counts to use.
+- [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|Admission control]]: how retries prolong an overload, and which limits prevent it.
+- [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request scheduling for LLM serving]]: chunked prefill, batch slots and fairness between clients.
 
-- [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|Multiprocessor scheduling]]: why one busy thread can halve a parallel program's speed.
-- [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|Work stealing]]: how idle workers find something to do.
-- [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA]]: when a thread should leave its memory behind.
-- [[algorithms/graphs/DAGs|Directed acyclic graphs]]: how fast tasks that wait for each other can finish.
+<span id="tasks-share-one-processor"></span>
 
-## Many users share a link or a cluster
+## One processor
 
-- [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|Fair queueing]]: a fair share of a link, although packets differ in size.
-- [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|Dominant resource fairness]]: a fair share when some need CPUs and others memory.
-- [[systems/kubernetes/scheduler|The Kubernetes scheduler]]: how a pod gets its node.
-- [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers]]: when a slow task deserves a second copy.
+- [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR and MLFQ]]: policies compared by response time.
+- [[systems/scheduling/1-single-resource/uniprocessor-scheduling|Uniprocessor scheduling]]: proportional shares by lottery and stride scheduling, and shares measured on Linux.
+- [[systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic|EDF and rate monotonic]]: tests for whether periodic tasks meet their deadlines.
+- [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|Linux scheduler internals]]: how the kernel selects the next task. It builds on uniprocessor scheduling.
 
-Five [[systems/scheduling/benchmarks/README|small simulators]] are there to change and run.
+<span id="one-program-runs-on-many-cores"></span>
+
+## Several processors
+
+- [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|Multiprocessor scheduling]]: per-CPU queues, gang scheduling and space sharing.
+- [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|Work stealing]]: how idle workers take tasks from the deques of others, and a bound on the number of steal attempts.
+- [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA]]: when a thread should move to another node, and when its memory should follow.
+- [[algorithms/graphs/DAGs|Directed acyclic graphs]]: ordering tasks that depend on each other, and why a fourth worker can lengthen a schedule.
+
+<span id="many-users-share-a-link-or-a-cluster"></span>
+
+## Links and clusters
+
+- [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|Fair queueing]]: equal shares of a link, with packets of different sizes.
+- [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|Dominant resource fairness]]: fair shares of several resources, such as CPUs and memory.
+- [[systems/kubernetes/scheduler|The Kubernetes scheduler]]: how a pod is assigned to a node.
+- [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|Stragglers]]: when a second copy of a slow task shortens a job.
+
+Five [[systems/scheduling/benchmarks/README|small Python simulators]] can be run and modified.
