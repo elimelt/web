@@ -34,15 +34,15 @@ sources:
     type: documentation
 ---
 
-A compiled BPF program reads a kernel struct's field at a fixed byte offset, and these offsets differ between kernels. With CO-RE (compile once, run everywhere), the compiler records which field each offset stands for, and the library that loads the program, libbpf, replaces it with the running kernel's offset.
+A compiled BPF program reads a kernel struct's field at a fixed byte offset, and these offsets differ between kernels. With CO-RE (compile once, run everywhere), the compiler records which field each offset stands for, and the library that loads the program, libbpf, writes in the running kernel's offset.
 
-This works for fields that have moved. If a field was renamed, the program doesn't load. If it became narrower or changed its unit, the program can load and read a wrong value without an error.
+This corrects for fields that have moved. If a field was renamed, the program doesn't load. If a field became narrower or its unit changed, the program can load and read a wrong value without an error.
 
 <span id="a-name-and-a-hole-for-a-number"></span>
 
 ## Relocations and type information
 
-Suppose a program was compiled against a `struct task` with `utime`, the CPU time of a process, at byte 16. This instruction holds the offset, and the compiler left a *relocation* beside it:
+Suppose a program was compiled against a `struct task` with `utime`, the CPU time of a process, at byte 16. The compiler emits a *relocation* for the instruction that holds the offset:
 
 ```text
 b7 01 00 00 10 00 00 00     r1 = 0x10
@@ -63,7 +63,7 @@ The program in the figure prints a process's CPU time. Edit the kernel's struct 
 
 <Contest id="contest" />
 
-If `utime` moves, even <Try on="contest" do="anonymous">into an anonymous struct</Try>, the time is still right. If it is <Try on="contest" do="rename">renamed</Try> or put <Try on="contest" do="inner">inside a named struct</Try>, the program doesn't load. Three kinds of change can give a wrong result without an error:
+If `utime` moves, even <Try on="contest" do="anonymous">into an anonymous struct</Try>, the time is still right. If it is <Try on="contest" do="rename">renamed</Try> or put <Try on="contest" do="inner">inside a named struct</Try>, the program doesn't load. Other changes can give a wrong result without an error:
 
 - **A narrower type.** With <Try on="contest" do="narrow">an `unsigned int`</Try>, the program still reads 8 bytes, which include the next member. If <Try on="contest" do="lucky">padding follows instead</Try>, the result is right as long as the padding is zero.
 - **A bit-field.** If <Try on="contest" do="bits">four of its bits become flags</Try>, the program reads them as the lowest bits of the word, and the result is 16 times too large.
@@ -75,7 +75,7 @@ The usual macro, `BPF_CORE_READ(t, utime)`, relocates only the offset and always
 
 ## Offsets in four kernels
 
-A table of offsets for each kernel version can't replace BTF, because builds of one version differ. The table shows four of one program's offsets, two in `task_struct` and one each in `mm_struct` and `inode`:
+A list of offsets for each kernel version can't replace BTF, because builds of one version differ. The table shows the offsets of `tgid` and `comm` in `task_struct`, `total_vm` in `mm_struct` and `i_ino` in `inode`. A and B are two builds of 6.18.44.
 
 | | 6.8 | 6.18.44 A | 6.18.44 B | 7.4 |
 | --- | ---: | ---: | ---: | ---: |
@@ -84,9 +84,9 @@ A table of offsets for each kernel version can't replace BTF, because builds of 
 | `total_vm` | 264 | 368 | 368 | 608 |
 | `i_ino` | 80 | 64 | 64 | 64 |
 
-Between A and B, two builds of 6.18.44, `tgid` differs by 16 bytes. `task_struct` in 7.4 has 91 `#if` lines, most of them around members that only some configurations have. Each member that is compiled in can move everything after it. BTF is generated from the finished build.
+Between A and B, `tgid` moves by 16 bytes. `task_struct` in 7.4 has 91 `#if` lines, most of them around members that only some configurations have. Each member that is compiled in can move everything after it. BTF is generated from the finished build.
 
-Before kernels carried BTF, tools such as BCC compiled their programs on every machine, with a compiler and [that kernel's headers](https://github.com/iovisor/bcc/blob/v0.31.0/INSTALL.md) on each.
+Before kernels carried BTF, tools such as BCC compiled their programs on the machine they ran on, which needed a compiler and [its kernel's headers](https://github.com/iovisor/bcc/blob/v0.31.0/INSTALL.md).
 
 <details>
 <summary>Where the four columns come from</summary>
@@ -107,11 +107,11 @@ The access time of a file was `i_atime` up to Linux 6.6 and `__i_atime` from 6.7
 
 <Listing id="atime" file="btf-and-core-experiments/atime.bpf.c" lines="10-25" name="atime.bpf.c, run on 6.18 and on made-up inodes of all three kinds" />
 
-libbpf ignores <Try on="atime" do="11-12">whatever follows `___`</Try> in a struct's name, so all three are looked up as the kernel's `struct inode`. Each declares only one member. The compiler places it at byte 0, and on 6.18 libbpf writes 88.<Side>Only the old shapes have to be written by hand. For one kernel, `bpftool btf dump` writes `vmlinux.h`, a header with every type it has. A plain `p->field`, outside these macros, gets a relocation only if its struct is marked `preserve_access_index`, as all of them are in `vmlinux.h`.</Side>
+libbpf ignores <Try on="atime" do="11-12">whatever follows `___`</Try> in a struct's name, so all three are looked up as the kernel's `struct inode`. Each declares only one member, which the compiler places at byte 0. On 6.18 libbpf replaces the 0 with 88.<Side>Only the old shapes have to be written by hand. For one kernel, `bpftool btf dump` writes `vmlinux.h`, a header with every type it has. A plain `p->field`, outside these macros, gets a relocation only if its struct is marked `preserve_access_index`, as all of them are in `vmlinux.h`.</Side>
 
-<Try on="atime" do="20">`bpf_core_field_exists()`</Try> is also a relocation, resolved to 1 or 0. If an offset can't be found, libbpf replaces the instruction that needs it with a call to a function that doesn't exist.
+<Try on="atime" do="20">`bpf_core_field_exists()`</Try> is also a relocation, resolved to 1 or 0. If an offset can't be found, libbpf replaces the instruction that needs it with a call to a nonexistent function.
 
-The [verifier](/systems/operating-systems/ebpf/verifier) rejects such a call only if the program can reach it. Here a test of a constant comes first, so the verifier never examines the call. Without the test, the call stops the program after a rename.
+The [verifier](/systems/operating-systems/ebpf/verifier) rejects such a call only if the program can reach it. Here the call comes after a test of the constant 0, so the verifier never examines it. Without the test, a rename keeps the program from loading.
 
 <span id="what-no-loader-can-check"></span>
 
@@ -119,9 +119,9 @@ The [verifier](/systems/operating-systems/ebpf/verifier) rejects such a call onl
 
 BTF has names, types and offsets, but no units. In 2017 Linux changed the unit of a task's `utime`, its CPU time in user mode. With the default configuration it counted timer ticks in 4.10, and it counts nanoseconds from 4.11 on.<Side>Kernels that old carry no BTF. The option to build it came with 5.2, but libbpf also accepts [a file](https://github.com/torvalds/linux/blob/v7.4/tools/lib/bpf/libbpf.h#L170) with BTF made for an older kernel.</Side>
 
-On a 64-bit machine it is an unsigned 8-byte integer in both. [The line that adds to it](https://github.com/torvalds/linux/blob/v4.11/kernel/sched/cputime.c#L125), `p->utime += cputime;`, is also the same. Only the value that its caller passes went from one tick to `TICK_NSEC`.
+On a 64-bit machine it is an unsigned 8-byte integer in both. [The line that adds to it](https://github.com/torvalds/linux/blob/v4.11/kernel/sched/cputime.c#L125), `p->utime += cputime;`, is also the same. Only the value that its caller passes changed, from one tick to `TICK_NSEC`.
 
-A program for both sides of such a change needs the kernel's version, which libbpf [can also fill in](https://github.com/torvalds/linux/blob/v7.4/tools/lib/bpf/libbpf.c#L9492), as `LINUX_KERNEL_VERSION`. For `utime` it also needs a build option, because a 4.10 kernel built with `CONFIG_VIRT_CPU_ACCOUNTING_GEN` [already kept nanoseconds](https://github.com/torvalds/linux/blob/v4.10/include/asm-generic/cputime.h). libbpf can supply that if it finds [the kernel's configuration](https://github.com/torvalds/linux/blob/v7.4/tools/lib/bpf/libbpf.c#L2398) in `/boot` or `/proc/config.gz`.
+A program that has to run on kernels from before and after such a change needs the kernel's version, which libbpf [can also fill in](https://github.com/torvalds/linux/blob/v7.4/tools/lib/bpf/libbpf.c#L9492), as `LINUX_KERNEL_VERSION`. For `utime` it also needs a build option, because a 4.10 kernel built with `CONFIG_VIRT_CPU_ACCOUNTING_GEN` [already kept nanoseconds](https://github.com/torvalds/linux/blob/v4.10/include/asm-generic/cputime.h). libbpf can supply that if it finds [the kernel's configuration](https://github.com/torvalds/linux/blob/v7.4/tools/lib/bpf/libbpf.c#L2398) in `/boot` or `/proc/config.gz`.
 
 A rename makes such a change detectable. In 5.14 `state`, which says whether a task is running, shrank from a `long` to an `unsigned int` and became `__state`. A compiled program that reads `state` doesn't load there, and the message names the field.
 
@@ -138,7 +138,7 @@ A BPF program can call functions in the kernel in two ways:
 85 10 00 00 ff ff ff ff     call bpf_task_from_pid
 ```
 
-The first is a **helper**. Helper number 5 returns the time on every kernel that has it, and the number is [part of the stable interface](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst). A helper can therefore never be removed, and the kernel has stopped adding them: Linux 6.8 had 211, and 7.4 has the same 211.
+The first is a **helper**. Helper number 5 returns the time on every kernel that has it, because the numbers are [part of the stable interface](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst). A helper can therefore never be removed, and the kernel has stopped adding them. Linux 7.4 has the same 211 as 6.8.
 
 New functions [are **kfuncs**](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst), like the second one. The −1 is a placeholder. libbpf finds `bpf_task_from_pid` in the kernel's BTF and writes in the number it has there, 65030 on the kernel tested.<Side>It also turns the `10` into `20`, which marks the call as one to a kfunc.</Side> It then compares the prototypes, and rejects the program if the arguments or the result are of another kind.
 
@@ -149,7 +149,7 @@ As with fields, a change of meaning isn't detected if the name and the arguments
 <details>
 <summary>How the figure was checked</summary>
 
-The figure parses the struct, lays it out and follows libbpf's rules in the page. [A script](btf-and-core-experiments/contest.sh) ran its 11 prepared kernels and 500 random ones for real. gcc laid out each struct and filled it, libbpf 1.7 patched [both programs](btf-and-core-experiments/reader.bpf.c) with that struct's BTF, and Linux 6.18 ran those that it accepted. The figure gives the same offsets, sizes, shifts, rejections and values for all 511.
+The figure lays out the struct and follows libbpf's rules in the page. [A script](btf-and-core-experiments/contest.sh) tested it on its 11 prepared structs and 500 random ones. gcc laid out each struct and filled it, libbpf 1.7 patched [both programs](btf-and-core-experiments/reader.bpf.c) with that struct's BTF, and Linux 6.18 ran those that it accepted. The figure gives the same offsets, sizes, shifts, rejections and values for all 511.
 
 Values other than `utime` are made up, padding is zero, and the layout is that of 64-bit x86. The two calls are in [`calls.bpf.c`](btf-and-core-experiments/calls.bpf.c).
 
