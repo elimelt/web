@@ -1,5 +1,5 @@
 // A still: Y above the plane of all functions of X, its projection
-// m(X) straight below it, and another guess g(X) elsewhere in the plane.
+// m(X) straight below it, and another prediction g(X) elsewhere in the plane.
 
 const O = [66, 160], M = [214, 146], T = [214, 26], G = [292, 126];
 const p = ([x, y]: number[]): string => `${x} ${y}`;
