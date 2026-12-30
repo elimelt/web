@@ -148,7 +148,7 @@ def summary(left, acks, window):
 if __name__ == "__main__":
     out = {"kernel": platform.release(), "windows": {}, "runs": {}}
     try:
-        for w in (3, 6, 10, 16, 30):
+        for w in (3, 6, 10, 14, 16, 30):
             runs = [run(w) for _ in range(REPEATS)]
             out["windows"][w] = [summary(*r, w) for r in runs]
             if w == 10:
@@ -156,10 +156,11 @@ if __name__ == "__main__":
         runs = [run(10, every=False) for _ in range(REPEATS)]
         out["default_acks"] = [summary(*r, 10) for r in runs]
         out["runs"]["default_acks"] = {"left": runs[0][0][-120:], "acks": runs[0][1][-60:]}
-        for name, args in (("halve", ("--halve-at", 0.3)), ("hold", ("--hold-at", 0.3, "--hold", 0.006))):
+        hold = ("--hold-at", 0.3, "--hold", 0.006)
+        for name, w, args in (("halve", 10, ("--halve-at", 0.3)), ("hold", 10, hold), ("hold_14", 14, hold)):
             out["runs"][name] = []
             for _ in range(REPEATS):
-                left, acks = run(10, wire_args=args)
+                left, acks = run(w, wire_args=args)
                 out["runs"][name].append({"left": [x for x in left if 270 < x[0] < 400], "acks": [x for x in acks if 270 < x[0] < 400]})
     finally:
         clean()
