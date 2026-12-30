@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Why 16 rows cost a CPU only twice the time of one, how to compute the least time a kernel or a serving step can take, and how far real systems stay above it.
+description: "Lower bounds on running time from arithmetic, memory bandwidth and network, for a matrix product on a CPU, a kernel on an H100 (the roofline model) and one serving step of Llama 2 70B, compared with measured programs and serving systems."
 sources:
   - title: "Roofline: An Insightful Visual Performance Model for Multicore Architectures (Williams, Waterman, Patterson, CACM 2009)"
     url: https://dl.acm.org/doi/10.1145/1498765.1498785
@@ -31,35 +31,41 @@ sources:
     type: docs
 ---
 
-A four-core CPU multiplies one row of numbers by a 1 GiB matrix in 24 ms. How long will 16 rows take? Make a guess. A server that answers 16 people at once faces the same question: the matrix is part of the model, and the next word of each answer adds a row.
+Multiplying one row of numbers by a 1 GiB matrix takes a four-core CPU 24 ms, and multiplying 16 rows takes 46 ms. Most of the time for one row is spent reading the matrix from memory, and 16 rows share that read. A language model server that answers 16 requests at once relies on this: the matrix is part of the model, and the next token of each answer adds a row.
+
+The figure compares hand-written code and NumPy with the least possible time on this machine.
 
 <RowsTime id="rows" />
 
-## Sixteen rows
+<span id="sixteen-rows"></span>
 
-Sixteen rows are 16 times the arithmetic, yet <Try on="rows" do="hand">the hand-written code</Try> did them in 46 ms, about twice the time of one.
+## One matrix read for all rows
 
-The single row was never held up by its arithmetic. Half a billion multiplications and additions are 0.6 ms of work for a machine that can do 888 billion a second. The rest of the 24 ms went into fetching the matrix from memory. Sixteen rows need it fetched only once, if each piece of it is used for all of them before the next arrives.
+One row takes half a billion multiplications and additions, or 0.6 ms on a machine that can do 888 billion a second. The rest of the 24 ms goes into reading the matrix. The rows share this read if each piece of the matrix is used for all of them before the next arrives, as in <Try on="rows" do="hand">the hand-written code</Try>.
 
-NumPy needed 26 ms for one row of the same product and 143 for two. Sharing the matrix can't explain that. Is it the library's fault or the machine's? To tell, we need the least time that any program could take.
+NumPy needed 26 ms for one row of the same product and 143 for two, which sharing the read doesn't explain.
 
-## The floor
+<span id="the-floor"></span>
 
-A product takes a known number of arithmetic operations (FLOP) and has to move a known number of bytes. A processor can do both at once, so in the best case the two overlap completely, and the slower one alone sets the time.
+## Lower bound on time
 
-<Listing id="code" file="performance-modeling/floor.py" lines="11-28" name="floor.py, which computes every floor on this page" />
+A matrix product takes a known number of arithmetic operations (FLOP) and moves a known number of bytes. In the best case the two overlap completely, and the slower one sets the time.
 
-For 16 rows on the CPU, the arithmetic takes 10 ms and the moving 21, so <Try on="code" do="27">the floor</Try> is 21 ms. <Try on="rows" do="floor">The floor stays there</Try> up to 35 rows, where the arithmetic takes 21 ms as well. From then on the arithmetic sets it, and 1,024 rows need at least 619 ms.
+<Listing id="code" file="performance-modeling/floor.py" lines="11-28" name="floor.py, which computes every lower bound on this page" />
 
-Below 35 rows, only fewer bytes or faster memory lower the floor. Above 35, only fewer or faster operations do.
+For 16 rows on the CPU, the arithmetic takes 10 ms and the memory traffic 21, so <Try on="code" do="27">the lower bound</Try> is 21 ms. <Try on="rows" do="floor">It stays there</Try> up to 35 rows, where the arithmetic takes 21 ms as well. Beyond that the arithmetic sets it, and 1,024 rows need at least 619 ms.
 
-Both peaks have to be measured, and [[systems/performance/microbenchmarks/bandwidth|the bandwidth is easy to get wrong]]. On this machine a loop that reads numbers, changes them and writes them back moved 78 GB/s, reads and writes counted together. A loop that only reads got 51. A product mostly reads, so its floor uses the 51. The 78 would promise 14 ms, although reading the matrix alone takes 21.
+Below 35 rows the product is memory-bound: only fewer bytes or faster memory lower the bound. Above 35 it is compute-bound, and only fewer or faster operations do.
 
-The hand-written code needed 46 ms, not 21. Too little overlap can't be the whole reason, because reading and arithmetic one after the other would take 31. In a simpler test loop, even a little arithmetic between the reads made the reads themselves slower. These runs don't show why.
+Both peak rates have to be measured, and [[systems/performance/microbenchmarks/bandwidth|the bandwidth depends on the access pattern]]. On this machine a loop that reads numbers, changes them and writes them back moved 78 GB/s in both directions together. A loop that only reads got 51, and the bound uses this, because a product mostly reads. With 78 the bound would be 14 ms, although reading the matrix alone takes 21.
 
-## What the library was doing
+The hand-written code needed 46 ms. Incomplete overlap can't be the whole reason, because reading and arithmetic one after the other would take 31. In a simpler test loop, even a little arithmetic slowed the reads. These runs don't show why.
 
-For 2, 4 and 8 rows NumPy took 143, 140 and 136 ms, and the floor for all three is 21. Since the time doesn't grow with the rows, it goes into something done once for each call. To find out what, [[systems/performance/profiling-tracing-flame-graphs|stop the program at random moments]] and note which function it is in:
+<span id="what-the-library-was-doing"></span>
+
+## Matrix copying in OpenBLAS
+
+For 2, 4 and 8 rows NumPy took 143, 140 and 136 ms, and the bound for all three is 21. The time doesn't grow with the rows, so most of it is a fixed cost per call. [[systems/performance/profiling-tracing-flame-graphs|Sampling the call stack]] at random moments shows which function was running:
 
 | Rows | Copying the matrix | Multiplying | Another routine |
 | --- | --- | --- | --- |
@@ -68,46 +74,51 @@ For 2, 4 and 8 rows NumPy took 143, 140 and 136 ms, and the floor for all three 
 | 16 | 25 of 30 | 5 of 30 | 0 |
 | 1,024 | 1 of 30 | 29 of 30 | 0 |
 
-NumPy hands the product to a library, OpenBLAS. Before multiplying, the library [copies the matrix](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/driver/level3/level3.c#L345), block by block, into the order in which its innermost loop reads fastest. It does so on every call. Over 1,024 rows the copy pays for itself, and for two it is <Try on="rows" do="numpy">nearly all of the time</Try>. A single row goes to a routine that reads the matrix where it lies.<Side>The samples come from one thread and a 256 MiB matrix. They leave open why the copy is so slow: reading 1 GiB should take 21 ms, and the copy takes about 140.</Side>
+NumPy uses the library OpenBLAS for the product. Every call first [copies the matrix](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/driver/level3/level3.c#L345), block by block, into the order in which its innermost loop reads fastest. That takes little of the time for 1,024 rows and <Try on="rows" do="numpy">nearly all of it</Try> for two. A single row goes to a routine that reads the matrix in place.<Side>The samples come from one thread and a 256 MiB matrix. They leave open why the copy is so slow: reading 1 GiB should take 21 ms, and the copy takes about 140.</Side>
 
-The hand-written code doesn't copy, because its matrix was put in the right order beforehand. A model's weights are the same on every call, so a server can do that once, when it loads them.<Side>This code has a jump of its own, from 46 to 118 ms at 32 rows. The rows alone then fill the 2 MiB cache of a core, so they probably have to be fetched again for each strip of the matrix.</Side>
+The matrix for the hand-written code was put in the right order beforehand. A server can do this once, when it loads the weights.<Side>The hand-written code goes from 46 to 118 ms at 32 rows. The rows alone then fill the 2 MiB cache of a core, so they probably have to be fetched again for each strip of the matrix.</Side>
 
 <a id="matrix-multiplication-and-the-batch-dimension"></a>
 <a id="the-h100"></a>
+<span id="the-same-matrix-on-an-h100"></span>
 
-## The same matrix on an H100
+## Roofline of an H100
 
-An H100 (the SXM module) does [989 trillion operations a second](https://www.nvidia.com/en-us/data-center/h100/) on 16-bit numbers and reads 3.35 TB/s from its memory. Compared with the CPU, it gains far more in arithmetic than in bandwidth, so 17 times more arithmetic fits into the time it takes to fetch a byte. A row now stands for one token, a word or part of one.<Side>NVIDIA lists 1,979 trillion, for matrices in which half the numbers are zero in a fixed pattern. Dense ones get half. Nothing here ran on a GPU: these are floors from the maker's peaks.</Side>
+An H100 (the SXM module) does [989 trillion operations a second](https://www.nvidia.com/en-us/data-center/h100/) on 16-bit numbers and reads 3.35 TB/s from its memory. In the time it takes to read a byte, it can do 17 times as many operations as the CPU.<Side>NVIDIA lists 1,979 trillion, for matrices in which half the numbers are zero in a fixed pattern. Dense ones get half. Nothing here ran on a GPU: these are lower bounds from the maker's peak rates.</Side>
 
-The dots below are the runs from the first figure, with their speed as the height. The further right a run stands, the more operations it does for each byte it moves. That ratio is its *intensity*. Memory limits a machine along the slope and arithmetic along the flat top, hence the name [roofline](https://dl.acm.org/doi/10.1145/1498765.1498785).
-
-The large point is one 8192 × 8192 matrix of Llama 2 70B on the H100. How many tokens can it multiply before one more costs noticeably more time?
+The [roofline model](https://dl.acm.org/doi/10.1145/1498765.1498785) plots the highest attainable speed against *intensity*, the number of operations per byte moved. Memory bandwidth limits the machine along the slope and arithmetic along the flat top. The small marks are the CPU runs from the first figure. The large point is an 8192 × 8192 matrix of Llama 2 70B on the H100, with one row per token.
 
 <RooflineTilt id="roof" />
 
-<Try on="roof" do="1">One token</Try> takes at least 40.1 µs and <Try on="roof" do="256">256 tokens</Try> 42.6. The slope ends at 318 tokens, and after that the time grows with the batch: <Try on="roof" do="1024">1,024 tokens</Try> need 139 µs. A single token uses less than 1% of the arithmetic units' time, and this is why servers [collect requests into batches](/ml/serving-systems/batching).
+<Try on="roof" do="1">One token</Try> takes at least 40.1 µs and <Try on="roof" do="256">256 tokens</Try> 42.6. Beyond 318 tokens the time grows with the batch, to 139 µs for <Try on="roof" do="1024">1,024 tokens</Try>. A single token uses less than 1% of the arithmetic units' time, which is why servers [collect requests into batches](/ml/serving-systems/batching).
 
-For a large matrix with $S$ bytes per number and $M$ rows, the intensity is about $2M/S$. It rises with the batch because all rows share one matrix. Attention also reads [keys and values that were stored](/ml/serving-systems/memory-management) for every earlier token, and those usually belong to a single request. There more requests bring more bytes along with more work, and the intensity [stays where it is](/ml/serving-systems/attention-kernels).
+For a large matrix with $S$ bytes per number and $M$ rows, the intensity is about $2M/S$. It rises with the batch because all rows share one matrix. In attention, each request usually has its own [stored keys and values](/ml/serving-systems/memory-management) to read. More requests then add bytes as well as operations, and the intensity [stays the same](/ml/serving-systems/attention-kernels).
 
-## A whole step at once
+<span id="a-whole-step-at-once"></span>
 
-The same comparison works for a whole pass through a model, with the network as a third limit. Eight A100s serve Llama 2 70B, each holding an eighth of every matrix. One step, as modelled in the [NanoFlow paper](https://www.usenix.org/conference/osdi25/presentation/zhu-kan), needs:
+## Lower bound for a serving step
 
-- Memory: to read all 80 GB of each GPU once, at 2 TB/s. Weights fill 17.5 GB, and stored keys and values the rest.
-- Arithmetic: to do two operations per parameter for each token. The authors measured 280 trillion a second per GPU.
-- Network: to add up the GPUs' partial results, twice in every layer. When the pieces go around a ring, the eight GPUs together send [14 times the size of the result](/ml/training-systems/distributed-training#gradient-allreduce-parameter-server-and-ring).
+A whole pass through a model has the network as a third limit. The example, from the [NanoFlow paper](https://www.usenix.org/conference/osdi25/presentation/zhu-kan), is Llama 2 70B on eight A100s, each holding an eighth of every matrix. One step needs:
+
+- **Memory:** to read all 80 GB of each GPU once, at 2 TB/s. Weights fill 17.5 GB, and stored keys and values the rest.
+- **Arithmetic:** to do two operations per parameter for each token. The authors measured 280 trillion a second per GPU.
+- **Network:** to add up the GPUs' partial results, twice in every layer. When the pieces go around a ring, the eight GPUs together send [14 times the size of the result](/ml/training-systems/distributed-training#gradient-allreduce-parameter-server-and-ring).
+
+The step takes at least as long as the slowest of the three.
 
 <StepFloor id="step" />
 
-The highest line is the floor. With <Try on="step" do="256">256 tokens</Try> that is memory, at 40 ms, and arithmetic needs only 16. With <Try on="step" do="2048">2,048</Try> it is arithmetic, at 128. According to the paper, 256 is the most that fits with ordinary attention, and 2,048 with [grouped-query attention](/ml/serving-systems/memory-management#kv-cache-sizing), whose stored keys and values are several times smaller.
+With <Try on="step" do="256">256 tokens</Try> that is memory, at 40 ms. Arithmetic needs only 16. With <Try on="step" do="2048">2,048</Try> it is arithmetic, at 128. According to the paper, 256 is the most that fits with ordinary attention, and 2,048 with [grouped-query attention](/ml/serving-systems/memory-management#kv-cache-sizing), whose stored keys and values are several times smaller.
 
-Up to 640 tokens a larger batch doesn't raise the floor. Beyond that the rate stays at 2,000 tokens a second for each GPU. Raising this ceiling takes faster arithmetic, or fewer parameters used per token, as in a [mixture of experts](/ml/serving-systems/mixture-of-experts).
+Up to 640 tokens a larger batch doesn't raise the bound. Beyond that the rate stays at 2,000 tokens a second for each GPU, a ceiling that rises only with faster arithmetic, or fewer parameters used per token, as in a [mixture of experts](/ml/serving-systems/mixture-of-experts).
 
-Now <Try on="step" do="2048 card">put each GPU in a machine of its own</Try>, with one 25 GB/s network card in place of NVLink, the direct links inside a machine. With 2,048 tokens the step takes at least 376 ms. A different batch doesn't help, because the network's time and the arithmetic's both grow with it. This is why a matrix is [split across GPUs that NVLink joins](/ml/training-systems/parallelism), usually the eight of one machine, and seldom across the [ordinary network](/ml/gpu-programming/gpu-interconnects#what-a-hop-costs).
+If <Try on="step" do="2048 card">each GPU is in a machine of its own</Try>, one 25 GB/s network card replaces NVLink, the direct links inside a machine, and the step with 2,048 tokens takes at least 376 ms. A different batch size doesn't help, because network and arithmetic time both grow with it. A matrix is therefore [split across GPUs that NVLink joins](/ml/training-systems/parallelism), usually the eight of one machine, and seldom across the [ordinary network](/ml/gpu-programming/gpu-interconnects#what-a-hop-costs).
 
-## How far real systems get
+<span id="how-far-real-systems-get"></span>
 
-NanoFlow's authors compared four systems with that ceiling, all with the work available up front:<Side>They put the ceiling at 1,857 tokens a second for each GPU. The inputs they state give 2,000, and the paper doesn't explain the difference.</Side>
+## Measured systems and the bound
+
+NanoFlow's authors compared four systems with that ceiling, with all requests available from the start:<Side>They put the ceiling at 1,857 tokens a second for each GPU. The inputs they state give 2,000, and the paper doesn't explain the difference.</Side>
 
 | System | Share of the ceiling |
 | --- | --- |
@@ -116,28 +127,28 @@ NanoFlow's authors compared four systems with that ceiling, all with the work av
 | TensorRT-LLM | 37.8% |
 | NanoFlow, best case | 68.5% |
 
-Part of the gap is waiting. A GPU mostly runs one operation at a time, and each has its own bottleneck: attention keeps the memory busy, the large products the arithmetic units, and an exchange between GPUs leaves both idle. NanoFlow splits the batch in pieces, so that one can read while another computes and a third is on the network.
+Part of the gap is idle time. A GPU mostly runs one operation at a time: attention is limited by memory, the large products by arithmetic, and an exchange between GPUs leaves both idle. NanoFlow splits the batch in pieces that use memory, arithmetic and network at the same time.
 
-With 2,048 tokens, one operation after another takes about 190 ms where the floor is 128, or 67% of the ceiling. With 256 tokens it comes to 31%. Neither explains 22%, and the totals don't show what else was lost.
+One operation after another reaches 67% of the ceiling with 2,048 tokens (about 190 ms) and 31% with 256. Neither explains 22%, and the totals don't show what else was lost.
 
-The floor assumes that memory is full, and it leaves out the arithmetic of attention, the time between operations and how long any one request waits. So it can't say how fast a system will be, only which resource to look at first and how much there could be to gain.
+The bound assumes that memory is full, and leaves out attention's arithmetic, the time between operations and the latency of any one request. It gives the limiting resource and the largest possible gain, but doesn't predict a system's speed.
 
 <details>
 <summary>How this was measured</summary>
 
-**Machine.** A virtual machine on a shared cloud host in December 2026: 4 cores of an Intel Xeon with AVX-512, 48 KiB of L1 and 2 MiB of L2 cache per core, 15 GiB of memory, Linux 6.18, GCC 13.3, NumPy 2.5.3 with OpenBLAS 0.3.34. The samples of what the library was doing were taken later, with NumPy 2.6.0. All four threads were used unless the text says otherwise. Other tenants disturb the runs: the seven runs of the arithmetic peak went from 566 to 900 billion operations a second. Points are medians of seven, thin lines run from the fastest to the slowest.
+**Machine.** A virtual machine on a shared cloud host in December 2026: 4 cores of an Intel Xeon with AVX-512, 48 KiB of L1 and 2 MiB of L2 cache per core, 15 GiB of memory, Linux 6.18, GCC 13.3, NumPy 2.5.3 with OpenBLAS 0.3.34. The stack samples were taken later, with NumPy 2.6.0. All four threads were used unless the text says otherwise. Other tenants disturb the runs: the seven runs of the arithmetic peak went from 566 to 900 billion operations a second. Points are medians of seven, and thin lines run from the fastest to the slowest.
 
-**Peaks.** Arithmetic is 16 independent chains of fused multiply-adds per core on 32-bit numbers. The two bandwidths in the text are for main memory. From a core's own caches the reading loop got 1,303 GB/s (L1) and 655 (L2). A measured peak can be too low: on a single core the reading loop gave a floor of 88 ms, and the hand-written product took 79.
+**Peak rates.** Arithmetic is 16 independent chains of fused multiply-adds per core on 32-bit numbers. The two bandwidths in the text are for main memory. From a core's own caches the reading loop got 1,303 GB/s (L1) and 655 (L2). A measured peak can be too low: on a single core the reading loop gave a bound of 88 ms, and the hand-written product took 79.
 
 One core alone read 12 GB/s from main memory, a quarter of what four did. A core can [[systems/performance/microbenchmarks/mlp|wait for only so many cache lines at a time]], which [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis) turns into a limit on its bandwidth.
 
-**Loop with adjustable arithmetic.** It loads a number, applies $K$ multiply-adds and stores it, for $K$ from 1 to 1,024 over 2 GiB. It balances at 11 FLOP per byte, with its own 78 GB/s. The figure's 17 comes from the reading loop's 51. It ran at 95% of its limit at 128 FLOP per byte and at 60% near balance, at 8, about what it would reach if reading and arithmetic took turns. At 1 it got 76%, although taking turns would still have given 92%.
+**Loop with adjustable arithmetic.** It loads a number, applies $K$ multiply-adds and stores it, for $K$ from 1 to 1,024 over 2 GiB. With its own 78 GB/s, reading and arithmetic balance at 11 FLOP per byte. The figure's 17 comes from the reading loop's 51. The loop ran at 95% of its limit at 128 FLOP per byte and at 60% near balance, at 8, about what it would reach if reading and arithmetic took turns. At 1 it got 76%, although taking turns would still have given 92%.
 
 **Products.** 32-bit numbers, a 16,384 × 16,384 matrix. The hand-written code was made for up to 64 rows.
 
 **One operation after another.** This sum was not measured. With 2,048 tokens, the products take 128 ms, reading the keys and values 31, and the exchanges 31. With 256 tokens it is 16 + 31 + 4 = 51 ms.
 
-**Run it yourself.** [`run.sh`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/performance-modeling/run.sh) repeats all of it in about 15 minutes on a quiet machine. `openblas_stacks.py` takes the samples, `floor.py` computes the floors and `test_floor.py` checks them. [Scripts and raw results](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/performance-modeling)
+**Scripts.** [`run.sh`](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/performance-modeling/run.sh) repeats all of it in about 15 minutes on a quiet machine. `openblas_stacks.py` takes the samples, `floor.py` computes the bounds and `test_floor.py` checks them. [Scripts and raw results](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/performance-modeling)
 
 </details>
 

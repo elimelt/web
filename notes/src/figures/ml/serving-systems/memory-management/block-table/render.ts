@@ -1,4 +1,4 @@
-// A still drawing: one request's K,V in order, and the blocks that hold them.
+// A still drawing: one request's KV cache in order, and the blocks that hold them.
 
 export const BLOCK = 16;
 /** The request drawn: a prompt of 24 tokens and 17 tokens of answer so far. */
@@ -46,7 +46,7 @@ export function render(): string {
   const at = X1 + (PROMPT / BLOCK) * W;
   const label = `A request's prompt is tokens 0 to ${PROMPT - 1} and its answer so far tokens ${PROMPT} to ${LENGTH - 1}. Tokens 0 to 15 are in block 2, tokens 16 to 31 in block 5, and tokens 32 to 40 in block 0, which has room for 7 more. Block 6 is free; the others belong to other requests.`;
   return `<svg class="bt-svg" viewBox="0 0 ${2 * X0 + SLOTS * W} ${LOW + H + 40}" role="img" aria-label="${label}">
-${text(X0, 12, `One request, ${LENGTH} tokens. Its table: [${TABLE.join(", ")}]`, " bt-left")}
+${text(X0, 12, `One request of ${LENGTH} tokens. Block table: [${TABLE.join(", ")}]`, " bt-left")}
 ${text(at - 5, TOP - 7, `prompt, 0–${PROMPT - 1}`, " bt-right")}${text(at + 5, TOP - 7, `answer, ${PROMPT}–${LENGTH - 1}`, " bt-left")}${own}${wires}${slots}
-${text(X0, LOW + H + 34, "Blocks of memory. Other requests have 1, 3, 4 and 7.", " bt-left")}</svg>`;
+${text(X0, LOW + H + 34, "Memory blocks. 1, 3, 4 and 7 belong to other requests.", " bt-left")}</svg>`;
 }

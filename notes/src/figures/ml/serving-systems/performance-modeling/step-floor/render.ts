@@ -49,7 +49,7 @@ export function lines(which: string, tokens: number, link: Link): string {
 const draw = (l: Layout): string =>
   svg(
     l,
-    "Memory takes 40 ms whatever the batch. Arithmetic grows with the batch and passes memory at 640 tokens. The network stays at a quarter of the arithmetic over NVLink, and is three times the arithmetic over a network card.",
+    "Memory takes 40 ms at every batch size. Arithmetic grows with the batch and passes memory at 640 tokens. The network stays at a quarter of the arithmetic over NVLink, and is three times the arithmetic over a network card.",
     `${axes(l, x(l), y(l), [[0, "0"], [640, "640"], [1280, "1,280"], [1920, "1,920"], [2560, "2,560"]], [[0, "0 ms"], [50, "50"], [100, "100"], [150, "150"], [200, "200"]], "tokens in the batch")}<g class="lines" data-layout="${l.name}">${lines(l.name, TOKENS, "nvlink")}</g>`,
   );
 
