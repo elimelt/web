@@ -74,13 +74,13 @@ export function marksHtml(kind: Ticket, s: Sample): string {
   const near = `<span class="tk-mark" style="left:${LEFT(px)};top:${TOP(y(u))}"><i>u</i> = ${kind === "plain" ? "<i>t</i>" : "<i>w</i> · <i>t</i>"}</span>`;
   if (kind === "plain" || 1 / s.t >= 2 ** DOUBLINGS) return near;
   // The words go to whichever side has room and few kept records.
-  return `${near}<span class="tk-sure${across(1 / s.t) < WIDTH * 0.6 ? " tk-right" : ""}" style="left:${LEFT(across(1 / s.t))}"><span>from ${count(Math.ceil(1 / s.t))} views<br>all stay</span></span>`;
+  return `${near}<span class="tk-sure${across(1 / s.t) < WIDTH * 0.6 ? " tk-right" : ""}" style="left:${LEFT(across(1 / s.t))}"><span>from ${count(Math.ceil(1 / s.t))} views<br>all kept</span></span>`;
 }
 
 export function readHtml(kind: Ticket, k: number, s: Sample): string {
   const off = Math.round((s.estimate / VIEWS - 1) * 100);
   const how = off === 0 ? "within 1% of" : `${Math.abs(off)}% ${off < 0 ? "below" : "above"}`;
-  return `<i>t</i> is 1/${odds(s.t)}. The ${count(k)} kept records say <b>${count(Math.round(s.estimate))}</b> views, ${how} the true ${count(VIEWS)}.`;
+  return `<i>t</i> is 1/${odds(s.t)}. The estimate from ${count(k)} kept records is <b>${count(Math.round(s.estimate))}</b> views, ${how} the true ${count(VIEWS)}.`;
 }
 
 export const split = (s: Sample, kind: Ticket): { lucky: number[]; sure: number[] } => {
@@ -100,7 +100,7 @@ export function render(): string {
   const radio = (value: Ticket, words: string) => `<label><input type="radio" name="ticket" value="${value}"${value === kind ? " checked" : ""} disabled><span>${words}</span></label>`;
   return `<div class="tk-bar"><span class="tk-pick" role="radiogroup" aria-label="Ticket"><span class="tk-name">ticket =</span>${radio("plain", "<i>u</i>")}${radio("weighted", "<i>u</i> / <i>w</i>")}</span><button type="button" name="again" disabled>New random numbers</button><label class="tk-size"><span>keep</span><input type="range" name="size" min="0" max="${STOPS.length - 1}" step="1" value="${STOPS.indexOf(START)}" aria-label="Records kept" aria-valuetext="${START}" disabled><output name="k">${START}</output></label></div>
 <p class="tk-axis">random number <i>u</i> (both scales are logarithmic)</p>
-<div class="tk-frame"><div class="tk-ys" aria-hidden="true">${ys}</div><div class="tk-plot" data-part="plot"><svg viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="none" role="img" aria-label="${count(N)} records by views and random number, with the cut-off as a line. Records under the line are kept."><path class="tk-all" data-part="all" d="${dotsPath(d)}"/><path class="tk-line-back" data-part="back" d="${linePath(kind, s.t)}"/><path class="tk-lucky" data-part="lucky" d="${keptPath(d, lucky)}"/><path class="tk-certain" data-part="sure" d="${keptPath(d, sure)}"/><path class="tk-line" data-part="line" d="${linePath(kind, s.t)}"/></svg><div data-part="marks">${marksHtml(kind, s)}</div></div></div>
+<div class="tk-frame"><div class="tk-ys" aria-hidden="true">${ys}</div><div class="tk-plot" data-part="plot"><svg viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="none" role="img" aria-label="${count(N)} records by views and random number, with the threshold as a line. Records under the line are kept."><path class="tk-all" data-part="all" d="${dotsPath(d)}"/><path class="tk-line-back" data-part="back" d="${linePath(kind, s.t)}"/><path class="tk-lucky" data-part="lucky" d="${keptPath(d, lucky)}"/><path class="tk-certain" data-part="sure" d="${keptPath(d, sure)}"/><path class="tk-line" data-part="line" d="${linePath(kind, s.t)}"/></svg><div data-part="marks">${marksHtml(kind, s)}</div></div></div>
 <div class="tk-xs" aria-hidden="true">${xs}<span class="tk-xname">views <i>w</i></span></div>
 <p class="tk-read" data-part="read" aria-live="polite">${readHtml(kind, START, s)}</p>`;
 }

@@ -5,7 +5,7 @@ import { FEWEST, MOST, SHARE, report, type States } from "./model.ts";
 
 /** Top of the scale at every size; the few taller bars are cut and carry their number. */
 export const TOP = 3000;
-export const START = 64;
+export const START = 68;
 
 export function barsHtml(s: States, m: number): string {
   const line = SHARE * s.views;
@@ -33,16 +33,16 @@ export function listedHtml(s: States, m: number): string {
 
 export function sayHtml(s: States, m: number): string {
   const r = report(s.sizes[m], SHARE * s.views);
-  return `<b>${m} counters list ${r.listed} pages.</b> Of the ${s.heavy} pages that truly reach 1%, ${r.found === s.heavy ? "all" : r.found} are listed and ${r.certain} are certain. The shortest bar stands at ${count(r.floor)}, ${r.floor < SHARE * s.views ? "below" : "above"} the line.`;
+  return `<b>${m} counters list ${r.listed} pages.</b> Of the ${s.heavy} pages with at least 1% of the views, ${r.found === s.heavy ? "all" : r.found} are listed and ${r.certain} are certain. The shortest bar stands at ${count(r.floor)}, ${r.floor < SHARE * s.views ? "below" : "above"} the line.`;
 }
 
 export function render(s: States): string {
   const line = SHARE * s.views;
   return `<div class="fl-plot"><div class="fl-bars" data-part="bars" aria-hidden="true">${barsHtml(s, START)}</div>
-<span class="fl-tall">the first two bars go on to <span data-part="tall">${tallHtml(s, START)}</span></span>
+<span class="fl-tall">the first two bars reach <span data-part="tall">${tallHtml(s, START)}</span></span>
 <span class="fl-line" style="bottom:${((line / TOP) * 100).toFixed(2)}%"><span>1% of the views: ${count(Math.ceil(line))}</span></span></div>
 <div class="fl-listed" data-part="listed" aria-hidden="true">${listedHtml(s, START)}</div>
 <div class="fl-size"><span data-part="name">${START} counters</span><input type="range" name="size" min="${FEWEST}" max="${MOST}" value="${START}" aria-label="Number of counters" disabled></div>
 <p data-part="say" aria-live="polite">${sayHtml(s, START)}</p>
-<p class="fl-key"><i class="fl-heavy"></i> truly at 1% or more <i></i> other pages <i class="fl-pale fl-heavy"></i><i class="fl-pale"></i> taken over, stacked on top here</p>`;
+<p class="fl-key"><i class="fl-heavy"></i> 1% of the views or more <i></i> other pages <i class="fl-pale fl-heavy"></i><i class="fl-pale"></i> taken over, stacked on top here</p>`;
 }
