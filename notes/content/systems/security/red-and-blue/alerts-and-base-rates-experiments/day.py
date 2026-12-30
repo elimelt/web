@@ -26,9 +26,9 @@ def alerts(sign_ins, line):
 
 
 def once_per_cause(signs):
-    """An unusual hour says nothing new about someone in a new country."""
+    """In a new country, an unusual hour is no news."""
     if "new country" in signs:
-        signs = [sign for sign in signs if sign != "unusual hour"]
+        signs = [s for s in signs if s != "unusual hour"]
     return score(signs)
 
 
@@ -113,6 +113,18 @@ def main():
     o, i = exact(lambda s: once_per_cause(s) >= 5)
     lines.append(f"the day: {false} false, {true} caught")
     lines.append(f"long run: {o * 1e6:.0f} per million ordinary, {i * 100:.1f} per hundred intruders")
+    trips = [
+        s["signs"] for s in ordinary[:4995]
+        if s["cause"] == "a trip" and once_per_cause(s["signs"]) >= 5
+    ]
+    hosted = sum("hosting network" in signs for signs in trips)
+    lines.append(f"trips still flagged: {len(trips)}, {hosted} of them from a hosting network")
+    lines += ["", "An alert only for a new device in a new country", ""]
+    false, true = (
+        sum({"new device", "new country"} <= set(s["signs"]) for s in part)
+        for part in (ordinary[:4995], intruders[:5])
+    )
+    lines.append(f"the day: {false} false, {true} caught")
     lines += ["", "Long run, exact, per million ordinary and per hundred intruder sign-ins", ""]
     for line in range(1, 13):
         o, i = exact(lambda s: score(s) >= line)

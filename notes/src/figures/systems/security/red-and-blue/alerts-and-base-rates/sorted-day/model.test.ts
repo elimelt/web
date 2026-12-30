@@ -30,6 +30,10 @@ test("what the text says about the states it sets", () => {
   const at = (text: string) => count(parse(text)!);
   assert.deepEqual([at("5 5").alerts, at("5 5").caught], [74, 5]);
   assert.deepEqual([at("none 5 decoy").alerts, at("none 5 decoy").innocent], [2, 0]);
+  assert.deepEqual([at("8 5").alerts, at("8 5").caught], [9, 3]);
+  assert.deepEqual([at("8 5 decoy").alerts, at("8 5 decoy").caught], [10, 4]);
+  assert.equal(500 - at("5 500").caught, 36);
+  assert.deepEqual(["5 1", "5 50", "5 500"].map((t) => Math.round((100 * at(t).innocent) / at(t).alerts)), [99, 59, 12]);
 });
 
 test("one mark a sign-in", () => {

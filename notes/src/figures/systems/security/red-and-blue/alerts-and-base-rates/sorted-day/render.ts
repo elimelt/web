@@ -50,8 +50,8 @@ export function render(): string {
 <label class="ra-decoy"><input type="checkbox" name="decoy" disabled><span>Also alert on any use of a decoy account</span></label>
 </div>
 <p class="ra-sum" data-part="sum" aria-live="polite">${sumHtml(START, d)}</p>
+<p class="ra-why" data-part="why">${whyHtml(d)}</p>
 <p class="ra-head" aria-hidden="true"><span>points</span><span>intruders</span><span>everybody else</span></p>
 <ol class="ra-rows" data-part="rows">${rowsHtml(START, d)}</ol>
-<p class="ra-why" data-part="why">${whyHtml(d)}</p>
 <p class="ra-note">A simulated day with made-up rates. One mark is one sign-in; the shaded rows raise an alert.</p>`;
 }
