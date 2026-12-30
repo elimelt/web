@@ -61,19 +61,19 @@ const FRACTIONS = `<p class="hw-ends" aria-hidden="true">${[[1, 2], [4, 7], [3, 
 export function twoCounts(): string {
   const panel = (name: string, label: string, count: (points: number[]) => number) =>
     `<p class="hw-sub">${name}</p><div class="hw-land"><div class="hw-view"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${label}">${hill(count)}</svg></div>${SCALE}</div>`;
-  return `${panel("By the wait for the next key", "The count for multipliers from 0.5 to 1: mostly well above 64, with a deep dip at every simple fraction", countBy)}
-${panel("By the keys in the first quarter, times four", "The count for multipliers from 0.5 to 1: flat at about 64, with a spike or a dip only near simple fractions", countQuarter)}
+  return `${panel("From the distance to the next key", "The estimate for multipliers from 0.5 to 1: mostly well above 64, with a deep dip at every simple fraction", countBy)}
+${panel("From the keys in the first quarter, times four", "The estimate for multipliers from 0.5 to 1: flat at about 64, with a spike or a dip only near simple fractions", countQuarter)}
 ${FRACTIONS}`;
 }
 
 export function render(): string {
   const points = multiplied(START);
-  return `<p class="hw-head"><span data-part="what">0 to 63, times <output name="times">${START.toFixed(3)}</output></span><span class="hw-count">The count says <output name="count">${Math.round(countBy(points))}</output></span></p>
-<svg class="hw-teeth" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The wait from each place to the next key: one triangle for every gap"><path fill="currentColor" data-part="teeth" d="${teeth(points)}"/></svg>
+  return `<p class="hw-head"><span data-part="what">0 to 63, times <output name="times">${START.toFixed(3)}</output></span><span class="hw-count">Estimate <output name="count">${Math.round(countBy(points))}</output></span></p>
+<svg class="hw-teeth" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The distance from each place to the next key: one triangle for every gap"><path fill="currentColor" data-part="teeth" d="${teeth(points)}"/></svg>
 <svg class="hw-keys" viewBox="0 0 ${W} 10" preserveAspectRatio="none" aria-hidden="true"><path stroke="currentColor" data-part="ticks" d="${ticks(points)}"/></svg>
-<p class="hw-note">Each mark is a key. The height above a place is the walk from there to the next key.<span data-part="cut" hidden> The tallest are cut off.</span></p>
-<p class="hw-sub">The count for <span class="hw-all">every multiplier (those below 1/2 mirror these)</span><span class="hw-some">multipliers from 1/2 to ${HIGH_NARROW}</span></p>
-<div class="hw-land" data-part="land"><div class="hw-view"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The count for multipliers from 0.5 to 1. Most lie well above 64, with a deep narrow dip at every simple fraction.">${hill()}</svg></div>
+<p class="hw-note">Each mark is a key. The height above a place is the distance from there to the next key.<span data-part="cut" hidden> The tallest are cut off.</span></p>
+<p class="hw-sub">The estimate for <span class="hw-all">every multiplier (those below 1/2 mirror these)</span><span class="hw-some">multipliers from 1/2 to ${HIGH_NARROW}</span></p>
+<div class="hw-land" data-part="land"><div class="hw-view"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="The estimate for multipliers from 0.5 to 1. Most lie well above 64, with a deep narrow dip at every simple fraction.">${hill()}</svg></div>
 ${SCALE}
 <span class="hw-here" data-part="here" style="--x:${f(x(START) * 100)}%" aria-hidden="true"><i data-part="dot" style="top:${f(y(countBy(points)) * 100)}%"></i></span></div>
 <input type="range" name="multiplier" min="${LOW}" max="${HIGH}" step="0.001" value="${START}" aria-label="Multiplier" disabled>

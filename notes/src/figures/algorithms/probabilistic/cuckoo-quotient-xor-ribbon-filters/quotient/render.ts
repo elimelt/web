@@ -6,7 +6,7 @@ import { HOME, REST, bits, fill, hash, type Slot } from "./model.ts";
 const MARKS: { name: string; on: (s: Slot) => boolean }[] = [
   { name: "home of some hash", on: (s) => s.wanted },
   { name: "same home as the slot to its left", on: (s) => s.same },
-  { name: "pushed out of its home", on: (s) => s.pushed },
+  { name: "shifted from its home", on: (s) => s.pushed },
 ];
 
 export function render(): string {

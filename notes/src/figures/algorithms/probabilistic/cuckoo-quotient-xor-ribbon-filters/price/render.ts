@@ -34,10 +34,10 @@ function plot(size: string, w: number, h: number, right: number): string {
   const c = crossing(cuckoo, bloom);
   const cx = x(c);
   const cy = y(cuckoo(c) - c);
-  return `<svg class="fp-${size}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Extra bits per key against error rate, for six filters. Bloom starts lowest among those that take new keys and climbs fastest; it passes cuckoo at 0.42%.">${grid}${rates}<text class="fp-tick" x="${(left + w - right) / 2}" y="${h - 6}" text-anchor="middle">strangers let through</text>${lines}<circle class="fp-cross" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5"/><text class="fp-note" x="${(cx + 5).toFixed(1)}" y="${(cy + 22).toFixed(1)}">0.42%</text></svg>`;
+  return `<svg class="fp-${size}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Extra bits per key against error rate, for six filters. Bloom starts lowest among those that take new keys and climbs fastest; it crosses cuckoo at 0.42%.">${grid}${rates}<text class="fp-tick" x="${(left + w - right) / 2}" y="${h - 6}" text-anchor="middle">false positive rate</text>${lines}<circle class="fp-cross" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5"/><text class="fp-note" x="${(cx + 5).toFixed(1)}" y="${(cy + 22).toFixed(1)}">0.42%</text></svg>`;
 }
 
 export function render(): string {
-  return `<p class="fp-title">Bits per key beyond the one per halving, with cuckoo 95% and quotient 90% full</p>${plot("wide", 656, 360, 86)}${plot("narrow", 350, 330, 86)}
+  return `<p class="fp-title">Bits per key above the minimum of log₂(1/ε), with cuckoo 95% and quotient 90% full</p>${plot("wide", 656, 360, 86)}${plot("narrow", 350, 330, 86)}
 <p class="fp-key"><span><i class="fp-shared"></i>keys share cells, fixed set</span> <span><i class="fp-own"></i>each key has a slot, can be deleted</span> <span><i class="fp-bloom"></i>Bloom</span></p>`;
 }
