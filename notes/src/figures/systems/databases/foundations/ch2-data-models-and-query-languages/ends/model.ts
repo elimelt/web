@@ -12,7 +12,7 @@ export type Plan = "down" | "up" | "both";
 export const PLANS: { id: Plan; label: (from: string) => string }[] = [
   { id: "down", label: (from) => `Down from ${from} and down from Europe` },
   { id: "up", label: () => "Up from every person" },
-  { id: "both", label: (from) => `Down from ${from}, then up from whoever was born there` },
+  { id: "both", label: (from) => `Down from ${from}, then up from each person born there` },
 ];
 
 /** Where the people asked for were born: a country, or the continent around it. */
