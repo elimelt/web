@@ -1,4 +1,4 @@
-"""Three nightly copies of one toy shop's database, taken while the shop goes on selling.
+"""Four nightly copies of one toy shop's database: three ways of copying, and a good copy of altered data.
 
 One process does both jobs in turn: it copies one MiB, then makes a few sales, and so on, so every run
 gives the same counts. Everything happens in a temporary folder.  python3 copies.py > copies.json
@@ -69,6 +69,12 @@ def own_copy(db, rng, source, target):
     return done
 
 
+def altered(db, rng, source, target):
+    """The good way of copying, after somebody has changed the note of every order."""
+    db.execute("UPDATE orders SET note = 'something else'")
+    return own_copy(db, rng, source, target)
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -111,7 +117,8 @@ def run():
         t = Path(t)
         return [night(t, "file copied while it sells", file_copy),
                 night(t, "file copied while nobody buys", quiet_copy),
-                night(t, "database's own backup while it sells", own_copy)]
+                night(t, "database's own backup while it sells", own_copy),
+                night(t, "database's own backup of altered orders", altered)]
 
 
 if __name__ == "__main__":

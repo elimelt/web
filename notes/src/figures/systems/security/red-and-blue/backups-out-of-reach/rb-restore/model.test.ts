@@ -22,7 +22,13 @@ function shelf(keep: Keep, guard: Guard, stay: number) {
   }
   const left = on.filter((c) => guard === "lock" || (guard === "safe" && c.week === 0) || (guard === "lock30" && end - c.day <= 30));
   const clean = left.filter((c) => !c.dirty).map((c) => end - c.day);
-  return { all: on.length, left: left.length, last: clean.length ? Math.min(...clean) : undefined, later: left.length - clean.length };
+  return {
+    all: on.length,
+    left: left.length,
+    last: clean.length ? Math.min(...clean) : undefined,
+    newest: left.length ? Math.min(...left.map((c) => end - c.day)) : undefined,
+    later: left.length - clean.length,
+  };
 }
 
 test("every state agrees with a shelf that lives through the days", () => {
@@ -30,7 +36,7 @@ test("every state agrees with a shelf that lives through the days", () => {
     for (const guard of GUARDS)
       for (let stay = 0; stay < OLDEST; stay++) {
         const o = run({ stay, keep, guard });
-        assert.deepEqual({ all: o.copies.length, left: o.left, last: o.last, later: o.later }, shelf(keep, guard, stay), `${stay}/${keep}/${guard}`);
+        assert.deepEqual({ all: o.copies.length, left: o.left, last: o.last, newest: o.newest, later: o.later }, shelf(keep, guard, stay), `${stay}/${keep}/${guard}`);
       }
 });
 
@@ -44,6 +50,10 @@ test("what the page says about the figure", () => {
   assert.equal(at("57/months/lock").last, 73);
   assert.equal(date(73).toISOString().slice(0, 10), "2026-10-04");
   assert.equal(at("57/months/safe").last, 73);
+  assert.deepEqual([at("57/months/lock").left, at("57/months/lock").newest], [24, 1]);
+  // A lock of 30 days saves a clean copy for a visit of 23 days, and for no longer one.
+  for (let stay = 0; stay < OLDEST; stay++) assert.equal(run({ ...start, stay }).last !== undefined, stay <= 23);
+  assert.equal(at("23/months/lock30").last, 24);
   // Eight weeks of Sundays: the oldest is 52 days old, too young.
   assert.equal(at("57/weeks/lock").last, undefined);
   assert.equal(Math.max(...at("57/weeks/lock").copies.map((c) => c.age)), 52);
@@ -67,6 +77,8 @@ test("a longer lock or a longer shelf never makes things worse", () => {
 
 test("sentences and markup", () => {
   assert.match(says({ ...start, guard: "none" }).head, /No copy is left/);
+  assert.match(says(parse("57/months/lock")!).tail, /Orders up to yesterday .* 20 later copies/);
+  assert.match(says(parse("57/months/safe")!).tail, /Orders up to Sunday 13 December/);
   for (const keep of KEEPS)
     for (const guard of GUARDS)
       for (const stay of [0, 1, 2, 3, 16, 57, OLDEST - 1]) {

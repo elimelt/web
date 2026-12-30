@@ -56,7 +56,9 @@ export interface Outcome {
   left: number;
   /** Age of the newest copy that is still there and older than the intruder. */
   last?: number;
-  /** Copies still there and newer than that. */
+  /** Age of the newest copy that is still there, clean or not. */
+  newest?: number;
+  /** Copies still there and newer than the last clean one. */
   later: number;
 }
 
@@ -65,7 +67,7 @@ export function run(s: State): Outcome {
   for (let age = 1; age <= OLDEST; age++) if (kept(age, s.keep)) copies.push({ age, gone: deletable(age, s.guard), clean: age > s.stay });
   const there = copies.filter((c) => !c.gone);
   const last = there.find((c) => c.clean)?.age;
-  return { copies, left: there.length, last, later: there.filter((c) => !c.clean).length };
+  return { copies, left: there.length, last, newest: there[0]?.age, later: there.filter((c) => !c.clean).length };
 }
 
 export const words = (age: number): string => date(age).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).replace(",", "");
@@ -82,8 +84,10 @@ export function says(s: State): { head: string; tail: string; ok: boolean } {
     const still = o.left === all ? `All ${all}` : `${o.left} of the ${all}`;
     return { ok: false, head: "No clean copy is left.", tail: `${still} copies are still there, but the intruder was already inside when they were made. ${why}` };
   }
-  const later = o.later ? `, apart from what can be checked and taken over from the ${o.later === 1 ? "one later copy" : `${o.later} later copies`}` : "";
-  return { ok: true, head: `Last clean copy: ${words(o.last)}, ${days(o.last)} back.`, tail: `The work of ${days(o.last)} is lost${later}.` };
+  const head = `Last clean copy: ${words(o.last)}, ${days(o.last)} back.`;
+  if (!o.later) return { ok: true, head, tail: "Whatever was done since then is lost." };
+  const until = o.newest === 1 ? "yesterday" : words(o.newest!);
+  return { ok: true, head, tail: `Programs and settings go back to that day. Orders up to ${until} can be checked and taken over from the ${o.later === 1 ? "one later copy" : `${o.later} later copies`}.` };
 }
 
 /** "57/months/lock30" */
