@@ -1,5 +1,5 @@
-"""Hobnail, a toy that keeps notes and invoices, without a network.
-A request is a dict; fetching an address looks it up in NEARBY."""
+"""Hobnail, a toy service that stores notes and invoices. It has no
+network: a request is a dict, and NEARBY holds what a fetch returns."""
 
 SESSIONS = {"s-71": "wren", "s-20": "odile"}
 ROWS = {
@@ -10,8 +10,8 @@ ROWS = {
     "accounts/wren": {"owner": "wren", "text": "account-w"},
     "accounts/odile": {"owner": "odile", "text": "account-o"},
 }
-# What this machine can reach. The second one trusts any
-# caller inside the company's network, and Hobnail is inside.
+# The addresses that Hobnail's machine can reach. The key service
+# answers any caller inside the network, and Hobnail is inside.
 NEARBY = {
     "logos.example/leaf": "a small picture",
     "inside/keys": "the key to every invoice",
@@ -33,4 +33,4 @@ def serve(request):
             return 200, f"{who} is now paid into {account}"
         case ["add-logo", address] if address in NEARBY:
             return 200, NEARBY[address]
-    return 404, "nothing here"
+    return 404, "not found"

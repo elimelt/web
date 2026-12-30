@@ -1,10 +1,10 @@
-"""The answers that the note and its figure show: three cases, each with a
-rightful request and a borrowed one, before and after mending."""
+"""The answers shown in the figure: three cases, each with a legitimate
+and an unauthorized request, sent to first.py and to fixed.py."""
 import copy
 import json
 
 import first
-import mended
+import fixed
 
 CASES = {
     "invoice": [("s-71", "same-origin", "read invoices/1041"),
@@ -17,7 +17,7 @@ CASES = {
 
 out = {}
 for case, pair in CASES.items():
-    for version, serve in ("first", first.serve), ("mended", mended.serve):
+    for version, serve in ("first", first.serve), ("fixed", fixed.serve):
         lanes = []
         for session, origin, do in pair:
             before = copy.deepcopy(first.ROWS)
