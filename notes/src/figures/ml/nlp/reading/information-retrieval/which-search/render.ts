@@ -32,7 +32,7 @@ export function render(): string {
     return `<li data-claim="${i}"><div class="ws-top"><div><p class="ws-claim">${esc(c.claim)}</p><p class="ws-title">${esc(c.title.replace(/\.$/, ""))}</p></div><div class="ws-bet" role="group" aria-label="Which search found it?">${bets}</div></div><div class="ws-answer" data-part="answer-${i}">${track(c.words, c.vectors)}<p>${WHY[i]}</p></div></li>`;
   }).join("");
   const axis = DECADES.map((d) => `<span style="left:${x(d)}%">${count(d)}</span>`).join("");
-  return `<p class="ws-head">Under each claim is the title of its right abstract. Which search ranks it higher?</p><ol>${items}</ol><p class="ws-axis" aria-hidden="true">${axis}</p><p class="ws-foot"><span>rank of the right abstract, first at the left</span><output data-part="tally" aria-live="polite"></output></p>`;
+  return `<p class="ws-head">Under each claim is the title of the abstract cited for it. Which search ranks it higher?</p><ol>${items}</ol><p class="ws-axis" aria-hidden="true">${axis}</p><p class="ws-foot"><span>rank of the cited abstract, first at the left</span><output data-part="tally" aria-live="polite"></output></p>`;
 }
 
 export const tally = (right: number, made: number): string => (made ? `${right} of ${made} right${made === CLAIMS.length ? "" : " so far"}` : "");
