@@ -1,6 +1,7 @@
 """Run the UDP ARQ sweep and compare each run with the slot model.
 
-  flock /tmp/locks/bench.lock taskset -c 2,3 python3 run_sweep.py PORT results.jsonl [proto ...]
+  taskset -c 2,3 python3 run_sweep.py PORT results.jsonl [config ...]
+  taskset -c 2,3 python3 run_sweep.py PORT windows.jsonl gbn:3 sr:3 ...   (loss 0.05 only)
 
 Appends one JSON line per run; runs already in the file are skipped, so the
 sweep can be split into chunks. Efficiency is delivered frames per slot:
@@ -82,13 +83,16 @@ def main():
     port = int(sys.argv[1])
     out = sys.argv[2]
     names = sys.argv[3:] or list(CONFIGS)
+    for name in names:  # "sr:21" is Selective Repeat with a window of 21
+        if ":" in name:
+            CONFIGS[name] = (name.split(":")[0], int(name.split(":")[1]), 1500 if name.split(":")[1] != "1" else 200)
     done = set()
     if os.path.exists(out):
         for line in open(out):
             r = json.loads(line)
             done.add((r["config"], r["p"], r["seed"]))
     for name in names:
-        for p in PS:
+        for p in [0.05] if ":" in name else PS:
             for seed in SEEDS:
                 if (name, p, seed) in done:
                     continue

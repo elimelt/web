@@ -6,8 +6,7 @@ Run from notes/:
 Reads runs/trace-*.json and runs/overlap-*.json, checks that every rank
 recorded the same sequence of events, checks bytes sent against the
 collective formulas and peak parameter memory against the closed forms,
-and writes results.json beside this script and the figure's replay data to
-replay.json, which the figure (fsdp-replay) imports.
+and writes results.json and replay.json (rank 0's events) beside this script.
 """
 
 import json
@@ -19,6 +18,9 @@ RUNS = HERE / "runs"
 FIG = HERE / "replay.json"
 
 CONFIGS = [(r, p) for r in ("true", "false") for p in ("off", "default", "explicit")]
+
+# Recorded later, for the note's table: not in the figure's replay data.
+MORE = [("true", "explicit2"), ("2", "default")]
 
 
 def load(name):
@@ -62,16 +64,41 @@ def peak_formulas(U, L):
         ("true", "off"): max(2 * Ur + Ub, Ur + 2 * Ub),
         ("true", "default"): max(2 * Ur + Ub, Ur + 2 * Ub),
         ("true", "explicit"): Ur + 3 * Ub,
+        ("true", "explicit2"): Ur + 4 * Ub,
+        ("2", "default"): Ur + (2 + L / 2) * Ub,
         ("false", "off"): Ur + (L + 1) * Ub,
         ("false", "default"): Ur + (L + 1) * Ub,
         ("false", "explicit"): Ur + (L + 1) * Ub,
     }
 
 
+def on_a_gpu(rank):
+    """Bytes a GPU sets aside for full weights. PyTorch's allocator never hands
+    memory freed on one stream to another. The separate tensors are allocated on
+    the stream that computes, the flat buffers on the one that gathers, so the
+    peaks of the two add up, whenever they fall."""
+    mem = [e["mem"] for e in rank["events"]]
+    return max(m["unsharded"] + m.get("partial", 0) for m in mem) + max(m["ag_buf"] for m in mem)
+
+
+def gpu_formulas(U, L):
+    Ur, Ub = U["root"], U["blocks.0"]
+    return {
+        ("true", "off"): Ur + 3 * Ub,
+        ("true", "default"): Ur + 3 * Ub,
+        ("true", "explicit"): Ur + 3 * Ub,
+        ("true", "explicit2"): Ur + 4 * Ub,
+        ("2", "default"): Ur + (3 + L / 2) * Ub,
+        ("false", "off"): Ur + (L + 2) * Ub,
+        ("false", "default"): Ur + (L + 2) * Ub,
+        ("false", "explicit"): Ur + (L + 2) * Ub,
+    }
+
+
 def main():
     res = {"configs": {}, "byte_checks": {}, "overlap": {}}
     fig = {"units": None, "configs": {}}
-    for r, p in CONFIGS:
+    for r, p in CONFIGS + MORE:
         d = load(f"trace-reshard-{r}-prefetch-{p}.json")
         ranks = d["ranks"]
         same = all(seq(x) == seq(ranks[0]) for x in ranks)
@@ -84,7 +111,7 @@ def main():
         r0 = ranks[0]
         U = unit_bytes(r0)
         L = sum(1 for u in U if u.startswith("blocks."))
-        held = [e["mem"]["unsharded"] + e["mem"]["ag_buf"] for e in r0["events"]]
+        held = [e["mem"]["unsharded"] + e["mem"]["ag_buf"] + e["mem"].get("partial", 0) for e in r0["events"]]
         bwd_i = next(i for i, e in enumerate(r0["events"]) if e["kind"] == "loss")
         coll = collectives(r0)
         ag = [c for c in coll if c[0] == "ag"]
@@ -99,6 +126,8 @@ def main():
             "peak_held_forward_bytes": max(held[: bwd_i + 1]),
             "peak_held_backward_bytes": max(held[bwd_i:]),
             "peak_formula_bytes": peak_formulas(U, L)[(r, p)],
+            "gpu_bytes": on_a_gpu(r0),
+            "gpu_formula_bytes": gpu_formulas(U, L)[(r, p)],
             "all_gathers": len(ag),
             "reduce_scatters": len(rs),
             "all_gather_elements": sum(c[2] for c in ag),
@@ -114,12 +143,36 @@ def main():
         res["configs"][f"reshard={r},prefetch={p}"] = cfg
         assert same and mem_same, (r, p)
         assert cfg["peak_held_bytes"] == cfg["peak_formula_bytes"], (r, p, cfg["peak_held_bytes"], cfg["peak_formula_bytes"])
+        assert cfg["gpu_bytes"] == cfg["gpu_formula_bytes"], (r, p, cfg["gpu_bytes"], cfg["gpu_formula_bytes"])
+        if (r, p) in MORE:
+            continue
         fig["units"] = {u: U[u] for u in ["root"] + [f"blocks.{i}" for i in range(L)]}
         fig["sharded"] = sharded
         fig["configs"][f"{r}-{p}"] = [
             [e["kind"], e["unit"], e.get("prefetch_by") or "", e["mem"]["unsharded"], e["mem"]["ag_buf"], e.get("sent") or 0]
             for e in r0["events"]
         ]
+
+    # Embedding and head inside the root unit, or units of their own (shard_units.py).
+    for units in ("root", "split"):
+        d = load(f"trace-units-{units}-vocab2000.json")
+        held = [[e["mem"]["unsharded"] + e["mem"]["ag_buf"] for e in x["events"]] for x in d["ranks"]]
+        U = unit_bytes(d["ranks"][0])
+        peak = 2 * U["root"] + U["blocks.0"] if units == "root" else U["root"] + 2 * U["head"]
+        assert all(max(h) == peak for h in held), (units, max(held[0]), peak)
+        # The buffer pool holds the big table's buffer and the block's next to it.
+        big = U["root"] if units == "root" else U["head"]
+        gpu = big + U["blocks.0"] + big + (U["blocks.0"] if units == "root" else U["root"])
+        assert all(on_a_gpu(x) == gpu for x in d["ranks"]), (units, on_a_gpu(d["ranks"][0]), gpu)
+        gathered = [c for c in collectives(d["ranks"][0]) if c[0] == "ag"]
+        res.setdefault("units", {})[units] = {
+            "peak_held_bytes": peak,
+            "gpu_bytes": gpu,
+            "all_gather_elements": sum(c[2] for c in gathered),
+            "gathers": {u: sum(c[1] == u for c in gathered) for u in U},
+            "max_param_diff_vs_reference": max(x["max_param_diff_vs_reference"] for x in d["ranks"]),
+            "unit_bytes": U,
+        }
 
     # Bytes: every collective in every trace against the per-call formula.
     resid = {"ag": set(), "rs": set(), "ar": set()}
@@ -175,6 +228,9 @@ def main():
         print(k, "peak", v["peak_held_bytes"], "formula", v["peak_formula_bytes"], "fwd", v["peak_held_forward_bytes"],
               "bwd", v["peak_held_backward_bytes"], "AG", v["all_gathers"], round(v["all_gather_over_psi"], 4),
               "RS", v["reduce_scatters"], round(v["reduce_scatter_over_psi"], 4))
+        print("    set aside on a GPU", v["gpu_bytes"])
+    for k, v in res["units"].items():
+        print("units", k, {a: b for a, b in v.items() if a != "unit_bytes"})
     print("residual bytes per call", res["sent_minus_formula_per_call"])
     for k, v in res["overlap"].items():
         print(k, {kk: (round(vv["mean"], 3), round(vv["stdev"], 3)) for kk, vv in v.items() if kk != "per_launch_mean"})

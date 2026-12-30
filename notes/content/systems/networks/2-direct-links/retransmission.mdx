@@ -13,220 +13,147 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How ARQ protocols recover lost frames, from stop-and-wait with its timeouts and one-bit sequence numbers to Go-Back-N and Selective Repeat, and how efficient each is under random loss, derived, simulated and measured over UDP. Selective Repeat needs a window of about two round trips to keep the link busy during recovery.
+description: Play the link between a sender and a receiver, losing and delaying what you like, and try to make them deliver wrong data. What stops you is the rule for how many sequence numbers a window needs, for stop-and-wait, Go-Back-N and Selective Repeat alike.
 sources:
   - title: "Peterson and Davie, Computer Networks: A Systems Approach, §2.5 Reliable Transmission"
     url: https://book.systemsapproach.org/direct/reliable.html
     type: textbook
-  - title: "Peterson and Davie, Computer Networks: A Systems Approach, §2.7 Wireless Networks"
-    url: https://book.systemsapproach.org/direct/wireless.html
-    type: textbook
-  - title: "Bertsekas and Gallager, Data Networks, Chapter 2: Point-to-Point Protocols and Links"
-    url: https://web.mit.edu/dimitrib/www/Data_Link_Data_Nets.pdf
-    type: textbook
+  - title: "Bartlett, Scantlebury and Wilkinson (1969), A Note on Reliable Full-Duplex Transmission over Half-Duplex Links"
+    url: https://cacm.acm.org/?p=15880
+    type: paper
+  - title: "Afek et al. (1992), Reliable Communication over Unreliable Channels"
+    url: https://dspace.mit.edu/handle/1721.1/149174
+    type: paper
+  - title: "RFC 7323: TCP Extensions for High Performance"
+    url: https://www.rfc-editor.org/rfc/rfc7323
+    type: spec
+  - title: "RFC 9293: Transmission Control Protocol"
+    url: https://www.rfc-editor.org/rfc/rfc9293
+    type: spec
+  - title: "RFC 5681: TCP Congestion Control, on duplicate ACKs"
+    url: https://www.rfc-editor.org/rfc/rfc5681
+    type: spec
   - title: "RFC 9002: QUIC Loss Detection and Congestion Control"
     url: https://www.rfc-editor.org/rfc/rfc9002
     type: spec
+  - title: "Linux 6.18: lapb_iface.c and ieee80211.h"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/lapb/lapb_iface.c
+    type: code
   - title: UW CSE 461 Computer Networks
     url: https://courses.cs.washington.edu/courses/cse461/
     type: course
 ---
 
-Peterson and Davie give the example of a 1.5 Mbit/s link with a 45 ms round trip. A sender that transmits one 1 KB frame and then waits for its acknowledgement delivers 182 kbit/s over it, about one eighth of the link's capacity. Keeping the link busy requires several frames in flight, which the [sliding-window](#sliding-window) schemes allow.
+A sender puts PAY25 on a link, one character to a frame. It waits for the receiver to acknowledge each frame before it sends the next. Every frame arrives undamaged, and the receiver ends up with PAY255.
 
-Waiting for acknowledgements is how a link recovers frames that are lost in transit, or corrupted and then dropped by [[systems/networks/2-direct-links/errors|error detection]]. The receiver acknowledges frames that arrive intact, and the sender retransmits any frame whose acknowledgement (ACK) does not arrive before a timeout. Protocols that work this way are called **Automatic Repeat reQuest** (ARQ) ([Peterson and Davie §2.5](https://book.systemsapproach.org/direct/reliable.html)), and [Bertsekas and Gallager (§2.4)](https://web.mit.edu/dimitrib/www/Data_Link_Data_Nets.pdf) analyze stop-and-wait, Go-Back-N and Selective Repeat.
+<ArqTwice />
 
-Reliability at the link layer is optional, and Peterson and Davie note that "many modern link technologies omit this function". Ethernet has no acknowledgements and leaves recovery to a transport protocol such as [[systems/networks/4-transport/TCP|TCP]], which applies ARQ end to end. On the noisier wireless medium, 802.11 has the receiver acknowledge each data frame that passes its CRC, and the sender retries when no ACK arrives ([Peterson and Davie §2.7](https://book.systemsapproach.org/direct/wireless.html)). Bertsekas and Gallager list HDLC, SDLC and LAPB among the link protocols built on Go-Back-N.
+Only the last acknowledgement (ACK) was lost. To the sender that looks like a lost frame, because either way it hears nothing. When its timer runs out it sends the 5 again, and the receiver can't tell that it is the same 5.
 
-## Stop-and-wait
+Repeating until an ACK arrives is called **automatic repeat request (ARQ)**. It makes up for frames that were lost, or [found damaged](/systems/networks/2-direct-links/errors) and dropped. The price is that some arrive twice, just as a repeated [remote procedure call](/systems/distributed-systems/foundations/RPC) can run twice.
 
-The simplest ARQ scheme sends one frame, waits for its ACK, and only then sends the next. If the timer expires first, it sends the same frame again. The diagram shows the normal case, a lost frame and a lost ACK. Every ARQ scheme has to handle both failures.
+## You are the link
 
-```mermaid
-sequenceDiagram
-    participant S as Sender
-    participant R as Receiver
+The cure is to number the frames. Here the numbers alternate between 0 and 1, and the receiver accepts only the one it is waiting for, so it throws a repeat away. The ACKs carry no number, and that leaves a way in.
 
-    Note over S,R: normal case
-    S->>R: Frame 0
-    R-->>S: ACK 0
+To find it, play the wire. You can deliver a message or lose it, and you decide when the sender's timer runs out, even if an ACK is still on its way. You win when the receiver takes a wrong letter, or when a letter can never arrive.
 
-    Note over S,R: lost frame
-    S-xR: Frame 1 (lost)
-    Note over S: timeout
-    S->>R: Frame 1 (retransmit)
-    R-->>S: ACK 1
+<ArqGame id="one" set="single" />
 
-    Note over S,R: lost ACK
-    S->>R: Frame 0
-    R--xS: ACK 0 (lost)
-    Note over S: timeout
-    S->>R: Frame 0 (retransmit)
-    Note over R: duplicate 0: discard, re-ACK
-    R-->>S: ACK 0
-```
+It takes a timer that runs out too early. <Try on="one" do="0: frame, timer, frame">Deliver P, run out the timer and deliver the second P</Try>, and there are two ACKs on the way for one frame. The first makes the sender move on to A. <Try on="one" do="0: frame, timer, frame, ack, lose frame, ack">Lose A</Try>, and the sender takes the second ACK for A's and goes on without it.
 
-### Timeouts
+<Try on="one" do="1">Put the number on the ACKs too</Try>, and no way in is left. With one bit on each, this is the alternating-bit protocol [of 1969](https://cacm.acm.org/?p=15880). Its receiver answers even a repeat that it throws away, because a sender that had missed the first ACK would otherwise send the same frame forever.
 
-A timeout that is too long leaves the link idle after a loss. One that is too short retransmits frames that arrived. The timeout must exceed one round trip, which covers the frame's transmission and propagation, the receiver's processing, and the ACK's return. On a single link these are nearly constant. Over the Internet the round-trip time (RTT) varies with path and queueing, and TCP estimates it continuously to set its [[systems/networks/4-transport/TCP#Retransmission timeout|retransmission timeout]].
+## Waiting wastes the link
 
-### Sequence numbers
+Sending one frame at a time is called stop-and-wait, and on a long link it is slow. Take [a link](https://book.systemsapproach.org/direct/reliable.html) of 1.5 Mbit/s with a round trip of 45 ms. A frame of 1 KB takes 5.5 ms to send, and its ACK is back 45 ms after that. In those 50 ms the link could have carried about 9 frames instead of one.<Side>Without the 5.5 ms it would be 8, the link's [bandwidth-delay product](/systems/networks/0-foundation/3-performance#bandwidth-delay-product).</Side>
 
-From the sender's side a lost ACK and a lost frame are indistinguishable, and it retransmits in either case. Without sequence numbers the receiver would accept the retransmission as new data, so frames and ACKs both carry them. The frame's number lets the receiver discard the duplicate and acknowledge it again.
+Instead, let several frames go out before the first ACK is back. The most that may be out at once is the sender's **window**. To keep the link busy, it has to last until that first ACK: one frame plus as many as fit into a round trip, which makes 9 here.
 
-The ACK's number matters when a timer fires early. Suppose ACK 0 is only delayed. The sender retransmits frame 0, receives the delayed ACK 0 and sends frame 1. The receiver's second ACK 0, for the duplicate, must not be taken as an acknowledgement of frame 1.
+Now a frame can be lost while others are right behind it.
 
-Stop-and-wait needs a single bit, alternating 0 and 1 (the alternating bit protocol). One bit suffices because only one frame is outstanding and a direct link does not reorder frames.
+- In **Go-Back-N** the receiver throws those away. When the timer runs out, the sender goes back to the missing frame and sends everything from there again.
+- In **Selective Repeat** the receiver keeps them, and the sender repeats only what is missing.
 
-### Throughput
+The receiver has a window too: the number of places in the message that it is ready to fill, counted from the first one still empty. For Go-Back-N that is 1, since only the next frame will do. The same code serves both:
 
-With one frame outstanding, the sender sends at most one frame per RTT whatever the link rate. On Peterson and Davie's 1.5 Mbit/s link with a 45 ms RTT and 1 KB frames, that rate is
+<Listing id="code" file="retransmission-experiments/window_arq.py" lines="18-30" name="window_arq.py" />
+
+The receiver never learns which frame it was given, only a number, and it <Try on="code" do="20-24">looks for a place</Try> in its window that has the same one.
+
+## How many numbers a window needs
+
+Here the frames carry one of four numbers, 0 to 3, and an ACK covers its own frame and all before it. The thick line under the letters marks each side's window. Pick a pair of windows on the board and try to break it. Which pairs will hold?
+
+<ArqGame id="windows" set="windows" />
+
+<Try on="windows" do="all">The pairs that hold</Try> are the ones that add up to four or less. To see why, take windows of 3 and 2, when the receiver has filled its first three places. If its three ACKs arrive, the next frame is one of the two it is ready for. If they are lost, it is a repeat of one of the last three. The receiver has to tell <Try on="windows" do="3,2: frame, frame, frame, timer">five frames apart with four numbers</Try>, and the repeated P has the number of the fifth letter.
+
+In general, the receiver has $W_r$ places open, and the sender may still repeat any of the $W_s$ frames just before them. An old frame passes for a new one if its number is also that of an open place, so all $W_s + W_r$ need different numbers. With $k$ bits there are $2^k$:
 
 $$
-\frac{1024 \times 8 \text{ bits}}{0.045 \text{ s}} = 182 \text{ kbit/s}
+W_s + W_r \le 2^k .
 $$
 
-The link's [[systems/networks/0-foundation/3-performance#Bandwidth-delay product|bandwidth-delay product]] is $1.5 \times 10^6 \times 0.045 = 67{,}500$ bits, about 8 KB, so keeping it full requires about 8 frames in flight.
+The textbook limits all come from this one. Go-Back-N spends all but one of its numbers on the sender, while Selective Repeat gives half of them to the receiver.<Side>ACKs can be misread too. <Try on="windows" do="4,1: lose frame, frame, ack">Lose the first frame of four</Try>, and the receiver answers the second with the number before 0, which is 3. The sender takes that for the fourth frame's ACK. ACKs need only $W_s + 1$ numbers, so the rule covers them.</Side>
 
-In general, we measure time in slots of one frame transmission time, $L/R$ for an $L$-bit frame on a link of rate $R$, and let the one-way propagation delay be $a$ slots. A frame and its ACK (taken to have negligible length) then complete a round trip in $1 + 2a$ slots. The frame occupies the link for one of them. The efficiency of stop-and-wait, the fraction of the link's capacity it delivers, is $1/(1 + 2a)$.
-
-### Stop-and-wait in code
-
-This sketch runs stop-and-wait over a simulated channel that drops each frame and each ACK independently with probability $p$. A round succeeds only when both survive, so each message takes $1/(1-p)^2$ transmissions on average, 1.5625 at $p = 0.2$.
-
-```python
-import random
-
-class Receiver:
-    def __init__(self):
-        self.expected = 0  # sequence bit of the next new frame
-        self.delivered = []
-
-    def on_frame(self, seq, data):
-        if seq == self.expected:  # new frame, not a duplicate
-            self.delivered.append(data)
-            self.expected ^= 1
-        return seq  # ACK every frame, duplicates included
-
-def send_all(messages, rx, p_loss, rng):
-    """Each frame and each ACK is lost with probability
-    p_loss. Returns the number of frames transmitted."""
-    seq, sent = 0, 0
-    for data in messages:
-        while True:
-            sent += 1
-            if rng.random() < p_loss:  # frame lost, timeout
-                continue
-            ack = rx.on_frame(seq, data)
-            if rng.random() < p_loss:  # ACK lost, timeout
-                continue
-            if ack == seq:  # matching ACK: next frame
-                break
-        seq ^= 1
-    return sent
-
-rx = Receiver()
-msgs = list(range(100_000))
-sent = send_all(msgs, rx, 0.2, random.Random(1))
-assert rx.delivered == msgs  # each once, in order
-print(sent / len(msgs))      # 1.56645
-```
-
-## Sliding window
-
-Sliding window ARQ lets the sender have up to $W$ unacknowledged frames outstanding, so it sends up to $W$ frames per round trip. New frames go out as ACKs return. When nothing is lost, a window of at least $1 + 2a$ frames keeps the link busy:
-
-```mermaid
-sequenceDiagram
-    participant S as Sender
-    participant R as Receiver
-
-    Note over S,R: window of 3 frames
-    S->>R: Frame 0
-    S->>R: Frame 1
-    S->>R: Frame 2
-    R-->>S: ACK 0
-    Note over S: window now 1 to 3
-    S->>R: Frame 3
-    R-->>S: ACK 1
-    S->>R: Frame 4
-    R-->>S: ACK 2
-```
-
-The schemes differ in how the receiver treats a frame that arrives after a gap.
-
-In **Go-Back-N** the receiver accepts frames only in order and discards the rest, intact or not. Its ACKs are cumulative. The sender keeps one timer, for the oldest unacknowledged frame, and when it expires the sender retransmits that frame and every frame sent after it.
-
-In **Selective Repeat** the receiver buffers up to $W$ frames that arrive out of order and acknowledges each one. The sender keeps a timer per frame and retransmits only the frame whose timer expired. Go-Back-N needs no receive buffer, while Selective Repeat needs $W$ frames of buffer and per-frame state at both ends.
-
-With $k$-bit sequence numbers, Go-Back-N allows a window of up to $2^k - 1$ frames and Selective Repeat up to $2^{k-1}$. [[systems/networks/4-transport/flow-control#Sliding window ARQ|Flow control]] derives both limits and simulates TCP's window.
-
-TCP combines the two schemes. Its ACKs are cumulative as in Go-Back-N, and its receivers keep out-of-order data and report it through SACK. QUIC removes the sequence-number limit from loss recovery. In [RFC 9002 §3](https://www.rfc-editor.org/rfc/rfc9002#section-3), "Packet numbers never repeat within a packet number space for the lifetime of a connection". Lost data travels again in a new packet, and an ACK always identifies the transmission it acknowledges.
-
-## Efficiency under random loss
-
-Take a simple model in which every transmission is lost independently with probability $p$ and ACKs are never lost. The sender's timer fires $K$ slots after the start of a transmission whose ACK has not arrived, with $K \ge 1 + 2a$. The efficiency $U$ is frames delivered per slot, and goodput is $U$ times the link rate.
-
-**Stop-and-wait.** A successful attempt occupies $1 + 2a$ slots and a failed one $K$ slots. The number of failures before a success is geometric with mean $p/(1-p)$, so
-
-$$
-U_{\text{SW}} = \frac{1-p}{(1-p)(1+2a) + pK}.
-$$
-
-**Go-Back-N** with $W \ge K$, so that the sender never stalls before a timer expires. Each transmission of the frame the receiver expects next succeeds with probability $1-p$ and takes one slot. A failed one costs $K$ slots. Everything sent between it and its retransmission arrives after the gap and is discarded. The expected number of slots per delivered frame is $1 + Kp/(1-p)$, so
-
-$$
-U_{\text{GBN}} = \frac{1-p}{1-p+Kp}.
-$$
-
-With the timer set to the round trip exactly, $K = 1 + 2a$, these become $(1-p)/(1+2a)$ and $(1-p)/(1+2ap)$. Every loss costs Go-Back-N $K$ slots, so its efficiency falls faster with $p$ the longer the round trip.
-
-**Selective Repeat** retransmits only lost frames. If the sender always has a frame to send, a fraction $1-p$ of the slots carries a frame that is delivered, and $U_{\text{SR}} = 1-p$.
-
-A window of one round trip does not meet that condition. When frame $i$ is lost, its retransmission starts $K$ slots after the original, and its ACK returns $1+2a$ slots after that. The window cannot slide past frame $i$ until then. The sender stops at frame $i + W - 1$ unless $W \ge K + 1 + 2a$, about two round trips.
-
-In the figure, Go-Back-N's band of discarded frames after each loss is one timer wide. Selective Repeat's window stalls during each recovery when $W$ is below that bound.
-
-<ArqTrace />
-
-Simulations of 100,000 slots (mean of five seeds) at $a = 4$, $K = 12$ and $p = 0.05$ give Go-Back-N 0.612 for any $W \ge 12$, where the formula gives 0.613. Selective Repeat gives 0.755 with $W = 12$, 0.929 with $W = 20$ and 0.949 with $W = 32$, and the formula's value is $1 - p = 0.95$. At $p = 0.2$ a second loss often falls within one recovery, and $W = 32$ gives 0.778 where $W = 64$ reaches 0.800. The [simulation table](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/retransmission-experiments/sim_tables.json) covers windows from 9 to 64.
-
-## Measurements over UDP
-
-Both schemes were also implemented over UDP on the loopback interface, with a shim process standing in for the link. The shim delays each frame by $1 + a$ slots and each ACK by $a$ slots. It drops frames with the model's loss draws, so a measured run and a model run with the same seed lose the same transmissions. The protocol code, sockets and timers are real, and only the link is emulated. Each entry is the mean efficiency over three seeds at $a = 4$ and $p = 0.05$.
-
-| Protocol | measured | model, same draws | closed form |
+| | Windows | Limit with $k$ bits | In use |
 | --- | --- | --- | --- |
-| Stop-and-wait | 0.100 | 0.103 | 0.104 |
-| Go-Back-N, $W = 12$ | 0.595 | 0.596 | 0.613 |
-| Sel. Repeat, $W = 12$ | 0.728 | 0.735 | ≤ 0.950 (bound) |
-| Sel. Repeat, $W = 32$ | 0.935 | 0.938 | 0.950 |
+| <span style="white-space: nowrap">Stop-and-wait</span> | 1 and 1 | one bit is enough | the alter&shy;nating-bit protocol |
+| <span style="white-space: nowrap">Go-Back-N</span> | $W$ and 1 | $2^k - 1$ | LAPB, on old X.25 links: 3 bits, [at most 7](https://github.com/torvalds/linux/blob/v6.18/net/lapb/lapb_iface.c#L260-L267) |
+| Selective Repeat | $W$ and $W$ | $2^{k-1}$ | [Wi-Fi](/systems/networks/2-direct-links/wireless): 12 bits allow 2,048, and it uses [up to 1,024](https://github.com/torvalds/linux/blob/v6.18/include/linux/ieee80211.h#L2046-L2048) |
 
-Across all 60 runs the measured efficiency is within 0.012 of the model on the same draws, and 0.003 below it on average. The median round trip was 9.09 to 9.29 slots, compared with the nominal 9. In one run the 99th percentile reached 12.4 slots, past the 12-slot timer. In 10 runs, late ACKs or shifted timer expiries changed the number of transmissions by up to 46.
+The rule needs a wire that keeps messages in order, so that no copy older than the last $W_s$ frames can still turn up. On such a wire, [a search](/systems/networks/2-direct-links/retransmission-experiments/search.py) of every game with up to 8 numbers and a few messages under way broke all 120 pairs of windows over the limit and none of the 84 within it.
 
-The variation between seeds is larger than the gap between measurement and model. Go-Back-N with $W = 12$ at $p = 0.02$ delivered between 0.751 and 0.831 over 1,500 frames, where the formula gives 0.803, because a run that short holds only a few dozen losses.
+## What a lost frame costs
 
-> [!note]- Method and hardware
-> **Harness.** [`udp_arq.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/retransmission-experiments/udp_arq.py) runs three processes on 127.0.0.1: a sender, a receiver and a shim that holds frames and ACKs in a heap until their due time. Frames carry 1,000 bytes; a slot is 2 ms, so the emulated link runs at 4 Mbit/s with an 8 ms one-way delay. The sender is event-driven: it starts a frame when the link is free and the window allows, and each transmission's timer expires $1 + T_o$ slots after it started, with $T_o = 2a + 3 = 11$, so $K = 12$. Go-Back-N's receiver sends cumulative ACKs; Selective Repeat's acknowledges each frame and buffers up to $W$. The shim drops the $k$-th transmission of frame $n$ when a 32-bit hash of (seed, $n$, $k$) falls below $p$, the same function as the [slot model](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/retransmission-experiments/arq_model.py) and the figure.
->
-> **Runs.** Stop-and-wait ($W = 1$, 200 frames), Go-Back-N $W = 12$, Selective Repeat $W = 12$ and $W = 32$ (1,500 frames each), at $p \in \{0, 0.02, 0.05, 0.1, 0.2\}$ with seeds 1 to 3. Efficiency is $N$ divided by the slots from the sender's start to the last in-order delivery. The model column runs [`arq_model.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/retransmission-experiments/arq_model.py) on the same frames and seed. At $p = 0$ the finite runs average 0.992 to 0.996 against the model's 0.997, which counts the $1 + a$ slots before the first delivery.
->
-> **Machine.** Shared 4-vCPU KVM guest, Intel Xeon (family 6 model 173) at 2.3 GHz, 15 GB, Linux 6.18.44, Python 3.13.18. All three processes were pinned to vCPUs 2 and 3 under a lock that kept other benchmarks off them.
->
-> **Commands**, from the experiments directory:
->
-> ```
-> flock /tmp/locks/bench.lock taskset -c 2,3 python3 run_sweep.py PORT results.jsonl
-> python3 summarize.py results.jsonl <figure data.ts> > summary.txt
-> python3 sim_tables.py
-> ```
->
-> Per-run rows are in [`results.jsonl`](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/retransmission-experiments/results.jsonl) and the summary in [`summary.txt`](https://github.com/elimelt/web/blob/main/notes/content/systems/networks/2-direct-links/retransmission-experiments/summary.txt).
+Now let a link like the one above lose some of its frames. An ACK is back 9 frame times after its frame starts, and the timer runs out after 12. How much does a larger window still help?
 
-## Related notes
+Selective Repeat here acknowledges each frame by itself, as selective ACKs in [TCP](/systems/networks/4-transport/TCP) and block ACKs in Wi-Fi do. The game's ACKs stop at the first gap, so the sender would hear of a second one only after repairing the first.
 
-- [[systems/networks/2-direct-links/errors|Error detection]]
-- [[systems/networks/2-direct-links/framing|Framing]]
-- [[systems/networks/2-direct-links/wireless|Wireless links]]
-- [[systems/networks/4-transport/flow-control|Flow control]], for sequence number limits and TCP's window
-- [[systems/networks/4-transport/TCP|TCP]]
+<ArqLoss id="loss" />
+
+Go-Back-N gains almost nothing past 9 frames. Whatever it sends between a lost frame and its repeat is thrown away, so a lost frame costs the $K$ frame times of the timer, and one that gets through costs 1. If a share $p$ of them is lost, the share of the link that does useful work is
+
+$$
+\frac{1-p}{(1-p)+pK},
+$$
+
+which is 61% for $p = 0.05$ and $K = 12$.
+
+Selective Repeat wastes only the lost frame, which would leave 95%, yet with a window of 9 it gets 69%. The window can't move past a missing frame until the repeat has been acknowledged. That takes 12 frame times for the timer and 9 for the repeat's ACK, so a sender with a window under 21 has to stop and wait.
+
+A timer has to wait for at least one round trip, so Selective Repeat wants a window that lasts at least two. At <Try on="loss" do="0.2">20% loss</Try> even that is too small, because many repeats are lost as well.
+
+The price is numbers and memory. By the rule above, two windows of 21 take 42 numbers, and the receiver needs room for 20 frames that arrive early. Go-Back-N gets by on 10 numbers and stores nothing.
+
+A timer shorter than the round trip would repeat frames whose ACK was about to arrive. TCP has a faster sign of a loss: its receiver repeats the last ACK whenever data arrives out of turn, and [the third repeat](https://www.rfc-editor.org/rfc/rfc5681#section-3.2) makes the sender send the missing data again.
+
+## When frames can overtake
+
+A single wire keeps frames in order, but the Internet doesn't. An old copy can take a longer path and turn up behind any number of newer ones. Here is the alternating-bit protocol again, but now you can also hold messages back.
+
+<ArqGame id="late" set="overtaking" />
+
+Keep the first P back until its number comes round again, and the receiver takes it for new. The rule expects an old frame to be one of the last $W_s$, and here it can be any frame ever sent. More numbers only make you wait longer: 6 moves with two of them, 9 with three, 12 with four.<Side>A protocol can be safe here with a fixed set of numbers, but [Afek and seven others](https://dspace.mit.edu/handle/1721.1/149174) proved that it must send ever more copies per message as losses and late arrivals add up.</Side>
+
+TCP gets by on the assumption that old copies die. It numbers bytes with 32 bits and keeps each window [under $2^{30}$](https://www.rfc-editor.org/rfc/rfc7323#section-2.3), so two windows take less than half of the numbers. Against older copies, it assumes that no packet lives longer than [two minutes](https://www.rfc-editor.org/rfc/rfc9293#section-3.4.2).
+
+At 100 Gbit/s the numbers come round in a third of a second, so fast connections also [compare timestamps](https://www.rfc-editor.org/rfc/rfc7323#section-5) and reject a copy older than what has already arrived.
+
+[QUIC](/systems/networks/5-application/quic-http2-http3) stops reusing numbers. Once a connection is set up, its packet numbers [never repeat](https://www.rfc-editor.org/rfc/rfc9002#section-3), and lost data goes out again in a new packet with a new number. The receiver recognizes a repeat by the data's [place in the stream](https://www.rfc-editor.org/rfc/rfc9002#section-4.2).
+
+<details>
+<summary>How the losses were simulated and measured</summary>
+
+**The link.** Sending a frame takes one slot, and the one-way delay is 4 slots. Each transmission is lost with the same probability, independently of the others, and ACKs are never lost. In Selective Repeat each frame has a timer of its own.
+
+**The lines** come from a [slot-by-slot model](/systems/networks/2-direct-links/retransmission-experiments/arq_model.py), 50,000 slots with each of three seeds.
+
+**The dots** are the mean of three runs of [real senders and receivers](/systems/networks/2-direct-links/retransmission-experiments/udp_arq.py) over UDP, 200 frames at window 1 and 1,500 at the others. A third process stands in for the link, delaying each frame and dropping the same ones as the model. A slot is 2 ms.
+
+At 5% loss the dots sit a little under the lines, mostly because the three sets of losses drawn came to 5.5%. Given the same losses, the model came within 3.6 percentage points of every run, and within 1.7 of all but one.
+
+The machine was a shared 4-CPU virtual one (Intel Xeon, 2.3 GHz, Linux 6.18). The runs are in [`results.jsonl`](/systems/networks/2-direct-links/retransmission-experiments/results.jsonl) and [`windows.jsonl`](/systems/networks/2-direct-links/retransmission-experiments/windows.jsonl).
+
+</details>
