@@ -1,8 +1,9 @@
-"""Independent reference for the MlpTimeline figure's simulation.
+"""Independent reference for the figures of the memory-level parallelism note.
 
 Run beside the note: python3 mlp_queue_reference.py
-Writes mlp_queue_reference.json, which notes/quartz-site/plugins/mdx/test/
-mlp-timeline.test.mjs compares with the figure's TypeScript simulation.
+Writes mlp_queue_reference.json. The test of the note's TurnTimes figure
+compares its line with the times here, and the older MlpTimeline figure's
+test (mlp-timeline.test.mjs) compares its simulation with them.
 
 The model: k chains, C miss buffers, FIFO admission. A chain issues its next
 load when its previous load returns; the load starts when a buffer is free.

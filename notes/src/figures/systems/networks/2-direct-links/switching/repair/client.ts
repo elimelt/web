@@ -32,12 +32,14 @@ define("switching-repair", (root) => {
 
   enable(root);
   draw();
-  let width = 0;
-  new ResizeObserver(() => {
+  reserve();
+  let width = root.clientWidth;
+  // In the next frame, because reserving room resizes the element that is observed.
+  new ResizeObserver(() => requestAnimationFrame(() => {
     if (root.clientWidth === width) return;
     width = root.clientWidth;
     reserve();
-  }).observe(root);
+  })).observe(root);
   root.addEventListener("click", (event) => {
     const b = (event.target as Element).closest<HTMLButtonElement>("button");
     if (!b) return;
