@@ -8,9 +8,9 @@ const f = (x: number): string => String(Math.round(x * 10) / 10);
 
 export const CHOICES: Workers[] = [16, 20, 32];
 const SHARE: Record<Workers, string> = {
-  16: "Today",
-  20: "A fifth of these requests now go to the new workers",
-  32: "Half of these requests now go to the new workers",
+  16: "Baseline",
+  20: "The new workers take a fifth of these requests",
+  32: "The new workers take half of these requests",
 };
 
 export function plot(workers: Workers): string {
@@ -28,6 +28,6 @@ export function render(workers: Workers = 16): string {
   const buttons = CHOICES.map((w) => `<button type="button" data-workers="${w}" aria-pressed="${w === workers}" disabled>${w} workers</button>`).join("");
   return `<div class="ba-choice" role="group" aria-label="Number of workers">${buttons}</div>
 <p class="ba-says" data-part="says" aria-live="polite">${says(workers)}</p>
-<div class="ba-plot">${[40, 80, 120].map((ms) => `<span class="ba-tick" style="top:${f(100 - (100 * ms) / TALL)}%"><small>${ms}</small></span>`).join("")}<svg data-part="plot" viewBox="0 0 ${SPAN} ${TALL}" preserveAspectRatio="none" role="img" aria-label="The backlog jumps by 40 ms at each long request and wears off slowly.">${plot(workers)}</svg><div class="ba-mark" data-part="mark" style="top:${markTop(workers)}">${mark(workers)}</div></div>
-<p class="ba-names"><span><i class="ba-step"></i>a 40 ms request arrives</span> <span><i class="ba-work"></i>what the next request has to wait for</span></p>`;
+<div class="ba-plot">${[40, 80, 120].map((ms) => `<span class="ba-tick" style="top:${f(100 - (100 * ms) / TALL)}%"><small>${ms}</small></span>`).join("")}<svg data-part="plot" viewBox="0 0 ${SPAN} ${TALL}" preserveAspectRatio="none" role="img" aria-label="The backlog jumps by 40 ms at each long request and shrinks slowly.">${plot(workers)}</svg><div class="ba-mark" data-part="mark" style="top:${markTop(workers)}">${mark(workers)}</div></div>
+<p class="ba-names"><span><i class="ba-step"></i>a 40 ms request arrives</span> <span><i class="ba-work"></i>work that a new request waits for</span></p>`;
 }

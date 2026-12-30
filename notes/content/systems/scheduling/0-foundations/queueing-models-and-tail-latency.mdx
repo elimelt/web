@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Why the slowest requests are mostly short ones stuck behind long ones, and what that means for five common fixes. Guess what each does to the p99 of a small service, then watch the queues that decide it.
+description: "Why the slowest requests are mostly short ones that waited behind long ones, and how five changes affect the p99 of a simulated service: more workers, the shorter of two queues, one shared queue, round robin and hedging."
 sources:
   - title: Majkowski (2017), Why does one NGINX worker take all the load?
     url: https://blog.cloudflare.com/the-sad-state-of-linux-socket-balancing
@@ -25,81 +25,97 @@ sources:
     type: paper
 ---
 
-A request that needs 0.8 ms of work comes back after 120. Nothing is broken. The worker it went to is idle for a fifth of the time, and so are the other 15.
+A request that needs 0.8 ms of work can take 120 ms on a service whose workers are idle a fifth of the time. Occasional long requests cause this if each worker has its own queue, because short requests wait behind them.
 
-Most requests to this service are that short, and one in 200 takes 40 ms. One in a hundred waits so long that its answer takes 120 ms or more. That time is the p99, and it has to come down to 20 ms.<Side>[[systems/performance/tail-latency-percentiles|Percentiles and fan-out]] shows how many pages one slow request in a hundred spoils.</Side>
+In this example, requests join one of 16 such queues at random. Most need 0.8 ms and one in 200 needs 40 ms. One request in a hundred then takes 120 ms or more, which is the 99th percentile (p99).<Side>With [[systems/performance/tail-latency-percentiles|fan-out]], these can delay far more than one page in a hundred.</Side>
 
-Here are five changes somebody might propose. Four more workers are filled in. For the rest, click where you think p99 will land.
+The figure compares five changes with this baseline, at the same traffic and with a p99 budget of 20 ms. Four more workers reduce p99 the least, and one shared queue the most.
 
 <Guesses id="guesses" />
 
-## How 40 ms becomes 120
+<span id="how-40-ms-becomes-120"></span>
 
-Follow one of the 16 workers. A request sent to it waits until the work already there is done, and the orange height is that work.
+## How long requests accumulate in one queue
+
+The figure shows the work waiting at one worker. Each purple step is a 40 ms request arriving, and the orange height is the time that a new request would wait.
 
 <Backlog id="backlog" />
 
-Each purple step is a 40 ms request arriving. The worker does 1 ms of work every millisecond, but new short requests bring 0.64 ms in the same time. So [[systems/performance/latency-throughput-and-utilization#The spare tenth does all the catching up|the pile shrinks by only 0.36 ms per millisecond]], and one step takes 110 ms to clear. Everybody sent here meanwhile waits.
+The worker completes 1 ms of work per millisecond, and new short requests bring 0.64 ms in the same time. The backlog therefore [[systems/performance/latency-throughput-and-utilization#The spare tenth does all the catching up|shrinks by only 0.36 ms per millisecond]], and one step takes 110 ms to clear.
 
-Behind a single step nobody waits much more than 40 ms. But long requests come at random, one every 250 ms on average, and some arrive before the last pile has cleared. Their 40 ms goes on top. Of the slowest 1% of requests, 99 in 100 came after at least four long ones in a pile that had never cleared.
+Behind a single long request the wait is not much more than 40 ms. Long requests arrive at random, one every 250 ms on average, and some arrive before the backlog has cleared and add another 40 ms. Of the slowest 1% of requests, 99% arrived after at least four long ones in a backlog that had not cleared in between.
 
-With <Try on="backlog" do="20">20 workers</Try> long requests meet less often, and p99 is 72 ms. With <Try on="backlog" do="32">32</Try>, twice as many as today, they seldom meet. A step is as high as before, though, and more than one request in a hundred still comes just behind one. So p99 is 41.
+With <Try on="backlog" do="20">20 workers</Try>, long requests coincide less often, and p99 is 72 ms. With <Try on="backlog" do="32">32</Try> they seldom coincide, but more than one request in a hundred still arrives just behind one, and p99 is 41 ms. Reaching 20 ms takes 280 workers, each busy with long requests for less than 1% of the time.
 
-It takes 280 workers to get to 20 ms, with each busy on long requests for less than 1% of the time. The other changes keep the 16 and try to get requests past the long ones. What holds them up is called *head-of-line blocking*.
+The other changes keep the 16 workers and reduce the waiting behind long requests, called **head-of-line blocking**.
 
-## Idle workers, waiting requests
+<span id="idle-workers-waiting-requests"></span>
 
-Here are all 16 workers for 60 ms, with the same requests under each of four rules. With <Try on="lanes" do="own">own queues</Try>, look for the rows with gaps. About 3 workers are idle at any moment, while requests stand in line for others.<Side>A row that is orange from the left edge has a pile from before the picture starts.</Side>
+## Queueing rules for the same 16 workers
+
+The figure shows 60 ms of the same requests under four rules. With <Try on="lanes" do="own">own queues</Try>, about 3 workers are idle at any moment while requests wait for others.<Side>A row that is orange from the left edge has a backlog from before the period shown.</Side>
 
 <Lanes id="lanes" />
 
-With <Try on="lanes" do="one">one queue</Try> a request waits only if all 16 workers are busy. A long request then takes away one worker of 16, and nobody is stuck behind it in particular. So p99 falls from 120 ms to 5. In a simulation only <Try on="code" do="17-21">the line that picks a worker</Try> changes:
+### One shared queue
+
+With <Try on="lanes" do="one">one queue</Try>, a request waits only if all 16 workers are busy. A long request only occupies one worker of 16, and p99 falls to 5 ms. In this simulation, the two rules differ only in <Try on="code" do="17-21">how a worker is picked</Try>:
 
 <Listing id="code" file="queueing-lab/one_queue.py" name="one_queue.py" />
 
-`free_at` says when each worker will have finished all it was given. A real service can't know that, and with a shared queue it doesn't have to: the worker that finishes first takes the first request in line.<Side>Over 20 such runs the last number went from 4.5 to 6.6.</Side>
+`free_at` holds the time at which each worker will have finished. A real service needs no such value, because the worker that finishes first takes the first request in line.<Side>Over 20 such runs the last number ranged from 4.5 to 6.6.</Side>
 
-Cloudflare [measured both on NGINX](https://blog.cloudflare.com/the-sad-state-of-linux-socket-balancing). The slowest of 100,000 requests took 145 ms with a queue per worker and 73 ms when all workers took connections from one. The average was about 30 ms either way.<Side>On many cores, [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|sharing a queue]] has a cost of its own.</Side>
+Cloudflare [measured both rules on NGINX](https://blog.cloudflare.com/the-sad-state-of-linux-socket-balancing). The slowest of 100,000 requests took 145 ms with a queue per worker and 73 ms when all workers took connections from one. The average was about 30 ms in both cases.<Side>On many cores, [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|sharing a queue]] has a cost of its own.</Side>
 
-### Counting requests is not counting work
+<span id="counting-requests-is-not-counting-work"></span>
 
-A load balancer in front of separate machines can't always keep one queue. A common substitute is to look at two queues and join the <Try on="lanes" do="two">shorter one</Try>. The *average* falls from 18 ms to 2.7, against 1.2 for one queue, but p99 only to 40.<Side>The name is *power of two choices*. [[systems/distributed-systems/scaling/load-balancing|Load balancing]] shows what happens when queue lengths are out of date.</Side>
+### Shorter of two queues
 
-The rule counts requests. A worker that has just started a 40 ms request looks as good as one that will be done in half a millisecond, and one short request in 24 still waits more than 5 ms. Looking at all 16 queues leaves p99 at 31.
+Separate machines behind a load balancer can't always share one queue. A common substitute, the **power of two choices**, samples two queues and joins the <Try on="lanes" do="two">shorter one</Try>.<Side>[[systems/distributed-systems/scaling/load-balancing|Load balancing]] covers the effect of out-of-date queue lengths.</Side> The mean falls from 18 ms to 2.7 ms, against 1.2 ms for one queue, but p99 falls only to 40 ms.
 
-If you can tell on arrival which requests are long, set 4 of the 16 workers aside for them. No short request then stands behind a long one, and p99 is 14 ms. The long ones, now in line behind each other, take 77 ms on average instead of 58.
+The rule ignores the size of requests. A worker that has just started a 40 ms request counts the same as one that will finish in half a millisecond, and one short request in 24 still waits more than 5 ms. Comparing all 16 queues reduces p99 to 31 ms.
 
-### Who pays for taking turns
+### Separate workers for long requests
 
-<Try on="lanes" do="turns">Taking turns</Try>, or round robin, works without knowing which requests are long. After 1 ms a worker puts its request at the back of the queue and starts the next. So you wait for one slice of everyone ahead of you, and never for a whole 40 ms.
+If long requests can be recognised on arrival, 4 of the 16 workers can be reserved for them. Short requests then never wait behind a long one, and p99 is 14 ms. The mean for long requests rises from 58 ms to 77 ms, because they wait behind each other.
 
-In the figure 129 of 785 short requests still waited more than 5 ms, almost nine times as many as with the shorter of two. Yet p99 is 19 ms against 40, because it doesn't show how many wait a little, and hardly any short request waits 40 ms here.
+<span id="who-pays-for-taking-turns"></span>
 
-The slice has to fit. In 1 ms a short request just finishes in its first turn. With 2 ms slices p99 is 33. Real switching also costs time, and here it was free.
+### Round robin
 
-The long requests pay. They take 192 ms on average instead of 58, because later short ones, and other long ones, run between their turns. Only 0.5% of requests are long, so p99 doesn't show it, but p99.9 rises from 185 ms to 263.
+<Try on="lanes" do="turns">Round robin</Try> doesn't need to recognise long requests. After 1 ms, a worker moves its request to the back of the queue and starts the next, so a new request waits for one slice of each request ahead of it. p99 falls to 19 ms.
 
-With one queue *and* turns, a request waits only when all 16 workers are busy, and then until somebody's slice ends. That brings p99 to 1.6 ms. [Shinjuku](https://www.usenix.org/conference/nsdi19/presentation/kaffes) does this with slices as short as 5 µs.
+Some costs don't show in p99. In the figure, almost nine times as many short requests wait more than 5 ms as with the shorter of two, though hardly any wait 40 ms. Long requests, 0.5% of the total, take 192 ms on average instead of 58 ms, because other requests run between their slices. p99.9 rises from 185 ms to 263 ms.
 
-### A second copy waits in line too
+The slice has to fit the common size. A short request finishes in one slice of 1 ms, and with 2 ms slices p99 is 33 ms.
 
-Where slow answers are rare, [[systems/performance/tail-latency-percentiles#Ask a second server|sending a late request again]] to another server works very well. Here the queues are what is slow. After 10 ms, 42% of requests are late, and each copy joins another queue. The p99 falls to 46 ms, but the median rises from 2.7 ms to 7.
+With one queue and round robin together, a request waits only when all 16 workers are busy, and only until a slice ends. p99 is then 1.6 ms. [Shinjuku](https://www.usenix.org/conference/nsdi19/presentation/kaffes) does this with slices as short as 5 µs.
 
-When one copy is done the other is dropped, mostly before any work went into it. Only the 40 ms requests can't be done in 10 ms: each is sent twice, and they make nearly all of the 14% of extra work. If losers aren't dropped, soon every request runs twice. That is 160% of what 16 workers can do, and [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|the queues grow]] as long as the traffic lasts.
+<span id="a-second-copy-waits-in-line-too"></span>
 
-## Without the long requests
+### Hedged requests
 
-Now take the 40 ms requests away and keep the workers as busy as before. Request times are exponential: most are short, and some are a few times the average. One of the changes now makes p99 worse than today's. Which?
+[[systems/performance/tail-latency-percentiles#Ask a second server|Hedging]] sends a second copy of a late request to another server, and works well where slow replies are rare. Here 42% of requests are unfinished after 10 ms, and each copy joins another queue. p99 falls to 46 ms, but the median rises from 2.7 ms to 7 ms.
+
+When one copy finishes the other is cancelled, usually before any work has been done on it. The 40 ms requests are always sent twice, and make up nearly all of the 14% of extra work. Without cancellation, every request would soon run twice. That is 160% of what 16 workers can do, and [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|the queues would grow]] for as long as the traffic lasts.
+
+<span id="without-the-long-requests"></span>
+
+## The same changes with exponential service times
+
+The next comparison removes the 40 ms requests and keeps the load. Service times are exponential: most are short, and some are a few times the average. Round robin is now the one change that makes p99 worse, at 31 ms against 23 ms.
 
 <Guesses id="smooth" smooth />
 
-Taking turns now gives 31 ms, against 23 today. It still helps small requests: the median falls from 3.5 ms to 3. Large ones pay, but now there are enough of them to set p99: half of the slowest 1% need over three times the average.<Side>[[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|Scheduling policies]] compares the orders one worker can use.</Side>
+The median still falls, from 3.5 ms to 3 ms. Large requests take longer, and there are now enough of them to set p99: half of the slowest 1% need over three times the average.<Side>[[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|Scheduling policies]] compares the orders that one worker can use.</Side>
 
-Today's p99 fell too, from 120 ms to 23, at the same load. With own queues the *average* wait is the average work times [[systems/scheduling/0-foundations/queueing-theory|two factors]], one for load and one for uneven sizes. With the 40 ms requests they were 4 and 4.35, and without them the second is 1. More workers shrink only the first, and only the first shows on a graph of how busy they are.
+The baseline p99 is 23 ms instead of 120 ms, although the load is the same. With own queues, the mean wait is the mean service time multiplied by [[systems/scheduling/0-foundations/queueing-theory|two factors]], one for load and one for the variability of service times. With the 40 ms requests they are 4 and 4.35, and without them the second is 1. More workers reduce only the first, and a utilization graph shows only the first.
 
-## One spare worker, whatever the size
+<span id="one-spare-worker-whatever-the-size"></span>
 
-Say each team keeps one queue for its own workers. A team of 4 meets the 20 ms budget if on average 2.8 workers are busy and 1.2 are spare. How many spare ones does a team of 64 need?
+## Spare capacity and pool size
+
+With one shared queue, a pool of any size needs about one spare worker to meet the 20 ms budget:
 
 | Workers | Busy, at most | Spare, at least | Spare, without the long requests |
 | ---: | ---: | ---: | ---: |
@@ -109,58 +125,64 @@ Say each team keeps one queue for its own workers. A team of 4 meets the 20 ms b
 | 16 | 93% | 1.1 | 0.24 |
 | 64 | 98% | 1.1 | 0.24 |
 
-No more than the small team. With one spare worker, the line in front of 64 workers gets about 16 times as long as in front of 4. But 64 workers take from it, so it also moves 16 times as fast, and the wait is the same.<Side>If you want most requests not to wait at all, which is stricter, the number of spare workers has to grow [like the square root](https://ideas.repec.org/a/inm/oropre/v29y1981i3p567-588.html) of the pool.</Side>
+With one spare worker, the queue for 64 workers is about 16 times as long as for 4. It also moves 16 times as fast, so the wait is the same.<Side>If most requests must not wait at all, the number of spare workers has to grow [like the square root](https://ideas.repec.org/a/inm/oropre/v29y1981i3p567-588.html) of the pool.</Side>
 
-So 80% busy is too much for 4 workers and wasteful for 64. Cut 64 into 16 teams of four, and each team needs its own spare worker: 19 in all, where one pool needs one.
+A utilization of 80% is therefore too high for 4 workers and wasteful for 64. If 64 workers are split into 16 pools of four, they need 19 spare workers in all, where one pool needs one.
 
-## What to log
+<span id="what-to-log"></span>
 
-To see which change would help your own service, log three moments of each request: when it arrived, when work on it began, and when it ended.
+## Measurements for choosing a change
 
-**How much of the work is in the longest 1% of requests?** Go by the time the work took: the slowest requests on a latency graph are mostly short ones that waited. The share is 20% here and 6% with exponential times. The larger it is, the more you gain from a way past the long ones.
+Three timestamps per request are enough to choose between these changes: arrival, start of work and end.
 
-**How often does a request wait while some worker is idle?** If that is rare and requests still wait, all the workers really are busy, and you need more of them or [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|fewer requests]].
+**The share of all work in the longest 1% of requests.** Rank requests by service time, because the slowest by response time are mostly short ones that waited. The share is 20% here and 6% with exponential times. The larger it is, the greater the gain from letting requests pass the long ones.
 
-If it is common, let the workers take from one queue. Where they can't, and the longest 1% holds much of the work, take turns if requests can be interrupted, or give the long ones their own workers if you can recognise them. Otherwise the shorter of two queues mends at least the average.
+**How often a request waits while some worker is idle.** If this is rare and requests still wait, the pool needs more workers or [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|fewer requests]].
+
+If it is common, use one shared queue. Where that is impossible and the longest 1% holds much of the work, use round robin if requests can be interrupted, or separate workers if long ones can be recognised. Otherwise the shorter of two queues improves at least the mean.
 
 <details>
-<summary>All the numbers</summary>
+<summary>Results for every change</summary>
 
 Response times in ms, with one request in 200 taking 40 ms.
 
 | | Mean | Median | p99 | p99.9 | Mean, long ones |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Today | 18.3 | 2.7 | 120 | 185 | 58 |
+| Baseline | 18.3 | 2.7 | 120 | 185 | 58 |
 | 4 more workers | 8.7 | 1.3 | 72 | 113 | 48 |
 | Shorter of two | 2.7 | 1.2 | 40 | 47 | 42 |
 | Shortest of 16 | 1.4 | 0.8 | 31 | 41 | 40 |
 | 4 workers for long ones only | 3.5 | 2.3 | 14 | 107 | 77 |
-| Take turns | 4.4 | 2.2 | 19 | 263 | 192 |
+| Round robin | 4.4 | 2.2 | 19 | 263 | 192 |
 | One queue | 1.2 | 0.8 | 5.4 | 40 | 40 |
-| One queue and turns | 1.1 | 0.8 | 1.6 | 44 | 43 |
-| Second copy after 10 ms | 10.1 | 7.0 | 46 | 64 | 49 |
+| One queue and round robin | 1.1 | 0.8 | 1.6 | 44 | 43 |
+| Hedging after 10 ms | 10.1 | 7.0 | 46 | 64 | 49 |
 
 Without the long requests, exponential times with the same mean:
 
 | | Mean | Median | p99 | p99.9 |
 | --- | ---: | ---: | ---: | ---: |
-| Today | 5.0 | 3.5 | 23 | 34 |
+| Baseline | 5.0 | 3.5 | 23 | 34 |
 | 4 more workers | 2.8 | 1.9 | 13 | 19 |
 | Shorter of two | 2.0 | 1.6 | 7.7 | 11 |
 | Shortest of 16 | 1.2 | 0.9 | 5.4 | 7.9 |
-| Take turns | 5.0 | 3.0 | 31 | 57 |
+| Round robin | 5.0 | 3.0 | 31 | 57 |
 | One queue | 1.1 | 0.8 | 4.7 | 7.0 |
-| One queue and turns | 1.1 | 0.8 | 5.0 | 7.7 |
-| Second copy after 10 ms | 4.4 | 3.5 | 14 | 17 |
+| One queue and round robin | 1.1 | 0.8 | 5.0 | 7.7 |
+| Hedging after 10 ms | 4.4 | 3.5 | 14 | 17 |
 
 </details>
 
 <details>
-<summary>How this was made</summary>
+<summary>How the results were computed</summary>
 
-The service is made up: everything about it is simulated or computed, not measured. Requests arrive at random times (a Poisson process), 12.85 per ms, and need 0.996 ms on average. Switching requests, choosing a queue and cancelling a copy cost nothing, which flatters turns, one queue and hedging. A second copy needs as long as the first.
+Every result is simulated or computed, not measured. Requests arrive at random times (a Poisson process), 12.85 per ms, and need 0.996 ms on average. Switching, choosing a queue and cancelling cost nothing here, and take time on a real system, which favours round robin, one queue and hedging. A second copy needs as long as the first.
 
-[`five_changes.py`](/systems/scheduling/0-foundations/queueing-lab/five_changes.py) simulates each change with 20 seeds of a million requests, and [its results](/systems/scheduling/0-foundations/queueing-lab/five_changes.json) hold every seed. The 95% interval of each p99 is within 5% of it. Separate queues don't affect one another, so “Today” and “4 more workers”, and the 32 and 280 workers, are exact: an integral equation solved step by step for the 40 ms requests, the M/M/1 formula without them. Pool sizes use five seeds, or the M/M/c formula in the last column. Slices, the count of long requests in a pile and the extra work of copies use five seeds too. The two figures of workers come from a second, separately written simulator that agrees with the first. The 60 ms are ordinary: the share of requests held up is close to the long-run share under every rule. The 1.5 seconds of one worker were picked to hold a pile that reaches p99.
+[`five_changes.py`](/systems/scheduling/0-foundations/queueing-lab/five_changes.py) simulates each change with 20 seeds of a million requests, and [its results](/systems/scheduling/0-foundations/queueing-lab/five_changes.json) hold every seed. The 95% interval of each p99 is within 5% of it. The slice lengths, the count of long requests in a backlog, the extra work of copies and the pool sizes use five seeds, except the last column of the pool table, which uses the M/M/c formula.
+
+Separate queues don't affect one another, so the baseline and the results for 20, 32 and 280 workers are exact: an integral equation solved step by step for the 40 ms requests, and the M/M/1 formula without them.
+
+The two figures of workers use a second, separately written simulator that matches the first. In the 60 ms shown, the share of delayed requests is close to the long-run share under every rule. The 1.5 seconds of one worker were picked to include a backlog that reaches p99.
 
 An [earlier set of runs](/systems/scheduling/0-foundations/queueing-lab/queue_experiments.py) covers handing out requests in rotation, other loads and hedging on 10 servers, with [its results](/systems/scheduling/0-foundations/queueing-lab/queue_experiments_results.json).
 
