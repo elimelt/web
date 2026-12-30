@@ -27,7 +27,7 @@ define("pb-poisson-aimed", (root) => {
   enable(root);
   // A reload can bring back a setting that isn't the drawn one.
   percent.value = `${START.percent}`;
-  color.checked = false;
+  color.checked = true;
   percent.addEventListener("input", eachFrame(draw));
   color.addEventListener("change", draw);
   part(root, "again").addEventListener("click", () => {
