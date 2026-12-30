@@ -75,7 +75,6 @@ test("the numbers under the paths are check.py's, and the paths agree", () => {
     const r = reference.watch[String(s.share)];
     near(s.reach, r.by10000, 0.00006, "reach");
     assert.equal(s.half, s.share === 0.5 ? null : r.median);
-    near(s.fixed, r.fixed3140, 0.00006, "fixed");
     near(Number(wealth(s.share).stopped), 100 * s.reach, 6, "stopped");
     for (const p of paths(s.share)) for (const v of p.points) assert.ok(y(v) >= 0 && y(v) <= 300, `${v}`);
   }

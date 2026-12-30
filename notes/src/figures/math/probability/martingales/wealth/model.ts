@@ -6,17 +6,15 @@ export const LIMIT = 20;
 /** A point of each path is kept after so many sales: 1 to 10,000, evenly spaced on a logarithmic scale. */
 export const AT: number[] = [...new Set(Array.from({ length: 73 }, (_, i) => Math.round(10 ** (i / 18))))];
 
-/** Exact numbers (check.py, parts 6 and 7): chance of 20 by 10,000 sales, the
- *  number of sales by which half have stopped, and the chance that a test at
- *  sale 3,140 has p < 0.05. */
+/** Exact numbers (check.py, part 6): chance of 20 by 10,000 sales, and the
+ *  number of sales by which half have stopped. */
 export const SHARES = [
-  { share: 0.5, name: "50%, no difference", reach: 0.0387, half: null, fixed: 0.0517 },
-  { share: 0.525, name: "52.5%", reach: 0.9264, half: 4456, fixed: 0.8045 },
-  { share: 0.55, name: "55%", reach: 1, half: 970, fixed: 0.9999 },
-  { share: 0.6, name: "60%", reach: 1, half: 210, fixed: 1 },
+  { share: 0.5, name: "50%, no difference", reach: 0.0387, half: null },
+  { share: 0.525, name: "52.5%", reach: 0.9264, half: 4456 },
+  { share: 0.55, name: "55%", reach: 1, half: 970 },
+  { share: 0.6, name: "60%", reach: 1, half: 210 },
 ] as const;
 export const START = 0.5;
-export const FIXED = 3140;
 
 export interface Path {
   /** log10 of the wealth after each number of sales in AT, up to the stop. */

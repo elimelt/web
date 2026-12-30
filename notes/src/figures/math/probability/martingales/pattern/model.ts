@@ -2,7 +2,7 @@
 // bit. What they hold when the pattern first appears is the mean waiting time.
 
 export const LONGEST = 12;
-export const START = "11";
+export const START = "1010";
 
 export interface Gambler {
   /** How many of the last bits this gambler has bet on. */

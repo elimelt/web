@@ -61,6 +61,19 @@ for every, first in ((10000, None), (1000, None), (500, None), (100, None), (10,
     peek[every] = p
     looks = (10000 - (first or every)) // every + 1
     print(f"10,000 sales, look every {every:>6}, first at {first or every:>6}: {looks:>5} looks  {p:.4f}")
+
+
+def peeking_at(bar, every, total):
+    """The same with any bar in place of Z."""
+    global Z
+    old, Z = Z, bar
+    p, _ = peeking(total, every)
+    Z = old
+    return p
+
+
+for bar in (2.55, 2.56, 2.57):
+    print(f"ten looks, every 1,000, at a bar of {bar}: {peeking_at(bar, 1000, 10000):.4f}")
 _, by = peeking(10**6, 100)
 by = dict(by)
 for n in (100, 200, 500, 1000, 2000, 5000, 10000, 100000, 1000000):
@@ -200,7 +213,7 @@ for n in range(1, 7):
         assert by_rule(w, uneven) == by_equations(w, uneven)
         count += 1
 print(f"rule and linear equations agree on {count} patterns, fair and uneven bits")
-for w in ("10", "11", "101", "111", "01111110", "11111111", "10000000"):
+for w in ("10", "11", "101", "1010", "1000", "111", "01111110", "11111111", "10000000"):
     print(f"{w}: {by_rule(w, bits)}")
 letters = {chr(65 + i): F(1, 26) for i in range(26)}
 w = "ABRACADABRA"
@@ -209,6 +222,11 @@ print(f"{w}: {by_rule(w, letters)}")
 for p in (F(9, 10), F(1, 2), F(4, 5)):
     c = {"1": p, "0": 1 - p}
     print(f"in a row at success {float(p)}:", ", ".join(f"{k}: {float(by_equations('1'*k, c)):.2f}" for k in (3, 5, 10)))
+
+
+# After a full pattern: the mean gap to the next one is 1/chance.
+assert F(1, 2) * 1 + F(1, 2) * (1 + by_rule("11111111", bits)) == 256
+print("mean gap between eight ones: (1 + 511)/2 = 256")
 
 
 def beats(first, second):
@@ -325,7 +343,92 @@ for s in SHARES:
     print(f"share {s}: passed 20 by 1,000 {cum[1000]:.4f}  by 3,139 {cum[3139]:.4f}  by {at:,} {cum[at]:.4f}  by {cap:,} {cum[-1]:.5f}")
     print(f"           mean sales {(st*k).sum()/cum[-1]:.0f} (given a stop by {cap:,}), median {med}, 80% by {q80}, mean sales with an end at 10,000 {mean_capped:.0f}, mean share seen at the stop {ssum/cum[-1]:.4f}")
 
-title("7. a test with a fixed number of sales, for share 0.525 with 80% power")
+title("6b. where the mean of 1 is after 10,000 sales, if the pages are the same")
+
+
+def spread(total, share=0.5):
+    """Chance to have stopped, wealth at the stop times its chance, the same for
+    those still running, and the chances of the wealths still running."""
+    dist, lo, hit, held = np.array([1.0]), 0, 0.0, 0.0
+    for n in range(1, total + 1):
+        new = np.zeros(len(dist) + 1)
+        new[:-1] += dist * (1 - share)
+        new[1:] += dist * share
+        a = lo + np.arange(len(new))
+        out = (a >= LIMIT[n]) | (a <= n - LIMIT[n])
+        if out.any():
+            w = np.exp([log_wealth(n, int(k)) for k in a[out]])
+            hit += new[out].sum()
+            held += (new[out] * w).sum()
+            keep = np.flatnonzero(~out)
+            lo += keep[0]
+            new = new[keep[0]:keep[-1] + 1]
+        dist = new
+    w = np.exp([log_wealth(total, lo + k) for k in range(len(dist))])
+    return hit, held, dist, w
+
+
+hit, held, dist, w = spread(10000)
+order = np.argsort(w)
+middle = w[order][np.searchsorted(np.cumsum(dist[order]), 0.5)]
+assert abs(held + (dist * w).sum() - 1) < 1e-9
+print(f"{hit:.4f} have stopped, with {held/hit:.1f} on average, which is {held:.3f} of the mean; the others hold {(dist*w).sum():.3f} of it")
+print(f"half of all experiments hold less than {middle:.4f} = 1/{1/middle:.0f}")
+
+
+def dips(share, floor, total):
+    """Chance that the wealth is below floor at some sale before it reaches 20."""
+    dist, lo, seen = np.array([1.0]), 0, 0.0
+    for n in range(1, total + 1):
+        new = np.zeros(len(dist) + 1)
+        new[:-1] += dist * (1 - share)
+        new[1:] += dist * share
+        a = lo + np.arange(len(new))
+        up = (a >= LIMIT[n]) | (a <= n - LIMIT[n])
+        low = np.array([log_wealth(n, int(k)) < log(floor) for k in a])
+        seen += new[low].sum()
+        new[up | low] = 0
+        keep = np.flatnonzero(new)
+        if not len(keep):
+            break
+        lo += keep[0]
+        dist = new[keep[0]:keep[-1] + 1]
+    return seen
+
+
+for s in (0.525, 0.55, 0.6):
+    print(f"share {s}: wealth falls below 1/10 before it reaches 20 (within 3,000 sales) with chance {dips(s, 0.1, 3000):.4f}")
+
+title("6c. every buyer orders `times` times and each order is counted as a sale, pages the same")
+
+
+def repeated(times, total):
+    """Exact chance that wealth reaches 20 by `total` orders."""
+    dist, lo, hit = np.array([1.0]), 0, 0.0
+    for n in range(times, total + 1, times):
+        a = lo + np.arange(len(dist))
+        new = np.zeros(len(dist) + times)
+        for won in (0, 1):
+            alive = dist / 2
+            for k in range(1, times + 1):
+                m, b = n - times + k, a + won * k
+                out = (b >= LIMIT[m]) | (b <= m - LIMIT[m])
+                hit += alive[out].sum()
+                alive = np.where(out, 0, alive)
+            new[won * times:won * times + len(dist)] += alive
+        keep = np.flatnonzero(new)
+        lo += keep[0]
+        dist = new[keep[0]:keep[-1] + 1]
+    return hit
+
+
+for t in (1, 2, 3):
+    print(f"{t} orders each: wealth reaches 20 within 10,000 orders with chance {repeated(t, 9999 if t == 3 else 10000):.4f}")
+
+title("7. a test with a fixed number of sales, and what a share means")
+for s in (0.505, 0.525, 0.55, 0.6):
+    print(f"share {s}: A sells {s/(1-s):.4f} times as often as B; single test with 80% power needs {ceil(((Z + norm.ppf(0.8)) / (2*s - 1)) ** 2):,} sales")
+print(f"A sells 1.02 times as often: share {1.02/2.02:.4f}")
 approx = ceil(((Z + norm.ppf(0.8)) / 0.05) ** 2)
 print("rule of thumb", approx)
 
@@ -336,7 +439,8 @@ def power(n, s):
     return binom.pmf(a, n, s)[out].sum()
 
 
-FIX = approx
+FIX = 4630    # finds 52.5% as often as wealth 20 with an end at 10,000
+print(f"by {FIX} sales the wealth has reached 20 at share 0.525 with chance {watching(0.525, FIX)[0][-1]:.4f}")
 for s in SHARES:
     print(f"{FIX} sales, share {s}: finds a difference with chance {power(FIX, s):.4f}")
 for m in (3200, 3300, 3400):
@@ -423,22 +527,34 @@ def line(share, N, h):
 
 for N in (1000, 3140, 10000):
     print(f"N={N}, line {ceil(2.25*sqrt(N))}: identical versions, wrong with chance {line(0.5, N, ceil(2.25*sqrt(N)))[0]:.4f}")
-for N in (3140, 3600, 3700, 3800, 3900, 4000):
+for N in (3140, 4000, 4900, 4950, 5000):
     p, m = line(0.525, N, ceil(2.25 * sqrt(N)))
     print(f"N={N}, line {ceil(2.25*sqrt(N))}: share 0.525 found with chance {p:.4f}, mean sales {m:.0f}")
 
 for s in (0.5, 0.55, 0.6):
-    p, m = line(s, 3140, 127)
-    print(f"N=3140, line 127: share {s} found with chance {p:.4f}, mean sales {m:.0f}")
+    p, m = line(s, 4950, 159)
+    print(f"N=4950, line 159: share {s} found with chance {p:.4f}, mean sales {m:.0f}")
 
 title("11. small ones used in the text")
 print(f"chance that a normal value is above 2.06: {norm.sf(2.06):.4f}")
+print(f"chance that a normal value is above 2.25: {norm.sf(2.25):.4f}")
 print(f"4 times the chance that a normal value is above 2.25: {4*norm.sf(2.25):.4f}")
 for s in (0.525, 0.55, 0.6):
     # betting on the true share all the time: mean time to wealth 20
     h, l, m = wald(s, s, 0.05, 1e-30)
     print(f"share {s} known: mean sales to wealth 20 {m:.0f}")
-for s in figure:
-    figure[s]["fixed3140"] = round(float(power(FIX, float(s))), 5)
+# The wealth test names the wrong page at 0.525
+wrong = 0.0
+dist, lo = np.array([1.0]), 0
+for n in range(1, 10001):
+    new = np.zeros(len(dist) + 1)
+    new[:-1] += dist * 0.475
+    new[1:] += dist * 0.525
+    a = lo + np.arange(len(new))
+    wrong += new[a <= n - LIMIT[n]].sum()
+    keep = np.flatnonzero((a < LIMIT[n]) & (a > n - LIMIT[n]))
+    lo += keep[0]
+    dist = new[keep[0]:keep[-1] + 1]
+print(f"share 0.525: wealth 20 is reached with B ahead with chance {wrong:.4f}")
 json.dump({"peek": {str(k): round(v, 5) for k, v in peek.items()}, "watch": figure,
-           "patterns": {w: int(by_equations(w, bits)) for w in ("0", "10", "11", "101", "0110", "01111110", "111111111111", "010101010101")}}, open(os.path.join(HERE, "figure.json"), "w"), indent=1)
+           "patterns": {w: int(by_equations(w, bits)) for w in ("0", "10", "11", "101", "1010", "1000", "0110", "01111110", "111111111111", "010101010101")}}, open(os.path.join(HERE, "figure.json"), "w"), indent=1)

@@ -1,5 +1,5 @@
 def watch(sales, limit=20):
-    """Bet on every sale. Stop when 1 has grown to limit."""
+    """Bet on every sale until 1 has grown to limit."""
     a = b = 0
     wealth = 1.0
     for version in sales:

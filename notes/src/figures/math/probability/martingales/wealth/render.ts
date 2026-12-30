@@ -3,7 +3,7 @@
 
 import { count } from "#lib/format.ts";
 import { RUNS } from "../walk.ts";
-import { FIXED, LIMIT, SHARES, AT, START, paths } from "./model.ts";
+import { LIMIT, SHARES, AT, START, paths } from "./model.ts";
 
 const WIDE = 800;
 const TALL = 300;
@@ -21,7 +21,6 @@ export interface View {
   stopped: string;
   reach: string;
   half: string;
-  fixed: string;
 }
 
 const percent = (v: number): string => (v > 0.999 ? "over 99.9%" : `${(v * 100).toFixed(1)}%`);
@@ -55,8 +54,7 @@ export function view(share: number): View {
     dots,
     stopped: `${stopped}`,
     reach: percent(s.reach),
-    half: s.half ? `${count(s.half)} sales` : "never",
-    fixed: percent(s.fixed),
+    half: s.half ? count(s.half) : "never",
   };
 }
 
@@ -67,5 +65,5 @@ export function render(): string {
   return `<fieldset class="mw-choice"><legend>Share of sales from A</legend>${choice}</fieldset>
 <div class="mw-plot" role="img" aria-label="Wealth of ${RUNS} simulated experiments against the number of sales, both on logarithmic scales. A path ends when it reaches ${LIMIT}"><svg viewBox="0 0 ${WIDE} ${TALL}" preserveAspectRatio="none" aria-hidden="true"><path class="mw-grid" d="M${x(10)} 0V${TALL}M${x(100)} 0V${TALL}M${x(1000)} 0V${TALL}M0 ${y(0)}H${WIDE}M0 ${y(-1)}H${WIDE}M0 ${y(-2)}H${WIDE}"/><path class="mw-going" data-part="going" d="${v.going}"/><path class="mw-done" data-part="done" d="${v.done}"/><path class="mw-limit" d="M0 ${y(Math.log10(LIMIT))}H${WIDE}"/><path class="mw-dots" data-part="dots" d="${v.dots}"/></svg>${line(Math.log10(LIMIT), `wealth ${LIMIT}`, "top")}${line(0, "1")}${line(-1, "1/10")}${line(-2, "1/100")}</div>
 <div class="mw-axis" aria-hidden="true">${["1", "10", "100 sales", "1,000", "10,000"].map((t, i) => `<span style="left:${i * 25}%">${t}</span>`).join("")}</div>
-<dl><div><dt>of these ${RUNS} reached ${LIMIT}</dt><dd data-part="stopped">${v.stopped}</dd></div><div><dt>exact chance of that</dt><dd data-part="reach">${v.reach}</dd></div><div><dt>half are there by</dt><dd data-part="half">${v.half}</dd></div><div><dt>one test at ${count(FIXED)} sales finds a difference in</dt><dd data-part="fixed">${v.fixed}</dd></div></dl>`;
+<dl><div><dt>chance to reach ${LIMIT} by 10,000 sales</dt><dd data-part="reach">${v.reach}</dd></div><div><dt>of these ${RUNS}, reached it</dt><dd data-part="stopped">${v.stopped}</dd></div><div><dt>sales until half have reached it</dt><dd data-part="half">${v.half}</dd></div></dl>`;
 }
