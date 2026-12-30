@@ -49,13 +49,13 @@ export function plotSvg(reader: number, step: number): string {
   const nx = px(r.next.likes);
   const ny = py(r.next.score);
   const left = nx > W * 0.6;
-  const cap = `<text class="td-cap" x="${f(right)}" y="13" text-anchor="end">● the 50 it picks</text>`;
+  const cap = `<text class="td-cap" x="${f(right)}" y="13" text-anchor="end">● the 50 it picks <tspan class="td-others" dx="6">● 1 in 8 of the others</tspan></text>`;
   const ticks = [1, 10, 100, 1000]
     .map((n) => `<text class="td-tick" x="${f(px(n))}" y="${H - 6}"${n > 1 ? ' text-anchor="middle"' : ""}>${count(n)}${n === 1 ? " like" : n === 1000 ? " likes" : ""}</text><path class="td-grid" d="M${f(px(n))} ${PAD.t}V${H - PAD.b}"/>`)
     .join("");
   return `${ticks}<path class="td-rest" d="${grey}"/><path class="td-line" d="M${f(x1)} ${f(Math.max(y1, PAD.t))}L${f(right)} ${f(y2)}"/><path class="td-in" d="${blue}"/>
 <circle class="td-next" cx="${f(nx)}" cy="${f(ny)}" r="6.5"/><text class="td-label" x="${f(nx + (left ? -11 : 11))}" y="${f(ny + 4)}"${left ? ' text-anchor="end"' : ""}>liked next</text>
-<text class="td-axis" x="${PAD.l}" y="13">↑ score for this reader, one dot per book</text>${cap}`;
+<text class="td-axis" x="${PAD.l}" y="13">↑ score for this reader</text>${cap}`;
 }
 
 export function listHtml(reader: number, step: number): string {
@@ -100,7 +100,7 @@ export function render(): string {
   const picks = READERS.map((r, i) => `<button type="button" data-reader="${i}" aria-pressed="${i === 0}" disabled>${esc(r.name)}</button>`).join("");
   return `<div class="td-who"><span>A reader who liked</span> ${picks}</div>
 <div class="td-body"><div class="td-left">
-<svg class="td-plot" viewBox="0 0 ${W} ${H}" data-part="plot" role="img" aria-label="Every dot is a book, placed by how many readers like it and by the score the model gives it for this reader. A line separates the 50 books with the highest total.">${plotSvg(0, 0)}</svg>
+<svg class="td-plot" viewBox="0 0 ${W} ${H}" data-part="plot" role="img" aria-label="Dots are books: the 50 with the highest total and about one in eight of the others, placed by how many readers like it and by the score the model gives it for this reader. A line separates the 50 from the rest.">${plotSvg(0, 0)}</svg>
 <p class="td-rate"><span>Readers whose next liked book is among their 50</span> <output name="hit">${percent(hitAt(0))}</output></p>
 <svg class="td-hits" viewBox="0 0 ${W} ${CH + AXIS}" data-part="curve" role="img" aria-label="Hit rate over all readers for every setting of b">${curveSvg(0)}</svg>
 <input type="range" name="b" min="0" max="${STEPS.length - 1}" step="1" value="0" aria-label="b, the weight of popularity" aria-valuetext="0" disabled>

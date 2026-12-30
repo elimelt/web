@@ -27,7 +27,7 @@ export function render(): string {
   const names = AUTHORS.map((n, a) => `<text x="${X - 9}" y="${TOP + a * S + 19}" text-anchor="end">${n}</text>`).join("");
   const heads = AUTHORS.map((n, a) => `<text x="${LEFT + a * S + S / 2}" y="${Y - 7}" text-anchor="middle">${n[0]}</text>`).join("");
   const marks = ring(X + READER * S, TOP, S, AUTHORS.length * S) + ring(LEFT, Y + BOOK * S, AUTHORS.length * S, S) + ring(X + READER * S, Y + BOOK * S, S, S);
-  const notes = `<text class="ta-note" x="${W - 4}" y="14" text-anchor="end">reader vectors</text><text class="ta-note" x="0" y="${Y - 7}">book vectors</text>`;
+  const notes = `<text class="ta-note" x="${W - 4}" y="14" text-anchor="end">reader vectors</text><text class="ta-note" x="0" y="${Y - 7}">book vectors</text><text class="ta-note" x="${W - 4}" y="${Y - 7}" text-anchor="end">products</text>`;
   return `<svg viewBox="0 0 ${W} ${h + 3}" role="img" aria-label="At the left, six books by four authors, a 1 at each book's own author. Above, the four authors by four readers, a 1 where the reader has liked the author. In the corner their products: 1 where the reader has liked the book's author.">${above}${left}${out}${names}${heads}${marks}${notes}</svg>
 <p class="ta-say"><b>Reader B</b> and <b>Small Gods</b> both have a 1 at Pratchett, so their product is 1.</p>`;
 }
