@@ -48,7 +48,7 @@ export function render(): string {
     return `<li><label><span>Layer ${i + 1}</span><select name="layer-${i}" autocomplete="off" disabled>${options}</select></label><output name="size-${i}">${said[i]}</output></li>`;
   });
   return `<div class="cr-view" data-part="view">${patch(OPENING)}</div>
-<div class="cr-list"><p class="cr-head"><span>Layers, first one first</span><span>spans</span></p><ol>${rows.join("")}</ol>
+<div class="cr-list"><p class="cr-head"><span>Layers, in order</span><span>spans</span></p><ol>${rows.join("")}</ol>
 <p class="cr-say" data-part="say" aria-live="polite">${readout(OPENING)}</p>
 <p class="cr-key"><i class="cr-many"></i> many paths <i class="cr-few"></i> few <i class="cr-none"></i> none</p></div>`;
 }

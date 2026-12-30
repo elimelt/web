@@ -103,10 +103,10 @@ ${dTicks}<rect class="el-never" x="${g.left}" y="6" width="${f(wallX - g.left)}"
 ${dots}<circle class="el-own" cx="${f(x(own.n))}" cy="${f(y(own.d))}" r="3.5"/>${named("own", x(own.n) + (edge ? 8 : 9), y(own.d) - (edge ? 12 : 7), edge ? "end" : "start", own.name)}
 <text class="el-title" x="${f(right)}" y="18" text-anchor="end">Training tokens needed</text>
 <path class="el-train" d="${path(total)}${zero}"/><path class="el-serve" d="${path(serve)}${zero}"/>${over}
-${cTicks}<text class="el-title" x="${f(right)}" y="${f(top)}" text-anchor="end">Compute, relative to the cheapest size</text>
+${cTicks}<text class="el-title" x="${f(right)}" y="${f(top)}" text-anchor="end">Compute, relative to the minimum</text>
 <path class="el-best" d="M${f(xb)} ${f(c(1) - 3)}l-4.5 -8h9z"/><path class="el-axis" d="M${g.left} ${f(base)}H${f(right)}"/>${nTicks}
 <g class="el-hand"><path d="M${f(xh)} ${f(y(here.d))}V${f(base)}"/><circle cx="${f(xh)}" cy="${f(y(here.d))}" r="7"/>${times <= TOP ? `<circle cx="${f(xh)}" cy="${f(c(times))}" r="4"/>` : ""}</g>
-${named("best", xb + (s.n > best.n ? 5 : -5), c(1) - 17, s.n > best.n ? "end" : "start", `cheapest, ${about(best.n)}`)}
+${named("best", xb + (s.n > best.n ? 5 : -5), c(1) - 17, s.n > best.n ? "end" : "start", `minimum, ${about(best.n)}`)}
 </svg>`;
 }
 
@@ -136,5 +136,5 @@ export function render(): string {
 <p class="el-x">Parameters</p>
 <p class="el-reading" data-part="reading">${reading(s)}</p>
 <div class="el-sliders"><label><span>Size <output name="n-out">${about(s.n)}</output></span><input type="range" name="n" min="0" max="${STEPS}" value="${toStep(s.n)}" aria-label="Parameters" aria-valuetext="${about(s.n)}" disabled></label>
-<label><span>Served over its life <output name="served-out">${volume(s.served)}</output></span><input type="range" name="served" min="0" max="${VOLUMES.length - 1}" value="${VOLUMES.indexOf(s.served)}" aria-label="Tokens served over its life" aria-valuetext="${volume(s.served)}" disabled></label></div>`;
+<label><span>Served in total <output name="served-out">${volume(s.served)}</output></span><input type="range" name="served" min="0" max="${VOLUMES.length - 1}" value="${VOLUMES.indexOf(s.served)}" aria-label="Tokens served in total" aria-valuetext="${volume(s.served)}" disabled></label></div>`;
 }

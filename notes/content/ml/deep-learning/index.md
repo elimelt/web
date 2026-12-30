@@ -17,19 +17,19 @@ These notes cover training, the main architectures and what each assumes about i
 ## Training and model choice
 
 - [[ml/deep-learning/neural-networks-from-scratch|Neural Networks from Scratch]]: backpropagation written by hand in NumPy, checking its gradients, starting weights and step sizes.
-- [[ml/deep-learning/modeling-architecture-and-data|Modeling, Architecture, and Data]]: how model size, training tokens, serving compute and labelled examples replace one another.
+- [[ml/deep-learning/modeling-architecture-and-data|Modeling, Architecture, and Data]]: the trade-offs between model size, training tokens, serving compute and labelled examples.
 
 ## Architectures by type of data
 
 | Data | Assumption | Note |
 | --- | --- | --- |
-| Images | A pattern means the same at every position | [Convolutional Neural Networks](/ml/deep-learning/convolutional-neural-networks): weight sharing, pooling, receptive fields and residual connections |
-| Sequences read in order | A state of fixed size can hold what matters | [Recurrent Neural Networks](/ml/deep-learning/recurrent-neural-networks): vanishing gradients, the LSTM, the GRU and Mamba |
+| Images | Nearby pixels are related, and a pattern means the same at every position | [Convolutional Neural Networks](/ml/deep-learning/convolutional-neural-networks): weight sharing, pooling, receptive fields and residual connections |
+| Sequences read in order | The past fits into a state of fixed size | [Recurrent Neural Networks](/ml/deep-learning/recurrent-neural-networks): vanishing gradients, the LSTM, the GRU and Mamba |
 | Text to continue | Each token depends only on earlier ones | [Decoder-Only Transformers](/ml/deep-learning/decoder-only-transformers): self-attention, the causal mask and the parts of a GPT-2 block |
 | Text to turn into other text | Each output token may depend on the whole source | [Encoder-Decoder Transformers](/ml/deep-learning/encoder-decoder-transformers): cross-attention in a model that rewrites dates |
 | Graphs | Neighbouring nodes are alike | [Graph Neural Networks](/ml/deep-learning/graph-neural-networks): classifying papers from their citation links, and when the links help |
 
-The encoder-decoder note is easier after the recurrent one, because attention was introduced to improve a recurrent translator. [[ml/serving-systems/transformers|What a Llama-style model computes and what it costs]] gives the sizes of a current large model.
+The encoder-decoder note is easier after the recurrent one, because attention was introduced to improve a recurrent translator. For the sizes and costs of a current large model, see [[ml/serving-systems/transformers|what a Llama-style model computes]].
 
 ## Generative models
 
