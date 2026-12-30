@@ -33,5 +33,5 @@ ${inFile.map((s, i) => `<circle cx="${x(i + 1).toFixed(1)}" cy="${y(s).toFixed(1
 ${powers}
 ${[1, 32, 64, 96, N].map(tick).join("")}
 </svg>
-<p>Grey levels that each term measures in the saved file (RMS over its rows). The ring marks the first dot below 0.41.</p>`;
+<p>Grey levels that each term measures in the saved file (RMS over its rows). The ring marks the first dot below 0.41, and the line shows the photo's contribution without the rounding.</p>`;
 }
