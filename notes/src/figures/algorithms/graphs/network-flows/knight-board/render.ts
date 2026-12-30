@@ -1,12 +1,12 @@
 // The board, its knights, the cells they attack, and the pairs of the proof.
 
-import { ALONE, CELLS, PAIRS, SIZE, attackers, col, dark, free, row } from "./model.ts";
+import { ALONE, BEST, CELLS, PAIRS, SIZE, attackers, col, dark, free, row } from "./model.ts";
 
 export interface View { knights: number[]; pairs: boolean; refused: number | null }
 
 const U = 60;
 const mid = (i: number): [number, number] => [(col(i) + 0.5) * U, (row(i) + 0.5) * U];
-export const OPENING: View = { knights: CELLS.filter((c) => dark(c)), pairs: false, refused: null };
+export const OPENING: View = { knights: BEST, pairs: true, refused: null };
 
 /** A knight's head, drawn in a 24 x 24 box. */
 const KNIGHT = "M7 21h11.5c.3-5.2-.5-8.2-2-10.6 1-1.500 1-3.200.6-4.400-.9.400-1.700 1-2.300 1.800C12.900 6.500 11 6.300 9.600 7L8.500 4.500 7.600 7.800C6 9.300 4.600 11.900 3.700 14.300c-.4 1.100.8 2.200 1.900 1.700l2.900-1.500c1.200.2 2.300 0 3.200-.6-.4 2.600-3.900 3.400-4.700 7.100z";
@@ -44,6 +44,6 @@ export function render(): string {
   return `<div class="kb-board" data-part="board">${boardSvg(OPENING, false)}</div>
 <div class="kb-side"><p class="kb-note" data-part="note" aria-live="polite">${noteHtml(OPENING)}</p>
 <button type="button" name="clear" disabled>Clear the board</button>
-<label><input type="checkbox" name="pairs" disabled> Show eight pairs</label>
-<p class="kb-pairs" data-part="count" aria-live="polite"></p></div>`;
+<label><input type="checkbox" name="pairs"${OPENING.pairs ? " checked" : ""} disabled> Show the eight pairs</label>
+<p class="kb-pairs" data-part="count" aria-live="polite">${pairsHtml(OPENING)}</p></div>`;
 }

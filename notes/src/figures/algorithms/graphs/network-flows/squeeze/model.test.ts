@@ -100,9 +100,12 @@ test("the states the text names", () => {
   assert.equal(narrowest(eleven, route("sbadt")), 1);
 });
 
-test("the figure that goes back shows the 11 with the wall the text names, and one more path", () => {
-  const v = opening(["sact", "sabdt", "sbdt"], "sb", true);
-  assert.equal(wallNote(v), "Wall around <i>s</i> <i>b</i>: 7 + 5 = 12 at most. Now 12 out, 1 back in.");
+test("the states the text names: 12 with the cut of 12, 11 with one unit coming back in, and 7 with a path left", () => {
+  const full = opening(["sact", "sadt", "sbdt"], "sb", false);
+  assert.equal(value(full.flow), 12);
+  assert.equal(wallNote(full), "Cut around <i>s</i> <i>b</i>: 7 + 5 = 12 at most. Now 12 out.");
+  const v = opening(["sact", "sabdt", "sbdt"], "sb", false);
+  assert.equal(wallNote(v), "Cut around <i>s</i> <i>b</i>: 7 + 5 = 12 at most. Now 12 out, 1 back in.");
   assert.equal(value(push(v.flow, route("sbadt"))), 12);
   assert.equal(opening(["sadt"], "", true).inside, null);
 });

@@ -25,7 +25,7 @@ define("photo-cut", (root) => {
     part(root, "count").innerHTML = countHtml(s);
     part(root, "shown").textContent = price.value;
     undo.disabled = !past.length;
-    undo.textContent = wiped() ? "Bring my strokes back" : "Undo stroke";
+    undo.textContent = wiped() ? "Restore my strokes" : "Undo stroke";
   });
   const keep = () => {
     past = [...past.slice(-49), { seeds: seeds.slice(), own }];
