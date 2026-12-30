@@ -78,8 +78,8 @@ export function simulate({ lead, gather, keep }: Setting, layers = LAYERS): Step
 
 export const LEADS = [0, 1, 2, 4];
 export const GATHERS = [0.5, 1, 1.5];
-/** Default: gathers asked for only when a layer is due. */
-export const START: Setting = { lead: 0, gather: 0.5, keep: false };
+/** Default: gathers asked for one layer early. */
+export const START: Setting = { lead: 1, gather: 0.5, keep: false };
 /** The longest step at this speed of the link: all its states are drawn to one scale. */
 export const span = (gather: number): number => Math.max(...LEADS.map((lead) => simulate({ lead, gather, keep: false }).total));
 
