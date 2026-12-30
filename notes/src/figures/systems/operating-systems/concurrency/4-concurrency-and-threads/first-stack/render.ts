@@ -22,7 +22,7 @@ export function verdictHtml(s: State): string {
     case "zero":
       return `<b class="fs-bad">✗ f never starts.</b> <code>ret</code> takes ${word(o.word!)}, which holds 0, and jumps to address 0.${f}`;
     case "printf":
-      return `<b class="fs-bad">✗ f starts, then crashes inside printf.</b> <code>ret</code> took the right word, but it left <code>rsp</code> on a multiple of 16. Compiled functions assume that it is 8 bytes off one, as <code>call</code> leaves it, and storing 1.5 depends on that.`;
+      return `<b class="fs-bad">✗ f starts, then crashes inside printf.</b> <code>ret</code> took the right word, but it left <code>rsp</code> on a multiple of 16. Compiled functions assume that it is 8 bytes off one, as <code>call</code> leaves it, and <code>printf</code> depends on that to store 1.5.`;
     case "f returned":
       return `<b class="fs-bad">✗ f prints 1.5, then crashes.</b> Its own <code>ret</code> takes the next word up, ${word(o.word!)}. That holds 0, and the CPU jumps to address 0.`;
     case "works":

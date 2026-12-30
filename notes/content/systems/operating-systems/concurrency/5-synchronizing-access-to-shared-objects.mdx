@@ -35,9 +35,9 @@ sources:
     type: article
 ---
 
-A thread that waits on a condition variable has to check its condition again after it wakes, in a loop. Between the signal and the moment the woken thread has the lock, another thread can change the state.
+A thread that waits on a condition variable has to check its condition again after it wakes, in a loop. Another thread can change the state after the signal and before the woken thread has the lock.
 
-A queue that checked with `if` instead of `while` handed over 11.3 million items without an error with one producer and one consumer. In all of 200 runs with two consumers, it handed out an item that wasn't in the queue, half the time within the first 41 items.
+A queue that checked with `if` instead of `while` passed 11.3 million items from one producer to one consumer without an error. With two consumers it returned an item that wasn't in the queue in all of 200 runs, in half of them within the first 41 items.
 
 <span id="you-are-the-scheduler"></span>
 
@@ -45,86 +45,90 @@ A queue that checked with `if` instead of `while` handed over 11.3 million items
 
 ## Why a condition wait needs a loop
 
-The queue's items lie between `front` and `nextEmpty`, which only ever increase. `pthread_cond_wait` releases the lock and sleeps until another thread signals. It takes the lock again before it returns.
+The queue's items lie between `front` and `nextEmpty`, which only increase. `pthread_cond_wait` releases the lock, sleeps until another thread signals, and takes the lock again before it returns.
 
-In the figure, the queue has room for one item (`MAX` is 1). `P` puts two items, and `C1` and `C2` take one each. Each button runs one thread until it sleeps or releases the lock. Until then no other thread can touch the queue, so smaller steps make no difference.
+In the figure, the queue has room for one item (`MAX` is 1). `P` puts two items, and `C1` and `C2` take one each. Each button runs one thread until it sleeps or releases the lock. No other thread can touch the queue before that, so smaller steps make no difference.
 
 <SchedulerGame id="queue" version="if" shown="C1,P,C2,C1" />
 
-In <Try on="queue" do="if:C1,P,C2,C1">the order shown first</Try>, `C1` finds the queue empty and sleeps. `P` puts item 1 and wakes `C1`, which still has to take the lock. `C2` never slept, gets the lock first and takes the item. `C1` then continues below the `if`, although its check no longer holds.
+In <Try on="queue" do="if:C1,P,C2,C1">the order shown first</Try>, `C1` finds the queue empty and sleeps. `P` puts item 1 and wakes `C1`, which still has to take the lock. `C2`, which never slept, gets the lock first and takes the item. `C1` then continues below the `if`, although the queue is empty again.
 
-With <Try on="queue" do="while">`while`</Try>, `C1` checks again once it has the lock, and no other thread can change the queue while it holds it. No order of the three threads breaks that version. With one consumer the bug doesn't show, because no other thread can take the item in between.<Side>Even one consumer needs the loop, because POSIX allows spurious wakeups, in which `pthread_cond_wait` [returns without any signal](https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_cond_wait.html).</Side>
+With <Try on="queue" do="while">`while`</Try>, `C1` checks again once it has the lock, and no other thread can change the queue until `C1` releases it. That version is correct in every order of the three threads.
 
-A signal that only makes the sleeper ready to run has *Mesa* semantics. Under *Hoare* semantics the signaler hands over the lock with the signal, and `if` would be correct. Thread libraries avoid that because every signal would cost extra context switches.
+With one consumer the bug doesn't show, because no other thread can take the item in between.<Side>One consumer still needs the loop, because POSIX allows spurious wakeups, in which `pthread_cond_wait` [returns without a signal](https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_cond_wait.html).</Side>
+
+A signal that only makes the sleeper ready to run has *Mesa* semantics. Under *Hoare* semantics the signaler hands over the lock with the signal, and `if` would be correct. Thread libraries don't do that, because every signal would cost extra context switches.
 
 ## Lost wakeups
 
 `pthread_cond_wait` takes the lock as an argument because it has to release it and fall asleep in one step. If <Try on="queue" do="split">release, sleep and lock are separate steps</Try>, a signal can arrive in between.
 
-This fails when `P` runs <Try on="queue" do="split:P,C1,C2,P,C2">between `C2`'s check and `C2`'s sleep</Try>. A signal is not stored when no thread is asleep, so `C2` goes to sleep after the only signal it was waiting for, while an item is in the queue. This is a **lost wakeup**.
+This fails when `P` runs <Try on="queue" do="split:P,C1,C2,P,C2">between `C2`'s check and `C2`'s sleep</Try>. A signal has no effect if no thread is asleep. `C2` therefore misses it and sleeps while an item is in the queue, which is called a **lost wakeup**.
 
 <span id="a-signal-that-reaches-the-wrong-thread"></span>
 
 ## One condition variable for two conditions
 
-In the queue above, producers wait for `removed` and consumers for `added`. If both wait on one condition variable, `changed`, a signal can wake a thread that can't use it, even with `while` everywhere.
+In the queue above, producers wait for `removed` and consumers for `added`. If both wait on one condition variable, `changed`, a signal can wake a thread that can't use it, even if every wait is in a `while` loop.
 
 <SchedulerGame id="bell" version="bell" shown="C1,C2,P,P,C1,C2" />
 
-Here <Try on="bell" do="bell:C1,C2,P,P,C1,C2">both consumers sleep first</Try>. `P` puts item 1, which wakes `C1`, then finds the queue full and sleeps behind `C2`. When `C1` takes the item, its signal means that there is room, but it wakes `C2`, which finds the queue empty and sleeps again. `P` is never woken.
+Here <Try on="bell" do="bell:C1,C2,P,P,C1,C2">both consumers sleep first</Try>. `P` puts item 1, which wakes `C1`, then finds the queue full and sleeps behind `C2`. When `C1` takes the item, its signal is meant for `P` but wakes `C2`, which finds the queue empty and sleeps again. `P` is never woken.
 
 Compiled and run, this version stopped permanently in all 20 runs, in 13 of them before the tenth item.
 
-A signal wakes one thread, so one condition variable is enough only when every sleeper could act on every signal. Otherwise `pthread_cond_broadcast` can <Try on="bell" do="broadcast">wake all sleepers</Try>, and each checks for itself. This is correct in every order, at the cost of unnecessary wakeups.
+A signal wakes one thread, so one condition variable is enough only when every sleeper could act on every signal. Otherwise `pthread_cond_broadcast` can <Try on="bell" do="broadcast">wake all sleepers</Try>, and each checks its own condition. This is correct in every order, at the cost of unnecessary wakeups.
 
 <span id="why-the-check-and-the-set-must-be-one-step"></span>
 
 <span id="the-lock-has-the-same-gap"></span>
 
-## Locks need an atomic read and write
+<span id="locks-need-an-atomic-read-and-write"></span>
+
+## Locks need an atomic read-modify-write
 
 A lock also checks a value and then changes it. With an ordinary variable, two threads can both read 0 before either writes 1:
 
 ```c
 while (held)
-  ;         // somebody has it
-held = 1;   // now it's mine
+  ;         // held by another thread
+held = 1;   // acquired
 ```
 
-`atomic_exchange` prevents this, because it stores 1 and returns the previous value in one instruction. However many threads run it at once, only one gets the 0.<Side>Peterson's algorithm makes a lock for two threads from plain loads and stores. On x86 it [loses updates](/systems/operating-systems/concurrency/memory-ordering#where-peterson-needs-its-fence) without a fence, since a load can pass an earlier store.</Side>
+`atomic_exchange` prevents this, because it stores 1 and returns the previous value in one atomic step. However many threads run it at once, only one gets the 0.<Side>Peterson's algorithm is a lock for two threads that uses only loads and stores. On x86 it [needs a fence in each thread](/systems/operating-systems/concurrency/memory-ordering#fences-in-petersons-lock), because a load can run before an earlier store.</Side>
 
 <Listing file="lock_bench.c" lines="46-52" name="lock_bench.c" />
 
-The two memory orders keep the work done under the lock [from being moved outside it](/systems/operating-systems/concurrency/memory-ordering#release-and-acquire-keep-three-of-the-four), by the compiler or the processor.
+[Acquire and release ordering](/systems/operating-systems/concurrency/memory-ordering#release-and-acquire-in-c11) prevents the compiler and the processor from moving accesses made under the lock to before it is taken or after it is released.
 
-`counter = counter + 1` fails in the same way if another thread runs between its load and its store. Four threads that ran it for a second lost 74% of their 1.5 billion increments. `atomic_fetch_add` does it all in one step, so a counter needs no lock.
+`counter = counter + 1` fails in the same way if another thread runs between its load and its store. Four threads that ran it for a second lost 74% of their 1.5 billion increments. `atomic_fetch_add` does both in one step, so a counter needs no lock.
 
-Larger structures can work without a lock too, such as [the deque in a work-stealing scheduler](/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa), but each needs its own argument that no order breaks it.
+Larger structures can work without a lock too, such as [the deque in a work-stealing scheduler](/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa), but each needs its own argument that every order is safe.
 
 <span id="going-to-sleep-has-it-too"></span>
 
 ## Sleeping locks with a futex
 
-A waiter in the `atomic_exchange` loop keeps a CPU busy until the lock is free. If the wait is longer than [two context switches](/systems/operating-systems/concurrency/4-concurrency-and-threads), sleeping costs less. The wakeup is lost, however, if the holder unlocks between the waiter's check and its sleep.
+A waiter in the `atomic_exchange` loop keeps a CPU busy until the lock is free. If the wait is longer than [two context switches](/systems/operating-systems/concurrency/4-concurrency-and-threads), sleeping costs less. A wakeup is lost, however, if the holder unlocks between the waiter's check and its sleep.
 
-Linux prevents this with a second check inside the kernel. `futex_wait(w, v)` puts the caller to sleep only if the word still holds `v`, and `unlock` changes the word before it wakes a thread. The kernel [orders the two calls](https://github.com/torvalds/linux/blob/v7.4/kernel/futex/waitwake.c#L11) so that either the check reads the new value or the wake finds the sleeper. The whole lock:
+Linux prevents this with a second check inside the kernel. `futex_wait(w, v)` puts the caller to sleep only if the word still holds `v`, and `unlock` changes the word before it wakes a thread. The kernel [orders the two calls](https://github.com/torvalds/linux/blob/v7.4/kernel/futex/waitwake.c#L11) so that either the check reads the new value or the wake finds the sleeper. This is the whole lock:
 
 <Listing id="mutex" file="5-synchronizing-access-to-shared-objects-experiments/mutex.c" lines="14-29" name="mutex.c, tested on 1 to 16 threads" />
 
-An uncontended lock goes <Try on="mutex" do="19">from 0 to 1 in one instruction</Try> without entering the kernel. Any other thread has the lock once its exchange returns 0.
+An uncontended lock goes <Try on="mutex" do="19">from 0 to 1 in one instruction</Try> without entering the kernel.
 
 A held lock has two values, so that `unlock` enters the kernel only when a thread may be asleep:
 
-- **1**: no thread is asleep, and `unlock` makes no system call.
-- **2**: a thread may be asleep, and `unlock` wakes one. A woken thread also <Try on="mutex" do="21">takes the lock with 2</Try>, because others may still be asleep. At worst that costs one wakeup that finds no thread.
+- **1**: no thread is asleep.
+- **2**: a thread may be asleep. A woken thread also <Try on="mutex" do="21">takes the lock with 2</Try>, because others may still be asleep. If none is, `unlock` makes one unneeded system call.
 
-glibc's mutex [uses the same three values](https://github.com/bminor/glibc/blob/glibc-2.41/sysdeps/nptl/lowlevellock.h). A search through every order of three threads that lock twice each, 5,023 states, found no error. If the kernel doesn't compare, or a woken thread takes the lock with 1, the search finds a thread that is never woken.
+glibc's mutex [uses the same three values](https://github.com/bminor/glibc/blob/glibc-2.41/sysdeps/nptl/lowlevellock.h). A search through every order of three threads that lock twice each, 5,023 states, found no error. Without the kernel's comparison, or if a woken thread takes the lock with 1, the same search finds a thread that is never woken.
 
 <span id="when-the-holder-stops"></span>
 
 ## Lock throughput with more threads than CPUs
 
-In this test the threads only lock, add one and unlock, on a machine with 4 CPUs. The ticket and MCS locks are fair, serving threads in the order they arrived.
+The threads in this test only lock, add one and unlock, on 4 CPUs. The ticket and MCS locks are fair: they serve threads in order of arrival.
 
 | Millions of increments a second | 1 thread | 4 threads | 6 threads |
 | --- | ---: | ---: | ---: |
@@ -134,19 +138,19 @@ In this test the threads only lock, add one and unlock, on a machine with 4 CPUs
 | pthread mutex, which sleeps | 51 | 14 | 17 |
 | `atomic_fetch_add`, no lock | 120 | 45 | 48 |
 
-With more than one thread every method slows down, because the lock and the counter [move from core to core](/systems/performance/microbenchmarks/false_sharing). From four to six threads, the two fair locks slow down by another factor of about 250. They must go to the next thread in line, and if that thread has been taken off its CPU, the others spin until it runs again. The `atomic_exchange` loop goes to whichever running thread tries first, and slows down by only a third.
+Every method slows down with more than one thread, because the lock and the counter [move from core to core](/systems/performance/microbenchmarks/false_sharing). From four to six threads, the two fair locks slow down by a further factor of 240 to 250. A fair lock must go to the next thread in line, and if that thread has been taken off its CPU, the others spin until it runs again. The `atomic_exchange` lock goes to whichever running thread tries first, and slows down by a third.
 
-Any spinlock also stalls when its holder is taken off the CPU. An ordinary Linux kernel prevents that by [turning preemption off](/systems/operating-systems/kernels-and-processes/kernel-preemption) while it holds a spinlock. A program can't, so its locks sleep instead. The kernel's own mutex does both: a waiter [spins as long as the owner is running](https://github.com/torvalds/linux/blob/v7.4/Documentation/locking/mutex-design.rst), and sleeps otherwise.<Side>Fair locks are useful on machines with many cores, where an MCS waiter spins on a word of its own instead of a shared one. [Multiprocessor scheduling](/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling) also covers holders that lose the CPU.</Side>
+Any spinlock also stalls when [its holder is taken off the CPU](/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling). An ordinary Linux kernel prevents that by [turning preemption off](/systems/operating-systems/kernels-and-processes/kernel-preemption) while it holds a spinlock. A program can't, so its locks sleep instead. In the kernel's own mutex, a waiter [spins as long as the owner is running](https://github.com/torvalds/linux/blob/v7.4/Documentation/locking/mutex-design.rst), and sleeps otherwise.<Side>The MCS lock is useful on machines with many cores, because each waiter spins on a word of its own instead of a shared one.</Side>
 
 <span id="four-signals-to-lose-one"></span>
 
 ## A lost wakeup in glibc's `pthread_cond_signal`
 
-For years glibc's `pthread_cond_signal` could fail to wake a waiting thread. Malte Skarupke [wrote its algorithm in TLA+](https://probablydance.com/2020/10/31/using-tla-in-the-real-world-to-understand-a-glibc-bug/) and had a program search the possible orders. After about an hour it found a failing one with 209 steps and four signals.
+For years, until a fix in [glibc 2.41](https://github.com/bminor/glibc/blob/glibc-2.41/NEWS#L166) early in 2025, `pthread_cond_signal` could fail to wake a waiting thread. Malte Skarupke [wrote its algorithm in TLA+](https://probablydance.com/2020/10/31/using-tla-in-the-real-world-to-understand-a-glibc-bug/) and had a program search the possible orders. After about an hour it found a failing one with 209 steps and four signals.
 
-glibc puts waiters into groups by arrival time, and each signal belongs to one group. In the failing order, a waiter saw a signal for its group and stopped just before taking it. By the time it continued, that group was finished, and the signal it took was meant for a later one.
+glibc puts waiters into groups by arrival time, and each signal belongs to one group. In the failing order, a waiter saw a signal for its group and was interrupted before taking it. By the time it continued, that group was finished, and the signal it took was meant for a later one.
 
-The waiter detected this and put a signal back, which was one too many. The count of waiters became wrong, and the last signal went to a group in which no thread was asleep. The fix came with [glibc 2.41](https://github.com/bminor/glibc/blob/glibc-2.41/NEWS#L166), early in 2025.
+The waiter detected this and put a signal back, which was one too many. The count of waiters became wrong, and the last signal went to a group in which no thread was asleep.
 
 <details>
 <summary>OSPP's six rules for shared objects</summary>
@@ -162,16 +166,16 @@ The rules are paraphrased from chapter 5 of *Operating Systems: Principles and P
 | Wait in a `while` loop | `C1` takes an item that is gone |
 | Don't use `sleep(time)` to wait for another thread | The other thread can take longer than that |
 
-The fourth is stricter than necessary: waiting and changing the state need the lock, but this queue is still correct in every order if it signals after it has unlocked.
+The fourth is stricter than necessary. Waiting and changing the state need the lock, but this queue is still correct in every order if it signals after unlocking.
 
 </details>
 
 <details>
 <summary>A readers/writer lock</summary>
 
-When the last reader leaves, one writer can go in, so a signal is enough. When the last writer leaves, every waiting reader can go in, so that wakeup is a broadcast.
+When the last reader leaves, only one writer can go in, so a signal is enough. When the last writer leaves, every waiting reader can go in, so the lock broadcasts.
 
-Readers also wait while a writer is waiting, because a steady stream of readers would otherwise keep it out. In exchange, a steady stream of writers keeps the readers out.
+Readers also wait while a writer is waiting, because a steady stream of readers would otherwise keep it out. The cost is that a steady stream of writers keeps the readers out.
 
 <Listing file="5-synchronizing-access-to-shared-objects-experiments/rwlock.c" lines="2-41" name="rwlock.c, tested with 4 readers and 2 writers" />
 
@@ -180,11 +184,11 @@ Readers also wait while a writer is waiting, because a steady stream of readers 
 <details>
 <summary>How this was made</summary>
 
-**The figures** count orders in turns, where a turn ends when a thread sleeps or releases the lock. A separate search runs one line at a time, lets a signal wake any sleeper and tries up to five threads. It finds the same versions safe. In the figures a signal wakes the thread that has slept longest, although POSIX doesn't specify an order.
+In **the figures** a signal wakes the thread that has slept longest, although POSIX doesn't specify an order. A separate search runs one line at a time, lets a signal wake any sleeper and tries up to five threads. It finds the same versions safe.
 
-**The queue** was compiled with room for 10 items. It ran for 5 seconds, three times, with one consumer, and 200 times with two, until an item came out twice or an empty slot did. The version with one condition variable had room for 1. A run counted as stopped when no item moved for a second.
+**The queue** was compiled with room for 10 items. It ran three times for 5 seconds with one consumer, and 200 times with two, until `take` returned an item twice or an empty slot. The version with one condition variable had room for 1. A run counted as stopped when no item moved for a second.
 
-**The locks** ran for a second at each number of threads, five times, and the table has the medians. No work happens outside the lock, which is the worst case for all of them. The machine is a virtual one with 4 CPUs (Xeon at 2.10 GHz, Linux 6.18, glibc 2.39, gcc 13.3), so its host may also have paused a CPU at times.
+**The locks** ran for a second at each number of threads, five times, and the table has the medians. No work happens outside the lock, which is the worst case for all of them. The machine is virtual, with 4 CPUs (Xeon at 2.10 GHz, Linux 6.18, glibc 2.39, gcc 13.3), and its host may have paused a CPU at times.
 
 [Queue, locks, searches and results](https://github.com/elimelt/web/tree/main/notes/content/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects-experiments) and [the lock benchmark](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/concurrency/lock_bench.c)
 

@@ -7,8 +7,8 @@ import { THREADS, count, ending, every, fn, play, program, start, type Fn, type 
 /** What goes wrong in the bad orders of a version. */
 const FAILS: Partial<Record<Version, string>> = {
   if: "<code>take</code> returns an item that another thread already has",
-  split: "a consumer stays asleep while an item is in the queue",
-  bell: "two threads stay asleep with no thread left to wake them",
+  split: "a consumer is never woken, although an item is in the queue",
+  bell: "two threads are never woken",
 };
 const resultHtml = (v: Version): string => {
   const { orders, bad } = every(v);
@@ -79,8 +79,8 @@ export function sayHtml(v: Version, moves: Move[]): string {
   if (end === "stuck") {
     const who = THREADS.filter((w) => s.t[w].state === "asleep");
     const names = who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who.at(-1)} are` : `${who[0]} is`;
-    const why = count(s) > 0 ? `item ${s.slot} is waiting in the queue` : "the queue has room";
-    return `<span class="sg-bad">${names} asleep for good,</span> and ${why}. ${n} moves.`;
+    const why = count(s) > 0 ? `item ${s.slot} is still in the queue` : "the queue has room";
+    return `<span class="sg-bad">${names} never woken,</span> and ${why}. ${n} moves.`;
   }
   if (end !== "well") return resultHtml(v);
   const { orders, bad } = every(v);
