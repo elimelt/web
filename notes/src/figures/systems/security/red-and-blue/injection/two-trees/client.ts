@@ -21,7 +21,7 @@ define("rb-parse", (root) => {
     for (const b of root.querySelectorAll<HTMLButtonElement>("[data-place]")) b.setAttribute("aria-pressed", String(b.dataset.place === state.place));
     pair.innerHTML = trees(state);
     clearTimeout(wait);
-    wait = setTimeout(() => (live.textContent = `Joined: ${said(state)}`), 600);
+    wait = setTimeout(() => (live.textContent = `Concatenated query: ${said(state)}`), 600);
   };
 
   enable(root);

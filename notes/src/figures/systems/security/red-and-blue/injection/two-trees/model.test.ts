@@ -49,8 +49,8 @@ test("what the text says", () => {
   assert.equal(year.left.planned, false);
   assert.equal(year.left.found.length, RECIPES.length);
   assert.equal(year.right.refused, true);
-  assert.match(said(year.st), /^The filter had nothing to take out\. Not the planned tree/);
-  assert.match(said(see("title cleaned soup [old]").st), /^The filter took out 2 characters\. The planned tree/);
+  assert.match(said(year.st), /^The filter removed nothing\. Changed parse tree/);
+  assert.match(said(see("title cleaned soup [old]").st), /^The filter removed 2 characters\. Intended parse tree/);
   assert.doesNotMatch(said(honest.st), /filter/);
 });
 

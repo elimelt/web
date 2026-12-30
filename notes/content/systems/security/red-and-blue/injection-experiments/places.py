@@ -1,5 +1,5 @@
-"""One awkward but honest value goes through five places that read text,
-each time as a value, and has to come back as it went in."""
+"""Passes one title with special characters through five parsers as a value
+and checks that each returns it unchanged."""
 import html
 import json
 import sqlite3
