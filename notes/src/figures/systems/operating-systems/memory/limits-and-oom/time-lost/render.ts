@@ -23,5 +23,5 @@ export function render(): string {
   }).join("");
   const bottom = 22 + 2 * (H + GAP) + H;
   const ticks = [60, 90, 120, 150, 180].map((m) => `<text x="${n(x(m))}" y="${bottom + 16}" text-anchor="${m === 180 ? "end" : "middle"}">${m}${m === 180 ? " MB" : ""}</text>`).join("");
-  return `<svg viewBox="0 0 ${W} ${bottom + 38}" role="img" aria-label="While a program’s file grows from 60 to 180 MB in a group with a limit of 128 MB, the memory charged stays at the limit, the time lost rises from nothing once the file no longer fits, and the lookups per second fall to a third.">${panels}<line class="tl-limit" x1="${n(x(128))}" x2="${n(x(128))}" y1="22" y2="${bottom}"/>${ticks}<text x="${X1}" y="${bottom + 33}" text-anchor="end">part of the file in use</text></svg>`;
+  return `<svg viewBox="0 0 ${W} ${bottom + 38}" role="img" aria-label="As the part of a file in use grows from 60 to 180 MB under a limit of 128 MB, the memory charged stays at the limit. Once the part in use no longer fits, the time lost rises from almost zero to about 40%, and lookups per second fall to about a third.">${panels}<line class="tl-limit" x1="${n(x(128))}" x2="${n(x(128))}" y1="22" y2="${bottom}"/>${ticks}<text x="${X1}" y="${bottom + 33}" text-anchor="end">part of the file in use</text></svg>`;
 }
