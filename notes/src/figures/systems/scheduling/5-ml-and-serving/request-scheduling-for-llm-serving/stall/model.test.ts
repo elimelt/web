@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { DECODE_MS, LONG, PREFILL_MS, SLICE, every, simulate, summarize } from "./model.ts";
+import { DECODE_MS, LONG, PREFILL_MS, SLICE, every, iterationTime, simulate, summarize } from "./model.ts";
 import { FROM, PLACES, TO, view } from "./render.ts";
 import saved from "./schedules.json" with { type: "json" };
 
@@ -35,18 +35,27 @@ test("everyone in a pass is in it once, and gets a token when it ends", () => {
   });
 });
 
+test("four pieces of 1,024 take as long as the prompt whole, by itself", () => {
+  const four = [0, 1, 2, 3].reduce((ms, i) => ms + iterationTime(1024, 0, 1024 * i * 1024), 0);
+  near(four, iterationTime(4096, 0));
+});
+
 test("the numbers in the text", () => {
   const at = (n: number) => {
     const v = view(n ? every(n) : []);
-    return [v.gap, v.first];
+    return [v.gap, v.first, v.tenth];
   };
-  assert.deepEqual(at(0), ["500 ms", "0.53 s"]);
-  assert.deepEqual(at(1024), ["125 ms", "0.50 s"]);
-  assert.deepEqual(at(512), ["75 ms", "0.57 s"]);
-  assert.deepEqual(at(256), ["63 ms", "0.94 s"]);
+  assert.deepEqual(at(0), ["500 ms", "0.53 s", "0.51 s"]);
+  assert.deepEqual(at(512), ["77 ms", "0.62 s", "0.10 s"]);
+  assert.deepEqual(at(256).slice(0, 2), ["63 ms", "0.99 s"]);
   const r = simulate([]);
-  const stall = r.iterations.find((it) => it.chunk > 0)!;
-  assert.equal(stall.decodes, 8);
+  assert.equal(r.iterations.find((it) => it.chunk > 0)!.decodes, 8);
+  // Request 8's TPOT, and its one long gap.
+  assert.equal((((r.finish[7] - r.first[7]) / (SLICE[7].output - 1)) * 1000).toFixed(1), "33.5");
+  assert.ok(r.gaps.some((g) => g.req === 7 && g.gap > 0.49));
+  // Writing for 32, alone and beside 128 prompt tokens.
+  assert.equal((iterationTime(0, 32) * 1000).toFixed(0), "37");
+  assert.equal((iterationTime(128, 32) * 1000).toFixed(0), "55");
   assert.equal(PLACES.length, 15);
 });
 

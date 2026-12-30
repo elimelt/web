@@ -8,7 +8,8 @@ between consecutive output tokens.
 The per-iteration cost comes from `CostModel`, built from the medians of
 Splitwise's published profiling runs (see measure.py). The simulator has no
 other notion of time: an iteration's duration is a function of how many
-prompt tokens and how many decoding requests it carries.
+prompt tokens and how many decoding requests it carries and, with
+`look_back`, of how much of each prompt was read in earlier iterations.
 
 Policies (see POLICIES):
   static      request-level batching: when the instance is idle, take up to
@@ -56,20 +57,32 @@ class CostModel:
 
     prefill: {batch_tokens: ms} for prefill-only iterations.
     decode:  {batch_size: ms} for decode-only iterations.
+    look_back: seconds per pair of a token read now and a token of the same
+    prompt read earlier, which attention has to compare. 0 leaves it out.
     """
 
-    def __init__(self, prefill, decode):
+    def __init__(self, prefill, decode, look_back=0.0):
+        self.look_back = look_back
         p = sorted((int(k), v) for k, v in prefill.items())
         d = sorted((int(k), v) for k, v in decode.items())
         self.pf = Interp([k for k, _ in p], [v / 1000 for _, v in p])
         self.dec = Interp([k for k, _ in d], [v / 1000 for _, v in d])
 
-    def iteration(self, prefill_tokens, decodes):
+    def iteration(self, prefill_tokens, decodes, pairs=0):
         if prefill_tokens == 0:
             return self.dec(decodes)
         if decodes == 0:
-            return self.pf(prefill_tokens)
-        return max(self.dec(decodes), MIXED_FACTOR * self.pf(prefill_tokens + decodes))
+            return self.pf(prefill_tokens) + self.look_back * pairs
+        return max(self.dec(decodes), MIXED_FACTOR * (self.pf(prefill_tokens + decodes) + self.look_back * pairs))
+
+
+def look_back(prefill):
+    """The look_back at which four pieces of 1,024 tokens of one prompt take as
+    long as the 4,096 tokens do in one iteration, so that cutting a prompt into
+    those never saves time."""
+    ms = {int(k): v for k, v in prefill.items()}
+    pairs = 1024 * 1024 * (1 + 2 + 3)
+    return (ms[4096] - 4 * ms[1024]) / pairs / 1000
 
 
 class Req:
@@ -200,7 +213,7 @@ def simulate(reqs, policy, cost, chunk=512, keys=None, trace=None, shortest=Fals
                 work.append((r, c))
                 budget -= c
             ptok = sum(c for _, c in work)
-            dt = cost.iteration(ptok, len(decodes))
+            dt = cost.iteration(ptok, len(decodes), sum(r.done_p * c for r, c in work))
             if trace is not None:
                 kind = "mixed" if work and decodes else ("prefill" if work else "decode")
                 trace.append((t, t + dt, kind, [(r.i, c) for r, c in work] + [(r.i, 1) for r in decodes]))

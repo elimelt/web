@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 import sim  # noqa: E402
 
 COST_JSON = json.loads((HERE / "cost_model.json").read_text())
-COST = sim.CostModel(COST_JSON["prefill_ms"], COST_JSON["decode_ms"])
+COST = sim.CostModel(COST_JSON["prefill_ms"], COST_JSON["decode_ms"], sim.look_back(COST_JSON["prefill_ms"]))
 REQS = [(0.0, 126, 172), (0.281984, 209, 181), (0.658531, 209, 181), (1.433424, 28, 175),
         (2.055513, 437, 88), (2.182089, 181, 104), (2.36855, 203, 138), (2.510507, 200, 177),
         (2.536968, 4073, 58), (2.611382, 91, 16)]
@@ -66,7 +66,7 @@ def run(cuts):
             tok += c
             slots += 1
         dec = list(order)
-        dt = COST.iteration(tok, len(dec))
+        dt = COST.iteration(tok, len(dec), sum((REQS[i][1] - sum(todo[i])) * c for i, c in work))
         iters.append((t, sum(c for i, c in work if i == LONG), tok, len(dec)))
         t += dt
 

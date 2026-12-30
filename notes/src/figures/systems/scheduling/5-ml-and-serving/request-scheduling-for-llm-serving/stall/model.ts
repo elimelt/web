@@ -4,7 +4,8 @@
 //
 // Every prompt is read whole, in the same pass as the answers being written
 // (sim.py's "mixed" policy), except the ninth: it is split at cuts the reader
-// chooses, one piece per pass. With no cuts this is sim.py's schedule.
+// chooses, one piece per pass. A piece also pays for looking back at the part
+// of its prompt that was read before it. With no cuts this is sim.py's schedule.
 // Tested against chunk_cuts.py, written separately.
 
 export const PREFILL_MS: [number, number][] = [
@@ -43,11 +44,15 @@ export function interp(table: [number, number][], x: number): number {
   return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
 }
 
+/** Milliseconds per pair of a token read now and one of the same prompt read before: sim.py's look_back. */
+export const LOOK_BACK_MS = (interp(PREFILL_MS, 4096) - 4 * interp(PREFILL_MS, 1024)) / (6 * 1024 * 1024);
+
 /** Seconds for one iteration with `prefill` prompt tokens and `decodes` decoding requests (sim.py's CostModel). */
-export function iterationTime(prefill: number, decodes: number): number {
+export function iterationTime(prefill: number, decodes: number, pairs = 0): number {
   if (prefill === 0) return interp(DECODE_MS, decodes) / 1000;
-  if (decodes === 0) return interp(PREFILL_MS, prefill) / 1000;
-  return Math.max(interp(DECODE_MS, decodes), MIXED_FACTOR * interp(PREFILL_MS, prefill + decodes)) / 1000;
+  const back = LOOK_BACK_MS * pairs;
+  if (decodes === 0) return (interp(PREFILL_MS, prefill) + back) / 1000;
+  return Math.max(interp(DECODE_MS, decodes), MIXED_FACTOR * (interp(PREFILL_MS, prefill + decodes) + back)) / 1000;
 }
 
 export interface Request {
@@ -179,7 +184,8 @@ export function simulate(cuts: number[], reqs: Request[] = SLICE, long = LONG): 
     }
     waiting = waiting.slice(admit.length);
     const decodes = running;
-    const dt = iterationTime(tok, decodes.length);
+    const pairs = work.reduce((sum, [r, c]) => sum + (r.p - r.todo.reduce((a, b) => a + b, 0)) * c, 0);
+    const dt = iterationTime(tok, decodes.length, pairs);
     iterations.push({ start: t, end: t + dt, chunk, other: tok - chunk, decodes: decodes.length, who: [...work.map(([r, c]): [number, number] => [r.i, c]), ...decodes.map((r): [number, number] => [r.i, 0])] });
     t += dt;
     for (const r of decodes) emit(r, t);

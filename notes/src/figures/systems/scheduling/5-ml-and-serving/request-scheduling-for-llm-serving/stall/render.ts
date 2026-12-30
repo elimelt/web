@@ -1,5 +1,5 @@
 // Markup for the stall: ten requests as rows, time to the right, one cell per
-// pass a request is in, and the longest wait for a token drawn over all rows.
+// pass a request is in, and the longest gap between tokens drawn over all rows.
 
 import { count } from "#lib/format.ts";
 import { LONG, SLICE, simulate, summarize } from "./model.ts";
@@ -39,6 +39,7 @@ export interface View {
   width: string;
   gap: string;
   first: string;
+  tenth: string;
   pieces: number;
 }
 
@@ -51,6 +52,7 @@ export function view(cuts: number[]): View {
     width: ((s.maxGap * 1e5) / W).toFixed(2),
     gap: `${Math.round(s.maxGap * 1000)} ms`,
     first: `${s.ttft.toFixed(2)} s`,
+    tenth: `${(res.first[9] - SLICE[9].arrival).toFixed(2)} s`,
     pieces: s.chunks,
   };
 }
@@ -66,10 +68,10 @@ export function render(): string {
     .map((r, i) => `<span class="ls-name${i === LONG ? " ls-long" : ""}">${i + 1}</span><svg viewBox="0 0 ${W} 16" preserveAspectRatio="none" data-row="${i}" aria-hidden="true">${r}</svg>`)
     .join("");
   const ticks = [0, 0.5, 1].map((t) => `<span style="left:${(((t - FROM) / (TO - FROM)) * 100).toFixed(2)}%">${t ? `${t} s` : "9 arrives"}</span>`).join("");
-  return `<p class="ls-lead"><span>Request 9’s prompt, ${count(PROMPT)} tokens. <span class="ls-how">Click it to cut it.</span></span></p>
+  return `<p class="ls-lead"><span>Request 9’s prompt, ${count(PROMPT)} tokens. <span class="ls-how">Click it to cut it. The other nine stay whole.</span></span></p>
 <div class="ls-prompt">${cells}</div>
-<p class="ls-score" aria-live="polite"><span>Longest wait for a next token <output name="gap">${v.gap}</output></span><span>Request 9’s first token after <output name="first">${v.first}</output></span></p>
+<p class="ls-score" aria-live="polite"><span>Longest gap between tokens <output name="gap">${v.gap}</output></span><span>First token of request 9 after <output name="first">${v.first}</output>, of 10 after <output name="tenth">${v.tenth}</output></span></p>
 <div class="ls-plot"><div class="ls-rows">${rows}</div><div class="ls-over"><div class="ls-band" data-part="band" style="left:${v.left}%;width:${v.width}%"></div></div>
 <div class="ls-axis" aria-hidden="true">${ticks}</div></div>
-<p class="ls-key"><span><i class="ls-kw"></i> writes a token</span> <span><i class="ls-kr"></i> reads its prompt</span> <span><i class="ls-kd"></i> reads the long prompt</span> <span><i class="ls-kg"></i> longest wait</span></p>`;
+<p class="ls-key"><span><i class="ls-kw"></i> writes a token</span> <span><i class="ls-kr"></i> reads its prompt</span> <span><i class="ls-kd"></i> reads the long prompt</span> <span><i class="ls-kq"></i> waits</span> <span><i class="ls-kg"></i> longest gap</span></p>`;
 }

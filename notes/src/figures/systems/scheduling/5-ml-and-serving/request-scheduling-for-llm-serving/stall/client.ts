@@ -17,6 +17,7 @@ define("llm-stall", (root) => {
     band.style.width = `${v.width}%`;
     part<HTMLOutputElement>(root, "gap").value = v.gap;
     part<HTMLOutputElement>(root, "first").value = v.first;
+    part<HTMLOutputElement>(root, "tenth").value = v.tenth;
   };
 
   enable(root);

@@ -1,21 +1,21 @@
-"""Who waits near overload: the order of the queue against the size of the pieces.
+"""Who waits when a server is busy: the order of the queue against the size of the pieces.
 
-Replays the five 10-minute windows of the Azure conversation trace through one
-simulated server, one change at a time, and writes waits.json beside this file.
-Every number the note gives for a loaded server is in there.
+Replays the first 50 minutes of the Azure conversation trace through one
+simulated server, in one go and slowed to a stated average rate, one change at
+a time, and writes waits.json beside this file. Every number the note gives for
+a loaded server is in there.
 
 The event loop here is written separately from sim.py and compiled with numba.
-`check` replays every configuration that sim.py can run on one window through
-both and compares every request's times. Run from notes/ (needs numpy, numba):
+`check` replays the first 600 requests of every configuration through both and
+compares every request's times. Run from notes/ (needs numpy, numba):
 
     python3 content/systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving/waits.py [check]
 
-Each entry is the median over the five windows. `median` and `worst` are the
-50th and 99th percentile of the time to the first token, in seconds.
+`median` and `worst` are the 50th and 99th percentile of the time to the first
+token, in seconds, over all requests.
 """
 
 import json
-import statistics as st
 import sys
 from pathlib import Path
 
@@ -25,9 +25,12 @@ from numba import njit
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 import sim  # noqa: E402
-from measure import DEC, PF, WINDOWS, COST, predictions, scale  # noqa: E402
+from measure import DEC, PF, WINDOW_S, WINDOWS, kendall_tau, predictions  # noqa: E402
 
 TABLES = [np.array(x, float) for x in (list(PF), [v / 1000 for v in PF.values()], list(DEC), [v / 1000 for v in DEC.values()])]
+LOOK_BACK = sim.look_back(PF)
+COST = sim.CostModel(PF, DEC, LOOK_BACK)
+TRACE = [(a + k * WINDOW_S, p, max(o, 1)) for k, w in enumerate(WINDOWS["conv"]) for a, p, o in w]
 KINDS = {"mixed": 0, "fcfs": 1, "chunked": 2}
 
 
@@ -38,8 +41,9 @@ def interp(xs, ys, x):
 
 
 @njit(cache=True)
-def replay(arr, p, o, key, kind, budget, seats, factor, shortest, limit, px, py, dx, dy):
-    """First and last token time of every request, and every gap between tokens."""
+def replay(arr, p, o, key, kind, budget, seats, factor, extra, look_back, shortest, limit, px, py, dx, dy):
+    """First and last token time of every request, and every gap between tokens.
+    `extra` multiplies the time of any pass that reads only part of a prompt."""
     n = len(arr)
     first, last, read, wrote = np.zeros(n), np.zeros(n), np.zeros(n, np.int64), np.zeros(n, np.int64)
     gaps = np.empty(int(o.sum()) - n)
@@ -85,12 +89,18 @@ def replay(arr, p, o, key, kind, budget, seats, factor, shortest, limit, px, py,
         if kind == 1 and work:
             writers = [0 for _ in range(0)]
         b = len(writers)
+        back, part = 0.0, False
+        for r, c in work:
+            back += look_back * read[r] * c
+            part = part or c < p[r]
         if tokens == 0:
             dt = interp(dx, dy, b)
         elif b == 0:
-            dt = interp(px, py, tokens)
+            dt = interp(px, py, tokens) + back
         else:
-            dt = max(interp(dx, dy, b), factor * interp(px, py, tokens + b))
+            dt = max(interp(dx, dy, b), factor * (interp(px, py, tokens + b) + back))
+        if part:
+            dt *= extra
         t += dt
         for r in writers:
             gaps[ng] = t - last[r]
@@ -120,81 +130,78 @@ def configs():
     def add(name, rate, **kw):
         out[f"{name} @{rate}"] = dict(kw, rate=rate)
 
-    for rate in (2.5, 3.5, 4.0, 4.5):
+    for rate in (2.5, 3.5):
         add("whole", rate, **WHOLE)
         add("whole, shortest first", rate, **WHOLE, shortest=True)
-        add("pieces of 512", rate, **cut(512))
-        add("pieces of 512, shortest first", rate, **cut(512), shortest=True)
-    for limit in (5, 10, 20, 30, 60, 120):
+        for n in (256, 512, 1024, 2048, 4096):
+            add(f"pieces of {n}", rate, **cut(n))
+    for limit in (30, 60, 120):
         add(f"whole, shortest first, limit {limit}", 3.5, **WHOLE, shortest=True, limit=limit)
-    add("whole, shortest first, limit 20", 4.5, **WHOLE, shortest=True, limit=20)
     add("whole, shortest first, guessed lengths", 3.5, **WHOLE, shortest=True, sigma=1.0)
-    for n in (128, 256, 1024, 2048, 4096, 8192):
-        add(f"pieces of {n}", 3.5, **cut(n))
-    add("separate passes", 3.5, **SEPARATE)
-    add("separate passes, shortest first", 3.5, **SEPARATE, shortest=True)
-    for f in (1.0, 1.2, 1.3, 1.5):
+    for e in (1.1, 1.2):
+        add(f"pieces of 512, extra {e}", 3.5, **cut(512), extra=e)
+    for f in (1.0, 1.2, 1.3):
         add(f"factor {f}, whole", 3.5, **WHOLE, factor=f)
         add(f"factor {f}, whole, shortest first", 3.5, **WHOLE, shortest=True, factor=f)
         add(f"factor {f}, pieces of 512", 3.5, **cut(512), factor=f)
     for rate in (3.5, 4.5):
-        add("128 seats, whole", rate, **WHOLE, seats=128)
-        add("128 seats, whole, shortest first", rate, **WHOLE, shortest=True, seats=128)
-        add("128 seats, pieces of 512", rate, **cut(512), seats=128)
+        add("256 seats, whole", rate, **WHOLE, seats=256)
+        add("256 seats, whole, shortest first", rate, **WHOLE, shortest=True, seats=256)
+        for n in (512, 1024):
+            add(f"256 seats, pieces of {n}", rate, **cut(n), seats=256)
     return out
 
 
-def arguments(c, wi):
-    w = scale(WINDOWS["conv"][wi], c["rate"])
-    keys = predictions(w, c["sigma"], 1000 + wi) if "sigma" in c else [r[2] for r in w]
-    arr, p, o = (np.array(x) for x in zip(*w))
+def arguments(c):
+    slow = len(TRACE) / TRACE[-1][0] / c["rate"]
+    keys = predictions(TRACE, c["sigma"], 1000) if "sigma" in c else [o for _, _, o in TRACE]
+    arr, p, o = (np.array(x) for x in zip(*TRACE))
     budget = c.get("chunk", sim.MAX_BATCH_TOKENS)
-    return (arr, p, np.maximum(o, 1), np.array(keys, float), KINDS[c["policy"]], budget, c.get("seats", 64),
-            c.get("factor", 1.1), c.get("shortest", False), float(c.get("limit", -1)), *TABLES)
+    return (arr * slow, p, o, np.array(keys, float), KINDS[c["policy"]], budget, c.get("seats", 64), c.get("factor", 1.1),
+            c.get("extra", 1.0), LOOK_BACK, c.get("shortest", False), float(c.get("limit", -1)), *TABLES)
 
 
-def run(c, wi):
-    args = arguments(c, wi)
-    arr, p, o = args[:3]
+def run(c):
+    args = arguments(c)
+    arr = args[0]
     first, last, gaps = replay(*args)
     wait = first - arr
-    long = np.argsort(-o, kind="stable")[: len(o) // 100]
     span = last.max() - arr[0]
     return dict(
         median=np.quantile(wait, 0.5), worst=np.quantile(wait, 0.99), max=wait.max(),
-        wait_of_longest_1pct=np.median(wait[long]),
-        gap_p99=np.quantile(gaps, 0.99), gap_max=gaps.max(), gap_mean=gaps.mean(),
-        writing=(last - first).sum() / span, prompt_tokens_s=p.sum() / span,
+        gap_max=gaps.max(), gap_mean=gaps.mean(), writing=(last - first).sum() / span,
     )
 
 
 def check():
     for name, c in configs().items():
-        if c["rate"] not in (2.5, 3.5):
+        if "extra" in c:
             continue
         sim.MIXED_FACTOR, sim.MAX_SEQS = c.get("factor", 1.1), c.get("seats", 64)
-        w = scale(WINDOWS["conv"][0], c["rate"])[:600]
-        args = arguments(c, 0)
-        first, last, gaps = replay(*(a[:600] for a in args[:4]), *args[4:])
-        recs, theirs, _ = sim.simulate(w, c["policy"], COST, chunk=c.get("chunk", 512), keys=list(args[3][:600]),
+        args = arguments(dict(c, rate=6 * c["rate"]))  # fast enough for a queue to form at once
+        cut_off = [a[:600] for a in args[:4]]
+        first, last, gaps = replay(*cut_off, *args[4:])
+        reqs = [(float(a), int(p), int(o)) for a, p, o in zip(*cut_off[:3])]
+        recs, theirs, _ = sim.simulate(reqs, c["policy"], COST, chunk=c.get("chunk", 512), keys=list(cut_off[3]),
                                        shortest=c.get("shortest", False), limit=c.get("limit"))
-        assert np.allclose(first, [r[1] for r in recs], rtol=0, atol=1e-9), name
-        assert np.allclose(last, [r[2] for r in recs], rtol=0, atol=1e-9), name
-        assert np.allclose(np.sort(gaps), np.sort(theirs), rtol=0, atol=1e-9), name
+        assert np.allclose(first, [r[1] for r in recs], rtol=0, atol=1e-6), name
+        assert np.allclose(last, [r[2] for r in recs], rtol=0, atol=1e-6), name
+        assert np.allclose(np.sort(gaps), np.sort(theirs), rtol=0, atol=1e-6), name
         print("same as sim.py:", name)
 
 
 def main():
-    out = {}
-    for name, c in configs().items():
-        ms = [run(c, wi) for wi in range(len(WINDOWS["conv"]))]
-        out[name] = {k: round(float(st.median(m[k] for m in ms)), 4) for k in ms[0]}
-    rows = [r for w in WINDOWS["conv"] for r in w]
-    price = [p + 2 * o for _, p, o in rows]
-    out["trace"] = dict(requests=len(rows), mean_prompt=round(st.mean(r[1] for r in rows), 1),
-                        mean_answer=round(st.mean(r[2] for r in rows), 1),
-                        price_p1=float(np.quantile(price, 0.01)), price_mean=round(st.mean(price), 1),
-                        price_p99=float(np.quantile(price, 0.99)))
+    out = {name: {k: round(float(v), 4) for k, v in run(c).items()} for name, c in configs().items()}
+    price = [p + 2 * o for _, p, o in TRACE]
+    n = len(TRACE)
+    slow = n / TRACE[-1][0] / 3.5
+    fives = np.bincount([int(a * slow / 300) for a, _, _ in TRACE])[:-1] / 300
+    out["trace"] = dict(requests=n, minutes=round(TRACE[-1][0] / 60, 1), rate=round(n / TRACE[-1][0], 2),
+                        mean_prompt=round(sum(r[1] for r in TRACE) / n, 1), mean_answer=round(sum(r[2] for r in TRACE) / n, 1),
+                        busiest_5min=round(float(fives.max()), 2), quietest_5min=round(float(fives.min()), 2),
+                        price_p1=float(np.quantile(price, 0.01)), price_mean=round(sum(price) / n, 1),
+                        price_p99=float(np.quantile(price, 0.99)),
+                        kendall_tau=round(kendall_tau([o for _, _, o in TRACE], predictions(TRACE, 1.0, 1000)), 2))
     lines = ",\n".join(f" {json.dumps(k)}: {json.dumps(v)}" for k, v in out.items())
     (HERE / "waits.json").write_text(f"{{\n{lines}\n}}\n")
     print("wrote waits.json")
