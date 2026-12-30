@@ -99,5 +99,5 @@ export function render(): string {
 <div class="ef-counts" aria-hidden="true">${counts}</div>
 <p class="ef-key"><span><i class="ef-yes"></i>90% of the sets of answers, if the employee does</span> <span><i class="ef-no"></i>the same, if they don't</span> <span>(smoothed between the steps)</span></p>
 <table class="ef-result" aria-live="polite"><thead><tr><th scope="col">If the employee does, <output name="kAgain">${START.k}</output> answers reach at most</th><th scope="col">odds<br>multiplied by</th><th scope="col">belief</th></tr></thead><tbody>${row("yes-mid", "in at least half", "half")}${row("million", "in all but one in a million", "most")}${row("sum", "always", "all")}</tbody></table>
-<p class="ef-guess">An observer who guesses by the answers is right <output name="guess">${v.guess}</output> of the time.</p>`;
+<p class="ef-guess">An observer who decides by the answers is right <output name="guess">${v.guess}</output> of the time.</p>`;
 }
