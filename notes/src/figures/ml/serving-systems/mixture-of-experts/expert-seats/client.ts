@@ -6,8 +6,8 @@ import { balance, gpuOf, inOrder, loads, score, time, trade, type Batch, type Se
 import { NAMED, floor, px, scoreHtml, shareText, slowest, tileLabel, top } from "./render.ts";
 
 const HINT: Record<Size, string> = {
-  prompts: "Tap an expert, then the one it should change places with.",
-  answers: "So few tokens that every expert takes the 13 microseconds its weights need.",
+  prompts: "Select two experts to swap them.",
+  answers: "With so few tokens, every expert takes the 13 microseconds that reading its weights needs.",
 };
 
 define("expert-seats", (root) => {
@@ -51,7 +51,7 @@ define("expert-seats", (root) => {
       gpu.querySelector(".es-top")!.textContent = top(load[g] / mean);
     });
     part(root, "score").innerHTML = scoreHtml(seats, batch, size);
-    part(root, "hint").textContent = picked === null ? HINT[size] : `Expert ${picked} has ${shareText(picked, batch)}. Which one should it change places with? Tap a hatched area for the smallest expert under it.`;
+    part(root, "hint").textContent = picked === null ? HINT[size] : `Expert ${picked} has ${shareText(picked, batch)}. Select the expert to swap it with, or a hatched area for the smallest expert on that GPU.`;
     for (const r of radios) r.checked = r.value === batch || r.value === size;
     if (calm()) return;
     moved.forEach((e, i) => {
