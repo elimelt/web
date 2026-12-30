@@ -4,7 +4,7 @@
 import { esc } from "#lib/format.ts";
 import { ASKED, BOOKS, KEYS, SESSIONS, answer, shuffle, type Group, type Key } from "./model.ts";
 
-export const START: Key = "book";
+export const START: Key = "pair";
 /** The key and the value of each record. */
 const LABEL: Record<Key, [string, string]> = {
   session: ["session", "its books"],
@@ -50,15 +50,15 @@ export function verdictHtml(kind: Key, sessions: boolean[][]): string {
   if (missing.length && n === null) {
     text = `No session has ${missing.map(book).join(" or ")}, so there is nothing to count.`;
   } else if (kind === "session") {
-    text = where > 1 ? `The two books meet in ${where} groups, and no group sees what another holds.` : "Each group sees one session and can't tell what the others hold.";
+    text = where > 1 ? `The two books occur together in ${where} sessions, and each session is a group of its own.` : "Each group holds one session, and none receives the others.";
   } else if (kind === "book") {
-    text = `One group knows which sessions had ${book(a)}, another which had ${book(b)}. No group has both lists.`;
+    text = `One group lists the sessions with ${book(a)}, another those with ${book(b)}. No group has both lists.`;
   } else if (n === 0) {
     text = `Together: never. No group receives both books.`;
   } else if (kind === "pair") {
     text = `Together: ${times(n!)}. The group ${book(a)} + ${book(b)} has one record for each time.`;
   } else {
-    text = `Together: ${times(n!)}. The group ${book(a)} finds ${book(b)} in ${n} of its lists.`;
+    text = `Together: ${times(n!)}. In the group ${book(a)}, ${n} of the lists ${n === 1 ? "has" : "have"} ${book(b)}.`;
   }
   return `<span class="${n === null ? "kc-no" : "kc-yes"}">${text}</span> ${sent}`;
 }
