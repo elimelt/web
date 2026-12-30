@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FIRST, OPENING, SWAPS, compare, split } from "./model.ts";
 import opening from "./opening.json" with { type: "json" };
+import { columnsHtml, readout } from "./render.ts";
 import { model } from "#lib/tiny-llama.node.ts";
 
 test("the opening state is what the model computes", () => {
@@ -28,4 +29,12 @@ test("a word added at the front leaves nothing, layer 1 included", () => {
 test("the text's claims: sad for scared, happy for brave", () => {
   assert.equal(compare(model, FIRST).next.word, "sad");
   assert.equal(compare(model, FIRST.replace("scared", "brave")).next.word, "happy");
+});
+
+test("a line stands before the first word that can't be reused, unless that is the first or none", () => {
+  const stops = (text: string) => columnsHtml(compare(model, text), false).split("kc-stop").length - 1;
+  assert.equal(stops(OPENING), 1);
+  assert.equal(stops(FIRST), 0);
+  assert.equal(stops(`Today, ${FIRST}`), 0);
+  assert.equal(readout(compare(model, OPENING)), "The 7 words before the line can be reused. The faded blue bars after it can’t.");
 });
