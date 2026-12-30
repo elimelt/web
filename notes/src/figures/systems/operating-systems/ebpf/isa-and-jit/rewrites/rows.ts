@@ -2,9 +2,9 @@
 // bytes again and compares them with these lines.
 
 export const STAGES = [
-  ["You wrote", "llvm-objdump -d prog.o"],
-  ["The kernel made of it", "bpftool prog dump xlated"],
-  ["The compiler made of that", "bpftool prog dump jited"],
+  ["As written", "llvm-objdump -d prog.o"],
+  ["Rewritten by the kernel", "bpftool prog dump xlated"],
+  ["Compiled to x86-64", "bpftool prog dump jited"],
 ] as const;
 
 export interface Line {

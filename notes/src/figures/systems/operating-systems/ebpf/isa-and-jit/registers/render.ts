@@ -26,7 +26,7 @@ export function tableHtml({ id, d, s }: State): string {
   return `<table><thead><tr><th class="rg-corner"></th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-const WHY: Record<Part, string> = { check: "is the divisor zero?", reg: "moving registers", op: "the operation" };
+const WHY: Record<Part, string> = { check: "zero-divisor test", reg: "moving registers", op: "the operation" };
 
 export function codeHtml({ id, d, s }: State): string {
   const list = steps(id, d, s);
@@ -42,6 +42,6 @@ export function codeHtml({ id, d, s }: State): string {
 export function render(): string {
   const ops = OPS.map((o) => `<label><input type="radio" name="op" value="${esc(o.id)}"${o.id === START.id ? " checked" : ""} disabled><span>${esc(o.label)}</span></label>`).join("");
   return `<div class="rg-ops" role="radiogroup" aria-label="Operation">${ops}</div>
-<div class="rg-pair"><div><p class="rg-axis">Bytes. Across: source. Down: destination. Shaded: above the cheapest.</p><div data-part="table">${tableHtml(START)}</div></div>
+<div class="rg-pair"><div><p class="rg-axis">Bytes. Across: source. Down: destination. Shaded: above the minimum.</p><div data-part="table">${tableHtml(START)}</div></div>
 <div class="rg-code" data-part="code" aria-live="polite">${codeHtml(START)}</div></div>`;
 }

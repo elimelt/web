@@ -14,7 +14,7 @@ const list = (xs: string[]): string => (xs.length > 1 ? `${xs.slice(0, -1).join(
 export function verdictHtml(r: Result): string {
   const printed = r.value === null ? "" : `It prints <b>${seconds(r.value)} s</b>`;
   const bad = `<b class="cc-bad">Loaded, and wrong.</b> ${printed} for a process that has used ${SECONDS}.`;
-  const refused = (why: string) => `<b>Refused.</b> ${why}<span class="cc-message">${esc(MESSAGE)}</span>`;
+  const refused = (why: string) => `<b>Not loaded.</b> ${why}<span class="cc-message">${esc(MESSAGE)}</span>`;
   const own = r.utime?.bits ?? 0;
   const others = r.window ? r.leaves.filter((l) => !l.isUtime && l.bits && l.bit < r.window![1] * 8 && l.bit + l.bits > r.window![0] * 8) : [];
   const names = [...new Set(others.map((l) => l.path.split("[")[0]))].slice(0, 3).map(code);
@@ -22,25 +22,25 @@ export function verdictHtml(r: Result): string {
   const bits = own % 8 ? `${own} bits` : plural(own / 8, "byte");
   switch (r.cause) {
     case "right":
-      return `<b class="cc-good">Loaded, and right.</b> ${printed}. ${r.hole!.offset === COMPILED.offset ? `Your ${code("utime")} is where the program expects it.` : `libbpf found ${code("utime")} at byte ${count(r.hole!.offset)} and wrote that over the ${COMPILED.offset}.`}${r.hole!.right && r.window![1] - r.window![0] === r.hole!.size ? " It gave the program the width too." : ""}`;
+      return `<b class="cc-good">Loaded, and right.</b> ${printed}. ${r.hole!.offset === COMPILED.offset ? `${code("utime")} is at the offset the program was compiled with.` : `libbpf found ${code("utime")} at byte ${count(r.hole!.offset)} and wrote that over the ${COMPILED.offset}.`}${r.hole!.right && r.window![1] - r.window![0] === r.hole!.size ? " It also wrote the field’s width." : ""}`;
     case "lucky":
-      return `<b class="cc-good">Loaded, and right by luck.</b> ${printed}. Your ${code("utime")} has ${bits}, the program read 8 bytes, and the rest happened to be zero.`;
+      return `<b class="cc-good">Loaded, and right only because the extra bits are zero.</b> ${printed}. ${code("utime")} has ${bits}, and the program read 8 bytes.`;
     case "width":
-      return `${bad} Your ${code("utime")} has ${bits}, but the program read 8, ${names.length ? `and took in ${list(names)}` : "past the end of the struct"}${names.length && past ? " and memory past the struct" : ""}.`;
+      return `${bad} ${code("utime")} has ${bits}, but the program read 8 bytes${names.length ? `, including ${list(names)}` : ", past the end of the struct"}${names.length && past ? " and memory past the struct" : ""}.`;
     case "bits":
-      return `${bad} Your ${code("utime")} is ${own} bits of a word, and the program took all 64${names.length ? `, ${list(names)} included` : ""}.`;
+      return `${bad} ${code("utime")} is ${own} bits of a word, and the program read all 64${names.length ? `, including ${list(names)}` : ""}.`;
     case "unit":
-      return `${bad} It read the right bytes. What one count stands for has changed, and no type says so.`;
+      return `${bad} It read the right bytes. The unit of ${code("utime")} has changed, and types don’t record units.`;
     case "overflow":
-      return `<b class="cc-bad">Loaded, and wrong,</b> but don’t blame the program: a ${bits.replace(" ", "-").replace(/s$/, "")} ${code("utime")} can’t hold your own count.`;
+      return `<b class="cc-bad">Loaded, and wrong.</b> The program read the field correctly, but a ${bits.replace(" ", "-").replace(/s$/, "")} ${code("utime")} can’t hold the kernel’s own count.`;
     case "no-struct":
-      return refused(`Your kernel has no ${code("struct task")}.`);
+      return refused(`The kernel has no ${code("struct task")}.`);
     case "no-field": {
       const moved = r.leaves.find((l) => l.path.endsWith(".utime"));
-      return refused(moved ? `There is a ${code(moved.path)}, but the program asks for ${code("task.utime")}.` : `Your ${code("struct task")} has no ${code("utime")}.`);
+      return refused(moved ? `There is a ${code(moved.path)}, but the program asks for ${code("task.utime")}.` : `The kernel’s ${code("struct task")} has no ${code("utime")}.`);
     }
     case "no-match":
-      return refused(`Your ${code("utime")} is ${{ ptr: "a pointer", array: "an array", enum: "an enum", struct: "a struct", union: "a union", float: "a floating-point number" }[r.type!.kind as string]}, and the program was compiled to read an integer.`);
+      return refused(`The kernel’s ${code("utime")} is ${{ ptr: "a pointer", array: "an array", enum: "an enum", struct: "a struct", union: "a union", float: "a floating-point number" }[r.type!.kind as string]}, and the program was compiled to read an integer.`);
   }
 }
 
@@ -114,20 +114,20 @@ export function render(state: State = STATES.start): string {
   const r = play(state.source, BigInt(state.perTick), state.program);
   const choice = (value: Program, text: string) =>
     `<label><input type="radio" name="program" value="${value}"${state.program === value ? " checked" : ""} disabled><span>${text}</span></label>`;
-  return `<div class="cc-kernel"><label class="cc-title" for="cc-source">Your kernel</label>
+  return `<div class="cc-kernel"><label class="cc-title" for="cc-source">The kernel’s struct (editable)</label>
 <textarea id="cc-source" name="source" rows="${state.source.split("\n").length}" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" disabled>${esc(state.source)}</textarea>
 <label class="cc-tick">${code("p->utime +=")} <input type="text" inputmode="numeric" name="tick" value="${state.perTick}" maxlength="12" spellcheck="false" autocomplete="off" aria-label="What each tick adds to utime" disabled><code>;</code> ${HZ} times a second</label></div>
 <p class="cc-verdict" data-part="verdict" aria-live="polite">${verdictHtml(r)}</p>
-<div class="cc-program"><p class="cc-title">Their program, compiled against</p>
+<div class="cc-program"><p class="cc-title">The struct the program was compiled against</p>
 <pre class="cc-old">struct task {
     int pid;
     long state;
     unsigned long utime;
     char comm[16];
 };</pre>
-<fieldset class="cc-choice"><legend>It reads</legend>${choice("plain", "8 bytes")}${choice("careful", "the width it’s told")}</fieldset>
+<fieldset class="cc-choice"><legend>It reads</legend>${choice("plain", "8 bytes")}${choice("careful", "the field’s width")}</fieldset>
 <div class="cc-code" data-part="patched">${programHtml(r, state.program)}</div></div>
-<div class="cc-memory"><p class="cc-title">The task in your kernel’s memory, after ${SECONDS} s of CPU time (${count(TICKS)} ticks)</p>
+<div class="cc-memory"><p class="cc-title">The task in the kernel’s memory, after ${SECONDS} s of CPU time (${count(TICKS)} ticks)</p>
 <div data-part="memory">${memoryHtml(r)}</div>
-<p class="cc-key"><i class="cc-utime"></i> your ${code("utime")} <i class="cc-read cc-first cc-last"></i> what the program reads</p></div>`;
+<p class="cc-key"><i class="cc-utime"></i> ${code("utime")} <i class="cc-read cc-first cc-last"></i> what the program reads</p></div>`;
 }

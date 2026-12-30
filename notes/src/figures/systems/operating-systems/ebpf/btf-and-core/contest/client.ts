@@ -22,7 +22,7 @@ define("core-contest", (root) => {
       root.classList.remove("cc-stale");
     } catch (e) {
       if (!(e instanceof CError)) throw e;
-      part(root, "verdict").textContent = `Your kernel doesn’t compile yet: ${e.message}.`;
+      part(root, "verdict").textContent = `The struct doesn’t compile: ${e.message}.`;
       root.classList.add("cc-stale");
     }
   });

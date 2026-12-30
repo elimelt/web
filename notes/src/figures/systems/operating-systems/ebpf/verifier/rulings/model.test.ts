@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { KERNELS, LIMITS, WIDTHS, candidates, indexes, isSafe, key, keys, listing, miss, programs, run, tally, words } from "./model.ts";
+import { KERNELS, LIMITS, WIDTHS, candidates, indexes, isSafe, key, keys, listing, miss, programs, refusedSafe, run, words } from "./model.ts";
 
 // The same limits written a second time, as the C a person would write.
 const M = 1n << 64n;
@@ -84,11 +84,10 @@ test("a kernel loads a program exactly when its note on r1 lies in the table", (
     }
 });
 
-test("listings and tally", () => {
+test("listings and the count of safe programs rejected", () => {
   for (const id of keys) assert.ok(listing(id).length <= 17, id);
   assert.match(listing("1:mod16").find((l) => l.code === "r1 %= 16")!.notes.join("; "), /r1: any number \(6\.18\); r1: 0 to 15 \(7\.4\)/);
   assert.equal(listing("1:mod16").find((l) => l.code === "r5 += r1")!.notes[0], "6.18 stops here");
   assert.equal(listing("1:gt16").find((l) => l.code.startsWith("r0 = *(u8"))!.notes[0], "both kernels stop here");
-  const t = tally(new Map([["1:mod16", true], ["1:and15", false], ["1:sub_self", null]]));
-  assert.deepEqual(t, { ruled: 2, right: 1, refusedSafe: { "6.18": 2, "7.4": 1 } });
+  assert.deepEqual([refusedSafe("6.18"), refusedSafe("7.4")], [8, 3]);
 });

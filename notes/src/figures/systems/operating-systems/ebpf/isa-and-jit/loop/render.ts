@@ -1,5 +1,5 @@
-// Markup for the loop: the same body twice, ended by the jump that each first
-// guess leads to, under a line at the farthest a two-byte jump can reach.
+// Markup for the loop: the same body twice, ended by the jump that each starting
+// size leads to, under a line at the farthest a two-byte jump can reach.
 
 import { hex } from "../disasm.ts";
 import { FEWEST, MOST, REACH, long, short, type Ending } from "./model.ts";
@@ -18,7 +18,7 @@ function bar(body: number, e: Ending, name: string, note: string): string {
 
 export function barsHtml(body: number): string {
   const a = long(body), b = short(body);
-  return bar(body, a, "First guess: long.", `The jump ends up <b>${a.size} bytes</b> long. Linux does this.`) + bar(body, b, "First guess: short.", `The jump ends up <b>${b.size} bytes</b> long.`);
+  return bar(body, a, "Starting from 64 bytes per instruction (Linux):", `the jump takes <b>${a.size} bytes</b>.`) + bar(body, b, "Starting from 0 bytes per instruction:", `the jump takes <b>${b.size} bytes</b>.`);
 }
 
 export function render(): string {

@@ -27,9 +27,7 @@ export interface Row {
 export interface Board {
   name: string;
   rows: Row[];
-  /** The row planted before the reader touches anything. */
-  start: number;
-  /** The row the printed page shows. */
+  /** The row that is selected at first. */
   shown: number;
   costHead: string;
   costUnit: string;
@@ -60,7 +58,6 @@ function userRow(r: (typeof data.user.rows)[number]): Row {
 export const USER: Board = {
   name: "add()",
   rows: data.user.rows.map(userRow),
-  start: 0,
   shown: 3,
   costHead: "Time per call",
   costUnit: " ns",
@@ -102,7 +99,6 @@ function kernelRow(r: (typeof data.kernel.rows)[number], i: number): Row {
 export const KERNEL: Board = {
   name: "the kernel’s getpid()",
   rows: data.kernel.rows.map(kernelRow),
-  start: 0,
   shown: 2,
   costHead: "Instructions added to a call",
   costUnit: "",

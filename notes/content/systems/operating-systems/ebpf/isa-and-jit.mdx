@@ -7,7 +7,7 @@ tags:
 date: 2026-12-14
 updated: 2026-12-22
 status: evergreen
-description: "How Linux turns a loaded BPF program into x86-64 machine code. A small compiler that runs in the page writes the kernel's own bytes, and a recorded grid of register pairs shows which instructions cost more and why."
+description: "How Linux compiles BPF instructions to x86-64 machine code: the register mapping, instruction encoding, operations that need particular registers, and how jump lengths are settled. Also covers what the kernel rewrites in a program before compiling it."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -32,105 +32,112 @@ sources:
     type: source
 ---
 
-`r1 += r2` is eight bytes of BPF. When a program is loaded on an x86-64 machine, Linux turns those eight bytes into three, `48 01 f7`, which the processor reads as `add rdi, rsi`. From then on the program is machine code like the rest of the kernel. Unless the kernel was built without it, there is also an interpreter, for when the JIT compiler is switched off or gives up on a program.
+BPF's registers and calling convention were chosen so that most BPF instructions translate one to one into the machine code of a 64-bit processor. On x86-64, `r1 += r2` is eight bytes of BPF and becomes three bytes, `48 01 f7`, the encoding of `add rdi, rsi`.
 
-Both sides number their operations and their registers, so the core of the compiler that does this is two tables and some shifting of bits. Here is that core in JavaScript.
+Linux's JIT compiler translates the whole program at load time. If the compiler is switched off or fails, an interpreter runs the program, unless the kernel was built without one.
 
-## A compiler that only looks things up
+<span id="why-r1-is-rdi"></span>
 
-<Listing id="code" file="isa-and-jit-experiments/jit.mjs" lines="7-32" name="jit.mjs, tested against images that Linux 7.4 made" />
+## Register mapping and calling convention
 
-The table <Try on="code" do="8">`X86`</Try> says that `r1` is x86's register 7, `rdi`, and `r2` is register 6, `rsi`. The table <Try on="code" do="11-14">`OPCODE`</Try> says that adding is <Key c="blue">`01`</Key>. The rest packs <Key c="orange">the registers</Key> around it.
+A JIT compiler for Java or WebAssembly has to allocate registers. For BPF, Clang has already done that, using ten registers and a frame pointer, and the kernel maps each of these to a fixed machine register.
 
-The <Try on="code" do="20-22">last byte</Try>, `f7`, is `11 110 111` in binary: the source register, 6, and then the destination, 7. Three bits were enough to name a register when this layout was made, because x86 had eight of them.
-
-Now there are sixteen, and the fourth bits go into <Try on="code" do="16-18">a prefix</Try> in front. `48` is `0100 1000`. The `1` in its second half asks for a 64-bit operation. The bit after it is the source's fourth, and the last one is the destination's.
-
-The compiler runs below. Work out what `r6 += r7` becomes, then type it over the first line.
-
-<BpfCompiler id="compiler" />
-
-The source, `r7`, is register 13, or `1101`. Its first bit goes into the prefix and turns `48` into `4c`. The other three meet the `011` of `r6` in the last byte, `11 101 011`, so <Try on="compiler" do="r6 += r7">the whole is `4c 01 eb`</Try>.
-
-In a 32-bit addition such as <Try on="compiler" do="w1 += w2">`w1 += w2`</Try> all four of those bits are zero. The prefix is then left out, and two bytes remain.
-
-The kernel writes the same bytes. Linux 7.4 compiled 128 programs made of the instructions that this compiler knows, 100 of them random, and the two agree on every one.<Side>The kernel also writes a beginning, which the page leaves out. It holds five bytes of `nop`, over which a [trampoline](/systems/operating-systems/ebpf/hooks) can later write a call, and it saves whichever of `r6` to `r9` the program uses.</Side>
-
-Most of [what this compiler does besides](isa-and-jit-experiments/jit.mjs) is about constants, because the kernel looks for the shortest way to write each. <Try on="compiler" do="r1 += 1">`r1 += 1`</Try> becomes `inc rdi`, and <Try on="compiler" do="r1 = 0">`r1 = 0`</Try> an `xor` of the register with itself.
-
-## Why r1 is rdi
-
-A compiler for Java or WebAssembly has to decide which value lives in which register. Here that is settled before the program arrives. Clang has already fitted the program's values into ten registers and a frame pointer, and the kernel gives each of those a machine register for good.
-
-That works because BPF asks for no more registers than a 64-bit processor has. Among those [its designers looked at](https://docs.kernel.org/bpf/classic_vs_extended.html), x86-64 has the least room: six registers for arguments, and six that a called function has to preserve. BPF uses five of the first kind for `r1` to `r5`, and five of the second for `r6` to `r9` and the frame pointer.
+A fixed mapping works because BPF needs no more registers than a 64-bit processor has. Of the processors [its designers looked at](https://docs.kernel.org/bpf/classic_vs_extended.html), x86-64 has the fewest: six for arguments, and six that a called function has to preserve. BPF uses five of each.
 
 | BPF | Used for | x86-64 | arm64 |
 | --- | --- | --- | --- |
 | `r0` | result of a call, or of the program | `rax` | `x8` |
-| `r1` to `r5` | arguments, lost in a call | `rdi` `rsi` `rdx` `rcx` `r8` | `x0` to `x4` |
-| `r6` to `r9` | kept across calls | `rbx` `r13` `r14` `r15` | `x19` to `x22` |
+| `r1` to `r5` | arguments, not preserved by a call | `rdi` `rsi` `rdx` `rcx` `r8` | `x0` to `x4` |
+| `r6` to `r9` | preserved across calls | `rbx` `r13` `r14` `r15` | `x19` to `x22` |
 | `r10` | frame pointer, read-only | `rbp` | `x25` |
 
-C code compiled for x86-64 expects its first five arguments in exactly the registers that `r1` to `r5` stand for, returns its result in `rax`, and gives back `rbx` and `r13` to `r15` as it found them. So when a BPF program calls a kernel function, everything is already in place, and the call is a single `call` instruction.<Side>Five arguments were the limit until Linux 7.2. Since then a [kfunc](/systems/operating-systems/ebpf/btf-and-core) or another BPF function can take 12. The sixth goes in `r9`, which is where x86-64 passes it, and the rest go on the stack.</Side>
+The x86-64 column matches the C calling convention, so a BPF program can call a kernel function with a single `call` instruction and no register moves.<Side>Five arguments were the limit until Linux 7.2. Since then a [kfunc](/systems/operating-systems/ebpf/btf-and-core) or another BPF function can take 12. The sixth goes in `r9`, where x86-64 also passes it, and the rest go on the stack.</Side>
 
-The arm64 column has one mismatch. C on arm64 returns its result in `x0`, which is also where the first argument goes, while BPF keeps `r0` and `r1` apart. The arm64 compiler therefore [adds a move](https://github.com/torvalds/linux/blob/v7.4/arch/arm64/net/bpf_jit_comp.c#L1868) of `x0` into `x8` after each call.
+On arm64, C returns its result in `x0`, which also holds the first argument, while BPF keeps `r0` and `r1` apart. The arm64 compiler therefore [adds a move](https://github.com/torvalds/linux/blob/v7.4/arch/arm64/net/bpf_jit_comp.c#L1868) of `x0` into `x8` after each call.
 
-## Where x86 has favourites
+<span id="a-compiler-that-only-looks-things-up"></span>
 
-Some x86 instructions accept only particular registers, and then a table is not enough. The grid shows how many bytes Linux 7.4 spends on one operation, for every pair of registers. For `+=` it is three everywhere. For `/=`, which two registers does x86 treat differently, and what for?
+## Encoding an instruction
+
+Compiling register-to-register arithmetic takes two lookup tables, one for registers and one for operations, and some bit shifting:
+
+<Listing id="code" file="isa-and-jit-experiments/jit.mjs" lines="7-32" name="jit.mjs, tested against images that Linux 7.4 made" />
+
+In `r1 += r2`, the table <Try on="code" do="8">`X86`</Try> maps `r1` to x86 register 7 (`rdi`) and `r2` to register 6 (`rsi`). The table <Try on="code" do="11-14">`OPCODE`</Try> gives <Key c="blue">`01`</Key> for addition. The other two bytes encode <Key c="orange">the registers</Key>.
+
+The <Try on="code" do="20-22">last byte</Try>, `f7`, is `11 110 111` in binary: the mode, then the source register 6, then the destination 7. Each register gets three bits, because x86 had eight registers when this layout was designed.
+
+x86-64 has sixteen, and the fourth bits go into <Try on="code" do="16-18">a prefix</Try>. The prefix `48` is `0100 1000` in binary. Counted from the left, its fifth bit selects a 64-bit operation, the sixth is the source's fourth bit, and the last is the destination's.
+
+In <Try on="compiler" do="r6 += r7">`r6 += r7`</Try>, or `4c 01 eb`, the source `r7` is x86 register 13, `1101` in binary. Its top bit turns the prefix from `48` into `4c`. Its other three are in the last byte, `11 101 011`.
+
+In a 32-bit addition such as <Try on="compiler" do="w1 += w2">`w1 += w2`</Try>, the low four bits of the prefix are all zero. The prefix is then left out, which leaves two bytes.
+
+The program in the figure can be edited. Beside each line are its machine code and the disassembly.
+
+<BpfCompiler id="compiler" />
+
+Most of the rest of [`jit.mjs`](isa-and-jit-experiments/jit.mjs) handles constants, because the kernel looks for the shortest encoding of each. <Try on="compiler" do="r1 += 1">`r1 += 1`</Try> becomes `inc rdi`, and <Try on="compiler" do="r1 = 0">`r1 = 0`</Try> becomes an `xor` of the register with itself.
+
+In 128 test programs, 100 of them random, `jit.mjs` produced the same bytes as Linux 7.4 for the instructions it supports.<Side>The kernel also writes a prologue, left out here. It has five bytes of `nop`, which a [trampoline](/systems/operating-systems/ebpf/hooks) can replace with a call, and it saves whichever of `r6` to `r9` the program uses.</Side>
+
+<span id="where-x86-has-favourites"></span>
+
+## Instructions that need particular registers
+
+Some x86 instructions accept only particular registers, which can require extra moves. The grid shows how many bytes Linux 7.4 emits for an operation on each pair of registers, and the code for the selected pair. A 64-bit `+=` always takes three, and `/=` takes 16 to 28.
 
 <BpfRegisterGrid id="grid" />
 
-They are `rax` and `rdx`, BPF's `r0` and `r3`. `div` always divides the number held in the two together, and leaves the quotient in `rax` and the remainder in `rdx`. To compute `r1 /= r2`, the code has to save both, move `r1` into `rax`, clear `rdx`, divide, move the result out and restore them.
+The size of a division varies because `div` always divides the number held in `rax` and `rdx` together (BPF's `r0` and `r3`), and leaves the quotient in `rax` and the remainder in `rdx`. For `r1 /= r2`, the code saves both, moves `r1` into `rax`, clears `rdx`, divides, moves the result out and restores them.
 
-If <Try on="grid" do="/= 0 1">the destination is `r0`</Try>, most of that falls away. If <Try on="grid" do="/= 1 3">the divisor is in `r0` or `r3`</Try>, it is about to be overwritten and has to move out of the way first, which takes three bytes more.<Side>These are divisions by a register. When the divisor of a 64-bit division is a constant, Linux 7.4 [avoids `div`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/net/bpf_jit_comp.c#L2121) if it can and multiplies by a precomputed number instead.</Side>
+If <Try on="grid" do="/= 0 1">the destination is `r0`</Try>, most of these moves are unnecessary. If <Try on="grid" do="/= 1 3">the divisor is in `r0` or `r3`</Try>, it has to be moved before it is overwritten, which takes three more bytes.<Side>If the divisor of a 64-bit division is a constant, Linux 7.4 [avoids `div`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/net/bpf_jit_comp.c#L2121) where it can and multiplies by a precomputed number.</Side>
 
-Now guess before you press. Which registers stand out for a 32-bit `+=`? And which one for a load?
+A 32-bit `+=` takes a third byte if it uses <Try on="grid" do="w+= 1 5">`r5`, `r7`, `r8` or `r9`</Try>. These four are mapped to registers that x86-64 added, which need the prefix that a 64-bit instruction has anyway. Division into one of the four also takes one byte more, because the `xor` that clears the destination when the divisor is zero is a 32-bit instruction.
 
-The 32-bit <Try on="grid" do="w+= 1 5">`+=` shows `r5`, `r7`, `r8` and `r9`</Try>, the four that live in the registers x86 gained later. A 64-bit instruction has a prefix anyway, so there they cost nothing extra. The divisions have the same four rows one byte dearer, because the `xor` that clears the destination when the divisor is zero is a 32-bit instruction.
+A <Try on="grid" do="load 1 7">load through `r7`</Try> takes four bytes instead of three. `r7` is x86 register 13, whose last three bits are `101`. In a load without an offset, those bits mean an address relative to the instruction pointer, so a load through `r7` always carries an offset, even zero.
 
-The <Try on="grid" do="load 1 7">load shows `r7`</Try>. It is x86's register 13, whose last three bits are `101`. In a load without an offset, those three bits don't name a register: they stand for an address relative to the instruction pointer. So a load through `r7` always carries an offset, even when it is zero.
+Shifts depend on the processor. The original x86 shift takes its count only from `cl`, the low byte of `rcx`, which is `r4`. <Try on="grid" do="<<= without BMI2 1 2">Without BMI2</Try>, an instruction set extension that Intel added with Haswell, a shift takes 3 bytes if the count is in `r4` and 8 for most other pairs. With BMI2, <Try on="grid" do="<<= 1 2">`shlx` takes the count from any register</Try>, and every pair takes 5.<Side>Linux 6.18 still used the 3-byte form when the count was in `r4`. Linux 7.4 doesn't, because on Intel `shlx` [is a single micro-operation](https://github.com/torvalds/linux/blob/v7.4/arch/x86/net/bpf_jit_comp.c#L2949) and the old form is not.</Side>
 
-A favourite can also disappear. x86's old shift takes its count only from `cl`, the low byte of `rcx`, which is `r4`. <Try on="grid" do="<<= without BMI2 1 2">Without BMI2</Try>, a set of instructions that Intel added with Haswell, one column costs 3 bytes and most others 8. With it, <Try on="grid" do="<<= 1 2">`shlx` takes the count from any register</Try> and all hundred pairs cost 5.<Side>Linux 6.18 still used the 3-byte form when the count happened to be in `r4`. Linux 7.4 stopped, and [the comment](https://github.com/torvalds/linux/blob/v7.4/arch/x86/net/bpf_jit_comp.c#L2949) gives the reason: on Intel, `shlx` is a single micro-operation and the old form is not.</Side>
+<span id="jumps-whose-length-depends-on-other-jumps"></span>
 
-## Jumps whose length depends on other jumps
+## Jump lengths and repeated passes
 
-An x86 conditional jump takes two bytes if its target is at most 128 bytes back or 127 ahead, counted from the end of the jump, and six if it is farther. How far it is depends on the code in between, which may contain other jumps, whose lengths depend on what they cross.
+An x86 conditional jump takes two bytes if its target is at most 128 bytes back or 127 ahead, counted from the end of the jump, and six if it is farther. The distance depends on the code in between, which may contain other jumps.
 
-The kernel starts by assuming 64 bytes for every instruction, which is far too many, and compiles the whole program on that basis. The second pass works with the sizes that came out of the first, and so on, until a pass changes nothing.
+The kernel therefore compiles the program repeatedly until the sizes stop changing. The first pass assumes 64 bytes for every instruction, far more than needed. Each later pass uses the sizes from the previous one.
 
 <Listing id="passes" file="isa-and-jit-experiments/jit.mjs" lines="47-68" name="jit.mjs, further down" />
 
-In a small filter for DNS packets, with 24 instructions and six jumps, the first pass makes five of the jumps long, for 123 bytes. The second makes all six short, for 103, and the third finds nothing to change.
+In a small DNS filter with 24 instructions and six jumps, the first pass makes five of the jumps long, for 123 bytes. The second makes all six short, for 103, and the third changes nothing. Once the sizes are stable, the distances computed from them are correct.
 
-Once the sizes stop changing, the distances worked out from them are the true ones, and every jump lands where it should.
-
-The result need not be the shortest program, though. Take a BPF loop that ends in a jump back to its start. The jump has to cross itself too, and at some sizes the outcome depends on the first guess.
+The result is not always the shortest program. A loop ends in a jump back to its start, and that distance includes the jump itself. For loop bodies of <Try on="loop" do="123">123</Try> to <Try on="loop" do="126">126</Try> bytes, both lengths are consistent: a six-byte jump is too far from the start for the short form, and a two-byte jump is near enough.
 
 <BpfLoopJump id="loop" />
 
-From <Try on="loop" do="123">123</Try> to <Try on="loop" do="126">126</Try> bytes, both answers are right. With six bytes the jump is too far from the start for the short form, and with two it is near enough. Linux comes from the long side and stops at the first answer that holds. GNU's assembler finds the other one, two bytes for the same loop.
+Linux starts from sizes that are too large and stops at the six-byte form. GNU's assembler produces the two-byte form.
 
-Passes can also run out. In a chain of 20 jumps where each can shrink only after the next one has, one jump shrinks in each pass but the first. After 15 passes Linux lets nothing shrink any more: an instruction that comes out shorter is filled up with `nop`, so the sizes are sure to settle. That chain ends with 14 short jumps, one with four bytes of `nop`, and five long ones.
+After 15 passes Linux pads any instruction that comes out shorter with `nop`, which guarantees that the sizes settle. In a chain of 20 jumps where each can shrink only after the next one has, one jump shrinks in each pass but the first. That chain ends with 14 short jumps, one with four bytes of `nop`, and five long ones.
 
 <span id="the-rewritten-program"></span>
+<span id="what-the-kernel-changed-before-compiling"></span>
 
-## What the kernel changed before compiling
+## Rewriting before compilation
 
-In the grid's code for a division, the four <Key c="purple">purple</Key> lines deal with a divisor of zero. BPF says that [dividing by zero gives zero](https://www.rfc-editor.org/rfc/rfc9669#section-4.1), where x86 raises an exception.
+After the [verifier](/systems/operating-systems/ebpf/verifier) has accepted a program, the kernel rewrites parts of it, still as BPF, before the JIT compiler runs.
 
-The compiler didn't add them. Once the [verifier](/systems/operating-systems/ebpf/verifier) has accepted a program, the kernel rewrites parts of it, still as BPF. For this division it hands the compiler four instructions in place of one.
+The <Key c="purple">purple</Key> lines in the grid's code for a division come from this step. BPF defines [division by zero as zero](https://www.rfc-editor.org/rfc/rfc9669#section-4.1), whereas x86 raises an exception. The kernel therefore replaces the division with four instructions that handle a zero divisor.
 
-`bpftool` shows both stages of a loaded program, so you can tell who did what. A change that is already there in `xlated` was made before the compiler ran, by this rewriting or by [the program that did the loading](/systems/operating-systems/ebpf/btf-and-core). One that first appears in `jited` was made by the compiler.
+`bpftool` shows a loaded program at both stages. Changes in `xlated` were made by this rewriting or by [the program that did the loading](/systems/operating-systems/ebpf/btf-and-core), and those that first appear in `jited` by the compiler.
 
 <BpfRewrites />
 
-The first row reads the pointer to the end of a packet. Programs are written against `struct xdp_md`, whose layout stays the same from version to version. The kernel replaces the offset and the width with those of the pointer in its own `struct xdp_buff`, which may look different in the next release.
+The first row reads the pointer to the end of a packet. Programs are written against `struct xdp_md`, whose layout is stable. The kernel substitutes the offset and the width of the pointer in its internal `struct xdp_buff`, whose layout may change between releases.
 
-In the third row the verifier knows that the map is an array of 512 entries, so instead of a call the program gets [the lookup itself](/systems/operating-systems/ebpf/maps), bounds check included.
+In the third row the map is an array of 512 entries. The kernel replaces the call with [the lookup itself](/systems/operating-systems/ebpf/maps), bounds check included.
 
 <details>
-<summary>The eight bytes, and versions of the instruction set</summary>
+<summary>Instruction format and versions</summary>
 
 | Field | Bits | Holds |
 | --- | ---: | --- |
@@ -139,36 +146,36 @@ In the third row the verifier knows that the map is an array of 512 entries, so 
 | `offset` | 16 | signed: from an address, or to a jump's target, counted in instructions |
 | `imm` | 32 | a signed constant |
 
-`r1 += r2` is `0f 21 00 00 00 00 00 00`. The eight classes are `LD`, `LDX`, `ST` and `STX` for memory, `ALU` and `ALU64` for 32-bit and 64-bit arithmetic, and `JMP` and `JMP32` for jumps after a 64-bit or 32-bit comparison. One instruction takes two slots, the load of a 64-bit constant. Its `src_reg` can say that the constant is a map's file descriptor, which the kernel replaces with the map's address.
+`r1 += r2` is encoded as `0f 21 00 00 00 00 00 00`. The eight classes are `LD`, `LDX`, `ST` and `STX` for memory, `ALU` and `ALU64` for 32-bit and 64-bit arithmetic, and `JMP` and `JMP32` for jumps after a 64-bit or 32-bit comparison. The load of a 64-bit constant takes two slots. Its `src_reg` can mark the constant as a map's file descriptor, which the kernel replaces with the map's address.
 
-Clang's `-mcpu` chooses among versions. v1 has no less-than jumps, v2 adds them, and v3 adds `JMP32` and 32-bit arithmetic. v4 adds signed division, sign-extending loads and moves, an unconditional byte swap and a jump with a 32-bit distance. Clang [uses v3 by default since LLVM 20](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.0/llvm/lib/Target/BPF/BPFSubtarget.cpp).
+Clang's `-mcpu` chooses the version. v1 has no less-than jumps, v2 adds them, and v3 adds `JMP32` and 32-bit arithmetic. v4 adds signed division, sign-extending loads and moves, an unconditional byte swap and a jump with a 32-bit distance. Clang [uses v3 by default since LLVM 20](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.0/llvm/lib/Target/BPF/BPFSubtarget.cpp).
 
-RFC 9669 has no versions. It names groups of instructions, so that another implementation can say which it supports. One of them, `packet`, is deprecated: it holds loads left over from [the filter machine of 1993](/systems/operating-systems/ebpf/overview).
-
-</details>
-
-<details>
-<summary>Processors that keep the upper half</summary>
-
-BPF says that a 32-bit operation clears the upper 32 bits of its result. x86-64 and arm64 do that by themselves. On RISC-V, PowerPC, s390, 32-bit ARM, MIPS, SPARC, PA-RISC and 32-bit x86, the compiler asks the verifier for help by returning true from `bpf_jit_needs_zext()`. The verifier has already tracked which upper halves are ever read, and it inserts an explicit clearing only for those.
-
-A mistake in that tracking would never show on x86-64. The flag `BPF_F_TEST_RND_HI32` makes the kernel put a random number into every upper half it believes unused, so that tests on an ordinary machine can catch one.
+RFC 9669 has named groups of instructions instead of versions, so that an implementation can state which it supports. One group, `packet`, is deprecated: it holds loads left over from [the 1993 packet filter](/systems/operating-systems/ebpf/overview).
 
 </details>
 
 <details>
-<summary>Hiding constants from an attacker</summary>
+<summary>Zero extension of 32-bit results</summary>
 
-Whoever writes a program chooses its constants, and they end up in executable kernel memory. A constant can itself be a piece of x86 code, waiting for something to jump into the middle of an instruction. With `net.core.bpf_jit_harden` set to 1, the kernel therefore hides the constants of programs loaded without `CAP_BPF` or `CAP_SYS_ADMIN`. Set to 2, it hides everyone's.
+A 32-bit BPF operation clears the upper 32 bits of its result. x86-64 and arm64 do this in hardware. On RISC-V, PowerPC, s390, 32-bit ARM, MIPS, SPARC, PA-RISC and 32-bit x86, the compiler returns true from `bpf_jit_needs_zext()`. The verifier tracks which upper halves are ever read, and then inserts an instruction that clears each of those.
 
-It draws a random number for each constant, loads the constant XORed with that number into a register, XORs it once more and uses the register. That is an extra BPF register, which programs can't name and the compiler keeps in x86's own `r10`. The protections against [speculative execution](/systems/operating-systems/ebpf/verifier#speculative-execution) are a separate matter and come from the verifier.
+A mistake in that tracking has no effect on x86-64. For tests, the flag `BPF_F_TEST_RND_HI32` makes the kernel write a random number into every upper half marked as unused, which exposes such mistakes.
 
 </details>
 
 <details>
-<summary>Size, speed and loading time of plain arithmetic</summary>
+<summary>Constant blinding</summary>
 
-Straight-line programs of N random additions, subtractions, multiplications, shifts, XORs and ORs on `r1` to `r5`, on Linux 6.18. Each was loaded 5 times and run 1,000 times per load. The table has medians.
+A program's constants are chosen by its author and end up in executable kernel memory. A constant can encode x86 instructions, which would run if something jumped into the middle of the instruction that holds it. With `net.core.bpf_jit_harden` set to 1, the kernel hides the constants of programs loaded without `CAP_BPF` or `CAP_SYS_ADMIN`. With 2, it hides those of every program.
+
+For each constant the kernel draws a random number, loads the constant XORed with that number into a register, XORs it again and uses the register. That register is an extra one that BPF programs can't name, held in x86's `r10`. The verifier adds separate protections against [speculative execution](/systems/operating-systems/ebpf/verifier#speculative-execution).
+
+</details>
+
+<details>
+<summary>Size, speed and loading time of arithmetic</summary>
+
+The programs are N random additions, subtractions, multiplications, shifts, XORs and ORs on `r1` to `r5` with no branches, on Linux 6.18. The times are medians of 5 loads with 1,000 runs each.
 
 | N | Machine code | Time per run | Time to load |
 | ---: | ---: | ---: | ---: |
@@ -179,17 +186,21 @@ Straight-line programs of N random additions, subtractions, multiplications, shi
 | 10,000 | 33,380 B | 1,377 ns | 3.0 ms |
 | 100,000 | 333,785 B | 13,815 ns | 35 ms |
 
-Each BPF instruction adds 3.3 bytes and 0.14 ns, about three instructions in a cycle of the 2.3 GHz Xeon. Loading adds 0.35 µs for each, the verifier's work included.
+Each BPF instruction adds 3.3 bytes and 0.14 ns, or about three instructions per cycle of the 2.3 GHz Xeon. Loading adds 0.35 µs per instruction, including the verifier's work.
 
 </details>
 
 <details>
-<summary>How this was made</summary>
+<summary>How this was measured</summary>
 
-[`make_programs.py`](isa-and-jit-experiments/make_programs.py) writes raw BPF programs, and [`rawjit.c`](isa-and-jit-experiments/rawjit.c) loads them and reads back what `BPF_OBJ_GET_INFO_BY_FD` gives, the rewritten program and the machine code. They ran on Linux 7.4 in QEMU ([`run74.sh`](isa-and-jit-experiments/run74.sh)) and on Linux 6.18.44 on an Intel Xeon. QEMU imitates the processor, which is fine for counting bytes and no good for timing, so nothing here was timed on 7.4. The shifts without BMI2 come from a QEMU processor with that feature switched off.
+[`make_programs.py`](isa-and-jit-experiments/make_programs.py) writes raw BPF programs. [`rawjit.c`](isa-and-jit-experiments/rawjit.c) loads them and reads back the rewritten program and the machine code with `BPF_OBJ_GET_INFO_BY_FD`. They ran on Linux 7.4 in QEMU ([`run74.sh`](isa-and-jit-experiments/run74.sh)) and on Linux 6.18.44 on an Intel Xeon. QEMU emulates the processor, so nothing was timed on 7.4. The shifts without BMI2 come from a QEMU processor with that feature switched off.
 
-A cell of the grid is the difference between two programs, one of which lacks the instruction. The loads read a word on the stack. For the loop, both kernels gave the jump the page shows at every size from 110 to 134, and the short ending is what this page's compiler finds when it starts from zero bytes instead of 64. GNU as 2.42 gives the same. The kernel reports only the finished code, so the sizes after each pass are the page's compiler's, and it follows the kernel's loop. On processors that need a mitigation for returns, the kernel ends a program with a jump to a safe `ret` instead of the `ret` itself.
+A cell of the grid is the difference between two programs, one of which lacks the instruction. The loads read a word on the stack.
 
-[`make_data.py`](isa-and-jit-experiments/make_data.py) turns the output into the figures' data and [`results.json`](isa-and-jit-experiments/results.json). The table of arithmetic comes from [`alu_gen.py`](isa-and-jit-experiments/alu_gen.py) and [`testrun.c`](isa-and-jit-experiments/testrun.c), with all runs in [`alu_results.jsonl`](isa-and-jit-experiments/alu_results.jsonl). Only x86-64 code was run; what is said about arm64 is read from its source.
+For the loop, both kernels gave the figure's Linux jump at every size from 110 to 134. The two-byte jump comes from `jit.mjs` started at zero bytes, and GNU as 2.42 gives the same. The kernel reports only the finished code, so the sizes after each pass come from `jit.mjs`, which follows the kernel's loop.
+
+On processors that need a mitigation for returns, the kernel ends a program with a jump to a safe `ret` instead of the `ret` itself.
+
+[`make_data.py`](isa-and-jit-experiments/make_data.py) turns the output into the figures' data and [`results.json`](isa-and-jit-experiments/results.json). The table of arithmetic comes from [`alu_gen.py`](isa-and-jit-experiments/alu_gen.py) and [`testrun.c`](isa-and-jit-experiments/testrun.c), with all runs in [`alu_results.jsonl`](isa-and-jit-experiments/alu_results.jsonl). Only x86-64 code was run; the arm64 statements come from its source.
 
 </details>

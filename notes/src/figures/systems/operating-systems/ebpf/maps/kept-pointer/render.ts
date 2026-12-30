@@ -1,7 +1,8 @@
 // Markup of the trace: one line per call, the four elements beside it.
 import { KEYS, LONGEST, type Row, run } from "./model.ts";
 
-export const START = [1];
+/** An update of key 1, then of key 2: the pointer to key 1 reads key 2's value. */
+export const START = [1, 2];
 const SAYS = { right: "key 1’s value", old: "key 1’s old value" };
 export const says = (r: Row): string => (r.verdict === "other" ? `key ${r.elements[0].key}’s ${r.elements[0].live ? "" : "old "}value` : SAYS[r.verdict]);
 
@@ -30,4 +31,4 @@ export function render(): string {
     `<p class="mp-full" data-part="full" role="status"></p>`
   );
 }
-export const fullText = (n: number): string => (n >= LONGEST ? "Eight updates are the most this shows." : "");
+export const fullText = (n: number): string => (n >= LONGEST ? "The figure shows at most eight updates." : "");
