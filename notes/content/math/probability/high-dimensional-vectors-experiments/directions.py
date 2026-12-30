@@ -104,6 +104,8 @@ p = rng.uniform(-1, 1, (20000, 768))
 length = np.linalg.norm(p, axis=1)
 print(f"cube [-1,1]^768: length of a uniform point: sqrt(d/3) = {math.sqrt(256):.1f}, sd by the rule sqrt(1/15) = {math.sqrt(1 / 15):.4f},"
       f" simulated mean {length.mean():.3f} sd {length.std():.4f}; corner {math.sqrt(768):.2f}")
+p20 = np.linalg.norm(np.random.default_rng(4).uniform(-1, 1, (200000, 20)), axis=1)
+print(f"cube [-1,1]^20: length of a uniform point: sqrt(20/3) = {math.sqrt(20 / 3):.3f}, simulated mean {p20.mean():.3f}, smallest of 200,000 {p20.min():.3f}")
 arrow = rng.standard_normal((20000, 768))
 arrow *= (rng.random(20000) ** (1 / 768) / np.linalg.norm(arrow, axis=1))[:, None]
 print(f"ball of radius 1 in 768 dimensions: 95% of points have a coordinate along a fixed arrow within {np.quantile(np.abs(arrow[:, 0]), 0.95):.4f} of 0"
