@@ -8,7 +8,7 @@ export const WORK = 163 - FLUSH;
 
 export interface Commit {
   client: number;
-  /** Starts its statement, has its commit record in the log, is on a flush, is told "done". */
+  /** Starts its statement, has its commit record in the log, is on a flush, is acknowledged. */
   begin: number;
   ready: number;
   aboard: number;

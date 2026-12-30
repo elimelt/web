@@ -1,5 +1,5 @@
 // Markup: the query with two conditions to switch, then the recorded plan
-// with guess beside count, then how many rows the scans read.
+// with estimate beside actual count, then how many rows the scans read.
 
 import { count, esc } from "#lib/format.ts";
 import { MOST, OPENING, off, plan, type Line, type State } from "./model.ts";
@@ -19,13 +19,13 @@ function lineHtml(l: Line, all: number): string {
   const far = o.times >= FAR;
   const again = l.loops > 1 ? `<b class="bp-loops">${count(l.loops)} times</b>` : "";
   const gap = far ? `<small>${count(Math.round(o.times))}× too ${o.low ? "low" : "high"}</small>` : "";
-  const each = l.loops > 1 ? (l.actual ? "<small>each time</small>" : `<small>each time, rounded</small><small>${count(all)} in all</small>`) : "";
+  const each = l.loops > 1 ? (l.actual ? "<small>per loop</small>" : `<small>per loop, rounded</small><small>${count(all)} in total</small>`) : "";
   return `<tr class="${far ? "bp-far" : ""}"><th scope="row"><span class="bp-step" data-depth="${l.depth}">${esc(stepName(l))} ${again}</span></th><td class="bp-guess">${count(l.guess)}${gap}</td><td>${count(l.actual)}${each}</td></tr>`;
 }
 
 export function planHtml(s: State): string {
   const p = plan(s);
-  return `<table><thead><tr><th scope="col">Plan</th><th scope="col" class="bp-guess">rows guessed</th><th scope="col">rows found</th></tr></thead><tbody>${p.lines.map((l) => lineHtml(l, p.lines[0].actual)).join("")}</tbody></table>
+  return `<table><thead><tr><th scope="col">Plan</th><th scope="col" class="bp-guess">estimated rows</th><th scope="col">actual rows</th></tr></thead><tbody>${p.lines.map((l) => lineHtml(l, p.lines[0].actual)).join("")}</tbody></table>
 <div class="bp-read"><span><b>${count(p.read)}</b> rows read</span><span class="bp-bar" aria-hidden="true"><i style="width:${((p.read / MOST) * 100).toFixed(3)}%"></i></span></div>`;
 }
 
