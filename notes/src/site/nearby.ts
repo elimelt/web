@@ -94,7 +94,7 @@ export function area(folder: string): Nearby | undefined {
   const left = Math.round((x0 + x1 - w) / 2), top = Math.round((y0 + y1 - h) / 2);
   const inside = (p: { x: number; y: number }) => p.x > left - 20 && p.x < left + w + 20 && p.y > top - 20 && p.y < top + h + 20;
   const size = w / W;
-  const svg = `<svg class="area" viewBox="${left} ${top} ${Math.round(w)} ${Math.round(h)}" style="--size:${size.toFixed(2)}" aria-hidden="true">
+  const svg = `<svg class="area${folder === "/" ? " whole" : ""}" viewBox="${left} ${top} ${Math.round(w)} ${Math.round(h)}" style="--size:${size.toFixed(2)}" aria-hidden="true">
 ${map.regions.map((r, k) => {
     const dots = map.places.filter((p) => p.region === k && inside(p));
     if (!dots.length) return "";
