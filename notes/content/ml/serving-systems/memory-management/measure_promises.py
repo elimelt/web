@@ -119,6 +119,8 @@ def main():
     read_ms = lambda row: 1e3 * (2 * p + rows[row]["used"] * KV_BUDGET_GIB * 2**30) / bus  # noqa: E731
     slow, fast = read_ms("blocks 16, 0% kept free"), read_ms("promise 8192")
     more = rows["blocks 16, 0% kept free"]["running"] / rows["promise 8192"]["running"]
+    speed = lambda row: rows[row]["running"] / read_ms(row)  # noqa: E731
+    gain = lambda new, old: {"requests": rows[new]["running"] / rows[old]["running"], "tokens_per_second": speed(new) / speed(old)}  # noqa: E731
     # OPT-13B, the model of the 2023 paper's comparison: 40 layers, width 5,120,
     # one KV head per query head, 13 billion weights.
     opt = 2 * 5120 * 40 * 2
@@ -129,6 +131,8 @@ def main():
         "step_ratio": slow / fast,
         "requests_ratio": more,
         "tokens_per_second_ratio": more * fast / slow,
+        "blocks_over_exact": gain("blocks 16, 0% kept free", "exact length"),
+        "blocks_over_exact_swapped": gain("prompt and answer swapped, blocks 16, 0% kept free", "prompt and answer swapped, exact length"),
         "opt13b_kv_bytes_per_token": opt,
         "opt13b_recompute_us": 2 * 13e9 / 312e12 * 1e6,
         "opt13b_load_us": opt / 32e9 * 1e6,
@@ -155,14 +159,14 @@ def main():
         "answer_longest": answers[-1],
     }
     for k, v in sums.items():
-        print(f"{k:32} {v:,.4g}" if isinstance(v, float) else f"{k:32} {v:,}")
+        print(f"{k:32} {v:,.4g}" if isinstance(v, float) else f"{k:32} {v}")
     env = {"python": platform.python_version(), "platform": platform.platform()}
     (HERE / "promises.json").write_text(json.dumps({"env": env, "snapshot_step": SNAPSHOT, "sums": sums, "rows": rows}, indent=1) + "\n")
 
     def state(name, row, shot):
         r = rows[row]
         return {"name": name, "running": round(r["running"]), "used": round(r["used"], 3),
-                "back": round(r["sent_back_per_100"], 1), "requests": shot}
+                "back": round(r["sent_back_per_100"], 1), "again": round(r["read_again_per_request"]), "requests": shot}
 
     states = [state(str(x), f"promise {x}", shots[f"promise {x}"]) for x in EXTRAS]
     states.append(state("exact", "exact length", shots["exact length"]))

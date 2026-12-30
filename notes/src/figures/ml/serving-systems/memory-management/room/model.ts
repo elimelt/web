@@ -13,6 +13,8 @@ export interface State {
   used: number;
   /** Times a request was sent back to the queue, per 100 requests. */
   back: number;
+  /** Tokens computed a second time, per request. */
+  again: number;
   /** [address, prompt, answer so far, room still empty] of each running request, in tokens. */
   requests: number[][];
 }

@@ -45,25 +45,28 @@ sources:
 
 How much memory should a server set aside for an answer nobody has written yet? Too little, and the request runs out halfway through a sentence. Too much, and the next user waits outside a GPU that is mostly empty.
 
-The memory in question holds K,V: the [key and value vectors](/ml/serving-systems/transformers#kv-cache) of every token a request has read or written so far. Each new token attends to all of them, so they stay on the GPU until the answer is finished. The more requests fit, the better: one pass over the model's weights [writes a token for each](/ml/serving-systems/batching#what-a-newcomer-costs-the-others).
+That memory is the KV cache. It holds K,V, the [key and value vectors](/ml/serving-systems/transformers#kv-cache) of every token a request has read or written so far. Each new token attends to all of them, so they stay on the GPU until the answer is finished. The more requests fit, the better: one pass over the model's weights [writes a token for each](/ml/serving-systems/batching#what-a-newcomer-costs-the-others).
 
 ## KV cache sizing
 
-Llama-3-8B has 32 layers. In each of them, 8 KV heads keep a key and a value of 128 numbers per token, at 2 bytes a number:
+Llama-3-8B has 32 layers. In each of them, 8 K,V heads keep a key and a value of 128 numbers per token, at 2 bytes a number:
 
 $$
-2 \times 8 \times 128 \times 32 \times 2 \text{ bytes} = 128 \text{ KiB per token}
+\begin{aligned}
+&2 \times 8 \times 128 \times 32 \times 2 \text{ bytes} \\
+&\quad = 128 \text{ KiB per token}
+\end{aligned}
 $$
 
-One GiB therefore holds 8,192 tokens, which is also the longest text this model accepts.<Side>A [user's vLLM log](https://github.com/vllm-project/vllm/issues/12330) for this model agrees: 5,691 blocks of 16 tokens in 11.12 GiB.</Side>
+One GiB therefore holds 8,192 tokens, which is also the longest text this model accepts.
 
-The model's weights take 15 GiB of an 80 GB H100. Leave about 9 GiB for everything else a step needs, and 56 GiB remain for K,V: 458,752 tokens.<Side>The card [reports 79.6 GiB](https://iamarchisha.github.io/blog/nvidia-gpu-memory-capacity). vLLM [measures what is free](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#gpu-memory-utilization) after a warm-up and gives K,V nearly all of it.</Side>
+An 80 GB H100 [reports 79.6 GiB](https://iamarchisha.github.io/blog/nvidia-gpu-memory-capacity), and the model's weights take 15 of them. We give 56 to K,V, or 458,752 tokens. That leaves about 9 for everything else a step needs.<Side>vLLM [measures what is free](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#gpu-memory-utilization) after a warm-up and gives K,V nearly all of it.</Side>
 
 A request with a prompt and an answer of 1,024 tokens each holds 1,024 at first and 2,048 at the end. If the running requests are spread evenly in between, they average 1,536, and 298 fit.
 
-The formula counts KV heads, not query heads. In [multi-query attention](https://arxiv.org/abs/1911.02150) all query heads read one K,V head, and in [grouped-query attention](https://arxiv.org/abs/2305.13245) each group of them has its own. Fewer of them leave room for more requests, but a single one can cost quality.
+The formula counts K,V heads, not query heads. In [multi-query attention](https://arxiv.org/abs/1911.02150) all query heads read one K,V head, which can make the model's answers worse. [Grouped-query attention](https://arxiv.org/abs/2305.13245) gives each group of them its own.
 
-| KV heads for 32 query heads | K,V per token | Requests of 1,024 + 1,024 |
+| K,V heads for 32 query heads | K,V per token | Requests of 1,024 + 1,024 |
 | --- | ---: | ---: |
 | 32 (one each) | 512 KiB | 74 |
 | 8 (Llama-3-8B) | 128 KiB | 298 |
@@ -71,19 +74,19 @@ The formula counts KV heads, not query heads. In [multi-query attention](https:/
 
 ## Set aside room for an answer
 
-Those counts suppose that a request occupies only what it has filled. If its K,V are one array, it can't. An array is one unbroken piece of memory and can't grow once another request lives behind it. Its full size has to be promised at the start.
+Those counts suppose that a request occupies only what it has filled. If its K,V are one array, it doesn't. An array is one unbroken piece of memory, which can't grow once another request lives behind it, so its full size has to be promised at the start.
 
-The safe promise is the longest text the model accepts. The figure shows a server with 56 GiB that gives every request that much. The requests come from a real chat service: prompts average 1,179 tokens, and half of the answers are shorter than 120.
+The safe promise is the longest text the model accepts. The figure simulates a server with 56 GiB that gives every request that much. The requests come from a real chat service: prompts average 1,179 tokens, and half of the answers are shorter than 120.
 
 Drag the promise to where you would set it. A request that fills its room before it is done loses its K,V and goes back to the queue. Its next room is its text so far plus the same promise, and the model has to read that text again.
 
 <Room id="room" />
 
-With the safe promise, 56 requests run and 15% of the memory holds anything. <Try on="room" do="128">A promise of 128 tokens</Try> lets 315 run, but nearly half of all answers are longer, and some requests are sent back again and again. On average that adds 1,511 tokens to read per request, more than its prompt had. With <Try on="room" do="512">512 tokens</Try> only 3 in 100 are sent back, and 248 run.
+With the safe promise, 56 requests run and 85% of the memory is empty. <Try on="room" do="128">A promise of 128 tokens</Try> lets 315 run, but nearly half of all answers are longer, and one of 1,000 tokens is sent back seven times. On average a request then has 1,511 tokens read again, more than its prompt had. With <Try on="room" do="512">512 tokens</Try> only 3 requests in 100 are sent back, and 248 run.
 
-Suppose the server knew every answer's length and promised <Try on="room" do="exact">exactly that</Try>. Nobody is sent back, 284 run, and a quarter of the memory still holds nothing.
+If the server knew every answer's length, it could promise <Try on="room" do="exact">exactly that</Try>. Then 284 run, none is sent back, and a quarter of the memory still holds nothing.
 
-Part of that is promised and not yet filled. An answer of 1,000 tokens will need all of its room, but averaged over the time it takes to write, half stands empty. Prompts, full from the start, keep this share down to 10% here. The rest is free, but in gaps: a finished request leaves a hole of its own size, and the next in line rarely fits it exactly.
+Part of that is promised and not yet filled. An answer will need all of its room, but averaged over the time it takes to write, half stands empty. Prompts, full from the start, keep this share down to 10% here. The rest is free, but in gaps: a finished request leaves a hole of its own size, and the next in line rarely fits it exactly.
 
 ## Hand out blocks as they fill
 
@@ -91,29 +94,33 @@ Part of that is promised and not yet filled. An answer of 1,000 tokens will need
 
 <BlockTable />
 
-When its last block is full, this request takes block 6, or whichever is free by then. Any free block will do, which removes both losses: nothing has to be promised, and no hole is too small. The attention code finds a token through the table, as a processor finds an address through a [page table](/systems/operating-systems/memory/paging#the-page-table-is-a-tree).<Side>Two tables can list the same block, which is how requests with the same beginning [share it](/ml/serving-systems/prefix-caching).</Side>
+When its last block is full, this request takes block 6, or another that is free by then. Any free block will do, which removes both losses: nothing has to be promised, and no hole is too small. The attention code finds a token through the table, as a processor finds an address through a [page table](/systems/operating-systems/memory/paging#the-page-table-is-a-tree).<Side>Two tables can list the same block, which is how requests with the same beginning [share it](/ml/serving-systems/prefix-caching).</Side>
 
-With <Try on="room" do="blocks">the same requests in blocks</Try>, 373 run at once, almost a third more than with every length known. The PagedAttention paper compares the same two on GPUs, with shorter prompts and longer answers. There, blocks served 1.7 to 2.7 times as many requests per second.<Side>Speed grows less than the count. Each step also reads all the K,V from memory. At the [H100's](https://www.nvidia.com/en-us/data-center/h100/) data-sheet rate, 373 requests make a step three times as long as 56 do, and the server writes 2.2 times as many tokens a second.</Side>
+With <Try on="room" do="blocks">the same requests in blocks</Try>, 373 run at once, almost a third more than with every length known. The gain in speed is much smaller: every step reads all the K,V as well as the weights, and a fuller memory takes longer. At the [H100's](https://www.nvidia.com/en-us/data-center/h100/) data-sheet rate, blocks write 7% more tokens a second than known lengths, and 2.2 times as many as the safe promise.
 
-Only the end of each request's last block is wasted, at most 15 tokens. Larger blocks waste more but are quicker to work through. vLLM's default [is now 64 tokens](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py), with which 365 of these requests run at once.
+Long answers widen the gap, since it is their room that stands empty. Swap the lengths of prompt and answer in every request, and known lengths let 172 run, blocks 376. The PagedAttention paper compared the two on GPUs, with answers twice as long as the prompts. Blocks ran 2.2 times as many requests at once there, and served 1.7 to 2.7 times as many per second.<Side>One reason why speed kept up with the count: that model has 26 GB of weights to read and at most 12 GB of K,V, so a fuller memory adds less to a step. For our swapped requests, the data sheet gives 1.3 times the speed.</Side>
+
+Only the end of each request's last block is wasted, at most 15 tokens. Larger blocks waste more, but the GPU reads them faster than very small ones (§7.2 of the paper). vLLM's default [is now 64 tokens](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py), with which 365 of these requests run at once.
 
 ## When the last block is gone
 
-With blocks, 13 requests per 100 are sent back. Every block is in use, a request has filled its last one, and somebody has to give up theirs. vLLM picks the newest request, so that those who came first finish first.
+In blocks, requests are still sent back, 13 times per 100. When every block is in use and a request has filled its last one, some request has to give up its blocks. vLLM picks the newest.
 
-In the code, `free` lists the blocks that nobody uses. Finished requests return theirs to it.
+In the code, `free` lists the unused blocks.
 
 <Listing id="code" file="memory-management/blocks.py" lines="10-36" name="blocks.py, tested against a separate simulator" />
 
-The newest may turn out to be <Try on="code" do="22-23">the very request</Try> that was asking. In vLLM, the blocks it gives up keep their contents until somebody writes over them. What is left when it returns [is found again](/ml/serving-systems/prefix-caching), and only the rest is computed.
+The newest may turn out to be <Try on="code" do="22-23">the very request</Try> that was asking. In vLLM, the blocks it gives up keep their contents until another request writes over them. What is left when it returns [is found again](/ml/serving-systems/prefix-caching), which our count of tokens read again ignores.
 
-Filling the memory to the last block invites this. The newcomer gets in, and one step later an older request needs a block and throws it out. So <Try on="code" do="33-34">admission can hold a few blocks back</Try>. With 1% held back, 0.3 requests per 100 are sent back instead of 13, and 369 run instead of 373. Longer answers need more: with these made five times as long, 1% leaves about 8 per 100.
+Most returns come from admitting too eagerly. A newcomer gets the last free blocks, and one step later an older request needs one and throws it out. So <Try on="code" do="33-34">admission can hold a few blocks back</Try>. With 1% held back, requests are sent back 0.3 times per 100 instead of 13, and 369 run instead of 373.
 
-vLLM's default was 1% [in 2024](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/block_manager_v1.py). Now [it is 0](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py), and for requests that are often sent back (preempted, in its words) the guide [recommends](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#preemption) more memory for K,V or fewer requests at once.
+For these requests, then, the server should set nothing aside for any one answer, and one block in a hundred for all of them together. Long answers need more: with the lengths swapped as above, 1% still leaves 78 returns per 100, down from 213.
+
+vLLM's default for this share was 1% [in 2024](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/block_manager_v1.py) and [is 0 now](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py). We found no reason given.
 
 ## Throw it away or move it out
 
-The server could also copy the K,V to its ordinary memory and bring them back later. Is that quicker than computing them again? Apart from the work of attention, a token costs the same in a short text and in a long one, and comparing one token is enough. On an [A100](https://www.nvidia.com/en-us/data-center/a100/), with everything at its peak rate:
+The server could also copy the K,V to its ordinary memory. Is bringing them back quicker than computing them again? These are peak rates of an [A100](https://www.nvidia.com/en-us/data-center/a100/). Attention's own work is left out. It grows with the text and slows computing further.
 
 | For one token | OPT-13B | Llama-3-8B |
 | --- | ---: | ---: |
@@ -122,16 +129,16 @@ The server could also copy the K,V to its ordinary memory and bring them back la
 | Load them: PCIe, 32 GB/s | 26 µs | 4 µs |
 | Loading is faster by | 3.3 | 12.6 |
 
-The authors of PagedAttention tried both on OPT-13B. With blocks of 16 to 64 tokens, requests were served about equally fast (§7.3). K,V must be copied out before they can come back, which halves the 3.3, and many small copies never reach the full rate of the bus. [Load it or compute it again](/ml/serving-systems/cache-tiers) sets the 12.6 against measured speeds.
+The authors of PagedAttention tried both on OPT-13B. With blocks of 16 to 64 tokens, requests were served about equally fast (§7.3). K,V must be copied out first, which halves the 3.3, and many small copies never reach the full rate of the bus. [Load it or compute it again](/ml/serving-systems/cache-tiers) sets the 12.6 against measured speeds.
 
-With 8 K,V heads for 32 query heads, Llama-3-8B has a sixth of the bytes to move, and copying should pay more. vLLM still computes again when a request was sent back. It can copy K,V that somebody will want later, such as those of a conversation waiting for its next message.
+Llama-3-8B has a sixth of OPT-13B's bytes to move, because it is a smaller model and its query heads share K,V heads by fours. Copying should pay more here. vLLM still computes again when a request was sent back: its guide says that this [has lower overhead](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#preemption) in the current version.
 
 <details>
 <summary>All the policies side by side</summary>
 
-Means over five 10-minute windows of the trace. "Read again" counts tokens whose K,V were computed a second time, per request.
+Means over the five full 10-minute windows of the trace, each replayed on its own. "Read again" counts tokens whose K,V were computed a second time, per request.
 
-| Room for each request | Running | Memory holding K,V | Sent back, per 100 | Read again |
+| Room for each request | Running | Memory holding K,V | Times sent back, per 100 | Read again |
 | --- | ---: | ---: | ---: | ---: |
 | 8,192 tokens in all | 56 | 15% | 0 | 0 |
 | prompt + 1,024 | 189 | 51% | 0 | 0 |
@@ -144,9 +151,7 @@ Means over five 10-minute windows of the trace. "Read again" counts tokens whose
 | blocks of 16, 1% held back | 369 | 98% | 0.3 | 3 |
 | blocks of 64, none held back | 365 | 97% | 13 | 160 |
 
-Each promise takes the first unbroken piece of memory that is large enough. Doubling gives a request the next power of two, and twice that when it is full, if a piece of that size is free. Often none is.
-
-In the 2023 paper, where prompts averaged 161 tokens and answers 338, servers with one array per request filled 20 to 38% of their K,V memory.
+Each promise takes the first unbroken piece of memory that is large enough. Doubling gives a request the next power of two, and twice that when it is full, if a piece of that size is free.
 
 </details>
 
@@ -155,11 +160,11 @@ In the 2023 paper, where prompts averaged 161 tokens and answers 338, servers wi
 
 The sizing, the comparison of allocators and the question of recomputing or loading come from CSE 599K "LLM Serving Systems" at the University of Washington, Spring 2025, taught by Baris Kasikci with TA Kan Zhu. The replay is not part of the course.
 
-**The requests** are the conversation half of the [Azure trace of 2023](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md), released with [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/): the lengths of 17,300 prompts and answers. Each of its five full 10-minute windows is replayed on its own.
+**The requests** are the conversation half of the [Azure trace of 2023](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md), released with [Splitwise](https://www.microsoft.com/en-us/research/publication/splitwise-efficient-generative-llm-inference-using-phase-splitting/): the lengths of 17,300 prompts and answers.
 
-**The server** is a simulation. All requests of a window wait from the start and are admitted in order. In one step, every running request writes one token. The averages cover the steps in which somebody waits. No answer is longer than 1,000 tokens, which is why a promise of 1,024 sends nobody back. Left out are the time a step takes, the time to read a prompt, arrival times, limits on the batch other than memory, and shared prefixes.
+**The server** is a simulation. All requests of a window wait from the start and are admitted in order. In one step, every running request writes one token. The averages cover the steps in which a request waits. Left out are the time a step takes, the time to read a prompt, arrival times, limits on the batch other than memory, and shared prefixes.
 
-**Not measured.** No GPU was used. The times for one token and the length of a step are divisions of data-sheet numbers. They leave out the operations of attention, which grow with the text. They count every weight, though the embedding and output tables aren't needed to rebuild K,V: without those, 12.6 becomes 10.9.
+**Not measured.** No GPU was used. Times for one token and tokens per second are divisions of data-sheet numbers. Tokens per second leave out the text that is read again. Times for one token count every weight, though the embedding and output tables aren't needed to rebuild K,V: without those, 12.6 becomes 10.9.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/memory-management)
 
