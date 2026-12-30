@@ -42,8 +42,14 @@ open-loop load generator.
 - `run.py`: runs each (policy, rate, seed) against a fresh server and appends
   a line to `results.jsonl` (or `--out`).
 - `summarize.py`: prints the tables used in the note and, with `--write`,
-  regenerates the figure's data module
-  `notes/quartz-site/plugins/mdx/src/components/overload-lab/measured.ts`.
+  the medians that the note's figures use (`measured.json` beside them).
+- `server/policy_test.go`: checks the queue's shedding rule with a made-up
+  clock (`go test ./server`).
+  After the recorded runs the two functions of that rule were written again in
+  shorter lines for the note. They decide the same, and nothing was measured
+  again.
+- `token_bucket.py` and its test: the bucket printed in the note. It is not
+  part of the server.
 
 ## Running
 

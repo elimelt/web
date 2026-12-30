@@ -46,6 +46,8 @@ typedef struct {
   double ns_per_byte;
   uint64_t queue_bytes;
   uint64_t sent, dropped, bytes;
+  int lose_opening;       // drop this many ACKs that reopen a zero window
+  int zero;               // the last ACK that passed offered no room
 } dir_t;
 
 static volatile sig_atomic_t stop;
@@ -79,6 +81,17 @@ static uint64_t backlog_bytes(dir_t *d, uint64_t t) {
   return (uint64_t)((d->wire_free - t) / d->ns_per_byte);
 }
 
+// True for a data-free ACK that offers room when the one before offered none.
+static int reopens(dir_t *d, const uint8_t *p, size_t n) {
+  size_t ihl = (p[0] & 15) * 4;
+  if (n < ihl + 20 || p[9] != 6) return 0;
+  const uint8_t *tcp = p + ihl;
+  if (n != ihl + (tcp[12] >> 4) * 4 || (tcp[13] & 7)) return 0; // data, SYN, FIN or RST
+  int window = tcp[14] << 8 | tcp[15], opening = d->zero && window > 0;
+  d->zero = window == 0;
+  return opening;
+}
+
 static void ingest(dir_t *d) {
   for (;;) {
     size_t used = d->tail - d->head;
@@ -93,6 +106,7 @@ static void ingest(dir_t *d) {
     if (n <= 0) return;
     uint64_t t = now_ns();
     if (backlog_bytes(d, t) + (uint64_t)n > d->queue_bytes) { d->dropped++; continue; }
+    if (d->lose_opening && reopens(d, p->data, (size_t)n)) { d->lose_opening--; d->zero = 1; d->dropped++; continue; }
     p->len = (uint16_t)n;
     p->start = d->wire_free > t ? d->wire_free : t;
     d->wire_free = p->start + (uint64_t)(n * d->ns_per_byte);
@@ -117,10 +131,12 @@ static uint64_t deliver(dir_t *d) { // returns next due time, or 0 if empty
 int main(int argc, char **argv) {
   const char *ns_a = "fc_snd", *ns_b = "fc_rcv", *dev_a = "tun0", *dev_b = "tun1";
   double delay_ms = 25, rate_mbit = 100, queue_kb = 1024;
+  int lose_opening = 0;
   for (int i = 1; i + 1 < argc; i += 2) {
     if (!strcmp(argv[i], "--delay-ms")) delay_ms = atof(argv[i + 1]);
     else if (!strcmp(argv[i], "--rate-mbit")) rate_mbit = atof(argv[i + 1]);
     else if (!strcmp(argv[i], "--queue-kb")) queue_kb = atof(argv[i + 1]);
+    else if (!strcmp(argv[i], "--lose-opening")) lose_opening = atoi(argv[i + 1]);
     else if (!strcmp(argv[i], "--ns-a")) ns_a = argv[i + 1];
     else if (!strcmp(argv[i], "--ns-b")) ns_b = argv[i + 1];
     else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
@@ -137,6 +153,7 @@ int main(int argc, char **argv) {
   }
   d[0].in = fa; d[0].out = fb; // a -> b
   d[1].in = fb; d[1].out = fa; // b -> a
+  d[1].lose_opening = lose_opening;
   signal(SIGTERM, on_signal);
   signal(SIGINT, on_signal);
   fprintf(stderr, "linkem: %s/%s <-> %s/%s, one-way delay %.3f ms, %.1f Mbit/s, queue %.0f KiB\n",
