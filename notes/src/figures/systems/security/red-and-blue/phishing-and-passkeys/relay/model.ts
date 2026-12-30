@@ -9,9 +9,9 @@ export const PROOFS = {
 };
 export const PLACES = { direct: "on the real site", between: "on a page in between", away: "not signing in" };
 export const BROWSERS = {
-  strict: "has no passkey for that name",
-  signs: "signs all the same",
-  edited: "signs, and the page changes the name",
+  strict: "finds no passkey for that name",
+  signs: "signs anyway, by a fault",
+  edited: "signs anyway, and the page changes the name",
 };
 export type Proof = keyof typeof PROOFS;
 export type Place = keyof typeof PLACES;
@@ -121,15 +121,23 @@ export function verdict(s: State): string {
   if (s.place === "away") {
     if (s.proof === "password") return "The intruder is signed in. A stolen password is all that the site asks for.";
     if (s.proof === "push") return "The intruder is signed in as soon as the person taps yes once. The prompt can’t say who is asking.";
-    if (s.proof === "code") return "Nobody is signed in. The stolen password isn’t enough, and there is no one to ask for the code.";
-    if (s.proof === "number") return "Nobody is signed in. A stray tap isn’t enough any more, because the person has no number to type.";
+    if (s.proof === "code") return "Nobody is signed in. The stolen password isn’t enough, and the code stays safe for as long as the person tells it to nobody.";
+    if (s.proof === "number") return "Nobody is signed in. A stray tap isn’t enough any more, and the person has no number to type unless somebody tells them one.";
     return "Nobody is signed in. There is no password to steal, and the passkey is on the person’s devices.";
   }
-  if (r.winner === "intruder") return "The intruder is signed in. The proof is the one that the site gets from the person directly. Only the address it comes from is new.";
+  if (r.winner === "intruder" && (s.proof === "push" || s.proof === "number")) return "The intruder is signed in. The approval comes from the person’s own phone, as it always does. Only the sign-in that it approves comes from a new address.";
+  if (r.winner === "intruder") return "The intruder is signed in. The site was sent the same as when the person signs in directly. Only the address that it came from is new.";
   if (r.refused === "name") return "Nobody is signed in. The signature is good, but it is for another name, and the site refuses it.";
   if (r.refused === "signature") return "Nobody is signed in. The name is right now, but the signature was made over the other one.";
   return "Nobody is signed in. The browser looks for a passkey under the name it is showing and finds none, so there is nothing to hand on.";
 }
+
+/** What the answer in the table hangs on, when nobody is signing in: a word for the cell, and the whole of it. */
+export const CONDITIONS: Partial<Record<Proof, [string, string]>> = {
+  code: ["unless told", "unless the person tells them the code"],
+  push: ["if tapped", "if the person taps yes"],
+  number: ["unless told", "unless the person is told the number"],
+};
 
 export const key = (s: State): string => `${s.proof}/${s.place}/${s.browser}`;
 /** "code/between", or "passkey/between/signs". */

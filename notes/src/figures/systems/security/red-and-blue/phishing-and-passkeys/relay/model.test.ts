@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import recorded from "../../../../../../../content/systems/security/red-and-blue/phishing-and-passkeys-experiments/proofs.json" with { type: "json" };
-import { BROWSERS, CHALLENGE, CODE, key, parse, PLACES, PROOFS, publicKey, REAL, run, sign, verdict, verify, type Browser, type Place, type Proof } from "./model.ts";
+import { BROWSERS, CHALLENGE, CODE, CONDITIONS, key, parse, PLACES, PROOFS, publicKey, REAL, run, sign, verdict, verify, type Browser, type Place, type Proof } from "./model.ts";
 
 const all = (Object.keys(PROOFS) as Proof[]).flatMap((proof) => (Object.keys(PLACES) as Place[]).flatMap((place) => (Object.keys(BROWSERS) as Browser[]).map((browser) => ({ proof, place, browser }))));
 const at = (text: string) => run(parse(text)!);
@@ -61,6 +61,12 @@ test("the page in between only hands on, and the session goes to whoever holds t
     const opening = { person: "The person", intruder: "The intruder", nobody: "Nobody" }[r.winner];
     assert.ok(verdict(s).startsWith(opening), key(s));
   }
+});
+
+test("only the passkey keeps a stranger out whatever the person is asked", () => {
+  const away = (Object.keys(PROOFS) as Proof[]).filter((p) => at(`${p}/away`).winner === "nobody");
+  assert.deepEqual(away.filter((p) => !CONDITIONS[p]), ["passkey"]);
+  assert.deepEqual(away.filter((p) => CONDITIONS[p]?.[0].startsWith("unless")), ["code", "number"]);
 });
 
 test("states are read from text", () => {

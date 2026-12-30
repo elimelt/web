@@ -1,5 +1,5 @@
 // A table of who ends up signed in, whose cells choose the sign-in that is drawn below it.
-import { BROWSERS, key, OTHER, PLACES, PROOFS, REAL, run, verdict, type Browser, type Lane, type Message, type Place, type Proof, type State } from "./model.ts";
+import { BROWSERS, CONDITIONS, key, OTHER, PLACES, PROOFS, REAL, run, verdict, type Browser, type Lane, type Message, type Place, type Proof, type State } from "./model.ts";
 
 const LANE = { direct: "", between: "Page in between", away: "Intruder" };
 const WHO: Record<Lane, string> = { 0: "person", 1: "in between", 2: "real site" };
@@ -7,9 +7,9 @@ const WHO: Record<Lane, string> = { 0: "person", 1: "in between", 2: "real site"
 const cell = (proof: Proof, place: Place, now: State): string => {
   const { winner } = run({ proof, place, browser: "strict" });
   const text = winner;
-  const tap = proof === "push" && place === "away" ? "<small>if tapped</small>" : "";
-  const label = `${PROOFS[proof].replace("+", "Password and")}, the person is ${PLACES[place]}: ${text} is signed in${tap ? " if the person taps yes" : ""}`;
-  return `<td><button type="button" class="${winner}" data-do="${proof}/${place}" aria-pressed="${proof === now.proof && place === now.place}" aria-label="${label}" disabled><span>${text}</span>${tap}</button></td>`;
+  const [short, long] = (place === "away" && CONDITIONS[proof]) || ["", ""];
+  const label = `${PROOFS[proof].replace("+", "Password and")}, the person is ${PLACES[place]}: ${text} is signed in${long && ` ${long}`}`;
+  return `<td><button type="button" class="${winner}" data-do="${proof}/${place}" aria-pressed="${proof === now.proof && place === now.place}" aria-label="${label}" disabled><span>${text}</span>${short && `<small>${short}</small>`}</button></td>`;
 };
 
 const table = (s: State): string => `<table>
@@ -43,7 +43,7 @@ export function render(s: State, id: string): string {
   const browsers = (Object.keys(BROWSERS) as Browser[])
     .map((b) => `<label><input type="radio" name="${id}-browser" value="${b}"${b === s.browser ? " checked" : ""} disabled> ${BROWSERS[b]}</label>`).join("");
   return `${table(s)}
-<fieldset data-part="browser"${showsBrowser(s) ? "" : " hidden"}><legend>The browser, showing ${OTHER},</legend>${browsers}</fieldset>
+<fieldset data-part="browser"${showsBrowser(s) ? "" : " hidden"}><legend>When ${OTHER} asks for a signature, the person’s device</legend>${browsers}</fieldset>
 <div class="run" data-part="run" data-state="${key(s)}">${lanes(s)}</div>
 <p class="verdict" data-part="verdict" aria-live="polite">${verdict(s)}</p>`;
 }
