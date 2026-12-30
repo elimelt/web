@@ -39,7 +39,7 @@ Processing the prompt (prefill) is one long computation, while generating the an
 
 ## Transfer size and time
 
-The decode server needs the [key and value vectors](/ml/serving-systems/memory-management) (K,V) of every token in every layer, which for Qwen3-8B is 144 KiB per token. Between two servers with eight H800 GPUs and eight 200 Gb/s network cards each, the transfer takes milliseconds:
+The decode server needs the [key and value vectors](/ml/serving-systems/memory-management) (K,V) of every token in every layer, which for Qwen3-8B is 144 KiB per token. Between two servers with eight H800 GPUs and eight 200 Gb/s network cards each, the transfer takes up to 32 ms:
 
 | Prompt | K,V | Time to first token | Of that, transfer |
 | --- | --- | --- | --- |
@@ -47,33 +47,33 @@ The decode server needs the [key and value vectors](/ml/serving-systems/memory-m
 | 8,192 tokens | 1.1 GiB | 212 ms | 8.8 ms (4%) |
 | 32,768 tokens | 4.5 GiB | 750 ms | 31.7 ms (4%) |
 
-Mooncake's developers [measured this](https://github.com/kvcache-ai/Mooncake/blob/v0.3.10/docs/source/performance/vllm-v1-support-benchmark.md) with vLLM, one request at a time. Their connector sends the whole cache after prefill, [also in vLLM v0.35.0](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/kv_transfer/kv_connector/v1/mooncake/mooncake_connector.py#L980-L992). On this network, better scheduling could save at most 4%.
+Mooncake's developers [measured this](https://github.com/kvcache-ai/Mooncake/blob/v0.3.10/docs/source/performance/vllm-v1-support-benchmark.md) with vLLM, one request at a time. Their connector sends the whole cache after prefill, [also in vLLM v0.35.0](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/kv_transfer/kv_connector/v1/mooncake/mooncake_connector.py#L980-L992). On this network, a better transfer schedule could save at most 4%.
 
 <span id="send-it-as-it-is-made"></span>
 
 ## Sending layer by layer
 
-With a single 100 Gb/s card per server, the 4.5 GiB take 387 ms at full speed, more than half as long as prefill.
+With a single 100 Gb/s card per server, the 4.5 GiB take 387 ms at full speed, more than half of prefill's 718 ms.
 
-A layer's K,V are final once that layer has run, and can be sent while the next is computed. This reduces the wait after prefill from 387 to 11 ms. In the drawing, each of the 36 layers is <Key c="orange">orange</Key> while it is computed and <Key c="purple">purple</Key> while it is sent, pale if everything is sent at the end.
+A layer's K,V are final once that layer has run, and can be sent while the next is computed. This reduces the wait after prefill from 387 to 11 ms. In the figure, each of the 36 layers is <Key c="orange">orange</Key> while it is computed and <Key c="purple">purple</Key> while it is sent. Pale bars show everything sent at the end.
 
 <OnePrompt id="one" />
 
 Prefill produces the K,V at 4.5 GiB in 718 ms, or <Try on="one" do="54">54 Gb/s</Try>. A faster link sends each layer before the next one is ready, and only the last remains after prefill.
 
-On a slower link the layers queue. <Try on="one" do="25">At 25 Gb/s</Try> they need 1,546 ms, starting when the first one is computed at 20 ms. The last arrives 848 ms after prefill ends.
+On a slower link the layers queue. <Try on="one" do="25">At 25 Gb/s</Try> they take 1,546 ms, and the last arrives 848 ms after prefill ends.
 
-With $C$ the prefill time, $T$ the time that the K,V need on the link, and $L$ layers:
+With $C$ the prefill time, $T$ the time to send all K,V, and $L$ layers:
 
 $$
 \text{wait} = \begin{cases} T & \text{sent whole} \\ T/L & \text{by layer, } T \le C \\ T - C + C/L & \text{by layer, } T > C \end{cases}
 $$
 
-A small model on a CPU, sending to a second process at a set speed, came close to the formula. On a link twice as fast as prefill, the wait was 55% of the prefill time sent whole (formula: 50%) and 3% by layer (3%).
+In a test, a small model on a CPU sent K,V to a second process. At twice the rate at which prefill produced them, the wait was 55% of the prefill time sent whole (formula: 50%) and 3% by layer (3%).
 
-[Splitwise](https://arxiv.org/abs/2311.18677), with 200 or 400 Gb/s between its machines, sends long prompts by layer and waits a constant 8 or 5 ms (section VI-A). [DistServe](https://arxiv.org/abs/2401.09670), with only 25 Gb/s, avoids the network and runs each layer's prefill and decode in the same machine.<Side>Many servers split long prompts into chunks. SGLang [sends each chunk](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/prefill.py#L914-L921) when it is done. vLLM's MoRIIO connector sends by layer, but [starts with the last chunk](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_connector.py#L800-L802). With four chunks, the prompt in the drawing would then wait 212 ms at 100 Gb/s instead of 11.</Side>
+[Splitwise](https://arxiv.org/abs/2311.18677), with 200 or 400 Gb/s between its machines, sends long prompts by layer, and the wait is a constant 8 or 5 ms (section VI-A). [DistServe](https://arxiv.org/abs/2401.09670), with only 25 Gb/s, avoids the network and runs each layer's prefill and decode on GPUs in the same machine.<Side>Many servers split long prompts into chunks. SGLang [sends each chunk](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/prefill.py#L914-L921) when it is done. vLLM's MoRIIO connector sends by layer, but [starts with the last chunk](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_connector.py#L800-L802).</Side>
 
-Sending early also frees the prefill server's GPU memory sooner, which is [Mooncake's reason](https://arxiv.org/abs/2407.00079) for doing it (section 5.2). The decode server has to [reserve the space](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/sched/scheduler.py#L1507-L1518) before the first layer arrives, and can't use it until the last one has. At 100 Gb/s it is reserved for 709 ms, counted from the end of the first layer, instead of 387.
+Sending early also frees the prefill server's GPU memory sooner, which is [Mooncake's reason](https://arxiv.org/abs/2407.00079) for doing it (section 5.2). The decode server has to [reserve the space](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/sched/scheduler.py#L1507-L1518) before the first layer arrives, and can't use it until the last one has. At 100 Gb/s it is reserved for 709 ms instead of 387.
 
 <span id="when-the-wire-is-shared"></span>
 
@@ -81,19 +81,19 @@ Sending early also frees the prefill server's GPU memory sooner, which is [Moonc
 
 A simulation sends an hour of Mooncake's conversation traffic from eight prefill servers to one decode server: 12,031 prompts of 12,000 tokens on average, or 48 Gb/s at 144 KiB per token. A single 100 Gb/s card on the decode server is busy half the time, and sending by layer leaves a wait of 9 ms.
 
-A link of 51 Gb/s is [[systems/scheduling/0-foundations/queueing-theory#What a random arrival finds|busy 95% of the time]]. It is six times as fast as any one server produces K,V, and the last layer needs only 9 ms on it. The mean wait is nevertheless 5 seconds.
+On a link of 51 Gb/s, which is [[systems/scheduling/0-foundations/queueing-theory#What a random arrival finds|busy 95% of the time]], the mean wait is 5 seconds. The last layer needs only 9 ms of that, and the rest is queueing behind other prompts.
 
 <SharedWire />
 
-When all eight servers run prefill at once, they produce K,V eight times as fast as one, and a link that is six times as fast falls behind. The lower curve bends at 69 Gb/s, where the link just keeps up with all eight. The simulated servers are each busy 70% of the time, and together they keep that link busy for the same 70%.
+This link is six times as fast as one server produces K,V, so it falls behind when all eight run prefill at once. The lower curve bends at 69 Gb/s (70% busy), where the link just keeps up with all eight.
 
-Sending by layer gains at most the prompt's own prefill time, 1.65 seconds on average here, while a queue has no such limit. At 95% busy the gain is 1.4 seconds of 6.4. Twelve runs with prompts arriving at random gave mean waits of 13 to 37 seconds by layer, and no larger gain.
+Sending by layer gains at most the prompt's own prefill time, 1.65 seconds on average here, while a queue has no such limit. At 95% busy the gain is 1.4 seconds of 6.4. In twelve runs with random arrivals, the mean wait by layer was 13 to 37 seconds, and the gain no larger.
 
 <span id="fewer-bytes"></span>
 
 ## Sending fewer bytes
 
-On a nearly full link, sending fewer bytes shortens the mean wait more than sending them earlier. The two can be combined:
+On a nearly full link, sending fewer bytes shortens the mean wait more than sending them earlier, because it also reduces the load on the link. The two can be combined:
 
 | Link busy | Sent whole | By layer | Whole, a fifth fewer bytes | By layer, a fifth fewer |
 | --- | --- | --- | --- | --- |
@@ -102,18 +102,14 @@ On a nearly full link, sending fewer bytes shortens the mean wait more than send
 
 **Send only the missing part.** If the decode server also generated the last answer in this conversation, it may [still hold everything](/ml/serving-systems/prefix-caching) up to the newest message. Of the 512-token blocks in this trace, 37% repeat the start of an earlier prompt.
 
-**Use a model with smaller K,V.** For 32K tokens, Qwen3-8B produces 4.5 GiB, and a model with a trillion parameters 0.7 ([PrfaaS](https://arxiv.org/abs/2604.15039), table 5). Three in four of its layers keep [a state of fixed size](/ml/serving-systems/hybrid-model-caches), and the fourth compresses its keys and values.
+**Use a model with smaller K,V.** A model with a trillion parameters produces 0.7 GiB for 32K tokens, against 4.5 for Qwen3-8B ([PrfaaS](https://arxiv.org/abs/2604.15039), table 5). Three in four of its layers keep [a state of fixed size](/ml/serving-systems/hybrid-model-caches), and the fourth compresses its keys and values.
 
-**Prefill short prompts on the decode server.** This saves few bytes, since the third of the prompts that are under 4,000 tokens hold 5% of all tokens. It also interrupts decode only briefly: at the first table's speeds, prefill of 1,024 tokens stops the server's answers for 66 ms.
-
-Prefill of 32,768 tokens in one pass would stop them for 718 ms. Sending that prompt's K,V over an idle 100 Gb/s link delays only its own answer, by 387 ms sent whole or 11 ms by layer. On a nearly full link the delay grows to seconds.
+**Prefill short prompts on the decode server.** This saves few bytes: prompts under 4,000 tokens are a third of all prompts in this trace, but hold 5% of the tokens. It also interrupts decode only briefly. At the first table's speeds, prefill of 1,024 tokens stops the server's other answers for 66 ms, against 718 ms for 32,768 tokens in one pass.
 
 <details>
 <summary>How this was made</summary>
 
-**The one-prompt figure** takes the 718 ms from Mooncake's table (749.6 ms to the first token, less 31.7 ms of transfer), so a little overhead counts as prefill. It runs the prompt in one pass, with the same time for all 36 layers. The benchmark probably took four passes, since 8,192 tokens a step was that vLLM version's default. The 54 Gb/s hold for this length only: at 1,024 tokens the same servers produce K,V a third as fast.
-
-The table's sizes are GiB and MiB, though its source calls them GB and MB.
+**The one-prompt figure** takes the 718 ms from Mooncake's table (749.6 ms to the first token, less 31.7 ms of transfer), so a little overhead counts as prefill. The source writes GB and MB for GiB and MiB. The figure runs the prompt in one pass, with the same time for all 36 layers. The benchmark probably took four passes, since 8,192 tokens a step was that vLLM version's default. The 54 Gb/s hold for this length only: at 1,024 tokens the same servers produce K,V a third as fast.
 
 **The run on a CPU** used random weights, 33.6 MB of K,V, and a sender that releases 64 KiB at a time over loopback TCP, on an otherwise idle 4-core cloud machine. Waits are medians of 15 runs, as a share of the prefill time (0.46 s), beside the formula's value.
 
@@ -127,13 +123,13 @@ The table's sizes are GiB and MiB, though its source calls them GB and MB.
 | 2 | 0.55 | 0.50 | 0.03 | 0.03 |
 | 4 | 0.30 | 0.25 | 0.02 | 0.02 |
 
-The waits don't show that sending while computing also slowed prefill itself, from 450 to 471 ms. At speed 1, sending by layer left a longer wait than the formula gives. The cause was not found.
+Sending while computing also slowed prefill itself, from 450 to 471 ms, which the waits don't include. At speed 1, sending by layer left a longer wait than the formula gives. The cause was not found.
 
-**The simulation** serves the 12,031 prompts of [Mooncake's conversation trace](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) first come, first served, on eight prefill servers and one link, with 32 layers and nothing reused. Prefill time and K,V are proportional to a prompt's length, which isn't true of real servers.
+**The simulation** serves the 12,031 prompts of [Mooncake's conversation trace](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) first come, first served, on eight prefill servers, each busy 70% of the time, and one link, with 32 layers and nothing reused. Prefill time and K,V are proportional to a prompt's length, which isn't true of real servers.
 
 Each server produces 8.6 Gb/s, about a sixth of the first figure's rate. The trace groups its arrivals 3 seconds apart, and each group is spread evenly over that time.
 
-**Not measured.** Nothing here ran on a GPU or a real network.
+**Not measured.** Nothing ran on a GPU or a real network.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/cache-transfer-experiments)
 

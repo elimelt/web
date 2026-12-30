@@ -9,7 +9,7 @@ const TICKS: [number, string][] = [[1, "1 s"], [10, "10 s"], [60, "1 min"], [600
 const pc = (x: number): string => `${((x / WIDTH) * 100).toFixed(2)}%`;
 export const memory = (gib: number): string => (gib < 1024 ? `${gib} GiB` : `${gib / 1024} TiB`);
 export const percent = (x: number): string => `${Math.round(x * 100)}%`;
-export const wait = (s: number | null): string => (s === null ? "nothing dropped" : `dropped after ${s < 100 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`}`);
+export const wait = (s: number | null): string => (s === null ? "nothing evicted" : `evicted after ${s < 100 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`}`);
 
 /** Everything in a row that changes with the memory. */
 export function plot(trace: number, k: number): string {

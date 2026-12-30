@@ -24,8 +24,8 @@ export function render(): string {
 ${[2, 4, 6].map((s) => `<i class="sw-grid" style="top:${(y(s) / 4).toFixed(1)}%"></i>`).join("")}<i class="sw-full" style="left:${data.full * 100}%"></i>
 ${curve("sw-line", line("whole"))}${curve("sw-line", line("layer"))}
 ${dots("whole")}${dots("layer")}${grid}
-${at(last.busy, last.whole, "left", "sw-label", `sent whole<br>${last.whole.toFixed(1)} s`)}${at(last.busy, last.layer, "left", "sw-label", `by layer<br>${last.layer.toFixed(1)} s`)}${at(data.full, 6.9, "right", "sw-note", "eight servers together<br>produce K,V as fast as<br>the link carries it")}</div>
+${at(last.busy, last.whole, "left", "sw-label", `sent whole<br>${last.whole.toFixed(1)} s`)}${at(last.busy, last.layer, "left", "sw-label", `by layer<br>${last.layer.toFixed(1)} s`)}${at(data.full, 6.9, "right", "sw-note", "eight servers together<br>produce K,V as fast as<br>the link carries them")}</div>
 <div class="sw-axis" aria-hidden="true">${axis}</div>
-<p class="sw-name">How busy the link is, and below it its speed in Gb/s</p>
+<p class="sw-name">Share of time the link is busy, with its speed in Gb/s below</p>
 <p class="sw-foot">A simulation: the same ${data.requests.toLocaleString("en-US")} prompts of a conversation trace on links of different speeds.</p>`;
 }

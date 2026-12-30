@@ -27,7 +27,7 @@ sources:
 
 A prompt whose first 5,888 tokens are already cached may still have to be computed from the start if the model has recurrent or sliding-window layers. Such a model can resume only where every layer has kept what it needs.
 
-An attention layer stores a [key and a value](/ml/serving-systems/prefix-caching) (K,V) for every token. These never depend on later tokens, so any beginning of the prompt can be reused without the rest. [[ml/deep-learning/recurrent-neural-networks|A recurrent layer]] keeps a state of fixed size, which each token updates in place. A sliding-window layer attends a fixed distance back and drops the K,V of tokens further away.
+An attention layer stores a [key and a value](/ml/serving-systems/prefix-caching) (K,V) for every token. These never depend on later tokens, so any beginning of the prompt can be reused. [[ml/deep-learning/recurrent-neural-networks|A recurrent layer]] keeps a state of fixed size, which each token updates in place. A sliding-window layer attends a fixed distance back and drops the K,V of tokens further away.
 
 Hybrid models mix these layers to save memory. Qwen3.5-9B has [24 recurrent layers and 8 with attention](https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/config.json), and each token adds a quarter of the K,V that 32 attention layers would store. gpt-oss and Gemma 3 [mix windows with full attention](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/design/hybrid_kv_cache_manager.md).
 
@@ -35,21 +35,21 @@ Hybrid models mix these layers to save memory. Qwen3.5-9B has [24 recurrent laye
 
 ## What each layer keeps
 
-In the figure, a model with all three kinds of layer and a window of 1,024 tokens has processed a prompt of 6,144. Two more prompts share it up to the dashed line, which the slider moves, and then add 1,024 tokens of their own. The second prompt reuses nothing, and the third reuses the whole shared part.
+In the figure, a model with all three kinds of layer and a window of 1,024 tokens has processed a prompt of 6,144. Two more prompts share it up to the dashed line, set by the slider, and then add 1,024 tokens each.
 
 <CutPoint id="cut" />
 
-If the prompts branch off at <Try on="cut" do="24">the end of the first one</Try>, all of it is reused. If they branch off <Try on="cut" do="23">256 tokens earlier</Try>, the second prompt computes all of its 6,912 tokens. The attention layers have what they need, but a token passes through every layer, and the other two kinds can't resume there.
+If the two branch off at <Try on="cut" do="24">the end of the first one</Try>, all of it is reused. If they do so <Try on="cut" do="23">256 tokens earlier</Try>, the second prompt computes all of its 6,912 tokens. A token passes through every layer, and only the attention layers can resume there.
 
-The recurrent state already includes the last 256 tokens, which can't be removed. To resume at token 5,888, the window layers need the K,V of the 1,024 tokens before it, and a quarter of those had been dropped by the end of the first prompt.
+The recurrent state already includes the last 256 tokens, which can't be removed. The window layers need the K,V of the 1,024 tokens before the branch, but dropped a quarter of those during the first prompt.
 
-Comparing the second prompt with the stored K,V shows where it branches off. The model computes the whole shared part again and stops at the branch to save the state and the K,V that the window lacked. The third prompt resumes there.
+Comparing the second prompt with the stored K,V shows where it branches off. The model computes the shared part again and saves the state and the missing window K,V at the branch. The third prompt resumes there.
 
 <span id="where-can-this-prompt-start"></span>
 
 ## Finding the resume point
 
-As in [prefix caching](/ml/serving-systems/prefix-caching#naming-a-stored-block), a block of tokens has a name that stands for it and everything before it. The cache holds three sets of names: blocks with K,V for the attention layers, blocks with K,V for the window layers, and blocks with a state saved after them.
+As in [prefix caching](/ml/serving-systems/prefix-caching#naming-a-stored-block), each block of tokens has a name computed from it and everything before it. The cache holds three sets of names: blocks with K,V for the attention layers, with K,V for the window layers, and with a state saved after them.
 
 <Listing id="code" file="hybrid-model-caches-experiments/lookup.py" name="lookup.py, tested against brute force; the figure runs a copy" />
 
@@ -57,13 +57,15 @@ Full attention needs every block from the start, so <Try on="code" do="1-5">its 
 
 A recurrent layer needs one block with a state. A window layer needs as many consecutive blocks as its window is long, or <Try on="code" do="14">all of them back to the start</Try> if there are fewer.
 
-<Try on="code" do="19-24">The loop</Try> repeats the searches until they agree. Suppose the window layers could resume after block 14, but the nearest state is after block 10, where the window's K,V are gone. The loop goes on to the next state, after block 5, and stops there if the window's K,V are still stored. If no place is left, the model starts at the first token.<Side>vLLM has [a search from the right](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/single_type_kv_cache_manager.py#L1994) for each kind and [the same loop](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/kv_cache_coordinator.py#L696) around them.</Side>
+<Try on="code" do="19-24">The loop</Try> repeats the searches until they agree. Suppose the window layers could resume after block 14, but the nearest state is after block 10, where the window's K,V are gone. The loop goes on to the next state, after block 5, and stops if the window's K,V are still stored there. If no place is left, the whole prompt is computed.<Side>vLLM has [a search from the right](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/single_type_kv_cache_manager.py#L1994) for each kind and [the same loop](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/kv_cache_coordinator.py#L696) around them.</Side>
 
 <span id="two-places-worth-saving"></span>
 
 ## Which states to save
 
-One state of Qwen3.5-9B takes [49.1 MiB](https://arxiv.org/abs/2611.26020), as much as its K,V for 1,572 tokens. The figure above saves states at the end of each prompt and at the branch. In four [production traces](/ml/serving-systems/prefix-caching#reuse-in-production-traffic), replayed with room to keep everything, chat depends mostly on the ends and API calls on the branches. "Thinking" is chat with a reasoning model, "Coding" is code generation. 100% is what a model with attention alone would reuse.
+One state of Qwen3.5-9B takes [49.1 MiB](https://arxiv.org/abs/2611.26020), as much as its K,V for 1,572 tokens.
+
+The table compares where to save states, on four [production traces](/ml/serving-systems/prefix-caching#reuse-in-production-traffic), replayed with unlimited memory. 100% is what a model with attention alone would reuse. "Thinking" is chat with a reasoning model, and "Coding" is code generation.
 
 | States saved | Chat | API calls | Thinking | Coding |
 | --- | --- | --- | --- | --- |
@@ -73,21 +75,23 @@ One state of Qwen3.5-9B takes [49.1 MiB](https://arxiv.org/abs/2611.26020), as m
 | every 2,048 tokens | 60% | 16% | 65% | 83% |
 | every 512 tokens | 87% | 63% | 94% | 95% |
 
-A chat's next message continues from the end of the last prompt, and saving only at branches catches that place one message late. Many API calls share only a beginning. At their branches, 8 states per 100 requests recover nearly all reuse. At their ends 92 are saved, and fewer than 2 are ever used.
+Chat depends mostly on the ends, because the next message continues from there. Without a saved end, the branch is found only when that message arrives, and its state is saved one message late.
 
-The next prompt often stops matching just before the saved end, which in the table is the end of the last whole block of 16 tokens. Saving one block earlier raises the 55% on Thinking to 88%, and the 18% on API calls to 38%. On Thinking the likely cause is the chat template: it ends a prompt with a request for the answer, which the next prompt may omit. FrontierReplay, a system for hybrid models, saves [just before that request](https://arxiv.org/abs/2611.26020).
+Many API calls share only a beginning. Saving 8 states per 100 requests at their branches recovers nearly all reuse. At their ends 92 are saved, and fewer than 2 are ever used.
 
-A state every 512 tokens does well on long prompts, but makes 3.7 states per request on Coding and 4.9 on Thinking, against about one for both places. On API calls, half of the shared beginnings end within 272 tokens, before the first state.
+The next prompt often stops matching just before the saved end, which here is the end of the last whole 16-token block. Saving one block earlier raises the 55% on Thinking to 88%, and the 18% on API calls to 38%. On Thinking, the likely cause is the request for an answer that the chat template adds at the end, which the next prompt may omit. FrontierReplay, a system for hybrid models, saves [just before that request](https://arxiv.org/abs/2611.26020).
 
-Saving interrupts prefill, since an engine [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving#Cut the prompt|processes a prompt in chunks]] and has the state only where a chunk ends. FrontierReplay needed [1.44 to 1.86 times as many prefill steps](https://arxiv.org/abs/2611.26020) on three workloads, and 1.05 to 1.09 times on a fourth, of long documents.
+Saving every 512 tokens suits the long prompts of Thinking and Coding, but takes 4.9 and 3.7 states per request, against about one for ends and branches together. On API calls, half of the shared beginnings end within 272 tokens, before the first state.
 
-vLLM saves at [both places by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py#L289), plus once after the answer, but only [at the edges of its blocks](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/automatic_prefix_caching.md#hybrid-mamba-models).<Side>Saving at branches was proposed by [Marconi](https://arxiv.org/abs/2411.19379).</Side> For Qwen3.5-9B a block is 528 tokens, because one attention layer's K,V for a block must [take as much room](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/design/hybrid_kv_cache_manager.md#case-4-different-kv_hidden_size-mainly-hybrid-mamba-models) as one recurrent layer's state. On API calls the ends then recover 57%, branches 61% and both 62%. Chat still needs its ends, with 87% against 57% at the branches.
+An engine [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving#Cut the prompt|processes a prompt in chunks]] and has the state only where a chunk ends, so saving at other positions adds chunks. FrontierReplay needed [1.44 to 1.86 times as many prefill steps](https://arxiv.org/abs/2611.26020) on three workloads, and 1.05 to 1.09 on one of long documents.
+
+vLLM saves at [ends and branches by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py#L289), plus once after the answer, but only [at the edges of its blocks](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/automatic_prefix_caching.md#hybrid-mamba-models).<Side>Saving at branches was proposed by [Marconi](https://arxiv.org/abs/2411.19379).</Side> For Qwen3.5-9B a block is 528 tokens, because one attention layer's K,V for a block must [take as much room](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/design/hybrid_kv_cache_manager.md#case-4-different-kv_hidden_size-mainly-hybrid-mamba-models) as one recurrent layer's state. API calls then recover 57% at the ends, 61% at the branches and 62% at both. Chat recovers 87% at the ends and 57% at the branches.
 
 <span id="the-price-of-a-state"></span>
 
 ## Memory used by states
 
-A state saved after a 500-token prompt takes three times the room of the K,V it makes usable, in the same memory. With 64 GiB and [least-recently-used eviction](/ml/serving-systems/cache-eviction), the same replay reuses these shares of all prompt tokens:
+A state saved after a 500-token prompt takes three times the room of the K,V it makes usable. With 64 GiB for both and [least-recently-used eviction](/ml/serving-systems/cache-eviction), the replay reuses these shares of all prompt tokens:
 
 | 64 GiB | Chat | API calls | Thinking | Coding |
 | --- | --- | --- | --- | --- |
@@ -98,16 +102,14 @@ A state saved after a 500-token prompt takes three times the room of the K,V it 
 | hybrid, at both, if states took no room | 40% | 50% | 35% | 47% |
 | attention, no limit on memory | 61% | 54% | 39% | 68% |
 
-The first row's model needs no states but stores 128 KiB per token instead of 32. The hybrid's states use up part of that advantage, 13 points of 40 on chat. With both places saved it still reuses more, except on API calls, where states fill three quarters of the memory and nearly all are ends that are never used again.
-
-Saving at both places gives the most reuse when prompts continue each other, as in chat and coding. When most calls only share a beginning, saving at the branches alone does.
+The hybrid model stores 32 KiB of K,V per token, against 128 with attention in every layer. Its states take up part of the memory this saves, and reuse on chat falls from 40% to 27%. With both places saved, reuse is still higher than with attention alone, except on API calls. States fill three quarters of the memory there, and nearly all are ends that are never used again.
 
 <details>
 <summary>How this was counted</summary>
 
-The traces are the [Qwen-Bailian](https://github.com/alibaba-edu/qwen-bailian-usagetraces-anon) releases, in blocks of 16 tokens. Each runs through one cache that starts empty, and reuse is counted over the second half. The traces hold no answers, so the state after one isn't counted. Nothing ran on a GPU or in vLLM.
+The traces are the [Qwen-Bailian](https://github.com/alibaba-edu/qwen-bailian-usagetraces-anon) releases, in blocks of 16 tokens. Each runs through one cache that starts empty, and reuse is counted over the second half. The traces hold no answers, so states after them aren't counted. Nothing ran on a GPU or in vLLM.
 
-The first table is for recurrent layers. With a 1,024-token window in their place the ends recover 73% on API calls: it often covers the whole prompt.
+The first table is for recurrent layers. With a 1,024-token window in their place the ends recover 73% on API calls, because the window often covers the prompt.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/hybrid-model-caches-experiments)
 
