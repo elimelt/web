@@ -9,7 +9,7 @@ const read = (path: string): Promise<Document | null> => {
   return pages.get(path)!;
 };
 
-const SKIP = ".figure, .mermaid, .side, .side-mark, .trail, .onward, .about, .table, script, style, details, figure, .code > button";
+const SKIP = ".facts, .anchor, .figure, .mermaid, .side, .side-mark, .trail, .onward, .about, .table, script, style, details, figure, .code > button";
 
 function opening(doc: Document, id: string): Node[] | null {
   const article = doc.querySelector("article");
@@ -66,7 +66,7 @@ if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
     if (a === over && a) return;
     if (box?.contains(e.target as Node)) return;
     close();
-    if (!a || a.closest(".entries, .trail, .turn, .near, .about, .tag-index") || a.origin !== location.origin) return;
+    if (!a || a.closest(".entries, .trail, .turn, .near, .about, .tag-index, .home-map, .home-latest, .anchor") || a.origin !== location.origin) return;
     if (a.pathname === location.pathname || /^\/(tags|graph|docs)\b|\.\w+$/.test(a.pathname)) return;
     over = a;
     pointer.y = e.clientY;
