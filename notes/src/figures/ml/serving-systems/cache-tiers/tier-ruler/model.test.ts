@@ -20,9 +20,9 @@ test("the scale holds every point", () => {
 });
 
 test("what the text says of the tiers", () => {
-  assert.equal(say(tier("ssd4")), "SSD, PCIe 4, 6 GB/s: loading is faster for 25 of 27 prompts");
+  assert.equal(say(tier("ssd4")), "SSD, PCIe 4, 6 GB/s: faster than the GPUs on 25 of 27 prompts");
   assert.match(render(), /aria-pressed="true" disabled>SSD, PCIe 4</);
-  const [every, hybrid] = GROUPS.map((g) => g.rows.flatMap((r) => r.points));
+  const [hybrid, every] = GROUPS.map((g) => g.rows.flatMap((r) => r.points));
   assert.equal(hybrid.length, 16);
   assert.ok(hybrid.every((p) => loadWins(tier("net10").rate, p.rate)));
   assert.equal(every.filter((p) => loadWins(tier("net10").rate, p.rate)).length, 2); // both at 1K tokens
@@ -32,6 +32,8 @@ test("what the text says of the tiers", () => {
 
 test("what the text says of the length: six of seven rise to 32K, four fall after it", () => {
   assert.deepEqual(ROWS.filter((r) => r.points[2].rate < r.points[0].rate).map((r) => r.model), ["Ring-2.5-1T"]);
-  assert.deepEqual(ROWS.filter((r) => r.points[3]?.rate < r.points[2].rate).map((r) => r.model), ["MiniMax-M2.5", "Qwen3-235B", "Qwen3.5-397B", "Ring-2.5-1T"]);
+  assert.deepEqual(ROWS.filter((r) => r.points[3]?.rate < r.points[2].rate).map((r) => r.model), ["Qwen3.5-397B", "Ring-2.5-1T", "MiniMax-M2.5", "Qwen3-235B"]);
+  // The decision at the end: both at once with one PCIe 4 SSD.
+  assert.equal((1 / (1 + 6 / rates("Qwen3-8B")[2])).toFixed(2), "0.53");
   assert.equal(Math.round(6 / rates("Ring-2.5-1T")[2]), 19);
 });

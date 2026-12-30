@@ -25,8 +25,7 @@ test("every run fills the prompt once, computed from the front and loaded from t
 test("what the text says", () => {
   assert.equal(PIECES * PIECE, 4096);
   assert.deepEqual([WHOLE, CHUNKS, loadAlone(1), both(1)].map((t) => t.toFixed(1)), ["7.7", "8.9", "8.9", "4.2"]);
-  assert.equal(Math.round(100 * (CHUNKS / WHOLE - 1)), 16);
-  assert.equal((WHOLE - both(0.25)).toFixed(1), "0.9");
+  assert.equal(both(0.25).toFixed(1), "6.8");
   // Every run beats the plain sum of the rates, by 4 to 6%.
   for (const r of RATIOS) assert.ok(both(r) / ratesAdd(r) > 0.935 && both(r) / ratesAdd(r) < 0.965, `${r}: ${both(r) / ratesAdd(r)}`);
 });
