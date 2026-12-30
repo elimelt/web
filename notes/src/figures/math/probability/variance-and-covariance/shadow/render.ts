@@ -1,5 +1,5 @@
-// A still: Y above the floor of everything that can be computed from X, its
-// shadow m(X) straight below it, and another guess g(X) elsewhere on the floor.
+// A still: Y above the plane of all functions of X, its projection
+// m(X) straight below it, and another guess g(X) elsewhere in the plane.
 
 const O = [66, 160], M = [214, 146], T = [214, 26], G = [292, 126];
 const p = ([x, y]: number[]): string => `${x} ${y}`;
@@ -16,11 +16,11 @@ function corner(to: number[]): string {
 }
 
 export function render(): string {
-  return `<svg viewBox="0 4 372 206" role="img" aria-label="An arrow Y rises from a floor. Its shadow m(X) lies on the floor straight below its tip, and a line L goes straight up from there to Y. Another point of the floor, g(X), is further from Y.">
+  return `<svg viewBox="0 4 372 206" role="img" aria-label="An arrow Y rises from a plane. Its projection m(X) lies in the plane straight below its tip, and the residual L goes straight up from there to Y. Another point of the plane, g(X), is further from Y.">
 <path class="sh-floor" d="M14 182H296L358 104H76Z"/>
 <path class="sh-miss" d="M${p(M)}L${p(G)}L${p(T)}"/><path class="sh-corner" d="${corner(G)}"/>
 <path class="sh-left" d="M${p(M)}L${p(T)}"/><path class="sh-guess" d="${arrow(O, M)}"/><path class="sh-y" d="${arrow(O, T)}"/>
 <circle cx="${G[0]}" cy="${G[1]}" r="3.4"/>
 <text class="sh-y" x="${T[0] - 8}" y="${T[1] + 1}" text-anchor="end">Y</text><text class="sh-guess" x="${M[0]}" y="${M[1] + 19}" text-anchor="middle">m(X)</text><text class="sh-left" x="${M[0] - 7}" y="92" text-anchor="end">L</text><text x="${G[0] + 9}" y="${G[1] + 5}">g(X)</text>
-<text class="sh-name" x="14" y="201">everything that can be computed from X</text></svg>`;
+<text class="sh-name" x="14" y="201">all functions of X</text></svg>`;
 }

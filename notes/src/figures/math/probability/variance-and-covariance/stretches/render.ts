@@ -1,5 +1,5 @@
 // A still: 800 recorded runs of one program in the order they ran, and the
-// average of each stretch of 100 with the error bar that is usually given.
+// average of each stretch of 100 with its standard error.
 
 import data from "../../../../../../content/math/probability/variance-and-covariance-experiments/timings.json" with { type: "json" };
 
@@ -28,7 +28,7 @@ export function render(): string {
     return `<rect x="${fix(x)}" y="${fix(up(average + 2 * error))}" width="${fix(w)}" height="${fix(4 * error * K)}"/><path class="st-average" d="M${fix(x)} ${fix(up(average))}h${fix(w)}"/><text class="st-value" x="${fix(x + w / 2)}" y="${HEIGHT + 16}" text-anchor="middle">${average.toFixed(1)}</text>`;
   }).join("");
   const ticks = [15, 20, 25, 30, 35, 40].map((t) => `<text x="-7" y="${fix(up(t) + 4)}" text-anchor="end">${t}</text>`).join("");
-  return `<svg viewBox="-24 -8 ${WIDTH + 30} ${HEIGHT + 30}" role="img" aria-label="800 running times in order. The averages of the eight stretches of 100 runs go from ${Math.min(...stretches.map((s) => s.average)).toFixed(1)} to ${Math.max(...stretches.map((s) => s.average)).toFixed(1)} ms, much further apart than their error bars.">
+  return `<svg viewBox="-24 -8 ${WIDTH + 30} ${HEIGHT + 30}" role="img" aria-label="800 running times in order. The averages of the eight stretches of 100 runs go from ${Math.min(...stretches.map((s) => s.average)).toFixed(1)} to ${Math.max(...stretches.map((s) => s.average)).toFixed(1)} ms, much further apart than their standard errors.">
 <path class="st-edge" d="M0 0V${HEIGHT}H${WIDTH}"/><path class="st-dots" d="${dots}"/><path class="st-off" d="${off}"/>${bars}<path class="st-overall" d="M0 ${fix(up(overall))}H${WIDTH}"/>${ticks}</svg>
-<p>Milliseconds, in the order of the runs. Each short line is the average of 100 runs, printed below it. The box around it reaches two usual error bars to either side. The dashed line is the average of all 800, ${overall.toFixed(1)}. Three runs took longer than 40 ms.</p>`;
+<p>Milliseconds, in the order of the runs. Each short line is the average of 100 runs, printed below it. The box around it extends two standard errors to either side. The dashed line is the average of all 800, ${overall.toFixed(1)}. Three runs took longer than 40 ms.</p>`;
 }
