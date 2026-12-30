@@ -1,5 +1,6 @@
-// One site's cache over two days: which lookups are answered from what was
-// kept, and which reach the servers at the top. Times are minutes.
+// One site's cache over two days. What it keeps is who runs a domain, or that a
+// name doesn't exist. While it has that, a lookup doesn't involve the servers at
+// the top, though the domain's own server is still asked. Times are minutes.
 
 import log from "../../../../../../../content/systems/research/networking/development-of-the-dns-experiments/log.json" with { type: "json" };
 

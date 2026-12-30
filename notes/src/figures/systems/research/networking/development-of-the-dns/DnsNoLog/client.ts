@@ -14,7 +14,7 @@ define("dns-no-log", (root) => {
   enable(root);
   draw();
   return {
-    /** Two numbers of minutes: how long to keep an answer, and a "no". */
+    /** Two numbers of minutes: how long to keep who runs a domain, and a "no". */
     apply(state) {
       const [yes, no] = state.split(" ");
       for (const [name, value] of [["yes", yes], ["no", no]])

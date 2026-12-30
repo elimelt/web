@@ -4,10 +4,14 @@
 import recorded from "../../../../../../../content/systems/research/networking/development-of-the-dns-experiments/search_hits.json" with { type: "json" };
 
 export interface Machine { search: string[]; ndots: number }
-export interface Asked { name: string; suffix: string; yes: boolean }
+/** "outside": a name on the Internet that this figure knows nothing about. */
+export type Answer = "yes" | "no" | "outside";
+export interface Asked { name: string; suffix: string; answer: Answer }
 
 export const MACHINES: Record<string, Machine> = recorded.machines;
 export const EXISTS: string[] = recorded.exists;
+/** Names that only one of the two machines can see. */
+const INSIDE: Record<string, RegExp> = { pod: /\.cluster\.local\.$/, laptop: /\.corp\.example\.com\.$/ };
 export const TYPED = "www.example.com";
 
 /** The names to try, in order: [as typed, suffix]. */
@@ -18,13 +22,21 @@ export function candidates(typed: string, { search, ndots }: Machine): [string, 
   return typed.split(".").length - 1 >= ndots ? [alone, ...longer] : [...longer, alone];
 }
 
-/** The queries up to the first yes. Each stands for two: A and AAAA. */
-export function lookup(typed: string, machine: Machine): Asked[] {
+/** What the resolver of one machine says about a full name. */
+export function answer(full: string, where: string): Answer {
+  const name = full.toLowerCase();
+  if (EXISTS.includes(name)) return Object.entries(INSIDE).some(([w, r]) => w !== where && r.test(name)) ? "no" : "yes";
+  // example.com is known whole, .local is nobody's, and a single word is no host.
+  return /\.example\.com\.$|\.local\.$|^[^.]+\.$/.test(name) ? "no" : "outside";
+}
+
+/** The queries up to the first name that exists, or may. Each stands for two: A and AAAA. */
+export function lookup(typed: string, where: string, say = (full: string) => answer(full, where)): Asked[] {
   const out: Asked[] = [];
-  for (const [name, suffix] of candidates(typed, machine)) {
-    const yes = EXISTS.includes((name + suffix).toLowerCase());
-    out.push({ name, suffix, yes });
-    if (yes) break;
+  for (const [name, suffix] of candidates(typed, MACHINES[where])) {
+    const a = say(name + suffix);
+    out.push({ name, suffix, answer: a });
+    if (a !== "no") break;
   }
   return out;
 }

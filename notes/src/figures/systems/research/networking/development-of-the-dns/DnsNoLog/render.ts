@@ -40,8 +40,8 @@ export function logHtml(keep: Keep): string {
 }
 
 export function render(): string {
-  return `<div class="dn-keep">${choice("yes", "Keep an answer for", YES, OPENING.yes)}${choice("no", "Keep a “no” for", NO, OPENING.no)}</div>
+  return `<div class="dn-keep">${choice("yes", "Keep who runs a domain for", YES, OPENING.yes)}${choice("no", "Keep a “no” for", NO, OPENING.no)}</div>
 <div class="dn-bars" data-part="bars" aria-live="polite">${barsHtml(OPENING)}</div>
 <div data-part="log">${logHtml(OPENING)}</div>
-<p class="dn-legend"><span><svg viewBox="0 0 10 16" aria-hidden="true"><path class="dn-out" d="M5 0V16"/></svg>asked at the root</span><span><svg viewBox="0 0 10 16" aria-hidden="true"><path class="dn-hit" d="M5 5V11"/></svg>answered here</span><span><svg viewBox="0 0 18 16" class="dn-wide" aria-hidden="true"><rect width="18" height="16" opacity="0.24"/></svg>kept</span></p>`;
+<p class="dn-legend"><span><svg viewBox="0 0 10 16" aria-hidden="true"><path class="dn-out" d="M5 0V16"/></svg>asked at the root</span><span><svg viewBox="0 0 10 16" aria-hidden="true"><path class="dn-hit" d="M5 5V11"/></svg>root not asked</span><span><svg viewBox="0 0 18 16" class="dn-wide" aria-hidden="true"><rect width="18" height="16" opacity="0.24"/></svg>kept</span></p>`;
 }

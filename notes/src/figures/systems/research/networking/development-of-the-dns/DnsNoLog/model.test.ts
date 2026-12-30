@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { LOG, NO, YES, asked, atTheTop, keepOf, lookups, share } from "./model.ts";
-import { barsHtml, logHtml } from "./render.ts";
+import { barsHtml, logHtml, render } from "./render.ts";
 
 const file = new URL("../../../../../../../content/systems/research/networking/development-of-the-dns-experiments/replay.json", import.meta.url);
 const replay: { yes: number; no: number; asked: Record<string, number> }[] = JSON.parse(readFileSync(file, "utf8"));
@@ -20,6 +20,14 @@ test("the numbers in the text", () => {
   assert.deepEqual(atTheTop({ yes: 0, no: 0 }), lookups());
   assert.deepEqual(atTheTop({ yes: 2880, no: 0 }), { yes: 12, no: 12 });
   assert.deepEqual(atTheTop({ yes: 2880, no: 1440 }), { yes: 12, no: 5 });
+  assert.deepEqual(atTheTop({ yes: 60, no: 0 }), { yes: 146, no: 12 }); // 158 in all, 8%
+});
+
+test("the figure claims only what is kept: who runs a domain, not the answer", () => {
+  const html = render();
+  assert.match(html, /<legend>Keep who runs a domain for<\/legend>/);
+  assert.match(html, /root not asked/);
+  assert.doesNotMatch(html, /answered here|Keep an answer/);
 });
 
 test("a longer time never means more questions", () => {
