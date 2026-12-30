@@ -150,7 +150,7 @@ const plural = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? o
 export function sumHtml(s: State): string {
   const terms = s.loops.map(
     (l, i) =>
-      `<button type="button" name="term" value="${i}" style="${colour(l.colour)}" aria-label="Take the loop ${literalsSay(product(l.block))} away">${literalsHtml(product(l.block))}<b aria-hidden="true">×</b></button>`,
+      `<button type="button" name="term" value="${i}" style="${colour(l.colour)}" aria-label="Remove the loop ${literalsSay(product(l.block))}">${literalsHtml(product(l.block))}<b aria-hidden="true">×</b></button>`,
   );
   const name = s.name === "not F" ? '<i class="km-bar">F</i>' : `<i>${s.name}</i>`;
   return `<span class="km-of">${name} =</span> ${terms.join(' <span class="km-plus">+</span> ') || '<span class="km-of">…</span>'}`;
@@ -174,11 +174,11 @@ export function verdictHtml(s: State): string {
 export const refusal = {
   zero: (b: Block, f: Fn) => {
     const z = zerosIn(b, f);
-    return z.length === 1 ? `That loop holds a 0, at ABCD = ${bits(z[0])}.` : `That loop holds ${z.length} zeros.`;
+    return z.length === 1 ? `That loop contains a 0, at ABCD = ${bits(z[0])}.` : `That loop contains ${z.length} zeros.`;
   },
-  side: () => "A side of 3 cells gives no product. Sides are 1, 2 or 4.",
+  side: () => "A side of 3 cells gives no product term. Sides are 1, 2 or 4.",
   inside: (b: Block) => `That loop lies inside ${literalsHtml(product(b))} and adds nothing.`,
-  took: (n: number, b: Block) => `${literalsHtml(product(b))} takes in ${n === 1 ? "a smaller loop" : `${n} smaller loops`}.`,
+  took: (n: number, b: Block) => `${literalsHtml(product(b))} replaces ${n === 1 ? "a smaller loop" : `${n} smaller loops`}.`,
 };
 
 export function render(map: MapName, own: boolean): string {

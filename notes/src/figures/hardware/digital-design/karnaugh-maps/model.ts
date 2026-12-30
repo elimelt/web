@@ -151,12 +151,12 @@ export function cellsText(on: readonly number[]): string {
   return runs.map((r) => (r.length > 2 ? `${r[0]}-${r.at(-1)}` : r.join(", "))).join(", ");
 }
 
-/** The maps on the page. */
+/** The maps on the page, each with a shortest cover drawn. */
 export const MAPS = {
-  corners: { name: "F", on: [0, 1, 2, 5, 8, 9, 10], dc: [], loops: "A'B'C', AB'C', A'C'D, A'B'CD', AB'CD'" },
-  trap: { name: "G", on: [1, 5, 6, 7, 11, 12, 13, 15], dc: [], loops: "BD" },
-  segment: { name: "a", on: [0, 2, 3, 5, 6, 7, 8, 9], dc: [10, 11, 12, 13, 14, 15], loops: "A'C, B'C'D', A'BD, AB'C'" },
-  zeros: { name: "not F", on: [3, 4, 6, 7, 11, 12, 13, 14, 15], dc: [], loops: "" },
+  corners: { name: "F", on: [0, 1, 2, 5, 8, 9, 10], dc: [], loops: "B'D', B'C', A'C'D" },
+  trap: { name: "G", on: [1, 5, 6, 7, 11, 12, 13, 15], dc: [], loops: "A'C'D, ACD, A'BC, ABC'" },
+  segment: { name: "a", on: [0, 2, 3, 5, 6, 7, 8, 9], dc: [10, 11, 12, 13, 14, 15], loops: "A, C, BD, B'D'" },
+  zeros: { name: "not F", on: [3, 4, 6, 7, 11, 12, 13, 14, 15], dc: [], loops: "CD, BD', AB" },
 } as const;
 export type MapName = keyof typeof MAPS;
 

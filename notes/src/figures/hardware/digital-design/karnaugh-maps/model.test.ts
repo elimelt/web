@@ -7,6 +7,10 @@ import reference from "./reference.json" with { type: "json" };
 import { draftHtml, labelsHtml, loopsHtml, recolour, start, sumHtml, verdictHtml } from "./wallpaper/render.ts";
 
 const fn = (name: keyof typeof MAPS) => ({ on: [...MAPS[name].on], dc: [...MAPS[name].dc] });
+/** Loops in the text that are not where the maps start. */
+const UNWRAPPED = "A'B'C', AB'C', A'C'D, A'B'CD', AB'CD'";
+const ONES_ONLY = "A'C, B'C'D', A'BD, AB'C'";
+const withLoops = (name: keyof typeof MAPS, loops: string) => ({ ...start(name), loops: recolour([], parseLoops(loops)), active: 0 });
 const ids = (blocks: ReturnType<typeof parseLoops>) => blocks.map(id).sort();
 
 test("cells touch exactly when they differ in one input", () => {
@@ -43,8 +47,9 @@ test("primes and the shortest length agree with minimize.py on 400 functions", (
 });
 
 test("the maps are what the note says", () => {
+  assert.deepEqual([UNWRAPPED, "BD", ONES_ONLY].map((l) => count(parseLoops(l))), [17, 2, 11]);
   const starts = Object.fromEntries((["corners", "trap", "segment", "zeros"] as const).map((n) => [n, count(parseLoops(MAPS[n].loops))]));
-  assert.deepEqual(starts, { corners: 17, trap: 2, segment: 11, zeros: 0 });
+  assert.deepEqual(starts, { corners: 7, trap: 12, segment: 6, zeros: 6 });
   assert.deepEqual([fewest(fn("corners")), fewest(fn("trap")), fewest(fn("segment")), fewest(fn("zeros"))], [7, 12, 6, 6]);
   assert.equal(fewest({ on: [...MAPS.segment.on], dc: [] }), 11);
   assert.deepEqual([...MAPS.zeros.on, ...MAPS.corners.on].sort((a, b) => a - b), Array.from({ length: 16 }, (_, m) => m));
@@ -91,7 +96,7 @@ test("drags: over any edge, too long, and three wide", () => {
 });
 
 test("a loop swallows the ones inside it, and one inside another is refused", () => {
-  let loops = parseLoops(MAPS.corners.loops);
+  let loops = parseLoops(UNWRAPPED);
   loops = add(loops, parseLoops("B'D'")[0]).loops;
   loops = add(loops, parseLoops("B'C'")[0]).loops;
   assert.deepEqual(ids(loops), ["A'C'D", "B'C'", "B'D'"]);
@@ -111,21 +116,22 @@ test("a loop is drawn at every repeat, and its name lands inside the picture", (
 });
 
 test("labels mark the digits a loop fixes", () => {
-  const html = labelsHtml(start("trap"));
+  const html = labelsHtml(withLoops("trap", "BD"));
   // B is the second digit of rows 01 and 11, D of columns 01 and 11.
   assert.equal(html.match(/km-fixed/g)!.length, 4);
   assert.equal(html.match(/km-free/g)!.length, 4);
 });
 
 test("words", () => {
-  assert.match(verdictHtml(start("corners")), /17 literals<\/b>\. Every 1 is covered, but a cover with fewer exists/);
-  assert.match(verdictHtml(start("trap")), /2 literals<\/b> so far\. 4 of the 8 ones are still outside/);
+  for (const n of ["corners", "trap", "segment", "zeros"] as const) assert.match(verdictHtml(start(n)), /no cover has fewer/);
+  assert.match(verdictHtml(withLoops("corners", UNWRAPPED)), /17 literals<\/b>\. Every 1 is covered, but a cover with fewer exists/);
+  assert.match(verdictHtml(withLoops("trap", "BD")), /2 literals<\/b> so far\. 4 of the 8 ones are still outside/);
   assert.match(sumHtml(start("zeros")), /km-bar">F/);
   assert.equal(draftHtml(start("trap")), "");
 });
 
 test("a loop keeps its colour when the text adds or removes others", () => {
-  const five = recolour(start("trap").loops, parseLoops("BD, A'C'D, ACD, A'BC, ABC'"));
+  const five = recolour(withLoops("trap", "BD").loops, parseLoops("BD, A'C'D, ACD, A'BC, ABC'"));
   assert.deepEqual(five.map((l) => l.colour), [0, 1, 2, 3, 4]);
   assert.deepEqual(recolour(five, parseLoops("A'C'D, ACD, A'BC, ABC'")).map((l) => l.colour), [1, 2, 3, 4]);
   assert.deepEqual(recolour(five, parseLoops("ABC', BD, AB")).map((l) => l.colour), [4, 0, 1]);

@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How to read SystemVerilog as a circuit instead of a program. For every signal, ask what decides its value. One AND-OR-INVERT circuit is described four ways, then a line goes missing and the circuit starts to remember.
+description: How SystemVerilog code describes a circuit. Covers continuous assignments, nets and variables with their drivers, modules and test benches, always_comb, inferred latches, and blocking and nonblocking assignments.
 sources:
   - title: UW CSE 369 lecture notes
     type: lecture
@@ -27,123 +27,132 @@ sources:
     type: standard
 ---
 
+The order of `assign` statements in a SystemVerilog file has no effect, because each one describes hardware that operates all the time. The four lines below are correct, although `O`, `AB` and `CD` are each used before the line that assigns them:
+
 <Listing id="four" file="system-verilog-experiments/aoi_backwards.sv" lines="4-7" />
 
-These four `assign` lines are in the wrong order: the first uses `O`, the second makes it from `AB` and `CD`, and the last two make those. The circuit is right, and would be in any of the other 23 orders.
-
-An `assign` doesn't run when its turn comes. It says what a wire is connected to for as long as the circuit has power: `O` is the output of an OR gate whose inputs are `AB` and `CD`. Draw one gate for each line, join the wires that have the same name, and nothing in the drawing shows which line you started with.
+Each line is one gate, and wires with the same name are connected. `O` is the output of an OR gate whose inputs are `AB` and `CD`. All 24 orders of the lines describe this circuit:
 
 <AoiGates />
 
-To read SystemVerilog, then, ask of each signal: **what decides its value?** Here every signal has one answer, a gate. Two answers are usually a mistake. An answer that is missing in some cases turns into a memory, whether you wanted one or not.
+Each signal here has one source, a gate. A signal with two sources is usually a mistake, and a signal with no source in some cases becomes a memory.
 
-You can also substitute the names away, and write the whole circuit as one [[hardware/digital-design/combinational-logic|Boolean expression]]:
+The circuit can also be written as one [[hardware/digital-design/combinational-logic|Boolean expression]]:
 
 ```systemverilog
 assign F = ~((A & B) | (C & D));
 ```
 
-A *synthesis tool* turns text into gates, or into the settings of an FPGA. It keeps what the circuit computes and is free to change how. Yosys, the one used here, gets by with three gates instead of our four, and makes the same three from the single line.<Side>All results on this page come from Yosys 0.33 for synthesis, and Icarus Verilog 12 and Verilator 5.020 for simulation: [script](/hardware/digital-design/system-verilog-experiments/check.sh), [output](/hardware/digital-design/system-verilog-experiments/results.txt). The course uses [[hardware/digital-design/quartus-workflow|Quartus and ModelSim]].</Side>
+A *synthesis tool* turns the text into gates, or into the settings of an FPGA. It preserves what the circuit computes and may change how. Yosys builds the same three gates from either version.<Side>The results come from Yosys 0.33 for synthesis, and Icarus Verilog 12 and Verilator 5.020 for simulation: [script](/hardware/digital-design/system-verilog-experiments/check.sh), [output](/hardware/digital-design/system-verilog-experiments/results.txt). The course uses [[hardware/digital-design/quartus-workflow|Quartus and ModelSim]].</Side>
 
-## Two answers on one wire
+<span id="two-answers-on-one-wire"></span>
 
-In Java, assigning a variable twice is routine. What do these two lines build?
+## Nets, variables and multiple drivers
+
+Two `assign` statements for one signal connect two outputs to one wire:
 
 ```systemverilog
 assign y = a;
 assign y = b;
 ```
 
-They join one wire to two outputs, and when `a` is 1 and `b` is 0 those pull `y` in opposite directions. Whether a simulator lets you do that depends on how you declared `y`.
+When `a` is 1 and `b` is 0, they drive `y` in opposite directions. The declaration of `y` determines whether a simulator accepts this.
 
-`logic y;` declares a *variable*, which may have only one `assign`. Icarus refuses the two lines with `cannot have multiple drivers`. That is the best reason to declare signals `logic`, as nearly all the course's code does.<Side>`reg` is the older name for `logic`. A `reg` doesn't have to be [[hardware/digital-design/sequential-logic|a register]].</Side>
+`logic y;` declares a *variable*, which may have only one `assign`. Icarus reports `cannot have multiple drivers` for the two lines. This check is the best reason to declare signals `logic`, as nearly all the course's code does.<Side>`reg` is the older name for `logic`. A `reg` doesn't have to be [[hardware/digital-design/sequential-logic|a register]].</Side>
 
-`wire y;` declares a *net*, which any number of parts may drive. Some circuits need that: several chips can share one bus if only one of them drives it at a time and the others let go, by driving `z`. In the drawings, each driver is a pair of switches, one to 1 and one to 0:
+`wire y;` declares a *net*, which may have any number of drivers. Several chips can share a bus this way, if one of them drives it at a time and the others output `z`, which leaves the wire undriven. In the drawings, each driver is a pair of switches, one to 1 and one to 0. Drivers that disagree give `x`, an unknown value:
 
 <TwoDrivers />
 
-A `logic` variable is also `x` until something assigns it. When you meet an `x` in [[hardware/digital-design/waveform-diagram|a waveform]], find the first signal that shows it, and look there for a second source or a missing one. The signals after it may only have caught it: `1 & x` is `x`, though `0 & x` is 0.
+A `logic` variable is also `x` until something assigns it. To find the cause of an `x` in [[hardware/digital-design/waveform-diagram|a waveform]], go back to the first signal that shows it and look for a second or a missing source. Later signals may only pass it on: `1 & x` is `x`, though `0 & x` is 0.
 
-An input is a net too, even in `input logic a`, so `logic` doesn't protect it. Put an `assign a = 1;` inside the module and Icarus accepts it as a second driver, which gives `x` whenever the outside says 0. Verilator refuses it. The output in `output logic y` is a variable, like any other `logic`.
+An input is a net even when it is declared `input logic a`. If the module contains `assign a = 1;`, Icarus accepts it as a second driver, and `a` is `x` whenever the outside drives 0. Verilator reports an error. The output in `output logic y` is a variable.
 
-A missing source can be a typo. `assign cary = a & b;` declares a new wire called `cary`, with a warning at most, and leaves the `carry` you meant with no source at all. Put `` `default_nettype none `` at the top of the file and the typo becomes an error.
+A misspelled name can leave a signal without a source. `assign cary = a & b;` declares a new wire called `cary`, with a warning at most, and `carry` is never driven. With `` `default_nettype none `` at the top of the file, the typo is an error.
 
-## An instance is another copy
+<span id="an-instance-is-another-copy"></span>
 
-A `module` wraps a circuit and names the wires that cross its edge, its *ports*. This one holds the same circuit, described gate by gate. It is called `AOI`, for AND-OR-INVERT:
+## Modules and instances
+
+A `module` is a circuit with named connections to the outside, its *ports*. `AOI` (AND-OR-INVERT) describes the same circuit gate by gate:
 
 <Listing id="gates" file="system-verilog-experiments/aoi_gates.sv" />
 
-`and a1 (AB, A, B);` looks like a call, but nothing is called. It puts an AND gate named `a1` in the circuit, with its output on `AB`. Each such line is an *instance*, one more copy of the hardware, there from the start and working all the time. Use `AOI` twice in a design and you have eight gates.
+`and a1 (AB, A, B);` creates an *instance*: an AND gate named `a1` with its output on `AB`. Unlike a function call, an instance is a separate copy of the hardware that works all the time. A design with two instances of `AOI` has eight gates.
 
-The multiplexer below is built around one. Before reading on, decide which input it passes to `V` when `SEL` is 1.
+This multiplexer contains one instance:
 
 <Listing id="mux" file="system-verilog-experiments/mux2.sv" />
 
-In `.A(I)`, the name after the dot is a pin of the `AOI`, and the name in brackets is a wire out here.
+In `.A(I)`, `A` is a port of the `AOI` and `I` is a wire in `MUX2`.
 
 <MuxFromAoi />
 
-`SEL` shares an AND gate with `I`, so 1 lets `I` through while `SELN` holds the other gate at 0. The `AOI` inverts its result, and `G3` inverts it back. You could have written `assign V = SEL ? I : J;` and let the tool find the gates.
+`SEL` shares an AND gate with `I`, so when `SEL` is 1, `I` passes and `SELN` holds the other gate at 0. The `AOI` inverts its result, and `G3` inverts it back. `assign V = SEL ? I : J;` describes the same multiplexer and leaves the choice of gates to the tool.
 
-With three inputs there are eight cases, few enough to try them all:
+### A test bench for the multiplexer
+
+Three inputs have eight combinations, few enough to test them all:
 
 <Listing id="bench" file="system-verilog-experiments/mux2_tb.sv" />
 
-A test bench exists only in the simulator, and <Try on="bench" do="7-15">its `initial` block</Try> does run from top to bottom, once. Each turn of its loop <Try on="bench" do="9">spreads the last three bits of `i` over the inputs</Try>, <Try on="bench" do="10">lets ten units of time pass</Try> so that the multiplexer has answered, and <Try on="bench" do="11-12">checks the answer</Try>.
+A test bench exists only in the simulator. <Try on="bench" do="7-15">Its `initial` block</Try> runs once, from top to bottom. Each iteration <Try on="bench" do="9">assigns the last three bits of `i` to the inputs</Try>, <Try on="bench" do="10">waits ten units of time</Try> for the output to settle, and <Try on="bench" do="11-12">checks it</Try>.
 
-Now delete `G3`, so that `V` has no source. Does the bench notice? With `!==`, which treats `x` as a value like any other, it reports all eight cases. With `!=` it prints `done` and no error, because comparing `x` to 0 or 1 gives `x`, and `if` takes that as false.
+The check uses `!==`, which treats `x` as a value like any other. If `G3` is deleted, `V` has no source, and the bench reports all eight cases. With `!=` it reports none, because comparing `x` to 0 or 1 gives `x`, and `if` treats that as false.
 
-Connect `I` and `J` the wrong way round instead, and only four of the eight cases fail. In the other four `I` equals `J`, and either would be right.<Side>The bench looks only at the end of each wait. [[hardware/digital-design/waveform-diagram|With a delay on each gate]], `V` can drop to 0 on the way while both inputs are 1.</Side>
+If `I` and `J` are swapped, four of the eight cases fail. In the other four, `I` equals `J`.<Side>The bench checks only the end of each wait. [[hardware/digital-design/waveform-diagram|With a delay on each gate]], `V` can drop to 0 on the way while both inputs are 1.</Side>
 
-## Read to the end, then build
+<span id="read-to-the-end-then-build"></span>
 
-Expressions get clumsy when there are many cases. In an `always_comb` block you can use `if`, and in there the order of the lines does count:
+## Statement order in `always_comb`
+
+An `always_comb` block can use `if`, which is easier to read than one expression when there are many cases. Inside the block, the order of the lines matters:
 
 <Listing id="block" file="system-verilog-experiments/aoi_block.sv" lines="3-7" />
 
-`F` is assigned on three lines and still has one source, the whole block.<Side>A second block that assigns `F` would be a second source. Yosys warns of `multiple conflicting drivers`; Icarus says nothing.</Side> Read it from top to bottom, as a program that takes no time and starts again whenever an input changes. Whatever `F` is at `end` is what the gates have to produce, for every combination of inputs. Yosys finds the same three gates again.
+`F` is assigned on three lines and has one source, the whole block.<Side>A second block that assigns `F` would be a second source. Yosys warns of `multiple conflicting drivers`; Icarus says nothing.</Side> The block runs from top to bottom in zero time whenever an input changes. The value of `F` at `end` is what the gates have to produce for each combination of inputs, and Yosys builds the same three gates again. If `F = 1;` is moved to the last line, it overrides the other two, and Yosys ties `F` to 1 without any gates.
 
-Move `F = 1;` to the last line and Yosys builds no gates at all. The last assignment wins whatever the `if`s decide, so `F` is tied to 1.
-
-A loop is also read to the end. This one counts the ones in a number `v` of `N` bits. How many adders does it take for 8 bits, and what does a ninth bit cost?
+A loop is expanded into its iterations. This one counts the ones in a number `v` of `N` bits:
 
 <Listing id="ones" file="system-verilog-experiments/ones.sv" lines="4-8" />
 
-Written out, the loop is eight additions, each on the result of the one before. The first adds to 0 and disappears, which leaves a chain of seven adders, and a ninth bit makes the chain one adder longer. The loop goes round only while the tool is reading it. On the chip there is no `i`, and nothing goes round.
+For 8 bits it becomes eight additions, each on the result of the one before. The first adds to 0 and is removed, which leaves a chain of seven adders, and each further bit adds one. The loop runs only while the tool reads it, and the chip contains no `i`. Using one adder seven times would require a memory for the partial sum.
 
-To use one adder seven times, a circuit would have to remember the sum so far. None of the circuits above can.
+<span id="the-case-you-left-out"></span>
 
-## The case you left out
+## Inferred latches
 
-This is the multiplexer as an `if` and an `else`, and again with the `else` deleted. Both get the same inputs, and while `SEL` is 1 they agree. Decide what the second should say when `SEL` is 0, then press it.
+A variable that a block doesn't assign keeps its value. If a combinational block leaves a signal unassigned in some case, it therefore describes [[hardware/digital-design/sequential-logic|a latch]], which stores one bit. The figure shows the multiplexer as an `if` and an `else`, and the same code without the `else`:
 
 <LostElse id="lost" />
 
-The language has a rule for this: a variable that isn't assigned keeps its value. Lower `SEL` <Try on="lost" do="stays-1">while `I` is 1</Try>, and `V` stays 1. Lower it <Try on="lost" do="stays-0">while `I` is 0, then raise `I`</Try>: the three inputs are the same as before, and `V` is 0.
+The two agree while `SEL` is 1. Lower `SEL` <Try on="lost" do="stays-1">while `I` is 1</Try>, and the second `V` stays 1. Lower it <Try on="lost" do="stays-0">while `I` is 0, then raise `I`</Try>, and `V` is 0 for the same three inputs. Gates without a loop can't do this, since their output depends only on the present inputs, so the tool feeds `V` back to the pin that `J` was on.
 
-Gates without a loop can't do that, since the same inputs always give them the same output. So the tool feeds `V` back to where `J` was. The result is [[hardware/digital-design/sequential-logic|a latch]], a memory you asked for by leaving a case out.
+`always_comb` declares that the block has no memory, so tools can report a latch. Yosys stops with an error, as [Quartus does](https://community.altera.com/discussions/quartus-prime/false-latching-error/233462), and Verilator warns. Icarus simulates the latch without a message. In the older `always @(*)` a latch is allowed, and Yosys builds it.<Side>`always @(*)` is Verilog, which SystemVerilog extends. The two have shared one standard, IEEE 1800, since 2009.</Side>
 
-Write `always_comb` and you have told the tools that you want no memory. Yosys then stops with an error, as [Quartus does](https://community.altera.com/discussions/quartus-prime/false-latching-error/233462), and Verilator warns, though Icarus simulates the latch without a word. In the older `always @(*)` a latch is allowed, and Yosys builds it.<Side>`always @(*)` is Verilog, which SystemVerilog extends. The two have shared one standard, IEEE 1800, since 2009.</Side>
+To avoid a latch, assign the signal on every path through the block. An `else` or a `default` does that only if it assigns the same signal. A default value at the top of the block, which later lines can override, covers every path. `F = 1;` has this role in the block above. Without it, `F` could only ever be set to 0 and would stay there.
 
-To avoid one, assign the signal on every path through the block. An `else` or a `default` does that only if it assigns the same signal. It is easier to give the signal a value at the top, for later lines to overrule. That is what `F = 1;` was for: without it, `F` can only ever be set to 0, and stays there for good.
+<span id="a-clock-edge-asks-everyone-at-once"></span>
 
-## A clock edge asks everyone at once
+## Blocking and nonblocking assignments
 
-For memory on purpose, say when it may change. A variable assigned under `always_ff @(posedge clk)` becomes a [[hardware/digital-design/sequential-logic|flip-flop]]: it takes a new value when `clk` rises, and holds it until the next rise.
+A variable assigned under `always_ff @(posedge clk)` becomes a [[hardware/digital-design/sequential-logic|flip-flop]]. It takes a new value when `clk` rises and holds it until the next rise.
 
-These three are meant to hand a bit along, `d` to `q1` to `q2` to `q3`, one step at each edge. As written, they don't. Drag the lines until they do. How many of the six orders work?
+- `=` is a *blocking* assignment. It changes its variable at once, so later lines read the new value.
+- `<=` is a *nonblocking* assignment. It reads its right side at once, and writes after every clocked block has finished reading for this edge.
+
+The three lines in the figure are meant to move a bit from `d` to `q1` to `q2` to `q3`, one step per edge. With `=` in this order, all three flip-flops load `d`, because after `q1 = d;` the next line reads a `q1` that already equals `d`. Drag a line to move it, or press an operator to change it.
 
 <LineOrder id="order" />
 
-Only <Try on="order" do="reversed">the reverse order</Try> does. `=` changes its variable at once, so after `q1 = d;` the next line reads a `q1` that is already `d`. The bit has to be moved out of `q2` before `q1` overwrites it.
+With `=`, only <Try on="order" do="reversed">the reverse order</Try> works, because it reads each variable before overwriting it. <Try on="order" do="nonblocking">With `<=` on all three lines</Try>, each flip-flop takes the value its neighbor held before the edge, and every order works.
 
-Now press the operators. `<=` reads its right side when its line comes, and writes only after every clocked block has done its reading for this edge. <Try on="order" do="nonblocking">With `<=` on all three lines</Try>, each flip-flop takes what its neighbour held before the edge. Any order works again, as it did for the four lines at the top of this page.
+Reordering lines does not help when the assignments are in different blocks. If `q1 = d;` is in one clocked block and `q2 = q1;` in another, the simulator may run either first. With `d` at 1, Icarus made `q2` either `x` or 1 after the first edge, depending on which block came first in the file.<Side>[Cummings](https://rfsoc.mit.edu/6S965/_static/F24/lectures/CummingsSNUG2000SJ_NBA.pdf) works through a race like this one and ends with eight guidelines. The first is to use `<=` for clocked logic.</Side>
 
-You could still use `=` and take care, if the order were always yours. Put `q1 = d;` in one clocked block and `q2 = q1;` in another, though, and the simulator may run either first. With `d` at 1, Icarus made `q2` either `x` or 1 after the first edge, depending on which block came first in the file.<Side>[Cummings](https://rfsoc.mit.edu/6S965/_static/F24/lectures/CummingsSNUG2000SJ_NBA.pdf) works through a race like this one and ends with eight guidelines. The first is to use `<=` for clocked logic.</Side>
+Use `<=` in `always_ff`, and `=` in `always_comb`, where a line often needs the result of the line before, as in the loop above. [[hardware/digital-design/verilog-review|SystemVerilog Review]] lists the rest of the syntax.
 
-The rule is `<=` in `always_ff`, and `=` in `always_comb`, where a line often needs what the line before has just worked out, as in the loop above. For the rest of the syntax, look in [[hardware/digital-design/verilog-review|SystemVerilog Review]].
+### Values before the first clock edge
 
-One answer is still missing: what `q1` holds before the first edge. In simulation it is `x`. A chain soon fills with real bits, but a counter never recovers, because `n <= n + 1;` makes the next `n` from this one, and `x + 1` is `x`.
+In simulation, `q1` is `x` before the first edge. A chain soon fills with known values, but a counter never recovers, because `n <= n + 1;` computes `x + 1`, which is `x`.
 
-On the board the same counter counts. The registers of an Intel FPGA start at [0 unless you ask for something else](https://intel.com/content/www/us/en/docs/programmable/683082/21-3/register-power-up-values.html), but that 0 comes from the chip and not from your code. Add a reset, and both start from the same place.
+On the board the same counter works. The registers of an Intel FPGA start at [0 unless the design specifies another value](https://intel.com/content/www/us/en/docs/programmable/683082/21-3/register-power-up-values.html). A reset gives the simulation and the board the same starting value.

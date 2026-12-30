@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { edge, isChain, move, REGS, say, START, wiring, type Block, type Sig } from "./model.ts";
+import { chainOrders, edge, isChain, move, REGS, say, START, wiring, type Block, type Sig } from "./model.ts";
 
 const file = new URL("../../../../../../content/hardware/digital-design/system-verilog-experiments/shift_orders.json", import.meta.url);
 const recorded: (Block & { d: Sig[]; trace: string[] })[] = JSON.parse(readFileSync(file, "utf8"));
@@ -26,6 +26,7 @@ test("one order in six with =, all six with <=", () => {
   const chains = (op: string) => recorded.filter((r) => r.ops.every((o) => o === op) && isChain(wiring(r)));
   assert.deepEqual(chains("=").map((r) => r.order), [[2, 1, 0]]);
   assert.equal(chains("<=").length, 6);
+  for (const r of recorded) assert.equal(chainOrders(r), recorded.filter((o) => o.ops.join() === r.ops.join() && isChain(wiring(o))).length);
 });
 
 test("moving a line and saying what came out", () => {
