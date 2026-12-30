@@ -27,6 +27,6 @@ ${Object.entries(SPOTS).map(([v, [x, y]]) => `<g class="te-spot"><circle cx="${x
 }
 
 export const render = () => [
-  panel(at(7), '7 stays out.', 'Cheaper edges, 2, 4 and 3, already join its ends.'),
-  panel(at(6), '6 goes in.', 'It is the cheapest edge that leaves the shaded part.'),
+  panel(at(7), 'Edge 7 is not in the MST.', 'The cheaper edges 2, 4 and 3 join its ends.'),
+  panel(at(6), 'Edge 6 is in the MST.', 'It is the cheapest edge that leaves the shaded set.'),
 ].join('\n');

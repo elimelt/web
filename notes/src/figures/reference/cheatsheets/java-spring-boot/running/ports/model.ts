@@ -1,5 +1,5 @@
-// Which of the places that can set server.port wins. Later in this list beats
-// earlier. The bits are those of PrecedenceRecord.java, whose output the test reads.
+// Which of the places that can set server.port is used. A later one in this
+// list overrides an earlier one. The bits are those of PrecedenceRecord.java, whose output the test reads.
 export interface Place {
   bit: number;
   port: number;
@@ -22,7 +22,7 @@ export const PLACES: Place[] = [
 export const DEV = 128;
 export const START = 1 | 2 | 4 | DEV;
 
-export type Status = 'off' | 'not read' | 'overruled' | 'wins';
+export type Status = 'off' | 'not read' | 'overridden' | 'used';
 
 export const winner = (set: number): Place | undefined =>
   PLACES.findLast((p) => set & p.bit && (!p.dev || set & DEV));
@@ -32,5 +32,5 @@ export const port = (set: number): number => winner(set)?.port ?? 8080;
 export function status(set: number, place: Place): Status {
   if (!(set & place.bit)) return 'off';
   if (place.dev && !(set & DEV)) return 'not read';
-  return winner(set) === place ? 'wins' : 'overruled';
+  return winner(set) === place ? 'used' : 'overridden';
 }
