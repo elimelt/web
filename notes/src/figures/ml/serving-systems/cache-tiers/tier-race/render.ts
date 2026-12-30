@@ -1,6 +1,6 @@
 // Markup for the race: the prompt from top to bottom, time to the right.
 
-import { PIECES, RATIOS, WHOLE, bars, both, loadAlone } from "./model.ts";
+import { CHUNKS, PIECES, RATIOS, WHOLE, bars, both, loadAlone } from "./model.ts";
 
 export const START = 1;
 const SPAN = WHOLE * 1.12;
@@ -16,7 +16,7 @@ export function drawing(ratio: number): string {
     .join("")}<span class="race-end${end > 0.6 * SPAN ? " race-late" : ""}" style="left:${pct(end)}"><b>both ${s(end)}</b></span>`;
 }
 
-export const times = (ratio: number): string => `Loading alone would take ${s(loadAlone(ratio))}.`;
+export const times = (ratio: number): string => `Computing alone in chunks: ${s(CHUNKS)}. Loading alone: ${s(loadAlone(ratio))}.`;
 
 export function render(): string {
   const speeds = RATIOS.map((r) => `<label><input type="radio" name="speed" value="${r}"${r === START ? " checked" : ""} disabled><span>${NAMES[r] ?? r}×</span></label>`).join("");
@@ -24,7 +24,7 @@ export function render(): string {
   return `<fieldset><legend>Loading speed against computing</legend>${speeds}</fieldset>
 <p class="race-times" data-part="times" aria-live="polite">${times(START)}</p>
 <div class="race-frame"><span class="race-side">first token</span>
-<div class="race-plot" role="img" aria-label="When each part of the prompt was ready: computed from the first token on, loaded from the last token back"><div data-part="drawing">${drawing(START)}</div><span class="race-alone" style="left:${pct(WHOLE)}"><b>compute only ${s(WHOLE)}</b></span></div>
+<div class="race-plot" role="img" aria-label="When each part of the prompt was ready: computed from the first token on, loaded from the last token back"><div data-part="drawing">${drawing(START)}</div><span class="race-alone" style="left:${pct(WHOLE)}"><b>computed whole ${s(WHOLE)}</b></span></div>
 <span class="race-side">last token</span>
 <p class="race-axis" aria-hidden="true">${seconds.map((t) => `<span style="left:${pct(t)}">${t}${t === seconds.length - 1 ? " s" : ""}</span>`).join("")}</p></div>
 <p class="race-key"><span><i data-who="computed"></i> computed, up to 512 tokens at a time</span> <span><i data-who="loaded"></i> loaded, 128 at a time</span></p>`;

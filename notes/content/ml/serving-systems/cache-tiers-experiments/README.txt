@@ -3,7 +3,8 @@ Loading K,V against computing them
 Python 3, torch (CPU), numpy; numba for the trace replay; pytest for the test.
 
 peak.py          How fast a GPU at its peak could make K,V, by the work on the parameters
-                 and with attention's; checks the numbers of "Testing 12.6"
+                 and with attention's; checks the numbers of "What peak speeds
+                 leave out", and how long the drive in the last paragraph lasts
 model.py         A Llama-shaped model with random weights on one CPU thread
 meet.py          Fills one prompt's K,V from both ends: computed from the front, loaded
                  from the back
