@@ -1,12 +1,12 @@
 // A made-up response, hour by hour. The rules, all of them invented for this note:
-//  - A look finds one more thing that the intruder holds.
-//  - A cut ends everything found so far. If anything is left, the intruder uses
-//    it to take one new thing, which nobody has found yet.
-//  - Harm is done in every hour in which they hold something, except in the hours
-//    for which a cut has stopped it.
-// Two rules are the reader's to change, because the advice depends on them:
-//  - grow: while they are in, they also take one new thing every so many hours, or never.
-//  - pause: for how many hours a cut stops the harm.
+//  - A search ("L") finds one more means of access.
+//  - A containment ("C") ends all access found so far. If any is left, the
+//    intruder uses it to gain one more, which has not been found yet.
+//  - Harm is done in every hour in which the intruder has access, except in the
+//    hours for which a containment has stopped it.
+// The reader can change two rules, because the result depends on them:
+//  - grow: while present, the intruder also gains one means of access every so many hours, or never.
+//  - pause: for how many hours a containment stops the harm.
 // What is done in an hour takes effect at the end of that hour.
 
 export type Act = "L" | "C";
@@ -20,8 +20,8 @@ export const FIRST = ["a program on a laptop", "a password", "a session", "a ser
 export interface Hold {
   id: number;
   known: boolean;
-  found: boolean; // this hour's look finds it
-  cut: boolean; // this hour's cut ends it
+  found: boolean; // this hour's search finds it
+  cut: boolean; // this hour's containment ends it
 }
 export interface Hour {
   act: Act;
@@ -77,7 +77,7 @@ export function sum(plan: Act[], rules: Rules = RULES): Sum {
 export interface State { plan: Act[]; grow: number; pause: number }
 export const rulesOf = ({ grow, pause }: State): Rules => ({ ...RULES, grow, pause });
 
-/** "CLL/3/0": the plan, then grow and pause. What isn't said is a look, never and three hours. */
+/** "CLL/3/0": the plan, then grow and pause. What isn't given is a search, never and three hours. */
 export function parse(text: string): State | null {
   const m = /^([LC]{1,12})(?:\/(\d)\/(\d))?$/.exec(text);
   if (!m) return null;

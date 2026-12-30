@@ -32,9 +32,9 @@ function thread(x: Hold, column: number): string {
 }
 
 function said(holds: Hold[]): string {
-  if (holds.length === 0) return "They hold nothing.";
+  if (holds.length === 0) return "No access left.";
   const known = holds.filter((x) => x.known || x.found).length;
-  return `They hold ${holds.length}, ${known} of them found.`;
+  return `${holds.length} means of access, ${known} found.`;
 }
 
 const pick = (name: string, legend: string, all: number[], now: number, off: boolean): string =>
@@ -46,7 +46,7 @@ export function render(state: State = start, off = false): string {
   const end = sum(state.plan, rulesOf(state));
   const at = columns(hours);
   const heads = SHORT.map((t, i) => `<text transform="translate(${i * W + W / 2 + 4} 72) rotate(-90)">${t}</text>`).join("") +
-    `<text class="new" x="${FIRST.length * W + 5}" y="72">taken since</text>`;
+    `<text class="new" x="${FIRST.length * W + 5}" y="72">gained later</text>`;
   let harm = 0;
   const rows = hours.map((h, i) => {
     const gone = h.holds.length === 0;
@@ -54,16 +54,16 @@ export function render(state: State = start, off = false): string {
     const cut = h.act === "C";
     const first = gone && hours[i - 1].holds.length > 0;
     return `<tr${gone ? ' class="gone"' : ""}><th scope="row">${i + 1}</th>` +
-      `<td><button type="button" data-hour="${i}" class="${cut ? "cut" : "look"}" aria-label="Hour ${i + 1}: ${cut ? "cut" : "look"}. Press to change"${off || gone ? " disabled" : ""}>${cut ? "Cut" : "Look"}</button></td>` +
-      `<td><svg viewBox="0 0 ${SLOTS * W} ${H}" width="${SLOTS * W}" height="${H}" role="img" aria-label="${said(h.holds)}">${h.holds.map((x) => thread(x, at.get(x.id)!)).join("")}${first ? `<text x="4" y="19">they hold nothing</text>` : ""}</svg></td>` +
+      `<td><button type="button" data-hour="${i}" class="${cut ? "cut" : "look"}" aria-label="Hour ${i + 1}: ${cut ? "contain" : "search"}. Press to change"${off || gone ? " disabled" : ""}>${cut ? "Contain" : "Search"}</button></td>` +
+      `<td><svg viewBox="0 0 ${SLOTS * W} ${H}" width="${SLOTS * W}" height="${H}" role="img" aria-label="${said(h.holds)}">${h.holds.map((x) => thread(x, at.get(x.id)!)).join("")}${first ? `<text x="4" y="19">no access left</text>` : ""}</svg></td>` +
       `<td class="harm${h.harm ? " more" : ""}">${gone ? "" : harm}</td></tr>`;
   }).join("");
   const outcome = end.out === null
-    ? `Still in after ${HOURS} hours, with ${end.left} ${end.left === 1 ? "thing" : "things"} in hand.`
-    : `Out after ${end.out} ${end.out === 1 ? "hour" : "hours"}.`;
-  return `<p class="rules">Each hour goes to one thing. A <b>look</b> finds one more thing the intruder holds. A <b>cut</b> ends everything found so far, but if anything is left, they use it to take one new thing. Press an hour to change it.</p>
-<div class="set">${pick("grow", "While they are in, they also take one new thing", GROW, state.grow, off)}${pick("pause", "A cut stops the harm for", PAUSE, state.pause, off)}</div>
-<p class="legend"><span><svg viewBox="0 0 24 10" width="24" height="10" aria-hidden="true"><line class="unknown" x1="0" x2="24" y1="5" y2="5"/></svg> not found yet</span><span><svg viewBox="0 0 24 10" width="24" height="10" aria-hidden="true"><line class="known" x1="12" x2="24" y1="5" y2="5"/><line class="unknown" x1="0" x2="12" y1="5" y2="5"/><circle cx="12" cy="5" r="4.5"/></svg> found</span><span><svg viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><line class="known" x1="0" x2="16" y1="6" y2="6"/><line class="end" x1="16" x2="16" y1="0" y2="12"/></svg> cut</span></p>
-<table><thead><tr><th scope="col" colspan="2">Hour</th><th scope="col"><svg viewBox="0 0 ${SLOTS * W} 76" width="${SLOTS * W}" height="76" role="img" aria-label="What the intruder holds, one line for each thing">${heads}</svg></th><th scope="col" class="count">hours of harm</th></tr></thead><tbody>${rows}</tbody></table>
-<p class="sum" role="status"><b>${outcome}</b> Harm was done in <b>${end.harm}</b> of ${end.out === null ? `the ${HOURS}` : "them"}.</p>`;
+    ? `Not evicted after ${HOURS} hours: ${end.left} means of access still ${end.left === 1 ? "works" : "work"}.`
+    : `Evicted after ${end.out} ${end.out === 1 ? "hour" : "hours"}.`;
+  return `<p class="rules">Each hour is spent on one action. <b>Search</b> finds one more means of access. <b>Contain</b> ends all access found so far; if any is left, the intruder uses it to gain one more. Press an hour to switch its action.</p>
+<div class="set">${pick("grow", "While present, the intruder also gains new access", GROW, state.grow, off)}${pick("pause", "Containment stops the harm for", PAUSE, state.pause, off)}</div>
+<p class="legend"><span><svg viewBox="0 0 24 10" width="24" height="10" aria-hidden="true"><line class="unknown" x1="0" x2="24" y1="5" y2="5"/></svg> not found yet</span><span><svg viewBox="0 0 24 10" width="24" height="10" aria-hidden="true"><line class="known" x1="12" x2="24" y1="5" y2="5"/><line class="unknown" x1="0" x2="12" y1="5" y2="5"/><circle cx="12" cy="5" r="4.5"/></svg> found</span><span><svg viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><line class="known" x1="0" x2="16" y1="6" y2="6"/><line class="end" x1="16" x2="16" y1="0" y2="12"/></svg> ended</span></p>
+<table><thead><tr><th scope="col" colspan="2">Hour</th><th scope="col"><svg viewBox="0 0 ${SLOTS * W} 76" width="${SLOTS * W}" height="76" role="img" aria-label="The intruder's means of access, one line each">${heads}</svg></th><th scope="col" class="count">hours of harm</th></tr></thead><tbody>${rows}</tbody></table>
+<p class="sum" role="status"><b>${outcome}</b> Harm was done in <b>${end.harm}</b> of ${end.out ?? HOURS} ${end.out === 1 ? "hour" : "hours"}.</p>`;
 }

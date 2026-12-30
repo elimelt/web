@@ -75,9 +75,9 @@ test("the states that the text describes", () => {
   assert.equal(new Set(run(start.plan).flatMap((h) => h.holds.filter((x) => x.cut).map((x) => x.id))).size, 6);
   assert.deepEqual(is("LLLC/0/3"), { out: 4, left: 0, harm: 4 });
   assert.deepEqual(is("CLLCLLCLLC/0/3"), { out: 10, left: 0, harm: 1 });
-  assert.equal(is("LLLC/3/3").out, null);
+  assert.deepEqual([is("LLLC/3/3").out, is("LLLC/3/3").harm], [null, 9]);
   assert.deepEqual(is("LLLLC/3/3"), { out: 5, left: 0, harm: 5 });
-  assert.equal(is("LLLLLLLLLLLC/1/3").out, null);
+  assert.deepEqual([is("LLLLLLLLLLLC/1/3").out, is("LLLLLLLLLLLC/1/3").harm], [null, 12]);
   assert.deepEqual(is("CLCLCLCLCLCL/0/0"), { out: null, left: 4, harm: 12 });
 });
 

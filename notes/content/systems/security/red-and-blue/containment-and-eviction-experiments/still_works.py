@@ -34,12 +34,12 @@ class Service:
 
     # listing: start
     def by_session(self, sid):
-        # Looked up. None if disabled.
+        # Lookup. None if disabled.
         name = self.sessions.get(sid)
         return self.active(name)
 
     def by_token(self, token):
-        # Only computed: no list is asked.
+        # Computation only, no lookup.
         body = token["body"]
         good = any(
             hmac.compare_digest(
@@ -96,7 +96,7 @@ REPAIRS = ["new_password", "end_sessions", "delete_keys",
 
 
 def broken_into():
-    """The service after the intruder has been at it, and what they hold."""
+    """The service after the compromise, and what the intruder holds."""
     s = Service()
     s.users["wren2"] = {"password": "theirs", "active": True}
     return s, {
