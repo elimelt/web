@@ -9,7 +9,6 @@ finished hypotheses are scored, so every finished set is rescored three ways
 """
 import argparse, json, sys, time
 import numpy as np
-import sentencepiece as spm
 import nmt_numpy as N
 
 WIDTHS = [1, 2, 3, 5, 10, 20, 50, 100, 200]
@@ -69,6 +68,7 @@ def pick(finished):
     return out
 
 def main():
+    import sentencepiece as spm
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=300)
     ap.add_argument("--seed", type=int, default=0)

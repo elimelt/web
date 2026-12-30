@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: How word2vec and GloVe turn the distributional hypothesis into dense word vectors, and why skip-gram with negative sampling factorizes a shifted PMI matrix. Skip-gram and CBOW trained on 7 million tokens show how much analogy accuracy depends on excluding the query words.
+description: Word vectors built twice from the same seven million words, once by counting neighbours and once by training word2vec. Both start from how much more often two words meet than chance would have it, which explains the odd neighbours and the famous analogy.
 sources:
   - title: Bengio et al. (2003), A Neural Probabilistic Language Model
     url: https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf
@@ -34,6 +34,12 @@ sources:
   - title: Levy and Goldberg (2014), Linguistic Regularities in Sparse and Explicit Word Representations
     url: https://aclanthology.org/W14-1618/
     type: paper
+  - title: Levy, Goldberg and Dagan (2015), Improving Distributional Similarity with Lessons Learned from Word Embeddings
+    url: https://aclanthology.org/Q15-1016/
+    type: paper
+  - title: Sahlgren and Lenci (2016), The Effects of Data Size and Frequency Range on Distributional Semantic Models
+    url: https://arxiv.org/abs/1609.08293
+    type: paper
   - title: Hill, Reichart and Korhonen (2015), SimLex-999 - Evaluating Semantic Models with (Genuine) Similarity Estimation
     url: https://arxiv.org/abs/1408.3456
     type: paper
@@ -45,6 +51,9 @@ sources:
     type: paper
   - title: Bojanowski et al. (2017), Enriching Word Vectors with Subword Information
     url: https://arxiv.org/abs/1607.04606
+    type: paper
+  - title: Caliskan, Bryson and Narayanan (2017), Semantics Derived Automatically from Language Corpora Contain Human-Like Biases
+    url: https://arxiv.org/abs/1608.07187
     type: paper
   - title: Arora et al. (2018), Linear Algebraic Structure of Word Senses, with Applications to Polysemy
     url: https://aclanthology.org/Q18-1034/
@@ -63,197 +72,168 @@ sources:
     type: code
 ---
 
-A count model that observes "the cat sat" acquires no information about "the dog sat". In a co-occurrence matrix the two sets of counts occupy different columns, and each word's vector is as long as the vocabulary.
+In seven million words of news, novels, film reviews and the King James Bible, one word keeps turning up near *crude*, *gas*, *prices* and *barrels*. You know which word it is, and all you were told is the company it keeps.
 
-Word embeddings replace those columns with dense, low-dimensional real-valued vectors. They are learned so that words occurring in similar contexts have nearby vectors, and similarity between two of them is measured by the cosine of the angle between them. Static embeddings assign one vector to each word type. word2vec trains them by predicting context words, and GloVe by fitting global co-occurrence statistics.
+“You shall know a word by the company it keeps,” the linguist J. R. Firth wrote in 1957, and a word vector is that company written down as numbers. Here such vectors are made twice, by counting neighbours and by training a model to guess them.
 
-## The distributional hypothesis
+## Company, counted
 
-The distributional hypothesis states that words occurring in similar contexts tend to have similar meanings. Harris (1954) argued that "difference of meaning correlates with difference of distribution," and Firth (1957) summarized the idea as "you shall know a word by the company it keeps."
+Take a table with a row and a column for each of the 40,314 words that the text uses at least five times. In each cell, write how often the two words stood within five words of each other.<Side>Five is a choice. Narrow windows bring together words that play the same part in a sentence, and wide ones [words on the same subject](https://aclanthology.org/P14-2050/).</Side> Here is the row for *oil*, with a dot for each of the 4,181 words that ever came that close.
 
-Sparse methods implement the hypothesis directly, with a co-occurrence matrix that is optionally reweighted as in [[ml/nlp/ppmi|PPMI]]. Each word's vector then has the dimensionality of the vocabulary, and related contexts share no statistics.
+<ChanceMap id="map" />
 
-[Bengio et al. (2003)](https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf) proposed learning a shared real-valued vector for each word jointly with a neural next-word predictor. One observed sentence then raises the probability of the many similar sentences obtained by substituting words with nearby vectors. Their model reached test perplexity about 24% below the best n-gram model on the Brown corpus and about 8% below on AP News, where five training epochs took over three weeks on 40 CPUs.
+The highest dots are *the*, *and* and *of*, which would head almost any row. *The* came near *oil* 1,614 times. But by its share of all meetings, chance would bring it 2,092.
 
-## word2vec: prediction as the training signal
+*Crude* came 442 times, where chance would bring it four. On the slanted line the two numbers are equal. What tells you about *oil* is how far a dot stands above that line, which is the ratio of the two.
 
-[Mikolov et al. (2013)](https://arxiv.org/abs/1301.3781) reduced Bengio's model to the embeddings and a log-linear predictor with no hidden layer, and training on billions of tokens became feasible. The paper proposed two architectures. **CBOW** averages the context vectors and predicts the center word. **Skip-gram** uses the center word to predict each context word within a window of radius $c$, maximizing
+## More often than chance
 
-$$
-\frac{1}{T}\sum_{t=1}^{T} \sum_{\substack{-c \le j \le c \\ j \ne 0}} \log p(w_{t+j} \mid w_t).
-$$
-
-Each word $w$ has an input vector $v_w$ and an output vector $v'_w$, and the input vectors are the embeddings normally used. The exact softmax $p(w_O \mid w_I) = \exp(v'^{\top}_{w_O} v_{w_I}) / \sum_w \exp(v'^{\top}_w v_{w_I})$ costs $O(\lvert V\rvert)$ per update. The first paper instead used a hierarchical softmax over a Huffman tree of the vocabulary, which costs $O(\log \lvert V\rvert)$, and the authors report learning vectors from 1.6 billion words in less than a day.
-
-On 783M words with 300 dimensions, skip-gram reached 50.0% accuracy on semantic analogies, compared with 15.5% for CBOW. CBOW trained in a third of the time (their Table 5).
-
-[The follow-up paper](https://arxiv.org/abs/1310.4546) introduced **negative sampling**. It replaces the multiclass prediction with binary discrimination between one observed (word, context) pair and $k$ sampled noise pairs:
+The logarithm of that ratio is called pointwise mutual information, or PMI. Write $\#(w, c)$ for the times two words met, $\#(w)$ and $\#(c)$ for the sums of their rows, and $D$ for the sum of the whole table:
 
 $$
-\log \sigma(v'^{\top}_{w_O} v_{w_I}) + \sum_{i=1}^{k} \mathbb{E}_{w_i \sim P_n(w)} \left[ \log \sigma(-v'^{\top}_{w_i} v_{w_I}) \right].
+\operatorname{PMI}(w, c) = \log \frac{\#(w, c)}{\#(w)\,\#(c) / D}
 $$
 
-The noise distribution is $P_n(w) \propto U(w)^{3/4}$. The 3/4 power raises the sampling rate of rare words relative to the unigram distribution $U$. The number of noise pairs $k$ is 5 to 20 for small corpora and 2 to 5 at billion-word scale. Negative sampling is noise-contrastive estimation without its correction term $\log k P_n(w)$, so it learns useful vectors but does not estimate the softmax probabilities.
+Now <Try on="map" do="oil pmi 1">rank the neighbours by it</Try>. The list opens with *burmah*, and *crude* isn't on it. The whole text has *burmah* seven times, mostly as the name of an oil company. PMI asks how large a ratio is and not how much evidence it rests on, so a rare word in the right few sentences beats a common one that was there hundreds of times.
 
-The same paper subsamples frequent words. Each token of $w$ is discarded with probability $1 - \sqrt{t/f(w)}$, where $f(w)$ is the relative frequency of $w$ and $t \approx 10^{-5}$. A word with $f = 0.05$ loses $1 - \sqrt{2 \times 10^{-4}} \approx 98.6\%$ of its tokens; "the" makes up 6.0% of the tokens in the [[#Training on a small corpus|small corpus]]. Frequent words co-occur with nearly every word and carry little information about any one of them. The [released C code](https://github.com/tmikolov/word2vec/blob/master/word2vec.c) and [gensim](https://github.com/piskvorky/gensim/blob/develop/gensim/models/word2vec.py) keep a token with probability $(\sqrt{f/t} + 1)\, t/f$ instead, a slightly different curve with the same purpose.
+The row for <Try on="map" do="music pmi 1">*music*</Try> has *thud* and *clop* near its top, from a *Monty Python* script. Go back to *oil*, and move the slider until you'd trust the list.
 
-## GloVe: regression on global counts
+At <Try on="map" do="oil pmi 20">20 meetings</Try> the names and flukes are gone. *Anointing* is there from church, *heating* from the furnace and *palm* from the kitchen, because one row holds every sense of its word.
 
-[Pennington et al. (2014)](https://aclanthology.org/D14-1162.pdf) observed that ratios of co-occurrence probabilities separate meanings more clearly than the probabilities themselves. Their Table 1 uses the pair ice and steam. The probe word "solid" has $P(\text{solid}\mid\text{ice})/P(\text{solid}\mid\text{steam}) = 8.9$ and "gas" has ratio $0.085$. The probes "water" and "fashion", related to both or to neither, have ratios near 1.
+A quarter of the dots lie under the line. The words that never met *oil* aren't on the map, and their PMI is minus infinity. In the whole table, 99.3% of the cells are empty.
 
-GloVe fits log co-occurrence counts by weighted least squares over the global count matrix $X$:
+An empty cell can mean something: *film* never met *oil*, though chance would have brought them together 43 times. But most words are so rare that chance would give them less than one meeting, and then a zero is no evidence. Nor is a single meeting where two were due.
 
-$$
-J = \sum_{i,j=1}^{\lvert V\rvert} f(X_{ij}) \left( w_i^\top \tilde{w}_j + b_i + \tilde{b}_j - \log X_{ij} \right)^2, \qquad
-f(x) = \begin{cases} (x/x_{\max})^{\alpha} & x < x_{\max} \\ 1 & \text{otherwise} \end{cases}
-$$
+Since most shortfalls are of this kind, the usual table keeps only what lies above the line. **Positive PMI**, or PPMI, is $\max(\operatorname{PMI}, 0)$, with zero in the empty cells.<Side>[This notebook](/ml/nlp/ppmi.ipynb) builds the PPMI matrix of the notes on this site.</Side> Two words are compared by the cosine of the angle between their rows. They come out close if they keep the same company, even if they never met each other.
 
-with $x_{\max} = 100$ and $\alpha = 3/4$. The weighting caps the contribution of frequent pairs and down-weights rare ones, and it removes zero counts from the sum. Differences of the fitted quantities are log-ratios, so the ratio structure appears as vector differences.
+## From forty thousand columns to a hundred
 
-[Levy and Goldberg (2014)](https://proceedings.neurips.cc/paper/2014/hash/b78666971ceae55a8e87efb7cbfd9ad4-Abstract.html) connected the two methods. If the dimension is large enough for every (word, context) pair to be fit independently, the optimum of the negative-sampling objective has $v'^{\top}_c v_w = \operatorname{PMI}(w, c) - \log k$. Skip-gram with negative sampling therefore implicitly factorizes a [[ml/nlp/ppmi|PMI]] matrix shifted by $\log k$. A truncated [[math/linear-algebra/svd-and-pseudoinverse|SVD]] of a positive shifted PMI matrix is an explicit counterpart.
+In a PPMI row, the columns for *boat* and *ship* are as separate as any other two. A word seen near one and a word seen near the other have nothing in common there, though *boat* and *ship* mean much the same.
 
-On the analogy task with 300 dimensions and 6B tokens, GloVe reported 71.7% total accuracy. Skip-gram and CBOW, trained by the authors on the same corpus, reached 69.1% and 65.7% (their Table 2).
+A [singular value decomposition](/math/linear-algebra/svd-and-pseudoinverse) (SVD) replaces the 40,314 columns by 100 new ones. Each is a weighted mixture of the old, chosen so that the table can be rebuilt from the mixtures with the least squared error. Columns that rise and fall together go into the same mixtures, so what was learned from *boat* now counts for *ship* too.
 
-## Training on a small corpus
+Call the result the shortened counts. On the standard test, questions like “*walk* is to *walking* as *sing* is to what?”, the shortened counts get 19% right and the full rows 11%.
 
-The small-corpus models are gensim's word2vec, trained on 7.0 million tokens from seven corpora distributed with [nltk_data](https://github.com/nltk/nltk_data): Brown, a Project Gutenberg selection, Reuters-21578, ABC science and rural news, movie reviews, web text and State of the Union addresses. At this scale a model trains in about a minute. Every configuration uses 100 dimensions, 5 negative samples, subsampling threshold $10^{-4}$ and 5 epochs, with three seeds.
+## Guess the neighbour
 
-Analogies use the [Google analogy set](https://github.com/piskvorky/gensim/blob/develop/gensim/test/test_data/questions-words.txt), restricted as in Mikolov et al. to questions whose four words are among the 30,000 most frequent. Of its 19,544 questions, 11,095 qualify. Similarity uses [WordSim-353](https://github.com/piskvorky/gensim/blob/develop/gensim/test/test_data/wordsim353.tsv), whose ratings mix similarity with relatedness, and [SimLex-999](https://arxiv.org/abs/1408.3456), which rates similarity only. On SimLex-999 an associated pair such as Freud and psychology scores low.
+The other way is to train a model to predict words, and keep the numbers it holds for each. [Bengio and colleagues](https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf) did it in 2003 with a neural network. Ten years later [word2vec](https://arxiv.org/abs/1301.3781) dropped the network's hidden layer, and judged a word and its neighbour by the dot product of their two vectors alone.
 
-Means over three seeds (analogy range in parentheses); $\rho$ is Spearman correlation with human ratings.
+Its skip-gram model guesses, from each word of the text, the words around it. A word $w$ has a vector $v_w$, and a second one, $v'_w$, for when it is the neighbour.
 
-| Model | Analogy accuracy | WordSim-353 $\rho$ | SimLex-999 $\rho$ | CPU s |
-| --- | --- | --- | --- | --- |
-| CBOW, window 5 | 7.2% (7.1 to 7.3) | 0.35 | 0.19 | 34 |
-| Skip-gram, window 2 | 12.3% (12.1 to 12.5) | 0.34 | 0.26 | 62 |
-| Skip-gram, window 5 | 14.3% (14.1 to 14.4) | 0.41 | 0.28 | 96 |
-| Skip-gram, window 10 | 13.8% (13.4 to 14.0) | 0.46 | 0.28 | 144 |
+Weighing all 40,314 candidates for every guess would be slow, so [negative sampling](https://arxiv.org/abs/1310.4546) asks something easier: did these two words stand together in the text, or was the second one drawn at random? The model is shown $k$ random pairs for every real one, and answers with a probability, $\sigma(v'_c \cdot v_w)$, where $\sigma(x) = 1/(1 + e^{-x})$.
 
-At window 5, skip-gram doubles CBOW's analogy accuracy and exceeds it on both similarity sets. It uses 2.8 times the CPU time, close to Mikolov et al.'s ratio of 3. Both are well below the 53.3% and 36.1% that Mikolov et al. report for 300-dimensional models trained on 783M words. Skip-gram answers 10.1% of the semantic questions and 15.3% of the syntactic ones.
-
-Widening the skip-gram window from 2 to 10 raises the WordSim-353 correlation from 0.34 to 0.46, while SimLex-999 stays between 0.26 and 0.28. [Levy and Goldberg (2014)](https://aclanthology.org/P14-2050/) observed that larger windows capture topical relatedness and smaller ones a narrower, more functional similarity, and the two similarity sets move accordingly.
-
-## Analogies by vector offset
-
-In the vectors of Mikolov et al., the word nearest to $\text{vec}(\text{king}) - \text{vec}(\text{man}) + \text{vec}(\text{woman})$ is "queen". The method, later called 3CosAdd, answers $a : b :: c : ?$ with
+What should it answer? In one pass it meets $w$ and $c$ as a real pair $\#(w, c)$ times, and as a random pair about $k\,\#(w)\,\#(c)/D$ times. The first number over the second is the odds that the pair is real. A probability of $\sigma(x)$ means odds of $e^x$, so the best dot product is the logarithm of that ratio:
 
 $$
-\hat d = \arg\max_{x \in V \setminus \{a, b, c\}} \cos(x,\ b - a + c),
+\begin{aligned}
+v'_c \cdot v_w &= \log \frac{\#(w, c)}{k\,\#(w)\,\#(c)/D} \\
+&= \operatorname{PMI}(w, c) - \log k .
+\end{aligned}
 $$
 
-over unit vectors. Their 300-dimensional skip-gram models reached 49% to 54% total accuracy on the analogy set, and a 1000-dimensional model trained on 6B words reached 65.6%. Other groups' published vectors reached at most 24.6%. The authors' own neural language model reached 50.8% after 14 days on 180 CPU cores ([Mikolov et al. 2013](https://arxiv.org/abs/1301.3781), Tables 4 to 6).
+The random words teach the model what chance would do. It is fitting a table that it never builds, as [Levy and Goldberg](https://proceedings.neurips.cc/paper/2014/hash/b78666971ceae55a8e87efb7cbfd9ad4-Abstract.html) showed in 2014.<Side>In practice word2vec draws the random words by their count to the power 3/4, which shifts the target a little, and skips many copies of the commonest words.</Side>
 
-Much of this result comes from excluding $a$, $b$ and $c$ from the candidates. $\cos(c, b - a + c)$ is large whenever $b - a$ is short relative to $c$, so without the exclusion the argmax is usually $c$ or $b$. [Linzen (2016)](https://aclanthology.org/W16-2503/) found the nearest neighbor of the offset to be $c$ in 93% of questions. [Nissim et al. (2020)](https://aclanthology.org/2020.cl-2.7) measured 3CosAdd macro-accuracy on the GoogleNews vectors falling from 0.71 with the exclusion to 0.21 without it.
+This program makes up a text from eight equally common words, <Try on="code" do="16-20">counts it</Try>, and then <Try on="code" do="22-33">trains on it</Try> without looking at the counts.
 
-Linzen also proposed a baseline that ignores $a$ and $b$ and returns the nearest neighbor of $c$; it reaches 0.70 on plurals. In 3CosAdd one large similarity term can dominate the sum, and [Levy and Goldberg (2014)](https://aclanthology.org/W14-1618/) multiply the similarities instead (3CosMul). Both 3CosMul and Linzen's baselines were measured on vectors from billions of tokens. Whether the gap between 3CosAdd and the nearest-neighbor baseline holds at a few million tokens for all categories is open.
+<Listing id="code" file="word-embeddings-experiments/toy_sgns.py" lines="1-33" name="toy_sgns.py, with the lines that print the result" />
 
-Without the exclusion, skip-gram at window 5 on the small corpus answers 1.7% of the 11,095 questions, a steeper drop than on the large-corpus vectors. Its top candidate is a query word for 86% of them, and that proportion grows with the window.
+PMI minus $\log 3$ on the left, the dot product on the right:
 
-| Model | $a, b, c$ excluded | Not excluded | Top candidate is $a$, $b$ or $c$ |
-| --- | --- | --- | --- |
-| CBOW, window 5 | 7.2% | 3.8% | 38% |
-| Skip-gram, window 2 | 12.3% | 2.4% | 75% |
-| Skip-gram, window 5 | 14.3% | 1.7% | 86% |
-| Skip-gram, window 10 | 13.8% | 0.9% | 93% |
-
-<EmbeddingExplorer src="/ml/nlp/word-embeddings-experiments/figure/vectors.bin.gz" />
-
-The figure computes both in the browser over the 2,500 most frequent words of a 32-dimensional skip-gram model trained on the same corpus (9.1% on the full analogy set). On the 1,090 questions whose words are all among the 2,500, 3CosAdd answers 389 with the exclusion and 170 without it. The nearest neighbor of $c$ answers 171. The 8-bit storage changed one of those answers relative to float32.
-
-"man : king :: woman" returns "joseph", and "queen" ranks 58th. Most occurrences of "king" in this corpus come from the King James Bible.
-
-## Limits of the embedding geometry
-
-Nearest neighbors in these spaces reflect distributional similarity, which departs from semantic similarity. Antonyms occur in nearly identical contexts, and cosine similarity alone does not separate them from synonyms. In the figure's vectors the nearest neighbor of "small" is "large", at cosine 0.96.
-
-A static model also gives each word type one vector. Under the generative model of [Arora et al. (2018)](https://aclanthology.org/Q18-1034/), a word with two senses receives approximately the frequency-weighted sum $\alpha v_{s_1} + \beta v_{s_2}$ with $\alpha = f_1/(f_1 + f_2)$, where $f_i$ counts the occurrences of sense $s_i$. The vector for "bank" lies nearer whichever sense dominates the corpus. The figure's corpus includes 1.3 million tokens of Reuters newswire, and the ten nearest neighbors of "bank" are all financial; "river" ranks 320th.
-
-In high dimensions some vectors are nearest neighbors of a disproportionate number of words. This hubness degrades k-nearest-neighbor retrieval, and CSLS ([Conneau et al. 2018](https://arxiv.org/abs/1710.04087)) rescales similarities to compensate.
-
-A word below the frequency cutoff has no vector, and a word seen a few times has a poorly estimated one. fastText ([Bojanowski et al. 2017](https://arxiv.org/abs/1607.04606)) represents each word as the sum of vectors for its character n-grams, which gives unseen words a vector too.
-
-## A minimal skip-gram
-
-The following implementation of skip-gram with negative sampling trains on a synthetic corpus of two topics whose words co-occur only within a topic. It draws negatives uniformly and does not subsample, which matters little with eight equally frequent words.
-
-```python
-import numpy as np
-
-rng = np.random.default_rng(0)
-animals = ["cat", "dog", "horse", "cow"]
-tech = ["cpu", "gpu", "ram", "disk"]
-vocab = animals + tech
-idx = {w: i for i, w in enumerate(vocab)}
-
-corpus = []
-for _ in range(2000):                       # sentences stay within one topic
-    topic = animals if rng.random() < 0.5 else tech
-    corpus.append([idx[w] for w in rng.choice(topic, size=5)])
-
-V, d, k, lr = len(vocab), 8, 3, 0.05
-W_in = rng.normal(0, 0.1, (V, d))           # center-word vectors
-W_out = rng.normal(0, 0.1, (V, d))          # context-word vectors
-sigmoid = lambda x: 1 / (1 + np.exp(-x))
-
-for epoch in range(5):
-    for sent in corpus:
-        for t, center in enumerate(sent):
-            for ctx in sent[max(0, t-2):t] + sent[t+1:t+3]:
-                negs = rng.integers(0, V, size=k)
-                for target, label in [(ctx, 1.0)] + [(n, 0.0) for n in negs]:
-                    v, u = W_in[center].copy(), W_out[target].copy()
-                    g = sigmoid(v @ u) - label   # d loss / d score
-                    W_out[target] -= lr * g * v  # symmetric updates from
-                    W_in[center] -= lr * g * u   # pre-update copies
-
-sims = W_in @ W_in.T / (np.linalg.norm(W_in, axis=1)[:, None] * np.linalg.norm(W_in, axis=1))
-same = np.mean([sims[idx[a], idx[b]] for a in animals for b in animals if a != b])
-cross = np.mean([sims[idx[a], idx[b]] for a in animals for b in tech])
-print(f"within-topic cosine: {same:.3f}, cross-topic: {cross:.3f}")
+```text
+          counted  trained
+cat dog     -0.61    -0.58
+cat horse   -0.61    -0.61
+cat cpu     -2.11    -2.07
+cat gpu     -2.11    -2.08
+gap: 0.03 mean, 0.08 most
 ```
 
-The output ([`toy_sgns.py`](word-embeddings-experiments/toy_sgns.py); Python 3.13, NumPy 2.5, deterministic given the seed) is `within-topic cosine: 0.990, cross-topic: 0.132`. Words of one topic have identical context distributions, so the within-topic similarity is near 1. Neighbors in a real corpus share only part of their contexts and have lower cosines, as in the figure.
+Eight numbers a word are enough to fit every pair of eight words. A hundred can't fit every pair of 40,314, so on a real text skip-gram has to compress the table too, though not as the SVD does. To the SVD all cells count the same, and everything below chance is a zero. Skip-gram keeps the values below chance, and works hardest on the pairs it sees most.
 
-## Relation to transformer and retrieval embeddings
+## Counting against training
 
-The input layer of a transformer is also a learned embedding matrix $E \in \mathbb{R}^{\lvert V\rvert \times d}$. It is defined over [[ml/nlp/reading/tokenization|subword tokens]] instead of words and trained end-to-end on next-token prediction. A static embedding model performs no computation above the lookup, so every occurrence of a type shares one vector. The attention layers of a transformer produce token representations conditioned on the sentence, which resolves polysemy. Static embeddings remain in use where their low cost matters, as in lightweight similarity search and interpretability studies.
+Which makes the better hundred numbers from the same seven million words? Beside skip-gram runs word2vec's other model, CBOW, which turns the question round: it averages the vectors of the neighbours and guesses the word between them.
 
-The skip-gram objective also applies to sequences that are not text. Item2vec ([Barkan and Koenigstein 2016](https://arxiv.org/abs/1603.04259)) treats a set of items consumed together as a sentence and learns item vectors with negative sampling. [[ml/recommender-systems/two-tower-retrieval|Two-tower retrieval]] generalizes the lookup tables to encoders over user and item features and scores pairs by dot product in the same way. There, sampled-softmax training with in-batch negatives subtracts the log sampling probability of each item, the correction that negative sampling omits.
+After five passes over the text, the default in [gensim](https://github.com/piskvorky/gensim/blob/develop/gensim/models/word2vec.py), both are behind the shortened counts, and CBOW is far behind. Which will be best after twenty?
 
-> [!note]- Corpus, training and evaluation details
-> CPU s in the first table is the training process's CPU time over both threads. The harness and raw results are in the `word-embeddings-experiments` directory, and [`run.sh`](word-embeddings-experiments/run.sh) reproduces every number from the downloaded corpora.
->
-> - **Corpus.** [`prep.py`](word-embeddings-experiments/prep.py) reads the brown, gutenberg, reuters, abc, movie_reviews, webtext and state_union packages from the [nltk_data repository](https://github.com/nltk/nltk_data). It strips the Brown part-of-speech tags, splits plain text at sentence punctuation and blank lines, lowercases, and keeps tokens matching `[a-z]+(?:['-][a-z]+)*`. The result has 7,006,438 tokens in 344,433 sentences and 40,314 word types with at least 5 occurrences. Training without the Gutenberg selection would show how much of the semantic analogy accuracy, and which failures, come from that one source.
-> - **Training.** [`train.py`](word-embeddings-experiments/train.py) calls gensim's `Word2Vec` with `vector_size=100, negative=5, hs=0, sample=1e-4, min_count=5, epochs=5, workers=2` and gensim's default learning rate of 0.025 for both architectures. The [original C tool](https://github.com/tmikolov/word2vec/blob/master/word2vec.c) defaults to 0.05 for CBOW, and whether CBOW's deficit at 7 million tokens shrinks at the higher rate was not tested. [`sweep.sh`](word-embeddings-experiments/sweep.sh) runs the 12 configurations and seeds, written to [`sweep.jsonl`](word-embeddings-experiments/sweep.jsonl) and summarized by [`summarize.py`](word-embeddings-experiments/summarize.py) into [`summary.json`](word-embeddings-experiments/summary.json).
-> - **Evaluation.** Analogies use 3CosAdd over unit vectors on the questions in gensim's copy of `questions-words.txt` whose four words are among the 30,000 most frequent. The NumPy implementation was checked to equal gensim's `evaluate_word_analogies` on two runs. Similarity is Spearman's $\rho$ from `evaluate_word_pairs` over the same 30,000 words, which leaves out 5.9% of the WordSim-353 pairs and 0.1% of the SimLex-999 pairs.
-> - **The figure.** The 32-dimensional model ([`figure-model.jsonl`](word-embeddings-experiments/figure-model.jsonl)) is cut to its 2,500 most frequent words by [`export_figure.py`](word-embeddings-experiments/export_figure.py). Each unit vector is scaled so its largest entry is 127 and rounded to an 8-bit integer, 89 KB compressed with the words and questions. The figure's tests compare its neighbors, analogies with and without exclusion, and per-section accuracy against a NumPy computation in float64 on the same decoded vectors.
-> - **Seeds.** gensim with two worker threads is not deterministic for a fixed seed, so the three seeds label repeated runs, not reproducible ones. The spread between seeds is at most 0.6 points of analogy accuracy and 0.02 of correlation.
-> - **Environment.** Python 3.13.18, gensim 4.4.0, NumPy 2.5.5, SciPy 1.18.1, on two cores of a 4-core Intel Xeon (KVM guest, 2.3 GHz) with 15 GB of memory and Linux 6.18. The machine was shared with other jobs, so wall-clock times are not reported.
+<PassesRace id="race" />
 
-## Sources
+CBOW goes from last to first, and skip-gram draws level with the counts. CBOW's lead is in grammar, which four questions in five are about. On the rest, such as capitals and their countries, the three get 13 to 14% right, and the full rows beat them all with 18%.
 
-- [Bengio et al. (2003), A Neural Probabilistic Language Model](https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf)
-- [Mikolov et al. (2013), Efficient Estimation of Word Representations in Vector Space](https://arxiv.org/abs/1301.3781)
-- [Mikolov et al. (2013), Distributed Representations of Words and Phrases and their Compositionality](https://arxiv.org/abs/1310.4546)
-- [Pennington et al. (2014), GloVe: Global Vectors for Word Representation](https://aclanthology.org/D14-1162.pdf)
-- [Levy and Goldberg (2014), Neural Word Embedding as Implicit Matrix Factorization](https://proceedings.neurips.cc/paper/2014/hash/b78666971ceae55a8e87efb7cbfd9ad4-Abstract.html)
-- [Levy and Goldberg (2014), Dependency-Based Word Embeddings](https://aclanthology.org/P14-2050/)
-- [Levy and Goldberg (2014), Linguistic Regularities in Sparse and Explicit Word Representations](https://aclanthology.org/W14-1618/)
-- [Hill, Reichart and Korhonen (2015), SimLex-999: Evaluating Semantic Models with (Genuine) Similarity Estimation](https://arxiv.org/abs/1408.3456)
-- [Linzen (2016), Issues in Evaluating Semantic Spaces Using Word Analogies](https://aclanthology.org/W16-2503/)
-- [Barkan and Koenigstein (2016), Item2Vec: Neural Item Embedding for Collaborative Filtering](https://arxiv.org/abs/1603.04259)
-- [Bojanowski et al. (2017), Enriching Word Vectors with Subword Information](https://arxiv.org/abs/1607.04606)
-- [Arora et al. (2018), Linear Algebraic Structure of Word Senses, with Applications to Polysemy](https://aclanthology.org/Q18-1034/)
-- [Conneau et al. (2018), Word Translation Without Parallel Data](https://arxiv.org/abs/1710.04087)
-- [Nissim et al. (2020), Fair Is Better than Sensational: Man Is to Doctor as Woman Is to Doctor](https://aclanthology.org/2020.cl-2.7)
-- [gensim word2vec implementation](https://github.com/piskvorky/gensim/blob/develop/gensim/models/word2vec.py)
+Five passes were too few, because training starts from random vectors and nudges them a little at each guess. In a run that draws its random words by plain count, skip-gram's dot products for pairs that met at least 20 times correlate with PMI minus $\log k$ at 0.62 after five passes and 0.85 after twenty. The fit stays rough: the average miss is still a factor of about three in the ratio.
 
-## Related notes
+So settings easily decide a contest between counting and training. When [Levy, Goldberg and Dagan](https://aclanthology.org/Q15-1016/) carried word2vec's settings over to the counts, on a text two hundred times as long as this one, they found “no global advantage to any single approach”.
 
-- [[ml/nlp/ppmi|PPMI]], the sparse count vectors that skip-gram implicitly factorizes
-- [[ml/nlp/reading/tokenization|Tokenization, Segmentation, and Edit Distance]], for the subword vocabularies of transformer embeddings
-- [[ml/nlp/reading/information-retrieval|Indexing and Information Retrieval]]
-- [[ml/nlp/reading/neural-networks|Feedforward Neural Networks]], which pool pretrained embeddings as input features
-- [[ml/deep-learning/decoder-only-transformers|Decoder-Only Transformers]]
-- [[ml/recommender-systems/two-tower-retrieval|Two-Tower Retrieval]], embeddings of users and items scored by dot product
-- [[math/linear-algebra/svd-and-pseudoinverse|Singular Value Decomposition]], the explicit factorization of a PMI matrix
+With a few million words of your own, start with the counts. They have no number of passes to get wrong, and CBOW was still behind them after ten.
+
+Try the full rows too. In [a study from 2016](https://arxiv.org/abs/1609.08293), which tested likeness and relatedness and not analogies, they did better than rows cut to 200 numbers. On 10 and on 100 million words, dropping the 200 strongest mixtures and keeping the next 2,800 did best on average. Skip-gram had caught up at a billion.
+
+## King, man, woman
+
+Subtract the vector of *man* from *king*, add *woman*, and the nearest word is *queen*. The authors of this famous result [stated a condition](https://arxiv.org/abs/1301.3781) that the retellings often leave out: “we discard the input question words during this search”.
+
+Here is a small skip-gram model, after five passes, with the condition and without it. It knows only the 2,500 commonest words and gets the 1,090 test questions that use no others, so it scores higher than the models above.
+
+<OffsetLine id="line" />
+
+With your three words barred, this model says *joseph*, probably because seven in ten of its kings are in the Bible. Let any word answer, and it hands you <Try on="line" do="man king woman">*king*</Try> back. *Man* and *woman* have nearly the same vector, with a cosine of 0.91, so subtracting one and adding the other leaves you close to *king*.
+
+More often it is the first two words that are close, and then the third comes back. <Try on="line" do="brother sister man">*Brother* is to *sister* as *man*</Try> gives *woman* if you bar your words, and *man* if you don't. Of the 1,090 questions, 609 bring back the third word and 70 the second.
+
+So without the condition 170 answers are right. [Ignoring the first two words](https://aclanthology.org/W16-2503/) and naming the nearest neighbour of the third does as well: 171 with all three words barred, 167 with only the third. The larger skip-gram answers with one of the question's own words 86 times in 100 after five passes, and 99 after twenty.<Side>On vectors trained on Google News, accuracy [falls from 71% to 21%](https://aclanthology.org/2020.cl-2.7.pdf).</Side>
+
+Still, 389 is more than twice 171, so the arithmetic does carry something. If the numbers behave like PMI, *king* minus *man* says how many times more often *king* keeps some company than *man* does. Added to *woman*, it describes a word that outdoes *woman* in the same company by the same factors, as *queen* should. <Try on="line" do="he his she">*He* is to *his* as *she*</Try> comes out right even with every word allowed.
+
+## One vector, two banks
+
+Like the row for *oil*, a vector mixes the senses of its word. It ends up [close to an average](https://aclanthology.org/Q18-1034/) of them, weighted by how often each occurs. In the small model, the ten nearest words to *bank* include *loans*, *savings* and *bundesbank*, and *river* comes 319th.
+
+Opposites come out close. Most things that can be *small* can be *large*, so the two words keep much the same company. Their cosine here is 0.96, and no word is nearer to either.
+
+The writers' prejudices are in the company too. In vectors made from web pages, European American first names lie [closer to pleasant words](https://arxiv.org/abs/1608.07187) than African American ones do. A popular analogy proves less: *man* is to *doctor* as *woman* is to *nurse* came from a search in which *doctor* [wasn't allowed as an answer](https://aclanthology.org/2020.cl-2.7.pdf).
+
+A [transformer](/ml/deep-learning/decoder-only-transformers) begins with a table like this one, a vector for each [token](/ml/nlp/reading/tokenization). Its layers then mix in something of the words around it, until the *bank* beside *river* and the *bank* beside *loan* have different vectors.
+
+A word the text never used has no vector at all, unless you [add one up from its runs of letters](https://arxiv.org/abs/1607.04606). With shopping baskets for sentences, the same training makes [vectors for products](https://arxiv.org/abs/1603.04259), a first step towards [two-tower retrieval](/ml/recommender-systems/two-tower-retrieval). If you search such vectors by nearest neighbour, look out for [the few that are near everything](/ml/nlp/missing-link-discovery).
+
+<details>
+<summary>Scores by kind of question, and on two other tests</summary>
+
+The first three columns are shares of analogies right, in means of three runs that lie at most 1.4 points apart over all questions. The last two columns are Spearman correlations between the cosines and people's ratings of word pairs. WordSim-353 rates how related two words are, and [SimLex-999](https://arxiv.org/abs/1408.3456) how alike they are, so *coffee* and *cup* should score low there.
+
+No method leads everywhere. Skip-gram is best at SimLex after ten passes, and gets worse with more.
+
+| Vectors | All | Meaning | Grammar | WordSim | SimLex |
+| --- | --- | --- | --- | --- | --- |
+| raw counts, full rows | 8.0% | 8.5% | 7.8% | 0.20 | 0.03 |
+| PPMI, full rows | 10.7% | 17.9% | 9.1% | 0.40 | 0.13 |
+| shortened counts | 19.0% | 14.1% | 20.1% | 0.58 | 0.26 |
+| skip-gram, 5 passes | 14.3% | 10.1% | 15.3% | 0.41 | 0.28 |
+| skip-gram, 10 passes | 18.2% | 11.7% | 19.7% | 0.53 | 0.30 |
+| skip-gram, 20 passes | 18.8% | 14.1% | 19.9% | 0.55 | 0.26 |
+| skip-gram, 40 passes | 17.8% | 15.5% | 18.3% | 0.52 | 0.23 |
+| CBOW, 5 passes | 7.2% | 6.8% | 7.3% | 0.35 | 0.19 |
+| CBOW, 10 passes | 16.0% | 9.6% | 17.4% | 0.45 | 0.26 |
+| CBOW, 20 passes | 21.8% | 13.1% | 23.8% | 0.51 | 0.29 |
+| CBOW, 40 passes | 22.5% | 13.8% | 24.5% | 0.52 | 0.29 |
+
+The window changes what counts as close. Skip-gram with windows of 2, 5 and 10 words, after five passes, scores 0.34, 0.41 and 0.46 on relatedness and stays between 0.26 and 0.28 on likeness.
+
+</details>
+
+<details>
+<summary>How this was made</summary>
+
+**The text** is seven collections from [nltk_data](https://github.com/nltk/nltk_data): Brown, a Project Gutenberg selection, Reuters-21578, ABC science and rural news, film reviews, web text and State of the Union addresses. In lower case, without numbers and punctuation, it has 7,006,438 words.
+
+**The tests.** Of the 19,544 questions in the [Google analogy set](https://github.com/piskvorky/gensim/blob/develop/gensim/test/test_data/questions-words.txt), the 11,095 whose four words are among the text's 30,000 commonest, with the three question words barred. Of these, 9,069 are about grammar and 2,026 about meaning.
+
+**Counting.** The map shows plain counts. The scored vectors count pairs as skip-gram meets them: nearer neighbours weigh more, and most copies of the commonest words are skipped. The shortened counts are weighted by the square roots of the singular values. That is a setting too: with the singular values themselves, their square roots or no weights, analogies score 18.8%, 19.0% and 17.1%, and WordSim 0.45, 0.58 and 0.62.
+
+**Training** used gensim 4.4.0 with 100 numbers a word, a window of 5 and 5 random words per pair. The analogy figure has a smaller model, 32 numbers for the 2,500 commonest words after five passes.
+
+**The comparison with PMI** is from one run each, with random words drawn by plain count, as the equation assumes. It covers 46,927 of the 14 million cells filled once common words are skipped. Over all pairs that met at least 5 times, the correlation after twenty passes is 0.78.
+
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/nlp/word-embeddings-experiments)
+
+</details>
