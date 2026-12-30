@@ -30,5 +30,5 @@ export function render(): string {
   const ticks = [15, 20, 25, 30, 35, 40].map((t) => `<text x="-7" y="${fix(up(t) + 4)}" text-anchor="end">${t}</text>`).join("");
   return `<svg viewBox="-24 -8 ${WIDTH + 30} ${HEIGHT + 30}" role="img" aria-label="800 running times in order. The averages of the eight stretches of 100 runs go from ${Math.min(...stretches.map((s) => s.average)).toFixed(1)} to ${Math.max(...stretches.map((s) => s.average)).toFixed(1)} ms, much further apart than their error bars.">
 <path class="st-edge" d="M0 0V${HEIGHT}H${WIDTH}"/><path class="st-dots" d="${dots}"/><path class="st-off" d="${off}"/>${bars}<path class="st-overall" d="M0 ${fix(up(overall))}H${WIDTH}"/>${ticks}</svg>
-<p>Milliseconds, in the order of the runs. Each box is the average of 100 runs, printed below it, with two usual error bars to either side. The dashed line is the average of all 800, ${overall.toFixed(1)}. Three runs took longer than 40 ms.</p>`;
+<p>Milliseconds, in the order of the runs. Each short line is the average of 100 runs, printed below it. The box around it reaches two usual error bars to either side. The dashed line is the average of all 800, ${overall.toFixed(1)}. Three runs took longer than 40 ms.</p>`;
 }

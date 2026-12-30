@@ -38,7 +38,7 @@ export function arrows(s: State): string {
   // The label of the difference stands under the line when the drawing is almost flat.
   const flat = T[1] < 1.6;
   // Otherwise it stands just right of X's tip, where that line starts, clear of the dotted side.
-  const [mx, my] = at([s.x + (Math.max(0, T[0]) / T[1]) * 0.8 + 0.25, 0.8]);
+  const [mx, my] = at([s.x + (Math.max(0, T[0]) / T[1]) * 1.2 + 0.25, 0.8]);
   const between = less < 0.35 ? "" : flat ? text("ta-less", at([(s.x + T[0]) / 2, 0])[0] + (c > 0 ? 14 : 0), oy + 16, `Y − X ${less.toFixed(1)}`) : text("ta-less", mx, my + 5, `Y − X ${less.toFixed(1)}`, "start");
   return `<path class="ta-side" d="M${pair(X)}L${pair(S)}L${pair(T)}"/><path class="ta-less" d="M${pair(X)}L${pair(T)}"/>
 <path class="ta-corner" d="${corner}"/>${foot}

@@ -170,3 +170,19 @@ print(f"Galton's fractions in standard deviations, if the average of two parents
 
 title("A running total after 100 and after 200 steps (exact)")
 print(f"Cov = Var(first) = 100, so r = 100 / sqrt(100 * 200) = {100 / sqrt(20_000):.2f}, slope Cov / Var = {100 / 100:.0f}, spread {sqrt(2):.2f} times as large")
+
+title("The top tenth, picked once (exact): the same values both times, dealt out again at random")
+rng = np.random.default_rng(4)
+back = 0
+for _ in range(2_000):
+    first = rng.integers(-50, 51, 100)
+    second = rng.permutation(first)
+    picked = np.argsort(first)[-10:]
+    assert second[picked].sum() <= first[picked].sum()
+    back += second[picked].sum() < first[picked].sum()
+print(f"2000 trials: the picked tenth never averages more the second time, and averages less in {back}")
+x = [F(1), F(-1)] + [F(0)] * 8
+y = [F(3)] + [F(-1, 3)] * 9
+a = sqrt(5)
+print(f"equal spread alone isn't enough. Ten runs, X = +-{a:.2f} in two of them, Y = 3 in the first and -1/3 in the rest:")
+print(f"  variances {5 * sum(v * v for v in x) / 10} and {sum(v * v for v in y) / 10}, r = {a * float(sum(u * v for u, v in zip(x, y))) / 10:.3f}; where X is highest, {a:.2f}, Y is 3")
