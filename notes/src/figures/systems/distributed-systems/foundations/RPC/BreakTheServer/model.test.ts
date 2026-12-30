@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { FAILS } from "./render.ts";
 import { type Fault, SERVERS, broken, carry, judge, play } from "./model.ts";
 
 // Written by break_servers.py: the real server files, run in processes that
@@ -37,6 +38,7 @@ for (const [i, { name }] of SERVERS.entries()) {
 test("which servers can be broken, and the count the text gives", () => {
   const breaks = Object.keys(recorded).map((k, i) => recorded[k].filter(([f]) => broken(judge(play(i, toModel(i, f))))).length);
   assert.deepEqual(breaks.map((n) => n > 0), [true, true, true, true, false]);
+  assert.deepEqual(FAILS, [true, true, true, true, false]);
   assert.equal(recorded["5"].length, 501);
 });
 

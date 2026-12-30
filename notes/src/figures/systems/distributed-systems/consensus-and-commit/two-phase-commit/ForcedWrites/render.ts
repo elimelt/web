@@ -4,7 +4,7 @@
 import { cost, keyOf, settingOf, type Loss, type Rec, type Setting } from "./model.ts";
 import verdicts from "./verdicts.json" with { type: "json" };
 
-/** Two forced writes too few: the coordinator's decision is safe, and yet. */
+/** Presumed abort without forced commits at the databases, which is unsafe. */
 export const OPENING = "abort:011000";
 
 interface Box { rec?: Rec; row: number; col: number; text: string; name?: string }
@@ -60,10 +60,10 @@ export function verdictHtml(s: Setting): string {
   const v = verdict(s);
   if (v.safe) {
     const n = spare(s).length;
-    const rest = n === 0 ? "And no wait can be spared." : n === 1 ? "But one kind of record is forced for nothing." : `But ${["two", "three"][n - 2]} kinds of record are forced for nothing.`;
-    return `<p class="fw-safe">No run breaks this one.</p><p class="fw-rest">${rest}</p>`;
+    const rest = n === 0 ? "Every forced write is needed." : n === 1 ? "One kind of record is forced unnecessarily." : `${["Two", "Three"][n - 2]} kinds of record are forced unnecessarily.`;
+    return `<p class="fw-safe">No run breaks this setting.</p><p class="fw-rest">${rest}</p>`;
   }
-  return `<p class="fw-broken">This run ends in two ways at once:</p><ol>${v.lines.map((l) => `<li>${l}</li>`).join("")}</ol>`;
+  return `<p class="fw-broken">This run ends with both a commit and an abort:</p><ol>${v.lines.map((l) => `<li>${l}</li>`).join("")}</ol>`;
 }
 
 export function render(): string {
@@ -81,6 +81,6 @@ export function render(): string {
   const choice = (o: string) => `<label><input type="radio" name="unknown" value="${o}"${s.unknown === o ? " checked" : ""} disabled><span>${o}</span></label>`;
   return `<div class="fw-key"><span><b class="fw-on">yes</b> forced: its writer waits for the disk</span><span><b class="fw-off">yes</b> not forced: a crash may lose it</span></div>
 <div class="fw-runs">${RUNS.map(run).join("")}</div>
-<fieldset class="fw-unknown"><legend>Asked about a move it has no record of, the coordinator says</legend>${choice("abort")}${choice("commit")}</fieldset>
+<fieldset class="fw-unknown"><legend>Asked about a move it has no record of, the coordinator answers</legend>${choice("abort")}${choice("commit")}</fieldset>
 <div class="fw-verdict" data-part="verdict" aria-live="polite">${verdictHtml(s)}</div>`;
 }

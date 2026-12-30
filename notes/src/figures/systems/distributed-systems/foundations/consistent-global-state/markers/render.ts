@@ -42,23 +42,23 @@ const list = (ids: number[]): string => ids.map((i) => MESSAGES[i].amount).join(
 
 export function sumHtml(s: Snapshot, straight = false): string {
   const { balances } = stateAt(s.cut);
-  const caught = s.channels.length ? `, and <span class="cg-blue">${list(s.channels)} caught on the way</span>` : ", and nothing on the way";
+  const caught = s.channels.length ? `, and <span class="cg-blue">${list(s.channels)} recorded in transit</span>` : ", and nothing in transit";
   const off = s.total - TOTAL;
   const line = `${balances.map(money).join(" + ")}${caught}: <b>${money(s.total)}</b>`;
   const { missed, twice } = mistakes(s);
   if (!missed.length && !twice.length) {
     const seen = happened(s.cut);
-    return `${line}.<br>${straight ? "Only events between the handle and the last marker have changed places." : seen ? "The run stood exactly here for a moment." : "The run was never at these three points at once."}`;
+    return `${line}.<br>${straight ? "Only events between the handle and the arrival of the last marker have changed places." : seen ? "The run was in this state for a moment." : "The run was never at these three points at the same moment."}`;
   }
   const why = [
-    missed.length ? `A marker overtook the ${list(missed)}, so nobody wrote ${missed.length > 1 ? "them" : "it"} down.` : "",
-    twice.length ? `The ${list(twice)} overtook a marker, so ${twice.length > 1 ? "they count" : "it counts"} at both ends.` : "",
+    missed.length ? `A marker overtook the ${list(missed)}, so ${missed.length > 1 ? "they are" : "it is"} not recorded.` : "",
+    twice.length ? `The ${list(twice)} overtook a marker, so ${twice.length > 1 ? "they are" : "it is"} counted at both ends.` : "",
   ].filter(Boolean).join(" ");
   return `${line}${off ? `, <span class="cg-red"><b>${Math.abs(off)}</b> too ${off > 0 ? "many" : "few"}</span>` : ""}.<br>${why}`;
 }
 
 export const gripLabel = (c: Choice): string => `${NAMES[c.p]}, after ${c.slot} of the run's 24 events`;
-export const STRAIGHTEN = ["Pull the cut straight", "Back to the recorded order"];
+export const STRAIGHTEN = ["Make the cut a single instant", "Back to the recorded order"];
 
 export const gripAt = (z: Size, v: View, c: Choice): string => `translate(${X(z, v.line[c.p]).toFixed(1)} ${Y(z, c.p)})`;
 
@@ -68,5 +68,5 @@ export function render(): string {
   const svgs = DRAWINGS.map(
     (z) => `<svg class="cg-${z.name}" viewBox="0 0 ${z.w} ${z.h}" role="group" aria-label="The recorded run with the markers of one snapshot, begun by the process with the handle"><g class="cg-ink">${drawing(z, v)}</g><g class="cg-grip" role="slider" aria-label="Where the snapshot begins. Up and down choose the process" aria-valuemin="0" aria-valuemax="${SLOTS}" aria-valuenow="${OPENING.slot}" aria-valuetext="${gripLabel(OPENING)}" transform="${gripAt(z, v, OPENING)}">${knob(z)}</g></svg>`,
   ).join("");
-  return `${svgs}<p class="cg-sum" data-part="sum" aria-live="polite">${sumHtml(s)}</p><div class="cg-foot"><button type="button" data-part="straight" disabled>${STRAIGHTEN[0]}</button><label><input type="checkbox" name="apart" disabled> Send the markers over a connection of their own</label></div>`;
+  return `${svgs}<p class="cg-sum" data-part="sum" aria-live="polite">${sumHtml(s)}</p><div class="cg-foot"><button type="button" data-part="straight" disabled>${STRAIGHTEN[0]}</button><label><input type="checkbox" name="apart" disabled> Send the markers over separate connections</label></div>`;
 }

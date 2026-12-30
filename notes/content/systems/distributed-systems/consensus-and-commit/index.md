@@ -7,29 +7,29 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Two kinds of agreement between machines that may crash: one value out of several, which a majority can settle, and a commit that every database has to say yes to."
+description: "Notes on consensus (Paxos, Raft, replica placement and leases) and on atomic commit (two-phase commit, three-phase commit and Paxos Commit)."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Several machines have to end up with the same decision, though some may crash and messages may get lost. How many of them can be missing depends on what is being decided. Either half of this page can come first.
+These notes cover two kinds of agreement between machines that may crash and whose messages may be lost. In consensus, a group chooses one of several proposed values, and a majority is enough to decide. In atomic commit, every participant has to agree before a transaction commits.
 
-## One of several values, and a few may be missing
+<span id="one-of-several-values-and-a-few-may-be-missing"></span>
 
-Any of the proposed values will do, so a majority can choose one without waiting for the rest.
+## Consensus
 
-- Start by [[systems/distributed-systems/consensus-and-commit/paxos-intro|playing Paxos by hand]]. You learn what a new proposer has to offer, and why two values can't both win.
-- [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Lamport's own derivation]] is for when you know the rules and wonder whether they could be looser.
-- [[systems/distributed-systems/consensus-and-commit/raft|Raft]] agrees on a whole log and doesn't require Paxos. From the logs of five servers, you learn to say which entries can still be lost.
-- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Placing the replicas]] lets you predict, from the distances between regions, what a write has to wait for.
-- [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Asking the group less often]] helps you decide whether every request needs a vote, or only the choice of who may act. It assumes Paxos.
+- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos Introduction]]: ballots, promises and majorities, why two values are never both chosen, why termination can't be guaranteed, and Multi-Paxos for a log. Start here for Paxos.
+- [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]]: Lamport's derivation of the rules from the requirement that one value is chosen, and the shortest runs that break weaker rules.
+- [[systems/distributed-systems/consensus-and-commit/raft|Raft]]: agreement on a log, with leader election, the commit rule, membership changes and Pre-Vote. It doesn't require Paxos.
+- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing Critical State]]: write latency from the round-trip times between regions, leader placement, read options, and the CAP theorem.
+- [[systems/distributed-systems/consensus-and-commit/paxos-architecture|Where to run Paxos]]: a vote on every write compared with a lease for one primary, in copies, messages and recovery time. It assumes Paxos.
 
-A group can't tell a crashed member from a slow one, so to make progress they all rely on [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|timeouts that are allowed to be wrong]].
+A group can't distinguish a crashed member from a slow one. To make progress, these protocols rely on [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|timeouts, which can be wrong]].
 
-## Commit or abort, and everybody has a veto
+<span id="commit-or-abort-and-everybody-has-a-veto"></span>
 
-A transaction over several databases may commit only if each of them agrees, so one missing answer can hold up all the others.
+## Atomic commit
 
-- [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two-phase commit]] settles, for each point at which a machine can crash, who may decide alone and who has to wait with its rows locked.
-- [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|What the survivors may conclude]] looks for a way out of that wait, and shows how far a majority can shorten it. Read it after two-phase commit and the first Paxos note.
+- [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two Phase Commit]]: recovery after a crash at each step, run on two PostgreSQL servers, participants in doubt, and which log writes have to be forced to disk.
+- [[systems/distributed-systems/consensus-and-commit/non-blocking-two-phase-commit|Non-Blocking Two Phase Commit]]: why participants block when the coordinator fails, three-phase commit under a network partition, and Paxos Commit. Read it after two-phase commit and the first Paxos note.

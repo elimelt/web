@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "A new Raft leader overwrites whatever disagrees with its log. Crash servers and hold elections on the page to see which entries that can still lose, why a leader counts copies only of its own entries, and what a hopeless candidate costs."
+description: "How Raft keeps committed log entries through leader changes: the election restriction, the log matching property, the commit rule for entries from earlier terms and membership changes. With measured downtime after leader crashes in etcd's library, with and without Pre-Vote."
 sources:
   - title: "Ongaro, Ousterhout (2014), In Search of an Understandable Consensus Algorithm, USENIX ATC"
     url: https://www.usenix.org/conference/atc14/technical-sessions/presentation/ongaro
@@ -30,108 +30,128 @@ sources:
     type: paper
 ---
 
-Raft keeps the same log on several servers, so that the group goes on when some of them crash. One server leads, and the leader is always right. Where another server's log differs from the leader's, that server deletes what it has and takes the leader's version, even if its own was there first. So a write lasts only as long as no server without it comes to lead.
+Raft guarantees that once an entry of its replicated log is committed, every later leader has that entry. This property, **leader completeness**, is needed because a leader overwrites the other logs: where they differ, a server deletes its own entries and stores the leader's.
 
-The servers below carry out the entries of their logs in order. S1, the leader, adds the entries and sends them out. The number in a box is the **term** in which the entry was added. The <Key c="green">green</Key> ones are **committed**: the leader may tell their clients that they are done, which is a promise that they will last. It never does so before three of the five servers have the entry.
+One server, the leader, adds entries to the log and sends them to the others. Each server executes the committed entries in order. Every election starts a new **term**.
 
-Try to break the promise. Crash S1, elect a server that lacks the fourth entry, and have it write one of its own and copy that to the others: the fourth is gone. Now start over and try to lose the third.
+The number in a box is the term in which the entry was added. The <Key c="green">green</Key> entries are **committed**: the leader may report them to clients as done. Here that takes copies on three of the five servers, and the fourth entry is on only two.
 
 <Logs id="logs" start="crash" />
 
-<Try on="logs" do="crash 1, elect 3, write, copy 2">S3 can take over</Try> without the fourth entry, and S2 drops its copy when S3 sends something else for that place. No client had been told that it was done. Had S2 won, the entry would have stayed. A client that gets no answer can't know which it was, so it sends the write again [[systems/distributed-systems/foundations/RPC|under the same id]], so that it is done only once.
+If S1 crashes, <Try on="logs" do="crash 1, elect 3, write, copy 2">S3 can become leader</Try> without the fourth entry. S3 then writes a different entry in that place, and S2 replaces its copy. If S2 were elected instead, the entry would stay. A client that got no answer can't tell which happened, so it sends the write again [[systems/distributed-systems/foundations/RPC|under the same id]].
 
-The third won't go. S4 and S5 lack it, and <Try on="logs" do="crash 1, elect 5">neither can win</Try>.
+The third entry can't be lost. S4 and S5 lack it, and <Try on="logs" do="crash 1, elect 5">neither can be elected</Try>.
 
-## Who gets a vote
+<span id="who-gets-a-vote"></span>
 
-To stand for election, a server moves to the next term and asks the others for their votes. Three votes of five elect it, its own included. A server votes only once in a term, so no term has two leaders. And it refuses a candidate whose log is behind its own: one that ends in an earlier term, or ends in the same term and is shorter.
+## The election restriction
+
+A candidate moves to the next term, requests votes, and becomes leader if a majority votes for it, itself included. A server votes only once per term, so no term has two leaders. It rejects a candidate whose log ends in an earlier term than its own, or ends in the same term and is shorter.
 
 <Listing id="vote" file="raft-experiments/rules.ts" lines="3-9" />
 
-The third entry is on three servers, which leaves two without it. Any three voters therefore include one that has it, and that one refuses both S4 and S5. Any two majorities overlap like this. [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] rests on that too, and a group of $2f+1$ servers can go on with $f$ of them down.<Side>With one more down, the log waits until a server is back. A server writes its term, its vote and its entries to disk before it answers, so that a crash can't make it forget them.</Side>
+The third entry is on three servers, so any three voters include one that has it and rejects S4 and S5. [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] also relies on this overlap of any two majorities. A group of $2f+1$ servers works with $f$ of them down.<Side>A server writes its term, vote and entries to disk before it replies, so a crash doesn't lose them.</Side>
 
-Every message carries its sender's term. A server that sees a higher one moves up to it, and a leader that sees one stops leading. An old leader that had only lost its connection therefore can't commit anything: the three servers that elected another refuse its messages, as [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Refusing a late write|fencing]] does elsewhere.
+Every message carries its sender's term. A server that receives a higher term adopts it, and a leader that receives one steps down. A disconnected leader can't commit anything after another is elected, because the servers that elected the new one reject its messages. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Fencing tokens|Fencing]] works the same way.
 
-The voter that has the third entry would still accept one kind of candidate without it: one whose log ends in a later term. Can there be such a log?
+A voter that has the third entry would still accept a candidate without it whose log ends in a later term. The rules that follow ensure that no such log exists.
 
-## The last entry speaks for the rest
+<span id="the-last-entry-speaks-for-the-rest"></span>
 
-A follower takes new entries only where they join its log: the entry just before them must be there, from the same term. If it isn't, the leader goes back one entry and tries again. From where the two logs meet, the first difference and everything after it give way to what the leader has.
+## The log matching property
+
+If two logs have an entry with the same index and term, they are identical up to and including that entry. This is the **log matching property**.
+
+A follower accepts new entries only if its log has the entry just before them, from the same term. If the check fails, the leader goes back one entry and tries again. Once it succeeds, the follower replaces its entries from the first difference onwards.
 
 <Listing id="append" file="raft-experiments/rules.ts" lines="11-25" />
 
-Within a term only one leader adds entries, and it never puts two at the same index. So if two logs have an entry of the same term at the same index, it is the same entry. Each copy was accepted only behind the entry that the leader had before it, so everything before it is the same too.<Side>So a server can throw away the start of its log, once those entries are carried out and the resulting state is saved. The index and term of the last one dropped are enough to join the next. A follower that still needs a dropped entry gets the saved state.</Side>
+Only one leader adds entries in a term, and it never creates two at the same index. Two entries with the same index and term are therefore the same entry. Each copy was accepted only behind the entry that preceded it in the leader's log, so by induction all earlier entries match too.<Side>A server can discard the start of its log once the resulting state is saved, because the check needs only the index and term of the last discarded entry. A follower that needs a discarded entry receives the saved state.</Side>
 
-Now take a committed entry, and suppose for the moment that three servers had it before any later leader was elected. The first of those leaders got a vote from one of the three, and no log had anything from a later term yet. So the winner's log ended in the same term as that voter's, was at least as long, and contained the entry.
+## Leader completeness
 
-A later winner's log may end in that term too, and then the same holds. Or it ends in the term of a leader that came in between. Up to its last entry it is then a copy of that leader's log, so if that leader had the entry, the winner has it too.
+Suppose that three servers stored a committed entry before any later leader was elected. The first later leader received a vote from at least one of them. No log yet had an entry from a later term than the committed one, so the winner's log ended in the same term as that voter's log and was at least as long. By log matching, it contained the entry.
 
-But a leader elected before three servers had the entry may have won without the vote of anybody who holds it.
+A later winner's log may also end in that term, and the same argument applies. Otherwise its last entry was added by a leader in between, and up to that entry it is a copy of that leader's log, which had the committed entry.
 
-## Three copies of an old entry
+The assumption fails when a third server receives the entry only from a leader of a later term. Another leader elected before that may have won without the vote of any server that had the entry.
 
-S5 below was such a leader. S1 led term 2, sent an entry to S2 and crashed. S5 won term 3 with the votes of S3 and S4, added an entry of its own and crashed before sending it. Now both are back, and S1 has won term 4 and is copying its old entry to the others.
+<span id="three-copies-of-an-old-entry"></span>
 
-This leader commits whatever is on three servers. Get the old entry committed, then lose it.
+## Committing entries from earlier terms
+
+In the next figure, S5 was such a leader. S1 led term 2, sent an entry to S2 and crashed. S5 won term 3 with votes from S3 and S4, added an entry and crashed. S1 now leads term 4 and is copying its old entry to the others.
 
 <Logs id="old" start="old" />
 
-<Try on="old" do="any: copy 3">One copy</Try> to S3 commits it. Then <Try on="old" do="any: copy 3, crash 1, elect 5">S1 crashes and S5 wins</Try>, because its log ends in term 3 and everyone else's ends earlier. It added that last entry when the old one was only on S1 and S2, whose votes it hadn't needed.
+If the leader could commit any entry that is on three servers, <Try on="old" do="any: copy 3">one copy to S3</Try> would commit the old entry, although it can still be lost. <Try on="old" do="any: copy 3, crash 1, elect 5">After S1 crashes, S5 can win</Try>, because its log ends in term 3 and all others end earlier. It added its entry when the old one was only on S1 and S2, whose votes it hadn't needed.
 
-A Raft leader counts copies only of entries from its own term, as the `return` line here checks:
+Raft's commit rule prevents this: a leader counts copies only of entries from its own term. The `return` line checks the term.
 
 <Listing id="commit" file="raft-experiments/rules.ts" lines="27-35" />
 
-Under this rule the old entry stays uncommitted until <Try on="old" do="own: copy 3, write, copy 2, copy 3">an entry of term 4 after it</Try> is on three servers. Those three now end in term 4, so S5 can't win, and both entries are committed together.<Side>This is Figure 8 of [the Raft paper](https://www.usenix.org/conference/atc14/technical-sessions/presentation/ongaro).</Side>
+The old entry now stays uncommitted until <Try on="old" do="own: copy 3, write, copy 2, copy 3">an entry of term 4 after it</Try> is on three servers. Those three logs end in term 4, so S5 can't win, and both entries are committed together.<Side>This is Figure 8 of [the Raft paper](https://www.usenix.org/conference/atc14/technical-sessions/presentation/ongaro).</Side>
 
-## What a leader's first entry settles
+<span id="what-a-leaders-first-entry-settles"></span>
 
-A new leader may not commit the entries it inherits, even those on three servers, until something is written in its own term. So it begins by adding [an empty entry](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go#L961). Once a majority has that, it is committed, and so is everything before it.
+## The empty entry at the start of a term
 
-Reads wait for it as well. Until then the leader can't tell which of its entries are committed, and its answer might leave out a write that a client was told is done. It also has to hear from a majority that it still leads, or a leader that was cut off could answer from a log that the others have moved past.
+A new leader can't commit the entries it inherited until an entry of its own term is on a majority. It therefore begins by adding [an empty entry](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go#L961).
 
-Changes to the group wait for it too. The list of members is itself an entry in the log, and a server counts votes by the newest list it has, committed or not.<Side>etcd's library switches later, [when the entry is applied](https://github.com/etcd-io/raft/blob/v3.6.0/README.md).</Side> Below, a group of three grows to five, and S2 and S3 haven't heard yet. Press servers to change the lists. How far apart may they be before a term can have two leaders?
+Reads wait until the empty entry is committed. Before that the leader can't determine which of its entries are committed, and a read might miss a write that was reported as done.
+
+Before it answers a read, the leader also has to confirm with a majority that it still leads. Otherwise a disconnected leader could answer from an outdated log.
+
+## Membership changes
+
+The list of members is itself an entry in the log. A server counts votes by the newest list it has, committed or not.<Side>etcd's library switches later, [when the entry is applied](https://github.com/etcd-io/raft/blob/v3.6.0/README.md).</Side> During a change, servers can use different lists. If a group of three grows to five in one step, a term can have two leaders, each elected by a majority of one list.
 
 <Majorities id="groups" />
 
-Lists that differ by <Try on="groups" do="1234/12345">one server</Try> are safe, because a majority of either then meets every majority of the other. So Raft changes one server at a time and commits each change before the next.<Side>For larger steps there is *joint consensus*, a period in which every decision needs a majority of both lists.</Side>
+If the lists differ by <Try on="groups" do="1234/12345">one server</Try>, every majority of one shares a server with every majority of the other. Raft therefore changes one server at a time and commits each change before the next.<Side>For larger steps there is *joint consensus*, a period in which every decision needs a majority of both lists.</Side>
 
-A crash can still put two steps between them. In a group of four, S1 adds S5 and drops out before the others hear of it. S2 wins the next term and removes S1. Now <Try on="groups" do="12345/234 S1’s list/S2’s list">the two lists</Try> are two steps apart, and S1 with S4 and S5, and S2 with S3, can each elect a leader.
+A crash can still leave two lists that differ by two servers. Suppose S1 leads a group of four, adds S5 and disconnects before the others receive the change. S2 wins the next term and removes S1. With <Try on="groups" do="12345/234 S1’s list/S2’s list">these two lists</Try>, S1 with S4 and S5 can elect one leader, and S2 with S3 another.
 
-The flaw was [found only in 2015](https://groups.google.com/g/raft-dev/c/t4xj6dJTP6E), and the leader's first entry repairs it. S2 may not change the list until that entry is on three of the original four servers. Those three then refuse S1's older log.
+The original algorithm allowed this, as was [found in 2015](https://groups.google.com/g/raft-dev/c/t4xj6dJTP6E). The empty entry prevents it: S2 may not change the list until that entry is on three of the original four servers, which then reject S1's older log.
 
-## Losing candidates cost time
+<span id="losing-candidates-cost-time"></span>
 
-A follower that hears nothing from the leader for a while stands for election. An idle leader prevents that with empty messages, which also say how far the log is committed. The wait has to be many times a round trip and far shorter than the time between crashes. It is partly random, so that followers don't stand together and split the votes.
+## Election timeouts and Pre-Vote
 
-Sometimes the first to stand can't win, because its log is behind. How long the group then goes without a leader depends on what the request does to the others:
+A follower that receives nothing from the leader for an **election timeout** starts an election. An idle leader prevents this by sending empty messages, called heartbeats, which also say how far the log is committed. The timeout has to be many times a round trip and far shorter than the time between crashes.
 
-- **Library as it comes.** In [etcd's Raft library](https://github.com/etcd-io/raft), everyone who sees the higher term starts its wait again, including the servers that could win.
-- **Timer as in the paper.** Only a server that grants its vote starts again.
+Part of the timeout is random, so that two followers rarely start elections together and split the votes.
+
+Sometimes the first candidate can't win because its log is behind. The time without a leader then depends on how its request affects the others:
+
+- **Library default.** In [etcd's Raft library](https://github.com/etcd-io/raft), every server that receives the higher term restarts its timer, including the servers that could win.
+- **Timer rule of the paper.** Only a server that grants its vote restarts its timer.
 - **Pre-Vote.** A server first asks whether it would win, and raises its term only if a majority says yes.
 
-For each, five processes lost their leader 100 times, always while two of the four followers lacked its last entry. Their waits below have no random part. Which rows will gain from one?
+For each variant, five processes lost their leader 100 times, always while two of the four followers lacked its last entry. With no random part in the timeout, the downtime exceeded half a second in 28 crashes with the library default, 21 with the paper's rule and none with Pre-Vote.
 
 <Downtime id="downtime" />
 
-Only the middle one gains much. With <Try on="downtime" do="150">up to 150 ms of randomness</Try>, 2 crashes in 100 cost more than half a second there, instead of 21. In the library as it comes, a hopeless request still sets back the two servers that could win, and the count goes from 28 to 33. Pre-Vote never had more than one, whatever the randomness, and the longer waits only make it slower.
+With <Try on="downtime" do="150">up to 150 ms of randomness</Try>, the paper's rule improves from 21 to 2. The library default doesn't improve (28 and 33), because a failed request still restarts the timers of the two servers that could win. Pre-Vote had at most one such crash at every setting, and randomness raises its median.
 
-Pre-Vote also helps when a server has only been cut off. After two seconds alone, one came back some eight terms ahead, so the healthy leader stepped down, in 25 trials of 25. With Pre-Vote its term stayed where it was, and the leader was replaced only once. The etcd database [has it on by default](https://github.com/etcd-io/etcd/blob/v3.6.0/server/embed/config.go#L697).
+Pre-Vote also makes it rare for a returning server to depose a working leader. After two seconds without a connection, a follower returned about eight terms ahead, and the leader stepped down in all 25 trials. With Pre-Vote the follower's term didn't rise, and the leader was replaced only once. The etcd database [has it on by default](https://github.com/etcd-io/etcd/blob/v3.6.0/server/embed/config.go#L697).
 
-## Where Paxos puts the work
+<span id="where-paxos-puts-the-work"></span>
 
-Multi-Paxos lets any server win and repairs its log afterwards. Each vote brings the entries that the winner may lack, and the winner [[systems/distributed-systems/consensus-and-commit/paxos-intro#One promise for a whole log|proposes them again]] under its own ballot, the counterpart of a term. An old entry then becomes one of its own, so the case of the three old copies doesn't come up.
+## Comparison with Multi-Paxos
 
-Raft sends no entries during an election, since the winner has every committed one already. In return some servers can't win, and an old entry has to wait for a new one. [Howard and Mortier](https://arxiv.org/abs/2004.05074) found that the two differ only there. Between elections a write costs both [[systems/distributed-systems/consensus-and-commit/managing-critical-state|one round trip]] to a majority.
+In Multi-Paxos any server can win an election. Each vote carries the entries that the winner may lack, and the winner [[systems/distributed-systems/consensus-and-commit/paxos-intro#Multi-Paxos: one prepare for a whole log|proposes them again]] under its own ballot, the counterpart of a term. Old entries then belong to the new ballot, so they need no separate commit rule.
+
+A Raft election transfers no entries, because only a server that has every committed one can win. [Howard and Mortier](https://arxiv.org/abs/2004.05074) found that the two protocols differ only in how they elect a leader. Between elections a write costs both [[systems/distributed-systems/consensus-and-commit/managing-critical-state|one round trip]] to a majority.
 
 <details>
 <summary>How the crashes were measured</summary>
 
-Every trial starts five processes on one host, each with `go.etcd.io/raft/v3` v3.6.0 and a log file. Messages go over UDP and are held for 7 to 8 ms each way. Heartbeats are 75 ms apart. The leader adds an entry, sends it to two random followers, runs on for a random time under 75 ms and exits. The downtime ends when another process first reports that it leads.
+Every trial starts five processes on one host, each with `go.etcd.io/raft/v3` v3.6.0 and a log file. Messages go over UDP and are delayed by 7 to 8 ms each way. Heartbeats are 75 ms apart. The leader adds an entry, sends it to two random followers and exits after a random time under 75 ms. The downtime ends when another process first reports that it leads.
 
-Each server waits 150 ms plus a random part. The library's own random part is under 150 ms. A small patch makes it adjustable and adds the paper's timer rule.
+The timeout is 150 ms plus a random part, under 150 ms in the library. A small patch makes the random part adjustable and adds the paper's timer rule.
 
-| Random part | Library as it comes | Timer as in the paper | Pre-Vote |
+| Random part | Library default | Timer rule of the paper | Pre-Vote |
 | --- | --- | --- | --- |
 | none | 448 / 876 / 1,753 | 163 / 1,050 / 3,031 | 181 / 202 / 375 |
 | none, again | 446 / 1,408 / 3,012 | 169 / 905 / 2,316 | 188 / 202 / 556 |
@@ -140,9 +160,9 @@ Each server waits 150 ms plus a random part. The library's own random part is un
 | under 50 ms | 377 / 1,009 / 2,801 | 193 / 384 / 606 | 203 / 224 / 380 |
 | under 150 ms | 353 / 837 / 1,642 | 245 / 314 / 635 | 236 / 301 / 475 |
 
-Median, 90th percentile and maximum, in ms, of 100 crashes each. The first two rows are the same setting run twice, and show how far the two larger numbers move by chance. The figure draws the first.
+Median, 90th percentile and maximum, in ms, of 100 crashes each. The first two rows are the same setting run twice, so their differences are due to chance. The figure shows the first.
 
-For the server that was cut off, one follower lost all traffic for 2 s, 25 times per setting, while nobody wrote.
+In the test of a returning server, one follower lost all traffic for 2 s, 25 times per setting, without any writes.
 
 | Setting | Leader replaced | Median gap |
 | --- | --- | --- |
@@ -151,10 +171,14 @@ For the server that was cut off, one follower lost all traffic for 2 s, 25 times
 | `PreVote` | 1 of 25 | 8 ms |
 | both | 0 of 25 | |
 
-`CheckQuorum` is the library's name for voters who ignore candidates while they hear from a leader. It also makes a leader step down when it hears from no majority. The etcd database [always sets it](https://github.com/etcd-io/etcd/blob/v3.6.0/server/etcdserver/bootstrap.go#L531). Alone it makes the gap longer: the returning server's higher term still unseats the leader, and then the voters ignore every candidate until they have heard nothing for 150 ms. With neither, the request that unseats the leader also wins the election. Pre-Vote alone doesn't rule that out, because voters [say yes to a log as good as theirs](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go#L1204-L1214) even while they hear from a leader. A server that asks before the leader's next message reaches it can still win.
+With the library's `CheckQuorum`, voters ignore candidates while they hear from a leader, and a leader steps down when it hears from no majority. The etcd database [always sets it](https://github.com/etcd-io/etcd/blob/v3.6.0/server/etcdserver/bootstrap.go#L531).
 
-The machine was a shared 4-vCPU Xeon VM at 2.3 GHz with Linux 6.18, everything pinned to two cores. The files were not forced to disk, so these are not the times of a real deployment.
+`CheckQuorum` alone makes the gap longer. The returning server's higher term still deposes the leader, and the voters then ignore every candidate until they have heard nothing for 150 ms. With neither option, the request that deposes the leader also wins the election.
 
-[Harness, patch, results and the page's rules](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/consensus-and-commit/raft-experiments)
+`PreVote` alone doesn't rule out a replacement. Voters [accept a log as good as theirs](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go#L1204-L1214) even while they hear from a leader, so a server that asks before the leader's next message reaches it can still win.
+
+The machine was a shared 4-vCPU Xeon VM at 2.3 GHz with Linux 6.18, everything pinned to two cores. The files were not forced to disk, so a real deployment would have different times.
+
+[Harness, patch, results and the figures' rules](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/consensus-and-commit/raft-experiments)
 
 </details>

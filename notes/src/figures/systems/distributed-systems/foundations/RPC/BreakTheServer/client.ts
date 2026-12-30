@@ -1,18 +1,16 @@
 import { define, enable, part } from "#lib/figure.ts";
-import { type Fault, broken, carry, judge, play } from "./model.ts";
+import { type Fault, carry, play } from "./model.ts";
 import { OPENING, drawing, tabsHtml, verdictHtml } from "./render.ts";
 
 define("rpc-break", (root) => {
   let { server, faults } = OPENING;
-  const fallen = new Set<number>();
   const tabs = part(root, "tabs");
   const picture = part(root, "drawing");
 
   const draw = (focus?: string) => {
     const run = play(server, faults);
     faults = run.attempts.map((a) => a.fault).filter((f) => f !== "ok");
-    if (broken(judge(run))) fallen.add(server);
-    tabs.innerHTML = tabsHtml(server, fallen);
+    tabs.innerHTML = tabsHtml(server);
     for (const el of root.querySelectorAll<HTMLElement>("[data-code]")) el.hidden = Number(el.dataset.code) !== server;
     picture.innerHTML = drawing(run);
     part(root, "verdict").innerHTML = verdictHtml(run);

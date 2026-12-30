@@ -21,7 +21,7 @@ function lives(z: Size, c: Choice, path: State[] | null): string {
   const right = z.tx + 6 * z.step;
   const out: string[] = [];
   const x = (i: number) => z.tx + (i + 0.5) * z.step;
-  if (!path) return `<text class="rg-note" x="${z.tx - 14}" y="${z.ty + 30}">A waits for B, and B waits for A.</text><text class="rg-note" x="${z.tx - 14}" y="${z.ty + 50}">Neither goes on.</text>`;
+  if (!path) return `<text class="rg-note" x="${z.tx - 14}" y="${z.ty + 30}">A waits for B, and B waits for A.</text><text class="rg-note" x="${z.tx - 14}" y="${z.ty + 50}">Neither can continue.</text>`;
   const ev = events(path);
   const at = (p: number, k: number) => x(ev.find((e) => e.p === p && e.k === k)!.i);
   const [from, to] = [Math.max(at(0, 1), at(1, 1)), Math.min(at(0, 3), at(1, 3))];
@@ -76,8 +76,8 @@ export function drawing(z: Size, c: Choice): string {
 
 export function verdictHtml(c: Choice): string {
   const v = verdict(c.rules);
-  if (v.word === "stuck") return "<b>They never finish.</b> A waits for B to go down, and B won't go down until A is up.";
-  const orders = v.runs === 1 ? "Only one order is left, and it doesn't lead there." : v.word === "certain" ? `All ${v.runs} orders lead there.` : `${v.through} of the ${v.runs} possible orders lead there.`;
+  if (v.word === "stuck") return "<b>Deadlock.</b> A comes back only after B is down, and B goes down only after A is back.";
+  const orders = v.runs === 1 ? "Only one order is left, and it avoids this." : v.word === "certain" ? `It happens in all ${v.runs} possible orders.` : `It happens in ${v.through} of the ${v.runs} possible orders.`;
   return `Both down at once: <b>${v.word}</b>. ${orders}`;
 }
 

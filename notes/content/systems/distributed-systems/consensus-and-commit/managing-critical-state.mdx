@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How long a write has to wait before it is safe, and what the wait buys. On a map whose distances are round-trip times, the reader places replicas, loses regions and finds the fastest group that survives. Checked against etcd.
+description: "The write latency of a consensus group, computed from the round-trip times between Azure regions and measured on etcd. Also covers leader placement, split brain, election timeouts, read options and the CAP theorem."
 sources:
   - title: "Managing Critical State: Distributed Consensus for Reliability (Google SRE Book, ch. 23)"
     url: https://sre.google/sre-book/managing-critical-state/
@@ -45,43 +45,66 @@ sources:
     type: docs
 ---
 
-Some state must be neither lost nor contradicted, such as who holds a lock. How far does a write to such critical state have to travel before it is safe? In a group of replicas with a leader, as in [[systems/distributed-systems/consensus-and-commit/raft|Raft]], it has to reach the disks of more than half of them. The next leader will need votes from more than half as well, so one of its voters has the write, and gives no vote to a server that lacks it.<Side>This holds for what a leader writes itself. What it inherits from an earlier leader needs [[systems/distributed-systems/consensus-and-commit/raft#Three copies of an old entry|one more step]].</Side>
+A replicated group that can lose any one region has to send every write to a second region before the write is safe. From Virginia, with the round-trip times used below, that takes at least 19 ms, compared with a millisecond or two within one region.
 
-On this map the leader stands in the middle, and the rings are round-trip times. The leader sends each write to every replica, and has its majority once all those inside the <Key c="blue">blue circle</Key> have answered. The <Key c="orange">orange square</Key> is where the writes come from, and a dashed line joins it to a leader elsewhere.
+The cost applies to *critical state*: data that must not be lost and whose copies can't be merged once they disagree. Examples are the current leader, the holder of a lock, the configuration in force and the membership of a group. The copies of a shopping cart, by contrast, [[systems/distributed-systems/case-studies/dynamo-db|can be merged later]].
 
-The group shown here writes in 2 ms, but two of its three replicas are in Virginia, and <Try on="map" do="Virginia 2, Iowa; leader Virginia; from Virginia!Virginia">without Virginia</Try> there is no majority. Change it until it can lose any one region and still write. Then make its writes as fast as you can.
+In a group with a leader, as in [[systems/distributed-systems/consensus-and-commit/raft|Raft]], a write is safe once more than half of the replicas have it on disk. The next leader needs votes from more than half as well, so at least one voter has the write, and it doesn't vote for a server that lacks it.<Side>This holds for entries that a leader writes itself. Entries inherited from an earlier leader need [[systems/distributed-systems/consensus-and-commit/raft#Committing entries from earlier terms|one more step]].</Side>
+
+The map shows each region's round-trip time from the leader, which is in the middle. The leader has a majority once every replica inside the <Key c="blue">blue circle</Key> has answered. The <Key c="orange">orange square</Key> marks where writes come from, and a dashed line joins it to a leader elsewhere.
+
+A group with two replicas in Virginia and one in Iowa writes in 2 ms, but <Try on="map" do="Virginia 2, Iowa; leader Virginia; from Virginia!Virginia">without Virginia</Try> it has no majority.
 
 <TimeMap id="map" />
 
-<p class="tm-caption">Round trips are [Azure's medians](https://learn.microsoft.com/en-us/azure/networking/azure-network-latency) between regions for July 2026, on a square-root scale. Machines in one region count as 1 ms apart, and directions are rough. If the leader's region fails, the best placed replica takes over, and the writes still come from where they did.</p>
+<p class="tm-caption">Round trips are [Azure's medians](https://learn.microsoft.com/en-us/azure/networking/azure-network-latency) between regions for July 2026, on a square-root scale. Machines in one region count as 1 ms apart, and directions are approximate. If the leader's region fails, the replica with the lowest write latency becomes leader, and the writes still come from the same place.</p>
 
-## To survive a region, writes must leave it
+<span id="to-survive-a-region-writes-must-leave-it"></span>
 
-From Virginia, the best this map allows is <Try on="map" do="Virginia, Toronto, Iowa; leader Virginia; from Virginia">19 ms</Try>: 1 ms to reach the leader, and 18 ms for it to hear from Toronto.<Side>Azure has a second region in Virginia, 8 ms from the first. A replica there would answer sooner, and be exposed to the same storms.</Side>
+## Write latency when a region may fail
 
-If a group survives the loss of its leader's region, then the replicas outside that region are a majority by themselves, and those inside are a minority. So every majority includes someone outside, and every write waits for a round trip to another region. More replicas at home don't help, because those outside have to outnumber them. Nor does a leader elsewhere, since then the write leaves the region to reach it.
+Replicas in <Try on="map" do="Virginia, Toronto, Iowa; leader Virginia; from Virginia">Virginia, Toronto and Iowa</Try> give the lowest latency on this map for writes from Virginia, if any one region may fail. A write takes 19 ms: 1 ms to reach the leader and 18 ms for the answer from Toronto.<Side>Azure has a second region in Virginia, 8 ms from the first. A replica there would answer sooner, but one storm could affect both regions.</Side>
 
-What does help is to accept that the group goes down with its region. Three replicas in separate zones of <Try on="map" do="Virginia 3; leader Virginia; from Virginia">one region</Try> answer in a millisecond or two.<Side>A zone is a group of datacenters with its own power and network. Azure [aims for less than 2 ms](https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview) between zones.</Side> They survive the loss of a zone, but not of the region, which is the only loss the map shows. For state that is useless anyway while its region is down, that is the better group.
+If a group survives the loss of its leader's region, the replicas outside that region are a majority. Those inside are a minority, so every write waits for a round trip to a replica outside.
 
-## What a fourth replica does
+More replicas in the leader's region don't help, because those outside still have to outnumber them. With a leader elsewhere, the write has to travel to it.
 
-Give the 19 ms group <Try on="map" do="Virginia, Toronto, Iowa, Ireland; leader Virginia; from Virginia">a fourth replica, in Ireland</Try>, and writes slow down to 29 ms. A majority of four is three, so the leader waits for two followers where one was enough. The group still survives only one loss, and that loss now hurts more: with Toronto gone, four replicas write in 72 ms and three in 29.
+If the group may stop when its region fails, three replicas in separate zones of <Try on="map" do="Virginia 3; leader Virginia; from Virginia">one region</Try> answer in a millisecond or two.<Side>A zone is a group of datacenters with its own power and network. Azure [aims for less than 2 ms](https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview) between zones.</Side> They survive the loss of a zone, which the map doesn't show. This placement suits state that is needed only while its region is up.
 
-In a group of $N$, the leader waits for the $\lfloor N/2 \rfloor$-th nearest follower. That is the second for five replicas as well as for four, so <Try on="map" do="Virginia, Toronto, Iowa, Ireland, Tokyo; leader Virginia; from Virginia">a fifth</Try> adds nothing to a write, even in Tokyo. Losing Toronto still means 72 ms, but now any two regions may fail.
+<span id="what-a-fourth-replica-does"></span>
 
-Because nobody waits for Tokyo, nobody notices when it has fallen an hour behind either, until two others fail and the group needs it. A replica that keeps lagging deserves an alarm.
+## Group size and write latency
 
-## A leader beside the writers
+In a group of $N$, the leader waits for the $\lfloor N/2 \rfloor$-th nearest follower. With four replicas it therefore waits for two followers instead of one, and the group still tolerates only one failure.
 
-Writers on two continents can't both be near the leader. The SRE book's [chapter on critical state](https://sre.google/sre-book/managing-critical-state/) has an example with two replicas in the middle of the US, one on the east coast and two in Europe. For writes from the Netherlands, compare a leader <Try on="map" do="Iowa 2, Virginia, Netherlands 2; leader Virginia; from Netherlands">in Virginia</Try> with one <Try on="map" do="Iowa 2, Virginia, Netherlands 2; leader Netherlands; from Netherlands">in the Netherlands</Try>.
+| Replicas | Write | Without Toronto | Regions that may fail |
+| --- | ---: | ---: | ---: |
+| <Try on="map" do="Virginia, Toronto, Iowa; leader Virginia; from Virginia">Virginia, Toronto, Iowa</Try> | 19 ms | 29 ms | 1 |
+| <Try on="map" do="Virginia, Toronto, Iowa, Ireland; leader Virginia; from Virginia">the same and Ireland</Try> | 29 ms | 72 ms | 1 |
+| <Try on="map" do="Virginia, Toronto, Iowa, Ireland, Tokyo; leader Virginia; from Virginia">the same, Ireland and Tokyo</Try> | 29 ms | 72 ms | any 2 |
 
-Either way a write crosses the Atlantic once. With the leader in Virginia it crosses to reach the leader, which then waits another 28 ms for Iowa: 113 ms in all. With the leader in the Netherlands it crosses to reach a majority: 86 ms in all. But that majority depends on Virginia. <Try on="map" do="Iowa 2, Virginia, Netherlands 2; leader Netherlands; from Netherlands!Virginia">Without it</Try> the leader has to reach Iowa, and its writes take 109 ms.
+The fifth replica adds nothing to a write, even in Tokyo. If it falls an hour behind, write latency doesn't change until two others fail and the group needs it. Replication lag therefore needs its own alert.
 
-An election can put the leader in any of these places. In etcd, `etcdctl move-leader` moves it where you want it.
+<span id="a-leader-beside-the-writers"></span>
 
-## Stopped members still count
+## Leader placement
 
-Does a member that has stopped make writes slower? Five members of [etcd](https://etcd.io/), which uses Raft, ran on one machine, with followers delayed to be 1, 3, 10 and 30 ms from the leader. Then the nearest were stopped. Which follower does each write wait for?
+If writes come from two continents, the leader can be near only some of the writers. The SRE book's [chapter on critical state](https://sre.google/sre-book/managing-critical-state/) has an example with two replicas in the middle of the US, one on the east coast and two in Europe. With the map's round trips, a write from the Netherlands takes:
+
+| Leader | To the leader | To a majority | Total |
+| --- | ---: | ---: | ---: |
+| <Try on="map" do="Iowa 2, Virginia, Netherlands 2; leader Virginia; from Netherlands">Virginia</Try> | 85 ms | 28 ms (Iowa) | 113 ms |
+| <Try on="map" do="Iowa 2, Virginia, Netherlands 2; leader Netherlands; from Netherlands">Netherlands</Try> | 1 ms | 85 ms (Virginia) | 86 ms |
+| <Try on="map" do="Iowa 2, Virginia, Netherlands 2; leader Netherlands; from Netherlands!Virginia">Netherlands, without Virginia</Try> | 1 ms | 108 ms (Iowa) | 109 ms |
+
+Each write crosses the Atlantic once, either to reach the leader or to reach a majority. An election can put the leader in any of these places. In etcd, `etcdctl move-leader` transfers leadership to a chosen member.
+
+<span id="stopped-members-still-count"></span>
+<span id="stopped-members-count-toward-the-majority"></span>
+
+## Write latency with stopped members
+
+A stopped member still belongs to the group. A majority of five remains three, so writes wait for a farther follower. This was measured with five members of [etcd](https://etcd.io/), which uses Raft, on one machine. Followers were delayed to be 1, 3, 10 and 30 ms from the leader, and the nearest were then stopped.
 
 | Followers running | Median write |
 | --- | ---: |
@@ -89,61 +112,71 @@ Does a member that has stopped make writes slower? Five members of [etcd](https:
 | 3, 10 and 30 ms away | 11.7 ms |
 | 10 and 30 ms away | 31.7 ms |
 
-It is the second nearest of those still running, because a stopped member still belongs to the group, and a majority of five is still three.
+Each write waits for the second nearest follower still running. The rest of the time goes to etcd itself, the forced disk write and the test setup, which the map leaves out. It was 1.2 to 2.2 ms over all 13 arrangements measured, with followers up to 50 ms away.
 
-The map counts only travel, and about 2 ms of each write here is something else. It goes to etcd itself, to forcing the write to disk, and to the test setup, and it hardly grows with distance. In a group of three it was 1.6 of 2.6 ms with followers 1 ms away, and 1.8 of 51.8 ms with followers 50 ms away.
-
-Independent writes needn't wait for each other, since the leader sends the next before the last is confirmed. Writes that build on each other do wait: a client can't use a lock, or release it, before it knows that it has it. At 100 ms each, such a chain takes ten steps a second.
+Independent writes don't wait for each other, because the leader sends the next before the last is confirmed. Dependent writes do. A client can't use or release a lock, for example, until the write that acquired it is confirmed. At 100 ms per write, a chain of such steps completes ten a second.
 
 <details>
 <summary>How it was measured</summary>
 
-etcd 3.6.16 on a cloud machine with 4 virtual CPUs (Xeon, 2.1 GHz), Linux 6.18 and ext4. All members and the client ran on this one machine. A small proxy in front of each member held back what it sent, so that each follower's round trip to the leader could be set. One client wrote 256-byte values, one at a time, directly to the leader. Over all 13 arrangements measured, a write took 1.2 to 2.2 ms longer than the round trips it had to wait for. Each number is the median of 900 writes (869 at 50 ms, where time ran out), up to 300 on each of three fresh clusters, whose own medians agreed to within 0.28 ms. The leader's forced write alone took 0.4 ms on average with no delay added and up to 0.7 ms with it. Heartbeats were 100 ms apart and the election timeout was 2 seconds.
+All members (etcd 3.6.16) and the client ran on one cloud machine with 4 virtual CPUs (Xeon, 2.1 GHz), Linux 6.18 and ext4. A small proxy in front of each member delayed what it sent, to set each follower's round trip to the leader. One client wrote 256-byte values, one at a time, directly to the leader. Heartbeats were 100 ms apart and the election timeout was 2 seconds.
 
-With followers 5 and 20 ms away, a write took 6.6 ms when sent to the leader, 12.0 ms through the nearer follower and 27.2 ms through the farther one, which had to pass it on. The extra time is the trip to the leader, the dashed orange line on the map.
+Each number is the median of 900 writes (869 at 50 ms, where time ran out), up to 300 on each of three fresh clusters. The medians of the three clusters agreed to within 0.28 ms. The leader's forced write alone took 0.4 ms on average with no delay added and up to 0.7 ms with it.
+
+With followers 5 and 20 ms away, a write took 6.6 ms when sent to the leader, 12.0 ms through the nearer follower and 27.2 ms through the farther one. The extra time is the trip to the leader.
 
 [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/consensus-and-commit/managing-critical-state-experiments), with the script that cuts the map's round trips out of Azure's table.
 
 </details>
 
-## What the wait buys
+<span id="what-the-wait-buys"></span>
 
-The SRE chapter begins with two file servers that had no majority to ask. Both hold the same files, and one leads. If a server stops hearing its partner's heartbeat, it orders the partner's power cut and takes over the files.<Side>The order is known as STONITH: shoot the other node in the head.</Side> Then the network gets slow, and the heartbeats come too late. Both servers are healthy, and both send the order.
+## Split brain and majority votes
+
+Failover based only on heartbeats can end with two leaders or none. In the SRE chapter's example, two servers hold the same files and one leads. A server that stops receiving its partner's heartbeat sends an order to cut the partner's power and takes over the files.<Side>The order is known as STONITH: shoot the other node in the head.</Side> If the network is slow and heartbeats arrive too late, both servers are healthy and both send the order.
 
 | | B's order arrives | B's order is lost |
 | --- | --- | --- |
 | **A's order arrives** | Both servers are off. | A runs alone. |
 | **A's order is lost** | B runs alone. | Both write to the same files. |
 
-A longer timeout would make this rarer, and every real failover slower. It wouldn't remove the cause: to a server that hears nothing, a dead partner and an unreachable one look the same.
+A longer timeout makes this rarer but delays every real failover. It doesn't remove the cause, because a server that receives nothing can't distinguish a crashed partner from an unreachable one.
 
-A server that has to win a majority doesn't need to know which it is. However the network is cut, at most one side holds more than half of a fixed group. A wrong guess costs a needless election and never produces two winners, as long as every server gives one vote per round and remembers it, even through a crash. [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] and [[systems/distributed-systems/consensus-and-commit/raft|Raft]] are the full rules. Use a proven implementation of them: homemade heartbeats work until the day the network slows down.
+Majority votes don't need that distinction. However the network is partitioned, at most one side holds more than half of a fixed group. If every server votes once per round, and its vote survives a crash, a wrong suspicion can cause a needless election but never two winners in one round. [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] and [[systems/distributed-systems/consensus-and-commit/raft|Raft]] give the full rules. A proven implementation of one of them should be used instead of custom heartbeats.
 
-State is critical if its copies can't be merged once they disagree: who leads, who holds a lock, which configuration is in force, who is in the group. A shopping cart, whose copies [[systems/distributed-systems/case-studies/dynamo-db|can be merged later]], is not.
+Critical state is usually small, so a common design uses the majority only to choose [[systems/distributed-systems/consensus-and-commit/paxos-architecture|which server may act]]. That server does the bulk of the work alone.
 
-Critical state is usually small, so a common design asks the majority only [[systems/distributed-systems/consensus-and-commit/paxos-architecture|who may act]], and the winner does the bulk of the work alone. That needs one more check. A leader that has been voted out may not have heard, and would go on writing to the files. So the files go into storage that every leader has to use, each new leader gets a higher number, and the storage [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Refusing a late write|refuses the lower ones]]. Then nobody's power has to be cut.
+A leader that has been replaced may not have heard of it and may go on writing. Each new leader therefore gets a higher number, and the storage that all leaders share [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Fencing tokens|rejects writes whose number is below the highest it has seen]]. No server has to be powered off.
 
-Distance slows an election too. etcd wants a follower to wait [at least ten round trips](https://etcd.io/docs/v3.6/tuning/) in silence before it calls one. Members more than 100 ms apart therefore need more than the default of one second, and a dead leader isn't replaced for at least that long. The fifth replica in Tokyo is paid for here: it is 227 ms from Ireland, so its group has to wait 2.3 seconds.
+## Election timeouts across regions
 
-A write that was waiting when the leader died may be lost or may survive, and its client can't tell which.
+In etcd a follower should wait [at least ten round trips](https://etcd.io/docs/v3.6/tuning/) without hearing from the leader before it starts an election. Members more than 100 ms apart therefore need more than the default of one second, and a failed leader isn't replaced for at least that long. Tokyo and Ireland are 227 ms apart, so a group with both needs a timeout of 2.3 seconds.
 
-## Reads that needn't wait
+A write in progress when the leader fails may be lost or may survive, and its client can't tell which.
 
-A leader that answers a read from its own copy can be wrong, because its successor may already be taking writes. Asking a majority first removes the doubt. A [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Two leaders at once|lease]] avoids the trip, as long as all clocks run at nearly the same speed: it is a promise by the others to elect no new leader for the next few seconds.
+<span id="reads-that-neednt-wait"></span>
 
-| Who answers | Waits for | The price |
+## Read latency and consistency
+
+A leader that answers a read from its own copy can return old data, because its successor may already be accepting writes. Asking a majority first rules this out.
+
+A [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Leases|lease]] avoids that round trip. It is a promise by the other replicas to elect no new leader for the next few seconds, and it is safe as long as all clocks run at nearly the same speed.
+
+| Who answers | Waits for | Cost or risk |
 | --- | --- | --- |
-| The leader, or a follower that asks it, once a majority confirms that it still leads. This is etcd's default. | One round trip from the leader, no disk: 10.9 ms with followers 10 ms away. Asked at a follower, also the trip to the leader | Every read pays for the distance |
-| The leader, if it has a lease | Nothing | Wrong answers if a clock runs too far off |
-| Any of [several replicas](https://www.pdl.cmu.edu/ftp/associated/moraru-socc14.pdf), if the others promise for a time to complete no write without them | Nothing | The same risk, and writes wait for all of them, or for the promise to a dead one to run out |
-| Any replica, from whatever it has. etcd does this if asked for a serializable read. | Nothing: 0.2 ms | [[systems/distributed-systems/replication-and-consistency/consistency\|The answer may be old]] |
+| The leader, or a follower that asks it, once a majority confirms that it still leads (etcd's default) | One round trip from the leader without a disk write: 10.9 ms with followers 10 ms away. A follower also needs the trip to the leader. | A round trip on every read |
+| The leader, if it has a lease | Nothing | Old data if a clock's speed is too far off |
+| Any of [several replicas](https://www.pdl.cmu.edu/ftp/associated/moraru-socc14.pdf), if the others promise for a time to complete no write without them | Nothing | The same clock risk. Writes wait for all of them, or until the promise to a failed one expires. |
+| Any replica, from its own copy (a serializable read in etcd) | Nothing: 0.2 ms | [[systems/distributed-systems/replication-and-consistency/consistency\|The answer may be old]] |
 
-## On the small side of a cut
+<span id="on-the-small-side-of-a-cut"></span>
 
-Go back to <Try on="map" do="Iowa 2, Virginia, Netherlands 2; leader Netherlands; from Netherlands">the leader in the Netherlands</Try>, and cut the Atlantic cables. America holds three of the five replicas. It waits out the silence, elects its own leader and carries on. The two in the Netherlands are healthy, but [they are no majority](https://etcd.io/docs/v3.6/op-guide/failures/), so writes sent to them fail, and so do etcd's default reads. All they can still give is an answer that may be old.
+## Network partitions and the CAP theorem
 
-By the CAP theorem, no design can do better. While the network is cut, a system has to give up [[systems/distributed-systems/replication-and-consistency/consistency|consistency]], where every read sees the latest write, or availability, where every working machine answers every request. The [proof](https://www.comp.nus.edu.sg/~gilbert/pubs/BrewersConjecture-SigAct.pdf) is this same scene: write on one side, read on the other, and the reader gets either the old value or no answer. Our group gave up availability: users in America notice a pause, but those in the Netherlands can't write until the cables are mended.
+Suppose the group with <Try on="map" do="Iowa 2, Virginia, Netherlands 2; leader Netherlands; from Netherlands">its leader in the Netherlands</Try> loses its connections across the Atlantic. The three replicas in America are a majority, elect a leader after the timeout and continue. The two in the Netherlands [have no majority](https://etcd.io/docs/v3.6/op-guide/failures/). Writes sent to them fail, and so do etcd's default reads. Only serializable reads still work, and they may return old data.
 
-CAP is often put as "pick two of three", with tolerance of such cuts as the third. [Brewer himself](https://www.infoq.com/articles/cap-twelve-years-later-how-the-rules-have-changed) calls that misleading. Cables get cut whatever you picked. What you pick is what happens then, and you can pick for each request, as with etcd's two kinds of read.
+The CAP theorem says that during a partition, a system has to give up [[systems/distributed-systems/replication-and-consistency/consistency|consistency]], where every read sees the latest write, or availability, where every working machine answers every request. In the [proof](https://www.comp.nus.edu.sg/~gilbert/pubs/BrewersConjecture-SigAct.pdf), a write on one side is followed by a read on the other, which returns either the old value or no answer. The group above gives up availability in the Netherlands.
 
-Cuts are rare, and the trip to a majority is paid on every write of every ordinary day. That is what [Abadi's PACELC](https://cs.umd.edu/~abadi/papers/abadi-pacelc.pdf) adds to CAP: without a cut, the choice is between consistency and speed.
+CAP is often summarized as "pick two of three", with partition tolerance as the third property. [Brewer calls this misleading](https://www.infoq.com/articles/cap-twelve-years-later-how-the-rules-have-changed). Partitions happen whatever the design. The choice is how to respond to one, and it can be made per request, as in etcd.
+
+[Abadi's PACELC](https://cs.umd.edu/~abadi/papers/abadi-pacelc.pdf) extends CAP to normal operation. Without a partition, the choice is between consistency and latency, because keeping the copies consistent means that every write waits for a round trip to a majority.

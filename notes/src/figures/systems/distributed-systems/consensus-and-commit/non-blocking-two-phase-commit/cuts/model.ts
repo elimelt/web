@@ -120,12 +120,12 @@ function finish(world: World, side: string): Side {
     return { outcome: "wait", why: dbs ? `${dbs} has voted, and the other two databases may be deciding without it.` : "K can reach no database." };
   }
   if (side.includes("K")) {
-    if (w.k === "ready") return { outcome: "commit", why: `K has every vote, and takes ${list(other(side))} for dead instead of waiting for ${other(side).length === 1 ? "its answer" : "their answers"}.` };
+    if (w.k === "ready") return { outcome: "commit", why: `K has every vote, and treats ${list(other(side))} as crashed instead of waiting for ${other(side).length === 1 ? "its answer" : "their answers"}.` };
     const missing = DBS.filter((d) => !w.heard.has(d)).join("");
     return { outcome: "abort", why: `K never gets ${missing.length === 1 ? `${missing}’s vote` : `the votes of ${list(missing)}`}.` };
   }
   if (has("ready")) return { outcome: "commit", why: `${list(has("ready"))} ${s(has("ready"))} been told that every vote was yes.` };
-  if (has("new")) return { outcome: "abort", why: `${list(has("new"))} ${s(has("new"))}n’t voted, so nobody can have committed.` };
+  if (has("new")) return { outcome: "abort", why: `${list(has("new"))} ${s(has("new"))}n’t voted, so no machine can have committed.` };
   const voted = dbs.length === 1 ? `${dbs} has voted yes` : `${list(dbs)} have ${dbs.length === 2 ? "both" : "all"} voted yes`;
   if (w.proto === "2pc") return { outcome: "wait", why: `${voted}, and K may have decided either way.` };
   return { outcome: "abort", why: `${voted} but ${dbs.length === 1 ? "hasn’t" : `${dbs.length === 2 ? "neither" : "none"} has`} been told to get ready, so K can’t have committed.` };

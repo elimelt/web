@@ -6,9 +6,9 @@
 export const SIZE = 3;
 export interface Wait { id: "back" | "bothA" | "bothB"; words: string; /** The sender: server (0 A, 1 B) and event. */ from: [number, number]; to: [number, number] }
 export const WAITS: Wait[] = [
-  { id: "back", words: "B goes down only once it hears that A is back up", from: [0, 3], to: [1, 1] },
-  { id: "bothB", words: "B comes back only once it hears that A is down", from: [0, 1], to: [1, 3] },
-  { id: "bothA", words: "A comes back only once it hears that B is down", from: [1, 1], to: [0, 3] },
+  { id: "back", words: "B goes down only after a message that A is back up", from: [0, 3], to: [1, 1] },
+  { id: "bothB", words: "B comes back only after a message that A is down", from: [0, 1], to: [1, 3] },
+  { id: "bothA", words: "A comes back only after a message that B is down", from: [1, 1], to: [0, 3] },
 ];
 export type State = [number, number];
 export type Rules = Wait["id"][];

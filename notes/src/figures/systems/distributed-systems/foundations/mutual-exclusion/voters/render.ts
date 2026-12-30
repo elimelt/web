@@ -16,20 +16,20 @@ export function gridHtml(shape: number[], v: Verdict, live: boolean): string {
   }).join("");
 }
 
-export function wordsHtml(shape: number[], v: Verdict, best: number): string {
+export function wordsHtml(shape: number[], v: Verdict): string {
   const k = shape.length;
   const size = `<p class="vo-size"><b>${k}</b> on each list</p>`;
   if (v.apart.length) {
-    return `${size}<p class="vo-bad">A and B ask nobody in common, so nothing stops both from writing.</p>
-<p>${v.apart.length === 1 ? "B is the only machine" : `${v.apart.length} of the other 24 machines are`} out of A's reach like that.</p>`;
+    return `${size}<p class="vo-bad">A and B ask nobody in common, so both can write at once.</p>
+<p>${v.apart.length === 1 ? "B is the only machine that shares nobody with A" : `${v.apart.length} of the other 24 machines share nobody with A`}.</p>`;
   }
-  const least = k === LEAST ? "No shorter list does it." : best < k ? `Your shortest that works has ${best}.` : "";
+  const least = k === LEAST ? "No shorter list works." : "";
   return `${size}<p class="vo-good">Any two machines ask at least one in common.</p>
-<p>A and B share ${v.common === 1 ? "one, the only one that can keep them apart" : `${v.common}`}. ${least}</p>`;
+<p>A and B share ${v.common === 1 ? "one" : v.common}. ${least}</p>`;
 }
 
 export function render(): string {
-  const v = judge(SHAPES.row);
-  return `<div class="vo-grid" data-part="grid" style="--side:${SIDE}">${gridHtml(SHAPES.row, v, false)}</div>
-<div class="vo-words" data-part="words" aria-live="polite">${wordsHtml(SHAPES.row, v, Infinity)}</div>`;
+  const v = judge(SHAPES.six);
+  return `<div class="vo-grid" data-part="grid" style="--side:${SIDE}">${gridHtml(SHAPES.six, v, false)}</div>
+<div class="vo-words" data-part="words" aria-live="polite">${wordsHtml(SHAPES.six, v)}</div>`;
 }

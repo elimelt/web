@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How long to wait before calling a silent process dead, why every answer is sometimes wrong, and how leases and fencing tokens keep a wrong answer from doing harm. With ten recorded minutes of heartbeats to set a timeout on."
+description: "Fixed timeouts and the φ accrual failure detector, tested on ten recorded minutes of heartbeats. Covers leases and fencing tokens, which limit the effect of a false suspicion, and how accurate a detector has to be for leader election."
 sources:
   - title: Fischer, Lynch and Paterson (1985), Impossibility of Distributed Consensus with One Faulty Process
     url: https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf
@@ -59,44 +59,50 @@ sources:
     type: code
 ---
 
-The process recorded below never crashed. It sent a heartbeat every 100 ms for ten minutes, and you are the machine that listens. Your only rule is a timeout: how long a silence may last before you declare the process dead. Drag the line.
+If messages and pauses can take arbitrarily long, “it is impossible for one process to tell whether another has died (stopped entirely) or is just running very slowly” ([Fischer, Lynch and Paterson](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf)). A **failure detector** therefore reports only a suspicion, and withdraws it if the process responds again.
+
+A shorter timeout detects a real crash sooner and [causes more false alarms](https://www.microsoft.com/en-us/research/uploads/prod/2000/06/dsn00_fdqos.pdf). The process recorded below sent a heartbeat every 100 ms for ten minutes and never crashed. The movable horizontal line is the timeout, and the vertical ones are the silences longer than 110 ms.
 
 <Silences id="silences" />
 
-At <Try on="silences" do="300">300 ms</Try> you declare a live process dead four times. At <Try on="silences" do="580">580 ms</Try> you never do, but a process that really dies can go unnoticed for more than half a second. Moving the line trades [mistakes against detection time](https://www.microsoft.com/en-us/research/uploads/prod/2000/06/dsn00_fdqos.pdf).
+A timeout of <Try on="silences" do="300">300 ms</Try> declares the live process dead four times. A timeout of <Try on="silences" do="580">580 ms</Try> never does, but a real crash can then go undetected for that long.
 
-Even 580 ms is safe only in hindsight. The longest silence, 577 ms, came from a [garbage collection](/software/java/garbage-collection) that stopped every thread of the process, including the one that sends heartbeats. Nothing bounds the next one: collections have been known to last [several minutes](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html).
+Even 580 ms is safe only for this recording. The longest silence, 577 ms, came from a [garbage collection](/software/java/garbage-collection) that stopped every thread of the process, including the one that sends heartbeats. Such pauses have no fixed bound, and collections have lasted [several minutes](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html).
 
-From outside, “it is impossible for one process to tell whether another has died (stopped entirely) or is just running very slowly” ([Fischer, Lynch and Paterson](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf)). So a **failure detector** never reports a crash. It reports a suspicion, and takes it back if the process speaks again.
+<span id="a-timeout-that-learns"></span>
 
-## A timeout that learns
+## The φ accrual detector
 
-While the process was quiet, no silence lasted longer than 111 ms, and a line at 500 ms wastes most of its wait. The [φ accrual detector](https://dspace02.jaist.ac.jp/dspace/bitstream/10119/4784/1/IS-RR-2004-010.pdf) learns from the last thousand gaps instead, which it takes for a sample of a normal distribution. Its suspicion φ grows with the silence, and reaches 8 when a silence this long or longer has one chance in 10<sup>8</sup>. You choose the threshold Φ that raises the alarm, and that comes to a timeout:
+The long silences occur in minutes 3 to 7, when the process allocated memory. Outside those minutes no silence lasted longer than 111 ms, so a fixed timeout of 580 ms is far longer than necessary there.
+
+The [φ accrual detector](https://dspace02.jaist.ac.jp/dspace/bitstream/10119/4784/1/IS-RR-2004-010.pdf) derives its timeout from the last thousand gaps between heartbeats, which it treats as a sample of a normal distribution. Its suspicion φ grows with the silence, and reaches 8 when a silence this long or longer has probability 10<sup>−8</sup>. The threshold Φ that raises the alarm corresponds to a timeout:
 
 <Listing id="accrual" file="failure-detector-experiments/accrual.py" />
 
-At Φ = 8, a common default, ten heartbeats a second should give one false alarm in about four months. Here is the same recording around minute 3, when the process begins to allocate memory.
+At Φ = 8, a common default, ten heartbeats a second should give one false alarm in about four months. In the recording there are 14 in eight minutes. The figure shows 11 of them, when the process begins to allocate memory.
 
 <Chase id="chase" />
 
-In the quiet the detector waits 104 ms. Then comes a silence of 283 ms, to which the window gives a chance of one in 10<sup>12,600</sup>. The arithmetic is right, but all the gaps in the window came from a process that wasn't collecting garbage. Each long gap raises the line, and ten more outrun it on the way up. Nor is the normal curve right in the quiet: the three alarms not drawn were raised there, by gaps of 104 to 107 ms.
+In the quiet minutes before, the timeout is 104 ms. The first long silence lasts 283 ms, and the window gives it a probability of 10<sup>−12,600</sup>, because all its gaps came from a time without long garbage collections. Ten more silences exceed the timeout while it rises. The normal distribution doesn't fit the quiet minutes either: the three alarms that aren't drawn were raised there, by gaps of 104 to 107 ms.
 
-<Try on="chase" do="16">Φ = 16</Try> promises one mistake in thirty million years and makes seven in eight minutes. What does help is to <Try on="chase" do="8 floor">assume a spread of at least 50 ms</Try>, whatever the window says. One false alarm is left, for a quiet wait of 381 ms.
+<Try on="chase" do="16">Φ = 16</Try> should give one mistake in thirty million years, and gives seven in eight minutes. <Try on="chase" do="8 floor">Assuming a standard deviation of at least 50 ms</Try> leaves one false alarm, with a timeout of 381 ms in the quiet minutes.
 
-A fixed line at 381 ms would have done as well here. What learning still buys is the mean: one setting works for a heartbeat every 100 ms and for one every 5 s. The systems that ship this detector use the mean, and don't rely on the measured spread alone:
+A fixed timeout of 381 ms would have done as well here. The advantage of the adaptive detector is that it measures the mean, so one setting works for a heartbeat every 100 ms and for one every 5 s. Implementations don't rely on the measured standard deviation alone:
 
-- **Pekko**, the open-source fork of Akka, [adds 3 s to the mean](https://github.com/apache/pekko/blob/v1.1.3/cluster/src/main/resources/reference.conf) and assumes a spread of at least 100 ms.
-- **Cassandra** treats the gaps as [exponentially distributed](https://github.com/apache/cassandra/blob/cassandra-5.0.2/src/java/org/apache/cassandra/gms/FailureDetector.java), which turns Φ = 8 into 18.4 times the mean gap. A node that was itself paused for more than 5 s marks nobody down for a while, since it heard nobody in that time.
+- **Pekko**, the open-source fork of Akka, [adds 3 s to the mean](https://github.com/apache/pekko/blob/v1.1.3/cluster/src/main/resources/reference.conf) and assumes a standard deviation of at least 100 ms.
+- **Cassandra** treats the gaps as [exponentially distributed](https://github.com/apache/cassandra/blob/cassandra-5.0.2/src/java/org/apache/cassandra/gms/FailureDetector.java), which turns Φ = 8 into 18.4 times the mean gap. A node that was itself paused for more than 5 s marks no other node down for a while.
 
-In [SWIM](https://courses.grainger.illinois.edu/cs425/fa2022/dsn02-SWIM.pdf), a machine that gets no answer first asks a few others to try, in case only its own path is broken.
+In [SWIM](https://courses.grainger.illinois.edu/cs425/fa2022/dsn02-SWIM.pdf), a machine that gets no answer first has a few others try, in case only its own path is broken.
 
-## Two leaders at once
+<span id="two-leaders-at-once"></span>
 
-The process that does the work is the **leader**, and an alarm is raised so that another can take over. If the old leader wasn't dead, there are now two, and the first can't be told to stop, because it is paused or unreachable.
+## Leases
 
-A [lease](https://courses.cs.duke.edu/spring15/cps210/readings/leases-sosp89.pdf) settles this in advance, by making the right to lead run out. The holder keeps renewing it and stops by its own clock when it can't. Whoever grants it, such as the master of [Google's file system](/systems/distributed-systems/case-studies/google-file-system), waits out the term before naming another leader. The term is a timeout too, but one that both sides know.<Side>The two clocks need only run at nearly [the same rate](/systems/distributed-systems/foundations/clocks). The holder counts from when it asked and the grantor from when it answered, so with a small margin for drift the holder stops first.</Side>
+When the **leader**, the process that does the work, is suspected, another process takes over. If the old leader wasn't dead, there are now two, and the old one can't be told to stop while it is paused or unreachable.
 
-That covers a holder that is cut off but running. Now let it pause:
+A [lease](https://courses.cs.duke.edu/spring15/cps210/readings/leases-sosp89.pdf) grants the right to lead for a limited term. The holder keeps renewing it, and stops by its own clock when it can't. The grantor, such as the master of [Google's file system](/systems/distributed-systems/case-studies/google-file-system), waits until the term is over before it names another leader.<Side>The two clocks need only run at nearly [the same rate](/systems/distributed-systems/foundations/clocks). The holder counts from when it asked and the grantor from when it answered, so with a small margin for drift the holder stops first.</Side>
+
+A lease stops a holder that is cut off but running. It doesn't stop one that pauses between the check and the write:
 
 ```python
 if lease.valid():    # 10 s left
@@ -104,55 +110,59 @@ if lease.valid():    # 10 s left
     store.write(value)
 ```
 
-While no thread runs, the process can't send a heartbeat, and it can't look at its lease either. The pause that makes everyone suspect it is the pause that keeps it from finding out. When it wakes, the check is behind it and the write goes ahead.
+A holder that stops a second before its lease runs out is safe from every pause recorded above, but not from one of several minutes. The late write therefore [has to be rejected by the system that receives it](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html).
 
-A holder that stops a second before its lease runs out is safe from every pause recorded above, but not from one of several minutes. Since the holder can't be relied on to stop, [whatever it writes to has to refuse it](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html).
+<span id="refusing-a-late-write"></span>
 
-## Refusing a late write
+## Fencing tokens
 
-Let the [[systems/distributed-systems/consensus-and-commit/paxos-architecture#Chubby grants leases under a lease|lock service]] that grants the lease number its grants. A leads with number 33, and the next leader, B, gets 34. Every write carries its number, called a **fencing token**, and the store refuses any token lower than the highest it has seen.
+The [[systems/distributed-systems/consensus-and-commit/paxos-architecture#Leases in Chubby|lock service]] that grants the lease can number its grants. Every write carries the number of its lease, called a **fencing token**, and the store rejects any token lower than the highest it has seen.
 
-Below, A read a counter and stalled before writing back what it read plus one. A store that <Try on="late" do="nothing 2">compares nothing</Try> lets A's late write undo B's. One that <Try on="late" do="writes 2">compares tokens on writes</Try> refuses it. Now move A's write up: is there a place where it still does harm?
+In the figure, A has token 33 and the next leader, B, has 34. A read a counter and stalled before writing back the value plus one. A store that <Try on="late" do="nothing 2">compares nothing</Try> lets A's late write overwrite B's. A store that <Try on="late" do="writes 2">compares tokens on writes</Try> rejects it.
 
 <LateWrite id="late" />
 
-There is one, <Try on="late" do="writes 1">between B's read and B's write</Try>. The store hasn't seen 34 yet and accepts A's 6. B read 5, so it writes 6 as well, and one of two accepted additions has vanished.
+Comparing on writes alone fails if A's write arrives <Try on="late" do="writes 1">between B's read and B's write</Try>. The store hasn't seen 34 yet and accepts A's 6. B read 5, so it writes 6 as well, and one of two accepted additions is lost.
 
-B's token has to reach the store before B relies on anything it read there. <Try on="late" do="both 1">Comparing tokens on reads as well</Try> does that. Of the 2,520 orders in which the reads and writes of four leaders can arrive, comparing on writes alone loses an accepted addition in 1,368, and comparing on both in none.
+B's token has to reach the store before B relies on anything it read there, so the store has to <Try on="late" do="both 1">compare tokens on reads as well</Try>. The reads and writes of four leaders can arrive in 2,520 orders. Comparing on writes alone loses an accepted addition in 1,368 of them, and comparing on both in none.
 
 In a database, the token can be a column. As in [Paxos](/systems/distributed-systems/consensus-and-commit/paxos-intro), a new leader announces its number before it reads:
 
 <Listing id="fence" file="failure-detector-experiments/fence.sql" />
 
-If either statement finds no row, a later leader has been here, and this one has to stop. The token survives a restart as the data does, and nothing can come between the comparison and the write.
+If either statement finds no row, a later leader has written its token, and this one has to stop. The token is as durable as the data, and nothing can come between the comparison and the write.
 
 For work on other rows, begin each transaction with the first statement. It locks the token's row until the commit, so a later leader's claim has to wait. A plain `SELECT` of the token locks nothing.
 
-## How wrong a detector may be
+<span id="how-wrong-a-detector-may-be"></span>
 
-With every read and write compared, a false alarm costs a change of leader, and the new one may have to finish or undo what the old one left half done. An email, which nothing can refuse, may be sent twice. How many false alarms can the election itself take?
+## Failure detectors and consensus
 
-To elect is to agree on one name. Where nothing bounds how long a message or a step may take, Fischer, Lynch and Paterson showed, no deterministic protocol can guarantee that a group ever agrees if even one member may crash. [Chandra and Toueg](https://cs.nyu.edu/~apanda/classes/sp25/papers/chandra-toueg.pdf) gave every member a detector and asked how bad it may be. This is good enough:
+If tokens are compared on every read and write, a false alarm costs only a change of leader, after which the new leader may have to finish or undo what the old one left half done. An action that nothing can reject, such as sending an email, may happen twice.
 
-- In the end, everyone still running suspects every crashed process.
-- From some moment on, at least one process that never crashes is suspected by nobody.
+The election itself requires the processes to agree on one name. Fischer, Lynch and Paterson showed that if nothing bounds how long a message or a step may take, no deterministic protocol can guarantee that a group ever agrees when even one member may crash. [Chandra and Toueg](https://cs.nyu.edu/~apanda/classes/sp25/papers/chandra-toueg.pdf) showed that agreement is possible if every member has a failure detector and these conditions hold:
+
+- Eventually, every crashed process is suspected by every process still running.
+- From some moment on, at least one process that never crashes is suspected by no process.
 - More than half of the processes never crash.
 
-The other live processes may be suspected wrongly again and again, for ever. If any of the three fails, the protocol may wait without end, but it never decides on two names. That is one name for each election: the previous leader may still think it leads, so its writes still have to be refused.
+The other live processes may be suspected wrongly any number of times. If a condition fails, the protocol may wait without end, but it never decides on two names in one election. The previous leader may still act as leader after the election, so its writes still have to be rejected.
 
-A system can reach the second point by lengthening its timeout after each mistake: if delays have any bound, the timeout gets past it.
+If delays have any bound, a system can meet the second condition by lengthening its timeout after each mistake, until the timeout exceeds the bound.
 
-So a group doesn't need to know who is dead. It needs to settle, for long enough, on one member who isn't. With a majority alive, [nothing weaker works](https://courses.csail.mit.edu/6.895/fall02/papers/Chandra/jacm96.pdf): any detector that is good enough can be made into one that in the end names the same live process to everyone. The way back is short: suspect all but the one named.<Side>The papers call the detector in the list ◇S, “eventually strong”, and the one that names a process Ω.</Side>
+The group doesn't need to identify the crashed members, only to settle for long enough on one live member. With a majority alive, [no weaker detector works](https://courses.csail.mit.edu/6.895/fall02/papers/Chandra/jacm96.pdf): any detector that suffices can be turned into one that eventually names the same live process to every process. Conversely, a detector that names one process can suspect all the others.<Side>The papers call the detector in the list ◇S, “eventually strong”, and the one that names a process Ω.</Side>
 
-## Bringing your own number
+<span id="bringing-your-own-number"></span>
 
-The usual ways to elect a leader all number their leaders. [Raft](/systems/distributed-systems/consensus-and-commit/raft) also compares the number: an old leader's write needs a majority of the servers, as did the election that replaced it, so it meets a server that knows the newer number and refuses. A leader's reads have to ask a majority too, or an old one would answer with old data.
+## Leader numbers in existing systems
 
-The other four systems in the table below leave the comparison to you, or do it only for data that they keep themselves. Kubernetes' client-go says of itself that it “does not guarantee that only one client is acting as a leader (a.k.a. fencing)”. So a [controller](/systems/kubernetes/controllers) elected with it has to bring the token to its database itself. The Lease's `leaseTransitions` will do, if it was read while the Lease still named this controller as its holder.
+All five systems in the table below number their leaders. [Raft](/systems/distributed-systems/consensus-and-commit/raft) also compares the numbers. An old leader's write needs a majority of the servers, as did the election that replaced it, so it reaches a server that has the newer number and rejects it. A leader's reads need a majority too, or an old leader could return old data.
 
-A bucket in S3 can't compare numbers. It can [refuse a write unless the object is still the one you read](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html), which it tells by a tag of the content. If B wrote first, A's late write is refused, because the object has changed. If A gets in first, B's write is refused, and B reads again. No token is compared, so an old leader's write still goes in while the object is unchanged.
+The other four leave the comparison to the application, or do it only for data that they store themselves. The Kubernetes client-go documentation says that it “does not guarantee that only one client is acting as a leader (a.k.a. fencing)”. A [controller](/systems/kubernetes/controllers) elected with it has to send a token to its database itself, such as the Lease's `leaseTransitions`, read while the Lease still named the controller as holder.
 
-This guards one object. To change several, write them under new names, then replace the one object that lists which of them count.
+Amazon S3 can't compare numbers. It can [reject a write unless the object is still the one that was read](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html), which it checks by a tag of the content. If two leaders read the same version, the first write is accepted. The second is rejected because the object has changed, and its leader has to read again. No token is compared, so an old leader's write is still accepted while the object is unchanged.
+
+The check covers one object. To change several, write them under new names, then replace the one object that lists the current ones.
 
 <details>
 <summary>Timeouts and numbers in five systems</summary>
@@ -170,21 +180,21 @@ This guards one object. To change several, write them under new names, then repl
 <details>
 <summary>How the heartbeats were recorded</summary>
 
-The [sender](failure-detector-experiments/Sender.java) is a JVM (OpenJDK 21, Parallel GC, 2 GB heap) that schedules a UDP heartbeat every 100 ms. A [receiver](failure-detector-experiments/receiver.py) on the same machine, a cloud VM with 4 virtual CPUs, stamps each arrival. From minute 3 to minute 7, two more threads in the JVM allocate memory and between them keep about 1.6 GB of the 2 GB alive, so most collections are full ones. A heap with more room would pause less. Outside those minutes the longest collection took about 17 ms.
+The [sender](failure-detector-experiments/Sender.java) is a JVM (OpenJDK 21, Parallel GC, 2 GB heap) that schedules a UDP heartbeat every 100 ms. A [receiver](failure-detector-experiments/receiver.py) on the same machine, a cloud VM with 4 virtual CPUs, stamps each arrival. From minute 3 to minute 7, two more threads in the JVM allocate memory and together keep about 1.6 GB of the 2 GB alive, so most collections are full ones. Outside those minutes the longest collection took about 17 ms.
 
-No heartbeat was lost, and the transit took 0.2 ms at the median and 12 ms at most, so nearly all of each silence was made in the sender. Heartbeats that a pause held up are sent straight after it, which makes the short gaps in the second figure. The 577 ms silence contains a collection that the JVM's own log puts at 491 ms.
+No heartbeat was lost, and the transit took 0.2 ms at the median and 12 ms at most, so nearly all of each silence arose in the sender. The short gaps in the second figure are heartbeats that were sent straight after the pause that delayed them. The 577 ms silence contains a collection that the JVM's own log puts at 491 ms.
 
-The page shows the first of three runs, which differ in the seed of the workload. A detector is judged on the 4,999 gaps after its window has filled.
+The figures show the first of three runs, which differ in the seed of the workload. The adaptive detector is evaluated on the 4,999 gaps after its window has filled.
 
 | | Run 1 | Run 2 | Run 3 |
 | --- | --- | --- | --- |
 | Longest silence | 577 ms | 342 ms | 336 ms |
 | False alarms, fixed 300 ms | 4 | 4 | 2 |
 | False alarms, Φ = 8 | 14 | 20 | 20 |
-| False alarms, Φ = 8 and a spread of 50 ms or more | 1 | 0 | 0 |
+| False alarms, Φ = 8 and a standard deviation of 50 ms or more | 1 | 0 | 0 |
 
-This is one machine and one kind of pause. A real network adds delays and losses of its own.
+These runs cover one machine and one kind of pause. A real network adds delays and losses.
 
-[Trace files](failure-detector-experiments/traces/run1.csv.gz), [replay](failure-detector-experiments/analyze.mjs), [the listings' tests](failure-detector-experiments/test_accrual.py) and [every order of the late writes](failure-detector-experiments/test_store.py), with the SQL run on SQLite, and [the transactions](failure-detector-experiments/test_fence_pg.sh) on PostgreSQL 16.
+The files are the [trace](failure-detector-experiments/traces/run1.csv.gz), the [replay](failure-detector-experiments/analyze.mjs), the [listings' tests](failure-detector-experiments/test_accrual.py), [every order of the late writes](failure-detector-experiments/test_store.py) with the SQL run on SQLite, and [the transactions](failure-detector-experiments/test_fence_pg.sh) on PostgreSQL 16.
 
 </details>

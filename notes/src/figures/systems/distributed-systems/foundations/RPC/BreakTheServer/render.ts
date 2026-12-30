@@ -33,7 +33,7 @@ const WHERE: Record<Kind, string> = {
   begin: "before the transaction begins",
   check: "before it looks for the id",
   pay: "before the payment",
-  note: "before the id is saved",
+  note: "before the record is saved",
   commit: "before the commit",
   return: "before the reply",
 };
@@ -85,7 +85,7 @@ function serverWork(out: string[], a: Attempt, i: number, nth: string, top: numb
   }
   if (crash) {
     buttons.push(cut(i, a.fault, SERVER, y - 13, true, `Cut the server's power ${WHERE[crash]}, ${nth} request`));
-    out.push(text(SERVER + 16, y - 3, a.lost ? `power cut, ${a.lost === "undone" ? `ana: ${a.balance}` : "note gone"}` : "power cut", "dead"));
+    out.push(text(SERVER + 16, y - 3, a.lost ? `power cut, ${a.lost === "undone" ? `ana: ${a.balance}` : "record lost"}` : "power cut", "dead"));
     out.push(line(SERVER, y - 4, SERVER, y + 24, "down"), ...buttons);
     return y - 4;
   }
@@ -99,22 +99,25 @@ export function verdictHtml(r: Run): string {
   const v = judge(r);
   const left = `Ana had ${START} and has <b>${r.balance}</b>.`;
   const says = {
-    once: "Paid once, and the client knows it.",
+    once: "Paid once, and the client was told so.",
     twice: "Ana paid twice.",
-    false: "The client was told that Ana paid. She didn’t.",
-    "unsure-paid": "The client gave up. Ana did pay, and it can’t tell.",
-    "unsure-not": "The client gave up. Ana didn’t pay, and it can’t tell.",
+    false: "The client was told that Ana paid, but she didn’t.",
+    "unsure-paid": "The client gave up and can’t tell whether Ana paid. She did.",
+    "unsure-not": "The client gave up and can’t tell whether Ana paid. She didn’t.",
     "unsure-twice": `The client gave up, and Ana paid ${(START - r.balance) / AMOUNT} times.`,
   }[v];
   return `<b class="${broken(v) ? "bad" : ""}">${says}</b> ${v === "false" ? `She still has <b>${r.balance}</b>.` : left}`;
 }
 
-export const OPENING: { server: number; faults: Fault[] } = { server: 0, faults: ["request"] };
+/** The first server after a lost reply, which makes Ana pay twice. */
+export const OPENING: { server: number; faults: Fault[] } = { server: 0, faults: ["reply"] };
+/** Whether some schedule breaks the server; the test checks it against the recorded runs. */
+export const FAILS = [true, true, true, true, false];
 
-export function tabsHtml(server: number, done: ReadonlySet<number>): string {
+export function tabsHtml(server: number): string {
   return SERVERS.map(
     (s, i) =>
-      `<button type="button" data-server="${i}" aria-pressed="${i === server}"${done.has(i) ? ' class="fell"' : ""}><span class="no">${i + 1}</span> <span class="name">${s.name}</span> <span class="state">${done.has(i) ? "broken" : "&nbsp;"}</span></button>`,
+      `<button type="button" data-server="${i}" aria-pressed="${i === server}"${FAILS[i] ? ' class="fell"' : ""}><span class="no">${i + 1}</span> <span class="name">${s.name}</span> <span class="state">${FAILS[i] ? "can fail" : "never failed"}</span></button>`,
   ).join("");
 }
 export { SENDS };
