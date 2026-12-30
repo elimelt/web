@@ -18,18 +18,23 @@ FRONT = re.compile(r"^---\n(.*?)\n---\n", re.S)
 LINK = re.compile(r"\[\[([^\]|#]+)|\]\(/([^)#\s]+)")
 
 
-def main(content, out):
+def site(content):
+    """The text of every note, and a table from each name or alias to its note."""
     content = Path(content)
-    ids = json.loads((HERE / "csls-hubs.json").read_text())["ids"]
-    row = {name: i for i, name in enumerate(ids)}
     text = {str(p.relative_to(content).with_suffix("")): p.read_text() for p in content.rglob("*.md*") if p.suffix in (".md", ".mdx")}
-
     names = {name.lower(): name for name in text}
     for name, t in text.items():
         front = FRONT.match(t)
         block = re.search(r"^aliases:\n((?:\s+- .*\n?)+)", front[1] + "\n", re.M) if front else None
         for alias in re.findall(r"- (.*)", block[1]) if block else []:
             names.setdefault(alias.strip().strip("\"'").strip("/").lower(), name)
+    return text, names
+
+
+def main(content, out):
+    text, names = site(content)
+    ids = json.loads((HERE / "csls-hubs.json").read_text())["ids"]
+    row = {name: i for i, name in enumerate(ids)}
 
     links = set()
     for name in ids:

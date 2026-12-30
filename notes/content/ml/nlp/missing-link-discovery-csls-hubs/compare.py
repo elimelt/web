@@ -150,6 +150,10 @@ def main(content, model):
     for a, b in json.loads((HERE / "links.json").read_text()):
         A[a, b] = A[b, a] = True  # a link in either direction joins the pair
     A = A[np.ix_(keep, keep)]
+    P = np.zeros((total, total), bool)
+    for a, b in json.loads((HERE / "proposed.json").read_text()):
+        P[a, b] = P[b, a] = True  # first linked on the program's word
+    P = P[np.ix_(keep, keep)] & A
     has = np.flatnonzero(A.any(1))
     everyone = np.argsort(-(S.sum(1) - S.diagonal()), kind="stable")[:5]
     texts, bare = ([opening(text[name], links) for name in ids] for links in (True, False))
@@ -157,6 +161,8 @@ def main(content, model):
     T, W = encoded(texts, Path(model)), words(same)
 
     results = {"notes": n, "notes_with_links": len(has), "linked_pairs": int(A.sum() // 2), "k": K, "chance": round(K / (n - 1), 3)}
+    # Pairs that stay two clicks apart, through a third note, without their own link.
+    results["linked_pairs_sharing_a_neighbour"] = int((A & (A.astype(int) @ A.astype(int) > 0)).sum() // 2)
     results["closest_to_all_hashed"] = [[ids[i], round(S[i].sum() / (n - 1), 3)] for i in everyone]
 
     def share(M):
@@ -213,6 +219,16 @@ def main(content, model):
             ("rarity over plain words", ("words", "cosine"), "words, not weighted by rarity"),
             ("mean taken away over csls, hashed", "hashed, mean vector taken away", ("hashed", "csls")),
         )
+    }
+    # The table again without the pairs that the program is known to have proposed.
+    own = A & ~P
+    some = np.flatnonzero(own.any(1))
+    mine = {k: np.array([own[i, [j for j, _ in lists[" ".join(k)][i]]].sum() / own[i].sum() for i in some]) for k in list(found)[:6]}
+    results["without the program's pairs"] = {
+        "pairs_left_out": int(P.sum() // 2),
+        "recall_at_10": {" ".join(k): round(f.mean(), 3) for k, f in mine.items()},
+        "words over encoder": gain(mine["words", "cosine"], mine["encoder", "cosine"]),
+        "words over encoder with csls": gain(mine["words", "cosine"], mine["encoder", "csls"]),
     }
     (HERE / "results.json").write_text(json.dumps(results, indent=1) + "\n")
     linked = [[int(j) for j in np.flatnonzero(A[i])] for i in range(n)]

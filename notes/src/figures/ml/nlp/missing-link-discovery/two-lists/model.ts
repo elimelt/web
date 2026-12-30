@@ -20,6 +20,8 @@ export interface Row {
 
 export const IDS: string[] = data.ids;
 export const TITLES: string[] = data.titles;
+/** For each note, the notes it is linked with, whichever of the two holds the link. */
+export const LINKED: number[][] = data.linked;
 export const N = IDS.length;
 export const K = 10;
 
@@ -40,7 +42,7 @@ export function listedBy(vectors: Vectors, score: Score): number[][] {
 
 export function rows(note: number, vectors: Vectors, score: Score): Row[] {
   const by = listedBy(vectors, score);
-  return lists[`${vectors} ${score}`][note].map(([j, back]) => ({ note: j, back, listedBy: by[j], linked: data.linked[note].includes(j) }));
+  return lists[`${vectors} ${score}`][note].map(([j, back]) => ({ note: j, back, listedBy: by[j], linked: LINKED[note].includes(j) }));
 }
 
 export interface Folder {

@@ -34,12 +34,12 @@ export const CASES: Case[] = [
   {
     from: "Stragglers",
     at: "/systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload",
-    before: "… and a ",
+    before: "MapReduce copies whatever is still running near the end of a job … and a ",
     phrase: "task",
     after: " counts as done when either execution finishes.",
     ...MAPREDUCE,
     ok: { phrase: false, note: true, place: true },
-    why: "Nobody would guess where “task” leads. The same paragraph begins with the word “MapReduce”, which says it.",
+    why: "Nobody would guess where “task” leads. “MapReduce”, at the start, says it.",
   },
   {
     from: "Threads",

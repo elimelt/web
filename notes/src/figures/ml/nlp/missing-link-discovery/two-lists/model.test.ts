@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { IDS, K, N, START, listedBy, nearest, rows } from "./model.ts";
+import { IDS, K, LINKED, N, START, listedBy, nearest, rows } from "./model.ts";
 
 const folder = new URL("../../../../../../content/ml/nlp/missing-link-discovery-csls-hubs/", import.meta.url);
 const read = (name: string) => JSON.parse(readFileSync(new URL(name, folder), "utf8"));
@@ -93,4 +93,20 @@ test("what the text says about Quartus", () => {
   assert.equal(encoded[0].note, verilog);
   assert.deepEqual([encoded[2].note, encoded[2].linked], [at("hardware/gpu-architecture"), false]);
   assert.ok(encoded.every((r) => r.note !== training && r.note !== byWords[0].note));
+});
+
+test("what the text says about the program's own pairs", () => {
+  const results = read("results.json");
+  const at = read("csls-hubs.json").ids.map((id: string) => IDS.indexOf(id));
+  const linked = (a: number, b: number) => a >= 0 && b >= 0 && LINKED[a].includes(b);
+  const proposed = read("proposed.json").filter(([a, b]: [number, number]) => linked(at[a], at[b]));
+  const without = results["without the program's pairs"];
+  assert.deepEqual([proposed.length, without.pairs_left_out], [73, 73]);
+  assert.deepEqual([results.differences["words over encoder"].points, without["words over encoder"].points], [3.1, 3.9]);
+
+  // Linked pairs that a third note joins as well.
+  let near = 0;
+  LINKED.forEach((of, a) => of.forEach((b) => (near += Number(a < b && of.some((c) => c !== b && LINKED[c].includes(b))))));
+  assert.equal(near, results.linked_pairs_sharing_a_neighbour);
+  assert.equal(Math.round((100 * near) / results.linked_pairs), 79);
 });

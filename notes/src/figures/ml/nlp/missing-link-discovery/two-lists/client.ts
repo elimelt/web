@@ -30,7 +30,7 @@ define("missing-two-lists", (root) => {
   };
 
   const name = part(root, "name");
-  const hint = "Point at a mark for its name.";
+  const hint = "Point at a mark, or tap it, for its name.";
   const say = (event: PointerEvent) => {
     const strip = (event.target as Element).closest<HTMLElement>(".tl-strip");
     if (!strip) return;
