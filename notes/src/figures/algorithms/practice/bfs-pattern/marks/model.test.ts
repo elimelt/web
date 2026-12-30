@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { PUZZLES, best, search } from "./model.ts";
+import { PUZZLES, best, enough, search } from "./model.ts";
 
 const folder = new URL("../../../../../../content/algorithms/practice/bfs-pattern-experiments/", import.meta.url);
 interface Reference {
@@ -26,4 +26,8 @@ for (const p of PUZZLES) {
 test("which choices the text calls right and wrong", () => {
   const verdicts = PUZZLES.map((p) => p.choices.map((_, i) => search(p, i).steps === best(p)));
   assert.deepEqual(verdicts, [[false, false, true], [false, true, true], [false, true, true]]);
+  for (const p of PUZZLES) {
+    const totals = p.choices.map((_, i) => search(p, i).total);
+    assert.ok(totals.slice(enough(p) + 1).every((n) => n > totals[enough(p)]));
+  }
 });

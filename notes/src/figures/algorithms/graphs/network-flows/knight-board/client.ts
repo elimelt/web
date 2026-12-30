@@ -1,7 +1,7 @@
 // Browser side: a click places a knight on a safe cell or takes one away.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { BEST, attackers } from "./model.ts";
+import { CELLS, attackers, dark } from "./model.ts";
 import { OPENING, boardSvg, noteHtml, pairsHtml, type View } from "./render.ts";
 
 define("knight-board", (root) => {
@@ -46,8 +46,8 @@ define("knight-board", (root) => {
   });
   return {
     apply(state) {
-      if (state === "pairs") view = { ...view, pairs: true, refused: null };
-      if (state === "best") view = { knights: BEST, pairs: true, refused: null };
+      if (state === "dark") view = { knights: CELLS.filter(dark), pairs: false, refused: null };
+      if (state === "best") view = OPENING;
       draw();
     },
   };

@@ -2,21 +2,21 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { U } from "./draw.ts";
-import { EXIT, WAYS, ahead, same, search, step, type Direction, type State } from "./model.ts";
-import { FIRST, mazeSvg, statusHtml } from "./walk.ts";
+import { EXIT, WAYS, ahead, same, step, type Direction, type State } from "./model.ts";
+import { FIRST, ROUTE, howText, mazeSvg, statusHtml } from "./walk.ts";
 
 define("key-maze", (root) => {
   const maze = part(root, "maze");
   const svg = root.querySelector("svg")!;
   const again = part<HTMLButtonElement>(root, "again");
-  let route: State[] = [FIRST];
+  let route: State[] = [...ROUTE];
   const over = () => same(route.at(-1)!.cell, EXIT);
 
   const draw = () => {
     svg.innerHTML = mazeSvg(route);
     part(root, "status").innerHTML = statusHtml(route);
     again.disabled = route.length === 1;
-    part(root, "how").style.visibility = over() ? "hidden" : "";
+    part(root, "how").textContent = howText(route);
   };
   const restart = () => {
     route = [FIRST];
@@ -55,8 +55,7 @@ define("key-maze", (root) => {
   draw();
   return {
     apply(which) {
-      route = which === "18" ? search("cell, key").route! : [FIRST];
-      route = [...route];
+      route = which === "18" ? [...ROUTE] : [FIRST];
       draw();
     },
   };

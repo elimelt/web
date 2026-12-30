@@ -9,7 +9,7 @@ define("flow-squeeze", (root) => {
   const scene = part(root, "scene");
   const back = root.dataset.back === "true";
   const begin = (root.dataset.pushes ?? "").split(" ").filter(Boolean);
-  let view = opening(begin, "", back);
+  let view = opening(begin, root.dataset.cut ?? "", back);
 
   const draw = () => {
     const held = document.activeElement;
@@ -29,7 +29,7 @@ define("flow-squeeze", (root) => {
       view.inside = got.includes("t") ? null : got;
     }
     const names = visited(path).map((d) => `<i>${d}</i>`).join(" ");
-    view.note = `${amount} more along ${names}. ${stuckNote(view.flow, back, view.inside)}`;
+    view.note = `Sent ${amount} more along ${names}. ${stuckNote(view.flow, back, view.inside)}`;
   };
 
   const onArrow = (i: number) => {
@@ -45,7 +45,7 @@ define("flow-squeeze", (root) => {
       if (step) view.path = [];
     }
     if (!step) {
-      if (!view.path.length) view.note = reached(view.flow, back).includes("t") ? "A path has to begin at <i>s</i>." : `Nothing more goes through. ${value(view.flow)} sent.`;
+      if (!view.path.length) view.note = reached(view.flow, back).includes("t") ? "A path has to start at <i>s</i>." : `No path to <i>t</i> is left. ${value(view.flow)} sent.`;
       return;
     }
     view.path = [...view.path, step];

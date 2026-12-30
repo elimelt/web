@@ -47,7 +47,7 @@ export const PUZZLES: readonly Puzzle[] = [
     text: "Pick up both flags.",
     unit: "steps",
     rows: FLAGS,
-    choices: [alone, { label: "how many flags you have", mark: (s) => `${s.got.length}` }, { label: "which flags you have", mark: (s) => s.got.join(" ") }],
+    choices: [alone, { label: "the number of flags collected", mark: (s) => `${s.got.length}` }, { label: "the set of flags collected", mark: (s) => s.got.join(" ") }],
     moves: (s) =>
       around(s.cell)
         .filter((c) => at(FLAGS, c))
@@ -56,10 +56,10 @@ export const PUZZLES: readonly Puzzle[] = [
   },
   {
     id: "walls",
-    text: "Get out. You may break up to two walls.",
+    text: "Reach the exit, breaking at most two walls.",
     unit: "steps",
     rows: WALLS,
-    choices: [alone, { label: "how many walls you may still break", mark: (s) => `${2 - s.got.length}` }, { label: "which walls you have broken", mark: (s) => s.got.join(" ") }],
+    choices: [alone, { label: "the number of walls that may still be broken", mark: (s) => `${2 - s.got.length}` }, { label: "the set of walls broken", mark: (s) => s.got.join(" ") }],
     moves: (s) =>
       around(s.cell)
         .filter((c) => at(WALLS, c) && (at(WALLS, c) !== "#" || s.got.includes(name(c)) || s.got.length < 2))
@@ -68,7 +68,7 @@ export const PUZZLES: readonly Puzzle[] = [
   },
   {
     id: "bridges",
-    text: "Get out. You can step onto a bridge only at minutes 3, 6, 9 and so on. A step takes a minute, and so does waiting.",
+    text: "Reach the exit. A bridge can be entered only at minutes 3, 6, 9 and so on. A step takes a minute, and so does waiting.",
     unit: "minutes",
     rows: BRIDGES,
     choices: [alone, { label: "the minute modulo 3", mark: (s) => `${s.minute % 3}` }, { label: "the minute", mark: (s) => `${s.minute}` }],
@@ -106,3 +106,6 @@ export function search(p: Puzzle, choice: number): Result {
 
 /** The fewest steps: the last choice marks the whole state, so it can't go wrong. */
 export const best = (p: Puzzle): number => search(p, p.choices.length - 1).steps!;
+
+/** The choice shown first: the first that gives the fewest steps. Later ones make more vertices. */
+export const enough = (p: Puzzle): number => p.choices.findIndex((_, i) => search(p, i).steps === best(p));

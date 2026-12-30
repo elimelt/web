@@ -1,11 +1,10 @@
 // Markup for the six dots: the drawing, one row per line in the order drawn,
 // and the subtraction that the last row leaves.
 
-import { BUDGET, DOTS, START, ledger, neighbours, totals, type Line } from "./model.ts";
+import { DOTS, START, ledger, neighbours, totals, type Line } from "./model.ts";
 
 export const AT: Record<string, [number, number]> = { a: [58, 34], b: [28, 138], c: [128, 202], d: [178, 26], e: [292, 76], f: [258, 190] };
 const R = 13;
-const WORDS = ["no", "one", "two", "three", "four", "five"];
 const s = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const name = (l: Line) => `${l[0]}–${l[1]}`;
 
@@ -24,7 +23,7 @@ export const linesSvg = (lines: Line[]): string =>
 
 export function dotLabel(lines: Line[], dot: string): string {
   const to = neighbours(lines, dot);
-  return `Dot ${dot}, ${to.length ? `lines to ${to.join(", ")}` : "no lines"}`;
+  return `Vertex ${dot}, ${to.length ? `edges to ${to.join(", ")}` : "no edges"}`;
 }
 
 const dots = (lines: Line[]) =>
@@ -34,36 +33,29 @@ const dots = (lines: Line[]) =>
 
 export function verdict(lines: Line[]): string {
   const { pieces, closers } = totals(lines);
-  const used = lines.length;
-  if (pieces === 1 && closers) return `All connected, and a loop, but that took ${used} lines.`;
-  const state = closers
-    ? `There is a loop, but the dots are in ${pieces} pieces.`
-    : pieces === 1
-      ? "All connected, but there is no loop."
-      : `${pieces} pieces and no loop.`;
-  if (used < BUDGET) return `${state} ${s(BUDGET - used, "line").replace(/^\d/, (n) => WORDS[+n].replace(/^./, (c) => c.toUpperCase()))} left.`;
-  return used > BUDGET ? `${state} That is ${WORDS[used - BUDGET] ?? used - BUDGET} too many already.` : state;
+  if (pieces === 1) return closers ? "The graph is connected and has a cycle, so it is not a tree." : "The graph is connected and has no cycle, so it is a tree.";
+  return closers ? `The graph has a cycle and ${pieces} components, so it is not a tree.` : `The graph has no cycle and ${pieces} components, so it is a forest.`;
 }
 
 export function rows(lines: Line[]): string {
   const row = (cls: string, head: string, what: string, p: number, r: number) => `<tr class="${cls}"><th scope="row">${head}</th><td>${what}</td><td class="tk-n tk-p">${p}</td><td class="tk-n tk-r">${r}</td></tr>`;
   return (
-    row("tk-none", "", "no lines yet", DOTS.length, 0) +
+    row("tk-none", "", "no edges", DOTS.length, 0) +
     ledger(lines)
-      .map((x) => row(x.joins ? "tk-join" : "tk-close", name(x.line), x.joins ? "joins two pieces" : "closes a loop", x.pieces, x.closers))
+      .map((x) => row(x.joins ? "tk-join" : "tk-close", name(x.line), x.joins ? "joining" : "closing", x.pieces, x.closers))
       .join("")
   );
 }
 
 export function sum(lines: Line[]): string {
   const { pieces, closers } = totals(lines);
-  return `${s(DOTS.length, "dot")} − ${s(lines.length, "line")} = ${s(pieces, "piece")} − ${s(closers, "closer")}`;
+  return `${DOTS.length} − ${lines.length} = ${s(pieces, "component")} − ${s(closers, "closing edge")}`;
 }
 
 export function render(lines: Line[] = START): string {
-  return `<div class="tk-draw"><svg viewBox="0 0 320 226" role="group" aria-label="Six dots and the lines between them"><g data-part="lines">${linesSvg(lines)}</g><line class="tk-rubber" data-part="rubber" visibility="hidden"/>${dots(lines)}</svg>
-<p class="tk-hint">Pick two dots to draw a line, or to remove it.</p></div>
-<div class="tk-count"><table><thead><tr><th scope="col">Line</th><td></td><th scope="col" class="tk-n">Pieces</th><th scope="col" class="tk-n">Closers</th></tr></thead><tbody data-part="rows">${rows(lines)}</tbody></table>
+  return `<div class="tk-draw"><svg viewBox="0 0 320 226" role="group" aria-label="Six vertices and the edges between them"><g data-part="lines">${linesSvg(lines)}</g><line class="tk-rubber" data-part="rubber" visibility="hidden"/>${dots(lines)}</svg>
+<p class="tk-hint">Select two vertices to add or remove an edge.</p></div>
+<div class="tk-count"><table><thead><tr><th scope="col">Edge</th><td></td><th scope="col" class="tk-n">Components</th><th scope="col" class="tk-n">Closing edges</th></tr></thead><tbody data-part="rows">${rows(lines)}</tbody></table>
 <p class="tk-sum" data-part="sum">${sum(lines)}</p></div>
 <p class="tk-verdict" data-part="verdict" aria-live="polite">${verdict(lines)}</p>`;
 }

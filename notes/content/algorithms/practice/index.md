@@ -9,25 +9,25 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "How the wording of a problem points to an algorithm. Two patterns with tested code and the cases where they fail, and a table of where to look for the others."
+description: "Which algorithm the wording of a problem points to, with links to the notes on each. Two patterns are covered here with tested code: sliding windows, and breadth-first search on a state graph."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-In an interview or a contest the hard part is often to see which algorithm a problem is asking for. Its wording usually tells you.
+The wording of an interview or contest problem usually indicates which algorithm solves it. The table lists common wordings and the note for each.
 
-| If the problem asks for | Look at |
+| The problem asks for | Note |
 | --- | --- |
 | the fewest moves, steps or turns to get from one state to another | **[[algorithms/practice/bfs-pattern\|Breadth-first search pattern]]** |
-| the longest or shortest stretch of an array or a string | **[[algorithms/practice/sliding-window\|Sliding window pattern]]** |
+| the longest or shortest run of consecutive elements in an array or a string | **[[algorithms/practice/sliding-window\|Sliding window pattern]]** |
 | the best total under a limit, or the number of ways | **[[algorithms/design-techniques/dynamic-programming\|Dynamic programming]]** |
 | meetings, bookings or ranges that overlap | **[[reference/cheatsheets/algorithms/intervals\|Intervals cheatsheet]]** |
 | the kth smallest, or the first value that passes a test | **[[reference/cheatsheets/algorithms/divide-and-conquer\|Divide and conquer cheatsheet]]** |
-| an order that respects what depends on what | **[[algorithms/graphs/DAGs\|DAGs]]** |
-| which things are connected, while links keep coming in | **[[algorithms/graphs/connected-components\|Connected components]]**, for union-find |
+| an order that respects dependencies | **[[algorithms/graphs/DAGs\|DAGs]]** |
+| which vertices are connected, while edges are being added | **[[algorithms/graphs/connected-components\|Connected components]]**, for union-find |
 
-The first two rows are the notes of this section. Both spend their time on what goes wrong, since the code itself is short.
+## Patterns
 
-- **[[algorithms/practice/sliding-window|Sliding window pattern]]**. Two pointers that only move forward. You judge nine problems, five of which the usual loop gets wrong, and see what to do about those. It needs no other note first, so take this one if you only have time for one.
-- **[[algorithms/practice/bfs-pattern|Breadth-first search pattern]]**. How to turn a puzzle into a graph. In a maze with a locked door, marking *where you are* isn't enough: *whether you have the key* matters too. After that, one function solves the maze, the 8-puzzle and a maze with walls you can break. Read **[[algorithms/graphs/BFS|Breadth-first search]]** first.
+- **[[algorithms/practice/sliding-window|Sliding window pattern]]**: two pointers that only move forward, the conditions under which they give the correct answer, and other methods for the five of nine example problems on which they fail.
+- **[[algorithms/practice/bfs-pattern|Breadth-first search pattern]]**: modeling a puzzle as a state graph, and what a vertex has to contain. One search function solves a maze with a locked door, a maze with breakable walls and the 8-puzzle. Read **[[algorithms/graphs/BFS|Breadth-first search]]** first.

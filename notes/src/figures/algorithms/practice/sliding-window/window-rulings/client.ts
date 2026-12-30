@@ -27,10 +27,10 @@ define("window-rulings", (root) => {
     field.addEventListener("input", draw);
   }
   return {
-    /** "average" opens that problem, without ruling on it for the reader. */
+    /** "average" opens the windows of that problem. */
     apply(id) {
       shown = root.querySelector<HTMLElement>(`[data-id="${id}"]`);
-      shown?.classList.add("wr-open");
+      if (shown) shown.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked = true;
     },
     target: () => shown,
   };

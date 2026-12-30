@@ -18,7 +18,7 @@ const steps = (n: number): string => `${n} ${n === 1 ? "step" : "steps"}`;
 
 function describe(f: Forest): string {
   const links = [...DOTS].flatMap((c, i) => (f[i] === i ? [] : [`${c} under ${DOTS[f[i]]}`]));
-  return links.length ? links.join(", ") : "Eight separate dots";
+  return links.length ? links.join(", ") : "Eight single vertices";
 }
 
 export type Places = { x: number; y: number }[];
@@ -56,8 +56,8 @@ export function setsHtml(s: State, chosen: number | null, live: boolean): string
 
 export function hintText(s: State, chosen: number | null): string {
   if (sets(s).length === 1) return "All eight are in one set.";
-  if (chosen === null) return "Which set goes first?";
-  return `First ${spell(sets(s).find((set) => set.includes(chosen))!)}, and second?`;
+  if (chosen === null) return "Select the first set of a merge.";
+  return `First set: ${spell(sets(s).find((set) => set.includes(chosen))!)}. Select the second set.`;
 }
 
 function side(rule: Rule, s: State): string {
@@ -70,5 +70,5 @@ export function render(): string {
   return `<div class="tr-row"><div class="tr-sets" data-part="sets">${setsHtml(s, null, false)}</div><button type="button" class="tr-again" data-part="again" disabled>Start over</button></div>
 <p class="tr-hint" data-part="hint" aria-live="polite">${hintText(s, null)}</p>
 <div class="tr-sides">${side("first", s)}${side("smaller", s)}</div>
-<p class="tr-key"><span class="tr-swatch"></span>one step farther from its name since the last merge</p>`;
+<p class="tr-key"><span class="tr-swatch"></span>moved one step farther from its root in the last merge</p>`;
 }
