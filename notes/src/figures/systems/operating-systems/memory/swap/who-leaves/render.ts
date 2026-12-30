@@ -24,13 +24,19 @@ function bar(parts: [Kind, number][], cls = ""): string {
   return `<div class="wl-bar ${cls}">${items}</div>`;
 }
 
+/** The parts were measured one after another, and add up to as much as 131 MB. Drawn, they stay inside the frame. */
+function fit(parts: [Kind, number][]): [Kind, number][] {
+  const sum = parts.reduce((all, [, mb]) => all + mb, 0);
+  return sum > ROOM ? parts.map(([kind, mb]) => [kind, (mb * ROOM) / sum]) : parts;
+}
+
 const row = (name: string, body: string, note = ""): string => `<div class="wl-row"><p>${name}${note && ` <span>${note}</span>`}</p>${body}</div>`;
 
 export function barsHtml(s: State): string {
   const r = run(s);
   const all = row("The program", bar([["code", CODE], ["busy", s.busy], ["idle", s.idle]]), `${size(s)} MB`);
   if (r.killed) return `${all}${row("In memory", `<div class="wl-bar wl-frame"></div>`, "killed")}${row("Not in memory", `<div class="wl-bar"></div>`)}`;
-  const memory = row("In memory", `<div class="wl-bar wl-frame">${bar([["code", r.code], ["busy", r.busy], ["idle", r.idle], ["pool", r.pool]])}</div>`, r.pool ? `${r.pool} MB of it packed pages` : "");
+  const memory = row("In memory", `<div class="wl-bar wl-frame">${bar(fit([["code", r.code], ["busy", r.busy], ["idle", r.idle], ["pool", r.pool]]))}</div>`, r.pool ? `${r.pool} MB of it packed pages` : "");
   const out: [Kind, number][] = [["code", CODE - r.code], ["busy", s.busy - r.busy], ["idle", s.idle - r.idle]];
   // Pages of code are dropped, not packed. The pool can hold copies of pages that came back, so no MB where all are packed.
   const gone = s.busy + s.idle - r.busy - r.idle;
@@ -68,7 +74,7 @@ export function label(s: State): string {
 }
 
 const slider = (name: string, text: string, value: number, min: number): string =>
-  `<label class="wl-slide"><span>${text} <output data-part="${name}-out">${value} MB</output></span><input type="range" name="${name}" min="${min}" max="${MOST}" step="24" value="${value}" disabled></label>`;
+  `<label class="wl-slide"><span>${text} <output data-part="${name}-out">${value} MB</output></span><input type="range" name="${name}" min="${min}" max="${MOST}" step="24" value="${value}" aria-label="${text}, in MB" disabled></label>`;
 
 export function render(): string {
   const s = START;

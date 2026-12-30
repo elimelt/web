@@ -34,5 +34,5 @@ export function render(): string {
   return `<label><span>Names the kernel has dropped, oldest first</span><input type="range" name="step" min="0" max="${STEPS}" step="1" value="${START}" disabled></label>
 <p class="np-say" data-part="say" aria-live="polite">${said(START)}</p>
 <div class="np-pages" data-part="pages" aria-hidden="true">${tiles(START)}</div>
-<p class="np-key"><i class="np-k-old"></i> looked up once <i class="np-k-stays"></i> still in use at the end <i></i> empty place</p>`;
+<p class="np-key"><span><i class="np-k-old"></i>looked up once</span> <span><i class="np-k-stays"></i>still in use at the end</span> <span><i></i>empty place</span></p>`;
 }

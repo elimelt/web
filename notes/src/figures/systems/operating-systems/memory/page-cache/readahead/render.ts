@@ -76,7 +76,7 @@ export function render(): string {
   const ticks = [0, 32, 64, 96, 128].map((b) => `<span style="--from:${b}">${b}</span>`).join("");
   return `<label class="ask">Blocks to read, in order <input type="text" data-part="reads" value="${OPENS}" spellcheck="false" autocomplete="off" inputmode="text" maxlength="400" disabled></label>
 <div class="add"><button type="button" data-part="next" disabled>read the next block</button><button type="button" data-part="marked" disabled>read the marked block</button><button type="button" data-part="clear" disabled>clear</button></div>
-<p class="swatches" aria-hidden="true"><span class="k read"></span>read <span class="k got"></span>fetched from the disk now <span class="k had"></span>in memory already <span class="k mark"></span>marked</p>
+<p class="swatches" aria-hidden="true"><span><i class="k read"></i>read</span><span><i class="k got"></i>fetched from the disk now</span><span><i class="k had"></i>in memory already</span><span><i class="k mark"></i>marked</span></p>
 <ol data-part="rows">${rowsHtml(t)}</ol>
 <div class="ticks" aria-hidden="true"><span></span><div>${ticks}</div><span></span></div>
 <p class="sum" data-part="sum" aria-live="polite">${sumHtml(t)}</p>`;
