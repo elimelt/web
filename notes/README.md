@@ -25,14 +25,13 @@ npm run build                               # the whole site into public/, about
 pull request's preview run. In order:
 
 1. `scripts/catalog.py check` holds tags, categories and links to `.notes/taxonomy.yml`.
-2. `scripts/legacy.mjs` wraps the figures of the old site that notes still use.
-3. `npm test`.
-4. `astro build` makes the pages. `astro.config.mjs` and `src/site/` hold what
+2. `npm test`.
+3. `astro build` makes the pages. `astro.config.mjs` and `src/site/` hold what
    is particular to these notes: addresses, `[[links]]`, callouts, notebooks.
-5. `scripts/after.mjs` writes the redirects from old addresses (frontmatter
+4. `scripts/after.mjs` writes the redirects from old addresses (frontmatter
    `aliases`, `.notes/legacy-tags.txt`, `.notes/retired-tags.txt`, and pages of
    the first site in `docs/`), the notes' sources and the search index.
-6. `scripts/check-output.mjs` reads the result back. It fails on a link or
+5. `scripts/check-output.mjs` reads the result back. It fails on a link or
    heading that leads nowhere, on a changed `date`, `updated` or alias
    (`.notes/before.json`), and on any address the site has ever had that no
    longer answers (`.notes/addresses.txt`).
@@ -96,9 +95,9 @@ A figure lives with its note's path in `src/figures/<path>/<name>/`:
 `src/figures/ml/serving-systems/prefix-caching/` has five. Use the colours in
 `src/styles/note.css`, which have dark values.
 
-Notes that aren't rewritten yet use figures of the old site, in
-`quartz-site/plugins/mdx/src/components/`. They run unchanged through
-`scripts/legacy.mjs`; new figures don't go there.
+The figures of the site before this one are kept in `quartz-site/plugins/mdx/`.
+No page uses them and the build doesn't read them. Some of the experiment scripts
+beside the notes still do, to check a figure's model or write its data.
 
 ## Getting around
 

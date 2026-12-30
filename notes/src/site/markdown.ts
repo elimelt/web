@@ -257,7 +257,7 @@ const own = (file: string): Map<string, string> => {
   return astroFiles(dir);
 };
 
-/** Imports each component a note uses: its own figures, then the shared parts, then the old site's figures. */
+/** Imports each component a note uses: its own figures, then the shared parts. */
 export function remarkComponents() {
   return (tree: Node, vfile: VFile) => {
     const file = noteFile(vfile);
@@ -272,9 +272,8 @@ export function remarkComponents() {
     if (!wanted.size) return;
     const mine = own(file);
     const shared = astroFiles(path.join(SRC, "components"));
-    const old = astroFiles(path.join(SRC, "legacy/generated"));
     for (const [name, node] of wanted) {
-      const from = mine.get(name) ?? shared.get(name) ?? old.get(name);
+      const from = mine.get(name) ?? shared.get(name);
       if (!from) {
         mistake(file, node, `<${name}> is neither in src/figures/${file.replace(/\.mdx$/, "")}/ nor a shared part`);
         continue;
