@@ -40,19 +40,19 @@ export function list(v: View, top: number): string {
 }
 
 export function verdict(v: View, next: string): string {
-  return v.rank === null ? `No open book votes for <em>${esc(next)}</em>.` : `<em>${esc(next)}</em> comes <strong>${ordinal(v.rank)}</strong>.`;
+  return v.rank === null ? `No counted book adds to the score of <em>${esc(next)}</em>.` : `<em>${esc(next)}</em> comes <strong>${ordinal(v.rank)}</strong>.`;
 }
 
-export const coverText = (covered: number, n: number): string => (covered === 0 ? `all ${n} books open` : `only the last ${n - covered === 1 ? "one" : n - covered} open`);
+export const coverText = (covered: number, n: number): string => (covered === 0 ? `all ${n} books counted` : `only the last ${n - covered === 1 ? "one" : n - covered} counted`);
 
 export function render(): string {
   const o = opening;
   const n = o.books.length;
   const tabs = READERS.map((r, k) => `<label><input type="radio" name="reader" value="${r.reader}"${k ? "" : " checked"} disabled><span>${esc(r.next)}</span></label>`).join("");
   return `<div class="bs-tabs" role="radiogroup" aria-label="Reader, by the book they liked next"><span>The next book:</span>${tabs}</div>
-<p class="bs-key">Each book is a spine, the oldest at the top left. <i></i> Blue is its vote for the next book.</p>
+<p class="bs-key">Each book is a spine, the oldest at the top left. <i></i> Blue is what it adds to the next book's score.</p>
 <div class="bs-shelf" data-part="shelf" role="group" aria-label="Books this reader liked, oldest first">${spines(o.books, o.forNext, false)}</div>
-<label class="bs-cover"><span>Cover from the oldest</span><input type="range" name="cover" min="0" max="${n - 1}" step="1" value="0" disabled><output name="open">${coverText(0, n)}</output></label>
+<label class="bs-cover"><span>Leave out the oldest</span><input type="range" name="cover" min="0" max="${n - 1}" step="1" value="0" disabled><output name="open">${coverText(0, n)}</output></label>
 <p class="bs-verdict" data-part="verdict" aria-live="polite">${verdict(o.view as View, READERS[0].next)}</p>
 <ol class="bs-list" data-part="list">${list(o.view as View, o.top)}</ol>`;
 }

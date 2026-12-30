@@ -15,7 +15,7 @@ test("pair and row groups answer what counting sessions answers", () => {
   }
 });
 
-test("a session and a book group really can't tell: equal values, different answers", () => {
+test("a session group and a book group cannot answer: equal values, different answers", () => {
   // Two worlds with the same group for each asked book taken alone, yet other counts.
   const world = (rows: string[]) => rows.map((r) => [...r].map((c) => c === "1"));
   const [together, apart] = [world(["11000", "00000"]), world(["10000", "01000"])];

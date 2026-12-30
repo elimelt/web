@@ -28,7 +28,7 @@ define("three-steps", (root) => {
   plot.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && press(e.target as Element)) e.preventDefault();
   });
-  // Pointing at a book shows its walks; leaving shows the winner's again.
+  // Pointing at a book shows its walks; leaving shows the top book's again.
   plot.addEventListener("pointerover", (e) => {
     if (e.pointerType !== "mouse") return;
     const b = (e.target as Element).closest<SVGGElement>("[data-book]");

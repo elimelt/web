@@ -66,7 +66,7 @@ define("book-shelf", (root) => {
       }
       enable(root);
     } catch {
-      part(root, "verdict").textContent = "The votes did not load, so this shows one recorded state.";
+      part(root, "verdict").textContent = "The data did not load, so this shows one recorded state.";
     }
   };
 
@@ -79,7 +79,7 @@ define("book-shelf", (root) => {
     // The slider follows only while the covered books are the oldest ones.
     const covered = w.length - n;
     const plain = w.every((x, k) => x === (k >= covered ? 1 : 0));
-    set(w, plain && n ? coverText(covered, w.length) : `${n} of ${w.length} open`, plain ? Math.min(covered, w.length - 1) : Number(slider.value));
+    set(w, plain && n ? coverText(covered, w.length) : `${n} of ${w.length} counted`, plain ? Math.min(covered, w.length - 1) : Number(slider.value));
   };
   box.addEventListener("click", (e) => {
     const b = (e.target as Element).closest<HTMLButtonElement>(".bs-book");
@@ -113,7 +113,7 @@ define("book-shelf", (root) => {
       if (!shelf) return;
       const size = shelf.books.length;
       if (what === "last") cover(size - Number(n));
-      else if (what === "fade") set(fade(shelf, Number(n)), Number(n) === 1 ? "each book counts half of the next" : `the weight halves every ${n} books`, 0);
+      else if (what === "fade") set(fade(shelf, Number(n)), Number(n) === 1 ? "each book counts half as much as the next" : `the weight halves every ${n} books`, 0);
       else cover(0);
     },
   };

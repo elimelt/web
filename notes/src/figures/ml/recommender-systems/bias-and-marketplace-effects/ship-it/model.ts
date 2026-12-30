@@ -101,13 +101,3 @@ export function round(seed: number, eps: number, n: number): Round {
   const log = drawLog(eps, n, rand);
   return { eps, n, which, log, reading: read(log, which) };
 }
-
-export type Call = "ship" | "keep" | "unknown";
-export type Grade = "right" | "luck" | "wrong";
-
-export function grade(r: Round, call: Call): Grade {
-  const blind = r.reading.own.length === 0;
-  if (call === "unknown") return blind ? "right" : "wrong";
-  if ((call === "ship") !== (r.which === "better")) return "wrong";
-  return blind ? "luck" : "right";
-}

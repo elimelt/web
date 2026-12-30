@@ -33,14 +33,14 @@ const mark = (cls: string, i: number, y: number, up = true): string => `<text cl
 
 export function render(): string {
   const grid = [0, 5, 10, 15, 20].map((p) => `<line class="fc-grid" x1="${L}" x2="${W - R + 4}" y1="${f(Y(p))}" y2="${f(Y(p))}"/><text class="fc-tick" x="${L - 6}" y="${f(Y(p) + 4)}" text-anchor="end">${p}${p === 20 ? "%" : ""}</text>`).join("");
-  const ticks = ([[null, "never"], [100, "100"], [20, "20"], [5, "5"], [2, "2"], [1, "1"], [0.25, "¼"]] as [number | null, string][])
+  const ticks = ([[null, "none"], [100, "100"], [20, "20"], [5, "5"], [2, "2"], [1, "1"], [0.25, "¼"]] as [number | null, string][])
     .map(([h, t]) => `<text class="fc-tick" x="${f(X(h))}" y="${H - B + 18}" text-anchor="middle">${t}</text>`)
     .join("");
   const { cosine, ease, shuffled } = data;
   const top = (a: number[]) => a.indexOf(Math.max(...a));
   return `<p class="fc-title">Readers whose next book is in the top ten</p>
-<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="With every book counted alike ${cosine[0]}% of next books are in the top ten. The share rises to ${Math.max(...cosine)}% as old books fade faster, and falls to ${cosine.at(-1)}% when little but the last book counts. In shuffled histories it only falls.">
-${grid}${ticks}<text class="fc-axis" x="${f((X(null) + X(0.25)) / 2)}" y="${H - 6}">half-life in books: the shorter, the faster the past fades</text>
+<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="With equal weights ${cosine[0]}% of next books are in the top ten. The share rises to ${Math.max(...cosine)}% as the half-life shortens, and falls to ${cosine.at(-1)}% when little but the last book counts. In shuffled histories decay only lowers it.">
+${grid}${ticks}<text class="fc-axis" x="${f((X(null) + X(0.25)) / 2)}" y="${H - 6}">half-life in books</text>
 ${line("ease", ease, "EASE", 3, -6, -10, "end")}${line("shuffled", shuffled, "cosine, histories shuffled", 11, 0, 20, "end")}${line("cosine", cosine, "cosine", 5, 12, 10)}
 ${mark("cosine", 0, cosine[0])}${mark("ease", 0, ease[0], false)}${mark("cosine", top(cosine), cosine[top(cosine)], false)}${mark("ease", top(ease), ease[top(ease)])}
 </svg>`;

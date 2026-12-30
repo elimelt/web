@@ -10,7 +10,7 @@ tags:
 date: 2025-05-17
 updated: 2026-12-22
 status: evergreen
-description: An ad auction multiplies a click prediction by a bid, so a model can put every impression in the right order and still pick the wrong ad. Facebook's 2014 paper read from that end, with a replication on a data set too small to settle its most famous claim.
+description: "Facebook's 2014 model for ranking ads: how leaving non-clicks out of training inflates the predicted click rates and can change the winner of an auction, how to correct for it, and tree leaves as features for a logistic regression. With a replication on 60,000 impressions from the Open Bandit Dataset."
 authors:
   - elimelt
   - gpt-5.6-sol
@@ -33,83 +33,97 @@ sources:
     type: docs
 ---
 
-A click model says 17%. Shown to a thousand people, the ad will get about five clicks. The model isn't broken. To save time it was trained on every click and only one non-click in forty, and 17% is the right answer for the world it was shown. The trouble starts when that number is multiplied by a bid.
+An auction in which advertisers pay per click ranks ads by the bid times the predicted click rate. Errors in the predicted rates can therefore select the wrong ad even if the model puts the ads in the right order by click rate.
 
-In 2014 Facebook described the model that made the final choice among its ads, after [cheaper ones](/ml/recommender-systems/retrieval-and-ranking) had cut down the list. [The paper](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) is mostly remembered for feeding decision trees into a linear model. It is also a collection of shortcuts for training on more data than anyone can afford. Some of them can hand a view to the wrong ad.
+In 2014 Facebook [described the model](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) that chose among its ads after [less expensive models](/ml/recommender-systems/retrieval-and-ranking) had reduced the candidates. It combines boosted decision trees with a logistic regression. To reduce training cost, most of the non-clicks can be left out, but this inflates the predicted rates and requires a correction before the auction.
 
-## A probability that gets multiplied
+<span id="a-probability-that-gets-multiplied"></span>
 
-If advertisers pay per click, one view of an ad is worth its bid times its chance of being clicked, and the auction ranks ads by that product. In this made-up auction the mug deserves the view, because 2% of \$1 is 2 cents and 0.5% of \$3 is only 1.5. The sofa gets it. Win it back for the mug, by keeping more non-clicks or by correcting the numbers before the auction sees them.
+## Bid times predicted click rate
+
+In the made-up auction below, the mug has a click rate of 2% and bids \$1, so one view is worth 2 cents. The sofa has a rate of 0.5% and bids \$3, which gives 1.5 cents. The mug should be shown.
+
+The model was trained on every click but only one non-click in forty. It predicts 17% for the sofa and 45% for the mug, and the auction selects the sofa. The slider sets the share of non-clicks kept, and the options set the correction.
 
 <TwoAds id="ads" />
 
-Dividing looks as if it should work. <Try on="ads" do="40 average">Divide both predictions by 24.7</Try>, and they are right on average again. The sofa still wins. Its rate was inflated 33 times and the mug's only 22 times, and dividing both by one number can't even that out.
+<Try on="ads" do="40 average">Dividing both predictions by 24.7</Try> makes them correct on average, but the auction still selects the sofa. Sampling multiplied the sofa's rate by 33 and the mug's by 22, and a common divisor keeps that difference. Only a factor common to all ads would cancel in the comparison.<Side>Even that would not cancel against a number that isn't inflated, such as a bid paid per view, a reserve price, a daily budget or an added quality score.</Side>
 
-Had both rates been inflated by the *same* factor, no harm would have come of it, since it cancels when two products are compared.<Side>It does harm when the product meets a number that wasn't inflated: a bid paid per view, a reserve price, a daily budget, or a quality score that is added to it.</Side> A factor that differs from ad to ad changes who wins. After the division, the usual measures barely show it:
+Common metrics show little of this error:
 
-- **AUC** is the chance that a random click was given a higher prediction than a random non-click. Ties count as half, and with only two ads half of all pairs are ties. It looks only at order, and the mug is above the sofa all along, so it stays at 0.65.
-- **Calibration** is predicted clicks over actual clicks. It is 1.00 after the division, because the sofa's excess and the mug's shortfall cancel out.
-- **Normalised entropy** is the paper's main measure. Log loss charges each prediction for the probability it gave to what didn't happen, and this is the model's loss divided by that of always answering the average rate. Every wrong probability costs something, but with the wrong winner it is 0.966 and with the right one 0.964.
+- **AUC** is the probability that a random click has a higher prediction than a random non-click, with ties counted as half. It depends only on the order of the predictions, so it stays at 0.65.
+- **Calibration** is predicted clicks divided by actual clicks. It is 1.00 after the division, because the sofa's excess and the mug's shortfall cancel.
+- **Normalised entropy**, the paper's main metric, is the model's log loss divided by the log loss of always predicting the average click rate. It is 0.966 after the division and 0.964 with the correct rates.
 
-## Throwing away non-clicks
+<span id="throwing-away-non-clicks"></span>
 
-A thousand views of the sofa are 5 clicks and 995 non-clicks. Keep one non-click in forty and about 25 are left, so the model sees 5 clicks in 30 views, or 17%. The mug goes from 20 against 980 to 20 against about 25, or 45%.
+## Negative downsampling
 
-Clicks *per non-click*, the odds, rose forty times for both. That is why the two orange lines in the figure, drawn on a logarithmic scale of odds, are equally long.
+A thousand views of the sofa contain 5 clicks and 995 non-clicks. With one non-click in forty kept, about 25 remain, and the click rate in the training data is 5 in 30, or 17%. For the mug it is 20 in about 45, or 45%.
 
-A probability follows its odds closely while it is small and then has to flatten out below 1, so the ad with the higher rate gains less. <Try on="ads" do="1000 none">Keep one in a thousand</Try> and the sofa is at 83%, the mug at 95%. Little is left to compare but the bids.
+Downsampling multiplies the odds, the number of clicks per non-click, by 40 for both ads. The orange lines in the figure are equally long because its axis is logarithmic in the odds.
 
-The undoing therefore belongs in the odds too. If $w$ is the share of non-clicks kept, $p$ the model's prediction and $q$ the true rate:
+A probability is close to its odds while both are small, and levels off below 1, so the same factor inflates a high rate less than a low one. With <Try on="ads" do="1000 none">one non-click in a thousand</Try>, the predictions are 83% and 95%, and the ranking depends almost entirely on the bids.
+
+The correction has to be applied to the odds. If $w$ is the share of non-clicks kept, $p$ the model's prediction and $q$ the corrected rate:
 
 $$
 \frac{q}{1-q} = w \cdot \frac{p}{1-p}
 $$
 
-What a [logistic regression](/ml/nlp/reading/multinomial-logistic-regression) adds up is the logarithm of the odds. Multiplying the odds by $w$ is adding $\ln w$ to that sum, so <Try on="code" do="16">one change to the intercept</Try> corrects every prediction.<Side>Google's ads team [avoided the correction](https://research.google.com/pubs/archive/41159.pdf) by weighting. What was kept with chance 1/40 counts 40 times in the loss, and the predictions come out right by themselves.</Side>
+With <Try on="ads" do="40 odds">this correction</Try>, both rates are right and the auction selects the mug.
+
+A [logistic regression](/ml/nlp/reading/multinomial-logistic-regression) computes the logarithm of the odds as a sum. Multiplying the odds by $w$ adds $\ln w$ to that sum, so <Try on="code" do="16">one change to the intercept</Try> corrects every prediction.<Side>Google's ads team [weighted the examples instead](https://research.google.com/pubs/archive/41159.pdf). An example kept with probability 1/40 counts 40 times in the loss, and the predictions need no correction.</Side>
 
 <Listing id="code" file="predicting-clicks-on-ads-at-facebook-experiments/one_in_forty.py" lines="10-17" name="one_in_forty.py" />
 
-On 200,000 made-up views whose true click rates are known, this reads 7,100 rows instead of all of them. The median error of its predictions is 4.7% of the true rate, against 3.5% for a model trained on everything, averaged over five runs.
+On 200,000 synthetic views with known click rates, this code trains on 7,100 rows. The median error of its predictions is 4.7% of the true rate, against 3.5% for a model trained on all rows (means of five runs).
 
-The paper found a rate of 0.025 the best. That value isn't on its own list of the rates it tried, so read it as “a few in a hundred” and measure your own.
+The paper reports the best result at a rate of 0.025, which is missing from its own list of tested rates. The best rate should be measured on the data at hand.
 
-## A click that comes late
+<span id="a-click-that-comes-late"></span>
 
-Nobody reports a non-click. An impression waits in a queue for its click, and at some point the system has to give up and write down “not clicked”.
+## Waiting window for late clicks
 
-Wait long, and the queue grows while the model trains on older data. Give up early, and the clicks still on their way are recorded as non-clicks. The paper names no waiting time. It says that the resulting bias can be brought down to fractions of a percent, and corrected.
+The absence of a click produces no event. The training pipeline therefore queues each impression and records a non-click if no click arrives within a waiting window.
 
-But is that bias shared? If the window loses 2% of the clicks on every ad, all rates shrink alike and the same ads win this auction. Some ads are clicked later than others, though, after a two-minute video for instance. They lose more clicks to the window, and then auctions that they should have won.
+A longer window makes the queue larger and the training data older. A shorter one records more late clicks as non-clicks. The paper doesn't state its window length. It says that the bias from late clicks can be reduced to fractions of a percent and corrected.
 
-An overall figure can hide that, so look ad by ad. Take a few days of clicks and count, for each kind of ad, the share that arrives after 1, 5, 10 or 60 minutes. The window is long enough once those late shares are small *and alike*. After that, waiting buys little and lengthens the queue.
+If the window loses 2% of the clicks on every ad, this auction still selects the same ads. Ads that are clicked later than others, for instance after a two-minute video, lose more clicks to the window and are then ranked too low.
 
-The worst case is a click stream that breaks. Every impression becomes a non-click, and the model learns that nobody clicks. The paper suggests cutting the trainer off automatically when its data changes abruptly.
+To detect this, count for each kind of ad, over a few days, the share of clicks that arrives after 1, 5, 10 or 60 minutes. The window is long enough once these shares are small and similar.
 
-## Leaves as features
+If the click stream breaks, every impression is recorded as a non-click and the predicted rates fall. The paper suggests disconnecting the trainer automatically when its data changes abruptly.
 
-A linear model gives every feature one weight and adds them up. If “clicked an ad this week, *but not* on a phone” means more than its two parts together, the model can't learn that unless somebody makes the combination a feature.
+<span id="leaves-as-features"></span>
 
-Decision trees make such features all the time, because every leaf is reached by one combination of answers. So the paper lets an impression fall through each tree, and hands the linear model a 1 for the leaf where it lands.
+## Tree leaves as features
+
+A linear model adds up one weight per feature. A combination such as "clicked an ad this week, but not on a phone" needs a feature of its own if its effect differs from the sum of the effects of its two parts.
+
+Each leaf of a decision tree is reached by one combination of answers. The paper passes an impression through every tree and gives the linear model a 1 for each leaf reached and a 0 for the others.
 
 <LeafVector />
 
-In [Wide & Deep](/ml/recommender-systems/wide-and-deep), a later design, engineers choose the combinations for the linear half by hand. Here boosted trees find them, hundreds of trees with up to twelve leaves each.
+In [Wide & Deep](/ml/recommender-systems/wide-and-deep), a later design, engineers choose the combinations for the linear part by hand. Here boosting finds them, in trees of up to twelve leaves each. The paper tests up to 2,000 trees and reports that almost all of the gain comes from the first 500.
 
-The two halves also age at different speeds. Building the trees takes over a day on one core and a few hours on many, so they are replaced daily or every couple of days. The linear weights on top are cheap to change and learn continuously. The step rule matters there. Entropy was about 5% higher with the worst of five than with the best, which [[math/optimization/numerical-optimization#Divide by the curvature|divides each weight's step by the root of its summed squared gradients]].
+Building the trees takes over a day on one core and a few hours on many, so they are replaced daily or every couple of days. The linear weights are trained continuously. Of five step size rules compared for them, the best [[math/optimization/numerical-optimization#Divide by the curvature|divides each weight's step by the root of its summed squared gradients]]. With the worst, entropy was about 5% higher.
 
-## What each idea was worth
+<span id="what-each-idea-was-worth"></span>
 
-The paper measures all its choices in normalised entropy. Before you look: would you rather lose the trees, nine tenths of the training data, or everything you know about what people clicked before?
+## Effect of each design choice
+
+The figure shows how much normalised entropy rises in the paper's experiments when one part of the design is removed or reduced. Historical features, which describe past behaviour, have the largest effect.
 
 <WhatItWasWorth />
 
-Give up the data. Nine tenths of it are worth about 1%, the trees 3% and the history 4.5%.
+The ten most important features are all historical, such as the past click rate of the ad or of the person. Contextual features, such as the device or the page, add little, but they are available for a new user or a new ad, which has no history.
 
-The ten most important features all look back, at the past click rate of the ad or of the person. Features of the moment, such as the device or the page, add little on top, though for a new user or a new ad they are all there is.
+<span id="on-60000-impressions-from-a-shop"></span>
 
-## On 60,000 impressions from a shop
+## Replication on 60,000 impressions
 
-The [Open Bandit Dataset](https://arxiv.org/abs/2008.07146) has a public sample of 60,000 recommendations shown in a Japanese fashion shop, 287 of them clicked. Here is how the paper's three models did on it, with the hybrid trained in two ways:
+The [Open Bandit Dataset](https://arxiv.org/abs/2008.07146) has a public sample of 60,000 recommendations shown in a Japanese fashion shop, of which 287 were clicked. The table compares a linear model, trees, and the paper's hybrid of the two, which was trained in two ways:
 
 | Model | Normalised entropy | AUC |
 | --- | ---: | ---: |
@@ -118,26 +132,26 @@ The [Open Bandit Dataset](https://arxiv.org/abs/2008.07146) has a public sample 
 | Trees alone | 0.984 | 0.607 |
 | Hybrid, trees trained on the same rows | 1.009 | 0.587 |
 
-Did the hybrid lose? Take the better one, with trees trained on other rows. By normalised entropy the linear model beat it in four random splits of five. By AUC the hybrid was ahead in four of five. Every split scores the same 287 clicks, and drawing them again at random can turn either result round.
+The sample is too small to separate the first two models. In four of five random splits the linear model had the lower entropy, and in four of five the hybrid had the higher AUC. Resampling the 287 clicks can reverse either result. The paper's data was far larger (a small fraction of one day at Facebook held many hundreds of millions of impressions), so this neither refutes nor confirms its result.
 
-At Facebook, a small fraction of one day held many hundreds of millions of impressions, so this neither refutes the paper nor confirms it.
+The hybrid with both parts trained on the same rows has a higher entropy than the linear model in all five splits. The mean difference is 0.040 (95% interval 0.025 to 0.056, impressions resampled). The trees had already sorted the training clicks into their own leaves, so the leaves looked far more reliable on those rows than on new ones. Training each part on its own half of the rows removes most of the difference.
 
-The other hybrid did lose. Its entropy is worse than the linear model's in all five splits, by 0.025 to 0.056 when the impressions are drawn again (95% interval).
+### Historical features
 
-The trees had already sorted the training clicks into their own leaves, so on those rows the leaves looked far more reliable than they were, and the linear model believed them. Giving each its own half of the rows removes most of the damage.
+Three features about the user's past clicks alone give a normalised entropy of 0.970, almost as low as all sixteen. The other thirteen alone give 0.999. The gain comes from separating the 2,677 impressions of users with a recorded click, which hold 61 of the 287 clicks.
 
-History seems to win here too. Three features about the user's past clicks reach 0.970 alone, almost as good as all sixteen, and the thirteen others alone reach 0.999. All of that gain comes from setting apart 2,677 impressions, those of users with a recorded click, which hold 61 of the 287 clicks.
+The dataset's paper doesn't say up to which day these past clicks were counted. If the scored week is included, the features contain some of the outcomes, and 0.970 is too optimistic.
 
-But is it really history? The dataset's paper calls these numbers past clicks and doesn't say up to which day they were counted. If the week being scored is included, the features have partly seen the answers, and 0.970 is too good.
+### Downsampling
 
-Sampling did carry over. Keeping only one non-click in forty, 1,435 rows instead of 48,000, costs almost nothing once corrected: 0.970 against 0.969. Uncorrected, its predictions add up to 32 times the real number of clicks.
+Keeping one non-click in forty reduces training from 48,000 rows to 1,435. After the correction, the linear model's entropy is 0.970, against 0.969 with all rows. Without the correction, the predicted clicks add up to 32 times the real number.
 
-How often does that change who wins? In a simulation, ten items with made-up bids competed for each view. Uncorrected, the auction chose another item once or twice in a hundred views and lost 1 or 2% of the total value.
+In simulated auctions, ten items with made-up bids competed for each view. Without the correction, the wrong item was selected in 1 to 2% of the views, and 1 to 2% of the total value was lost. Half of the wrong selections were within about 1% of the right one in value.
 
-Half of the wrong choices were within about 1% of the right one. Almost all the loss came from views where the right item was one that the user had clicked before. Those items have by far the highest predicted rates, and sampling flattens high rates most.
+Almost all the loss came from views where the right item was one that the user had clicked before. Those items have the highest predicted rates, which downsampling compresses most.
 
 <details>
-<summary>Normalised entropy, written out</summary>
+<summary>Formula for normalised entropy</summary>
 
 With $y_i = 1$ for a click and 0 otherwise, $p_i$ the prediction and $\bar p$ the share of all $n$ impressions that were clicked:
 
@@ -145,14 +159,14 @@ $$
 \text{NE} = \frac{-\frac1n \sum_i \big( y_i \ln p_i + (1-y_i) \ln(1-p_i) \big)}{-\big( \bar p \ln \bar p + (1-\bar p) \ln (1-\bar p) \big)}
 $$
 
-The division is there because log loss is small wherever clicks are rare. At a click rate of 2% the denominator is 0.098, so a log loss of 0.09 sounds good and is only 8% better than knowing nothing but the average.
+Log loss is small wherever clicks are rare, hence the division. At a click rate of 2% the denominator is 0.098, so a log loss of 0.09 is only 8% better than always predicting the average.
 
 </details>
 
 <details>
-<summary>Keeping fewer and fewer non-clicks</summary>
+<summary>Results by share of non-clicks kept</summary>
 
-Linear model on the Open Bandit sample, means of five splits. Where there are two numbers, the first is before the correction and the second after. AUC is the same for both.
+Linear model on the Open Bandit sample, means of five splits. Two numbers in a cell are before and after the correction, which doesn't change AUC.
 
 | Kept | Rows per fit | Calibration | Normalised entropy | AUC |
 | :--- | ---: | ---: | ---: | ---: |
@@ -162,7 +176,7 @@ Linear model on the Open Bandit sample, means of five splits. Where there are tw
 | 1/40 | 1,435 | 31.6, 0.99 | 5.775, 0.970 | 0.603 |
 | 1/100 | 710 | 63.8, 0.97 | 12.33, 0.972 | 0.603 |
 
-AUC rises by about 0.01, which on 287 clicks is too little to read anything into.
+AUC rises by about 0.01, which is not a meaningful difference with 287 clicks.
 
 </details>
 
@@ -173,9 +187,9 @@ AUC rises by about 0.01, which on 287 clicks is too little to read anything into
 
 **Models.** scikit-learn's `LogisticRegression` ($C = 0.01$; for the leaves $10^{-2}$ on separate halves and $10^{-3}$ on the same rows). LightGBM with 200 trees of 4 leaves, learning rate 0.02 and at least 200 rows per leaf. The settings were chosen on the first split, which favours all of these numbers slightly.
 
-**Scoring.** Five-fold cross-validation, repeated with five random splits. Each score is computed once per split, on the predictions for all 60,000 impressions made by models that hadn't seen them. The folds are random, though the data runs from 24 to 30 November 2019, so a model may train on days after the ones it is scored on. Only training rows were thinned out.
+**Scoring.** Five-fold cross-validation, repeated with five random splits. Each score is computed once per split, on the predictions for all 60,000 impressions made by models that weren't trained on them. The folds are random, though the data runs from 24 to 30 November 2019, so a model may train on days after the ones it is scored on. Only training rows were thinned out.
 
-**Auctions.** 20,000 for each of the five splits. Each takes a held-out impression and swaps in ten items of its campaign. Bids are drawn from a log-normal distribution, with spread 0.5 (another winner 1.9 times in a hundred, 2.2% of the value lost) or 1 (1.0 times and 0.9%). The share of the value can be the larger one because the views that went to another item were worth 2.5 to 2.9 times the average. The corrected prediction stands for the true rate, so only the missing correction is counted.
+**Auctions.** 20,000 for each of the five splits. Each takes a held-out impression and swaps in ten items of its campaign. Bids are drawn from a log-normal distribution, with a spread of 0.5 (the wrong item in 1.9% of views, 2.2% of the value lost) or 1 (1.0% and 0.9%). The share of the value can be the larger one because the views that went to the wrong item were worth 2.5 to 2.9 times the average. The corrected prediction stands for the true rate, so only the missing correction is counted.
 
 **Code and results** are in [`predicting-clicks-on-ads-at-facebook-experiments`](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/predicting-clicks-on-ads-at-facebook-experiments). Run with Python 3.13, LightGBM 4.7.0 and scikit-learn 1.10; the runs with fewer non-clicks (`sample.json`) and with groups of features (`groups.json`) used 1.9.1.
 

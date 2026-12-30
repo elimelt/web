@@ -24,7 +24,7 @@ test("the log-odds it finds beats its neighbours on weighted cross-entropy", () 
 });
 
 test("same number as watch_time.py for the text's example", () => {
-  assert.equal(read(OPENING.videos[0], false).output.toFixed(3), "10.526");
+  assert.equal(read(parse("1x200 3x20").videos[0], false).output.toFixed(3), "10.526");
 });
 
 test("what the text says about each state", () => {

@@ -84,7 +84,7 @@ test("lists that remember four exceptions forget the pair nobody was shown", () 
 test("the line below the tables adds up", () => {
   const one: Cell[] = [[6, 2]];
   const line = about(solve(one, 2), one, [6, 2]).replace(/<[^>]*>/g, "");
-  assert.equal(line, "Health × Music is 1.6 in the data. Embeddings alone say −0.7. Beside crosses they say −1.6, and the cross adds 3.2 to make 1.6.");
+  assert.equal(line, "Health × Music is 1.6 in the data. Embeddings alone give −0.7. With crosses they give −1.6, and the cross adds 3.2, for a total of 1.6.");
 });
 
 test("embeddings left as they were have one pair wrong, and more squared error than the fit", () => {

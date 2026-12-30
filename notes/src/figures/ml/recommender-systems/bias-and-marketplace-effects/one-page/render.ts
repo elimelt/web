@@ -42,14 +42,14 @@ export function listHtml(page: Slot[], clicked: Set<number>): string {
 
 export function voteHtml(page: Slot[], clicked: Set<number>): string {
   const v = votes(page, clicked);
-  const says = v.old === v.new ? "No preference." : `This page votes for the ${v.new > v.old ? "new" : "old"} ranker.`;
+  const says = v.old === v.new ? "Equal." : `The ${v.new > v.old ? "new" : "old"} ranker gets more.`;
   return `<span>Clicks: <b class="op-c-old">old ${v.old}</b>, <b class="op-c-new">new ${v.new}</b>.</span> ${says}`;
 }
 
 export function render(): string {
   const page = pageFor(1);
   const clicked = firstClicks();
-  return `<p class="op-key"><span class="op-c-old">Brought by the old ranker</span> or <span class="op-c-new">by the new one</span>; “old 3” is third in the old ranking.</p>
+  return `<p class="op-key"><span class="op-c-old">Added by the old ranker</span> or <span class="op-c-new">by the new one</span>; “old 3” means third in the old ranking.</p>
 <ol class="op-list" data-part="list">${listHtml(page, clicked)}</ol>
-<div class="op-foot"><p data-part="vote" aria-live="polite">${voteHtml(page, clicked)}</p><button type="button" name="toss" disabled>Toss the coins again</button></div>`;
+<div class="op-foot"><p data-part="vote" aria-live="polite">${voteHtml(page, clicked)}</p><button type="button" name="toss" disabled>Draw the page again</button></div>`;
 }

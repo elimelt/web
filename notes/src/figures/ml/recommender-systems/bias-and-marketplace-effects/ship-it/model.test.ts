@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FIRST, drawLog, grade, label, models, old, random, read, round, truth } from "./model.ts";
+import { FIRST, drawLog, label, models, old, random, read, round, truth } from "./model.ts";
 
 const close = (a: number, b: number, e: number) => assert.ok(Math.abs(a - b) < e, `${a} is not within ${e} of ${b}`);
 
@@ -58,11 +58,8 @@ test("a blind log gives both models the same estimate", () => {
   assert.ok(seen > 50);
 });
 
-test("the first log is blind to a better model", () => {
+test("the first log has the better model and no informative row", () => {
   const r = round(FIRST, 0.05, 1000);
   assert.equal(r.which, "better");
   assert.equal(r.reading.own.length, 0);
-  assert.equal(grade(r, "ship"), "luck");
-  assert.equal(grade(r, "keep"), "wrong");
-  assert.equal(grade(r, "unknown"), "right");
 });

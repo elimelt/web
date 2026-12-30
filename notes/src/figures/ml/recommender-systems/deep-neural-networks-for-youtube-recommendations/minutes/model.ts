@@ -21,8 +21,8 @@ export interface State {
 
 export const OPENING: State = {
   videos: [
-    { clicks: 1, seconds: 200 },
-    { clicks: 3, seconds: 20 },
+    { clicks: 2, seconds: 300 },
+    { clicks: 14, seconds: 40 },
   ],
   second: false,
 };

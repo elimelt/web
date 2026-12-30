@@ -10,7 +10,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Ten notes on recommender systems, listed by the question that brings you here. Which one to read first, what an hour covers, what to read in the YouTube and Facebook papers, and where the code and data are.
+description: An index of ten notes on recommender systems, by topic, with a one-hour reading order, the sections worth reading in the YouTube and Facebook papers, and the code, data and textbook chapter used.
 sources:
   - title: Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations
     url: https://research.google.com/pubs/archive/45530.pdf
@@ -23,24 +23,32 @@ sources:
     type: book
 ---
 
-If the subject is new to you, start with [Recommender systems](/ml/recommender-systems/recommender-systems). It takes about ten minutes, and several of the others build on it. Otherwise, find your question.
+These ten notes cover how a recommender system finds, scores and orders items, and how to measure whether it does so well. [Recommender systems](/ml/recommender-systems/recommender-systems) takes about ten minutes to read, and several of the others build on it.
 
-## If you have a question
+<span id="if-you-have-a-question"></span>
 
-| You're asking | Read |
-| --- | --- |
-| Is my model any better than counting? | [Recommender systems](/ml/recommender-systems/recommender-systems). Often barely, if the counting is tuned with the same care. |
-| Good items never reach the page. Who drops them? | [Retrieval and ranking](/ml/recommender-systems/retrieval-and-ranking). Exactly one stage did, and five lines of code name it. |
-| Why did the bestsellers vanish after I trained on in-batch negatives? | [Two-tower retrieval](/ml/recommender-systems/two-tower-retrieval). Training took popularity out of the score. One number per item puts it back. |
-| Which loss should I train with? | [Ranking objectives](/ml/recommender-systems/ranking-objectives). That depends on whether the scores go to an auction, a page or an index. |
-| Does the order of someone's history matter? | [Sequential and graph recommenders](/ml/recommender-systems/sequential-recommendation). Shuffle the histories and see whether the hits fall. |
-| Do I still have to build feature crosses by hand? | [Wide and deep](/ml/recommender-systems/wide-and-deep). For a few pairs that break the pattern, yes. |
-| It looks good offline. Why does nothing change live? | [The YouTube paper](/ml/recommender-systems/deep-neural-networks-for-youtube-recommendations), for five ways a good score can mislead. |
-| Can my old log say whether the new model is better? | [Bias and marketplace effects](/ml/recommender-systems/bias-and-marketplace-effects). Only if the old system sometimes picked at random. |
-| My scores get multiplied by a bid. Is the right order enough? | [The Facebook paper](/ml/recommender-systems/predicting-clicks-on-ads-at-facebook). No. Leave non-clicks out of training without correcting for it, and the wrong ad can win. |
-| How do I count pairs of items over many machines? | [Counting with MapReduce](/ml/recommender-systems/intro-mapreduce-spark). This one is about preparing the data, not about models. |
+## Candidate retrieval
 
-## If you have an hour
+- [Recommender systems](/ml/recommender-systems/recommender-systems): rating data and its missing entries, matrix factorization, and comparison with tuned counting baselines.
+- [Retrieval and ranking](/ml/recommender-systems/retrieval-and-ranking): the stages of a recommender, and how to find the stage that dropped a good item.
+- [Two-tower retrieval](/ml/recommender-systems/two-tower-retrieval): separate user and item vectors, in-batch negatives, and the correction for item popularity.
+- [Sequential and graph recommenders](/ml/recommender-systems/sequential-recommendation): how much the order of a user's history matters, with SASRec, BERT4Rec and LightGCN.
+
+## Ranking models
+
+- [Ranking objectives](/ml/recommender-systems/ranking-objectives): losses for scores that go to an auction, a page or an index.
+- [Wide and deep](/ml/recommender-systems/wide-and-deep): hand-made feature crosses and embeddings, trained jointly.
+- [The Facebook paper](/ml/recommender-systems/predicting-clicks-on-ads-at-facebook): click rates that are multiplied by a bid, and the correction needed when non-clicks are left out of training.
+- [The YouTube paper](/ml/recommender-systems/deep-neural-networks-for-youtube-recommendations): predicting the next watch, ranking by watch time, and reasons why a good offline score can mislead.
+
+## Evaluation and data preparation
+
+- [Bias and marketplace effects](/ml/recommender-systems/bias-and-marketplace-effects): when the log of an old system can evaluate a new one, and effects on sellers.
+- [Counting with MapReduce](/ml/recommender-systems/intro-mapreduce-spark): counting pairs of items over many machines.
+
+<span id="if-you-have-an-hour"></span>
+
+## One-hour reading order
 
 1. [Recommender systems](/ml/recommender-systems/recommender-systems)
 2. [Ranking objectives](/ml/recommender-systems/ranking-objectives)
@@ -48,16 +56,20 @@ If the subject is new to you, start with [Recommender systems](/ml/recommender-s
 4. [Two-tower retrieval](/ml/recommender-systems/two-tower-retrieval), which is easier after the third
 5. [Bias and marketplace effects](/ml/recommender-systems/bias-and-marketplace-effects), which needs none of the others
 
-For candidate generation alone, read the third and fourth. With more time, go on to sequential recommenders, wide and deep, and the notes on the two papers, at about ten minutes each.
+The third and fourth are enough for candidate retrieval alone. Sequential recommenders, wide and deep, and the notes on the two papers take about ten minutes each.
 
-## The two papers themselves
+<span id="the-two-papers-themselves"></span>
 
-Read [YouTube's](https://research.google.com/pubs/archive/45530.pdf) first, because it describes a whole system. Look for how the training examples are chosen (sections 3.3 and 3.4) and how the ranker learns watch time (4.2), and skim the layer sizes.
+## The YouTube and Facebook papers
 
-In [Facebook's](https://quinonero.net/Publications/predicting-clicks-facebook.pdf), read about normalised entropy (section 2), trees as features (3.1), and correcting for the non-clicks left out (6.2 and 6.3). Skip section 4, on joining clicks to impressions, unless you have to build that.
+[YouTube's paper](https://research.google.com/pubs/archive/45530.pdf) describes a whole system and is the better one to read first. It explains how the training examples are chosen (sections 3.3 and 3.4) and how the ranker is trained on watch time (4.2). The layer sizes can be skimmed.
 
-## Code, data and a textbook
+The most useful parts of [Facebook's paper](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) are normalised entropy (section 2), trees as features (3.1), and the correction for non-clicks left out of training (6.2 and 6.3). Section 4, on joining clicks to impressions, matters only for building that pipeline.
+
+<span id="code-data-and-a-textbook"></span>
+
+## Code, data and textbook
 
 Each note links its scripts and results. Most use [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k), six million public book ratings. The smallest model to run is in the [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb), which the two-tower note introduces.
 
-For exercises, take [chapter 9](/ml/recommender-systems/Chapter-9-Recommendation-Systems.pdf) of *Mining of Massive Datasets*. Its 35 pages treat recommendation mostly as predicting missing ratings, which the first note argues against.
+[Chapter 9](/ml/recommender-systems/Chapter-9-Recommendation-Systems.pdf) of *Mining of Massive Datasets* has exercises. Its 35 pages treat recommendation mostly as predicting missing ratings, which the note on recommender systems argues against.

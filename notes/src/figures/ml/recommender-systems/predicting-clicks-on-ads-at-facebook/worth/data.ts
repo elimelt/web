@@ -13,11 +13,11 @@ export interface Idea {
 const from = (worse: number, better: number): number => (worse / better - 1) * 100;
 
 export const IDEAS: Idea[] = [
-  { without: "No features from past behaviour", rise: from(100, 95.65), shown: "4.5%", source: "table 4" },
+  { without: "No historical features", rise: from(100, 95.65), shown: "4.5%", source: "table 4" },
   { without: "The trees alone, no linear model", rise: from(100, 96.58), shown: "3.5%", source: "table 1" },
   { without: "The linear model alone, no trees", rise: from(99.43, 96.58), shown: "3.0%", source: "table 1" },
   { without: "A tenth of the data", rise: 1, shown: "about 1%", source: "section 6.1" },
-  { without: "Training once a week, not every day", rise: 1, shown: "about 1%", source: "section 3.2" },
-  { without: "No features of the moment", rise: from(96.32, 95.65), shown: "0.7%", source: "table 4" },
-  { without: "1,000 trees, not 2,000", rise: 0.1, shown: "under 0.1%", source: "section 5.1" },
+  { without: "Weekly training instead of daily", rise: 1, shown: "about 1%", source: "section 3.2" },
+  { without: "No contextual features", rise: from(96.32, 95.65), shown: "0.7%", source: "table 4" },
+  { without: "1,000 trees instead of 2,000", rise: 0.1, shown: "under 0.1%", source: "section 5.1" },
 ];
