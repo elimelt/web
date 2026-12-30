@@ -48,8 +48,8 @@ export function render(t: Trade): string {
       ...points.map((p) => mark(kind, p)),
       ...points.map((p) => {
         const low = p.rise < FLOOR || p.label === "INT2"; // nothing to its left but the axis
-        const side = low && p.label !== "INT2" && p.bits < 15; // clear of the line that comes down from the left
-        return `<text x="${r1(X(p.bits) + (side ? 5 : low ? 0 : dx))}" y="${r1(Y(p.rise) + (low ? -11 : dy))}" text-anchor="${side ? "start" : low ? "middle" : anchor}">${p.label}</text>`;
+        const side = low && p.label !== "INT2"; // clear of the line that comes down from the left
+        return `<text x="${r1(X(p.bits) + (side ? (p.bits > 15 ? -3 : 2) : low ? 0 : dx))}" y="${r1(Y(p.rise) + (low ? -11 : dy))}" text-anchor="${side ? "start" : low ? "middle" : anchor}">${p.label}${(kind === "pruned" && p === points[0]) || (kind === "both" && p === points[points.length - 1]) ? " gone" : ""}</text>`;
       }),
       `</g>`,
     ].join("");
@@ -60,15 +60,15 @@ export function render(t: Trade): string {
     `<svg viewBox="0 0 ${W} 378" role="img" aria-label="Rise in perplexity against bits per weight. Pruned with 16-bit values, the model is far worse than rounded to the same size. Pruned and rounded, it is worse than rounded alone at 3.25 bits and better at 2.25.">`,
     `<rect class="pr-floor" x="${BOX.left}" y="${SPLIT}" width="${BOX.right - BOX.left}" height="${BOX.bottom - SPLIT}"/>`,
     ...[0.1, 1, 10, 100].map((v) => `<line class="pr-grid" x1="${BOX.left}" x2="${BOX.right}" y1="${r1(Y(v))}" y2="${r1(Y(v))}"/><text x="${BOX.left - 8}" y="${r1(Y(v) + 4)}" text-anchor="end">+${v}%</text>`),
-    `<text x="${BOX.left - 8}" y="${BOX.bottom - 8}" text-anchor="end">none</text>`,
+    `<text x="${BOX.left - 8}" y="${BOX.bottom - 8}" text-anchor="end">less</text>`,
     ...[2, 4, 6, 8, 10, 12, 14, 16].map((b) => `<text x="${r1(X(b))}" y="${BOX.bottom + 18}" text-anchor="middle">${b}</text>`),
     `<text class="pr-axis" x="${(BOX.left + BOX.right) / 2}" y="${BOX.bottom + 40}" text-anchor="middle">bits per weight, positions and scales included</text>`,
     family("rounded"),
     family("pruned"),
     family("both"),
-    name("pruned", 436, 118, ["some removed,", "the rest at 16 bits"]),
-    name("both", 198, 178, ["some removed,", "the rest at 4 bits"]),
-    name("rounded", 250, 250, ["all rounded"]),
+    name("pruned", 452, 86, ["some removed,", "the rest at 16 bits"]),
+    name("both", 214, 176, ["some removed,", "the rest at 4 bits"]),
+    name("rounded", 262, 246, ["all rounded"]),
     `</svg>`,
   ].join("");
 }

@@ -1,6 +1,6 @@
 // Three ways to place zeros in half of a matrix, on a corner of a real one:
-// 16 recorded outputs (down) and the first 16 inputs (across) of the layer in
-// the first figure. Weights compete by |w| times the size of their input.
+// 16 recorded outputs (down) and the first 16 inputs (across) of the last
+// matrix of T5's encoder layer 8. Weights compete by |w| times the size of their input.
 
 export type Mask = boolean[][]; // [output][input], true = kept
 

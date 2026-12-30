@@ -10,7 +10,7 @@ test("what the text says of the plot", () => {
   assert.equal(at(trade.rounded, 8).toFixed(2), "0.02");
   assert.equal(at(trade.rounded, 4.25).toFixed(1), "1.1");
   assert.equal(at(trade.pruned, 9).toFixed(1), "7.1");
-  assert.ok(at(trade.pruned, 4.2) > 100);
+  assert.equal(at(trade.pruned, 4.2).toFixed(0), "143");
   assert.deepEqual([at(trade.rounded, 3.25).toFixed(1), at(trade.both, 3.25).toFixed(1)], ["4.5", "8.2"]);
   assert.deepEqual([at(trade.rounded, 2.25).toFixed(0), at(trade.both, 2.25).toFixed(0)], ["117", "78"]);
 });

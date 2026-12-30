@@ -19,13 +19,13 @@ function matrix(p: Pattern): string {
   const w = x(15) + SIZE;
   const cells = shown.flatMap((row, i) => row.map((kept, j) => (kept ? `M${x(j)} ${i * SIZE}h${SIZE - 1.5}v${SIZE - 1.5}h-${SIZE - 1.5}z` : "")));
   const gone = shown.flatMap((row, i) => row.map((kept, j) => (kept ? "" : `M${x(j)} ${i * SIZE}h${SIZE - 1.5}v${SIZE - 1.5}h-${SIZE - 1.5}z`)));
-  return `<svg viewBox="0 0 ${w} ${16 * SIZE}" aria-hidden="true"><path class="zp-gone" d="${gone.join("")}"/><path class="zp-kept" d="${cells.join("")}"/></svg>`;
+  return `<div class="zp-matrix"><svg viewBox="0 0 ${w} ${16 * SIZE}" aria-hidden="true"><path class="zp-gone" d="${gone.join("")}"/><path class="zp-kept" d="${cells.join("")}"/></svg></div>`;
 }
 
 export const render = (patterns: Pattern[]): string =>
   patterns
     .map(
       (p) =>
-        `<section><p class="zp-name">${p.name}</p>${matrix(p)}<dl>${p.facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></section>`,
+        `<section><p class="zp-name">${p.name}</p><div class="zp-body">${matrix(p)}<dl>${p.facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div></section>`,
     )
     .join("");
