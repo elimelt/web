@@ -11,7 +11,7 @@ export const LOW = 0.5;
 export const HIGH = 400;
 export const ROWS: [Change, string, string][] = [
   ["today", "Baseline", "16 workers, each with its own queue, chosen at random"],
-  ["more", "4 more workers", "otherwise as today"],
+  ["more", "4 more workers", "otherwise like the baseline"],
   ["two", "Shorter of two", "sample two queues, join the one with fewer requests"],
   ["one", "One queue", "whichever worker is free takes the next request"],
   ["turns", "Round robin", "1 ms of service, then to the back of the worker’s queue"],

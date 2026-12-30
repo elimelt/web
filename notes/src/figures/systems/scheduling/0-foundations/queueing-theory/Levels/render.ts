@@ -39,7 +39,7 @@ export function plot(s: State, run: Run): string {
 }
 
 export function readout(s: State, run: Run): string {
-  return `Between ${s.line} and ${s.line + 1}: up <b>${count(run.up[s.line])}</b> times <i class="ql-k-up">▲</i>, down <b>${count(run.down[s.line])}</b> <i class="ql-k-down">▼</i>. The run spent ${percent(run.share[s.line])} of its time with ${s.line} present and ${percent(run.share[s.line + 1])} with ${s.line + 1}. On average <b>${run.mean.toFixed(1)}</b> were present; the formula says ${exact(s.load, s.servers).mean.toFixed(1)}.`;
+  return `Between ${s.line} and ${s.line + 1}: up <b>${count(run.up[s.line])}</b> times <i class="ql-k-up">▲</i>, down <b>${count(run.down[s.line])}</b> <i class="ql-k-down">▼</i>. The run spent ${percent(run.share[s.line])} of its time with ${s.line} present and ${percent(run.share[s.line + 1])} with ${s.line + 1}. On average <b>${run.mean.toFixed(1)}</b> were present; the formula gives ${exact(s.load, s.servers).mean.toFixed(1)}.`;
 }
 
 export const loadText = (s: State): string => `${Math.round(s.load * 100)}%`;
