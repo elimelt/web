@@ -22,12 +22,6 @@ sources:
   - title: "Linux v6.18, kernel/softirq.c"
     url: https://github.com/torvalds/linux/blob/v6.18/kernel/softirq.c
     type: source
-  - title: "Dumazet (2016), softirq: Let ksoftirqd do its job"
-    url: https://github.com/torvalds/linux/commit/4cd13c21b207e80ddb1144c576500098f2d5f882
-    type: source
-  - title: "Abeni (2023), Revert \"softirq: Let ksoftirqd do its job\""
-    url: https://github.com/torvalds/linux/commit/d15121be7485655129101f3960ae6add40204463
-    type: source
   - title: "Damato and Karsten (2024), Suspend IRQs during application busy periods"
     url: https://github.com/torvalds/linux/commit/80b6f094756f9a9e7d1e40208683ba5b8538d590
     type: source
@@ -37,136 +31,126 @@ sources:
 
 Jeffrey Mogul and K. K. Ramakrishnan [wrote this in 1996](https://www.usenix.org/legacy/publications/library/proceedings/sd96/full_papers/mogul.txt) about a router that forwarded nothing any more once 6,000 packets a second came in. It hadn't crashed. It was taking in packets as fast as it could, and never got round to the program that decides which of them to pass on. They called this *receive livelock*.
 
-Below is a simulated CPU that takes packets from a network card and also runs the program that reads them. At first, every packet interrupts it. Turn the rate up until the program gets nothing, then try the other rules.
+Below is one simulated CPU with the same two jobs: the kernel takes in packets, and a program reads them. A packet waits in two places on the way. The network card writes it into a *ring* of buffers in memory, and the kernel moves it from there into the program's *socket*. At first, every packet interrupts the CPU. Turn the rate up until the program gets nothing.
 
-<IrqReceiver id="receiver" />
+<IrqReceiver id="receiver" rules="each poll hold" start="each 89000" />
 
-At <Try on="receiver" do="each 79000">79,000 packets a second</Try> the program still gets every packet. At <Try on="receiver" do="each 112000">112,000</Try> it gets none. An interrupt goes before anything a program does, and by now there is always another one. The kernel's own work is wasted too: it puts packets into the program's socket until the socket is full, and throws away the rest.
+At <Try on="receiver" do="each 79000">79,000 packets a second</Try> the program still gets every packet. At <Try on="receiver" do="each 112000">112,000</Try> it gets none. An interrupt goes before anything a program does, and by now the next one is always waiting. The kernel's work is wasted too, because the program's socket has long been full.
 
 ## An interrupt costs more than a packet
 
-On the machine I used for this note, one interrupt takes about 9.5 µs of the CPU's time, and the kernel's work on a small packet 0.4 µs. To measure that, I let a loop on one CPU do nothing but read the clock, and added up the holes in what it saw.
+On my machine, an interrupt takes about 9.5 µs of the CPU's time, and the kernel's work on one small packet 0.4 µs.<Side>A loop on that CPU did nothing but read the clock, and each jump in what it read was time taken from it. Part of the kernel's work was done on the senders' CPUs, so a packet from a real card costs more than 0.4 µs.</Side> With one interrupt for each, 101,000 packets are enough to fill a second.
 
-This is a virtual machine, where the hypervisor takes part in every interrupt. Real hardware charges less, but always for the same trip: stop the program, save what it was doing, answer the card, plan the work, and go back. None of that depends on how many packets are waiting.
+It is a virtual machine, where the hypervisor takes part in every interrupt. Real hardware should charge less, but for the same trip: stop the program, save what it was doing, answer the card, plan the work, and go back. None of that depends on how many packets are waiting.
 
-At <Try on="receiver" do="each 1000">1,000 packets a second</Try> the trips take 1% of the CPU, and there is no better way to learn about a packet. The program has it within microseconds, and until then the CPU is free. What has to go is the second interrupt, the one that comes while the kernel is still busy with the first.
+While packets are rare, that is a fair price. At <Try on="receiver" do="each 1000">1,000 a second</Try> the trips take 1% of the CPU. The waste begins when an interrupt reaches a kernel that is still busy with the packet before, and would have found the new one anyway.
 
-## One interrupt, then look until the card is empty
+## One interrupt, then look until the ring is empty
 
-A kernel that is already taking packets from the card doesn't need to be told that there are more. It can look. So Linux turns the card's interrupts off at the first one, takes packets until none are left, and only then turns them on again. This is NAPI.<Side>Once "New API", in Linux 2.4. The name [no longer stands for anything](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/napi.rst).</Side>
+So Linux turns the card's interrupts off at the first one, takes packets until the ring is empty, and only then turns them on again. This is [NAPI](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/napi.rst).
 
-Here are both ends of it in the driver for virtual network cards, [`virtio_net`](https://github.com/torvalds/linux/blob/v6.18/drivers/net/virtio_net.c#L751-L776). I have left out the types. The first function runs in the interrupt. The second runs when a look at the card, a *poll*, has found it empty.
+Turning them on again takes care. This is how [`virtio_net`](https://github.com/torvalds/linux/blob/v6.18/drivers/net/virtio_net.c#L759-L776), the driver for virtual network cards, does it (without the `else` branches):
 
 ```c
-virtqueue_napi_schedule(napi, vq)
-{
-    if (napi_schedule_prep(napi)) {
-        virtqueue_disable_cb(vq);
-        __napi_schedule(napi);
-    }
-}
-
-virtqueue_napi_complete(napi, vq, processed)
-{
-    opaque = virtqueue_enable_cb_prepare(vq);
-    if (napi_complete_done(napi, processed)) {
-        if (virtqueue_poll(vq, opaque))
-            virtqueue_napi_schedule(napi, vq);
-        else
-            return true;
-    } else {
-        virtqueue_disable_cb(vq);
-    }
-    return false;
-}
+opaque = virtqueue_enable_cb_prepare(vq);
+if (napi_complete_done(napi, processed)) {
+    if (virtqueue_poll(vq, opaque))
+        virtqueue_napi_schedule(napi, vq);
 ```
 
-`cb` is the callback, the interrupt. Why does the second function look at the card once more, with `virtqueue_poll`, after it has turned interrupts on? A packet may have come between the last look and that moment. Nobody was told about it, and it would lie there until the next one arrives.
+The first line turns interrupts on, and the third looks at the ring once more. Why, when it was empty a moment ago? A packet may have come just before interrupts were on. The card interrupts when a packet arrives, not because one is lying there, so this one would wait until another came.
 
-With <Try on="receiver" do="poll 112000">this rule</Try>, the number of interrupts takes care of itself. The more packets come while the kernel is at work, the more of them it finds without being told. This is Linux on my machine:
+With <Try on="receiver" do="poll 112000">interrupts off while the kernel works</Try>, the program gets all of the 112,000. The faster packets come, the more of them the kernel finds without being told. This is Linux on my machine:
 
-| Packets per second | Interrupts per second | Packets for each | CPU time per packet |
+| Packets per second | Interrupts per second | Packets for each | Interrupts and kernel, per packet |
 | ---: | ---: | ---: | ---: |
 | 10,000 | 8,600 | 1.2 | 8.5 µs |
 | 100,000 | 39,000 | 2.6 | 4.1 µs |
 | 300,000 | 48,000 | 6.3 | 2.0 µs |
 | 1,000,000 | 36,000 | 28 | 0.7 µs |
 
-Ten times as many packets, from 100,000 to a million, take fewer interrupts, not more.
+From 300,000 on, the number of interrupts even falls. The more packets come in while the kernel empties the ring, the longer it goes on, and the fewer times it has to be called back.
 
-## Too fast to be efficient
+## When packets come one at a time
 
-The first row of the table is the expensive one. The kernel is so quick with a packet that the card is empty again before the next one comes, so almost every packet brings its own interrupt after all. At <Try on="receiver" do="poll 56000">56,000 packets a second</Try>, more than twice as much time goes into interrupts as into the program.
+NAPI saves little when the kernel is done with one packet before the next one comes, as in the first row. At <Try on="receiver" do="poll 56000">56,000 packets a second</Try>, where an interrupt finds two packets, interrupts take more than twice as much time as the program's own work.
 
-It would do better to wait a little and find more. Cards can do that themselves. `ethtool -C eth0 rx-usecs 50` lets a card wait 50 µs before it interrupts, and <Try on="receiver" do="hold 56000">here is what that saves</Try>. The price is on the last line: packets wait longer, also when nothing else is going on. Many drivers can [adjust the time](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/net_dim.rst) to the traffic.
+It would be cheaper to wait and find more. `ethtool -C eth0 rx-usecs 50` lets the card wait 50 µs after a packet before it interrupts, and <Try on="receiver" do="hold 56000">this is what it saves</Try>. The price is that packets wait longer, even when the CPU has nothing else to do.<Side>Not every card counts from a packet: [Intel's](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/device_drivers/ethernet/intel/ice.rst) count the time between two interrupts.</Side>
 
-Linux can wait too, whatever the card. When it has emptied the card, it leaves interrupts off and sets a timer for its next look. That is the `else` in the driver above. `gro_flush_timeout` is the time in nanoseconds, and interrupts come back after `napi_defer_hard_irqs` looks in a row [that found nothing](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L6664-L6674). Would you set the timer to 20 µs or to 200?
+Linux can also wait by itself: when the ring is empty, it leaves interrupts off and sets a timer for its next look. In `/sys/class/net/eth0`, `gro_flush_timeout` holds the time in nanoseconds, and `napi_defer_hard_irqs` how many looks in a row [must find nothing](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L6664-L6674) before interrupts come back. At 20,000 packets a second, which timer would save CPU time: 20 µs, 50 or 200?
 
-| Timer | CPU used at 20,000 packets/s | median wait | CPU used at 100,000 packets/s | median wait |
+| Timer | Looks per second | that found nothing | CPU used | Median wait |
 | --- | ---: | ---: | ---: | ---: |
-| none | 19% | 17 µs | 48% | 10 µs |
-| 20 µs | 49% | 17 µs | 61% | 20 µs |
-| 50 µs | 32% | 32 µs | 34% | 37 µs |
-| 200 µs | 11% | 111 µs | 13% | 114 µs |
+| none | 15,000 | 0% | 19% | 17 µs |
+| 20 µs | 27,000 | 45% | 49% | 17 µs |
+| 50 µs | 16,000 | 27% | 32% | 32 µs |
+| 200 µs | 4,700 | 1% | 11% | 111 µs |
 
-The short timer makes it worse. At 20,000 a second the packets are 50 µs apart, so most looks find nothing, and a timer that goes off is an interrupt like any other. To save anything, a wait has to be long enough for several packets.<Side>Setting a timer is dear in a virtual machine as well. The 20 µs would look better on real hardware, but the empty looks remain.</Side>
+Only the longest. The card's clock starts with a packet, so each of its interrupts finds at least one. The kernel's clock starts with an empty ring, and may go off before anything has come. That costs an interrupt too, for nothing.
 
-## Where the kernel has to stop
+On my machine, a look after a timer also costs more, 18 µs against 11. That is why 50 µs loses as well, with hardly more looks than before. A real card shows the same turn. In [a test of memcached](https://github.com/torvalds/linux/commit/80b6f094756f9a9e7d1e40208683ba5b8538d590) at 100 Gbit/s, a server answered 907,000 requests a second without a timer, 861,000 with 10 µs and 971,000 with 200.
 
-Now the other end of the dial. If packets keep coming faster than the kernel takes them, the card is never empty and the loop never ends. Other devices, timers and programs need the CPU too, so the loop has limits, one inside the other.
+## The program still comes last
+
+NAPI protects the kernel from interrupts. Nothing protects the program from the kernel. Here is the same CPU at a million packets a second.
+
+<IrqReceiver id="overload" rules="poll ask" start="poll 1000000" />
+
+Interrupts take a third of the CPU, and the kernel's work on packets two fifths. The program gets what is left. It reads 126,000 packets a second, where <Try on="overload" do="poll 316000">at 316,000</Try> it read 211,000. Most of the kernel's work goes into packets that it carries as far as the socket and drops there, because the program had no time to make room. A real program on Linux, drawn as circles, does no better.
+
+The kernel does all of this in a *softirq*, which runs on the way out of the interrupt, before the program continues. In case the ring never gets empty, a softirq has limits:
 
 | | Ends after | And then |
 | --- | --- | --- |
-| [One poll](https://github.com/torvalds/linux/blob/v6.18/include/linux/netdevice.h#L2786) of one device | 64 packets | the next device that has something |
-| [One round](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L7745-L7811) over these devices | one poll each, or sooner at [300 packets or two timer ticks](https://github.com/torvalds/linux/blob/v6.18/net/core/hotdata.c#L14-L16) | other kernel work that is due, then the next round |
-| [Rounds in a row](https://github.com/torvalds/linux/blob/v6.18/kernel/softirq.c#L639-L646) | 10, or about 2 ms, or when another thread should run | the rest is left to the thread `ksoftirqd` |
+| [One look](https://github.com/torvalds/linux/blob/v6.18/include/linux/netdevice.h#L2786), or *poll*, at one device | 64 packets | the next device that has something |
+| [One round](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L7745-L7811) over the devices | one poll each, or 300 packets, or two ticks | other kernel work that is due |
+| [Rounds in a row](https://github.com/torvalds/linux/blob/v6.18/kernel/softirq.c#L639-L646) | 10, or 2 ms, or when another thread should run | the rest goes to the thread `ksoftirqd` |
 
-A tick is 1 to 10 ms, depending on how the kernel was built. Up to the last line, this work is a *softirq*: it runs on the way out of the interrupt, before the program continues. `ksoftirqd` is an ordinary thread, one per CPU, and the scheduler divides the time between it and the program.
+`ksoftirqd` is an ordinary thread, one per CPU, so from then on the scheduler divides the time between it and the program.<Side>A tick is 1 to 10 ms, depending on how the kernel was built. The 2 ms are only checked between rounds, so one slow round can overrun them, and is then the last.</Side>
 
-That sounds as if the program were safe. Turn the rate to <Try on="receiver" do="poll 1000000">a million</Try>. The program loses again, and so does the real one on my machine, which the circles show. At 2 million, outside the drawing, it got 37,000 packets a second, a sixth of what it got at 300,000.
+But the limits only help when the kernel can't keep up. At a million packets a second it still can. It finds about 28, empties the ring and turns interrupts on, far inside every limit, and the next interrupt comes before the program has got far.
 
-The limits don't help, because the kernel hardly ever reaches them. At a million a second it takes about 25 packets, finds nothing more, turns interrupts on, and is interrupted again before the program has got far. The interrupts are cheap by now, but the kernel's work still goes first, and most of it is thrown away at a full socket.
-
-Linux once had an answer to this. From 2016, [packets waited for `ksoftirqd`](https://github.com/torvalds/linux/commit/4cd13c21b207e80ddb1144c576500098f2d5f882) whenever that thread had work, new ones included. Under a flood of UDP packets, a program that had received 2,000 a second then received 900,000. In 2023 [the rule was taken out again](https://github.com/torvalds/linux/commit/d15121be7485655129101f3960ae6add40204463), because everything else that runs as a softirq had to wait as well, sometimes for long.
-
-Today you have to ask for it. After `echo 1 > /sys/class/net/eth0/threaded`, the card's packets are always handled by a thread of their own, which has to share. With that, my program got 106,000 of the 2 million packets. Where there is a CPU to spare, the program can also run on another one than the kernel's work.
-
-Mogul and Ramakrishnan went further. Their kernel [watched the queue](https://www.usenix.org/legacy/publications/library/proceedings/sd96/full_papers/mogul.txt) to the program and stopped taking packets when it was full. Then the card fills up as well and drops what comes, and that costs the CPU nothing. Linux doesn't do this for an ordinary socket: the kernel goes on taking packets that have nowhere to go.
+One way out is a second CPU, one for the card's interrupts and one for the program. Another is to have the card's packets handled by a thread from the start, with `echo 1 > /sys/class/net/eth0/threaded`. Then the scheduler always divides, and the program can't be shut out. At a million packets a second, in a setup that costs the kernel more than the drawing's, my program got 106,000 with such a thread and 17,000 without. Most of the thread's own share still goes into packets that are thrown away.
 
 ## Let the program say when
 
-A program that asks for more packets has finished the last ones. Until then new ones are of no use to it. So its next call is the signal that the kernel lacks, and since version 6.13, Linux can be made to wait for it.
+What the kernel lacks is a word from the program that it has room. Mogul and Ramakrishnan's kernel [watched the queue](https://www.usenix.org/legacy/publications/library/proceedings/sd96/full_papers/mogul.txt) to the program and took no more packets from the card once it was three quarters full. Then the ring fills up too. The card has no buffer for the next packet and drops it, before the CPU has done anything for it.
 
-A program that calls `epoll_wait` can ask for *busy polling*: if nothing is ready, the call looks at the card itself before it goes to sleep. With [`irq-suspend-timeout`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/napi.rst) set as well, interrupts then stay off for as long as each call finds something. They come back when one finds nothing, or when the program hasn't called again before the timeout.
+Linux doesn't do this for an ordinary socket. Since version 6.13, though, a program can get much the same with its calls to `epoll_wait`. When it calls again, it has finished what it had, and until then it needs no packets.
 
-<Try on="receiver" do="ask 1000000">At a million packets a second</Try>, the program now works at full speed. The kernel fetches only what the program has asked for, and the rest is dropped by the card for free. On my machine it got 400,000 packets a second out of 550,000, and just as many out of a million.
+With *busy polling*, which the program asks for with [an `ioctl`](interrupts-and-polling-experiments/rx.c), the call looks into the ring itself before it goes to sleep. With [`irq-suspend-timeout`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/napi.rst), interrupts then stay off from one call to the next, for as long as every call finds something and the program comes back before the timeout.<Side>Set for each ring, through netlink. There is no file for it in `/sys`.</Side>
 
-Joe Damato and Martin Karsten, who added this, [tested it with memcached](https://github.com/torvalds/linux/commit/80b6f094756f9a9e7d1e40208683ba5b8538d590) on a 100 Gbit/s card. Offered a million requests a second, an ordinary server answered 907,000, and one in a hundred took more than 6.2 ms. With interrupts suspended it answered all of them, 99 in 100 within 0.23 ms, and had a tenth of the CPU to spare.
+<Try on="overload" do="ask 1000000">At a million packets a second</Try>, the program now works at its full speed: 400,000 packets, at 2.1 µs for its own work on each and 0.4 for the kernel's. The rest is dropped at the ring. The real program got as many, out of 550,000 as out of a million.
 
-It suits a machine with one main program. A call polls one queue of the card, so all sockets in an epoll set have to [come from the same one](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/napi.rst), and other programs whose packets arrive there have to wait for this one.
+The memcached test above is by Joe Damato and Martin Karsten, who added this to Linux. Of the 907,000 answers a second, one in a hundred took more than 6.2 ms. With interrupts suspended, the server answered all of the million requests it was sent, 99 in 100 within 0.23 ms, and had a tenth of the CPU to spare.
+
+When a call finds nothing, [the kernel's timer](#when-packets-come-one-at-a-time) takes over, so `gro_flush_timeout` and `napi_defer_hard_irqs` have to be set as well. With both at zero, little of the gain was left in that test. Looking costs something in quiet times: at 30,000 packets a second, my CPU was idle for 40% of the time, against 69% with plain interrupts.
+
+It suits a machine with one main program. Large cards have several rings, each with its own interrupt and NAPI. A call looks into only one, so all sockets in an epoll set [must get their packets through it](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/napi.rst), and other programs that share it have to wait.
 
 ## Where to look on your own machine
 
 | To see | Look at |
 | --- | --- |
-| packets per interrupt | `rx_packets` in `/sys/class/net/eth0/statistics`, against the card's lines in `/proc/interrupts` |
-| rounds cut short at 300 packets or two ticks | the third column of `/proc/net/softnet_stat`, a line per CPU, in hexadecimal |
+| packets per interrupt | `rx_packets` in `/sys/class/net/eth0/statistics` and the card's lines in `/proc/interrupts`. Both count from boot: read them twice and divide the differences |
+| rounds cut short at a limit | the third column of `/proc/net/softnet_stat`, a line per CPU, in hexadecimal |
+| work left to `ksoftirqd` | its CPU time in `top` |
 | packets dropped at a full UDP socket | `nstat -az UdpRcvbufErrors` |
-| packets dropped by the card | `ethtool -S eth0`, under a name the driver chose |
-| how long the card waits | `ethtool -c eth0` |
-| how long the kernel waits | `napi_defer_hard_irqs` and `gro_flush_timeout` in `/sys/class/net/eth0` |
+| packets dropped at the ring | `ethtool -S eth0`, under a name the driver chose |
 
 <details>
 <summary>How this was simulated, measured and checked</summary>
 
-**The machine** is one virtual machine with 4 CPUs and Linux 6.18.44. The absolute times belong to it: without a hypervisor, interrupts and timers cost less, so I'd expect the same turns at higher rates. That interrupts per second level off, that the kernel's work goes before the program's, and where packets are dropped follows from the source, and holds elsewhere.
+**The machine** is one virtual machine with 4 CPUs and Linux 6.18.44. The absolute times belong to it. On real hardware I'd expect the same turns at higher rates, because who goes first and where packets are dropped follow from the source.
 
-**No real card was loaded.** Two CPUs sent UDP packets of 32 bytes to a third over a veth pair, with random gaps. An interrupt from CPU to CPU took the place of the card's. It follows the same rule: the first packet for an empty queue sends one, and no other does until NAPI has emptied the queue. For busy polling, the threaded run and the timers, veth's own NAPI ran in a kernel thread, at a priority above the program's except in the threaded run, and waking that thread took the place of the interrupt. The [method](interrupts-and-polling-experiments/README.txt), the [program](interrupts-and-polling-experiments/rx.c) and the [runs](interrupts-and-polling-experiments/run.sh) are here to repeat.
+**No real card was loaded.** Two CPUs sent UDP packets of 32 bytes to a third over a veth pair, with random gaps. An interrupt from CPU to CPU took the place of the card's, and is sent by the same rule, only for a packet that finds the queue empty. In the runs with a timer, a thread or suspended interrupts, veth's own NAPI ran in a kernel thread, and waking it took the place of the interrupt. Except where it was to share, that thread went before every ordinary program. The [method](interrupts-and-polling-experiments/README.txt), the [program](interrupts-and-polling-experiments/rx.c) and the [runs](interrupts-and-polling-experiments/run.sh) are here to repeat. Numbers are medians of three to five runs.
 
-**The cost of an interrupt** and of a packet are fitted to the time lost at 12 rates from 2,000 to a million packets a second, three times each. With 9.5 and 0.4 µs, the predicted loss is mostly within half a point of the CPU's time, and at worst 5.5 points off. Numbers in the tables are medians. "CPU time per packet" leaves out the 1.8% that was lost with no packets coming.
+**The cost of an interrupt** and of a packet were chosen to fit the time that the clock loop lost at 12 rates from 2,000 to a million packets a second. With 9.5 and 0.4 µs, the predicted loss is within half a point of the CPU's time in half of the runs, and 5.5 points off at worst, at a million. The first table leaves out the 1.8% lost with no packets coming, the timer table doesn't.
 
-**The simulated CPU** runs the kernel before the program, drops packets at the card beyond 256 and at the socket beyond 256, and draws the gaps between packets at random. The program's 2.1 µs per packet come from the runs in which it polled. One number was [fitted](interrupts-and-polling-experiments/fit.ts): an interrupt takes 6.5 µs to get through, during which the program continues. With that, the simulated program gets what the real one got to within 3% at every rate up to a million, with NAPI and with busy polling, and to within 8% at 2 million. It has up to 17% fewer interrupts. The first and the third rule weren't run on Linux, which has no first and whose veth has no third.
+**The simulated CPU** draws the gaps between packets at random. The program's 2.1 µs per packet come from the runs in which it polled. One number was [fitted](interrupts-and-polling-experiments/fit.ts): an interrupt takes 6.5 µs to get through, and the program continues meanwhile. With that, the simulated program gets what the real one got to within 3% at every rate up to a million, with NAPI and with suspended interrupts. It has up to 17% fewer interrupts. The first rule and the card's wait weren't run on Linux, so they have no circles.
 
-It leaves out `ksoftirqd`, which used 3% of the CPU at 2 million and less below, and all other devices. The kernel's work on a packet costs the same however many it takes at once, and the program is never late to wake up.
+With interrupts suspended, the model leaves out the kernel's timer and its empty looks, so at low rates it shows more idle time than the real CPU had. The circles for that rule come from runs in which `epoll_wait` went on looking for up to 50 µs before it slept.
+
+**Threaded NAPI and idle time** were compared a day later, on a machine about a fifth slower, with all of the kernel's work on the program's CPU.
 
 </details>

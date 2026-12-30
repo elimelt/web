@@ -7,6 +7,7 @@
 //   spin=0        1: the reader asks again and again and never sleeps
 //   poll=0        1: the reader waits in epoll_wait, which polls the device's
 //                 NAPI itself (64 packets at most) and suspends its interrupts
+//   usecs=0       how long epoll_wait goes on polling when it finds nothing
 //   steal=-1      a CPU on which a loop reads the clock and adds up the gaps
 //   dev=          count this device's NAPI polls (default: the CPU's own backlog)
 //   secs=1  trace=1  poisson=1
@@ -55,7 +56,7 @@ struct shared {
 static struct shared *S;
 
 static double rate = 1e5, secs = 1;
-static int txs[4], ntx, rxcpu = 2, spin, poll, steal = -1, trace = 1, poisson = 1;
+static int txs[4], ntx, rxcpu = 2, spin, poll, usecs, steal = -1, trace = 1, poisson = 1;
 static unsigned long work;
 static char dev[16] = "";
 
@@ -140,7 +141,7 @@ static void polling_reader(int s)
 	int ep = epoll_create1(0);
 	struct epoll_event e = { .events = EPOLLIN };
 	epoll_ctl(ep, EPOLL_CTL_ADD, s, &e);
-	struct poll_params p = { .busy_poll_usecs = 50, .busy_poll_budget = 64, .prefer_busy_poll = 1 };
+	struct poll_params p = { .busy_poll_usecs = usecs, .busy_poll_budget = 64, .prefer_busy_poll = 1 };
 	if (ioctl(ep, EPIOCSPARAMS, &p)) err(1, "EPIOCSPARAMS");
 	S->turns = 1;
 	if (recv(s, buf, sizeof buf, 0) < 0) err(1, "recv");
@@ -231,6 +232,13 @@ static unsigned long ksoft_ns(int cpu)
 	}
 	return x;
 }
+static unsigned long idle_ticks(int cpu)           // hundredths of a second
+{
+	char l[256], want[16]; unsigned long v[5] = { 0 };
+	FILE *f = fopen("/proc/stat", "r"); int n = snprintf(want, sizeof want, "cpu%d ", cpu);
+	while (fgets(l, sizeof l, f)) if (!strncmp(l, want, n)) sscanf(l + n, "%lu %lu %lu %lu %lu", v, v+1, v+2, v+3, v+4);
+	fclose(f); return v[3] + v[4];
+}
 static int cmp(const void *a, const void *b) { return *(unsigned *)a < *(unsigned *)b ? -1 : *(unsigned *)a > *(unsigned *)b; }
 
 int main(int argc, char **argv)
@@ -244,6 +252,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "work")) work = atol(v);
 		else if (!strcmp(argv[i], "spin")) spin = atoi(v);
 		else if (!strcmp(argv[i], "poll")) poll = atoi(v);
+		else if (!strcmp(argv[i], "usecs")) usecs = atoi(v);
 		else if (!strcmp(argv[i], "steal")) steal = atoi(v);
 		else if (!strcmp(argv[i], "trace")) trace = atoi(v);
 		else if (!strcmp(argv[i], "poisson")) poisson = atoi(v);
@@ -274,11 +283,12 @@ int main(int argc, char **argv)
 	for (int k = 0; k < ntx; k++) if (!(kid[nk++] = fork())) { prctl(PR_SET_PDEATHSIG, SIGKILL); sender(k); }
 	if (steal >= 0 && !(kid[nk++] = fork())) { prctl(PR_SET_PDEATHSIG, SIGKILL); stealer(nsper); }
 	usleep(20000);
-	unsigned long a[4], b[4], ua[2], ub[2], ka = ksoft_ns(napicpu), kb, ra = ring_drops(), rb;
+	unsigned long a[4], b[4], ua[2], ub[2], ka = ksoft_ns(napicpu), kb, ra = ring_drops(), rb, ia, ib;
 	udp(ua); softnet(napicpu, a);
+	ia = idle_ticks(napicpu);
 	unsigned long t0 = now(); S->go = 1;
 	usleep(secs * 1e6);
-	S->stop = 1; double el = (now() - t0) / 1e9;
+	S->stop = 1; double el = (now() - t0) / 1e9; ib = idle_ticks(napicpu);
 	for (int i = 1; i < nk; i++) waitpid(kid[i], NULL, 0);
 	usleep(20000);
 	kb = ksoft_ns(napicpu); rb = ring_drops(); softnet(napicpu, b); udp(ub);
@@ -286,9 +296,9 @@ int main(int argc, char **argv)
 	unsigned long sent = 0; for (int k = 0; k < ntx; k++) sent += S->sent[k];
 	qsort(S->lat, S->nlat, 4, cmp);
 	printf("{\"asked\":%.0f,\"secs\":%.4f,\"sent\":%lu,\"got\":%lu,\"work\":%lu,\"turn_ns\":%.3f,\"lat_p50\":%u,\"lat_p90\":%u,\"lat_p99\":%u,"
-	       "\"processed\":%lu,\"backlog_drop\":%lu,\"ring_drop\":%lu,\"squeeze\":%lu,\"ipi\":%lu,\"rcvbuf_drop\":%lu,\"ksoftirqd_ms\":%.1f",
+	       "\"processed\":%lu,\"backlog_drop\":%lu,\"ring_drop\":%lu,\"squeeze\":%lu,\"ipi\":%lu,\"rcvbuf_drop\":%lu,\"ksoftirqd_ms\":%.1f,\"idle\":%.3f",
 	       rate, el, sent, S->got, work, turn_ns, S->lat[S->nlat / 2], S->lat[S->nlat * 9 / 10], S->lat[S->nlat * 99 / 100],
-	       b[0] - a[0], (b[1] - a[1]) & 0xffffffff, rb - ra, b[2] - a[2], b[3] - a[3], ub[1] - ua[1], (kb - ka) / 1e6);
+	       b[0] - a[0], (b[1] - a[1]) & 0xffffffff, rb - ra, b[2] - a[2], b[3] - a[3], ub[1] - ua[1], (kb - ka) / 1e6, (ib - ia) / 100. / el);
 	if (steal >= 0) {
 		printf(",\"gaps\":%lu,\"gap_ns\":%lu,\"spun_ns\":%lu,\"gap_hist\":{", S->gaps, S->gap_ns, S->spun_ns);
 		for (int i = 0, c = 0; i <= 1000; i++) if (S->hist[i]) printf("%s\"%d\":%lu", c++ ? "," : "", i, S->hist[i]);

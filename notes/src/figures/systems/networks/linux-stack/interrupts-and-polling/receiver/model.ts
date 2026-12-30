@@ -40,6 +40,8 @@ export interface Result {
   interrupts: number;
   /** Shares of the CPU's time. */
   busy: Record<Doing, number>;
+  /** Packets in the ring and in the socket, on average over the time. */
+  ring: number; socket: number;
   /** Median time from arriving to being in the program's hands. */
   wait: number;
   /** Length of the measured part. */
@@ -71,6 +73,7 @@ export function run(mode: Mode, rate: number, { time = 60000, warm = 10000, show
   let quiet = false;
   /** The program's work left on the packet in its hands. */
   let left = 0;
+  let inRing = 0, inSocket = 0;
   const counts = (t: number) => t >= warm && t < end;
 
   /** Takes in what arrives up to t. */
@@ -84,8 +87,15 @@ export function run(mode: Mode, rate: number, { time = 60000, warm = 10000, show
       coming -= Math.log(1 - next()) * gap;
     }
   };
+  /** Adds up what waits from now to t, counted as it is now. */
+  const waiting = (t: number) => {
+    const length = Math.max(0, Math.min(t, end) - Math.max(now, warm));
+    inRing += ring.length * length;
+    inSocket += socket.length * length;
+  };
   const spend = (doing: Doing, length: number) => {
     const from = Math.max(now, warm), to = Math.min(now + length, end);
+    waiting(now + length);
     if (to > from) {
       busy[doing] += to - from;
       if (from - warm < show) {
@@ -140,13 +150,14 @@ export function run(mode: Mode, rate: number, { time = 60000, warm = 10000, show
       left = left - step < 1e-9 ? 0 : left - step;
       spend("program", step);
     } else {
+      waiting(until);
       now = until;
       arrive(now);
     }
   }
   waits.sort((a, b) => a - b);
   for (const k of Object.keys(busy) as Doing[]) busy[k] /= time;
-  return { offered, delivered, atCard, atSocket, interrupts, busy, wait: waits[waits.length >> 1] ?? NaN, time, spans };
+  return { offered, delivered, atCard, atSocket, interrupts, busy, ring: inRing / time, socket: inSocket / time, wait: waits[waits.length >> 1] ?? NaN, time, spans };
 }
 
 /** The dial goes from 1,000 to a million packets a second, 20 steps to a factor of ten. */

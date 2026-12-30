@@ -46,4 +46,8 @@ if rows("defer"): print("\ndefer: timer us, offered k/s | polls k/s | packets pe
 for (flush, asked), ds in group([d | {"flush": int(d["how"])} for d in rows("defer")], "flush", "asked"):
     r = [mid(lambda d: d["polls"] / d["secs"] / 1e3, ds), mid(lambda d: d["polled"] / max(d["polls"], 1), ds), mid(lambda d: cpu(d) * 100, ds), mid(lambda d: d["lat_p50"] / 1e3, ds)]
     print(f"{flush/1e3:5.0f} {asked/1e3:6.0f} | " + " | ".join(show(x) for x in r))
+if rows("same"): print("\nsame: offered k/s | received k/s | CPU % idle | dropped at socket k/s, at card k/s")
+for (how, asked), ds in group(rows("same"), "how", "asked"):
+    s = lambda k: mid(lambda d: d[k] / d["secs"] / 1e3, ds)
+    print(f"{how:8} {asked/1e3:6.0f} | {show(s('got'))} | {show(mid(lambda d: d['idle'] * 100, ds))} | {s('rcvbuf_drop')[0]:6.0f} {s('ring_drop')[0]:6.0f} | {len(ds)} runs")
 if len(sys.argv) > 1: json.dump(points, open(sys.argv[1], "w"))

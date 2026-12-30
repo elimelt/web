@@ -1,8 +1,9 @@
 #!/bin/bash
-# The recorded runs, on an otherwise quiet machine: ./run.sh shared|price|defer
+# The recorded runs, on an otherwise quiet machine: ./run.sh shared|price|defer|same
 #   shared  the program and the kernel's work on its packets on CPU 1
 #   price   a clock-reading loop on CPU 1, the program on CPU 2
 #   defer   the same with a NAPI in a thread, and a timer in place of the next interrupt
+#   same    three ways to share CPU 1, all on a device with a NAPI of its own
 #   (shared takes the number of the repeat: run it for 1 to 5)
 # Rates go up in one repeat and down in the next. Each part takes under 90 seconds.
 cd "$(dirname "$0")"; mkdir -p data
@@ -24,7 +25,7 @@ shared)
   for r in $(order $rep $RATES); do one kernel $rep rate=$r tx=0,3 rx=1 work=2000 secs=0.4; done
   for r in $(order $rep 1500000 2000000); do one kernel $rep rate=$r tx=0,3,2 rx=1 work=2000 secs=0.4; done
   ./setup.sh first
-  for r in $(order $rep $RATES); do one program $rep rate=$r tx=0,3 rx=1 work=2000 dev=iap1 poll=1 secs=0.4; done
+  for r in $(order $rep $RATES); do one program $rep rate=$r tx=0,3 rx=1 work=2000 dev=iap1 poll=1 usecs=50 secs=0.4; done
   ./setup.sh thread
   for r in $(order $rep 100000 200000 400000 1000000); do one thread $rep rate=$r tx=0,3 rx=1 work=2000 dev=iap1 secs=0.4; done
   for r in $(order $rep 2000000); do one thread $rep rate=$r tx=0,3,2 rx=1 work=2000 dev=iap1 secs=0.4; done
@@ -42,5 +43,12 @@ defer)
     for r in 1 2000 20000 100000 300000; do
       one $flush $rep rate=$r tx=0 rx=3 steal=1 spin=1 dev=iap1 secs=0.4; done
   done; done > data/defer.jsonl ;;
+same)
+  few() { for r in $(order $rep 30000 200000 400000 1000000); do
+    one $1 $rep rate=$r tx=0,3 rx=1 work=2000 dev=iap1 "${@:2}" secs=0.4; done; }
+  for rep in 1 2 3 4; do
+    ./setup.sh first; few first; few ask poll=1
+    ./setup.sh thread; few thread
+  done > data/same.jsonl ;;
 esac
 ./setup.sh down

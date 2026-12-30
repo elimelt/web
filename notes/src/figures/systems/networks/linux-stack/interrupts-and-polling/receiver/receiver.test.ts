@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { COST, FETCH, HOLD, MODES, RING, ROW, SHOWN, SOCKET, STEPS, at, perSecond, rateAt, run, stepAt } from "./model.ts";
 import measured from "./measured.json" with { type: "json" };
-import { curve, facts, render, rows, say, shares } from "./render.ts";
+import { TOP, curve, dots, got, names, places, render, rows, say, shares, table } from "./render.ts";
 
 const { interrupt: INTERRUPT, kernel: KERNEL, program: PROGRAM, lag: LAG } = COST;
 const near = (a: number, b: number, share: number, what: string) => assert.ok(Math.abs(a - b) <= share * Math.abs(b), `${what}: ${a} is not within ${share * 100}% of ${b}`);
@@ -53,15 +53,52 @@ test("the drawing holds what the text says", () => {
   assert.equal(stepAt(rateAt(39)), 39);
   assert.ok(at("each", stepAt(79000)).delivered / at("each", stepAt(79000)).offered > 0.99);
   assert.equal(at("each", stepAt(112000)).delivered, 0);
+  assert.equal(say("poll", stepAt(316000)), "Of 316,000 packets a second, the program gets 211,000.");
+  assert.equal(say("poll", STEPS), "Of 1,000,000 packets a second, the program gets 126,000.");
+  assert.equal(say("ask", STEPS), "Of 1,000,000 packets a second, the program gets 400,000.");
+  const mid = at("poll", stepAt(56000)).busy, top = at("poll", STEPS).busy;
+  assert.ok(mid.interrupt > 2 * mid.program);
+  near(top.interrupt, 1 / 3, 0.03, "interrupts at a million");
+  near(top.kernel + top.waste, 0.4, 0.02, "the kernel's work at a million");
+  assert.ok(top.waste > 5 * top.kernel);
   for (const mode of MODES)
     for (const step of [0, 30, STEPS]) {
       const r = at(mode, step);
       const drawn = r.spans.reduce((n, s) => n + s.for, 0);
       assert.ok(drawn <= SHOWN + 1e-6);
       for (const m of rows(r.spans).matchAll(/M([\d.]+) \d+h([\d.]+)/g)) assert.ok(Number(m[1]) + Number(m[2]) <= ROW + 0.11);
-      for (const s of [...shares(r), ...facts(r), say(step, r), curve(mode, step)]) assert.doesNotMatch(s, /NaN|undefined|Infinity/);
+      for (const s of [...shares(r), places(mode, step), table(mode, step), say(mode, step), curve(mode, step)]) assert.doesNotMatch(s, /NaN|undefined|Infinity/);
     }
-  assert.ok(render().length < 40000);
+  for (const html of [render(["each", "poll", "hold"], "each 89000"), render(["poll", "ask"], "poll 1000000")]) {
+    assert.ok(html.length < 40000);
+    assert.equal(html.match(/aria-checked="true"/g)!.length, 1);
+  }
+});
+
+test("what is delivered and what is dropped adds up to what comes", () => {
+  for (const mode of MODES)
+    for (const step of [40, 50, STEPS]) {
+      const lost = [...places(mode, step).matchAll(/<b[^>]*>([\d,]+)</g)].reduce((n, m) => n + Number(m[1].replaceAll(",", "")), 0);
+      near(got(mode, step) + lost, rateAt(step), 0.015, `${mode} at ${rateAt(step)}`);
+    }
+});
+
+test("the places fill up where the text says they do", () => {
+  const top = at("poll", STEPS), asked = at("ask", STEPS), each = at("each", stepAt(112000));
+  assert.ok(top.socket > 0.95 * SOCKET && top.ring < 10 && top.atCard === 0);
+  assert.ok(asked.ring > 0.95 * RING && asked.atSocket === 0);
+  assert.ok(each.socket > 0.95 * SOCKET);
+  for (const mode of MODES) for (const step of [0, 30, 45, STEPS]) assert.ok(at(mode, step).ring <= RING && at(mode, step).socket <= SOCKET);
+});
+
+test("a card never interrupts more often than packets come", () => {
+  assert.match(table("poll", stepAt(56000)), /<td class="iq-cell">29,000.*<td class="iq-cell">56,000</);
+});
+
+test("names at the right end stand clear of each other", () => {
+  assert.ok(got("hold", STEPS) - got("poll", STEPS) > 0.2 * TOP);
+  assert.equal(names(["each", "poll", "hold"]).match(/<span/g)!.length, 3);
+  assert.equal(dots("each", STEPS), "");
 });
 
 test("the simulated program gets what a real one got", () => {
