@@ -37,7 +37,7 @@ The other five notes build on prefix caching.
 - [[ml/serving-systems/prefix-caching|Prefix caching]]: which part of a cached prompt a new prompt can reuse.
 - [[ml/serving-systems/cache-eviction|Cache eviction]]: LRU and other policies, compared on recorded requests.
 - [[ml/serving-systems/cache-tiers|Cache tiers]]: loading keys and values from host memory or SSD, or recomputing them.
-- [[ml/serving-systems/cache-transfer|Cache transfer]]: moving them from a prefill server to a decoding server.
+- [[ml/serving-systems/cache-transfer|Cache transfer]]: moving keys and values from a prefill server to a decoding server.
 - [[ml/serving-systems/cache-aware-routing|Cache-aware routing]]: choosing a server by cached prefix and queue length.
 - [[ml/serving-systems/hybrid-model-caches|Hybrid model caches]]: reuse in models with recurrent or sliding-window layers.
 
@@ -47,18 +47,18 @@ The other five notes build on prefix caching.
 
 - [[ml/serving-systems/quantization|Quantization]]: weights and activations in 8 or 4 bits.
 - [[ml/serving-systems/sparsity-and-pruning|Sparsity and pruning]]: removing weights, compared with quantization.
-- [[ml/serving-systems/speculative-decoding|Speculative decoding]]: tokens proposed by a small model, several per step.
+- [[ml/serving-systems/speculative-decoding|Speculative decoding]]: several tokens per step, proposed by a small model and checked by the large one.
 - [[ml/serving-systems/mixture-of-experts|Mixture of experts]]: uneven load across experts and GPUs.
 
 ## Attention over long inputs
 
 - [[ml/serving-systems/attention-kernels|Attention kernels]]: exact attention in pieces.
 - [[ml/serving-systems/sparsity-notes|Sparse causal attention]]: methods that skip most attention scores.
-- [[ml/serving-systems/inf-llm|InfLLM]]: block lookup beyond the training length.
+- [[ml/serving-systems/inf-llm|InfLLM]]: inputs beyond the training length, read by looking up blocks of old keys and values.
 
 ## Constrained output and speech
 
 - [[ml/serving-systems/structured-output|Structured output]]: token masks that keep the output within a grammar.
-- [[ml/serving-systems/padded-encoder-decoder|Padded encoder-decoder models]]: removing the padding that Whisper encodes.
+- [[ml/serving-systems/padded-encoder-decoder|Padded encoder-decoder models]]: cutting most of the padding that Whisper encodes.
 
 Training is covered in [[ml/training-systems/index|Training Systems]], and the hardware in [[ml/gpu-programming/index|GPU Programming]].
