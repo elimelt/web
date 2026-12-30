@@ -1,4 +1,4 @@
-"""Fixtures for the figure's tests: random graphs run through bipartite.py,
+"""Fixtures for the tests of the first version of the figure: random graphs run through bipartite.py,
 each result checked against NetworkX first.
 
   python3 figure_reference.py > figure_fixtures.json
