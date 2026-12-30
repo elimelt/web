@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CORES, KEY, SERVER, best, defaultTable, entryOf, flowHash, handled, loads, moveEntry, opening, parseEnd, toeplitz } from "./model.ts";
+import { CORES, KEY, SERVER, best, entryOf, flowHash, handled, loads, moveEntry, named, opening, parseEnd, toeplitz } from "./model.ts";
 
 // "Verifying the RSS Hash Calculation", Microsoft: source, destination, hash of the addresses, hash with the ports
 const VECTORS: [string, string, number, number][] = [
@@ -68,18 +68,26 @@ test("best agrees with trying every table", () => {
   }
 });
 
-test("overtaken packets agree with a queue played packet by packet", () => {
-  const s = opening();
-  const m = moveEntry(s, 9, 2).last!;
-  assert.deepEqual(m.waiting, [{ name: "A", packets: 343, overtaken: 600 }]);
-  // Core 1 has 1000 packets waiting, every 175 arrivals hold 60 of A, evenly spread; it finishes one per tick.
-  const queue = Array.from({ length: 1000 }, (_, i) => Math.floor(((i + 1) * 60) / 175) > Math.floor((i * 60) / 175));
-  assert.equal(queue.filter(Boolean).length, 342);
-  const lastOut = queue.lastIndexOf(true) + 1;
-  // A brings 0.6 packets a tick to core 2, which has room and finishes them at once.
-  let overtaking = 0;
-  for (let n = 1; n / 0.6 <= lastOut; n++) overtaking++;
-  assert.ok(Math.abs(overtaking - 600) <= 3);
-  assert.deepEqual(moveEntry(s, 3, 0).last!.waiting, []);
-  assert.deepEqual(moveEntry(s, 9, 2).table.map((c, i) => c - defaultTable()[i]).filter(Boolean), [1]);
+test("the text's states are what the text says of them", () => {
+  assert.deepEqual(loads(named("solved")), [15, 95, 95, 20]);
+  // two presses, one on each of two entries, get there
+  const pressed = [0x9, 0xd].reduce((s, e) => moveEntry(s, e, (s.table[e] + 1) % CORES), opening());
+  assert.deepEqual(pressed.table, named("solved").table);
+
+  const big = named("big");
+  assert.deepEqual(loads(big), [35, 95, 130, 35]);
+  assert.deepEqual(big.flows.filter((f) => big.table[entryOf(f)] === 2).map((f) => f.name), ["A"]);
+  assert.equal(handled(loads(big)), best(big.flows));
+
+  const port = named("port");
+  assert.equal(entryOf(port.flows[0]), 0);
+  assert.equal(port.table[0], 0);
+  assert.equal(entryOf(opening().flows[0]), 9);
+});
+
+test("an entry takes all of its flows along, and only the entry changes", () => {
+  const s = moveEntry(opening(), 5, 3);
+  assert.deepEqual(s.last, { entry: 5, from: 1, to: 3, flows: ["B", "E"] });
+  assert.deepEqual(s.table.map((c, i) => c - opening().table[i]).filter(Boolean), [2]);
+  assert.deepEqual(moveEntry(opening(), 0, 1).last!.flows, []);
 });

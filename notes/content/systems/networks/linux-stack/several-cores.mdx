@@ -9,7 +9,7 @@ date: 2026-12-29
 authors:
   - elimelt
 status: evergreen
-description: Spread eight flows over four cores by editing the table that a network card uses, find the flow that no table can help, and see which packets and connections suffer when the assignment changes.
+description: Spread eight flows over four cores by editing the table that a network card uses, meet the flow that no table can help, and see which packets and connections suffer when a core or a server changes.
 sources:
   - title: "Linux 6.18: Scaling in the Linux Networking Stack"
     url: https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/scaling.rst
@@ -31,225 +31,189 @@ sources:
     type: article
 ---
 
-Four cores receive packets. One of them has more work than it can do and drops what it can't hold. The other three
-are nearly idle, and the machine as a whole gets two thirds of the work done.
+Four cores receive packets. One of them has more work than it can do and drops what it can't hold. The other three are
+nearly idle, and the machine as a whole gets two thirds of the work done.
 
-A table decided this. For every packet the network card computes a number from the addresses and ports, and the last
-digit of that number picks an entry, which names a core. Change entries until nothing is dropped.
+A table decided this. For every packet the network card computes a number, a hash, from the addresses and ports. The
+last digit of the hash picks an entry of the table, and the entry names a core. Press entries until nothing is dropped.
 
 <CoresTable id="table" />
 
-Moving entry 9 to core 2 and entry 5 to core 0 is <Try on="table" do="solved">one way to do it</Try>. The work was
-never too much for the machine, only badly dealt.
+<Try on="table" do="solved">Two presses</Try> are enough, one on entry 9 and one on entry d. The machine always had room
+for the work, but the table sent it to the wrong places.
 
-Now <Try on="table" do="big">let flow A grow to 130% of a core</Try>, with a core to itself. Wherever its entry points, almost a
-quarter of A is lost there, and no table changes that.
+Now <Try on="table" do="big">let flow A grow to 130% of a core</Try> and give it a core to itself. Thirty of the 130 are
+lost, whichever core it is, and no table changes that.
 
 ## Why A can't be shared
 
-It would help to send each packet to whichever core has the shortest queue. But then the packets of one flow
-would wait in queues of different lengths, and come out in another order than they went in.
+It would help to send each packet to whichever core has the shortest queue. But then the packets of one flow would wait
+in queues of different lengths and come out in another order.
 
-[TCP](/systems/networks/4-transport/tcp) reads a gap in the numbers as a sign of loss, and may send again what was only
-late. The kernel can no longer glue neighbouring packets into one large buffer. A program that reads UDP gets the
-disorder as it is.
+[TCP](/systems/networks/4-transport/tcp) takes a gap in the sequence for a loss, and may send again what was only late.
+The kernel can't merge neighbouring packets into one large buffer any more, and so has more work for the same bytes.
 
-Order matters only inside a flow, though. So whoever picks a core computes the choice from what all packets of a flow
-have in common, the two addresses and the two ports. Nothing has to be remembered, and two packets of the same flow
-always get the same answer.
+Order matters only within a flow, though. So the card computes its choice from what all packets of a flow share, the two
+addresses and the two ports, and they all get the same core.
 
-That answer says who a packet belongs to. It says nothing about how many more will follow, and the big flow is
-dealt out like any other.
+The hash therefore knows a flow by its name and not by its size. Many small flows spread well that way, because no
+single one of them matters. A big flow goes to one core whole, like every other.
 
-## What the card can see
+## The table in the card
 
-Cards that do this have several receive queues, each with an interrupt of its own that can be tied to one core. The feature is
-called receive side scaling (RSS), and most cards compute the
-[Toeplitz hash](https://learn.microsoft.com/en-us/windows-hardware/drivers/network/rss-hashing-functions) that the
-figure uses.<Side>The figure has the example key of Microsoft's specification, and gives the hashes that the
-specification lists for it. A driver may choose its own key.</Side> The table holds queue numbers. Most
-Linux drivers [fill it by counting round](https://github.com/torvalds/linux/blob/v6.18/include/linux/ethtool.h#L170), `ethtool -x eth0` prints it, and `ethtool -X eth0
-weight 1 1 2 2` gives the last two of four queues twice the entries.
+The card has several receive queues, each with an interrupt that can be
+tied to a core, and the table really holds queue numbers. This is receive side scaling (RSS). Most cards compute the [Toeplitz
+hash](https://learn.microsoft.com/en-us/windows-hardware/drivers/network/rss-hashing-functions) that the figure
+uses,<Side>With the example key of Microsoft's specification. A driver may choose its own.</Side> and take as many of
+its last bits as the table needs: four for the 16 entries above, seven for the [128
+entries](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/scaling.rst?plain=1#L41) that are more
+usual.
 
-Most real tables have 128 entries or more, and small flows that share an entry by accident, like B and E, are
-rarer there. For A nothing changes.
+A client that connects again comes from a new port, and so perhaps gets another core. <Try on="table" do="port">From
+port 52170</Try>, A would have been on core 0.
 
-The hash can use only what every packet of a flow carries. When a UDP datagram is sent in fragments, just the first has the ports. Intel's
-ixgbe driver therefore leaves the ports of UDP out unless you ask for them, and
-[says why when you do](https://github.com/torvalds/linux/blob/v6.18/drivers/net/ethernet/intel/ixgbe/ixgbe_ethtool.c#L3167):
-
-```text
-enabling UDP RSS: fragmented packets may arrive
-out of order to the stack above
-```
-
-Without the ports, everything that an office behind one address sends to one QUIC server is a single flow to such a
-card.
+`ethtool -x eth0` prints the table. Linux [fills it by
+counting](https://github.com/torvalds/linux/blob/v6.18/include/linux/ethtool.h#L170), 0, 1, 2, 3, 0, 1 and so on, and
+`ethtool -X eth0 weight 1 1 2 2` gives the last two of four queues twice the entries. Some cards also take
+[rules](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/scaling.rst?plain=1#L69) that come before
+the table. One can send A to a queue that no entry names. That spares the small flows, and makes A no faster.
 
 ## The same choice in software
 
-A card with a single queue gives all its packets to one core. Receive packet steering (RPS) then repeats the trick one step
-later. The core that took a packet in computes a hash, or uses the card's, and
-[picks a CPU with it](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L5077) from a list. It puts the packet in that CPU's queue, and
-that CPU does the rest of the work. The list is a bit mask, here CPUs 1 to 3:
+A card with one queue brings all its packets to one core. Receive packet steering (RPS) repeats the choice there: that
+core hashes each packet, [picks a CPU](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L5077) from a list
+and puts the packet in that CPU's queue. The list is a bit mask, here CPUs 1 to 3:
 
 ```sh
-echo e > /sys/class/net/eth0/queues/rx-0/rps_cpus
+cd /sys/class/net/eth0/queues/rx-0
+echo e > rps_cpus
 ```
 
-Handing a packet over is work too. In the table below, CPU 0 plays a card with one queue and brings in packets of 64 equal flows, as many as it
-can. Each packet passes the rules of a firewall and is forwarded, either on CPU 0 as well or on CPUs 1 to 3. The numbers are millions of packets a
-second.<Side>One virtual machine with four CPUs, Linux 6.18.44. An interrupt between CPUs costs more there than on bare metal, so spreading
-should pay sooner on a real machine. The causes stay the same.</Side>
+Handing a packet over is work too, so it pays only if enough other work goes along. To see how much, CPU 0 here plays
+such a card and brings in packets as fast as it can. Each packet passes some firewall rules and is forwarded.<Side>One
+virtual machine, Linux 6.18.44. Where the lines cross will differ elsewhere. Why they cross will not.</Side>
 
-| Rules | All on CPU 0 | Spread over CPUs 1 to 3 | Packets per interrupt |
-| --: | --: | --: | --: |
-| 0 | 3.19 | 2.12 | 33 |
-| 10 | 2.73 | 2.21 | 36 |
-| 20 | 2.45 | 2.23 | 38 |
-| 40 | 2.11 | 2.33 | 44 |
-| 80 | 1.58 | 3.33 | 190 |
-| 160 | 1.09 | 2.92 | 5,500 |
+<CoresPrice />
 
-Without rules, three more CPUs make the machine a third slower. They finish their few packets at once and go idle, so CPU 0 has to interrupt one of them
-for every 33 packets that it brings. With 80 rules they are still busy when the next packets come. A packet then just joins the queue, and
-the extra CPUs double the rate.
+With no rules, the three extra CPUs make the machine 40% slower. They finish their few packets at once and go to sleep,
+so CPU 0 has to interrupt one of them again for every 30 or so packets that it brings,<Side>It brings them in bursts of
+64, as a driver may.</Side> and CPU 0 sets the pace.
 
-All this holds for many flows of the same size. At 100 rules, CPUs 1 to 3 forwarded 3.4 million packets a second from 64 flows. When all the packets
-belonged to one flow it was 1.4 million, as much as CPU 0 does alone, and two of the three CPUs had nothing to do.
+With more rules the others are often still busy when the next packets come, and these just join the queue. CPU 0 sends
+fewer interrupts and has no rules to work through. The lines cross at about 40 rules, and at 160 the rate has doubled.
+
+The dashed line is the same traffic as one flow. One of the three CPUs gets all of it, rules included, and the other two
+do nothing. That never beats CPU 0 alone.
 
 ## Moving a flow that is running
 
-An entry of the table can change at any time, and so can the list of CPUs. The packets that already wait on the old
-core stay there. If its queue is long, the next packets of the flow go to the new core and overtake them.
+An entry can change at any time, and so can the list of CPUs. The packets that already wait on the old core stay there,
+though, and if its queue is long, the flow's next packets overtake them on the new one.
 
-Here one flow was sent back and forth between two CPUs while each packet's number and time were recorded.
+To watch this, the list above was switched between CPU 1 and CPU 2 every 10 ms while one flow ran. Each drawing is the
+median of more than 200 recorded changes.
 
 <CoresMove />
 
-When a CPU could do twice the work that the flow brought, the median change disturbed no packet at all. When the flow
-brought half as much again as one CPU could do, the median change left about 1,140 packets behind newer ones. That is
-one full queue: Linux lets
-[1,000 packets](https://github.com/torvalds/linux/blob/v6.18/net/core/hotdata.c#L19) wait for a CPU, besides those that it
-has already taken out to work on. A flow can leave an idle core unnoticed, but not the core that most needs the relief.
+What decides is the length of the old CPU's queue. By default Linux lets [1,000
+packets](https://github.com/torvalds/linux/blob/v6.18/net/core/hotdata.c#L19) wait for a CPU, and an overloaded CPU
+always has about that many. A CPU with time to spare mostly has none. Even at nine tenths of its limit the median change
+disturbed nothing, though the worst left 996 packets behind.
 
-Receive flow steering (RFS) is Linux's careful version of the move. It keeps a table that notes, for each flow, the CPU where a
-program last read from its socket, because that CPU's cache is where the data is wanted. When the
-program moves, the flow should follow. The kernel checks one thing first
-([`get_rps_cpu`](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L5055), trimmed):
+So the flows that most need another core are the ones that can't move there in order.
 
-```c
-/* tcpu: where the flow goes now.
-   next_cpu: where its program reads. */
-if (tcpu != next_cpu &&
-    (int)(input_queue_head(tcpu)
-          - rflow->last_qtail) >= 0)
-	tcpu = next_cpu;
-```
+Receive flow steering (RFS) moves flows for another reason. It wants a packet processed on the CPU where the program
+uses the socket, because that CPU's cache is where the data is needed next. When the program moves, its flow should
+follow, but in order.
 
-`last_qtail` is the place in the old CPU's queue where the flow's latest packet stands, and `input_queue_head` is how far that CPU has
-got. The flow moves only when the old CPU has finished its last packet. Then nothing is left to overtake.
-
-A flow that always has a packet waiting never meets the condition. RFS moves the flows that pause, and the big
-flow of an overloaded core stays where it is.<Side>This follows from the source. RFS itself wasn't run, because its
-switch, `net.core.rps_sock_flow_entries`, acts on the whole machine, and other work was running there.</Side>
+So RFS notes how far the old CPU's queue reached when the flow's latest packet joined it. The flow
+switches only once that CPU [has worked through to that
+point](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L5055), and then nothing is left to overtake. A flow
+that always has a packet waiting never gets there, so RFS leaves the busiest flow where it is.<Side>From the source. RFS
+wasn't run, because its switch acts on the whole machine. It follows only connected sockets, so not the one that a UDP
+server uses for all clients.</Side>
 
 ## The last table is made of servers
 
-Above the protocol there is one more place where all flows can meet: the listening socket. With `SO_REUSEPORT` several
-processes [bind the same port](/systems/networks/sockets), each with its own socket and its own queue of new
-connections. The kernel keeps the sockets in an array and picks one with a hash again, this time by cutting the hash's whole range into equal parts, one
-for each socket.
+Several processes that share one listening socket [compete](https://man7.org/linux/man-pages/man7/socket.7.html) for
+whatever arrives in its queue. With `SO_REUSEPORT` each of them [binds the port](/systems/networks/sockets) itself, and
+has a socket and a queue of its own. The kernel keeps these sockets in an array and once more picks by hash: it cuts the
+hash's range into equal parts, one for each socket.
 
-When one server leaves, the last socket in the array takes the empty place and the range is cut into parts anew. Below, A has just left. The
-flows drawn in orange belonged to servers that are still there.
+When a server leaves, the last socket in the array takes the empty place and the range is cut anew. Below, A has just
+left.
 
 <CoresLeave id="leave" />
 
-For UDP, a packet's server is looked up every time, and the new division sends most flows of B, C and D elsewhere too. Let
-<Try on="leave" do="udp C">C leave</Try> instead, and fewer change: D takes the place of C, and most parts still overlap.
+For UDP the socket is looked up for every packet,<Side>Unless the socket is connected to one client. Then it is found by
+that client's address and port.</Side> so the new division sends most flows of B, C and D elsewhere too. Let <Try
+on="leave" do="udp C">C leave</Try> instead and fewer change, because D takes C's place and most parts still overlap. A
+server that joins moves flows too.
 
-A QUIC server can't work like that, because it keeps state for every client. It can
-[attach a BPF program](https://man7.org/linux/man-pages/man7/socket.7.html) to the group, which picks the socket by something in the packet, such as the
-connection ID.<Side>[Consistent hashing](/systems/distributed-systems/scaling/sharding)
-would move only the leaver's flows. The kernel's division is one multiplication.</Side>
+A QUIC server, which keeps state for each client, can't work like that. It can give the kernel [a BPF
+program](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/bpf.h#L3718) that reads the connection ID in
+the packet and finds the socket in a table that the servers keep.
 
-A <Try on="leave" do="tcp A">TCP connection</Try> is safer. The hash is used for the first packet only, and from then on the connection is found by its own addresses and
-ports, with a note of the server it belongs to. So only the leaver's connections can suffer, and only those that it hadn't accepted when it closed its listening socket: they are
-[reset](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/inet_connection_sock.c#L1474). With the sysctl
-[`net.ipv4.tcp_migrate_req`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L947) set they
-<Try on="leave" do="migrate A">go to another server</Try>, which has to be able to serve them. Accepted connections go on for as long as the old server keeps them open.<Side>Before Linux 4.4 the
-last packet of the handshake was hashed again, and a change in the group could
-[reset connections of servers that stayed](https://lwn.net/Articles/542629/).
-[This change](https://git.gitlab.arm.com/arm-reference-solutions/linux/-/commit/079096f103faca2dd87342cca6f23d4b34da8871) ended that.</Side>
+A <Try on="leave" do="tcp A">TCP connection</Try> is safer. Only its first packet is hashed. From then on the kernel
+remembers which server the connection belongs to.<Side>Except with SYN cookies. The kernel then remembers nothing until
+the last packet of the handshake, and that one is hashed again.</Side> So only the leaver's connections can suffer, and
+only those that it hadn't accepted yet: they are
+[reset](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L947). With the
+sysctl `net.ipv4.tcp_migrate_req` set, they <Try on="leave" do="migrate A">go to another server</Try>.
 
-The hash is as blind here as it was in the card. It doesn't know which server is busy, and a connection that is dealt to a stuck
-one waits there while others idle. Cloudflare compared the two arrangements for NGINX on requests that needed a lot of CPU:
-the average hardly changed, but the slowest request took
-[145 ms instead of 73](https://blog.cloudflare.com/the-sad-state-of-linux-socket-balancing).
-
-With one server on each core, the hash can be left out. If the sockets have `SO_INCOMING_CPU` set, the kernel
-[prefers the one](https://github.com/torvalds/linux/blob/v6.18/net/core/sock_reuseport.c#L542) whose CPU is handling the
-packet, so the card's choice holds all the way up to the program.
+This hash can't tell which server is busy either. Cloudflare
+[compared](https://blog.cloudflare.com/the-sad-state-of-linux-socket-balancing) one shared socket with a socket for each
+NGINX worker, on requests that needed a lot of CPU. With a socket each, the median request was faster, 25 ms instead of
+30. The slowest took 145 ms instead of 73, because a connection given to a busy worker waits while others idle.
 
 ## What one flow can still have
 
-A flow's packets can't be dealt out among cores, but the work on each packet can be cut into steps. The driver takes the packet from the card,
-the kernel does TCP's part, and the program copies the bytes out. If every step has a core of its own, packets still pass each of them in
-order.
+A flow's packets can't be shared out, but the work on each packet can be cut into steps. The driver takes the packet from the card, the kernel does TCP's part, and the program copies the bytes out. With a core for each step, the packets still pass every step in order.
 
-RPS does the first cut, even for a single flow, and the scheduler does the second when the program runs on another core than the kernel's
-part. For one TCP connection between two network namespaces, with the sender always on CPU 0, that gave:
+RPS makes the first cut, though it gained nothing above, where almost all the work was in one step, the rules. The
+scheduler makes the second when it runs the program on another core.
 
-| Card | TCP | Program | Gbit/s |
-| --- | --- | --- | --: |
-| CPU 1 | CPU 1 | CPU 1 | 8.6 |
-| CPU 1 | CPU 1 | CPU 2 | 11.2 |
-| CPU 1 | CPU 2 | CPU 2 | 12.7 |
-| CPU 1 | CPU 2 | CPU 3 | 12.9 |
+For one TCP connection between two network namespaces, one CPU for all three steps gave 5.0 Gbit/s. With the driver's
+step on a CPU of its own it was 7.4. A third CPU, for the program, added nothing beyond what the runs vary by.
 
-In the first row the receiver's CPU was full and set the pace. In the others the sender's was, and the receiver had time to spare.
+That receiver was kept busy on purpose, with 60 firewall rules and no merging of packets. Without the rules and with
+merging, one CPU had time to spare, and three made the connection slower, 11.0 Gbit/s instead of 11.9.
 
-Cutting pays only when a core is full. This connection's packets were kept from being merged, to give the receiver enough to do. With merging on,
-one CPU did all three steps at 11.9 Gbit/s, and spreading them over three CPUs gave 11.0.
+There are only so many steps, and the largest sets the pace. On a fast card that is often the copy to the program: [at
+100 Gbit/s](https://cs.cornell.edu/%7Eragarwal/pubs/network-stack.pdf), with packets of 9,000 bytes and every offload
+on, one flow reached about 42 Gbit/s. The receiver's CPU was the limit, and copying took half of its time.
 
-There are also only so many steps, and the largest sets the pace. On real cards that is usually the copy: in
-[measurements at 100 Gbit/s](https://cs.cornell.edu/%7Eragarwal/pubs/network-stack.pdf) one flow got about 42 Gbit/s for each core that it used, and
-the receiver spent about half of its time copying.
-
-The other way is to have no big flow. If a program can split its data over several connections, each gets a hash of its own, and there
-is something to deal out again.
+The other way out is to split the data over several connections. Then the hash has something to spread again.
 
 <details>
 <summary>Where each choice is made, and how to see and set it</summary>
 
 | Choice | Made from | See or set |
 | --- | --- | --- |
-| Card (RSS): a queue, and so a core | the hash's last bits, through the table | `ethtool -x`, `ethtool -X`, `/proc/interrupts` |
-| RPS: a CPU | the hash, scaled to the length of the list | `/sys/class/net/<dev>/queues/rx-<n>/rps_cpus` |
-| RFS: a CPU | where a program last read from the flow's socket | `rps_flow_cnt` beside it, and `net.core.rps_sock_flow_entries` |
-| `SO_REUSEPORT`: a socket | another hash, scaled to the number of sockets | `setsockopt`; a BPF program can replace it |
+| RSS: a queue of the card | the hash's last bits, through the table | `ethtool -x`, `-X`; rules with `-N`; `/proc/interrupts` |
+| RPS: a CPU | the hash, scaled to the length of the list | `rps_cpus` of the queue |
+| RFS: a CPU | where a program last used the flow's socket | `rps_flow_cnt` beside it, and `net.core.rps_sock_flow_entries` |
+| `SO_REUSEPORT`: a socket | another hash, scaled to the number of sockets | `setsockopt`; a BPF program replaces it, and `SO_INCOMING_CPU` prefers the socket of the CPU that has the packet |
 
-`/proc/net/softnet_stat` has a line for each CPU, in hexadecimal. The second column counts packets that RPS dropped because that CPU's queue was
-full, and the tenth how often another CPU had to wake it. A card that finds its own queue full counts the loss in `ethtool -S`, under names that differ by driver.
+The second column of `/proc/net/softnet_stat`, in hexadecimal, counts the packets dropped at each CPU's queue.
+With `net.core.flow_limit_cpu_bitmap` set, a queue that is half full
+[drops the packets of its biggest flow first](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/scaling.rst?plain=1#L247),
+so that the small flows beside it survive.
 
 </details>
 
 <details>
 <summary>How this was measured</summary>
 
-[This list](several-cores-experiments/README.txt) names the programs and the recorded results, and [`run.sh`](several-cores-experiments/run.sh) runs them. Everything ran in network namespaces of one virtual machine (four CPUs, Linux 6.18.44), with
-nothing else timed or built meanwhile.
+[Programs and results](several-cores-experiments/README.txt), run by [`run.sh`](several-cores-experiments/run.sh) in
+network namespaces of one virtual machine with four CPUs. RSS itself wasn't measured, because the machine's card has one
+queue. The loads in the first figure are made up.
 
-- *Forwarding.* [A program](several-cores-experiments/cores.c) on CPU 0 writes a frame, and [a BPF program](several-cores-experiments/spray.bpf.c) turns it into 64 UDP packets that enter the stack on one veth device. They are
-  forwarded to a second one and dropped just before it. The numbers are medians of three runs of one second, seven for the runs with 100 rules, and the runs stayed within 6% of them.
-- *Moving a flow.* One flow, 100 rules, and `rps_cpus` switched between CPU 1 and CPU 2 every 10 ms. A packet counts as overtaken if one with a
-  higher number was worked on before it. The drawings show the change with the median count.
-- *Leaving servers.* 7,000 datagrams and 1,080 TCP connections with [hand-made packets](several-cores-experiments/leave.py). A BPF program noted the hash that the kernel used. The code
-  behind the figure predicts the server and the fate of every one of them.
-- *One connection.* Packets of 1,500 bytes, seven runs of one second for each row. The receiving device has a polling thread, which plays the card's interrupt. Merging of packets was
-  off for the table. With it on the sender's CPU was full in every arrangement.
-
-The machine has no card with several queues, so nothing here measures RSS itself. The loads in the first figure are made up.
+- *Forwarding.* [A program](several-cores-experiments/cores.c) on CPU 0 writes a frame, and [a BPF program](several-cores-experiments/spray.bpf.c) makes it 64 UDP packets that
+  enter on one veth device and are dropped just before they would leave on another. The lines are medians of nine runs of one second, and each dot is a run. Without RPS the packets still pass through CPU 0's queue, which most drivers skip, so the blue line is a little too low.
+- *Moving a flow.* 100 rules. A packet counts as overtaken if one with a higher number was worked on before it.
+- *Leaving servers.* 7,000 datagrams and 1,080 TCP connections with [hand-made packets](several-cores-experiments/leave.py), and the kernel's hash of each. The figure's code predicts the fate of every one.
+- *One connection.* Packets of 1,500 bytes, 14 runs of one second for each arrangement: 4.5 to 5.4 Gbit/s on one CPU, 5.7 to 7.8 on two, 5.9 to 8.9 on three. Cutting before the program instead gave 5.8 on two CPUs. A polling thread plays the
+  card's interrupt. With merging, seven runs, limited by the sender's CPU.
 
 </details>

@@ -1,6 +1,6 @@
 import { define, enable, part } from "#lib/figure.ts";
 import { NAMES, type Mode, type State } from "./model.ts";
-import { OPENING, afterHtml, legendHtml, marksHtml, verdictHtml } from "./render.ts";
+import { OPENING, afterHtml, legendHtml, marksHtml, nextHtml, verdictHtml } from "./render.ts";
 
 define("cores-leave", (root) => {
   let s: State = { ...OPENING };
@@ -10,6 +10,7 @@ define("cores-leave", (root) => {
     for (const b of servers) b.setAttribute("aria-pressed", String(Number(b.value) === s.gone));
     for (const m of modes) m.checked = m.value === s.mode;
     part(root, "marks").innerHTML = marksHtml(s);
+    part(root, "next").textContent = nextHtml(s);
     part(root, "after").innerHTML = afterHtml(s);
     part(root, "legend").innerHTML = legendHtml(s);
     part(root, "verdict").innerHTML = verdictHtml(s);

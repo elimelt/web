@@ -19,16 +19,20 @@ export function marksHtml(s: State): string {
     .map((m, i) => {
       const cls = m.fate === "same" ? "same" : m.fate === "lost" ? "lost" : m.was === s.gone ? "orphan" : "moved";
       const title = `${NAMES[m.was]}${m.now === null ? ", then reset" : m.now === m.was ? "" : `, then ${NAMES[m.now]}`}`;
-      return `<i class="cl-${cls}${m.kind === "accepted" ? " cl-accepted" : ""}" style="left:${((m.hash / 2 ** 32) * 100).toFixed(2)}%;top:${((i % ROWS) + 0.5) * (100 / ROWS)}%" title="${title}">${cls === "lost" ? "×" : ""}</i>`;
+      return `<i class="cl-${cls}${m.kind === "accepted" ? " cl-accepted" : ""}" style="left:${Math.min(98.6, Math.max(1.4, (m.hash / 2 ** 32) * 100)).toFixed(2)}%;top:${((i % ROWS) + 0.5) * (100 / ROWS)}%" title="${title}">${cls === "lost" ? "×" : ""}</i>`;
     })
     .join("");
 }
 
 export function legendHtml(s: State): string {
-  if (s.mode === "udp") return `<span><i class="cl-same"></i> same server as before</span><span><i class="cl-moved"></i> another, though its own is still there</span><span><i class="cl-orphan"></i> its server left</span>`;
-  const last = s.mode === "tcp" ? `<span><i class="cl-lost">×</i> reset</span>` : `<span><i class="cl-orphan"></i> given to another server</span>`;
-  return `<span><i class="cl-same cl-accepted"></i> accepted before</span><span><i class="cl-same"></i> not accepted yet</span>${last}`;
+  const orphan = `<span><i class="cl-orphan"></i> another server, because its own left</span>`;
+  if (s.mode === "udp") return `<span><i class="cl-same"></i> the same server</span><span><i class="cl-moved"></i> another server, though its own is still there</span>${orphan}`;
+  return `<span><i class="cl-same cl-accepted"></i> accepted, keeps its server</span><span><i class="cl-same"></i> not accepted yet, keeps its server</span>${s.mode === "tcp" ? `<span><i class="cl-lost">×</i> not accepted yet, reset</span>` : orphan}`;
 }
+
+/** What the new division is for. The marks of a connection hang on the upper bar. */
+export const nextHtml = (s: State): string =>
+  ({ udp: "Where the next packet goes", tcp: "Where new connections go", migrate: "Where new connections go, and those handed over" })[s.mode];
 
 export function verdictHtml(s: State): string {
   const all = marks(s);
@@ -53,6 +57,7 @@ export function render(): string {
 <p class="cl-head">Four servers. Press the one that leaves.</p>
 <div class="cl-bar" data-part="before">${beforeHtml(s)}</div>
 <div class="cl-marks" data-part="marks" aria-hidden="true">${marksHtml(s)}</div>
+<p class="cl-head" data-part="next">${nextHtml(s)}</p>
 <div class="cl-bar cl-after" data-part="after">${afterHtml(s)}</div>
 <p class="cl-axis" aria-hidden="true"><span>hash 0</span><span>2³²</span></p>
 <p class="cl-legend" data-part="legend">${legendHtml(s)}</p>

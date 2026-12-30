@@ -36,8 +36,6 @@ export const flowHash = (from: End, to: End): number =>
 export const SERVER: End = { ip: [192, 0, 2, 10], port: 443 };
 export const CORES = 4;
 export const ENTRIES = 16;
-/** Packets that fit in the queue of a core: Linux's net.core.netdev_max_backlog. */
-export const QUEUE = 1000;
 
 export interface Flow { name: string; from: string; load: number }
 export interface State { flows: Flow[]; table: number[]; picked: number; last: Move | null }
@@ -97,22 +95,24 @@ export function best(flows: Flow[]): number {
   return found;
 }
 
-export interface Move { entry: number; from: number; to: number; used: boolean; waiting: { name: string; packets: number; overtaken: number }[] }
+export interface Move { entry: number; from: number; to: number; flows: string[] }
 
-/**
- * An entry changes while packets flow. A core with more than it can do has a
- * full queue. Those of its packets that belong to the moved flows are overtaken
- * by the ones that arrive until the last of them is out, a queue's length later.
- * A core that keeps up is taken to have an empty queue.
- */
+/** Points an entry at another core. Its flows go along. */
 export function moveEntry(s: State, entry: number, to: number): State {
-  const from = s.table[entry];
-  const load = loads(s)[from];
-  const table = s.table.map((c, i) => (i === entry ? to : c));
-  const waiting = load <= 100 ? [] : s.flows.filter((f) => entryOf(f) === entry).map((f) => ({
-    name: f.name,
-    packets: Math.round((QUEUE * f.load) / load),
-    overtaken: Math.round((QUEUE * f.load) / 100),
-  }));
-  return { ...s, table, last: { entry, from, to, used: s.flows.some((f) => entryOf(f) === entry), waiting } };
+  const flows = s.flows.filter((f) => entryOf(f) === entry).map((f) => f.name);
+  return { ...s, table: s.table.map((c, i) => (i === entry ? to : c)), last: { entry, from: s.table[entry], to, flows } };
+}
+
+/** The states that the text names. */
+export function named(state: string): State {
+  const s = opening();
+  const set = (entries: Record<number, number>): void => { for (const [e, c] of Object.entries(entries)) s.table[Number(e)] = c; };
+  if (state === "solved") set({ 0x9: 2, 0xd: 2 });
+  if (state === "big") {
+    // every other flow fits on three cores, and A has the fourth to itself
+    set({ 0x9: 2, 0xd: 0, 0xe: 3 });
+    s.flows[0].load = 130;
+  }
+  if (state === "port") s.flows[0].from = "198.51.100.23:52170";
+  return s;
 }

@@ -15,9 +15,6 @@ export function leave(group: number[], server: number): number[] {
   return out;
 }
 
-/** A socket that joins goes to the end. */
-export const join = (group: number[], server: number): number[] => [...group, server];
-
 export const pick = (group: number[], hash: number): number => group[scale(hash, group.length)];
 
 /** What a flow is when the group changes. The last three are connections, in the order of their lives. */

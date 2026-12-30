@@ -1,5 +1,5 @@
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
-import { CORES, defaultTable, moveEntry, opening, parseEnd } from "./model.ts";
+import { CORES, moveEntry, named, opening, parseEnd } from "./model.ts";
 import { coresHtml, flowsHtml, moveHtml, sumHtml, tableHtml } from "./render.ts";
 
 define("cores-table", (root) => {
@@ -8,14 +8,15 @@ define("cores-table", (root) => {
   const load = part<HTMLInputElement>(root, "load");
 
   const draw = eachFrame(() => {
+    const f = s.flows[s.picked];
     const at = document.activeElement;
     const back = at instanceof HTMLButtonElement && root.contains(at) ? `button[name="${at.name}"][value="${at.value}"]` : "";
     part(root, "flows").innerHTML = flowsHtml(s);
     part(root, "table").innerHTML = tableHtml(s);
     part(root, "cores").innerHTML = coresHtml(s);
     part(root, "sum").innerHTML = sumHtml(s);
-    part(root, "move").textContent = moveHtml(s.last);
-    const f = s.flows[s.picked];
+    const bad = document.activeElement === from && !parseEnd(from.value);
+    part(root, "move").textContent = bad ? `Write an address and a port, like ${f.from}.` : moveHtml(s.last);
     part(root, "name").textContent = f.name;
     if (document.activeElement !== from) from.value = f.from;
     from.toggleAttribute("aria-invalid", !parseEnd(from.value));
@@ -42,15 +43,8 @@ define("cores-table", (root) => {
   draw();
 
   const apply = (state: string) => {
-    s = opening();
-    if (state !== "opening") {
-      // the table that does all the work, and then one flow outgrows a core
-      s.table = defaultTable().map((c, i) => (i === 9 ? 2 : i === 5 ? 0 : c));
-      if (state === "big") {
-        s.table[14] = 3;
-        s.flows[0].load = 130;
-      }
-    }
+    s = named(state);
+    from.value = s.flows[s.picked].from;
     draw();
   };
   return { apply, target: () => part(root, "table") };

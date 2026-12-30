@@ -1,5 +1,5 @@
-import { count, esc } from "#lib/format.ts";
-import { CORES, QUEUE, SERVER, best, entryOf, handled, hashOf, loads, opening, type Move, type State } from "./model.ts";
+import { esc } from "#lib/format.ts";
+import { CORES, SERVER, best, entryOf, handled, hashOf, loads, opening, type Move, type State } from "./model.ts";
 
 const SCALE = 200; // percent of a core that the bars' width stands for
 const hex = (n: number): string => n.toString(16);
@@ -62,11 +62,8 @@ export function sumHtml(s: State): string {
 
 export function moveHtml(m: Move | null): string {
   if (!m) return "Press an entry of the table to send its flows to the next core.";
-  const lead = `Entry ${hex(m.entry)} now names core ${m.to} instead of ${m.from}.`;
-  if (!m.used) return `${lead} No flow of this list has that digit.`;
-  if (!m.waiting.length) return `${lead} Core ${m.from} kept up, so nothing was waiting there to be overtaken.`;
-  const each = m.waiting.map((w) => `${count(w.packets)} are ${w.name}’s, and the next ${count(w.overtaken)} of ${w.name} overtake them`).join("; ");
-  return `${lead} Core ${m.from} was full. Of the ${count(QUEUE)} packets in its queue, ${each}.`;
+  const along = m.flows.length ? `and ${m.flows.length > 1 ? "flows" : "flow"} ${m.flows.join(" and ")} went along` : "but no flow of this list has that digit";
+  return `Entry ${hex(m.entry)} now names core ${m.to} instead of ${m.from}, ${along}.`;
 }
 
 export function render(): string {
