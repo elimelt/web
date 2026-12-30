@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ORDERS } from "../Orders/model.ts";
 import { START, canSwap, swap } from "./model.ts";
-import { endHtml, wrongOrder } from "./render.ts";
+import { OPENING, endHtml, wrongOrder } from "./render.ts";
 
 test("swaps reach exactly the twenty orders", () => {
   const seen = new Set([START]);
@@ -15,6 +15,7 @@ test("one swap from the start is enough, and only the two orders without overlap
   assert.equal(wrongOrder(swap(START, 2)), true);
   assert.deepEqual(ORDERS.filter((o) => !wrongOrder(o)), ["AAABBB", "BBBAAA"]);
   assert.match(endHtml(START), /Bob is still on call/);
+  assert.match(endHtml(OPENING), /Nobody is on call/);
 });
 
 test("a swap undoes itself and leaves one transaction's own steps alone", () => {

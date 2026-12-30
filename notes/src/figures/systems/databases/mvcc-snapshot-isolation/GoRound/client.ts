@@ -1,11 +1,11 @@
 // Drag either end of a transaction, or move it with the arrow keys.
 
 import { define, part } from "#lib/figure.ts";
-import { known, move, START, whos } from "./model.ts";
+import { known, move, ROUND, whos } from "./model.ts";
 import { graphHtml, pct, placeText, saysHtml, verdictHtml } from "./render.ts";
 
 define("mvcc-go-round", (root) => {
-  let order = START;
+  let order = ROUND;
   let held = "";
   const plot = part(root, "plot");
 

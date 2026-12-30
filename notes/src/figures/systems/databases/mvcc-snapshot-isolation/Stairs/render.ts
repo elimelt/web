@@ -11,7 +11,7 @@ export function stairsHtml(idle: number): string {
 export function countHtml(idle: number): string {
   const s = states(idle);
   const n = (k: string) => s.filter((x) => x === k).length;
-  return `<span><i class="st-seen"></i><b>${n("seen")}</b> somebody can see</span> <span><i class="st-held"></i><b>${n("held")}</b> nobody can see, kept</span> <span><i class="st-gone"></i><b>${n("gone")}</b> removed</span>`;
+  return `<span><i class="st-seen"></i><b>${n("seen")}</b> visible to a snapshot</span> <span><i class="st-held"></i><b>${n("held")}</b> visible to neither, kept</span> <span><i class="st-gone"></i><b>${n("gone")}</b> removable</span>`;
 }
 
 export const render = (idle: number): string => `

@@ -24,10 +24,10 @@ export function panelsHtml(done: boolean): string {
   const other = none.at(-1)!;
   return `
 <div><p>The table’s file <span><b>${at[1].toFixed(1)} MB</b>, against ${other[1].toFixed(1)}</span></p>${panel(1, 35, [0, 10, 20, 30], done)}</div>
-<div><p>Pages read to find one row <span><b>${at[2].toFixed(0)}</b>, against ${other[2].toFixed(0)}</span></p>${panel(2, 35, [0, 10, 20, 30], done)}</div>`;
+<div><p>Pages read per lookup <span><b>${at[2].toFixed(0)}</b>, against ${other[2].toFixed(0)}</span></p>${panel(2, 35, [0, 10, 20, 30], done)}</div>`;
 }
 
 export const render = (done: boolean): string => `
-<p class="ic-key"><span><i class="ic-held"></i>one transaction sits idle</span> <span><i class="ic-none"></i>none does</span></p>
+<p class="ic-key"><span><i class="ic-held"></i>one transaction idle until second 150</span> <span><i class="ic-none"></i>no idle transaction</span></p>
 <div class="ic-panels" data-part="panels">${panelsHtml(done)}</div>
-<button type="button" data-part="commit" aria-pressed="${done}"><code>idle=&gt; commit;</code> <kbd>Enter</kbd></button>`;
+<button type="button" data-part="commit" aria-pressed="${done}">Show the minute after the idle transaction ends</button>`;
