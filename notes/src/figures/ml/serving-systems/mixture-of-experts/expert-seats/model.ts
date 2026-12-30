@@ -1,6 +1,5 @@
-// 64 experts on eight GPUs, eight to each. A batch of 4,096 tokens has chosen
-// its experts; a GPU works in proportion to the tokens its experts got, and
-// the layer ends when the busiest GPU does.
+// 64 experts on eight GPUs, eight to each. Tokens have picked their experts, and
+// a GPU runs its experts one after the other. The layer ends when the busiest GPU does.
 
 import tokens from "./tokens.json" with { type: "json" };
 
@@ -12,10 +11,30 @@ export const BATCHES: { id: Batch; label: string }[] = [
   { id: "shakespeare", label: "Shakespeare" },
   { id: "math", label: "maths notes" },
 ];
+/** Tokens per expert in a recording of about 3,700 tokens. A batch of any size picks in these proportions. */
 export const TOKENS: Record<Batch, number[]> = tokens;
 export const GPUS = 8;
 export const EACH = 8;
-export const MEAN = 4096 / GPUS;
+
+/** Tokens that each GPU brings to the batch: prompts being read, or one new token for each of 256 answers. */
+export type Size = "prompts" | "answers";
+export const SIZES: { id: Size; label: string; tokens: number }[] = [
+  { id: "prompts", label: "16,384 tokens of prompts", tokens: 16384 },
+  { id: "answers", label: "256 tokens, one for each answer", tokens: 256 },
+];
+const total = (batch: Batch): number => TOKENS[batch].reduce((t, n) => t + n, 0);
+export const share = (e: number, batch: Batch): number => TOKENS[batch][e] / total(batch);
+
+// An expert as large as DeepSeek-V3's, on an H100 at peak rates, in microseconds.
+const WEIGHTS = 3 * 7168 * 2048;
+export const READ = (WEIGHTS / 3.35e12) * 1e6;
+export const TOKEN = ((2 * WEIGHTS) / 1979e12) * 1e6;
+
+/** Weights are read while the arithmetic runs, so the longer of the two counts. An expert nobody picked isn't read. */
+export function time(e: number, batch: Batch, size: Size): number {
+  const n = share(e, batch) * GPUS * SIZES.find((s) => s.id === size)!.tokens;
+  return n > 0 ? Math.max(READ, TOKEN * n) : 0;
+}
 
 /** Experts on each GPU, drawn from the floor up. */
 export type Seats = number[][];
@@ -25,7 +44,8 @@ export const settle = (experts: number[], batch: Batch): number[] => [...experts
 
 export const inOrder = (batch: Batch): Seats => Array.from({ length: GPUS }, (_, g) => settle(Array.from({ length: EACH }, (_, i) => g * EACH + i), batch));
 
-export const loads = (seats: Seats, batch: Batch): number[] => seats.map((s) => s.reduce((t, e) => t + TOKENS[batch][e], 0));
+/** Microseconds of work on each GPU. */
+export const loads = (seats: Seats, batch: Batch, size: Size): number[] => seats.map((s) => s.reduce((t, e) => t + time(e, batch, size), 0));
 
 export const gpuOf = (seats: Seats, expert: number): number => seats.findIndex((s) => s.includes(expert));
 
@@ -50,7 +70,9 @@ export function balance(batch: Batch): Seats {
 }
 
 /** Busiest GPU over the mean, and the share of all eight GPUs' time spent waiting for it. */
-export function score(seats: Seats, batch: Batch): { ratio: number; waiting: number } {
-  const ratio = Math.max(...loads(seats, batch)) / MEAN;
-  return { ratio, waiting: 1 - 1 / ratio };
+export function score(seats: Seats, batch: Batch, size: Size): { ratio: number; waiting: number; mean: number } {
+  const load = loads(seats, batch, size);
+  const mean = load.reduce((t, x) => t + x, 0) / GPUS;
+  const ratio = Math.max(...load) / mean;
+  return { ratio, waiting: 1 - 1 / ratio, mean };
 }

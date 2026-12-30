@@ -2,13 +2,17 @@
 // tiles stay the same elements, so they can be seen to grow, shrink and move.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { MEAN, TOKENS, balance, gpuOf, inOrder, loads, trade, type Batch, type Seats } from "./model.ts";
-import { NAMED, floor, px, scoreHtml, share, tileLabel, top } from "./render.ts";
+import { balance, gpuOf, inOrder, loads, score, time, trade, type Batch, type Seats, type Size } from "./model.ts";
+import { NAMED, floor, px, scoreHtml, shareText, slowest, tileLabel, top } from "./render.ts";
 
-const HINT = "Tap an expert, then the one it should change places with.";
+const HINT: Record<Size, string> = {
+  prompts: "Tap an expert, then the one it should change places with.",
+  answers: "So few tokens that every expert takes the 13 microseconds its weights need.",
+};
 
 define("expert-seats", (root) => {
   let batch: Batch = "posts";
+  let size: Size = "prompts";
   let seats: Seats = inOrder(batch);
   let picked: number | null = null;
   /** The one tile that Tab reaches; arrow keys move on from it. */
@@ -22,30 +26,33 @@ define("expert-seats", (root) => {
 
   const draw = (moved: number[] = []) => {
     const from = moved.map((e) => tiles.get(e)!.getBoundingClientRect());
-    const load = loads(seats, batch);
+    const load = loads(seats, batch, size);
+    const { mean } = score(seats, batch, size);
     const most = Math.max(...load);
+    const last = slowest(load);
     ground.style.height = floor(most);
+    part(root, "mean").style.bottom = px(mean);
     seats.forEach((experts, g) => {
       const gpu = gpus[g];
       const stack = gpu.querySelector<HTMLElement>(".es-stack")!;
       experts.forEach((e, i) => {
         const tile = tiles.get(e)!;
         if (stack.children[i] !== tile) stack.insertBefore(tile, stack.children[i] ?? null);
-        tile.style.height = px(TOKENS[batch][e]);
-        tile.classList.toggle("es-small", TOKENS[batch][e] < NAMED);
+        const t = time(e, batch, size);
+        tile.style.height = px(t);
+        tile.classList.toggle("es-small", t < NAMED);
         tile.classList.toggle("es-picked", e === picked);
         tile.setAttribute("aria-label", tileLabel(e, g, batch));
         tile.setAttribute("aria-pressed", String(e === picked));
         tile.tabIndex = e === at ? 0 : -1;
       });
-      gpu.classList.toggle("es-most", load[g] === most);
+      gpu.classList.toggle("es-most", g === last);
       gpu.querySelector<HTMLElement>(".es-wait")!.style.height = px(most - load[g]);
-      gpu.querySelector(".es-top")!.textContent = top(load[g] / MEAN);
+      gpu.querySelector(".es-top")!.textContent = top(load[g] / mean);
     });
-    part(root, "score").innerHTML = scoreHtml(seats, batch);
-    part(root, "hint").textContent = picked === null ? HINT : `Expert ${picked} has ${share(picked, batch)}. Which one should it change places with?`;
-    for (const r of radios) r.checked = r.value === batch;
-    root.classList.toggle("es-choosing", picked !== null);
+    part(root, "score").innerHTML = scoreHtml(seats, batch, size);
+    part(root, "hint").textContent = picked === null ? HINT[size] : `Expert ${picked} has ${shareText(picked, batch)}. Which one should it change places with? Tap a hatched area for the smallest expert under it.`;
+    for (const r of radios) r.checked = r.value === batch || r.value === size;
     if (calm()) return;
     moved.forEach((e, i) => {
       const tile = tiles.get(e)!;
@@ -90,9 +97,11 @@ define("expert-seats", (root) => {
   for (const tile of tiles.values()) tile.setAttribute("role", "button");
   for (const r of radios) {
     // Two copies of the figure on a page must not share one choice.
-    r.name = `${root.id}-batch`;
+    const ofSize = r.name === "es-size";
+    r.name = `${root.id}-${ofSize ? "size" : "batch"}`;
     r.addEventListener("change", () => {
-      batch = r.value as Batch;
+      if (ofSize) size = r.value as Size;
+      else batch = r.value as Batch;
       draw();
     });
   }
@@ -116,20 +125,25 @@ define("expert-seats", (root) => {
     }
     tiles.get(at)!.focus();
   });
-  part(root, "balance").addEventListener("click", () => {
-    seats = balance(batch);
+  const seatAll = (how: () => Seats) => () => {
+    seats = how();
     picked = null;
     draw();
-  });
+  };
+  part(root, "balance").addEventListener("click", seatAll(() => balance(batch)));
+  part(root, "order").addEventListener("click", seatAll(() => inOrder(batch)));
   root.classList.add("es-live");
   draw();
 
   return {
-    /** "posts on shakespeare": seats balanced for the first, showing the second. "original on ..." and "on ..." work too. */
+    /** "posts on shakespeare": seats balanced for the first, showing the second, in the large batch.
+     *  "original on ..." works too, and "..., answers" shows the small batch. */
     apply(state) {
-      const [who, on] = state.split(/ ?on /);
+      const [what, small] = state.split(", ");
+      const [who, on] = what.split(" on ");
       batch = on as Batch;
-      if (who) seats = who === "original" ? inOrder("posts") : balance(who as Batch);
+      size = small ? "answers" : "prompts";
+      seats = who === "original" ? inOrder("posts") : balance(who as Batch);
       picked = null;
       draw();
     },

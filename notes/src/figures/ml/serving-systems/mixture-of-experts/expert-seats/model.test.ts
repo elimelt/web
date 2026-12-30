@@ -1,34 +1,51 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { BATCHES, EACH, GPUS, TOKENS, balance, inOrder, loads, score, trade, type Batch } from "./model.ts";
+import { BATCHES, EACH, GPUS, READ, TOKEN, TOKENS, balance, inOrder, loads, score, share, time, trade, type Batch, type Size } from "./model.ts";
 
 const notes = "../../../../../../content/ml/serving-systems/";
 const read = (path: string) => JSON.parse(readFileSync(new URL(notes + path, import.meta.url), "utf8"));
 const numbers = read("mixture-of-experts-experiments/numbers.json");
 const ids = BATCHES.map((b) => b.id);
 
-test("the tokens are the recorded routes", () => {
-  const { domains } = read("mixture-of-experts/router-e64-layer11.json");
-  const from: Record<Batch, [string, number]> = { posts: ["prose", 0], more: ["prose", 4096], code: ["code", 4096], shakespeare: ["shakespeare", 4096], math: ["math", 4096] };
+test("the tokens are the recorded picks", () => {
+  const picks = read("mixture-of-experts-experiments/picks.json");
+  const from: Record<Batch, [string, number]> = { posts: ["prose", 0], more: ["prose", 1], code: ["code", 1], shakespeare: ["shakespeare", 1], math: ["math", 1] };
   for (const id of ids) {
-    const [text, start] = from[id];
+    const [text, half] = from[id];
+    const all = Buffer.from(picks.gapped[text]["12"], "base64");
+    const cut = picks["first half"].gapped[text];
     const n = Array<number>(64).fill(0);
-    for (const e of Buffer.from(domains[text], "base64").subarray(start, start + 4096)) n[e]++;
+    for (const e of half ? all.subarray(cut) : all.subarray(0, cut)) n[e]++;
     assert.deepEqual(TOKENS[id], n, id);
   }
 });
 
-test("scores are those of the Python version, which matches DeepSeek's own code", () => {
-  const block = numbers["block 12, 8 per GPU"];
+test("scores are those of the Python version, whose balancer matches DeepSeek's own code", () => {
+  const block = numbers["gapped, block 12, 8 per GPU"];
   const python = { more: "prose", code: "code", shakespeare: "shakespeare", math: "math" } as const;
   const same = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 6e-4, `${what}: ${a}, Python has ${b}`);
-  for (const [id, name] of Object.entries(python)) {
-    same(score(balance("posts"), id as Batch).ratio, block["fitted to blog posts"][name], `balanced, ${id}`);
-    same(score(inOrder("posts"), id as Batch).ratio, block["original order"][name], `in order, ${id}`);
+  for (const [size, name] of [["prompts", "prompts"], ["answers", "one step"]] as [Size, string][]) {
+    const o = block[name];
+    for (const [id, text] of Object.entries(python)) {
+      same(score(balance("posts"), id as Batch, size).ratio, o["balanced for blog posts"][text], `balanced, ${id}`);
+      same(score(inOrder("posts"), id as Batch, size).ratio, o["in order"][text], `in order, ${id}`);
+    }
+    same(score(inOrder("posts"), "posts", size).ratio, o["in order, first half of blog posts"], "in order, posts");
+    same(score(balance("posts"), "posts", size).ratio, o["balanced for blog posts, same tokens"], "balanced, posts");
   }
-  same(score(inOrder("posts"), "posts").ratio, block["original order, first half of blog posts"], "in order, posts");
-  same(score(balance("posts"), "posts").ratio, block["fitted to blog posts, on the same tokens"], "balanced, posts");
+});
+
+test("an expert takes as long as its reading or its arithmetic, whichever is longer", () => {
+  assert.equal(READ.toFixed(1), "13.1");
+  assert.equal(TOKEN.toFixed(3), "0.045");
+  for (const id of ids)
+    for (let e = 0; e < 64; e++) {
+      const n = share(e, id) * 131072;
+      if (n > 296) assert.ok(Math.abs(time(e, id, "prompts") - n * TOKEN) < 1e-9);
+      else if (n > 0) assert.equal(time(e, id, "prompts"), READ);
+      assert.ok(time(e, id, "answers") === READ || TOKENS[id][e] === 0 || share(e, id) * 2048 > 295);
+    }
 });
 
 // All 90 ways to seat 6 experts on 3 GPUs, two to each, against the same greedy rule.
@@ -64,7 +81,8 @@ test("a trade moves two experts and nothing else", () => {
     const after = trade(seats, a, b, "math");
     assert.deepEqual(after.flat().sort((x, y) => x - y), Array.from({ length: 64 }, (_, i) => i));
     assert.ok(after.length === GPUS && after.every((s) => s.length === EACH));
-    assert.equal(loads(after, "math").reduce((x, y) => x + y), 4096);
+    const sum = (x: number[]) => x.reduce((t, y) => t + y);
+    assert.ok(Math.abs(sum(loads(after, "math", "prompts")) - sum(loads(seats, "math", "prompts"))) < 1e-6);
     const moved = after.flatMap((s, g) => s.filter((e) => !seats[g].includes(e)));
     assert.ok(moved.length === 0 || (moved.length === 2 && moved.includes(a) && moved.includes(b)));
     seats = after;
@@ -74,11 +92,12 @@ test("a trade moves two experts and nothing else", () => {
 test("the text's numbers", () => {
   const start = inOrder("posts");
   let one = Infinity;
-  for (let a = 0; a < 64; a++) for (let b = 0; b < a; b++) one = Math.min(one, score(trade(start, a, b, "posts"), "posts").ratio);
-  assert.equal(one.toFixed(2), "1.25");
-  assert.equal(score(start, "posts").ratio.toFixed(2), "1.86");
-  const shown = Object.fromEntries(ids.map((id) => [id, score(balance("posts"), id).ratio.toFixed(2)]));
-  assert.deepEqual(shown, { posts: "1.00", more: "1.04", code: "1.81", shakespeare: "1.84", math: "1.76" });
-  assert.deepEqual([TOKENS.posts[60], TOKENS.shakespeare[60]], [23, 380]);
-  assert.equal(Math.max(...TOKENS.posts), 322); // 5.0 times 64, and 63% of 512
+  for (let a = 0; a < 64; a++) for (let b = 0; b < a; b++) one = Math.min(one, score(trade(start, a, b, "posts"), "posts", "prompts").ratio);
+  assert.equal(one.toFixed(2), "1.09");
+  assert.equal(score(start, "posts", "prompts").ratio.toFixed(2), "1.30");
+  const shown = (size: Size) => Object.fromEntries(ids.map((id) => [id, score(balance("posts"), id, size).ratio.toFixed(2)]));
+  assert.deepEqual(shown("prompts"), { posts: "1.01", more: "1.10", code: "1.67", shakespeare: "1.55", math: "1.50" });
+  assert.deepEqual(shown("answers"), { posts: "1.00", more: "1.00", code: "1.03", shakespeare: "1.00", math: "1.02" });
+  assert.equal(Math.round(score(balance("posts"), "code", "prompts").waiting * 100), 40);
+  assert.deepEqual([share(14, "posts") * 64, share(14, "code") * 64].map((x) => x.toFixed(1)), ["0.6", "4.8"]);
 });
