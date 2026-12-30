@@ -47,5 +47,5 @@ function panel(way: Way, index: number): string {
 
 export function render(): string {
   return `<div class="ch-row" role="img" aria-label="Three circles with 60 random chords each. Joining two random points makes a third of them long, a random distance for the midpoint makes half long, and a midpoint anywhere in the disc makes a quarter long.">${WAYS.map(panel).join("")}</div>
-<p class="ch-note">Below each: density of the midpoint’s distance from the centre, from 0 to 1. <span>Blue</span> is nearer than one half.</p>`;
+<p class="ch-note">Dots are midpoints. Below each: density of the midpoint’s distance from the centre, from 0 to 1. <span>Blue</span> is nearer than one half.</p>`;
 }

@@ -28,6 +28,9 @@ def note_words():
     git = lambda *a: subprocess.run(["git", *a], cwd=HERE, capture_output=True, text=True, check=True).stdout
     top = git("rev-parse", "--show-toplevel").strip()
     names = [n for n in git("-C", top, "ls-tree", "-r", "--name-only", COMMIT, "notes/content").splitlines() if re.search(r"\.mdx?$", n)]
+    pages = len(names)
+    names = [n for n in names if not re.search(r"/(index|README)\.mdx?$|/(templates|slides|thoughts)/", n)]
+    print(f"\nPages: {pages}, notes among them: {len(names)}. Left out: section indexes, READMEs, templates, slides and thoughts.")
     words = []
     for n in names:
         text = git("show", f"{COMMIT}:{n}")
@@ -63,6 +66,9 @@ def report(name, values):
     print("  highest %     ", *(f"{100 * max(s[d] for s in shares):6.1f}" for d in range(9)))
     top = max(hist, key=hist.get)
     print(f"  tallest bar, {BINS} a decade: {hist[top] / n * BINS:.2f} per decade, from {10 ** (top / BINS):.0f} to {10 ** ((top + 1) / BINS):.0f}")
+    rises = sum(max(0, hist[i] - hist[i - 1]) for i in range(min(hist), max(hist) + 1)) / n * BINS
+    print(f"  the rises from bar to bar add up to {rises:.2f} per decade")
+    print("  off from Benford %", *(f"{100 * (s / b - 1):+6.1f}" for s, b in zip(shares[0], BENFORD)))
     linear = collections.Counter(v // 100 for v in values)
     low = max(linear, key=linear.get)
     print(f"  tallest bar 100 wide on a plain axis: {low * 100} to {low * 100 + 99}, holds {100 * linear[low] / n:.1f}%")
@@ -80,5 +86,9 @@ if __name__ == "__main__":
     rest = [s for s, f in pairs if s > 0 and "/icons/ubuntu-mono-" not in f]
     print(f"  files under icons/ubuntu-mono-*: {len(icons)}, first digit 5: {fives}")
     print(f"  first digit 5 without them: {100 * sum(str(s)[0] == '5' for s in rest) / len(rest):.1f}%")
-    out["words"] = report(f"Words per note, commit {COMMIT}", note_words())
+    counted = note_words()
+    out["words"] = report(f"Words per note, commit {COMMIT}", counted)
+    for k in range(0, STEPS, 2):
+        print(f"  times {10 ** (k / STEPS):5.2f}: share of each first digit %", *(f"{100 * s:5.1f}" for s in out["words"]["shares"][k]))
+    print(f"  begin with 2 {100 * sum(str(v)[0] == '2' for v in counted) / len(counted):.1f}%, 1 {100 * sum(str(v)[0] == '1' for v in counted) / len(counted):.1f}%")
     (HERE / "digits.json").write_text(json.dumps(out, separators=(",", ":")) + "\n")

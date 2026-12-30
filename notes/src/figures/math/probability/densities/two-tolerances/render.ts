@@ -35,11 +35,14 @@ function panel(side: (typeof SIDES)[number], index: number): string {
   const curve = Array.from({ length: 71 }, (_, i) => (MAX * i) / 70).map((x) => `L${at(x)} ${f(side.density(x))}`).join("");
   return `<div class="tt-${side.cls}"><p><b>${side.name}</b></p>
 <svg viewBox="-3 -3 206 288" aria-hidden="true"><path class="tt-region" d="${REGION[index]}"/><path class="tt-no" d="${dots.no}"/><path class="tt-yes" d="${dots.yes}"/><path class="tt-axis" d="M0 0V200H200M0 266H200"/>
-<path class="tt-curve" d="M0 266${curve}V266Z"/><path class="tt-mean" d="M${at(side.mean)} 210V271"/><text x="${Number(at(side.mean)) + 5}" y="216">average ${side.mean} s</text>
+<path class="tt-curve" d="M0 266${curve}V266Z"/><path class="tt-mean" d="M${at(side.mean)} 210V271"/><text x="${Number(at(side.mean)) + 5}" y="216">limit: ${side.mean} s</text>
 <text x="4" y="10">second wait</text><text x="196" y="195" text-anchor="end">first wait</text><text x="0" y="280">0</text><text x="${at(3)}" y="280" text-anchor="middle">3 s</text></svg></div>`;
 }
 
+/** Pairs that fit on the drawing. */
+export const drawn = pairs.filter(([x, y]) => x < MAX && y < MAX).length;
+
 export function render(): string {
-  return `<div class="tt-row" role="img" aria-label="Pairs of random waits. A strip along the diagonal picks the pairs that differ by less than a fixed time, and most of these are short waits, 0.5 seconds on average. A wedge from the corner picks the pairs that differ by less than a fixed percentage, and these average 1 second.">${SIDES.map(panel).join("")}</div>
-<p class="tt-note">${PAIRS.toLocaleString("en-US")} pairs of waits that average 1 s. Below: how long the first wait was, given that the two were equal, as the tolerance shrinks to nothing.</p>`;
+  return `<div class="tt-row" role="img" aria-label="Pairs of random waits. A strip along the diagonal picks the pairs that differ by less than a fixed time, and most of these are short waits, 0.5 seconds on average as the strip gets thinner. A wedge from the corner picks the pairs that differ by less than a fixed percentage, and these average 1 second as the wedge gets thinner.">${SIDES.map(panel).join("")}</div>
+<p class="tt-note">Above: ${drawn.toLocaleString("en-US")} random pairs, with the <span class="tt-one">equal</span> <span class="tt-two">ones</span> in colour at a tolerance of ${TOLERANCE} s or ${TOLERANCE * 100}%. Below: density of the first wait among the equal pairs in the limit, as the tolerance shrinks to nothing, and its average.</p>`;
 }

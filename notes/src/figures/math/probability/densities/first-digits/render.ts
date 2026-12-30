@@ -20,7 +20,7 @@ export type Data = Record<"sizes" | "words", Numbers>;
 /** Height of the drawing in shares per decade. */
 export const SETS = [
   { key: "sizes", name: "Sizes of", what: "files, in bytes", top: 0.9 },
-  { key: "words", name: "Lengths of", what: "notes on this site, in words", top: 3.5 },
+  { key: "words", name: "Lengths of", what: "notes on this site, in words", top: 4.2 },
 ] as const;
 
 const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -47,7 +47,7 @@ export function shape(set: Numbers, k: number, top: number): { one: string; rest
 }
 
 const bars = (shares: number[]): string =>
-  shares.map((s, i) => `<span class="${i ? "" : "fd-first"}"><i style="height:${(s * 125).toFixed(1)}%"></i><u style="bottom:${(benford(i + 1) * 125).toFixed(1)}%"></u></span>`).join("");
+  shares.map((s, i) => `<span class="${i ? "" : "fd-first"}"><i style="height:${(s * 115).toFixed(1)}%"></i><u style="bottom:${(benford(i + 1) * 115).toFixed(1)}%"></u></span>`).join("");
 
 export interface View {
   factor: string;
@@ -72,11 +72,11 @@ export function render(data: Data): string {
   const set = ({ key, name, what, top }: (typeof SETS)[number]) => {
     const p = v.parts[key];
     return `<div class="fd-set"><div><p>${name} ${data[key].n.toLocaleString("en-US")} ${what}</p>
-<div class="fd-plot" style="height:${(top * 3.1).toFixed(2)}rem" aria-hidden="true"><svg viewBox="0 0 ${100 * DECADES} 100" preserveAspectRatio="none"><path class="fd-stripes" d="${stripes}"/><path class="fd-rest" data-part="${key}rest" d="${p.rest}"/><path class="fd-one" data-part="${key}one" d="${p.one}"/></svg></div>
+<div class="fd-plot" style="height:${(top * 2.8).toFixed(2)}rem" aria-hidden="true"><svg viewBox="0 0 ${100 * DECADES} 100" preserveAspectRatio="none"><path class="fd-stripes" d="${stripes}"/><path class="fd-rest" data-part="${key}rest" d="${p.rest}"/><path class="fd-one" data-part="${key}one" d="${p.one}"/></svg></div>
 <div class="fd-axis" aria-hidden="true">${NAMES.map((t) => `<span>${t}</span>`).join("")}</div></div>
 <div><p>First digit</p><div class="fd-bars" role="img" data-part="${key}bars" aria-label="${p.say}">${p.bars}</div><div class="fd-digits" aria-hidden="true">${DIGITS.map((d) => `<span>${d}</span>`).join("")}</div></div></div>`;
   };
   return `<label class="fd-factor"><span>Every number times <output data-part="factor">${v.factor}</output></span><input type="range" name="step" min="0" max="${STEPS}" step="1" value="0" aria-label="Multiply every number" disabled></label>
 ${SETS.map(set).join("")}
-<p class="fd-note"><span>Blue</span> numbers begin with 1, and the stripes are where such numbers lie. The marks on the bars are Benford’s law.</p>`;
+<p class="fd-note"><span>Blue</span> numbers begin with 1, and the stripes are where such numbers lie. The marks across the bars are Benford’s law.</p>`;
 }
