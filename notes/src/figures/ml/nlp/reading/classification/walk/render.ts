@@ -41,7 +41,7 @@ function bar(s: Step): string {
 }
 
 function row(s: Step): string {
-  if (!s.seen) return `<li class="ww-row ww-unknown"><span class="ww-word">${esc(s.word)}</span><span class="ww-seen">not on its list</span><span class="ww-plot">${Number.isFinite(s.to) ? `<u style="left:${pct(at(s.to))}"></u>` : ""}</span><span class="ww-num"></span></li>`;
+  if (!s.seen) return `<li class="ww-row ww-unknown"><span class="ww-word">${esc(s.word)}</span><span class="ww-seen">not counted</span><span class="ww-plot">${Number.isFinite(s.to) ? `<u style="left:${pct(at(s.to))}"></u>` : ""}</span><span class="ww-num"></span></li>`;
   return `<li class="ww-row"><span class="ww-word">${esc(s.word)}</span><span class="ww-seen"><span title="uses in good reviews">${count(s.seen.good)}</span><span title="uses in bad reviews">${count(s.seen.bad)}</span></span><span class="ww-plot">${bar(s)}</span><span class="ww-num">${signed(s.weight)}</span></li>`;
 }
 
@@ -55,19 +55,19 @@ export function total(w: Walk): string {
 }
 
 export function verdict(w: Walk): string {
-  if (Number.isNaN(w.sum)) return `No answer. One word has never been in a good review and another never in a bad one, so both are ruled out.`;
-  if (!w.steps.some((s) => s.seen)) return `Nothing to go on: 50%.`;
-  if (w.sum === 0) return `Undecided: 50%.`;
+  if (Number.isNaN(w.sum)) return `No answer: one word never occurs in good reviews and another never in bad ones, so both classes have probability 0.`;
+  if (!w.steps.some((s) => s.seen)) return `No counted words: 50%.`;
+  if (w.sum === 0) return `Both classes are equally likely: 50%.`;
   const good = w.sum > 0;
-  return `A <b class="${good ? "ww-good" : "ww-bad"}">${good ? "good" : "bad"}</b> review, it says, with probability ${chance(good ? w.p : 1 - w.p)}.`;
+  return `Classified as <b class="${good ? "ww-good" : "ww-bad"}">${good ? "good" : "bad"}</b> with probability ${chance(good ? w.p : 1 - w.p)}.`;
 }
 
-export const share = (i: number): string => `With this setting, ${SMOOTHING[i].right}% of new reviews come out right.`;
+export const share = (i: number): string => `${SMOOTHING[i].right}% of new reviews classified correctly`;
 
 export function render(): string {
   const w = walk(model, OPENING, SMOOTHING[DEFAULT].alpha);
   const marks = MARKS.map((m) => `<span style="left:${pct(at(m))}">${chance(1 / (1 + Math.exp(-m)))}</span>`).join("");
-  return `<label class="ww-line"><span class="ww-tag">A review</span><textarea name="review" rows="1" maxlength="${LIMIT}" spellcheck="false" autocomplete="off" disabled>${esc(OPENING)}</textarea></label>
+  return `<label class="ww-line"><span class="ww-tag">Review</span><textarea name="review" rows="1" maxlength="${LIMIT}" spellcheck="false" autocomplete="off" disabled>${esc(OPENING)}</textarea></label>
 <p class="ww-verdict" data-part="verdict" aria-live="polite">${verdict(w)}</p>
 <div class="ww-row ww-head" aria-hidden="true"><span class="ww-word"></span><span class="ww-seen"><span><s>in </s>good<s> reviews</s></span><span><s>in </s>bad<s> reviews</s></span></span><span class="ww-plot"><span>‹ bad</span><span>good ›</span></span><span class="ww-num">weight</span></div>
 <div class="ww-body"><ol data-part="rows">${rows(w)}</ol>

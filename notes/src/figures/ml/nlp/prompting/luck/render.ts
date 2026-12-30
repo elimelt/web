@@ -1,5 +1,5 @@
-// Markup: two rows of questions, two counters, and a hundred replays in which
-// nothing separates the prompts but coin tosses.
+// Markup: two rows of questions, two counters, and a hundred equally likely
+// results for two prompts that are equally good.
 
 import { MOST, QUESTIONS, RIGHT_BEFORE, cells, luck, replays } from "./model.ts";
 
@@ -48,10 +48,10 @@ export function dotsHtml(fixed: number, broke: number): string {
 }
 
 export function verdict(fixed: number, broke: number): string {
-  if (!fixed && !broke) return "The prompts never disagree, so these questions can't tell them apart.";
+  if (!fixed && !broke) return "The prompts agree on every question, so this test shows no difference.";
   const p = 100 * luck(fixed, broke);
-  const often = p >= 99.5 ? "Nearly all" : p < 0.5 ? "Fewer than 1 in 200" : `<b class="pl-n">${Math.round(p)}</b> of the 100`;
-  return `${often} replays do at least as well as yours, by luck alone.`;
+  const often = p >= 99.5 ? "nearly all" : p < 0.5 ? "fewer than 1 in 200" : `<b class="pl-n">${Math.round(p)}</b> of 100`;
+  return `If the prompts are equally good, a result at least this favourable occurs in ${often} tests.`;
 }
 
 const counter = (name: string, word: string, value: number): string =>
@@ -65,7 +65,7 @@ export function render(fixed = 12, broke = 7): string {
   return `<div data-part="rows">${rowsHtml(fixed, broke)}</div>
 <p class="pl-key">Each column is one of 50 questions: filled if answered right, empty if wrong.</p>
 <div class="pl-counts">${counter("broke", "Broken", broke)}${counter("fixed", "Fixed", fixed)}</div>
-<p class="pl-ask">Now suppose the prompts are equally good, and a coin decides each question they disagree on. Here are 100 such replays, one dot each:</p>
+<p class="pl-ask">Results to expect if the prompts are equally good and a fair coin decides each question they disagree on (each dot is 1 test in 100):</p>
 <div class="pl-plot" data-part="dots">${dotsHtml(fixed, broke)}</div>
 <div class="pl-axis" aria-hidden="true">${axis}</div>
 <p class="pl-unit">Right answers gained or lost</p>
