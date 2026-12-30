@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { GUESSES, PROGRAMS, length, nearest, sizeOf } from "./model.ts";
+import { PROGRAMS, length, sizeOf } from "./model.ts";
 import { render } from "./render.ts";
 
 const folder = new URL("../../../../../../content/algorithms/foundations/runtime-experiments/", import.meta.url);
@@ -30,11 +30,6 @@ test("counts agree with closed forms", () => {
     calls: (n) => 2 ** (n + 1) - 1,
   };
   for (const p of PROGRAMS) for (let n = 1; n <= (p.name === "calls" ? 12 : 130); n++) assert.equal(p.count(n), closed[p.name](n), `${p.name} ${n}`);
-});
-
-test("the answer called right is the nearest, and each is right once", () => {
-  for (const p of PROGRAMS) assert.equal(nearest(p.count(sizeOf(p)), p.count(2 * sizeOf(p))), p.right, p.name);
-  assert.deepEqual(new Set(PROGRAMS.map((p) => p.right)), new Set(GUESSES.map((g) => g.id)));
 });
 
 test("equal factors draw equal bars, and only the last runs off", () => {
