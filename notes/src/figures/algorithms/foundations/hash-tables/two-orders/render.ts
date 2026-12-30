@@ -8,15 +8,15 @@ const WORD = "apricot";
 function sheet(title: string, book: Book, walk: Walk): string {
   const last = walk.lines.at(-1)!;
   const at = book[last];
-  const why = at === null ? "up to the first blank one." : `up to ${at}.`;
+  const why = at === null ? "up to the first empty one." : `up to ${at}.`;
   const rows = book.map((name, i) => {
     const n = walk.lines.indexOf(i) + 1;
     return `<li class="hb-row${n ? " ho-read" : ""}"><span class="ho-nth">${n || ""}</span><span class="hb-letter">${letter(i)}</span><span class="hb-cell">${name ?? ""}</span></li>`;
   });
-  return `<div class="ho-book"><p class="ho-title">${title}</p><div class="hb-sheet"><ol class="hb-rows">${rows.join("")}</ol>${tracksSvg(tracks(book))}</div><p class="ho-count"><b>${walk.lines.length} lines</b> read, ${why}</p></div>`;
+  return `<div class="ho-book"><p class="ho-title">${title}</p><div class="hb-sheet"><ol class="hb-rows">${rows.join("")}</ol>${tracksSvg(tracks(book))}</div><p class="ho-count"><b>${walk.lines.length} slots</b> read, ${why}</p></div>`;
 }
 
 export function render(): string {
   const [first, ordered] = [fill(NAMES), fillInOrder(NAMES)];
-  return sheet("As the names came", first, search(first, WORD)) + sheet("Kept in order", ordered, searchInOrder(ordered, WORD));
+  return sheet("Linear probing", first, search(first, WORD)) + sheet("Robin Hood hashing", ordered, searchInOrder(ordered, WORD));
 }
