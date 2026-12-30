@@ -14,63 +14,138 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "Paper and lecture notes on Ritchie and Thompson's 1974 Unix paper: the i-node file system, devices as special files, and the fork, exec and pipe process model."
+description: "Ritchie and Thompson wrote in 1974 that redirection and background jobs are essentially trivial to add to a shell. A shell in 21 lines of C, which you can edit and use in the page, puts that to the test."
 sources:
   - title: The UNIX Time-Sharing System (Ritchie and Thompson, CACM 1974)
     url: https://people.eecs.berkeley.edu/~brewer/cs262/unix.pdf
     type: paper
+  - title: The Evolution of the Unix Time-sharing System (Ritchie)
+    url: https://www.nokia.com/bell-labs/about/dennis-m-ritchie/hist.html
+    type: paper
+  - title: "A fork() in the road (Baumann, Appavoo, Krieger and Roscoe, HotOS 2019)"
+    url: https://www.microsoft.com/en-us/research/publication/a-fork-in-the-road
+    type: paper
 ---
 
-Unix "was not designed to meet any predefined objectives," Ritchie and Thompson write in [The UNIX Time-Sharing System](https://people.eecs.berkeley.edu/~brewer/cs262/unix.pdf) (CACM 1974). The paper states no specific problem. The authors had worked on Multics and acknowledge its influence.
+Near the end of [their 1974 paper on Unix](https://people.eecs.berkeley.edu/~brewer/cs262/unix.pdf), Ritchie and Thompson claim that "I/O redirection, background processes, command files, and user-selectable system interfaces all become essentially trivial to implement". They don't show the code.
 
-Programmers built it for their own use on a small machine that forced economy, and Unix was developed on itself. The authors emphasize the simplicity that resulted.
+Here is a shell in 21 lines of C that has none of those. It copies itself with `fork`. The copy cuts the line into words and turns into the program with `execvp`, while the original waits for it to end.
 
-The paper describes Unix as it ran on a PDP-11/45. It has a hierarchical file system in which directories and devices are also files, a kernel that buffers block I/O, and a process model of a few system calls. The Shell, I/O redirection and pipes are built on those calls. I read the paper alongside lecture.
+Teach it `>` by editing the code below. After `ls >there` the screen should stay empty, and `cat there` should print the listing. Four facts are enough:
 
-## File system
+- A program refers to each file it has open by a small number, a [descriptor](/systems/operating-systems/kernels-and-processes/handle-tables). By agreement its output goes to number 1, which here starts out as the terminal.
+- `close(n)` gives up descriptor `n`.
+- `creat(name, 0644)` makes an empty file, opens it for writing and gives it the smallest descriptor not in use.
+- When `w` points at the word `>there`, `w + 1` is the name.
 
-The [[systems/operating-systems/storage-and-file-systems/file-systems|file system]] is a tree. A directory is a file that unprivileged programs cannot write. Each entry holds only a name and an **i-number**, an index into the **i-list**, a table of **i-nodes**. The i-node holds the rest: owner, protection bits, size, link count and block addresses.
+What is left to find is the place. The marks beside the code show which process ran each line.
 
-Since names live in directories, a file can have several names (links) of equal status. It is freed when its link count reaches zero. Path lookup walks the tree one component at a time from the root (or the current directory) and does not distinguish file types.
+<ToyShell id="shell" />
 
-Each i-node has room for eight block addresses, and blocks are 512 bytes. A small file stores them directly, so it holds at most $8 \times 512 = 4096$ bytes. In a large file, each address points to an indirect block of 256 addresses, giving a maximum of $8 \times 256 \times 512 = 2^{20}$ bytes (1 MiB).
+The seven lines above the terminal can be pressed, and each gets a tick once your shell can do it. The C is compiled in the page and runs on a small simulated machine.<Side>[Compiled with gcc](unix-timesharing-system-experiments/sh.c) and run on Linux, the shell printed the same text and made the same system calls.</Side>
 
-**Mount** replaces an existing ordinary file with the root of a file system on another device. The kernel keeps a table of (i-number, device) pairs. When lookup reaches one, it substitutes i-number 1, the root directory of every file system, on the mounted device.
+## Two calls, in the right process
 
-**Buffering** is in the kernel and invisible to programs. A `write` updates a buffered copy of the block, queues it for output and returns before the disk I/O completes. A `read` goes to disk only on a buffer miss. The file system imposes no record structure and has no user-visible locks.
+<Listing file="unix-timesharing-system-experiments/sh.c" lines="23-27" />
 
-## Special files
+Two calls do the work, and the rest is noticing the word. <Try on="shell" do="out: ls >there; cat there">Closing 1 frees the number</Try>, and `creat` is handed it back, now leading to the file. The paper gives the same recipe: "it is only necessary to close file 0 (or 1) and open the named file".
 
-Each I/O device is a **special file** with an entry in `/dev`. Special files are read and written with the same calls as ordinary files, can be named wherever a file name is expected, and use the same protection bits.
+It is this short because of where it happens. The paper mentions the reason in passing: "The child process, whose code of course is still that of the Shell". `fork` copies everything, so the new process begins by running the shell's own lines. `execvp` later replaces them with `ls` and leaves the open files as they are.
 
-The 1974 paper does not yet split them into block devices (disks and tapes, served through the buffer cache) and character devices. That split came in later Unix versions, and the lecture used it.
+In between, the shell can prepare the new process from the inside, with ordinary statements, and the shell that waits outside keeps its terminal. Put the same two calls before the `fork`, and all that follows lands in the file too, the shell's own prompts included.<Side>The 1974 shell cut the line into words before it forked. This one does it afterwards, so that it can act on a word like `>there` at once and needn't remember it. Dash, today's `/bin/sh` on Debian and Ubuntu, redirects a single command in the waiting shell itself, and then [has to put its own descriptors back](unix-timesharing-system-shell-fd-tables/recorded.json).</Side>
 
-## Processes
+So `ls` needs no change. In the list of system calls it writes to 1 with the redirection and without it.<Side>Today's `ls` does ask what 1 leads to, and prints in columns only on a terminal. The one here always prints a name on each line.</Side> The order of events does show: `there` is in its own listing, because the file was made before `ls` began to look.
 
-An **image** is the state of a pseudo-computer: core image, registers, open files, current directory. A **process** is the execution of an image. The text segment is write-protected, and one copy is shared by all processes running the same program. Data and stack are private.
+Reading from a file is the same with 0 in place of 1. <Try on="shell" do="both: wc -l <names">Add it</Try> and two ticks appear. The second is for `sh <cmds`, a file of commands: a shell reads its commands from descriptor 0, and <Try on="shell" do="both: sh <cmds">this one can start itself</Try> with that number leading to a file. The extra `%` signs are its prompts, printed for a reader who isn't there.
 
-- `fork` splits a process into parent and child, with independent copies of the core image and shared open files.
-- `execute(file, args...)` replaces the code and data of the caller with the program in `file`, keeping its open files.
-- `wait` suspends the caller until a child terminates; `exit` terminates the caller.
+The last thing on the paper's list, a shell that can be exchanged, needs no line either. The program that logs people in starts whatever the password file names for them. For most that was the shell. For users of a secretarial system it was the editor, and whoever logged in as a player of chess got chess and nothing else.
 
-The **Shell** is an ordinary program built from these calls. For each command it forks. The child executes the command while the parent waits, unless the line ends in `&`.
+## One call fewer
 
-Before executing, the child can rearrange its open files. In `ls >there`, file descriptor 1 (standard output) refers to `there`, and `<` does the same for standard input. Since open files survive `execute`, `ls` is unaware of the redirection.
+What do you expect `&` to add to the list of system calls? The new process ignores the word:
 
-A **pipe**, created by `pipe()`, is a channel between processes accessed through file descriptors. A read waits until another process writes. The Shell connects commands with `|`, so `ls | pr -2 | opr` runs three processes at once, each reading the output of the one before. A program such as `pr` that copies standard input to standard output with some processing is a **filter**. The same calls in a modern kernel are described in [[systems/operating-systems/kernels-and-processes/processes|Processes]].
+<Listing file="unix-timesharing-system-experiments/sh.c" lines="33" />
 
-The figure below plans the system calls for a command line typed into it and draws each process's descriptor table, with arrows to the terminal, files and pipes the descriptors refer to; choosing a call in a process's list redraws that process's table just after it. Each command starts with descriptors 0, 1 and 2 already pointing where the line says, so the program contains no code for redirection. In the plan recorded from dash, a simple command in the foreground is redirected by the shell itself, which saves its own descriptors, forks, waits and restores them, and the first command of a background job gets `/dev/null` as standard input.
+And this goes into the shell, just before its `wait`:
 
-<ShellFdTables />
+<Listing file="unix-timesharing-system-experiments/sh.c" lines="54" />
 
-## Sources
+It <Try on="shell" do="amp: sleep 5; sleep 5 &">takes one away</Try>. Without the `wait`, the shell goes straight back to its prompt. After a `fork` both processes can run, and waiting was the shell's own choice.
 
-- [The UNIX Time-Sharing System](https://people.eecs.berkeley.edu/~brewer/cs262/unix.pdf), Ritchie and Thompson, Communications of the ACM 17(7), 1974.
+`wait` returns the number of any child that has ended, and that child may be a background job from three lines ago. So the shell calls it again until it gets the number it wants.
 
-## Related notes
+That completes the paper's list. It took twelve lines of C, closing braces included, and two of its four features took none.
 
-- [[systems/research/os-and-virtualization/exokernel|Exokernel]]
-- [[systems/research/os-and-virtualization/xen|Xen and the Art of Virtualization]]
-- [[systems/operating-systems/storage-and-file-systems/file-systems|File Systems]]
-- [[systems/operating-systems/storage-and-file-systems/13-files-and-directories|Files and Directories]]
-- [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|I/O Systems and Secondary Storage]]
+## Where `cd` has to go
+
+Everything so far went into the new process, so try `cd` there too:
+
+```c
+if (strcmp(arg[0], "cd") == 0) {
+  chdir(arg[1]);
+  _exit(0);
+}
+```
+
+<Try on="shell" do="cdchild: cd src">The call succeeds</Try>, and yet <Try on="shell" do="cdchild: cd src; pwd">nothing has moved</Try>. Each process has a current directory of its own, and the process that changed its directory is gone. What protected the shell's terminal a moment ago now keeps a wanted change from getting out.
+
+Ritchie [tells of finding this out](https://www.nokia.com/bell-labs/about/dennis-m-ritchie/hist.html) on the first Unix, for the PDP-7. When `fork` arrived, `chdir` stopped working: the command ran in a new process, which "promptly terminated and had no effect whatsoever on its parent shell". Since then <Try on="shell" do="cd: cd src; pwd">the shell does it itself</Try>, before any `fork`. `umask`, `ulimit` and `export` are built into today's shells for the same reason.
+
+## A pipe takes thirteen lines
+
+Pipes aren't on the paper's list of trivial things. It calls them "straightforward extensions" of redirection, "with pipes used instead of files", and they are the longest addition here. The line not shown declares `p`.
+
+<Listing id="bar" file="unix-timesharing-system-experiments/sh.c" lines="34-45" />
+
+At a `|` the process forks once more. <Try on="bar" do="37-39">The copy</Try> puts the pipe's writing end at 1, leaves the loop and becomes the command on the left. <Try on="bar" do="41-44">The original</Try> puts the reading end at 0 and goes on with the words to the right, where the next `|` may do the same again. The shell waits for that one alone, the last command of the line.<Side>In the paper `pipe` returns one descriptor for both ends. The two in `p`, first for reading and second for writing, came later.</Side>
+
+Each `|` costs <Try on="shell" do="pipe: ls | sort -r">ten system calls, and six of them are `close`</Try>. Two make room at 0 and 1. The other four drop the spare descriptors, because a pipe comes to an end only when nobody can write to it any more. <Try on="shell" do="leaky: ls | sort -r">Leave out the last two</Try> and `sort` waits for more input from a pipe that only `sort` itself still holds open. [Which closes matter, and to whom](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), is its own puzzle.
+
+## Names that lead somewhere else
+
+Redirection leaves the program alone and changes what a number leads to. The file system does the same with names.
+
+A directory holds only names, each with a number. The number picks an **i-node** from a table on the same disk, and the i-node has the rest: owner, size, and where the blocks are.<Side>It has room for eight addresses. They lead to eight blocks of 512 bytes, or, in a large file, to eight blocks that hold 256 addresses each. So a small file ends at 4 KiB, and the largest of all at 1 MiB.</Side>
+
+`/dev/ppt` was the paper tape punch. It has a name and an i-node like any file, but this i-node holds a type of device instead of a list of blocks. What is written to it goes to [the punch's driver](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage), a routine in the kernel. So <Try on="shell" do="both: ls >/dev/ppt">`ls >/dev/ppt`</Try> punches the listing, with no line for it in the shell or in `ls`.<Side>The paper has one kind of special file. The split into block devices, which go through the kernel's buffers, and character devices came later, and I have it from lecture.</Side>
+
+`mount` does it with a whole tree. It takes the name of an ordinary file and a disk with a file system of its own. From then on, when the kernel looks up a path and arrives at that file, it goes on from i-node 1 of the other disk, which is always a root directory. Programs keep using paths and don't learn that they crossed over.
+
+The seam shows in one place: a file may have several names, all equal, but not on two disks. A directory's numbers mean i-nodes on its own disk, and a mounted disk may be taken away. [The walk along a path](/systems/operating-systems/storage-and-file-systems/13-files-and-directories) still works this way on Linux.
+
+## The call they didn't make
+
+`fork` copies a process only to have most of the copy thrown away. The obvious alternative is one call that starts a program and is told what should be different for it. Today there is one, `posix_spawn`, and this is `>` in its terms:
+
+```c
+posix_spawn_file_actions_addopen(&todo, 1, "there",
+    O_WRONLY | O_CREAT | O_TRUNC, 0644);
+```
+
+It says what to do instead of doing it, so somebody has to have foreseen each thing a new process may need. The header of glibc 2.39 has seven such calls. Three of them open, close and copy a descriptor. The other four carry `_np`, for not portable, and changing the directory is among those.
+
+Ritchie doesn't claim foresight for `fork`. He writes that it exists "mainly because of the ease with which fork could be implemented without changing much else". On the PDP-7 it took "precisely 27 lines of assembly code", since the system already knew how to copy a process out to disk. `exec` wasn't a call yet, and the shell did that work by itself. The idea for `>` and `<` came from Multics, and adding it to Unix was "a matter of an hour or so".
+
+The price is the copy. Multics had planned a process for every command and dropped the idea "for efficiency reasons", as the 1974 paper notes. Unix, with 72 users who ran 1,800 commands a day between them, could afford it.
+
+Today `fork` copies the page tables and shares the memory itself until one side writes. That is still work that [grows with the program that forks](/systems/operating-systems/kernels-and-processes/3-the-programming-interface#copying-a-gigabyte-to-run-true), and a 2019 paper asks for [`fork` to be retired](https://www.microsoft.com/en-us/research/publication/a-fork-in-the-road).
+
+## What 1974 did without
+
+- **A descriptor for errors.** Programs start with 0 and 1 only, and complaints go to 1. After `ls nosuch >there` the message is in the file, where nobody is looking. Our shell runs on a later system and shows it on the screen, through 2.
+- **Pipes between strangers.** A process gets a pipe only by inheriting it, so "the pipe must be set up by a common ancestor".
+- **Locks on files.** They are "neither necessary nor sufficient": no large shared databases to protect, and no help when two people edit copies of one file.
+- **A way to know that data is on the disk.** `write` returns as soon as the kernel has its own copy of the data, and the paper mentions no call that waits for the rest. The machine crashed about every other day, mostly because of the hardware. [What a crash does to a file](/systems/operating-systems/storage-and-file-systems/file-systems) is a subject of its own.
+
+The kernel took 42K bytes of a 144K machine, and less than two man-years had gone into the main system. The authors put the result down to having had no customer: Unix "was not designed to meet any predefined objectives". They were programmers who wanted a comfortable machine, had to fit it into a small one, and used it every day while they changed it.
+
+<details>
+<summary>How the shell was checked, and what it can't do</summary>
+
+- **Checked against.** [`record.ts`](unix-timesharing-system-experiments/record.ts) compiles each version of the shell with gcc 13.3, types [37 lines](unix-timesharing-system-experiments/sessions.ts) to them on Linux 6.18 and [keeps](unix-timesharing-system-experiments/recorded.json) what they print and the calls that `strace` sees. A test runs the same lines on the page's machine and compares both.
+- **The five `#include` lines** are left out in the editor and are in [`sh.c`](unix-timesharing-system-experiments/sh.c).
+- **Words need spaces** around them, as in `ls >there`, and there are no quotes, no `*` and no variables.
+- **`ls >f | wc -l`** goes wrong. The right-hand command inherits the redirection meant for the left one, and the count ends up in `f`.
+- **A file that can't be opened** isn't reported. The program starts with the descriptor closed and complains itself.
+
+</details>
