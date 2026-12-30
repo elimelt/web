@@ -9,10 +9,10 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Notes on serving large language models: the compute and memory cost of a step, batching and scheduling, reuse of cached prompts, smaller weights, speculative decoding, and attention over long inputs."
+description: "Notes on serving large language models: the cost of a step, batching and scheduling, reuse of cached prompts, smaller weights, speculative decoding, and attention over long inputs."
 ---
 
-These notes cover how language models are served. Most of them concern the two resources that limit a server: memory bandwidth and memory capacity.
+These notes cover how language models are served. Most concern the two resources that limit a server, memory bandwidth and memory capacity.
 
 ## Cost of a model and of a step
 
@@ -26,7 +26,7 @@ These notes cover how language models are served. Most of them concern the two r
 
 - [[ml/serving-systems/batching|Batching]]: continuous batching and the limits on batch size.
 - [[ml/serving-systems/memory-management|Memory management]]: allocating the KV cache when the length of an answer is unknown.
-- [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request scheduling]]: request order, chunked prefill, and the latency metrics TTFT and TPOT.
+- [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request scheduling]]: request order, chunked prefill and latency metrics.
 
 <span id="prompts-the-server-has-read-before"></span>
 
@@ -35,26 +35,26 @@ These notes cover how language models are served. Most of them concern the two r
 The other five notes build on prefix caching.
 
 - [[ml/serving-systems/prefix-caching|Prefix caching]]: which part of a cached prompt a new prompt can reuse.
-- [[ml/serving-systems/cache-eviction|Cache eviction]]: LRU and other policies on recorded requests.
-- [[ml/serving-systems/cache-tiers|Cache tiers]]: loading keys and values from host memory or an SSD, or recomputing them.
+- [[ml/serving-systems/cache-eviction|Cache eviction]]: LRU and other policies, compared on recorded requests.
+- [[ml/serving-systems/cache-tiers|Cache tiers]]: loading keys and values from host memory or SSD, or recomputing them.
 - [[ml/serving-systems/cache-transfer|Cache transfer]]: moving them from a prefill server to a decoding server.
 - [[ml/serving-systems/cache-aware-routing|Cache-aware routing]]: choosing a server by cached prefix and queue length.
 - [[ml/serving-systems/hybrid-model-caches|Hybrid model caches]]: reuse in models with recurrent or sliding-window layers.
 
 <span id="fewer-bytes-fewer-steps"></span>
 
-## Smaller weights and fewer steps
+## Less work per token
 
 - [[ml/serving-systems/quantization|Quantization]]: weights and activations in 8 or 4 bits.
-- [[ml/serving-systems/sparsity-and-pruning|Sparsity and pruning]]: removing weights, compared with quantization at the same size.
-- [[ml/serving-systems/speculative-decoding|Speculative decoding]]: several tokens per step, proposed by a small model.
+- [[ml/serving-systems/sparsity-and-pruning|Sparsity and pruning]]: removing weights, compared with quantization.
+- [[ml/serving-systems/speculative-decoding|Speculative decoding]]: tokens proposed by a small model, several per step.
 - [[ml/serving-systems/mixture-of-experts|Mixture of experts]]: uneven load across experts and GPUs.
 
 ## Attention over long inputs
 
-- [[ml/serving-systems/attention-kernels|Attention kernels]]: exact attention computed in pieces.
+- [[ml/serving-systems/attention-kernels|Attention kernels]]: exact attention in pieces.
 - [[ml/serving-systems/sparsity-notes|Sparse causal attention]]: methods that skip most attention scores.
-- [[ml/serving-systems/inf-llm|InfLLM]]: block lookup for inputs longer than the training length.
+- [[ml/serving-systems/inf-llm|InfLLM]]: block lookup beyond the training length.
 
 ## Constrained output and speech
 

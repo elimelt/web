@@ -7,7 +7,7 @@ const COLUMNS = 50;
 const LABELS: Record<Kind, string> = {
   always: "read at every step: the first block and the latest 32",
   looked: "looked up for this step",
-  stored: "stored, not read now",
+  stored: "stored, not read in this step",
 };
 
 export function render(): string {
