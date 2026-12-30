@@ -2,76 +2,107 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { dots, HALF, middle, slower, stack, TRIES, VERSIONS } from "./model.ts";
-import { drawing, FULL, NEAR, render, say } from "./render.ts";
+import { ALL, CHANCE, HALF, RUNS, runs, SPAN, tells, TRIES, VERSIONS, type Version } from "./model.ts";
+import { drawing, label, render, say } from "./render.ts";
 
 const at = (name: string) => new URL(`../../../../../../../content/systems/security/red-and-blue/what-strangers-learn-experiments/${name}`, import.meta.url);
-const raw = (version: string) =>
-  gunzipSync(readFileSync(at(`times-${version}.csv.gz`)))
-    .toString()
-    .trim()
-    .split("\n")
-    .map((l) => l.split(","));
+const lines = (name: string) => readFileSync(at(name), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const middle = (values: number[]) => {
+  const s = [...values].sort((a, b) => a - b);
+  return (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2;
+};
+/** run, version, names; each name's recorded times in microseconds. */
+const RAW = Array.from({ length: RUNS }, (_, i) =>
+  gunzipSync(readFileSync(at(`times-${i + 1}.csv.gz`))).toString().trim().split("\n").map((l) => l.split(",")),
+);
+const recorded = (run: number, version: Version, n: number) =>
+  RAW[run].filter((r) => r[0] === version).map((r) => ({ account: r[2] === "1", us: middle(r.slice(3, 3 + n).map(Number)) / 10 }));
+const counts = (v: Version, n: number) => runs(v, TRIES.indexOf(n)).map((r) => r.pairs);
+const telling = (v: Version, n: number) => counts(v, n).filter(tells).length;
 
-test("the figure's times are the medians of the recorded ones", () => {
-  for (const v of VERSIONS) {
-    const rows = raw(v);
-    assert.equal(rows.length, 40);
-    TRIES.forEach((n, step) => {
-      const drawn = dots(v, step);
-      rows.forEach((r, i) => {
-        assert.equal(r.length, 1002);
-        assert.equal(drawn[i].account, r[1] === "1");
-        const own = r.slice(2, 2 + n).map((x) => Number(x) / 10);
-        assert.ok(Math.abs(drawn[i].us - middle(own)) < 0.051, `${v} ${n} ${r[0]}`);
-      });
-    });
+test("every run is whole: 40 names, 20 with accounts, 500 times each, in every version", () => {
+  assert.deepEqual(lines("runs.jsonl").map((r) => [r.run, r.tries]), Array.from({ length: RUNS }, (_, i) => [i + 1, 500]));
+  for (const rows of RAW) {
+    assert.equal(rows.length, 120);
+    for (const r of rows) assert.equal(r.length, 503);
   }
 });
 
-test("the pairs agree with the count the recording script printed", () => {
-  const runs = readFileSync(at("runs.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.seed === 4);
-  assert.equal(runs.length, 3);
-  for (const r of runs) TRIES.forEach((n, step) => assert.ok(Math.abs(slower(dots(r.version, step)) - r.slower_with_account_of_400[n]) === 0, `${r.version} ${n}`));
+test("places and pairs are those of the recorded times", () => {
+  for (const v of VERSIONS)
+    TRIES.forEach((n, step) =>
+      runs(v, step).forEach((drawn, i) => {
+        const names = recorded(i, v, n);
+        const has = names.filter((d) => d.account).map((d) => d.us);
+        const none = names.filter((d) => !d.account).map((d) => d.us);
+        assert.equal(has.length, HALF);
+        assert.equal(drawn.pairs, has.reduce((sum, a) => sum + none.filter((b) => b < a).length, 0));
+        const zero = middle(none);
+        [...has, ...none].forEach((us, k) => {
+          const d = us - zero;
+          const shown = [...drawn.has, ...drawn.none][k];
+          if (d < SPAN[0]) assert.equal(shown, -999);
+          else if (d > SPAN[1]) assert.equal(shown, 999);
+          else assert.ok(Math.abs(shown - d) <= 0.2501);
+        });
+      }),
+    );
+});
+
+test("the band of chance, against dealt labels", () => {
+  assert.deepEqual([...CHANCE], [128, 272]);
+  let seed = 7;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  let outside = 0;
+  for (let i = 0; i < 4000; i++) {
+    const xs = Array.from({ length: 2 * HALF }, random);
+    const pairs = xs.slice(0, HALF).reduce((sum, a) => sum + xs.slice(HALF).filter((b) => b < a).length, 0);
+    outside += Number(tells(pairs));
+  }
+  assert.ok(outside / 4000 > 0.035 && outside / 4000 < 0.065, String(outside / 4000));
 });
 
 test("what the text says of the figure", () => {
-  const pairs = (v: "first" | "second" | "third", n: number) => slower(dots(v, TRIES.indexOf(n)));
-  const gap = (v: "first" | "second" | "third") => {
-    const all = dots(v, TRIES.indexOf(1000));
-    return middle(all.slice(0, HALF).map((d) => d.us)) - middle(all.slice(HALF).map((d) => d.us));
-  };
-  assert.equal(pairs("first", 1), 400);
-  assert.equal(pairs("second", 1), 273);
-  assert.equal(pairs("second", 10), 295);
-  assert.equal(pairs("second", 300), 400);
-  assert.equal(pairs("third", 300), 235);
-  assert.equal(pairs("third", 1000), 378);
-  assert.ok(Math.abs(gap("first") - 1236) < 1);
-  assert.ok(Math.abs(gap("second") - 8.2) < 0.3);
-  assert.ok(Math.abs(gap("third") - 2.6) < 0.3);
+  assert.ok(counts("first", 1).every((n) => n >= 375));
+  assert.ok(counts("first", 3).every((n) => n === ALL));
+  assert.equal(telling("second", 1), 0);
+  assert.equal(telling("second", 10), 0);
+  assert.deepEqual([Math.min(...counts("second", 10)), Math.max(...counts("second", 10))], [172, 235]);
+  assert.equal(telling("second", 100), 2);
+  assert.equal(telling("second", 300), 6);
+  assert.equal(telling("second", 500), 7);
+  assert.deepEqual([...counts("second", 500)].sort((a, b) => a - b), [280, 316, 340, 348, 355, 356, 399]);
+  assert.deepEqual(counts("third", 500), [233, 209, 230, 228, 154, 253, 348]);
+  assert.equal(telling("third", 500), 1);
 });
 
-test("every name is drawn or counted in the margin, at every state", () => {
+test("what the text says of the gaps and of the parts", () => {
+  const gaps = (v: Version) => RAW.map((_, i) => {
+    const names = recorded(i, v, 500);
+    return middle(names.filter((d) => d.account).map((d) => d.us)) - middle(names.filter((d) => !d.account).map((d) => d.us));
+  });
+  const second = gaps("second");
+  assert.ok(Math.min(...second) > 7 && Math.max(...second) < 23.5);
+  assert.ok(gaps("first").every((g) => g > 1200 && g < 1500));
+  const parts = lines("parts.jsonl").map((r) => r.us_with_account_and_without);
+  assert.equal(parts.length, RUNS);
+  for (const p of parts) {
+    const more = ([a, b]: number[]) => a - b;
+    assert.ok(more(p.count_failure) >= 4 && more(p.count_failure) < 5.1);
+    assert.ok(more(p.find) > 1.1 && more(p.find) < 1.35);
+    assert.ok(more(p.note_failure) > 0 && more(p.note_failure) < 0.21);
+  }
+});
+
+test("every name is drawn or counted at the edge, at every state", () => {
   for (const v of VERSIONS)
     TRIES.forEach((_, step) => {
-      const all = dots(v, step);
       const svg = drawing(v, step);
-      const inside = all.filter((d) => d.us >= NEAR[0] && d.us <= NEAR[1]).length;
-      const counted = [...svg.matchAll(/(\d+) further (left|right)/g)].map((m) => Number(m[1]));
-      const beyond = all.filter((d) => d.us > FULL[1]).length;
-      assert.equal(svg.split("<circle").length - 1, inside);
-      assert.equal(inside + counted.reduce((a, b) => a + b, 0) - beyond, 40, `${v} ${step}`);
-      assert.doesNotMatch(svg, /NaN|undefined/);
-      assert.match(say(v, step), /of 400|all 400/);
-      // Dots stay in their row.
-      for (const m of svg.matchAll(/cy="([\d.]+)"/g)) assert.ok(Number(m[1]) > 92);
+      const ticks = [...svg.matchAll(/<line class="ra-(?:has|not)"/g)].length;
+      const edge = [...svg.matchAll(/>(?:‹ (\d+)|(\d+) ›)</g)].reduce((sum, m) => sum + Number(m[1] ?? m[2]), 0);
+      assert.equal(ticks + edge, 2 * HALF * RUNS, `${v} ${step}`);
+      assert.doesNotMatch(svg + label(v, step), /NaN|undefined/);
+      assert.match(say(v, step), /in (all 7|(none|\d) of the 7) runs/);
     });
-  assert.match(render(), /273 of 400/);
-});
-
-test("stacked dots of one level keep their distance", () => {
-  const xs = [5, 1, 1, 9, 5.5, 30, 1.2];
-  const levels = stack(xs, 4);
-  for (let i = 0; i < xs.length; i++) for (let j = 0; j < i; j++) if (levels[i] === levels[j]) assert.ok(Math.abs(xs[i] - xs[j]) >= 4);
+  assert.match(render(), /in all 7 runs/);
 });

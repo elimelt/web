@@ -1,42 +1,31 @@
-// Recorded times of the toy login server's refusals, and how well a time tells the names with an account from the others.
+// Seven recorded runs of the toy login server's refusals: how well a time tells the names with an account from the others.
 
-import { MIDDLE, STEPS } from "./data.ts";
+import { PAIRS, PLACES, SPAN, STEPS } from "./data.ts";
 
 export type Version = "first" | "second" | "third";
 export const VERSIONS: Version[] = ["first", "second", "third"];
 export const TRIES = STEPS;
+export const RUNS = 7;
 export const HALF = 20;
+export const ALL = HALF * HALF;
+export { SPAN };
 
-export interface Dot {
-  /** Microseconds, the middle of this name's first n tries. */
-  us: number;
-  account: boolean;
+export interface Run {
+  /** Microseconds from the middle of the names without an account; beyond SPAN it is only known to be further. */
+  has: number[];
+  none: number[];
+  /** Of all pairs of a name with an account and one without: in how many the first took longer. */
+  pairs: number;
 }
 
-export const dots = (version: Version, step: number): Dot[] => MIDDLE[version][step].map((us, i) => ({ us, account: i < HALF }));
+export const runs = (version: Version, step: number): Run[] =>
+  Array.from({ length: RUNS }, (_, r) => {
+    const at = r * TRIES.length + step;
+    const all = PLACES[version][at];
+    return { has: all.slice(0, HALF), none: all.slice(HALF), pairs: PAIRS[version][at] };
+  });
 
-/** Of all pairs of a name with an account and one without: in how many the first took longer. */
-export function slower(all: Dot[]): number {
-  const without = all.filter((d) => !d.account).map((d) => d.us);
-  return all.filter((d) => d.account).reduce((sum, d) => sum + without.filter((us) => us < d.us).length, 0);
-}
-
-export const middle = (values: number[]): number => {
-  const s = [...values].sort((a, b) => a - b);
-  const h = s.length >> 1;
-  return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
-};
-
-/** Puts dots of one row side by side: the lowest level at which each keeps `gap` from the dots already there. */
-export function stack(xs: number[], gap: number): number[] {
-  const level: number[] = [];
-  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
-  const ends: number[] = [];
-  for (const i of order) {
-    let l = 0;
-    while (l < ends.length && xs[i] - ends[l] < gap) l++;
-    ends[l] = xs[i];
-    level[i] = l;
-  }
-  return level;
-}
+/** If times said nothing, the count of pairs would lie in here in 19 runs of 20 (the rank-sum test's approximation). */
+const spread = 1.96 * Math.sqrt((HALF * HALF * (2 * HALF + 1)) / 12);
+export const CHANCE = [Math.ceil(ALL / 2 - spread), Math.floor(ALL / 2 + spread)] as const;
+export const tells = (pairs: number): boolean => pairs < CHANCE[0] || pairs > CHANCE[1];

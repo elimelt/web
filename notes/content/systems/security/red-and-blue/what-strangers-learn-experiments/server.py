@@ -47,6 +47,7 @@ def first(name, password):
 
 
 # --- second version ---
+# Random bytes: no password is known to give this hash.
 NOBODY = (os.urandom(16), os.urandom(32))
 
 

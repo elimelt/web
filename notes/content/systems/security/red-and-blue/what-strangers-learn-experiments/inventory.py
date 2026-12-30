@@ -2,8 +2,11 @@
 
     python3 inventory.py meant.txt
 
-It reads the tables that `ss -ltn` prints, /proc/net/tcp and tcp6, and sends
-nothing. meant.txt has one address:port on each line, then a word on what it
+It reads the tables behind `ss -ltn` and `ss -lun`, /proc/net/tcp and udp and
+their twins for IPv6, and sends nothing. UDP has no listening state, so every
+UDP socket counts that isn't tied to one other machine; some of these belong
+to programs that only ask, and are gone a moment later. meant.txt has one
+"tcp address:port" or "udp address:port" on each line, then a word on what it
 is for. An address of * stands for every address of the machine.
 """
 
@@ -15,33 +18,34 @@ import sys
 
 def listening():
     found = set()
-    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+    for kind, waits in (("tcp", "0A"), ("tcp6", "0A"), ("udp", "07"), ("udp6", "07")):
+        table = f"/proc/net/{kind}"
         if not os.path.exists(table):  # no IPv6 on this kernel
             continue
         for row in open(table).readlines()[1:]:
             local, state = row.split()[1], row.split()[3]
-            if state != "0A":  # LISTEN
+            if state != waits:
                 continue
             raw, port = local.split(":")
             words = [raw[i:i + 8] for i in range(0, len(raw), 8)]
             packed = b"".join(struct.pack("=I", int(w, 16)) for w in words)
             address = ipaddress.ip_address(packed)
             shown = "*" if address.is_unspecified else str(address)
-            found.add(f"{shown}:{int(port, 16)}")
+            found.add(f"{kind[:3]} {shown}:{int(port, 16)}")
     return found
 
 
 def compare(found, meant):
     for a in sorted(found | set(meant)):
         if a not in meant:
-            yield f"{a:<16} not on the list"
+            yield f"{a:<20} not on the list"
         elif a not in found:
-            yield f"{a:<16} {meant[a]}, silent"
+            yield f"{a:<20} {meant[a]}, silent"
         else:
-            yield f"{a:<16} {meant[a]}"
+            yield f"{a:<20} {meant[a]}"
 
 
 if __name__ == "__main__":
     with open(sys.argv[1]) as f:
-        rows = [line.split(None, 1) for line in f if line.strip()]
-    print("\n".join(compare(listening(), {a: why.strip() for a, why in rows})))
+        rows = [line.split(None, 2) for line in f if line.strip()]
+    print("\n".join(compare(listening(), {f"{kind} {a}": why.strip() for kind, a, why in rows})))
