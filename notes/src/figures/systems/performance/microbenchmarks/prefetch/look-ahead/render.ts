@@ -16,8 +16,8 @@ export function said(work: number, ahead: number): string {
   const full = m.places.reduce((sum, [, n]) => sum + n, 0) >= PLACES;
   const lines = m.underWay === 1 ? "1 line is" : `${m.underWay} lines are`;
   if (m.underWay === 16) return `<b>16 lines are under way</b>, all that the core can track at once.`;
-  if (!full) return `<b>${lines} under way.</b> The next element's line is here before it's needed.`;
-  return `<b>${lines} under way.</b> The scheduler is full${ahead ? "" : ", so the core can't go on"}.`;
+  if (!full) return `<b>${lines} under way.</b> The next element's line has arrived before it is needed.`;
+  return `<b>${lines} under way.</b> The scheduler is full${ahead ? "" : ", so the core can't reach later loads"}.`;
 }
 
 /** The scheduler's places, one cell each: "a" and "b" take turns from element to element. */
@@ -39,7 +39,7 @@ function bar(kind: string, label: string, p: Point, model: number): string {
 export function barsHtml(work: number, ahead: number): string {
   const at = (d: number) => data.timed[work].points.find((p) => p.ahead === d)!;
   const model = (d: number) => data.model[`${work},${d}`].ns;
-  const second = ahead ? bar("with", `${ahead} ahead`, at(ahead), model(ahead)) : `<div class="la-bar la-empty"><span class="la-name">with one</span><span class="la-track"></span><b>&nbsp;</b></div>`;
+  const second = ahead ? bar("with", `${ahead} ahead`, at(ahead), model(ahead)) : `<div class="la-bar la-empty"><span class="la-name">prefetch</span><span class="la-track"></span><b>&nbsp;</b></div>`;
   return bar("without", "no prefetch", at(0), model(0)) + second;
 }
 
@@ -58,8 +58,8 @@ export function render(work = 16, ahead = 0): string {
 <p class="la-title">The cache line each element needs, from the oldest element on</p>
 <div class="la-lines" data-part="lines" aria-hidden="true">${lines}</div>
 <div class="la-ticks" aria-hidden="true">${ticks}</div>
-<p class="la-legend"><span data-line="here">in the cache</span><span data-line="loop">under way, asked by the load</span><span data-line="prefetch">under way, asked by a prefetch</span><span data-line="none">not asked for yet</span></p>
+<p class="la-legend"><span data-line="here">in the cache</span><span data-line="loop">under way, requested by the load</span><span data-line="prefetch">under way, requested by a prefetch</span><span data-line="none">not requested yet</span></p>
 <p class="la-title">Measured time per element</p>
 <div class="la-bars" data-part="bars">${barsHtml(work, ahead)}</div>
-<p class="la-legend"><span class="la-k-range">lowest to highest run</span><span class="la-k-model">what the model says</span></p>`;
+<p class="la-legend"><span class="la-k-range">lowest to highest run</span><span class="la-k-model">model</span></p>`;
 }
