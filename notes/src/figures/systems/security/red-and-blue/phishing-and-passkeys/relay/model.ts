@@ -1,17 +1,17 @@
-// One sign-in, message by message. The page in between knows nothing about proofs: it hands on whatever
-// it gets, in both directions. Who ends up signed in follows from what the person and the site send.
+// One sign-in, message by message. The phishing page forwards whatever it receives,
+// in both directions. Who ends up signed in follows from what the person and the site send.
 export const PROOFS = {
   password: "Password",
-  code: "+ six-digit code",
-  push: "+ yes-or-no prompt",
-  number: "+ number prompt",
+  code: "+ one-time code",
+  push: "+ push approval",
+  number: "+ number matching",
   passkey: "Passkey",
 };
-export const PLACES = { direct: "on the real site", between: "on a page in between", away: "not signing in" };
+export const PLACES = { direct: "on the real site", between: "on a phishing page that relays", away: "not signing in" };
 export const BROWSERS = {
-  strict: "finds no passkey for that name",
-  signs: "signs anyway, by a fault",
-  edited: "signs anyway, and the page changes the name",
+  strict: "finds no passkey for that name (normal)",
+  signs: "signs anyway, because of a fault",
+  edited: "signs anyway, and the page replaces the name",
 };
 export type Proof = keyof typeof PROOFS;
 export type Place = keyof typeof PLACES;
@@ -50,12 +50,12 @@ export function verify(pub: bigint, text: string, [e, s]: Signature): boolean {
 }
 const KEY = 271828182845904523n;
 
-/** 0 is the person with their browser and phone, 1 whoever is in between, 2 the real site. */
+/** 0 is the person with their browser and phone, 1 the attacker or their page, 2 the real site. */
 export type Lane = 0 | 1 | 2;
-/** ask: a question. proof: something that counts as an answer. session: what the winner gets. stop: nothing goes further. */
+/** ask: a question. proof: something that counts as an answer. session: what the client gets. stop: nothing goes further. */
 export type Kind = "ask" | "proof" | "session" | "stop";
 export interface Message { from: Lane; to: Lane; kind: Kind; text: string; name?: string }
-export type Winner = "person" | "intruder" | "nobody";
+export type Winner = "person" | "attacker" | "nobody";
 export interface Run { messages: Message[]; proof: string[]; winner: Winner; refused?: "name" | "signature" }
 
 const STEPS: Record<Proof, ("password" | "code" | "push" | "number" | "passkey")[]> = {
@@ -82,18 +82,18 @@ export function run({ proof, place, browser }: State): Run {
   for (const step of STEPS[proof]) {
     if (step === "password") toSite("password");
     if (step === "code") {
-      fromSite("which code?");
+      fromSite("enter the code");
       if (place === "away") return say(1, 1, "stop", "has no code"), end("nobody");
       toSite(CODE);
     }
     if (step === "push") {
-      say(2, 0, "ask", "phone: is this you?");
-      say(0, 2, "proof", place === "away" ? "one tap: yes" : "yes");
-      got.push("yes, from the phone");
+      say(2, 0, "ask", "phone: approve sign-in?");
+      say(0, 2, "proof", "approve");
+      got.push("approve, from the phone");
     }
     if (step === "number") {
       fromSite(`the number is ${NUMBER}`);
-      say(2, 0, "ask", "phone: which number?");
+      say(2, 0, "ask", "phone: enter the number");
       if (place === "away") return say(0, 0, "stop", "was shown no number"), end("nobody");
       say(0, 2, "proof", NUMBER);
       got.push(`${NUMBER}, from the phone`);
@@ -106,37 +106,37 @@ export function run({ proof, place, browser }: State): Run {
       const signature = sign(KEY, `${CHALLENGE} for ${seen}`);
       const named = seen !== REAL && browser === "edited" ? REAL : seen;
       toSite(`signed: ${CHALLENGE} for`, seen, named);
-      if (!verify(publicKey(KEY), `${CHALLENGE} for ${named}`, signature)) return say(2, 2, "stop", "signature doesn’t fit"), end("nobody", "signature");
+      if (!verify(publicKey(KEY), `${CHALLENGE} for ${named}`, signature)) return say(2, 2, "stop", "signature doesn’t match"), end("nobody", "signature");
       if (named !== REAL) return say(2, 2, "stop", "wrong name"), end("nobody", "name");
     }
   }
   say(2, client, "session", "session cookie");
-  return end(place === "direct" ? "person" : "intruder");
+  return end(place === "direct" ? "person" : "attacker");
 }
 
-/** What the site can tell, in a sentence or two. */
+/** The result and its cause, in a sentence or two. */
 export function verdict(s: State): string {
   const r = run(s);
-  if (s.place === "direct") return "The person is signed in. This is what the site expects to see.";
+  if (s.place === "direct") return "The person is signed in on the real site.";
   if (s.place === "away") {
-    if (s.proof === "password") return "The intruder is signed in. A stolen password is all that the site asks for.";
-    if (s.proof === "push") return "The intruder is signed in as soon as the person taps yes once. The prompt can’t say who is asking.";
-    if (s.proof === "code") return "Nobody is signed in. The stolen password isn’t enough, and the code stays safe for as long as the person tells it to nobody.";
-    if (s.proof === "number") return "Nobody is signed in. A stray tap isn’t enough any more, and the person has no number to type unless somebody tells them one.";
-    return "Nobody is signed in. There is no password to steal, and the passkey is on the person’s devices.";
+    if (s.proof === "password") return "The attacker is signed in. The site requires only the password.";
+    if (s.proof === "push") return "The attacker is signed in if the person approves one prompt. The prompt doesn’t show who started the sign-in.";
+    if (s.proof === "code") return "Nobody is signed in. The attacker has the password but no code, unless the person discloses one.";
+    if (s.proof === "number") return "Nobody is signed in. The person has no number to type, unless the attacker tells them one.";
+    return "Nobody is signed in. The site doesn’t use the password, and the passkey is on the person’s devices.";
   }
-  if (r.winner === "intruder" && (s.proof === "push" || s.proof === "number")) return "The intruder is signed in. The approval comes from the person’s own phone, as it always does. Only the sign-in that it approves comes from a new address.";
-  if (r.winner === "intruder") return "The intruder is signed in. The site was sent the same as when the person signs in directly. Only the address that it came from is new.";
-  if (r.refused === "name") return "Nobody is signed in. The signature is good, but it is for another name, and the site refuses it.";
-  if (r.refused === "signature") return "Nobody is signed in. The name is right now, but the signature was made over the other one.";
-  return "Nobody is signed in. The browser looks for a passkey under the name it is showing and finds none, so there is nothing to hand on.";
+  if (r.winner === "attacker" && (s.proof === "push" || s.proof === "number")) return "The attacker is signed in. The approval comes from the person’s own phone, but the sign-in it approves was started by the phishing page.";
+  if (r.winner === "attacker") return "The attacker is signed in. The site received the same proof as in a direct sign-in, from a different network address.";
+  if (r.refused === "name") return "Nobody is signed in. The signature is valid, but the signed name is not the site’s, so the site rejects it.";
+  if (r.refused === "signature") return "Nobody is signed in. The name was replaced, so the signature no longer matches the statement.";
+  return "Nobody is signed in. The browser finds no passkey for other.example, so there is no signature to relay.";
 }
 
-/** What the answer in the table hangs on, when nobody is signing in: a word for the cell, and the whole of it. */
+/** The condition on a result when the person isn’t signing in: short for the cell, long for its label. */
 export const CONDITIONS: Partial<Record<Proof, [string, string]>> = {
-  code: ["unless told", "unless the person tells them the code"],
-  push: ["if tapped", "if the person taps yes"],
-  number: ["unless told", "unless the person is told the number"],
+  code: ["unless given", "unless the person shares the code"],
+  push: ["if approved", "if the person approves the prompt"],
+  number: ["unless given", "unless the attacker tells the person the number"],
 };
 
 export const key = (s: State): string => `${s.proof}/${s.place}/${s.browser}`;
