@@ -50,5 +50,5 @@ ${drawn}${grid.map((g) => `<span class="lc-grid" style="top:${f(y(g))}%"></span>
 ${label(lr, "lc-above", 90)}${label(nb, "lc-below", 80)}
 </div>
 <div class="lc-x">${sizes.map((n) => `<span style="left:${f(x(n))}%">${n.toLocaleString("en-US")}</span>`).join("")}</div>
-<p class="lc-note">New reviews called right, by the number of labelled reviews trained on. Shaded: one standard deviation over 50 random subsets, or ten folds at 1,800.</p>`;
+<p class="lc-note">New reviews called right, by the number of labelled reviews trained on. Naive Bayes is the binary kind, with the amount added to each count chosen on held-out reviews. Shaded: one standard deviation over 50 random subsets, or ten folds at 1,800.</p>`;
 }
