@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import masks from "../../../../../../content/ml/serving-systems/sparsity-notes-experiments/masks.json" with { type: "json" };
 import { computed, held, METHODS, returns, T } from "./model.ts";
+import { render } from "./render.ts";
 
 const by = (id: string) => METHODS.find((m) => m.id === id)!;
 
@@ -24,4 +25,12 @@ test("counts match the closed forms", () => {
   for (const id of ["sparsek", "moa", "h2o"]) assert.equal(computed(by(id)), capped, id);
   for (const id of ["sparsek", "moa", "h2o"]) assert.equal(held(by(id)), 8);
   assert.ok(by("quest").reads.every((r) => r.length <= 8));
+});
+
+test("the drawing hatches every skipped cell of the three that drop keys, and no other", () => {
+  const panels = render().split("<strong>").slice(1);
+  METHODS.forEach((m, i) => {
+    const hatched = panels[i]!.match(/class="hatch" d="([^"]*)"/)?.[1]!.match(/M/g)?.length ?? 0;
+    assert.equal(hatched, m.keeps ? 0 : (T * (T + 1)) / 2 - computed(m), m.id);
+  });
 });
