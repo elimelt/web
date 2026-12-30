@@ -1,5 +1,5 @@
-// Three stills of one network: the first two pushes of an unlucky search, and
-// both pushes of a lucky one. `pushes` does the sending; the stills only draw it.
+// Three stills of one network: the first two pushes through the middle, and
+// both pushes along the shortest paths. `pushes` does the sending; the stills only draw it.
 
 type P = [number, number];
 export const CAPS: Record<string, number> = { sa: 1000, sb: 1000, at: 1000, bt: 1000, ab: 1 };
@@ -49,8 +49,8 @@ export function render(): string {
   const big = left.toLocaleString("en-US");
   const items = [
     [still(["sabt"]), `First push, ${path("sabt")}: ${first} unit`],
-    [still(["sbat"]), `Second, ${path("sbat")}, the middle arrow walked backwards: ${second} unit`],
-    [still(["sat", "sbt"]), `Or ${path("sat")} and then ${path("sbt")}: ${left === right ? `${big} units each` : ""}`],
+    [still(["sbat"]), `Second push, ${path("sbat")}, with the middle edge reversed: ${second} unit`],
+    [still(["sat", "sbt"]), `Shortest paths, ${path("sat")} and ${path("sbt")}: ${left === right ? `${big} units each` : ""}`],
   ];
   return items.map(([svg, text]) => `<div class="dm-still">${svg}<p>${text}</p></div>`).join("");
 }
