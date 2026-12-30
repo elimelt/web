@@ -6,7 +6,7 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Notes on graph representations, breadth-first and depth-first search, trees, connected components, DAGs, bipartite graphs and network flow, with the order to read them in."
+description: "Notes on graph representations, breadth-first and depth-first search, trees, connected components, DAGs, bipartite graphs and network flow, with a reading order."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -18,9 +18,9 @@ These notes cover how graphs are stored and searched, and algorithms for connect
 
 ## Representation and search
 
-1. [[algorithms/graphs/graphs-intro|Undirected graphs]]: adjacency lists and matrices, the degree sum, and definitions of the terms used in the other notes.
+1. [[algorithms/graphs/graphs-intro|Undirected graphs]]: adjacency lists and matrices, the degree sum, and definitions of terms.
 2. [[algorithms/graphs/BFS|Breadth-first search]]: shortest distances from one vertex, with the proof that they are correct, and direction-optimizing BFS.
-3. [[algorithms/graphs/DFS|Depth-first search]]: cycle detection, build orders and strongly connected components. It compares DFS with BFS, so read that first.
+3. [[algorithms/graphs/DFS|Depth-first search]]: cycle detection, build orders and strongly connected components. Read breadth-first search first, because the two are compared.
 
 <span id="then-any-of-these"></span>
 
@@ -32,7 +32,7 @@ These notes cover how graphs are stored and searched, and algorithms for connect
 
 ## Ordering and flow
 
-- [[algorithms/graphs/DAGs|DAGs]]: topological order, and why a valid order can make four workers slower than three. Read depth-first search first, which is one of the two ways to find an order.
+- [[algorithms/graphs/DAGs|DAGs]]: topological order, and why a valid order can make four workers slower than three. Read depth-first search first, because one of the two ways to find an order uses it.
 - [[algorithms/graphs/network-flows|Network flow]]: the max-flow min-cut theorem, with applications to image segmentation and disjoint paths. One example uses the two colors of a bipartite graph.
 
 ## Reference and practice
