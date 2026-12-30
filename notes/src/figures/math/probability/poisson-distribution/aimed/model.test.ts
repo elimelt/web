@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEVIATION, EXPECTED, HITS, MOST, SIDE, TARGETS, counts, pairs, raid } from "./model.ts";
+import { DEVIATION, EXPECTED, HITS, MOST, SIDE, TARGETS, counts, flagged, pairs, raid } from "./model.ts";
 import { START, render, view } from "./render.ts";
 
 const z = (seed: number, percent: number) => (pairs(counts(raid(seed, percent))) - EXPECTED) / DEVIATION;
@@ -22,6 +22,13 @@ test("aimed hits add the pairs that they should", () => {
     let sum = 0;
     for (let s = 0; s < 2000; s++) sum += pairs(counts(raid(s, percent)));
     assert.ok(Math.abs(sum / 2000 - EXPECTED - extra) < 2.5, `${percent}: ${sum / 2000 - EXPECTED} ${extra}`);
+  }
+});
+
+test("the share of maps that stand out, as in check.txt", () => {
+  for (const [percent, share] of [[5, 0.419], [8, 0.983]]) {
+    const n = 4000;
+    assert.ok(Math.abs(flagged(percent, n) / n - share) < 4 * Math.sqrt((share * (1 - share)) / n), `${percent}: ${flagged(percent, n) / n}`);
   }
 });
 

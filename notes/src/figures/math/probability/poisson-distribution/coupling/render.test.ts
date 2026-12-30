@@ -21,6 +21,6 @@ test("each cut has the right lengths, and they differ on p(1 - e^-p) of the stre
     near(differ, p * (1 - Math.exp(-p)));
     assert.ok(differ <= p * p);
   }
-  assert.equal(pieces(P).differ.toFixed(3), "0.197");
+  assert.equal(pieces(P).differ.toFixed(3), "0.441");
   assert.doesNotMatch(render(), /NaN/);
 });

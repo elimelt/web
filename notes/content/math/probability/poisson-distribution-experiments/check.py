@@ -113,6 +113,7 @@ d = poisson_binomial(ps)
 print(f"100 at 0.2%, 80 at 1%, 20 at 5%: total {total:.3f}, sum p^2 {(ps**2).sum():.4f}, TV {tv(d, total):.4f}, variance {(ps * (1 - ps)).sum():.4f}")
 print("  largest difference for one count:", round(abs(d - poi(np.arange(len(d)), total)).max(), 4))
 print("  chance of 0..6, exact:", np.round(d[:7], 4), "Poisson:", np.round(poi(np.arange(7), total), 4))
+print(f"  exactly two: {d[2]:.4f} against {poi(2, total):.4f}, a sum over {comb(200, 2)} pairs of machines; none is one product: {0.998**100 * 0.99**80 * 0.95**20:.4f}")
 ps = np.array([0.5, 0.5] + [0.01] * 100)
 print(f"two at 50% and 100 at 1%: sum p^2 {(ps**2).sum():.3f}, TV {tv(poisson_binomial(ps), ps.sum()):.4f}")
 print(f"  no event at all: {poisson_binomial(ps)[0]:.4f} against {exp(-2):.4f}")
@@ -121,6 +122,23 @@ for p in np.linspace(0.001, 1, 500):
     x = [1 - p, p]
     assert abs(tv(x, p) - p * (1 - exp(-p))) < 1e-12  # the pairing is the best possible
 print("TV(one 0/1 variable, Poisson) equals p(1 - e^-p) for 500 values of p")
+
+big = [0.02] * 10000
+print(f"10,000 at 2%: sum p^2 {10000 * 0.02**2:.1f}, divided by the mean {0.02}, TV {0.5 * (abs(stats.binom(10000, 0.02).pmf(np.arange(10001)) - poi(np.arange(10001), 200)).sum()):.4f}")
+
+head("Splitting a Poisson count")
+for mu, q in [(2, 0.3), (0.7, 0.01), (5, 0.5)]:
+    for a, b_ in product(range(12), repeat=2):
+        both = poi(a + b_, mu) * comb(a + b_, a) * q**a * (1 - q) ** b_
+        assert abs(both - poi(a, q * mu) * poi(b_, (1 - q) * mu)) < 1e-14
+print("kept and dropped: chance of (a, b) is the product of two Poisson chances, for a, b < 12 and three settings")
+
+head("Variance over mean: how near 1 is near")
+rng = np.random.default_rng(4)
+for m, n in [(60, 60), (60, 120), (60, 600), (30, 60)]:
+    x = rng.multinomial(n, [1 / m] * m, size=200000)
+    r = x.var(1, ddof=1) / (n / m)
+    print(f"simulated 200000: {n} events in {m} counts: ratio mean {r.mean():.3f}, sd {r.std():.3f}, formula {sqrt(2 * (n - 1) / (n * (m - 1))):.3f}, sqrt(2/m) {sqrt(2 / m):.3f}; 1.4 or more in {np.mean(r >= 1.4):.4f}, above 1 + 2 sd in {np.mean(r > 1 + 2 * sqrt(2 / m)):.4f}")
 
 head("Flying bombs, Clarke 1946")
 obs = {0: 229, 1: 211, 2: 93, 3: 35, 4: 7}
@@ -141,6 +159,8 @@ print(f"P(some square has 7 or more) about {1 - exp(-cells * stats.poisson.sf(6,
 ex = [cells * poi(k, mu) for k in range(5)] + [cells * stats.poisson.sf(4, mu)]
 x2 = sum((o - q) ** 2 / q for o, q in zip([229, 211, 93, 35, 7, 1], ex))
 print(f"chi-square {x2:.2f}, 4 degrees of freedom, P {stats.chi2.sf(x2, 4):.2f}")
+row = sorted([k for k, v in obs.items() for _ in range(v)] + [last])
+print(f"sorted so that the empty squares come first: {sum(row[:288])} bombs in one half, {sum(row[288:])} in the other, pairs still {sum(comb(k, 2) for k in row)}")
 rng = np.random.default_rng(1)
 N = 20000
 counts = rng.multinomial(bombs, [1 / cells] * cells, size=N)
@@ -152,6 +172,12 @@ for aimed in (27, 43, 54):  # 5%, 8% and 10% aimed at 12 squares
     sim = (counts * (counts - 1) // 2).sum(1)
     print(f"simulated {N}, {aimed} aimed at 12 squares: {((sim.mean() - e) / s):.1f} sd above on average, more than 2 sd above in {np.mean(sim - e > 2 * s):.3f}")
 
+for squares in (43, 100):
+    counts = rng.multinomial(bombs - 43, [1 / cells] * cells, size=N)
+    counts[:, :squares] += rng.multinomial(43, [1 / squares] * squares, size=N)
+    sim = (counts * (counts - 1) // 2).sum(1)
+    print(f"simulated {N}, 43 aimed at {squares} squares: more than 2 sd above in {np.mean(sim - e > 2 * s):.3f}")
+
 head("java.util.HashMap")
 print("comment, load 0.5:", [f"{poi(k, 0.5):.8f}" for k in range(9)])
 L = 75344 / 131072
@@ -160,6 +186,7 @@ print("load", round(L, 4))
 print("expected bins:", [round(bins * poi(k, L), 1) for k in range(8)])
 print("8 or more at load 0.5, 0.575, 0.75:", [f"{stats.poisson.sf(7, x):.2e}" for x in (0.5, L, 0.75)])
 print("9 or more at load 0.5, 0.575, 0.75:", [f"{stats.poisson.sf(8, x):.2e}" for x in (0.5, L, 0.75)])
+print(f"some bin of 9+ among 2^20 bins at load 0.75: {1 - exp(-(2**20) * stats.poisson.sf(8, 0.75)):.3f}")
 print("expected bins of 9+ in this table", f"{bins * stats.poisson.sf(8, L):.5f}")
 print("P(fullest bin holds k), bins taken as independent:", {k: round(exp(-bins * stats.poisson.sf(k, L)) - exp(-bins * stats.poisson.sf(k - 1, L)), 3) for k in range(5, 9)})
 print("ratio 9+ at 0.75 to 0.5", round(stats.poisson.sf(8, 0.75) / stats.poisson.sf(8, 0.5), 1))
@@ -197,6 +224,9 @@ N = 10**6
 calls = 4 * rng.poisson(0.5, N)
 print(f"no failed call in a minute: {exp(-0.5):.3f}; Poisson with mean 2 would give {exp(-2):.3f}")
 print(f"simulated: 4 tries for each of Poisson(0.5) failures: mean {calls.mean():.3f} variance {calls.var():.3f}, none {np.mean(calls == 0):.3f}")
+for hours in (1, 24):
+    m1, v1 = 2 * hours / 24, 9 * (hours / 24) ** 2
+    print(f"moving rate counted over {hours} hours: variance/mean {(m1 + v1) / m1:.4f}")
 rate = np.where(rng.random(N) < 0.1, 11, 1)
 x = rng.poisson(rate)
 print(f"simulated: rate 1 on 9 days of 10, 11 on the tenth: mean {x.mean():.3f} variance {x.var():.3f}, rate variance {rate.var():.3f}")
@@ -210,13 +240,14 @@ tail = stats.poisson.sf(1, r)
 print(f"two or more in the 24 hours after an incident: {tail:.4f}; times {365 * r:.1f} incidents a year: {365 * r * tail:.2f}")
 rng = np.random.default_rng(3)
 N = 40000
-hit3 = hit4 = 0
+hit3 = hit4 = hit5 = 0
 for _ in range(N):
     t = np.sort(rng.random(rng.poisson(365 * r)) * 365)
     hit3 += bool(len(t) > 2 and (t[2:] - t[:-2]).min() <= 1)
     hit4 += bool(len(t) > 3 and (t[3:] - t[:-3]).min() <= 1)
+    hit5 += bool(len(t) > 4 and (t[4:] - t[:-4]).min() <= 1)
 se = lambda q: sqrt(q * (1 - q) / N)
-print(f"simulated {N} years, any 24 hours: 3 or more {hit3 / N:.4f} (se {se(hit3 / N):.4f}), 4 or more {hit4 / N:.4f} (se {se(hit4 / N):.4f})")
+print(f"simulated {N} years, any 24 hours: 3 or more {hit3 / N:.4f} (se {se(hit3 / N):.4f}), 4 or more {hit4 / N:.4f} (se {se(hit4 / N):.4f}), 5 or more {hit5 / N:.4f} (se {se(hit5 / N):.4f})")
 
 head("Nothing seen in n tries")
 print("ln 20 =", round(log(20), 4))

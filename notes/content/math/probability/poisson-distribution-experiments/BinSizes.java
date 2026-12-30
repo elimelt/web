@@ -48,7 +48,7 @@ public class BinSizes {
         report("page addresses, 4096 apart (Long)", pages);
         List<Cell> grid = new ArrayList<>();
         for (int x = 0; grid.size() < n; x++) for (int y = 0; y < 300 && grid.size() < n; y++) grid.add(new Cell(x, y));
-        report("cells (x, y) of a map 300 wide (record of two ints)", grid);
+        report("cells (x, y), y from 0 to 299 (record of two ints)", grid);
         Random r = new Random(1);
         HashSet<Integer> some = new HashSet<>();
         while (some.size() < n) some.add(r.nextInt());

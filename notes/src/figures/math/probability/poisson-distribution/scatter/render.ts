@@ -56,5 +56,6 @@ export function render(): string {
 </div>
 <div class="ps-chart" data-part="chart" role="group" aria-label="How many of the ${CELLS} cells hold no point, one, two and so on">
 <p class="ps-row ps-head"><span>Cells with</span><span></span><b class="ps-left" data-part="key">kept apart</b><b class="ps-right">by chance</b><b>Poisson<i class="ps-tick"></i></b></p>
-${rows}</div>`;
+${rows}
+<p class="ps-usual">Of 100 sets placed by chance, 96 have 11 to 18 empty cells, and 96 have 12 to 29 pairs of points that share a cell.</p></div>`;
 }

@@ -1,11 +1,13 @@
 // Markup: the map of 576 squares, the controls, and the number of pairs on a line.
 
-import { DEVIATION, EXPECTED, HITS, MOST, SIDE, SQUARES, TARGETS, counts, pairs, raid, type Hit } from "./model.ts";
+import { DEVIATION, EXPECTED, HITS, MOST, SIDE, SQUARES, TARGETS, counts, flagged, pairs, raid, type Hit } from "./model.ts";
 
 export const START = { seed: 2, percent: 0 };
 /** The line of pairs runs between these. */
 const LOW = 180;
 const HIGH = 660;
+/** So many further maps are drawn at the same share. */
+const MAPS = 200;
 
 const on = (n: number): number => ((Math.min(HIGH, Math.max(LOW, n)) - LOW) / (HIGH - LOW)) * 100;
 const path = (hits: readonly Hit[]): string => hits.map((h) => `M${(h.x * 20).toFixed(1)} ${(h.y * 20).toFixed(1)}h0`).join("");
@@ -18,6 +20,8 @@ export interface View {
   verdict: string;
   at: number;
 }
+
+export const others = (percent: number): string => `Of ${MAPS} more maps like this one, ${flagged(percent, MAPS)} lie above the blue range.`;
 
 export function view(seed: number, percent: number): View {
   const hits = raid(seed, percent);
@@ -51,7 +55,8 @@ export function render(): string {
 <p class="pa-tools"><label><input type="checkbox" name="colour" disabled> Show the aimed ones</label> <button type="button" name="again" disabled>Another draw</button></p>
 <p class="pa-result" aria-live="polite"><b><output data-part="pairs">${v.pairs}</output> pairs</b> share a square, <span data-part="verdict">${v.verdict}</span></p>
 <div class="pa-line" aria-hidden="true"><i class="pa-band" style="left:${low}%;width:${high - low}%"></i><i class="pa-mark" data-part="mark" style="left:${v.at}%"></i></div>
-<div class="pa-ticks" aria-hidden="true"><span style="left:${(low + high) / 2}%">chance</span>${[400, 600].map((n) => `<span style="left:${on(n)}%">${n}${n === 600 ? " pairs" : ""}</span>`).join("")}</div>
+<div class="pa-ticks" aria-hidden="true"><span style="left:${(low + high) / 2}%">chance ± 2 sd</span>${[400, 600].map((n) => `<span style="left:${on(n)}%">${n}${n === 600 ? " pairs" : ""}</span>`).join("")}</div>
+<p class="pa-others" data-part="others">${others(START.percent)}</p>
 <p class="pa-note">Aimed hits go to one of ${TARGETS} squares, all others anywhere.</p>
 </div>`;
 }

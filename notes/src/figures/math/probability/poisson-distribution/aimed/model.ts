@@ -44,4 +44,11 @@ export function counts(hits: readonly Hit[]): number[] {
   return held;
 }
 
+/** How many of `maps` draws at this share have more pairs than two standard deviations above the average. */
+export function flagged(percent: number, maps: number): number {
+  let n = 0;
+  for (let s = 0; s < maps; s++) n += Number(pairs(counts(raid(1e6 + s, percent))) > EXPECTED + 2 * DEVIATION);
+  return n;
+}
+
 export const pairs = (held: readonly number[]): number => held.reduce((s, k) => s + (k * (k - 1)) / 2, 0);
