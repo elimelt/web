@@ -34,7 +34,7 @@ const BOTTOM = Math.log(SIGMAS[0]);
 export const along = (sigma: number): number => ((TOP - Math.log(sigma)) / (TOP - BOTTOM)) * 100;
 export const levelAt = (percent: number): number => nearest(Math.exp(TOP - (percent / 100) * (TOP - BOTTOM)));
 export const sigmaText = (s: number): string => (s >= 9.95 ? s.toFixed(0) : s >= 0.995 ? s.toFixed(1) : s.toFixed(2));
-export const title = (at: Plan): string => `${at.length} step${at.length === 1 ? "" : "s"}${at.length > LABELLED ? "" : ", asking at σ ="}`;
+export const title = (at: Plan): string => `${at.length} step${at.length === 1 ? "" : "s"}${at.length > LABELLED ? "" : ", at σ ="}`;
 
 export const handles = (at: Plan): string =>
   at

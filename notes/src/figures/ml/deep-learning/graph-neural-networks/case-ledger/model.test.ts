@@ -90,8 +90,8 @@ test("no link in the drawings runs behind a paper it doesn't join", () => {
 });
 
 test("the key says why the second topic has a column", () => {
-  assert.match(render(1837), /Neural networks: its real topic<.*Theory: the answer without links</);
-  assert.match(render(1834), /Reinforcement learning: its real topic<.*Genetic algorithms: the answer with links</);
+  assert.match(render(1837), /Neural networks: the correct topic<.*Theory: predicted without links</);
+  assert.match(render(1834), /Reinforcement learning: the correct topic<.*Genetic algorithms: predicted with links</);
 });
 
 test("the markup", () => {

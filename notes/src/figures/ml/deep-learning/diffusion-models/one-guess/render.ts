@@ -45,7 +45,7 @@ export function candidates(s: State): number {
 }
 export const candidatesText = (s: State): string => {
   const n = candidates(s);
-  return `${n} of the 200 points ${n === 1 ? "holds" : "hold"} nine tenths of the weight.`;
+  return `${n} of the 200 points ${n === 1 ? "holds" : "hold"} 90% of the weight.`;
 };
 
 const f = (v: number): string => v.toFixed(1);
@@ -84,7 +84,7 @@ export function render(s = START): string {
   return `<svg viewBox="0 0 ${SIZE} ${SIZE}" data-part="plane" role="application" aria-roledescription="plane" aria-label="Move the noisy point with the arrow keys. ${place(s)}">${inner(s)}</svg>
 <div class="dg-side">
 <label class="dg-noise"><span>Noise <i>σ</i> <output name="sigma">${sigmaText(s.sigma)}</output></span><input type="range" name="noise" min="${toSlider(LOW).toFixed(3)}" max="${toSlider(HIGH)}" step="0.01" value="${toSlider(s.sigma).toFixed(2)}" aria-label="Noise" aria-valuetext="${sigmaText(s.sigma)}" disabled></label>
-<p class="dg-key">The dashed ring has radius <i>σ</i>. The likelier a clean point is to be the origin, the more it stands out.</p>
+<p class="dg-key">The dashed ring has radius <i>σ</i>. Likelier origins are larger and more opaque.</p>
 <p class="dg-key" data-part="count" aria-live="polite">${candidatesText(s)}</p>
 <p class="dg-buttons"><button type="button" name="step" disabled>Take a step</button> <button type="button" name="again" disabled hidden>Start again</button></p>
 <p class="dg-key">A step goes half of the way to the guess and halves the noise.</p>
