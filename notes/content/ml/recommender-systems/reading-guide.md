@@ -10,7 +10,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: A suggested order for the recommender systems notes, from feedback and objectives through retrieval, ranking and counterfactual evaluation, followed by the YouTube and Facebook paper notes and supporting material.
+description: Ten notes on recommender systems, listed by the question that brings you here. Which one to read first, what an hour covers, what to read in the YouTube and Facebook papers, and where the code and data are.
 sources:
   - title: Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations
     url: https://research.google.com/pubs/archive/45530.pdf
@@ -18,48 +18,46 @@ sources:
   - title: He et al. (2014), Practical Lessons from Predicting Clicks on Ads at Facebook
     url: https://quinonero.net/Publications/predicting-clicks-facebook.pdf
     type: paper
-  - title: Cheng et al. (2016), Wide & Deep Learning for Recommender Systems
-    url: https://arxiv.org/pdf/1606.07792
-    type: paper
-  - title: Hu, Koren, and Volinsky (2008), Collaborative Filtering for Implicit Feedback Datasets
-    url: https://yifanhu.net/PUB/cf.pdf
-    type: paper
   - title: Leskovec, Rajaraman, and Ullman, Mining of Massive Datasets, Chapter 9, Recommendation Systems
     url: https://www.cambridge.org/core/books/mining-of-massive-datasets/recommendation-systems/8E2DDDAEFC644266620945386AB7DFDE
     type: book
 ---
 
-Many production recommenders share one structure. An objective is defined over the available feedback, and a retrieval stage reduces the catalog to a tractable candidate set. A ranking stage orders those candidates with a richer model, and evaluation accounts for the feedback loop between the deployed model and the data it generates.
+If the subject is new to you, start with [Recommender systems](/ml/recommender-systems/recommender-systems). It takes about ten minutes, and several of the others build on it. Otherwise, find your question.
 
-The reading path follows that order. Each note also stands on its own and links to the others, so a reader who arrives with a specific question or from one of the papers can start with the note that answers it.
+## If you have a question
 
-## Reading Path
+| You're asking | Read |
+| --- | --- |
+| Is my model any better than counting? | [Recommender systems](/ml/recommender-systems/recommender-systems). Often barely, if the counting is tuned with the same care. |
+| Good items never reach the page. Who drops them? | [Retrieval and ranking](/ml/recommender-systems/retrieval-and-ranking). Exactly one stage did, and five lines of code name it. |
+| Why did the bestsellers vanish after I trained on in-batch negatives? | [Two-tower retrieval](/ml/recommender-systems/two-tower-retrieval). Training took popularity out of the score. One number per item puts it back. |
+| Which loss should I train with? | [Ranking objectives](/ml/recommender-systems/ranking-objectives). That depends on whether the scores go to an auction, a page or an index. |
+| Does the order of someone's history matter? | [Sequential and graph recommenders](/ml/recommender-systems/sequential-recommendation). Shuffle the histories and see whether the hits fall. |
+| Do I still have to build feature crosses by hand? | [Wide and deep](/ml/recommender-systems/wide-and-deep). For a few pairs that break the pattern, yes. |
+| It looks good offline. Why does nothing change live? | [The YouTube paper](/ml/recommender-systems/deep-neural-networks-for-youtube-recommendations), for five ways a good score can mislead. |
+| Can my old log say whether the new model is better? | [Bias and marketplace effects](/ml/recommender-systems/bias-and-marketplace-effects). Only if the old system sometimes picked at random. |
+| My scores get multiplied by a bid. Is the right order enough? | [The Facebook paper](/ml/recommender-systems/predicting-clicks-on-ads-at-facebook). No. Leave non-clicks out of training without correcting for it, and the wrong ad can win. |
+| How do I count pairs of items over many machines? | [Counting with MapReduce](/ml/recommender-systems/intro-mapreduce-spark). This one is about preparing the data, not about models. |
 
-1. [[ml/recommender-systems/recommender-systems|Recommender Systems]] states the problem: explicit and implicit feedback, popularity and co-occurrence baselines, latent-factor models, the multi-stage pipeline, and the gap between offline metrics and online outcomes.
-2. [[ml/recommender-systems/ranking-objectives|Ranking Objectives and Implicit Feedback]] covers how clicks, watches and purchases become training labels, confidence-weighted matrix factorization ([Hu, Koren, and Volinsky, 2008](https://yifanhu.net/PUB/cf.pdf)), and pointwise, pairwise and listwise losses. The loss determines whether a model is trained to produce calibrated probabilities or only a good ordering.
-3. [[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]] explains why large systems split into a recall-oriented candidate stage and a precision-oriented ranking stage, how candidates from several sources are blended, and what fails at the boundary.
-4. [[ml/recommender-systems/two-tower-retrieval|Two-Tower Retrieval]] describes a common retrieval model: separate user and item encoders scored by a dot product, trained with sampled or in-batch softmax, and served with approximate nearest-neighbor search. Its [[ml/recommender-systems/two-tower-retrieval#Executable Experiment|companion notebook]] trains a small matrix-factorization version on MovieLens 100K.
-5. [[ml/recommender-systems/wide-and-deep|Wide and Deep]] is a ranking architecture from [Cheng et al. (2016)](https://arxiv.org/pdf/1606.07792) that trains a linear model over crossed features jointly with a deep embedding model, evaluated on Google Play app recommendations.
-6. [[ml/recommender-systems/sequential-recommendation|Sequential and Graph Recommenders]] adds the order of a user's interactions (SASRec, BERT4Rec) and the structure of the user-item graph (PinSage, LightGCN).
-7. [[ml/recommender-systems/bias-and-marketplace-effects|Bias, Marketplace Effects, and Counterfactual Evaluation]] treats logs as the output of the deployed policy and covers exploration with contextual bandits, off-policy estimators (IPS, SNIPS, the direct method and doubly robust), and the allocation of exposure among producers in two-sided marketplaces.
+## If you have an hour
 
-## Paper Notes
+1. [Recommender systems](/ml/recommender-systems/recommender-systems)
+2. [Ranking objectives](/ml/recommender-systems/ranking-objectives)
+3. [Retrieval and ranking](/ml/recommender-systems/retrieval-and-ranking)
+4. [Two-tower retrieval](/ml/recommender-systems/two-tower-retrieval), which is easier after the third
+5. [Bias and marketplace effects](/ml/recommender-systems/bias-and-marketplace-effects), which needs none of the others
 
-Each of these notes covers one production paper and assumes notes 1 to 3 of the path.
+For candidate generation alone, read the third and fourth. With more time, go on to sequential recommenders, wide and deep, and the notes on the two papers, at about ten minutes each.
 
-- [[ml/recommender-systems/deep-neural-networks-for-youtube-recommendations|Deep Neural Networks for YouTube Recommendations]] ([Covington, Adams, and Sargin, 2016](https://research.google.com/pubs/archive/45530.pdf)) describes a complete two-stage system. Candidate generation is trained as extreme multiclass classification with sampled softmax and served by nearest-neighbor search; ranking predicts expected watch time with weighted logistic regression. It pairs with notes 3 and 4.
-- [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook|Practical Lessons from Predicting Clicks on Ads at Facebook]] ([He et al., 2014](https://quinonero.net/Publications/predicting-clicks-facebook.pdf)) studies the final stage of an ads ranking cascade: boosted-tree leaves used as features for logistic regression, the effect of data freshness, online learning and calibration. It pairs with notes 2 and 5.
+## The two papers themselves
 
-## Supporting Material
+Read [YouTube's](https://research.google.com/pubs/archive/45530.pdf) first, because it describes a whole system. Look for how the training examples are chosen (sections 3.3 and 3.4) and how the ranker learns watch time (4.2), and skim the layer sizes.
 
-[[ml/recommender-systems/intro-mapreduce-spark|Distributed Computing for Data Mining]] covers MapReduce and Spark, which recommender teams use to join logs, count co-occurrences and build training data at scales beyond a single machine.
+In [Facebook's](https://quinonero.net/Publications/predicting-clicks-facebook.pdf), read about normalised entropy (section 2), trees as features (3.1), and correcting for the non-clicks left out (6.2 and 6.3). Skip section 4, on joining clicks to impressions, unless you have to build that.
 
-Chapter 9 of *Mining of Massive Datasets* ([local copy](/ml/recommender-systems/Chapter-9-Recommendation-Systems.pdf)) is a textbook treatment of content-based recommendation, user-based and item-based collaborative filtering, UV decomposition and the Netflix Prize, with exercises. It overlaps with note 1 at a slower pace.
+## Code, data and a textbook
 
-## Sources
+Each note links its scripts and results. Most use [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k), six million public book ratings. The smallest model to run is in the [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb), and the two-tower note ends with a change to try in it.
 
-- [Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations](https://research.google.com/pubs/archive/45530.pdf)
-- [He et al. (2014), Practical Lessons from Predicting Clicks on Ads at Facebook](https://quinonero.net/Publications/predicting-clicks-facebook.pdf)
-- [Cheng et al. (2016), Wide & Deep Learning for Recommender Systems](https://arxiv.org/pdf/1606.07792)
-- [Hu, Koren, and Volinsky (2008), Collaborative Filtering for Implicit Feedback Datasets](https://yifanhu.net/PUB/cf.pdf)
-- [Leskovec, Rajaraman, and Ullman, Mining of Massive Datasets, Chapter 9: Recommendation Systems](https://www.cambridge.org/core/books/mining-of-massive-datasets/recommendation-systems/8E2DDDAEFC644266620945386AB7DFDE)
+For exercises, take [chapter 9](/ml/recommender-systems/Chapter-9-Recommendation-Systems.pdf) of *Mining of Massive Datasets*. Its 35 pages treat recommendation mostly as predicting missing ratings, which the first note argues against.

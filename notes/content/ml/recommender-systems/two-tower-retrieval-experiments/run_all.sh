@@ -13,7 +13,8 @@ for s in 0 1 2; do
     jobs0+=("--mode inbatch --batch $b --seed $s|inb$b-s$s")
     jobs0+=("--mode inbatch --batch $b --logq --seed $s|inb$b-logq-s$s")
   done
-  jobs0+=("--mode inbatch --batch 256 --logq --freq stream --seed $s|inb256-stream-s$s")
+  jobs0+=("--mode inbatch --batch 256 --logq --freq stream --start 10000 --seed $s|inb256-stream-s$s")
+  jobs0+=("--mode inbatch --batch 256 --logq --freq stream --seed $s|inb256-stream39-s$s")
 done
 run() { local core=$1; shift; for j in "$@"; do a=${j%%|*}; n=${j##*|};
   [ -f "$OUT/$n.json" ] && continue
