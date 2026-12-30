@@ -3,14 +3,14 @@
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import type { Task } from "../shared/schedule.ts";
-import { LONGEST, START, add, lightest, remove, set, view } from "./model.ts";
+import { LONGEST, OPENING, add, lightest, remove, set, view } from "./model.ts";
 import { lanes, readout } from "./render.ts";
 
 type What = "c" | "t";
 
 define("rt-full-window", (root) => {
   const board = part(root, "lanes");
-  let tasks = START;
+  let tasks = OPENING;
   /** The lowest load found, for each number of tasks. */
   const lowest = new Map<number, number>();
   let held: { i: number; what: What; x: number; from: number; tasks: Task[] } | null = null;

@@ -1,7 +1,7 @@
 import { axisHtml, lanesHtml, at, type Piece } from "../shared/lanes.ts";
 import { DUE, LONGEST, NAMES, SHORTEST, SPAN, finish, run } from "./model.ts";
 
-const ROLE = ["first in priority", "second", "last"];
+const ROLE = ["high priority", "medium", "low"];
 
 export function board(radio: number, inherit: boolean): string {
   const ticks = run(radio, inherit);

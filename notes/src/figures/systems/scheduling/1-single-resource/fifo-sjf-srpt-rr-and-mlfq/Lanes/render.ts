@@ -67,13 +67,13 @@ export function total(set: SetName, slots: Slots, by: string): string {
   return `<span>${by} a job takes</span> <strong>${secs(m)} s</strong> <span>on average${m <= best + 1e-9 ? ", the least possible" : ""}</span>`;
 }
 
-export const byline = (p: Policy | null): string => `${p ? (NAME[p] ?? p) : "By hand"}:`;
+export const byline = (p: Policy | null): string => `${p ? (NAME[p] ?? p) : "Custom order"}:`;
 
-export function list(name: ListName, set: SetName, picked: Policy | null, seen: (p: Policy) => boolean): string {
+export function list(name: ListName, set: SetName, picked: Policy | null): string {
   return LISTS[name]
     .map((p) => {
-      const m = seen(p) ? secs(meanOf(set, run(jobsOf(set), p))) + " s" : "";
-      return `<button type="button" class="ln-pick" data-policy="${p}" aria-pressed="${p === picked}"><span class="ln-name">${NAME[p] ?? p}</span><code>${code(p)}</code><span class="ln-mean">${m || '<span aria-label="not run yet">·</span>'}</span></button>`;
+      const m = `${secs(meanOf(set, run(jobsOf(set), p)))} s`;
+      return `<button type="button" class="ln-pick" data-policy="${p}" aria-pressed="${p === picked}"><span class="ln-name">${NAME[p] ?? p}</span><code>${code(p)}</code><span class="ln-mean">${m}</span></button>`;
     })
     .join("");
 }
@@ -91,9 +91,9 @@ export function render({ set, list: name, policy }: Opening): string {
 <p class="ln-total" data-part="total" aria-live="polite">${total(set, slots, name ? byline(policy) : "In this order")}</p>
 <div data-part="lanes">${lanes(set, slots, guesses)}</div>
 <div class="ln-row ln-foot"><span class="ln-job"></span><span class="ln-axis" data-part="axis">${axis(slots.length)}</span><span class="ln-took"></span></div>
-${name ? `<div class="ln-row ln-crowd"><span class="ln-job">jobs here</span><span data-part="crowd">${crowd(set, slots)}</span><span class="ln-took"></span></div><p class="ln-key"><i></i> the fewest any schedule can have</p>` : ""}
-${name === "main" ? `<label class="ln-equal"><input type="checkbox" name="equal" disabled> make every job 3 s long</label>` : `<button type="button" class="ln-reset" data-part="reset" hidden>Start over</button>`}
+${name ? `<div class="ln-row ln-crowd"><span class="ln-job">present</span><span data-part="crowd">${crowd(set, slots)}</span><span class="ln-took"></span></div><p class="ln-key"><i></i> fewest possible under any schedule</p>` : ""}
+${name === "main" ? `<label class="ln-equal"><input type="checkbox" name="equal" disabled> make every job 3 s long</label>` : `<button type="button" class="ln-reset" data-part="reset" hidden>Reset</button>`}
 </div>`;
   if (!name) return body;
-  return `<div class="ln-list" data-part="list" role="group" aria-label="Rank: the job with the lowest runs next"><p>rank, lowest runs</p>${list(name, set, policy, () => true)}</div>${body}`;
+  return `<div class="ln-list" data-part="list" role="group" aria-label="Rank: the job with the lowest runs next"><p>rank, lowest runs</p>${list(name, set, policy)}</div>${body}`;
 }

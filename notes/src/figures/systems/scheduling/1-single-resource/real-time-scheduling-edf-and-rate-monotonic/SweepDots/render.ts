@@ -24,7 +24,7 @@ export function render(data: Data): string {
         return `<div role="img" aria-label="Load ${load}: ${missed} of ${data[u].length} sets missed a deadline${which === 1 ? `, ${data[u].filter((s) => !s[0]).length} were rejected by never_late` : ""}"><div class="sd-grid" style="--n:${COLUMNS}">${grid(data[u], which)}</div><small>${load}</small></div>`;
       })
       .join("")}</div>`;
-  return `${half("Shorter period first", 1)}
-${half("Nearer deadline first", 2)}
+  return `${half("Rate monotonic", 1)}
+${half("Earliest deadline first", 2)}
 <p class="sd-legend"><span><i class="sd-0"></i> never late</span> <span><i class="sd-1"></i> late in 1 or 2 of 3 runs</span> <span><i class="sd-3"></i> late in all 3</span> <span><b class="sd-no"></b> rejected by <code>never_late</code></span></p>`;
 }

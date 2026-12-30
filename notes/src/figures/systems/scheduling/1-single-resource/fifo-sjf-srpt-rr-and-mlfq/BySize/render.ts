@@ -76,10 +76,10 @@ export function chart(b: Box, row: number, keys: readonly Key[]): string {
   const x = TICKS.filter(([s]) => s <= 600 && (b === WIDE || s !== 0.01 && s !== 10)).map(([s, t]) => `<text class="bs-tick" x="${f(Math.min(px(b, s), b.w - 20))}" y="${b.h - b.b + 17}" text-anchor="middle">${t}</text>`);
   const [x0, x1] = [px(b, LO), px(b, 700)];
   const base = b.h - b.b;
-  return `<svg class="${b.cls}" viewBox="0 0 ${b.w} ${b.h}" data-part="${b.cls}" role="img" aria-label="Mean time until done against job length, one line per policy; the list gives the values at the chosen length">
+  return `<svg class="${b.cls}" viewBox="0 0 ${b.w} ${b.h}" data-part="${b.cls}" role="img" aria-label="Mean response time against job length, one line per policy; the list gives the values at the chosen length">
 <path class="bs-never" d="M${f(x0)} ${f(py(b, LO))}L${f(x1)} ${f(py(b, 700))}V${base}H${f(x0)}Z"/>${y.join("")}${x.join("")}
-<text class="bs-tick" x="${f((x0 + x1) / 2)}" y="${b.h - 6}" text-anchor="middle">how long the job runs</text>
-<text class="bs-tick" x="${b.w - b.r - 6}" y="${base - 10}" text-anchor="end">sooner than the job’s own length</text>
+<text class="bs-tick" x="${f((x0 + x1) / 2)}" y="${b.h - 6}" text-anchor="middle">job length</text>
+<text class="bs-tick" x="${b.w - b.r - 6}" y="${base - 10}" text-anchor="end">below the job’s own length</text>
 <g data-upright>${upright(b, row)}</g><g data-lines>${lines(b, keys)}</g><g data-mark>${mark(b, row, keys)}</g></svg>`;
 }
 
@@ -99,7 +99,7 @@ export function table(row: number, keys: readonly Key[]): string {
 export function render(set: SetName, row = START): string {
   const keys = SETS[set];
   const extra = set === "main" ? `<p class="bs-extra">Add ${EXTRA.map((k) => `<label><input type="checkbox" name="${k}" disabled> ${k === "mlfq_boost1s" ? "MLFQ, boosted: 8 queues, all to the top every second" : LOOK[k]!.name}</label>`).join("")}</p>` : "";
-  return `<div class="bs-body"><div class="bs-chart"><p class="bs-side">time until it is done, on average</p>${chart(WIDE, row, keys)}${chart(PHONE, row, keys)}
+  return `<div class="bs-body"><div class="bs-chart"><p class="bs-side">mean response time</p>${chart(WIDE, row, keys)}${chart(PHONE, row, keys)}
 <input type="range" name="row" min="0" max="${ROWS.length - 1}" step="1" value="${row}" aria-label="Job length" aria-valuetext="${span(ROWS[row].size)}" disabled></div>
 <div class="bs-list"><p data-part="head">${head(row)}</p><div class="bs-cols"><ol data-part="table">${table(row, keys)}</ol>${extra}</div></div></div>`;
 }

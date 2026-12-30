@@ -10,7 +10,6 @@ define("policy-lanes", (root) => {
   let set = home.set;
   let policy: Policy | null = home.policy;
   let slots: Slots = run(jobsOf(set), home.policy);
-  const seen = new Set<Policy>([home.policy]);
   const equal = root.querySelector<HTMLInputElement>('[name="equal"]');
   const reset = root.querySelector<HTMLElement>('[data-part="reset"]');
 
@@ -24,12 +23,11 @@ define("policy-lanes", (root) => {
     const box = part(root, "list");
     const held = (document.activeElement as HTMLElement | null)?.dataset.policy;
     box.querySelectorAll(".ln-pick").forEach((b) => b.remove());
-    box.insertAdjacentHTML("beforeend", list(name, set, policy, (p) => set === "equal" || name === "guess" || seen.has(p)));
+    box.insertAdjacentHTML("beforeend", list(name, set, policy));
     if (held) box.querySelector<HTMLElement>(`[data-policy="${held}"]`)?.focus();
   };
   const pick = (p: Policy) => {
     policy = p;
-    seen.add(p);
     slots = run(jobsOf(set), p);
     draw();
   };
