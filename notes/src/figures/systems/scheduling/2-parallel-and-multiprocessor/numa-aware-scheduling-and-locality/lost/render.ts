@@ -84,6 +84,6 @@ export function render(s: State = START): string {
 <p class="ln-busy">If the home core stays busy for <output data-part="busy">${p.busy}</output></p>
 <ul class="ln-rows" data-part="rows">${p.rows}</ul>
 <div class="ln-terms">${slider("f", "Time at home spent waiting for memory", 0, 100, 5, 100 * s.f, p.f)}${slider("r", "Time of a remote miss, relative to local", 1, 3, 0.1, s.r, p.r)}${slider("gb", "Memory to copy", 0, SIZES.length - 1, 1, SIZES.indexOf(s.gb), p.gb)}${slider("speed", "Copy speed", 2, 12, 0.1, s.speed, p.speed)}</div>
-<label class="ln-other"><input type="checkbox" name="other"${s.other ? " checked" : ""} disabled /> Another core does the copying, and the thread runs on</label>
+<label class="ln-other"><input type="checkbox" name="other"${s.other ? " checked" : ""} disabled /> Another core does the copying, and the thread keeps running</label>
 <div class="ln-sum" data-part="sum" aria-live="polite">${p.sum}</div>`;
 }

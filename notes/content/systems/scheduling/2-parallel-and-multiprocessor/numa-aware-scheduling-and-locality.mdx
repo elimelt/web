@@ -33,19 +33,19 @@ sources:
     type: docs
 ---
 
-A thread that moves from a shared core to an idle one on another socket gets a whole core, but its cache misses then cross to the memory of the first socket. On one two-socket Xeon a miss takes [78 ns on its own node and 142 ns on the other](https://arxiv.org/abs/2203.00241), 1.8 times as long. Such a machine has non-uniform memory access (**NUMA**), and each socket with its own memory is a node.<Side>Some processors split one socket into several nodes. `numactl --hardware` lists what the kernel sees.</Side>
+A thread that moves from a shared core to an idle one on another socket gets a whole core, but its cache misses are then served by the memory of the first socket. On one two-socket Xeon a miss takes [78 ns from the core's own socket and 142 ns from the other](https://arxiv.org/abs/2203.00241), 1.8 times as long. Such a machine has non-uniform memory access (**NUMA**), and each socket with its own memory is a node.<Side>Some processors split one socket into several nodes. `numactl --hardware` lists them.</Side>
 
-A thread can stay and share its core, go to the other node and leave its memory at home, or go and copy its memory. For a thread that has 16 GB of memory and waits for it half of the time, leaving the memory loses the least work if the home core is busy for less than 15 seconds. Beyond that, copying loses less.
+The thread can stay on its home node and share the core, move and leave its memory at home, or move and copy its memory. For a thread that has 16 GB of memory and waits for it half of the time, leaving the memory loses the least work if the home core is busy for less than 15 seconds. Beyond that, copying loses less.
 
 <Lost id="lost" />
 
-The charts are calculated from published measurements and a few assumed values, and Linux's behavior is read from its 6.18 source. No NUMA machine was used.
+The charts are calculated from published measurements and a few assumed values. Nothing was run on a NUMA machine.
 
 <span id="what-a-second-away-costs"></span>
 
 ## Work lost by running on a remote node
 
-Suppose a thread waits for memory during a share $f$ of its time at home, and a remote miss takes $r$ times as long as a local one. Unless the link is saturated, the same work on the other node takes $s$ times as long:
+Let $f$ be the share of its time at home that a thread waits for memory, and $r$ the time of a remote miss relative to a local one. Unless the link between the nodes is saturated, the same work on the other node takes $s$ times as long:
 
 $$
 s = 1 + f\,(r - 1)
@@ -53,56 +53,55 @@ $$
 
 In one second away the thread completes work that takes $1/s$ seconds at home, so it loses $1 - 1/s$. The thread in the chart has $s = 1.4$ and loses 0.29 s of every second. Sharing a core with one other busy thread loses 0.5 s, so staying is better only when $s$ is above 2.
 
-At $r = 1.8$ no thread reaches that, not even <Try on="lost" do="f=100 r=1.8 L=5">one that only waits for memory</Try>. On an AMD server where a remote miss takes 2.2 times as long, staying is better for <Try on="lost" do="f=90 r=2.2 L=5">a thread that waits more than 83% of its time</Try>.
+At $r = 1.8$, $s$ stays below 2 even for <Try on="lost" do="f=100 r=1.8 L=5">a thread that only waits for memory</Try>. On an AMD server with $r = 2.2$, staying is better for <Try on="lost" do="f=90 r=2.2 L=5">a thread that waits more than 83% of its time</Try>.
 
-The [paper with those two machines](https://arxiv.org/abs/2203.00241) measured 158 programs with all their memory on the other node. Programs with enough threads can also saturate the link and lose more than the formula predicts.
+The [paper with those two machines](https://arxiv.org/abs/2203.00241) measured 158 programs with all their memory on the other node. Those with enough threads to saturate the link can lose more than the formula predicts.
 
 | Slowed down by | Xeon, 1.8&times; | AMD, 2.2&times; |
 | --- | --- | --- |
 | less than 5% | 43% of the programs | 37% of the programs |
 | more than 25% | 21% | more than 37% |
-| more than 100% | not given | 3 programs |
 
 ## Break-even time for copying the memory
 
-A thread can return when its home core is free, at the cost of [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|refilling caches]], or its memory can be copied to the new node. On a two-socket EPYC, one thread calling Linux's `move_pages()` [moved 3.7 GB a second](https://lwn.net/Articles/1039253) in 4 KB pages and 10.7 in 2 MB pages, so 16 GB of small pages take 4.3 s.
+A thread that returns when its home core is free has to [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|refill its caches]]. The alternative is to copy its memory to the new node. On a two-socket EPYC, one thread calling Linux's `move_pages()` [moved 3.7 GB a second](https://lwn.net/Articles/1039253) in 4 KB pages and 10.7 in 2 MB pages, so 16 GB of small pages take 4.3 s.
 
-A thread that does the copying itself loses those 4.3 s. Leaving the memory loses 0.29 s in every second, so the copy breaks even after 15 s. In general, the break-even time is
+A thread that does the copying itself loses that time. At 0.29 s lost in every second away, the copy breaks even after 15 s. In general, the break-even time is
 
 $$
 \frac{\text{memory} \,/\, \text{copy speed}}{1 - 1/s}
 $$
 
-A thread that <Try on="lost" do="f=10 L=30">waits for memory only 10% of the time</Try> loses so little away that it breaks even only after almost a minute. If <Try on="lost" do="other=1 L=5">another core does the copying</Try>, the thread keeps running and speeds up as pages arrive. The copy then costs 0.7 s instead of 4.3 and breaks even after 2.4 s.
+A thread that <Try on="lost" do="f=10 L=30">waits for memory only 10% of the time</Try> loses so little on the other node that copying breaks even only after almost a minute. If <Try on="lost" do="other=1 L=5">another core does the copying</Try>, the thread keeps running and speeds up as pages arrive. The copy then costs 0.7 s instead of 4.3 and breaks even after 2.4 s.
 
 <span id="if-nobody-knows-how-long"></span>
 
 ## A waiting rule for unknown busy times
 
-A scheduler cannot predict how long the core will stay busy. It can leave the memory at home for a fixed time, and copy it if the core is still busy then. The figure compares this rule's worst case with the least loss possible when the busy time is known. The thread does its own copying.
+A scheduler cannot predict how long the core will stay busy. It can leave the memory at home for a fixed time, and copy it if the core is still busy then. The figure compares this rule's worst case with the least loss possible with a known busy time.
 
 <Patience id="patience" />
 
-The ratio of the two losses is lowest, at 2, when the wait equals the break-even time of <Try on="patience" do="15">15 s</Try>. By then the time away has cost as much as the copy will, so the total is twice the minimum. With a shorter wait, the rule may copy just before the core becomes free, when the time away has cost less than the copy. With a longer one, the time away alone costs more than a copy at the start.
+The ratio of the two losses is lowest, at 2, when the wait equals the break-even time of <Try on="patience" do="15">15 s</Try>. By then the time away has cost as much as the copy will, so the total is twice the minimum. With a shorter wait, the rule may copy just before the core becomes free, although the time away has cost less than the copy. With a longer one, the time away alone can cost more than a copy at the start.
 
 <span id="what-linux-does"></span>
 
 ## How Linux moves threads and pages
 
-The load balancer considers the throughput of the whole machine. Two threads on one core complete one second of work per second, and $1 + 1/s$ if one leaves, which is more for any $s$. The balancer therefore [moves threads](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L11145-L11175) from a node with more to run than it has cores to one that has room. It prefers a thread whose memory is already on another node, but [if none is waiting](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L9309-L9315) it can take one whose memory is local.
+Two threads on one core complete one second of work per second, and $1 + 1/s$ if one leaves, which is more for any $s$. The load balancer therefore [moves threads](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L11145-L11175) from a node with more to run than it has cores to one that has room. It prefers a thread whose memory is already on another node, but [if none is waiting](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L9309-L9315) it can take one whose memory is local.
 
-Pages are moved by automatic NUMA balancing, which `kernel.numa_balancing` turns on and off.<Side>It [skips memory](https://github.com/torvalds/linux/blob/v6.18/mm/mempolicy.c#L1983-L2004) bound with `numactl --membind`. The faults cost time, so [turning it off](https://docs.kernel.org/admin-guide/sysctl/kernel.html#numa-balancing) helps a program that places all its memory itself.</Side> To find which memory a thread uses, the kernel removes access to 256 MB of the process at a time and handles the resulting [[systems/operating-systems/memory/page-faults|page faults]]. Each fault shows which node the thread is on and which node holds the page.
+Pages are moved by automatic NUMA balancing, which `kernel.numa_balancing` turns on and off.<Side>It [skips memory](https://github.com/torvalds/linux/blob/v6.18/mm/mempolicy.c#L1983-L2004) bound with `numactl --membind`. Its faults cost time, so [turning it off](https://docs.kernel.org/admin-guide/sysctl/kernel.html#numa-balancing) helps a program that places all its memory itself.</Side> To find which memory a thread uses, the kernel removes access to 256 MB of the process at a time and handles the resulting [[systems/operating-systems/memory/page-faults|page faults]]. Each fault shows which node the thread is on and which node holds the page.
 
 Moving a thread off its node [speeds up this scan](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L3625-L3655). Two mechanisms then run at once:
 
 - **Returning the thread.** During these faults the kernel [looks repeatedly](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L3212-L3219) for an idle core on the node that holds most of the thread's memory, or for a thread there to swap places with.
 - **Moving the pages.** A page moves when [two faults in a row](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1961-L1985) come from the new node, so the first pass over the memory only records nodes and the second moves pages.<Side>In the first few passes of a new process, one fault is enough.</Side>
 
-This amounts to the waiting rule, with the first pass as the wait. The scan covers [at most 2,560 MB a second](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1507-L1522), so 16 GB take 6.4 s. For a thread that uses its memory alone, the second pass runs [at half that pace](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L2704-L2711). Its pages move <Try on="patience" do="linux">between 6.4 s and 19 s</Try> after the thread left, at the earliest.
+This has the effect of the waiting rule above, with the first pass as the wait. The scan covers [at most 2,560 MB a second](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1507-L1522), so 16 GB take 6.4 s. For a thread that uses its memory alone, the second pass runs [at half that pace](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L2704-L2711). At the earliest, its pages move <Try on="patience" do="linux">between 6.4 s and 19 s</Try> after the thread left.
 
-The length of a pass depends on the amount of memory, whereas the best wait also depends on the slowdown, which the scan does not measure. The best wait is 15 s in this example, and almost a minute for a thread that waits for memory 10% of the time. Linux starts after 6.4 s in both cases.
+The length of a pass depends only on the amount of memory. The best wait also depends on the slowdown, which the scan does not measure. With 16 GB, Linux starts after 6.4 s, whereas the best wait is 15 s in the example and almost a minute for the thread that waits for memory 10% of the time.
 
-The two-fault rule also protects pages that both nodes use. If a tenth of a page's samples come from node 1, two in a row do so only once in a hundred. A page used equally from both would pass one time in four. When the two faults came from different threads, Linux therefore [also compares the nodes](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1994-L2011). The page moves if the new node uses the shared memory far more, or holds a smaller part of that memory than its part of the accesses.
+The two-fault rule also keeps pages that both nodes use from moving often. If a tenth of a page's faults come from node 1, two in a row do so only once in a hundred. For a page used equally from both, it is one time in four. When the two faults came from different threads, Linux therefore [also compares](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L1994-L2011) how much of the shared memory each node uses and holds.
 
 <span id="the-loop-that-decides-where-an-array-lives"></span>
 
@@ -112,44 +111,44 @@ Linux chooses a node for a page [[systems/operating-systems/memory/paging#Demand
 
 <Listing id="code" file="numa-aware-scheduling-and-locality-experiments/first_touch.c" lines="12-24" name="first_touch.c" />
 
-With <Try on="code" do="13">`parallel` at 0</Try>, one thread fills the array and all of it is placed on that thread's node. The figure starts in this state, with four reading threads on each node. Each number is a thread's speed in GB/s, and the pale column is its assumed demand. Each node's memory delivers up to 80 GB/s and the link 30, as on the Xeon above. Clicking a block moves it to the other node.
+With <Try on="code" do="13">`parallel` at 0</Try>, one thread fills the array and all of it is placed on that thread's node. The figure starts in this state, with four reading threads on each node. Each number is a thread's speed in GB/s, and the pale column is its assumed demand. Each node's memory delivers up to 80 GB/s and the link 30, as on the Xeon. Clicking a block moves it to the other node.
 
 <Pages id="pages" />
 
-The total is 80 GB/s. Node 1's threads are limited by the link. Node 0's threads read only local memory, but share its controller with the other four.
+The total is 80 GB/s. Node 1's threads are limited by the link, and node 0's threads share their memory controller with the other four.
 
-With the <Try on="code" do="13">first pragma</Try> enabled, <Try on="pages" do="own own">the same parallel loop fills the array</Try> that later reads it. Each thread makes the first access to its own part and finds it on its own node, and the total rises to 120 GB/s.<Side>This also needs threads that stay where they are, which `OMP_PROC_BIND=true` asks for, and no [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|stealing of work]] across nodes.</Side>
+With the <Try on="code" do="13">first pragma</Try> enabled, <Try on="pages" do="own own">the same parallel loop fills the array</Try> that later reads it. Each thread's part is then on its own node, and the total rises to 120 GB/s.<Side>This also needs threads that don't move, which `OMP_PROC_BIND=true` requests, and no [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|stealing of work]] across nodes.</Side>
 
-When <Try on="pages" do="turns all">every thread reads the whole array</Try>, no placement is local for all of them. With the blocks interleaved, half of all reads are remote, but both controllers work and the total is 100 GB/s, against <Try on="pages" do="one all">80 on one node</Try>. `numactl --interleave=all` does this without a change to the program.
+When <Try on="pages" do="turns all">every thread reads the whole array</Try>, no placement is local for all of them. With interleaved blocks, half of all reads are remote, but both controllers are used and the total is 100 GB/s, against <Try on="pages" do="one all">80 on one node</Try>. `numactl --interleave=all` interleaves pages without a change to the program.
 
 At a demand of only <Try on="pages" do="turns all 10">10 GB/s</Try> per thread, neither a controller nor the link is full, and interleaving gains nothing: 67 GB/s against <Try on="pages" do="one all 10">69 on one node</Try>.
 
-On a real four-node Opteron, the clustering program Streamcluster took [nearly twice as long](https://queue.acm.org/detail.cfm?id=2852078) with first touch as with interleaving. Remote accesses cost only about 30% more there, but contention can raise a miss from about 300 cycles to 1,200.
+On a four-node Opteron, the clustering program Streamcluster took [nearly twice as long](https://queue.acm.org/detail.cfm?id=2852078) with first touch as with interleaving. Remote accesses take only about 30% longer there, but contention can raise the time of a miss from about 300 cycles to 1,200.
 
 <span id="measuring-your-own-slowdown"></span>
 
 ## Measuring the slowdown of a program
 
-The slowdown $s$ can be measured without knowing $f$ and $r$. Run the program twice on the cores of node 0, first with its memory there and then with its memory on node 1:
+To measure $s$ directly, run the program twice on the cores of node 0, first with its memory there and then with its memory on node 1:
 
 ```sh
 numactl --cpunodebind=0 --membind=0 ./program
 numactl --cpunodebind=0 --membind=1 ./program
 ```
 
-The second time divided by the first is $s$. Run the usual number of threads, so that it includes queueing at the link. To time the copy, move a running process's pages from node 0 to node 1 with `migratepages PID 0 1`. `numastat -p PID` shows where they are.
+The second time divided by the first is $s$. Run the usual number of threads, so that the result includes queueing at the link. To time the copy, move a running process's pages from node 0 to node 1 with `migratepages PID 0 1`.
 
 <details>
 <summary>Sources and assumptions of the numbers</summary>
 
-**The slowdown table** is from sections 3.3 and 6.1 and Figure 5 of [Pond](https://arxiv.org/abs/2203.00241) (2023). Each program ran on one socket, with all its memory on the other. On the AMD server that raised the latency from 115 to 255 ns. On the Xeon it lowered the bandwidth from 80 GB/s to 30.
+**The slowdown table** is from sections 3.3 and 6.1 and Figure 5 of [Pond](https://arxiv.org/abs/2203.00241) (2023). Running with all memory on the other socket raised the latency from 115 to 255 ns on the AMD server. On the Xeon it lowered the bandwidth from 80 GB/s to 30.
 
 **The copy speeds** are from a [kernel mailing list post](https://lwn.net/Articles/1039253) of September 2025: `move_pages()` between two sockets of a Zen 3 EPYC, one thread, Linux 6.16-rc6. When another core copies, the chart assumes that pages arrive at an even pace and leaves out the bandwidth that the copy takes.
 
-**Linux's pace** is the shortest period in `task_scan_min()`, 100 ms for each 256 MB, and twice that after a pass in which a thread whose memory nobody else uses found all of it remote. The scan covers the memory of all the process's threads. How fast the pages move, fault by fault, isn't known here.
+**Linux's pace** is the shortest period in `task_scan_min()`, 100 ms for each 256 MB. It is twice that after a pass in which a thread that shares no memory found all of it remote. The scan covers the memory of all the process's threads. The time that moving the pages adds, fault by fault, isn't known here.
 
 **The array figure is a model.** It assumes that the link carries 30 GB/s in each direction at once and that a thread waits for memory half its time. All threads speed up together until a controller or the link is full.
 
-**First touch** can also be checked on one node, by counting page faults. On a virtual machine with four cores, Linux 6.18 and huge pages off, one thread took all 65,536 faults of a 256 MB array. With `parallel` set, four threads took a quarter each. [Program and output](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality-experiments).
+**First touch** was checked on one node by counting page faults, on a four-core virtual machine with Linux 6.18 and huge pages off. One thread took all 65,536 faults of a 256 MB array. With `parallel` set, four threads took a quarter each. [Program and output](https://github.com/elimelt/web/tree/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality-experiments).
 
 </details>
