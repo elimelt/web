@@ -201,8 +201,11 @@ export function atlas(map: NotesMap, Path: typeof Path2D = Path2D): Atlas {
       regions.map((r, i) => ({ r, i })).sort((a, b) => b.r.size - a.r.size).forEach(({ r, i }) => {
         const px = Math.max(11, Math.round((10.5 + Math.sqrt(r.size) * 1.45) * Math.min(1.35, Math.max(0.7, 0.5 + 0.62 * k)) * 2) / 2);
         const font = `italic 400 ${px}px ${t.serif}`;
+        ctx.font = font;
+        const half = ctx.measureText(r.name).width / 2 + 6, cx = r.x * k + x;
+        const at = cx > 0 && cx < s.width ? Math.min(s.width - half, Math.max(half, cx)) : cx;
         // On the border above the region, where it breaks the line, or else on the one below.
-        for (const edge of [r.y - 33, centre[i].foot + 33]) if (write([r.name], seen ? Math.min(s.width - half, Math.max(half, cx)) : cx, edge * k + y - px * 0.6, px, font, t.ink, far * live[i], 5.5)) break;
+        for (const edge of [r.y - 33, centre[i].foot + 33]) if (write([r.name], at, edge * k + y - px * 0.6, px, font, t.ink, far * live[i], 5.5)) break;
       });
     }
     const close = Math.max(0, Math.min(1, (k - 1.25) / 0.35));
