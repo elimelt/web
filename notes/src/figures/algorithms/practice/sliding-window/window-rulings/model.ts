@@ -5,7 +5,7 @@ export type Item = string | number;
 
 export interface Problem {
   id: string;
-  /** Follows "The longest stretch" or "The shortest stretch". */
+  /** Follows "The longest window" or "The shortest window". */
   ask: string;
   longest: boolean;
   works: boolean;
@@ -15,7 +15,7 @@ export interface Problem {
   cell: string;
   measure: (w: Item[]) => number;
   passes: (m: number) => boolean;
-  /** Why the loop may, or may not, forget a start. */
+  /** Why the loop is correct, or can be wrong. */
   why: string;
 }
 
@@ -46,7 +46,7 @@ export const PROBLEMS: Problem[] = [
     cell: "different letters",
     measure: kinds,
     passes: (m) => m === 2,
-    why: "One letter is too few, and the loop takes that for a failure when it only had to wait.",
+    why: "A window with one letter fails, but a second letter can make it pass.",
   },
   {
     id: "spread",
@@ -58,7 +58,7 @@ export const PROBLEMS: Problem[] = [
     cell: "largest − smallest",
     measure: (w) => Math.max(...(w as number[])) - Math.min(...(w as number[])),
     passes: (m) => m <= 2,
-    why: "Another number can widen the gap, never close it.",
+    why: "Another number can increase the difference but never reduce it.",
   },
   {
     id: "average",
@@ -70,11 +70,11 @@ export const PROBLEMS: Problem[] = [
     cell: "average",
     measure: (w) => sum(w) / w.length,
     passes: (m) => m >= 2,
-    why: "A later number can make up for an early one.",
+    why: "A later number can raise the average.",
   },
   {
     id: "change",
-    ask: "that is all one letter once you change at most one",
+    ask: "that is all one letter after at most one change",
     longest: true,
     works: true,
     numbers: false,
@@ -82,7 +82,7 @@ export const PROBLEMS: Problem[] = [
     cell: "changes needed",
     measure: (w) => w.length - commonest(w),
     passes: (m) => m <= 1,
-    why: "Another letter can add a change, never save one.",
+    why: "Another letter can increase the number of changes needed but never reduce it.",
   },
   {
     id: "sum",
@@ -94,7 +94,7 @@ export const PROBLEMS: Problem[] = [
     cell: "sum",
     measure: sum,
     passes: (m) => m <= 2,
-    why: "A later negative number can bring the sum back down.",
+    why: "A later negative number can reduce the sum.",
   },
   {
     id: "mirror",
@@ -106,7 +106,7 @@ export const PROBLEMS: Problem[] = [
     cell: "pairs that differ",
     measure: (w) => w.filter((x, i) => i < w.length - 1 - i && x !== w[w.length - 1 - i]).length,
     passes: (m) => m === 0,
-    why: "“ab” fails, and one more letter can complete “aba”.",
+    why: "“ab” fails, but with one more letter “aba” passes.",
   },
   {
     id: "contains",
@@ -118,7 +118,7 @@ export const PROBLEMS: Problem[] = [
     cell: "letters missing",
     measure: (w) => ["a", "b", "c"].filter((x) => !w.includes(x)).length,
     passes: (m) => m === 0,
-    why: "Whatever a window contains, every window around it contains too.",
+    why: "Every longer window around a passing window contains the three letters too.",
   },
   {
     id: "enough",
@@ -130,7 +130,7 @@ export const PROBLEMS: Problem[] = [
     cell: "sum",
     measure: sum,
     passes: (m) => m >= 7,
-    why: "A negative number in front can hold back a window that would do without it.",
+    why: "A negative number at the front can make a window fail although the window without it passes.",
   },
 ];
 
