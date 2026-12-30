@@ -30,7 +30,7 @@ export function meters(rule: Rule): string {
     `<div class="rh-meter"><b>${name}</b><span class="rh-track"><i class="${kind}" style="width:${pc(Math.min(1, part))}"></i></span><span>${text}</span></div>`;
   return (
     one("Different blocks stored", s.kept, `${count(r.kept)} of ${count(data.pooled.kept)}`, "rh-kept") +
-    one("Tokens reused", s.found, `${pc(r.reuse)}, where one big cache gets ${pc(data.pooled.reuse)}`, "rh-reused")
+    one("Tokens reused", s.found, `${pc(r.reuse)}, one combined cache: ${pc(data.pooled.reuse)}`, "rh-reused")
   );
 }
 

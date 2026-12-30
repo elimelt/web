@@ -38,7 +38,7 @@ export function rowsHtml(b: Board): string {
     const held = b.held.get(who);
     const can = b.choices.includes(who);
     const silence = held && !b.over ? now - REQUESTS[held.last].at : 0;
-    const label = can ? `Evict ${who}: ${held!.size} thousand tokens, ${held!.uses === 1 ? "one prompt" : `${held!.uses} prompts`}, silent for ${spoken(silence)}` : "";
+    const label = can ? `Evict ${who}: ${held!.size} thousand tokens, ${held!.uses === 1 ? "one prompt" : `${held!.uses} prompts`}, idle for ${spoken(silence)}` : "";
     const name = can
       ? `<button type="button" class="eg-name" data-drop="${who}" aria-label="${label}"><b>${who}</b><small>${held!.size}k</small><small>${clock(silence)}</small><i>×</i></button>`
       : `<span class="eg-name"><b>${who}</b>${!b.over && held ? "<small>now</small>" : ""}</span>`;
@@ -59,7 +59,7 @@ export function rowsHtml(b: Board): string {
 export function render(): string {
   const b = board(by(longestSilent));
   return `<p class="eg-status" data-part="status" aria-live="polite">${statusHtml(b, "silent")}</p>
-<p class="eg-head" aria-hidden="true"><span>size, silent for</span><span>prompts in order, in thousand tokens</span></p>
+<p class="eg-head" aria-hidden="true"><span>size, idle for</span><span>prompts in order, in thousand tokens</span></p>
 <div class="eg-board" data-part="rows" style="--n:${N}">${rowsHtml(b)}</div>
 <p class="eg-foot"><span class="eg-key"><i class="eg-computed"></i> computed <i class="eg-reused"></i> reused <i class="eg-held"></i> in memory, thicker for more tokens <i class="eg-x">×</i> evicted</span><button type="button" name="again" hidden>Choose the evictions</button></p>`;
 }
