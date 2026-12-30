@@ -12,7 +12,9 @@ test("the typed-in rows average to what the paper prints", () => {
 });
 
 test("the note's sentences about the figure hold", () => {
-  for (const model of ["mistral", "llama3"] as const) assert.equal(Math.round(shareOfGain(rows(model)) * 100), 97);
+  assert.equal(Math.round(shareOfGain(rows("mistral"), 3) * 100), 97);
+  assert.equal(Math.round(shareOfGain(rows("llama3"), 2) * 100), 98);
+  assert.ok(rows("llama3")[2]!.infllm < rows("llama3")[2]!.cut);
   const rest = rows("mistral").slice(HIDDEN);
   assert.equal(mean(rest.map((r) => r.infllm)).toFixed(1), "27.7");
   assert.equal(mean(rest.map((r) => r.cut)).toFixed(1), "26.0");

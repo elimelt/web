@@ -19,7 +19,7 @@ for model in ("mistral", "llama3"):
 for model in ("mistral", "llama3"):
     cut, inf = (RESULTS[model][k]["scores"] for k in ("cut", "infllm"))
     gains = [b - a for a, b in zip(cut, inf)]
-    print(f"{model}: gain {mean(gains):.1f} points, {sum(gains[:3]) / sum(gains):.0%} from the first three tasks")
+    print(f"{model}: gain {mean(gains):.1f} points, {sum(gains[:2]) / sum(gains):.0%} from the first two tasks, {sum(gains[:3]) / sum(gains):.0%} from the first three")
     for name, row in RESULTS[model].items():
         print(f"  {name:10} mean of the last four tasks {mean(row['scores'][3:]):.1f}")
 

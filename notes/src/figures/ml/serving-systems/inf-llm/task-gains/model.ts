@@ -10,13 +10,13 @@ export interface Row {
 }
 
 const NAMES: Record<string, string> = {
-  PassKey: "Find the pass key",
-  Number: "Find the number",
-  KV: "Look up a key",
+  PassKey: "Pass key",
+  Number: "Long number",
+  KV: "Key in JSON",
   Choice: "Multiple choice",
-  QA: "Answer a question",
-  Sum: "Summarize",
-  "Math.Find": "Search a list",
+  QA: "Short answer",
+  Sum: "Summary",
+  "Math.Find": "Rank in a list",
 };
 
 export const HIDDEN = 3;
@@ -26,8 +26,8 @@ export const rows = (model: "mistral" | "llama3"): Row[] =>
 
 export const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
 
-/** The part of the average gain that the first three tasks bring. */
-export function shareOfGain(all: Row[]): number {
+/** The part of the average gain that the first n tasks bring. */
+export function shareOfGain(all: Row[], n: number): number {
   const gain = (rs: Row[]): number => rs.reduce((s, r) => s + r.infllm - r.cut, 0);
-  return gain(all.slice(0, HIDDEN)) / gain(all);
+  return gain(all.slice(0, n)) / gain(all);
 }

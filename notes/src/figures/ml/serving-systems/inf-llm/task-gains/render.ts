@@ -9,9 +9,9 @@ const row = ({ task, cut, infllm }: Row): string => {
 
 const panel = (name: string, all: Row[]): string => `<table>
 <caption>${name}</caption>
-<thead><tr><th scope="col"><span class="tg-hide">Task</span></th><td class="tg-scale"><span><u>0</u><u>score</u><u>100</u></span></td><th scope="col"><b class="cut"></b><span>cut input</span></th><th scope="col"><b></b><span>InfLLM</span></th></tr></thead>
+<thead><tr><th scope="col"><span class="tg-hide">Task</span></th><td class="tg-scale"><span><u>0</u><u>score</u><u>100</u></span></td><th scope="col"><b class="cut"></b><span>alone</span></th><th scope="col"><b></b><span>InfLLM</span></th></tr></thead>
 <tbody>${all.slice(0, HIDDEN).map(row).join("")}</tbody>
 <tbody>${all.slice(HIDDEN).map(row).join("")}</tbody>
 </table>`;
 
-export const render = (): string => panel("Mistral 7B, trained to 32K", rows("mistral")) + panel("Llama-3 8B, trained to 8K", rows("llama3"));
+export const render = (): string => panel("Mistral 7B, alone on 32,000 tokens", rows("mistral")) + panel("Llama-3 8B, alone on 8,000 tokens", rows("llama3"));

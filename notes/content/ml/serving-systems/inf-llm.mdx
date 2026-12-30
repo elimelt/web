@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: InfLLM lets a model trained on short texts read very long ones without training, by keeping every old key and value and looking up a few blocks at each step. Which tasks that helps, going by the paper's own table and a later test.
+description: InfLLM lets a model trained on short texts read very long ones without training, by keeping every old key and value and looking up a few blocks at each step. Which tasks that helps, going by the paper's own table and by two later papers that tested it again.
 sources:
   - title: "InfLLM: Training-Free Long-Context Extrapolation for LLMs with an Efficient Context Memory"
     url: https://arxiv.org/abs/2402.04617
@@ -26,61 +26,66 @@ sources:
   - title: "InfLLM-V2: Dense-Sparse Switchable Attention for Seamless Short-to-Long Adaptation"
     url: https://arxiv.org/abs/2509.24663
     type: paper
+  - title: "Mixture of Attention Spans: Optimizing LLM Inference Efficiency with Heterogeneous Sliding-Window Lengths"
+    url: https://arxiv.org/abs/2406.14909
+    type: paper
   - title: ∞-Bench, data and scoring code
     url: https://github.com/OpenBMB/InfiniteBench
     type: code
 ---
 
-In the spring of 2024, the owner of a model trained on 8,000 tokens had two ways to feed it a book. Train it again on longer text, which took one group 512 GPUs, or let it forget everything but the last few pages.
+In the spring of 2024, there were three usual ways to give a book to a model trained on 8,000 tokens. Train it further on longer text, which took 512 GPUs for one Llama-3. Squeeze the positions of the long input into the range it knows, and pay for attention over all of it. Or slide a window over the book, and let the model forget all but the last few pages.
 
-[InfLLM](https://arxiv.org/abs/2402.04617) (Xiao et al., NeurIPS 2024) is a third way that leaves the weights alone.<Side>There is [a copy of the paper](./papers/inf-llm.pdf) here, and [the code](https://github.com/thunlp/InfLLM) is public. Numbers without another source are the paper's.</Side>
+[InfLLM](https://arxiv.org/abs/2402.04617) (Xiao et al., NeurIPS 2024) leaves the weights alone, forgets nothing, and reads only a little of what it keeps.<Side>There is [a copy of the paper](./papers/inf-llm.pdf) here, and [the code](https://github.com/thunlp/InfLLM) is public. Numbers without another source are the paper's.</Side>
 
-The paper gives two reasons why such a model fails on a longer input. Tokens end up at [distances](/ml/serving-systems/transformers#rotary-positional-encoding) that it never met in training, and its attention is spread over a great many tokens that have nothing to do with the question. A sliding window avoids both by dropping the [keys and values](/ml/serving-systems/memory-management) of old tokens, and with them every fact older than the window.
+The paper gives two reasons why such a model fails on a longer input. Tokens end up at [distances](/ml/serving-systems/transformers#rotary-positional-encoding) that it never met in training, and its attention is spread over many tokens that have nothing to do with the question. A sliding window avoids both by dropping the [keys and values](/ml/serving-systems/memory-management) of old tokens, and with them every fact older than the window.
 
 ## Keep everything, read a little
 
-InfLLM moves the old keys and values to the CPU's memory instead, in blocks of 128 tokens. With Mistral 7B, each step of attention then reads three things: the first 128 tokens of the input, the latest 4,096, and the 96 old blocks that best match what is being read or written now.
+InfLLM moves the old keys and values to the CPU's memory instead of dropping them, in blocks of 128 tokens. Each step of attention reads the input's first 128 tokens, its latest 4,096, and the old blocks that best match what is being read or written now: 96 of them in the paper's tests with Mistral 7B.<Side>The [released settings](https://github.com/thunlp/InfLLM/blob/main/config/mistral-inf-llm.yaml) load 16.</Side>
 
-For an input of 128,000 tokens, that makes 16,512 keys. A longer input adds nothing to what a step reads, only to what is stored: at 128 KiB per token, a million tokens fill 128 GiB. That is ordinary memory. On the GPU, Llama-3 with InfLLM took 26 GB, and a version retrained for a million tokens took 77 GB.<Side>Blocks used lately stay on the GPU. The paper calls its rule for this LRU and defines it as a sum of attention that fades tenfold with every step. The released code offers both, with plain LRU as the default.</Side>
+<OneRead />
+
+That makes 16,512 keys, 13% of this input. A longer input adds nothing to that, only to what is stored: 16 GiB of CPU memory here, eight times as much for a million tokens.
+
+On inputs of about 100,000 tokens, Llama-3 with InfLLM took 26 GB of GPU memory and 27 seconds. The one trained on longer text reads everything, and took 77 GB and 40 seconds.
 
 ## Finding a block again
 
-Looking up a passage usually takes an encoder trained for it, as in retrieval-augmented generation. But attention is already a search, in which a query scores highest against the keys that the model has learned to look for. InfLLM uses that one.
+Retrieval-augmented generation usually finds passages with a second model, trained for it. InfLLM borrows the search that attention already does, in which a query scores highest against the keys that the model has learned to look for.
 
-While a block is still inside the window, the tokens after it attend to it anyway. The four keys that score highest with them, on average, become the block's label. Once the block has left, its score is the dot products of the current queries with those four, added up.<Side>A sum of dot products is a dot product with the sum. The released code therefore stores one vector for each block, the mean of the four.</Side>
+While a block is still inside the window, later tokens attend to it anyway. The four of its keys that score highest with the queries of those tokens, on average, become the block's label. Once the block has left the window, its score is the sum of the dot products between those four keys and the current queries. Every layer looks up its own blocks, for each chunk of 512 tokens while reading and for each new token while writing.
 
-Having a lookup matters far more than how a block is labelled. On the task of finding one key in a large JSON object, InfLLM gets 97% right. With the average of all 128 keys as the label it still gets 85%, and with no lookup 0.4%.
+On the task of finding one key in a large JSON object, Mistral with InfLLM gets 97% right. Labels made from the average of all 128 keys give 85%, and so does looking blocks up only for the answer and not while reading. With no lookup at all, InfLLM is a sliding window, and gets 0.4%.
 
-A block that comes back may have been written 100,000 tokens ago, so all retrieved tokens are given one distance that the model does know, that of the window's far end. From positions, it can no longer tell how far back a passage was, or which of two came first.
-
-Some order survives in the keys and values themselves, because each was computed after reading what came before it. Asked for two hidden numbers in order, InfLLM got them right in all 50 texts of 64,000 tokens.
+A block may come back from 100,000 tokens ago, a distance the model never met. All retrieved tokens are therefore placed at the window's far end. Positions no longer tell the model how far back a passage was, or which of two came first. Some order survives in the keys and values, each computed after reading what came before it: InfLLM gave two hidden numbers in the right order in all 50 tries.
 
 ## Where the points come from
 
-The paper's main test is seven tasks from [∞-Bench](https://github.com/OpenBMB/InfiniteBench), with inputs of 145,000 tokens on average. Mistral alone, given as much of each input's end as fits,<Side>And the first 128 tokens, in [the released code](https://github.com/thunlp/InfLLM/blob/main/benchmark/pred.py).</Side> averages 25.2 points. With InfLLM it averages 57.7.
+The paper's main test is seven tasks from [∞-Bench](https://github.com/OpenBMB/InfiniteBench), with inputs of 145,000 tokens on average. Each model also takes the test alone, on as much of the input's end as it can read: 32,000 tokens for Mistral, 8,000 for Llama-3.<Side>With the input's first 128 tokens in front, in [the released code](https://github.com/thunlp/InfLLM/blob/main/benchmark/pred.py).</Side>
 
-Three of the tasks hide one thing in the input and ask for it: a pass key, a longer number, the value of one key among 2,500 in a JSON object. Three are about a novel: multiple choice, a short answer, a summary. The last asks for, say, the third largest number in a long list. Which would you expect to gain?
+Three tasks hide one thing in the input and ask for it: a pass key, a longer number, one of 2,500 keys in a JSON object. Three are about a novel: multiple choice, a short answer, a summary. The last asks for, say, the third largest number in a long list. Guess which ones gain.
 
 <TaskGains />
 
-Nearly everything comes from the first three: 97% of the gain, by our arithmetic, for either model. On the other four, Mistral averages 27.7 with InfLLM and 26.0 without. The lookup returns blocks that match the question, and “summarize this” matches no passage in particular.<Side>That cause is our reading. The scale hides something too: short answers and summaries are scored by the words they share with a reference, where [GPT-4 got only 22 and 15](https://github.com/OpenBMB/InfiniteBench#evaluation-result). A sliding window does worse on these four, 23.2 for Mistral, so the memory does help a little.</Side>
+With Mistral, the three hidden things bring 97% of the average gain. With Llama-3, two of them bring 98%, and the JSON key gets no better. On the other four Mistral averages 27.7 with InfLLM and 26.0 alone, probably because a lookup returns blocks that match a query, and “summarize this” matches no passage in particular.<Side>A sliding window averages 23.2, so the memory does help a little. Short answers and summaries are scored by the words they share with a reference, where [GPT-4 got only 22 and 15](https://github.com/OpenBMB/InfiniteBench#evaluation-result).</Side>
 
-The first two tasks are also easier than they look. Their haystack is a single line, “The grass is green. The sky is blue. …”, [repeated 5,220 times](https://github.com/OpenBMB/InfiniteBench/blob/main/data/construct_synthetic_dataset.py), so anything else stands out. The paper's longest test, a pass key found every time in 1,024,000 tokens, is the first task again. And SelfExtend, which reuses positions and reads the whole input, scores 100 on both.
+The first two tasks are easier than they look. Their haystack is one line, “The grass is green. The sky is blue. …”, [repeated 5,220 times](https://github.com/OpenBMB/InfiniteBench/blob/main/data/construct_synthetic_dataset.py), and anything else stands out. SelfExtend, which squeezes positions and reads everything, gets 100 on both.
 
-That leaves the third, where every entry looks like every other. SelfExtend gets 16 there with Mistral and InfLLM gets 97. With Llama-3, InfLLM gets 5. That run loaded 32 blocks instead of 96, but the Llama-3 retrained on long text gets 56 with the same 32. A search that borrows the model's attention is only as good as that attention.
+In the JSON object every entry looks like every other. There SelfExtend gets 16 with Mistral, and InfLLM 97. Why does InfLLM then fail with Llama-3? It loaded 32 blocks instead of 96, but Mistral still gets about 96 with 32 (Figure 2b). The authors met the same failure with Vicuna, and blame that model's hidden vectors for not telling the right entry from the noise. The Llama-3 trained on longer text gets 56 from the same 32 blocks, which fits that account, and 23 when it reads everything.
 
-## What came after
+## What later tests found
 
-In 2025 some of the same authors published [InfLLM-V2](https://arxiv.org/abs/2509.24663), which keeps the lookup and gives up on doing it without training. Their Table 1 runs the original again, on an 8-billion-parameter model that can read 32,000 tokens by itself:
+Two later papers ran InfLLM again, with less success. On [one group's](https://arxiv.org/abs/2406.14909) retrieval test, Llama-3 with InfLLM found 65% of the facts in 4,000 tokens and 37% in 16,000. With full attention it found at least 97%.
 
-| Hidden sentence, 32,000 tokens | Full attention | InfLLM | InfLLM-V2 |
+The other test is in [InfLLM-V2](https://arxiv.org/abs/2509.24663), by some of the same authors. Its 8-billion-parameter model can read 32,000 tokens by itself:
+
+| Score at 32,000 tokens | Full attention | InfLLM | InfLLM-V2 |
 | --- | --- | --- | --- |
-| In the repeated line about grass | 100 | 98 | 100 |
-| In essays | 100 | 6 | 100 |
-| All 13 tasks, average | 84 | 28 | 83 |
+| Sentence hidden in the line about grass | 100 | 98 | 100 |
+| Sentence hidden in essays | 100 | 6 | 100 |
+| Average of all 13 tasks | 84 | 28 | 83 |
 
-The first two rows hide the same kind of sentence, and only the text around it differs.<Side>The names are SG1 and SG2 in the paper, `niah_single_1` and `niah_single_2` in [RULER](https://github.com/NVIDIA/RULER/blob/main/scripts/synthetic.yaml). The paper doesn't give InfLLM's settings, only that all methods read equally little.</Side> Attention that was never trained to pick blocks finds what stands out in filler and loses it in prose.
+Only the text around the sentence differs between the first two rows.<Side>`niah_single_1` and `niah_single_2` in [RULER](https://github.com/NVIDIA/RULER/blob/main/scripts/synthetic.yaml).</Side> Why InfLLM loses it in essays isn't known, and the paper doesn't give its settings. MInference isn't trained either and averages 73. And in the first paper, Mistral with InfLLM picked the right one of several real paragraphs 87% of the time, as often as when it read them all.
 
-V2 labels blocks with averages of their keys, much like the runner-up in the first paper. What changed is the model, which was trained on 5 billion more tokens with the lookup in place. It reads about 6,000 tokens a step.
-
-Two of the first paper's questions stay open in V2: whether blocks should follow the boundaries of the text, since the best size depended on the task, and whether the stored keys and values can be [quantized](/ml/serving-systems/quantization). Nor does either paper say how a few sample keys compare with [Quest's bound](/ml/serving-systems/sparsity-notes) on every key in a page.
+V2 itself labels blocks of 64 tokens with averages of their keys, and trains the model on 5 billion more tokens with the lookup in place. Cutting blocks at the text's own boundaries, which the first paper left for later, isn't part of it.
