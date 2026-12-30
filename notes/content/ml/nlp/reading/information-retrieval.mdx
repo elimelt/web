@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "A small word search over 5,183 scientific abstracts, built up to BM25, and the vector search that finds what it misses. Why each fails where it does, how to fuse the two, and how a ranking is scored."
+description: "Word search with an inverted index and BM25, vector search with an encoder, and reciprocal rank fusion of the two, measured on 300 claims against 5,183 scientific abstracts. Also the claims on which each search fails, and the measures of a ranking, from recall to nDCG."
 sources:
   - title: Jurafsky & Martin, Speech and Language Processing (3rd ed. draft)
     url: https://web.stanford.edu/~jurafsky/slp3/
@@ -58,47 +58,51 @@ sources:
     type: paper
 ---
 
-A claim says *Bcl2*. The abstract that settles it says *BCL-2*. A search that matches words cuts text into runs of letters and digits, so one is the word *bcl2* and the other the two words *bcl* and *2*. Out of 5,183 abstracts the right one comes 74th. Type the hyphen, and it comes second.
+Searching 5,183 scientific abstracts for the evidence behind 300 claims, BM25, which scores the words that a query and a document share, reaches an [nDCG@10](#ndcg-and-mrr) of 0.680. A small neural encoder that compares vectors reaches 0.645. Combining the two rankings gives 0.719, because they fail on different claims. The best possible score is 1.
 
-<ClaimSearch id="claim" />
+The claims come from [SciFact](https://aclanthology.org/2020.emnlp-main.609/). Experts wrote them from sentences in papers, and some were then changed to be false, such as *Statins increase blood cholesterol* below. An abstract counts as right when the sentence behind the claim cites it, whether or not it answers the claim. For 112 of the 300, no cited abstract does.
 
-Each bar adds up what the words of the claim <Key c="orange">earned</Key> an abstract. For *Bcl2* the right one earns nothing, since a word index gives no credit for coming close. With <Try on="claim" do="tumors>leukemia">*leukemia* for *tumors*</Try> it comes ninth, and with <Try on="claim" do="Bcl2>BCL-2;tumors>leukemia">both changes</Try> first.
+<span id="thirty-lines-of-search"></span>
 
-That was cheating, because you copied from the right abstract.<Side>Query expansion guesses at such words, from synonyms or from the first few results.</Side> There are honest ways to do better: tidy the words up before they are filed, add them up more cleverly, or match something other than words.
+## Inverted index
 
-## Thirty lines of search
-
-A search engine reads all the abstracts once, in advance, and turns them inside out: for each word, a list of the abstracts that contain it and how often each one does. This is an **inverted index**, called `lists` below.
+A search engine reads all documents once, in advance, and builds an **inverted index**, called `lists` in the code: for each word, the documents that contain it and how often each one does.
 
 <Listing id="code" file="information-retrieval-experiments/search.py" name="search.py, tested on all 300 claims" />
 
-<Try on="code" do="23-30">A search</Try> reads only the lists of its own words. Leave out 33 small ones such as *of* and *the*, as the searches on this page do, and the claim about *Bcl2* takes 2,294 entries out of 512,831. Then 3,312 of the abstracts are never looked at.
+<Try on="code" do="23-30">A search</Try> reads only the lists of its own words. If 33 stop words such as *of* and *the* are left out, as in all searches below, the *Bcl2* claim needs 2,294 of the 512,831 entries, and 3,312 abstracts are never scored.
 
-<Try on="code" do="26">`rarity`</Try> decides what a match is worth. *Bcl2* is in 7 abstracts and *important* in 977, so finding the first says far more about which abstract you want.<Side>Its usual name is inverse document frequency, idf. `df` is the number of documents with the word.</Side>
+<Try on="code" do="26">`rarity`</Try> is the inverse document frequency (idf), which weights each match. *Bcl2* is in 7 abstracts and *important* in 977, which makes a match on *Bcl2* far more informative.<Side>`df` is the number of documents with the word.</Side>
 
-Besides dropping those 33, the searches on this page have <Try on="code" do="6-7">`words`</Try> cut endings, so that *tumors* finds *tumor*. As printed, the listing puts the right abstract for *Bcl2* 232nd, not 74th. Over 300 claims, the two changes raise the score from 0.661 to 0.680. The score is [nDCG@10](#ndcg-and-mrr), which is 1 when every right abstract is on top.
+### Word mismatch
 
-One more rule would rescue our claim: file *BCL-2* under *bcl2*, and so on wherever a hyphen joins letters to digits. The right abstract jumps to 2nd, but over all claims the score only reaches 0.684. Each such rule mends the one kind of mismatch that somebody thought of.
+The claim below says *Bcl2* and the cited abstract *BCL-2*, which the search splits into the two words *bcl* and *2*. The abstract ranks 74th.
 
-The claims come from [SciFact](https://aclanthology.org/2020.emnlp-main.609/). Experts wrote them from sentences in papers, and some were then turned round to be false, such as *Statins increase blood cholesterol* below.
+Each bar in the figure adds up what the words of the claim <Key c="orange">contribute</Key> to a score. The claim can be edited: with <Try on="claim" do="Bcl2>BCL-2">*BCL-2*</Try> the cited abstract ranks 2nd, with <Try on="claim" do="tumors>leukemia">*leukemia* for *tumors*</Try> 9th, and with <Try on="claim" do="Bcl2>BCL-2;tumors>leukemia">both changes</Try> first.<Side>Query expansion adds such words automatically, from synonyms or from the first few results.</Side>
 
-An abstract counts as right when the sentence behind the claim cites it, whether or not it answers the claim. For 112 of the 300 claims, no cited abstract does. That goes for five of the seven claims on this page, all but the ones about *Bcl2* and *vCJD*.
+<ClaimSearch id="claim" />
 
-## Ten mentions aren't ten times the evidence
+Some mismatches can be removed before indexing. Besides dropping stop words, the searches below have <Try on="code" do="6-7">`words`</Try> cut endings, and *tumors* matches *tumor*. The two changes raise the score from 0.661 to 0.680. As printed, the listing ranks the abstract for *Bcl2* 232nd.
 
-Suppose every mention counted in full. The best answer to our claim would be an abstract that says *Bcl2* nine times and none of its other words. Second would come one that says *tumor* 22 times.
+A rule that also indexes *BCL-2* as *bcl2*, joining letters and digits across a hyphen, moves this abstract to 2nd. Over all claims the score only reaches 0.684, since each such rule repairs one kind of mismatch.
 
-The first mention of a word tells you that the subject comes up. The tenth tells you little that you didn't know after nine. An early repair, **tf-idf**, multiplies the rarity by a logarithm of the count $n$:
+<span id="ten-mentions-arent-ten-times-the-evidence"></span>
+
+## Term frequency
+
+The first mention of a word says more about a document's subject than the tenth. If every mention counted in full, the *Bcl2* claim would rank an abstract first that says *Bcl2* nine times and no other word of the claim. One that says *tumor* 22 times would come second.
+
+**tf-idf** multiplies the rarity by a logarithm of the count $n$:
 
 $$
 (1 + \log_{10} n) \times \log_{10} \frac{N}{\mathit{df}}
 $$
 
-With $N$ documents in all, the second factor is the rarity. A hundred mentions now count as three.
+The second factor is the rarity among $N$ documents. A hundred mentions count as three.
 
-**BM25**, the function in the listing, uses <Try on="code" do="30">$n / (n + k_1)$</Try> instead. With $k_1 = 0.9$, the second mention adds 0.16 of the word's rarity and the tenth adds 0.008. A single mention already counts 0.53, and all together never reach 1. In an abstract of average length, two equally rare words said once each therefore beat one of them said a thousand times.
+**BM25**, the function in the listing, uses <Try on="code" do="30">$n / (n + k_1)$</Try> instead, which never reaches 1. With $k_1 = 0.9$, the first mention counts 0.53 of the word's rarity, the second adds 0.16 and the tenth 0.008. At average length, two equally rare words said once each score more than one of them said a thousand times.
 
-| How repeats count | nDCG@10 |
+| How repeats count, weighted by `rarity` | nDCG@10 |
 | --- | --- |
 | each in full | 0.490 |
 | once, however many | 0.649 |
@@ -106,59 +110,63 @@ With $N$ documents in all, the second factor is the rarity. A hundred mentions n
 | $n / (n + 0.9)$ | 0.667 |
 | the same, corrected for length | **0.680** |
 
-Every row weighs the words by the listing's `rarity`.
+<span id="long-abstracts"></span>
 
-## Long abstracts
+## Length normalization
 
-A long abstract has more room for any word, whatever it is about. Below, each line is an abstract drawn to its length, with a mark for each of the claim's words, taller for rarer ones. The <Key c="green">right one</Key> says *statins* once, and it is short.
-
-<LongAbstracts id="length" />
-
-With length ignored it comes 8th. Slide $b$ up until it comes first.
-
-At $b = 1$ a mention counts by the share of the text it takes up. The right abstract is half as long as the average, so its one *statins* is worth two in an average abstract. An abstract that repeats itself deserves that correction in full. One that is long because it says more doesn't, so $b$ is usually set in between.
-
-The other handle is $k_1$. At <Try on="length" do="0,0">0</Try> every word counts once and length stops mattering too. At <Try on="length" do="3,0">3, with $b$ back at 0</Try>, repeats are worth more: an abstract that says *statin* 13 times climbs to 5th, and the right one falls to 17th. With both handles, the weight of one word in one document is
+A long abstract has more room for any word. BM25 corrects for this with a parameter $b$. The weight of one word in one document is
 
 $$
 \text{rarity} \cdot \frac{n}{n + k_1 (1 - b + b L)}
 $$
 
-where $L$ is the length over the mean length, `size` in the listing. A document's score is the sum over the words of the query. Lucene, and with it Elasticsearch, starts at $k_1 = 1.2$ and $b = 0.75$. The other searches on this page use 0.9 and 0.4, the defaults of the research toolkit Pyserini.<Side>This is Lucene's form. Textbooks often add a factor $k_1 + 1$, which changes no ranking. A [comparison of eight variants](https://doi.org/10.1007/978-3-030-45442-5_4) found no significant difference.</Side>
+where $L$ is the length over the mean length, `size` in the listing. A document's score is the sum over the query's words.
 
-None of this rescues *Bcl2*. Turn the same two handles on that claim, and its abstract never gets above 41st.
+In the figure, each line is an abstract drawn to its length, and the marks are the claim's words, taller for rarer ones. The <Key c="green">cited abstract</Key> is short and says *statins* once. It ranks 8th when length is ignored ($b = 0$) and first at <Try on="length" do="1.2,1">$b = 1$</Try>.
 
-## When no word is shared
+<LongAbstracts id="length" />
 
-Another claim reads *0-dimensional biomaterials show inductive properties*. The right abstract is about nanoparticles and quantum dots, which are such materials. But it uses none of the claim's words, so its score is 0 under any weights.
+At $b = 1$ a mention counts by the share of the text it takes up. The cited abstract has half the average length, and its one *statins* counts as much as two in an average abstract. This suits an abstract that is long because it repeats itself. It is too strong for one that covers more, and $b$ is usually set in between.
 
-A trained encoder gets past this by turning each text into a vector, here 384 numbers. It learned from [a billion pairs](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) of texts that belong together, such as questions with their answers and paper titles with their abstracts, to give such pairs vectors that point the same way. [[ml/nlp/word-embeddings|Word embeddings]] do something like it for single words.
+At <Try on="length" do="0,0">$k_1 = 0$</Try> every word counts once and length has no effect. At <Try on="length" do="3,0">$k_1 = 3$ and $b = 0$</Try>, repeats count for more: an abstract that says *statin* 13 times rises to 5th, and the cited one falls to 17th.
 
-Rank the abstracts by the inner product of their vector with the claim's, and this one comes 5th. This is cheap because the abstracts' vectors are computed before anybody asks anything. For the same reason, each has to sum up its abstract without knowing the question. The alternatives let the two texts meet earlier:
+Lucene, and with it Elasticsearch, has defaults of $k_1 = 1.2$ and $b = 0.75$. The other searches here use 0.9 and 0.4, the defaults of the research toolkit Pyserini.<Side>This is Lucene's form. Textbooks often add a factor $k_1 + 1$, which changes no ranking. A [comparison of eight variants](https://doi.org/10.1007/978-3-030-45442-5_4) found no significant difference.</Side>
+
+Neither parameter repairs a word mismatch: over the range of both sliders, the abstract for *Bcl2* never ranks above 41st.
+
+<span id="when-no-word-is-shared"></span>
+
+## Dense retrieval
+
+The claim *0-dimensional biomaterials show inductive properties* cites an abstract about nanoparticles and quantum dots, which are such materials. The abstract has none of the claim's words, and BM25 scores it 0 under any weights.
+
+Dense retrieval compares vectors instead of words. The encoder here turns each text into 384 numbers. It was trained on [a billion pairs](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) of related texts, such as questions with answers and paper titles with abstracts, to give the two texts of a pair vectors that point the same way. [[ml/nlp/word-embeddings|Word embeddings]] do something similar for single words.
+
+By the inner product with the claim's vector, the abstract on quantum dots ranks 5th. The abstracts' vectors are computed in advance, which keeps the search fast, but each summarizes its abstract without the query. Other architectures compare the two texts earlier:
 
 <Meeting />
 
-A single encoder that reads the claim and the abstract together, a **cross-encoder**, can weigh every word of one against every word of the other. But nothing can be prepared for it, so it would have to run 5,183 times for each claim. In practice it reorders the top of a cheaper search.
+Two separate encoders are also called [[ml/recommender-systems/two-tower-retrieval|two towers]]. Over millions of texts, they are searched through [[ml/recommender-systems/retrieval-and-ranking#approximate-retrieval-with-an-inverted-file|an approximate index]].
 
-[Nogueira and Cho](https://arxiv.org/abs/1901.04085) had BERT reorder the first 1,000 passages of a BM25 search on MS MARCO, and [MRR@10](#ndcg-and-mrr) went from 0.167 to 0.365.
+[ColBERT](https://arxiv.org/abs/2004.12832), the middle drawing, compares token by token and stores a vector for every token. [SPLADE](https://arxiv.org/abs/2107.05720) uses a network to choose the words a text is indexed under, including some the text never uses, and then searches an ordinary inverted index.
 
-The middle drawing is [ColBERT](https://arxiv.org/abs/2004.12832), which pays for its finer matches with a vector for every token. [SPLADE](https://arxiv.org/abs/2107.05720) uses a network to choose the words a text is filed under, including some the text never uses, and then searches an ordinary inverted index.
+A **cross-encoder** reads both texts together and can weigh every word of one against every word of the other. Nothing can be computed in advance, and it would run 5,183 times per claim. In practice it reorders the first results of a faster search. [Nogueira and Cho](https://arxiv.org/abs/1901.04085) had BERT reorder the first 1,000 passages of a BM25 search on MS MARCO, and [MRR@10](#ndcg-and-mrr) went from 0.167 to 0.365.
 
-Two separate encoders are also called [[ml/recommender-systems/two-tower-retrieval|two towers]]. For millions of texts, their search goes through [[ml/recommender-systems/retrieval-and-ranking#approximate-retrieval-with-an-inverted-file|an approximate index]].
+<span id="when-to-trust-the-words"></span>
 
-## When to trust the words
+## Where word and vector search fail
 
-By now vectors may sound like the better search. For each of these claims, which would you trust?
+For four claims, the figure gives the rank of the cited abstract in both searches.
 
 <WhichSearch id="which" />
 
-The abstract on disease control names *onchocerciasis* once, in a list of five. No other abstract has the word, so that is all the index needs. In the vector, everything else drowns the name: the sentence that has it would rank 30th by itself, and the whole abstract comes 508th. It never mentions *ivermectin*, so a low rank may be fair.
+*Onchocerciasis*, in the second claim, occurs in one abstract only, once in a list of five, and the word search ranks that abstract first. In the vector of the whole abstract the name has little weight: the sentence that has it would rank 30th by itself, and the abstract ranks 508th. It never mentions *ivermectin*, so a low rank may be fair.
 
-*vCJD* was missed for a different reason. This encoder reads the first 256 [[ml/nlp/reading/tokenization|word pieces]] of a text, and 71% of the abstracts are longer. Give each stretch of a long abstract its own vector, and *vCJD* rises from 147th to 11th. *Onchocerciasis*, which the encoder had read all along, falls to 713th, because other abstracts now get several tries each.<Side>Over all claims, stretches add 0.010 to the score (−0.009 to 0.028), which could be chance.</Side>
+Vectors rank the *vCJD* abstract 147th because this encoder reads only the first 256 [[ml/nlp/reading/tokenization|word pieces]] of a text, and 71% of the abstracts are longer. With one vector for each stretch of a long abstract, it rises to 11th. The name *onchocerciasis* was within the first 256 already, and its abstract falls to 713th, because others now have several vectors that can match.<Side>Over all claims, stretches add 0.010 to the score (−0.009 to 0.028), which could be chance.</Side>
 
-A rare name doesn't always favour the word search. For the claim about *Bcl2*, vectors put the right abstract 1st, hyphen and all. The 88 claims with a name such as *MDA5* or *SHP-2* show no extra lead for words, but they are too few to be sure.
+A rare name doesn't always favour the word search: for *Bcl2*, vectors rank the cited abstract first despite the hyphen. The 88 claims with a name such as *MDA5* or *SHP-2* show no extra lead for words, but they are too few to be sure.
 
-The clearer pattern is in how many of the claim's words the right abstract uses. The 300 claims have 339 right abstracts between them:
+The share of the claim's words that the right abstract uses is a clearer predictor. The 300 claims have 339 right abstracts. *Found* means in the first ten:
 
 | Claim's words in the right abstract | Abstracts | Found by <Key c="orange">words</Key> | Found by <Key c="blue">vectors</Key> |
 | --- | --- | --- | --- |
@@ -166,24 +174,11 @@ The clearer pattern is in how many of the claim's words the right abstract uses.
 | half to four fifths | 139 | **94%** | 88% |
 | more | 77 | **100%** | 94% |
 
-*Found* means in the first ten.
+<span id="two-rankings-beat-either"></span>
 
-## Two rankings beat either
+## Reciprocal rank fusion
 
-The two searches miss different things, so use both. Their scores are on different scales, so [reciprocal rank fusion](https://doi.org/10.1145/1571941.1572114) looks only at ranks. Each list gives a document $1/(60 + \text{rank})$, and the two are added.
-
-For the 277 claims with a single right abstract, count where it is in the first ten:
-
-| In the first ten | Claims | After fusion too |
-| --- | --- | --- |
-| of both lists | 203 | 203 |
-| of words only | 23 | 20 |
-| of vectors only | 15 | 8 |
-| of neither | 36 | 6 |
-
-Fusion rewards agreement, and the two searches agree far more often on what is right. Of the right abstracts in the first ten by words, 90% are also in the first ten by vectors, and of the wrong ones 28%. So the fused list finds 237 of the 277, where words find 226 and vectors 218.
-
-Fusion also loses ten that one search alone had found, and gains six that neither had. The ivermectin abstract, 1st by words and 508th by vectors, only slips to 8th.
+The two searches score on different scales. [Reciprocal rank fusion](https://doi.org/10.1145/1571941.1572114) combines them by rank alone: each list gives a document $1/(60 + \text{rank})$, and the two are added.
 
 | All 300 claims | nDCG@10 | 95% interval | Recall@100 |
 | --- | --- | --- | --- |
@@ -193,11 +188,24 @@ Fusion also loses ten that one search alone had found, and gains six that neithe
 
 Claim by claim, fusion gains 0.039 over words (0.016 to 0.061). The difference between words and vectors could be chance.
 
-Much depends on what an encoder was trained on. This one learned partly from S2ORC, the collection behind SciFact, so it may have met some of these abstracts before. [DPR](https://arxiv.org/abs/2004.04906) learned from questions and Wikipedia passages. On the same claims, the BEIR benchmark [measured](https://arxiv.org/abs/2104.08663) DPR at 0.318 and BM25 at 0.665.
+Fusion favours documents that both lists rank high, and the searches agree far more often on right abstracts. Of the right ones in the first ten by words, 90% are also in the first ten by vectors, against 28% of the wrong ones. For the 277 claims with a single right abstract:
 
-## Scoring a ranking
+| In the first ten | Claims | After fusion too |
+| --- | --- | --- |
+| of both lists | 203 | 203 |
+| of words only | 23 | 20 |
+| of vectors only | 15 | 8 |
+| of neither | 36 | 6 |
 
-People first mark which documents are right, or *relevant*, for each query. In a large collection they judge only what some search ranked high, and the rest counts as wrong. In the examples, a query has two right documents, ranked 1st and 3rd.
+The fused list finds 237 of the 277, words 226 and vectors 218. Fusion loses ten that one search alone had found, and gains six that neither had. The *onchocerciasis* abstract, 1st by words and 508th by vectors, comes 8th.
+
+The result for vectors depends on the encoder's training data. This one learned partly from S2ORC, the collection behind SciFact, and may have been trained on some of these abstracts. [DPR](https://arxiv.org/abs/2004.04906) learned from questions and Wikipedia passages, and [scores 0.318](https://arxiv.org/abs/2104.08663) on the same claims in the BEIR benchmark, against 0.665 for BM25.
+
+<span id="scoring-a-ranking"></span>
+
+## Evaluation measures
+
+People first mark which documents are right, or *relevant*, for each query. In a large collection they judge only those that some search ranked high, and the rest count as wrong. In the examples, a query has two right documents, ranked 1st and 3rd.
 
 | Measure | What it is | Example |
 | --- | --- | --- |
@@ -207,9 +215,9 @@ People first mark which documents are right, or *relevant*, for each query. In a
 | MAP | the mean of that over many queries | |
 | Interpolated precision | at a level of recall, the best precision there or beyond | at 1: 2/3 |
 
-Average precision gives 0 for a right document that never shows up. With the second one missing, the example falls to 0.5.
+Average precision counts 0 for a right document that is missing from the list. Without the second one, the example falls to 0.5.
 
-If a search only picks candidates for a slower model, look at recall. What isn't among its first 100 or 1,000 can't be put right afterwards.
+For a search that only picks candidates for a slower model, recall matters most, because the model never sees a document missing from the first 100 or 1,000.
 
 ### nDCG and MRR
 
@@ -222,7 +230,7 @@ $$
 \end{aligned}
 $$
 
-The example has $1 + 1/\log_2 4 = 1.5$, and the best order $1 + 1/\log_2 3 = 1.63$, so it scores 0.92. The gain can be a grade instead of 0 or 1, which none of the measures above allow.
+The example has $1 + 1/\log_2 4 = 1.5$, and the best order $1 + 1/\log_2 3 = 1.63$, which gives 0.92. The gain can be a grade instead of 0 or 1, which none of the measures above allow.
 
 **MRR** is the mean of one over the rank of the first right document, 1 in the example. It suits questions with one answer.
 
@@ -239,7 +247,7 @@ The example has $1 + 1/\log_2 4 = 1.5$, and the best order $1 + 1/\log_2 3 = 1.6
 
 **Timings**, single runs from November 2026 on a cloud machine with 4 virtual CPUs (Xeon, 2.30 GHz) and no GPU: encoding all abstracts took 96 s and building the word index 0.76 s. Per claim, the encoder took 3.1 ms and its 5,183 products 0.05 ms, the word search 1.0 ms.
 
-**The page** carries the lists of 141 words, enough to rank any query made of them exactly. The ranks of the four claims to bet on are recorded.
+**The page** carries the lists of 141 words, enough to rank any query made of them exactly. The ranks of the four claims in the comparison figure are recorded.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/nlp/reading/information-retrieval-experiments)
 
