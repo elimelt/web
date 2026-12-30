@@ -76,4 +76,4 @@ export function serve(answers: readonly number[], seats: number, rule: Rule, ms:
 }
 
 /** The name replay.py gives a rule. */
-export const nameOf = ({ join, leave }: Rule): string => (join ? (leave ? "both" : "join") : leave ? "leave" : "printed");
+export const nameOf = ({ join, leave }: Rule): "printed" | "join" | "leave" | "both" => (join ? (leave ? "both" : "join") : leave ? "leave" : "printed");

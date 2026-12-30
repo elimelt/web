@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import data from "./data.json" with { type: "json" };
 import { nameOf, serve, type Rule } from "./model.ts";
-import { SEATS, SECONDS, chartHtml } from "./render.ts";
+import { SEATS, SECONDS, SERVED, chartHtml } from "./render.ts";
 
 const replayed: Record<string, number[]> = JSON.parse(readFileSync(new URL("./replayed.json", import.meta.url), "utf8"));
 const RULES: Rule[] = [false, true].flatMap((join) => [false, true].map((leave) => ({ join, leave })));
@@ -44,6 +44,21 @@ test("two seats, answers of 4, 8 and 4 tokens", () => {
 });
 
 test("the picture has requests for all of its two minutes", () => {
-  for (const seats of SEATS) for (const rule of RULES) assert.ok(serve(data.answers, seats, rule, data.ms, SECONDS).seconds >= SECONDS);
+  for (const seats of SEATS) for (const rule of RULES) assert.ok(serve(data.answers, seats, rule, data.ms, SERVED).seconds >= SERVED);
   assert.match(chartHtml({ join: true, leave: true }, 64), /100%/);
+});
+
+test("every batch in the picture that waits has its longest answer marked, the one that runs over the edge too", () => {
+  for (const seats of SEATS) {
+    const { stays } = serve(data.answers, seats, { join: false, leave: false }, data.ms, SERVED);
+    const drawn = stays.filter((s) => s.from < SECONDS);
+    for (let i = 0; i < drawn.length; i += seats) assert.ok(drawn.slice(i, i + seats).some((s) => s.last), `${seats} seats, request ${i}`);
+  }
+});
+
+test("joining alone changes nothing, and the figure says so", () => {
+  const paths = (html: string) => html.match(/ d="[^"]*"/g);
+  const join = chartHtml({ join: true, leave: false }, 64);
+  assert.deepEqual(paths(join), paths(chartHtml({ join: false, leave: false }, 64)));
+  assert.match(join, /No change/);
 });

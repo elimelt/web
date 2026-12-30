@@ -11,7 +11,10 @@ inference trace 2023 (conversations) and Splitwise's profiling table.
 A pass is priced in two ways. "h100" is the median time Splitwise measured for
 Llama-2-70B on four H100s at each batch size (512-token prompts), with straight
 lines between. "cpu" is cost_model.json: this folder's own timings of a small
-model, plus 3.1 us for every token of context. Reading prompts is not priced.
+model, plus 3.1 us for every token of context. The runs count writing only.
+Reading prompts is added apart, under "prompts": Splitwise's median time for one
+prompt by its length, with straight lines between, for every request of the
+trace, read one at a time while nobody writes. No prompt was timed on the CPU.
 All requests are queued at the start, in the order of the trace, and counting
 stops at the pass that begins with nobody left waiting. The whole trace goes
 through count(), which jumps from one finished answer to the next. It is
@@ -157,6 +160,34 @@ def h100(rows):
     return {b: st.median(v) for b, v in by_batch.items()}
 
 
+def reading(rows, pairs):
+    """Seconds to read every prompt of the trace, one at a time."""
+    by_length = defaultdict(list)
+    for r in rows:
+        if (r["model"], r["hardware"], r["tensor_parallel"], r["batch_size"]) == ("llama2-70b", "h100-80gb", "4", "1"):
+            by_length[int(r["prompt_size"])].append(float(r["prompt_time"]) / 1e3)
+    points = sorted((p, st.median(v)) for p, v in by_length.items())
+
+    def one(p):
+        if p >= points[-1][0]:
+            return points[-1][1] * p / points[-1][0]
+        for (a, x), (b, y) in zip(points, points[1:]):
+            if p < b:
+                return x + (y - x) * max(0, p - a) / (b - a)
+
+    return sum(one(p) for p, _ in pairs)
+
+
+def with_prompts(pairs, seconds, points, runs):
+    """Rates once the prompts are read too: every token written brings its share of the reading."""
+    share = seconds / sum(d for _, d in pairs)
+    full = {b: dict(pass_ms=1e3 * t, tokens_per_s=b / t, pass_ms_with_prompts=1e3 * (t + b * share),
+                    tokens_per_s_with_prompts=b / (t + b * share)) for b, t in sorted(points.items())}
+    return dict(mean_ms=1e3 * seconds / len(pairs), full_batch=full,
+                runs={k: 1 / (1 / r["h100_tokens_per_s"] + share) for k, r in runs.items()},
+                seat_free_every_s={b: t * sum(d for _, d in pairs) / len(pairs) / b for b, t in sorted(points.items())})
+
+
 def fits(pairs, slots):
     """Requests that fit in `slots` tokens of cache: by the time each spends there, and by plain means."""
     n = len(pairs)
@@ -164,6 +195,7 @@ def fits(pairs, slots):
     p = sum(q for q, _ in pairs) / n
     held = sum(q * a + a * a / 2 for q, a in pairs) / n
     return dict(weighted=d * slots / held, plain=slots / (p + d / 2), mean_context=held / d,
+                mean_prompt=p, mean_prompt_in_batch=sum(q * a for q, a in pairs) / n / d,
                 mean_answer=d, mean_answer_in_batch=sum(a * a for _, a in pairs) / n / d)
 
 
@@ -203,6 +235,23 @@ def check():
         loop(deleted)(queue, 2, step)
         spans[name] = [ends[i] for i in range(3)]
     assert spans == dict(printed=[4, 8, 12], join=[4, 8, 12], leave=[4, 8, 12], both=[4, 8, 8]), spans
+    # Nobody waits at first: answers of 10 tokens, then 5 for a request that comes during pass 1. Only joining helps it.
+    ends = {}
+    for name, deleted in VARIANTS.items():
+        queue, clock = deque([Request(0, 10, 10)]), 0
+
+        def step(batch):
+            nonlocal clock
+            clock += 1
+            for r in batch:
+                r.left -= 1
+                r.done = r.left <= 0
+                if r.id == 1 and r.left == 0:
+                    ends[name] = clock
+            if clock == 1:
+                queue.append(Request(1, 10, 5))
+        loop(deleted)(queue, 2, step)
+    assert ends == dict(printed=15, join=6, leave=15, both=6), ends
     r = run(loop(()), pairs, 2, [one])
     assert (r["passes"], r["tokens"], r["computed"]) == (8, 12, 16), r
     # The lecture's example: prompts of 1K, answers uniform on 0 to 4K, 512K tokens of cache.
@@ -213,7 +262,8 @@ def check():
 
 def main(work, through_loop=False):
     pairs = [(int(r["ContextTokens"]), int(r["GeneratedTokens"])) for r in fetch("trace", work)]
-    points = h100(fetch("perf", work))
+    rows = fetch("perf", work)
+    points = h100(rows)
     cm = json.loads((HERE / "cost_model.json").read_text())
     dense, k = cm["dense_s"], cm["k_s_per_token"]
     table = between(points)
@@ -231,6 +281,7 @@ def main(work, through_loop=False):
                 h100_tokens_per_s=r["tokens"] / r["seconds"][0], cpu_tokens_per_s=r["tokens"] / r["seconds"][1],
                 h100_pass_ms=1e3 * r["seconds"][0] / r["passes"], cpu_pass_ms=1e3 * r["seconds"][1] / r["passes"])
             print(seats, name, {a: round(b, 3) for a, b in out["runs"][f"{seats} {name}"].items()}, flush=True)
+    out["prompts"] = with_prompts(pairs, reading(rows, pairs), points, out["runs"])
     f = out["fits"] = fits(pairs, SLOTS)
     per_request = f["mean_context"] * KV_B
     out["floor"] = dict(request_bytes=per_request, requests_equal_to_weights=WEIGHTS_B / per_request,
@@ -238,7 +289,7 @@ def main(work, through_loop=False):
                         full_ms=1e3 * (WEIGHTS_B + SLOTS * KV_B) / HBM)
     out["cpu_context_ms_per_request"] = 1e3 * k * f["mean_context"]
     out["max_answer"] = max(d for _, d in pairs)
-    print(json.dumps({a: out[a] for a in ("fits", "floor", "cpu_context_ms_per_request", "h100_ms", "max_answer")}, indent=1))
+    print(json.dumps({a: out[a] for a in ("prompts", "fits", "floor", "cpu_context_ms_per_request", "h100_ms", "max_answer")}, indent=1))
     (HERE / "replay.json").write_text(json.dumps(out, indent=1) + "\n")
 
     figure(pairs, table, out["runs"])

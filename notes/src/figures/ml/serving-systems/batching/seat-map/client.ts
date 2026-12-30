@@ -13,7 +13,10 @@ define("seat-map", (root) => {
     const indent = /^ */.exec(first?.textContent ?? "")![0];
     if (!first || !indent) continue;
     first.textContent = first.textContent!.slice(indent.length);
-    l.prepend(indent);
+    const space = document.createElement("span");
+    space.className = "sm-in";
+    space.textContent = indent;
+    l.prepend(space);
   }
   const chart = part(root, "chart");
   const rule: Rule = { join: false, leave: false };
