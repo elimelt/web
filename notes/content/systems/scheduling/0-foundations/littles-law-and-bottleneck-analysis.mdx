@@ -10,7 +10,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Why the number of requests inside equals their arrival rate times their stay, and how the same count around the workers gives a system's highest throughput and shortest response time. The limits are set against a measured two-stage server."
+description: "Little's law, L = λW, and the bounds that it places on throughput and response time with a fixed number of workers and clients, compared with a measured two-stage server."
 sources:
   - title: "Little (1961), A proof for the queuing formula L = λW"
     url: https://doi.org/10.1287/opre.9.3.383
@@ -35,81 +35,101 @@ sources:
     type: paper
 ---
 
-A design document promises 20,000 requests a second from 100 threads. Each request keeps one thread for 50 ms on average. You can turn it down without asking what the requests do: a thread that spends 50 ms on each finishes 20 a second, and a hundred of them finish 2,000.
-
-The same arithmetic holds for anything that requests enter and leave. Below, eight requests are watched for 20 ms, and each square is one request being inside for one millisecond. The squares are counted twice: along the rows, one request at a time, and down the columns, one millisecond at a time. Move the bars, or pull at their ends. Can you make the two counts differ?
-
-<Area id="area" />
-
-As long as every request is gone when the watching stops, you can't. <Try on="area" do="burst">Let all eight arrive together</Try>, and each square falls straight down in its own column. The pile is eight high where it was three, but it is gone sooner, and there are still 36 squares in it. By rows that is the number of requests times their mean stay. By columns it is 20 ms times the mean number inside, which is therefore still 1.8.
-
-Divide both by the time watched. If $\lambda$ requests arrive per second and stay $W$ seconds on average, then the average number inside is
+A pool of 100 threads can complete at most 2,000 requests per second if each request holds a thread for 50 ms on average, because one thread completes 20 per second. This bound is an instance of **Little's law**: the mean number of requests in a system, $L$, equals their arrival rate $\lambda$ times the mean time $W$ that each one stays.
 
 $$
 L = \lambda W
 $$
 
-This is [Little's law](https://doi.org/10.1287/opre.9.3.383), proved in 1961. The drawing never asked how many workers there were, who was served first or how evenly the requests came, so the law holds whatever the answers are.<Side>The drawing proves it for a stretch of time that starts and ends with nobody inside. The theorem covers a stream that never empties, as long as the arrival rate and the mean stay [settle on finite values](https://doi.org/10.1287/opre.22.2.417).</Side> On average the design has 20,000 × 0.05 = 1,000 threads busy, so it needs more than that: exactly 1,000 would do only if none of them were ever idle.
+A target of 20,000 requests per second would keep 20,000 × 0.05 = 1,000 threads busy on average. The pool would have to be larger, because with exactly 1,000 no thread could ever be idle.
+
+## Derivation by counting request time twice
+
+The figure shows eight requests over 20 ms. Each square is one request inside the system for one millisecond.
+
+- By rows, the squares add up to the number of requests times their mean stay: 8 × 4.5 = 36.
+- By columns, they add up to the window's length times the mean number inside: 20 × 1.8 = 36.
+
+Drag a bar to move a request, or its right end to change its stay.
+
+<Area id="area" />
+
+The two totals are equal whenever every request has left by the end of the window. If <Try on="area" do="burst">all eight arrive together</Try>, the number inside peaks at eight instead of three and returns to zero sooner, and the total is still 36.
+
+Dividing both totals by the length of the window gives $L = \lambda W$, which [Little proved](https://doi.org/10.1287/opre.9.3.383) in 1961. The argument does not depend on the number of workers, the service order or the arrival pattern.<Side>The figure covers a window that starts and ends empty. The law also holds for a system that never empties, if the arrival rate and the mean stay [converge to finite values](https://doi.org/10.1287/opre.22.2.417).</Side>
 
 ## Mean latency without timing a request
 
-The counter below, from a small test server, counts both ways. <Try on="code" do="51">Whenever the number inside changes</Try>, it multiplies the old number by the time it lasted and adds that to the columns' total. <Try on="code" do="71">When a request leaves</Try>, it adds that request's stay to the rows' total.
+The counter below, from a small test server, records both totals. <Try on="code" do="51">Whenever the number inside changes</Try>, it adds the old number times its duration to `area`, the total by columns. <Try on="code" do="71">When a request leaves</Try>, it adds that request's stay to `resid`, the total by rows.
 
 <Listing id="code" file="littles-law-lab/server/main.go" lines="50-74" name="The test server's counter" />
 
-The columns' total never times a request, and it still gives the mean stay: divide the average number inside by the rate at which requests come through. A pool that has 12 connections in use on average, at 800 queries a second, lends each one out for 12 / 800 of a second, which is 15 ms.
+The mean stay therefore follows without timing any request: divide the mean number inside by the request rate. If a pool has 12 connections in use on average at 800 queries per second, each query holds one for 12 / 800 s = 15 ms on average.
 
-## Requests that are still inside
+<span id="requests-that-are-still-inside"></span>
 
-The two totals can differ when a request is still inside as the watching starts or stops. <Try on="area" do="late">Let H arrive late</Try>: the rows still make 36, but three of the squares come after the watching stopped, and the columns make 33.<Side>The two agree in any window if you cut the rows at its edges and [count whoever is inside at the start](https://people.cs.umass.edu/~emery/classes/cmpsci691st/readings/OS/Littles-Law-50-Years-Later.pdf) as an arrival (theorem LL.2).</Side> The longer you watch, the less such leftovers weigh, unless their number keeps growing.
+## Window edges and overload
 
-The test server puts each request through two stages. One CPU worker computes hashes for about 2 ms, and then an I/O worker, one of two or four, sleeps for about 5 ms. Over 6 s the edges hardly matter: in 84 runs at loads it could keep up with, the two totals were never more than about 3% apart.
+The totals differ if a request is inside when the window starts or ends. If <Try on="area" do="late">request H arrives late</Try>, the rows still add up to 36, but three squares fall after the window and the columns add up to 33.<Side>The totals agree in any window if the rows are cut at its edges and the requests inside at the start are [counted as arrivals](https://people.cs.umass.edu/~emery/classes/cmpsci691st/readings/OS/Littles-Law-50-Years-Later.pdf) (theorem LL.2).</Side> The difference matters less in a longer window, unless the number of unfinished requests keeps growing.
 
-Then, with two I/O workers, it was sent [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|more than it could finish]]. In one run 420 requests arrived each second, only 394 left, and those that left had stayed 356 ms. Which of the two rates gives the number inside?
+The test server has two stages. One CPU worker hashes for about 2 ms per request, and then one of two or four I/O workers sleeps for about 5 ms. In 84 runs of 6 s at loads that the server could sustain, the totals differed by at most about 3%.
 
-Arrivals times stay gives 149, and departures times stay gives 140. The counter's average was 150. To see why arrivals win, imagine leaving such a queue and looking back. Everybody who was ahead of you has gone, so the people still inside are the ones who came while you were there, and that is the arrival rate times your stay. The rate of departures misses the growth of the queue.<Side>This holds for a queue that is served in order. The server's nearly is: one I/O worker can finish before the other.</Side>
+With two I/O workers, it was then sent [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|more than it could finish]]. In one run 420 requests arrived per second, 394 left, and those that left had stayed 356 ms on average. The arrival rate times the mean stay is 149, and the departure rate times the mean stay is 140. The counter's mean was 150.
 
-## What a pool of workers can hold
+For a queue served in order, the arrival rate is the correct one. When a request leaves, every earlier request has left, so those still inside arrived during its stay. The departure rate omits the growth of the queue.<Side>The test server is served nearly in order: one I/O worker can finish before the other.</Side>
 
-You may draw the boundary where you like: around a server, around its queue alone, around a [[ml/serving-systems/batching|batch on a GPU]]. Here is a simulation of the test server with two I/O workers and four clients. A client sends a request, waits for the answer, thinks for about 10 ms and sends the next. The time spent with an I/O worker is piled up underneath. Add clients, and watch that pile and the rows above it.
+<span id="what-a-pool-of-workers-can-hold"></span>
+
+## Throughput limit of a worker pool
+
+Little's law applies to any part of a system: a server, its queue alone, or a [[ml/serving-systems/batching|batch on a GPU]]. The figure simulates the test server with two I/O workers and four clients. Each client sends a request, waits for the reply, thinks for about 10 ms and sends the next. The lower plot counts the requests with an I/O worker.
 
 <Boundary id="boundary" />
 
-Two workers hold two requests, so the pile stops at two. In one second it has room for 2,000 ms of work, and every request brings 5.14 ms. That is room for 389 requests, however many clients are asking.
+Two workers provide 2,000 ms of service in every second. Each request needs 5.14 ms of it, so throughput can't exceed 389 requests per second for any number of clients.
 
-In general, let a stage have $m$ workers and let $D$ be the time that a request needs from one of them, all its visits added up. Then the throughput $X$, the number of requests that get through per second, is limited by
+In general, let a stage have $m$ workers, and let its **service demand** $D$ be the total time that a request needs from one of them, over all its visits. The throughput $X$, in requests completed per second, is limited by
 
 $$
 X \le \frac{m}{D}
 $$
 
-Every stage sets such a ceiling, and the stage with the lowest one is the bottleneck. The CPU's is $1/2.14$ ms, or 467 a second. You find $D$ by reading Little's law backwards. A core that does nothing else, and is 45% busy while 300 requests a second pass through, has 0.45 of a request on it on average, which makes 1.5 ms each.
+The stage with the lowest limit is the **bottleneck**. The CPU's limit here is $1/2.14$ ms, or 467 per second, so the bottleneck is I/O.
 
-Where do the other clients go when the workers are full? With twelve of them, <Try on="boundary" do="12 2 stage">pile up the queue too</Try>. The workers hold 1.9 requests on average, and the stage with its queue holds 5.4. A request now spends 14.6 ms there, of which 5.1 are service.
+Little's law also gives $D$ from measurements. A core that does nothing else and is 45% busy at 300 requests per second holds 0.45 requests on average, which is 1.5 ms per request.
 
-## When the number of clients is fixed
+Requests that find all workers busy wait in the stage's queue. With <Try on="boundary" do="12 2 stage">twelve clients</Try>, the workers hold 1.9 requests on average, and the stage with its queue holds 5.4. A request spends 14.6 ms there, of which 5.1 ms are service.
 
-Widen the boundary to hold <Try on="boundary" do="12 2 all">the server and its clients</Try>. The pile is now flat, because a client is always either thinking or waiting for its answer. Between one request and its next, a client spends the response time $R$ and the think time $Z$, so Little's law says $N = X(R + Z)$ for $N$ clients. Turned around, this is the [response time law](https://doi.org/10.1145/356733.356735):
+<span id="when-the-number-of-clients-is-fixed"></span>
+
+## Closed systems and the response time law
+
+A boundary around <Try on="boundary" do="12 2 all">the server and its clients</Try> always contains all $N$ clients, because each one is either thinking or waiting for a reply. One round trip takes the response time $R$ plus the think time $Z$, so Little's law gives $N = X(R + Z)$. Solved for $R$, this is the [response time law](https://doi.org/10.1145/356733.356735):
 
 $$
 R = \frac{N}{X} - Z
 $$
 
-Once $X$ has reached its ceiling, one more client can only make everybody's response time longer, by the bottleneck's $D/m$. With two I/O workers that is 2.57 ms per client.
+Once $X$ has reached its limit, each added client increases the response time of all requests by the bottleneck's $D/m$. With two I/O workers that is 2.57 ms per client.
 
-A benchmark with a fixed number of connections works like this, and it can't overload the server for long, because [[systems/performance/tail-latency-percentiles#A clock that starts too late|a client that is waiting sends nothing]]. People who arrive on their own don't hold back, and at the same load they [wait longer](https://www.usenix.org/legacy/event/nsdi06/tech/full_papers/schroeder/schroeder_html/index.html), sometimes ten times as long.
+A benchmark with a fixed number of connections is a closed system of this kind. It can't overload the server for long, because [[systems/performance/tail-latency-percentiles#A clock that starts too late|a client that is waiting sends nothing]]. Users who arrive independently of the server's state keep sending, and at the same load they [wait longer](https://www.usenix.org/legacy/event/nsdi06/tech/full_papers/schroeder/schroeder_html/index.html), sometimes ten times as long.
 
-## Two service times against a real server
+<span id="two-service-times-against-a-real-server"></span>
 
-The ceiling and the loop give a system with a fixed set of clients [two straight limits](https://homes.cs.washington.edu/~lazowska/qsp/Images/Chap_05.pdf). With few clients, the best that can happen is that nobody ever waits. A client then gets round in 17.95 ms: 2.14 on the CPU, 5.14 of I/O, 10.55 of thinking and 0.12 on the way between client and server. So each one adds 56 requests a second. With many clients, throughput can't pass the lowest ceiling.
+## Asymptotic bounds against a measured server
 
-The lines below come from service times measured with two I/O workers, and the dots are the server itself. If you double the I/O workers, how much more will 24 clients get through?
+Two [straight-line bounds](https://homes.cs.washington.edu/~lazowska/qsp/Images/Chap_05.pdf) limit the throughput of a closed system.
+
+- **Few clients.** At best no request waits. A round trip then takes 17.95 ms: 2.14 ms of CPU, 5.14 ms of I/O, 10.55 ms of thinking and 0.12 ms between client and server. Each client adds at most 56 requests per second.
+- **Many clients.** Throughput can't exceed the bottleneck's limit.
+
+The figure draws these bounds from service times measured with two I/O workers. The dots are measurements, and the thin curve is a computed prediction that includes waiting.
 
 <Limits id="limits" />
 
-<Try on="limits" do="4 2.14 5.14">With four</Try>, the server went from 389 to 480 requests a second, 23% more, because now the CPU stops it first.<Side>The last three dots lie a little above the CPU's line, because a request took about 2.09 ms of CPU in those runs and the line assumes 2.14.</Side>
+With 24 clients, <Try on="limits" do="4 2.14 5.14">four I/O workers</Try> instead of two raised throughput from 389 to 480 requests per second. The gain is only 23% because the CPU became the bottleneck.<Side>The last three dots lie slightly above the CPU's line. A request took about 2.09 ms of CPU in those runs, and the line assumes 2.14 ms.</Side>
 
-Keep the four workers, and suppose you could take 1 ms off one of the two stages. Which one, for 3 clients and for 24?
+Which stage is worth shortening depends on the number of clients:
 
 | Response time, computed | 3 clients | 24 clients |
 | --- | --- | --- |
@@ -117,24 +137,26 @@ Keep the four workers, and suppose you could take 1 ms off one of the two stages
 | <Try on="limits" do="4 1.14 5.14">1 ms less CPU</Try> | 6.6 ms | 21.2 ms |
 | <Try on="limits" do="4 2.14 4.14">1 ms less I/O</Try> | 7.0 ms | 40.8 ms |
 
-Three clients gain from either. Taking 1 ms off the CPU saves them 1.4 ms, because their wait for the single CPU shrinks too.
+With 3 clients both changes help. The CPU change saves 1.4 ms, because the wait for the single CPU shrinks too.
 
-With 24 clients the CPU is always full, and $24/X - Z$ with $X$ at 467 a second is 40.8 ms. Even an I/O stage <Try on="limits" do="4 2.14 2.57">twice as fast</Try> leaves throughput and response time where they were, since a client that is served sooner only comes back sooner to the queue for the CPU. A shorter CPU stage raises the ceiling itself, until the I/O workers' 778 a second is lower.
+With 24 clients the CPU is always busy, and $24/X - Z$ with $X$ at 467 per second is 40.8 ms. Even <Try on="limits" do="4 2.14 2.57">halving the I/O time</Try> changes neither throughput nor response time, because clients that are served sooner return sooner to the CPU's queue. A shorter CPU stage raises the limit itself, up to the I/O workers' 778 per second.
 
-Near the corner where the lines meet, the server does worse than both. At <Try on="limits" do="2 2.14 5.14">eight clients</Try> they allow 389 requests a second, and it managed 323. The service times are random, so requests sometimes bunch up. The thin curve includes this waiting, which [[systems/scheduling/0-foundations/queueing-theory|grows ever faster as a server fills up]] and [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|falls mostly on a few unlucky requests]].
+Near the point where the bounds meet, the server stays below both. At <Try on="limits" do="2 2.14 5.14">eight clients</Try> they allow 389 requests per second, and it reached 323. Service times are random, so requests sometimes arrive close together and wait. This waiting [[systems/scheduling/0-foundations/queueing-theory|grows faster than the load]] and [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|falls mostly on a small share of requests]].
 
-## A ceiling that moves
+<span id="a-ceiling-that-moves"></span>
 
-The first version of the server levelled off at 301 requests a second. It was asked for the same work, so it should have reached 389. Both I/O workers were busy 99.6% of the time. Where did the other 88 go?
+## Service demand that grows with load
 
-Two full workers at 301 a second spend 6.6 ms on each request, so the I/O had become slower, though all it did was sleep. The whole server ran on one core, and Go's scheduler let the CPU worker finish hashing for a request, 2 ms on average, before it resumed an I/O worker whose sleep was over. The busier the CPU got, the longer every sleep took. In the version measured above, the CPU worker offers up the core every 37 µs.
+The first version of the server levelled off at 301 requests per second instead of 389, with both I/O workers busy 99.6% of the time. Two busy workers at that rate spend 6.6 ms on each request, so the demand of the I/O stage had grown, although its work was only a sleep.
 
-A computed ceiling assumes that a request costs the same at every load, and [[systems/performance/amdahl-gustafson-scalability#When cores get in each other's way|shared cores, caches and locks]] break that. When a server levels off below every ceiling you computed, look for a stage that is full. If there is one, its $D$ has grown, and you have to measure it at that load. If there is none, something is missing from your list: a lock, a connection pool, a rate limit, or a load generator that has run out of clients.
+The whole server ran on one core. Go's scheduler let the CPU worker finish hashing for a request, 2 ms on average, before it resumed an I/O worker whose sleep had ended. The busier the CPU was, the longer each sleep took. In the version measured above, the CPU worker yields the core every 37 µs.
+
+The bounds assume that $D$ is the same at every load, and [[systems/performance/amdahl-gustafson-scalability#When cores get in each other's way|contention for cores, caches and locks]] violates this. If a server levels off below every computed limit, look for a stage that is always busy. Its $D$ has grown and has to be measured at that load. If there is no such stage, the model lacks a limit: a lock, a connection pool, a rate limit, or a load generator with too few clients.
 
 <details>
-<summary>The curve: mean-value analysis</summary>
+<summary>The computed curve: mean-value analysis</summary>
 
-The curve is exact for exponential service times in first-come first-served queues. A request that arrives at a station when $n$ clients are in the system finds, on average, the queue that the same system has with $n-1$ clients. So everything can be built up from $n = 1$. With $Q_k$ the mean number at station $k$ and $R_k$ the time spent there,
+The curve is exact for exponential service times in first-come first-served queues. A request that arrives at a station when $n$ clients are in the system finds, on average, the queue that the same system has with $n-1$ clients. The values are therefore computed from $n = 1$ upward. With $Q_k$ the mean number at station $k$ and $R_k$ the time spent there,
 
 $$
 \begin{aligned}
@@ -144,7 +166,9 @@ Q_k(n) &= X(n)\, R_k(n)
 \end{aligned}
 $$
 
-The last two are Little's law, around the whole loop and around one station. The first is for a single worker. For the pool of I/O workers, whose speed depends on how many of them have something to do, it takes [a longer form](https://doi.org/10.1145/322186.322195). The 0.12 ms on the way counts as one more $R_k$, without a queue. Computed from the times with two workers, the curve is within 3% of the measured throughput at every point for both pools, and within 6% of the response time. A test compares it with [a Markov chain solved directly](littles-law-lab/ctmc_reference.py).
+The last two equations are Little's law, for the whole loop and for one station. The first holds for a single worker. The pool of I/O workers, whose speed depends on how many of them are busy, needs [a longer form](https://doi.org/10.1145/322186.322195). The 0.12 ms between client and server is one more $R_k$, without a queue.
+
+Computed from the times with two workers, the curve is within 3% of the measured throughput at every point for both pools, and within 6% of the response time. A test compares it with [a Markov chain solved directly](littles-law-lab/ctmc_reference.py).
 
 </details>
 
@@ -153,6 +177,8 @@ The last two are Little's law, around the whole loop and around one station. The
 
 The machine was a shared cloud VM with 4 vCPUs (Xeon Granite Rapids, Linux 6.18.44, Go 1.24.7). The [server](littles-law-lab/server/main.go) ran on core 3 and the [load generator](littles-law-lab/loadgen/main.go) on core 2, each with `GOMAXPROCS=1`, while other jobs used cores 0 and 1. Hashing and sleeping times are drawn from exponential distributions.
 
-Each dot is the median of three windows of 6 s, after a warm-up of 2 s. Clients think for 10 ms on average, which came out as 10.55. The 5.14 ms is the median over all closed runs, single clients included; the first version was asked for the same 5 ms sleeps, and in the worst of its 36 runs the two totals were 1.9% apart. The overload runs send at random moments and never wait for answers. [`run.py`](littles-law-lab/run.py) has the commands, [`results.json`](littles-law-lab/results.json) the medians, and [the first version's runs](littles-law-lab/data/closed-m2-noyield.jsonl) are kept beside the others.
+Each dot is the median of three windows of 6 s, after a warm-up of 2 s. The mean think time was set to 10 ms and came out as 10.55 ms. The 5.14 ms of I/O is the median over all closed runs, single clients included. The overload runs send at random moments and never wait for replies.
+
+The first version had the same 5 ms sleeps, and in the worst of its 36 runs the two totals were 1.9% apart. [`run.py`](littles-law-lab/run.py) has the commands, [`results.json`](littles-law-lab/results.json) the medians, and [the first version's runs](littles-law-lab/data/closed-m2-noyield.jsonl) are kept beside the others.
 
 </details>

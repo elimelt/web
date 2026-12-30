@@ -78,11 +78,11 @@ export function render(): string {
 <label class="llb-slide"><span>Clients <output data-part="count">${START.clients}</output></span><input type="range" name="clients" min="1" max="${MAX}" value="${START.clients}" disabled></label>
 <fieldset data-part="workers"><legend>I/O workers</legend>${[2, 4].map((n) => radio("llb-workers", n, String(n), n === START.workers)).join("")}</fieldset>
 </div>
-<p class="llb-key">${KEY.map(([k, t]) => `<span><i class="llb-${k}"></i>${t}</span>`).join("")}<span>faded: not in the pile below</span></p>
+<p class="llb-key">${KEY.map(([k, t]) => `<span><i class="llb-${k}"></i>${t}</span>`).join("")}<span>faded: not counted below</span></p>
 <div class="llb-rows"><svg viewBox="0 0 ${SHOWN} ${MAX}" preserveAspectRatio="none" role="img" aria-label="One row for each client over 60 ms" data-part="rows">${rowsSvg(run, START.pick)}</svg><div data-part="room">${roomHtml(START.clients)}</div></div>
-<fieldset class="llb-picks" data-part="picks"><legend>Pile up the time spent inside</legend>${LABELS.map(([p, t]) => radio("llb-pick", p, t, p === START.pick)).join("")}</fieldset>
+<fieldset class="llb-picks" data-part="picks"><legend>Count the requests inside</legend>${LABELS.map(([p, t]) => radio("llb-pick", p, t, p === START.pick)).join("")}</fieldset>
 <div class="llb-pile"><svg viewBox="0 0 ${SHOWN} ${MAX}" preserveAspectRatio="none" role="img" aria-label="How many are inside the picked part at each moment" data-part="pile">${pileSvg(run, START.pick)}</svg><div data-part="limit">${limitHtml(START)}</div></div>
 <div class="llb-axis" aria-hidden="true"><span>0</span><span>${SHOWN} ms</span></div>
 <p class="llb-law" data-part="law" aria-live="polite">${lawHtml(run, START.pick)}</p>
-<p class="llb-note">A simulation with exponential times, whose means are the test server's: ${"2.14 ms of CPU, 5.14 ms of I/O and 10.55 ms of thinking"}. The averages cover a simulated minute.</p>`;
+<p class="llb-note">A simulation with exponential times. The means are the test server's: ${"2.14 ms of CPU, 5.14 ms of I/O and 10.55 ms of thinking"}. The averages cover a simulated minute.</p>`;
 }

@@ -3,8 +3,8 @@
 
 export interface Request { name: string; start: number; stay: number }
 
-export const WINDOW = 20; // ms watched
-export const END = 24; // ms drawn: a request may still be inside when the watching stops
+export const WINDOW = 20; // ms, length of the window
+export const END = 24; // ms drawn: a request may still be inside when the window ends
 
 export const REQUESTS: Request[] = [
   { name: "A", start: 0, stay: 4 },
