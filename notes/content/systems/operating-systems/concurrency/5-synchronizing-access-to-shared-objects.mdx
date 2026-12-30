@@ -14,546 +14,163 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Chapter 5 of OSPP on why unsynchronized updates are lost, how shared objects use locks and condition variables, and how locks are built from atomic instructions up to Linux futexes. Throughput and fairness of each lock are measured from 1 to 16 threads on a 4-core machine."
+description: "Pick which thread runs next until a queue with one wrong word breaks, then find the same gap in condition variables, in the lock and in going to sleep. With a futex lock in C and what five ways of counting cost on 4 CPUs."
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 5"
     url: https://ospp.cs.washington.edu/
     type: textbook
-  - title: "Algorithms for Scalable Synchronization on Shared-Memory Multiprocessors, Mellor-Crummey and Scott, ACM TOCS 9(1), 1991"
-    url: https://www.cs.rochester.edu/u/scott/papers/1991_TOCS_synch.pdf
-    type: paper
-  - title: "Non-scalable locks are dangerous, Boyd-Wickizer, Kaashoek, Morris and Zeldovich"
-    url: https://people.csail.mit.edu/nickolai/papers/boyd-wickizer-locks.pdf
-    type: paper
-  - title: The Linux kernel documentation, Generic Mutex Subsystem
-    url: https://docs.kernel.org/locking/mutex-design.html
+  - title: "POSIX.1-2017, pthread_cond_wait"
+    url: https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_cond_wait.html
     type: documentation
-  - title: futex(2), Linux manual page
-    url: https://man7.org/linux/man-pages/man2/futex.2.html
+  - title: "Linux 7.4, kernel/futex/waitwake.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/futex/waitwake.c
+    type: code
+  - title: "Linux 7.4, Generic Mutex Subsystem"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/locking/mutex-design.rst
     type: documentation
-  - title: Ticket spinlocks, LWN.net, 2008
-    url: https://lwn.net/Articles/267968/
-    type: article
-  - title: MCS locks and qspinlocks, LWN.net, 2014
-    url: https://lwn.net/Articles/590243/
+  - title: "glibc 2.41, lowlevellock.h"
+    url: https://github.com/bminor/glibc/blob/glibc-2.41/sysdeps/nptl/lowlevellock.h
+    type: code
+  - title: "Using TLA+ in the Real World to Understand a Glibc Bug, Malte Skarupke, 2020"
+    url: https://probablydance.com/2020/10/31/using-tla-in-the-real-world-to-understand-a-glibc-bug/
     type: article
 ---
 
-Four threads ran an unlocked `counter = counter + 1` loop for one second and performed 1.5 billion increments between them. The counter ended 74% short of that total. With 2 threads it was 49% short, and with 16 threads, 90% ([method](#how-this-was-measured)).
+This queue has one wrong word in it. With one producer and one consumer it handed over 11.3 million items without a mistake. With two consumers it handed out an item that wasn't there in every one of 200 runs, half the time within the first 41 items.
 
-Threads that share memory lose updates to shared state unless they synchronize. They do so with locks and condition variables, organized into shared objects as chapter 5 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP) prescribes, and the locks themselves are built from atomic instructions. Seven ways of incrementing one shared counter, run with 1 to 16 threads on a 4-core machine, measure what those locks cost under contention.
+Its items lie between `front` and `nextEmpty`, which only ever count up. A thread that calls `pthread_cond_wait` gives up the lock and sleeps until some other thread signals. Then it takes the lock again and goes on from there.
 
-## Race conditions
+## You are the scheduler
 
-The statement `counter = counter + 1` appears indivisible, but a processor executes it as three steps: load `counter` into a register, add one to the register, store the register back. If two threads both load before either stores, both store the same value and one increment disappears.
+Normally the operating system decides which thread runs next. Here you do. The queue has room for one item, so `MAX` is 1. `P` has two items to put, and `C1` and `C2` each take one. A thread you pick runs until it falls asleep or gives up the lock, because until then nobody else can touch the queue anyway.
 
-The interleaving depends on the scheduler and the hardware, so the error occurs only in some executions. A result that depends on the timing of operations in different threads is a **race condition**.
+<SchedulerGame id="queue" version="if" shown="C1,P,C2,C1" />
 
-In the figure, each button runs the next line of one thread, so the order of presses is the schedule.
+## The word
 
-<RaceStepper preset="counter" />
+<Try on="queue" do="if:C1,P,C2,C1">Four moves</Try> do it. `C1` finds the queue empty and sleeps. `P` puts item 1 and wakes `C1`, but a thread that has been woken still has to get the lock, and `C2`, who never slept, gets it first and takes the item. Then `C1` carries on below the `if`, trusting a check it made before any of this happened.
 
-There are 20 ways to interleave the two threads' three steps. Only the 2 in which one thread finishes before the other starts give `counter = 2`. On real hardware lost updates are frequent, as the unlocked counter's shortfall shows.
+The word is `if`. With <Try on="queue" do="while">`while`</Try>, `C1` looks again once it has the lock back, and as long as it holds the lock nobody can make the answer untrue. No order of the three threads breaks that version.
 
-A section of code that reads or writes shared state, and must not interleave with other threads doing the same, is a **critical section**. Making critical sections appear atomic to each other is **mutual exclusion**.
+One consumer never shows the mistake, since nobody else is there to take the item in between. So the program passes its tests until the day somebody adds a thread.<Side>Even one consumer isn't quite safe. POSIX lets `pthread_cond_wait` [return without any signal](https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_cond_wait.html). A signal that only makes the sleeper ready has *Mesa* semantics. Under *Hoare* semantics the signaler hands over the lock along with the signal, and `if` would be right. Thread libraries don't do that, because every signal would cost extra context switches.</Side>
 
-> [!note]- Deep dive: data races and reordering by the compiler and the CPU
-> In C and C++, two threads accessing the same non-atomic variable without synchronization, at least one of them writing, is a *data race*. A data race is undefined behavior (C11 §5.1.2.4, C++ [intro.races]). The compiler may assume that no other thread touches the variable. It can keep `counter` in a register for a whole loop, or read a flag once and turn `while (!flag) {}` into an infinite loop. The benchmark's racy counter uses relaxed atomic loads and stores for that reason, and the compiler emits one load and one store per increment.
->
-> The processor also reorders memory operations. Even x86 (total store order) lets a later load complete before an earlier store to a different address leaves the store buffer. That breaks Peterson's algorithm unless a fence is added. Arm and RISC-V reorder more. The litmus tests in [[hardware/computer-architecture/multiprocessors-cache-coherence|multiprocessors and cache coherence]] show both effects.
->
-> Acquiring a lock is an *acquire* operation and releasing it a *release*, so everything written inside one critical section is visible to the next thread that takes the lock. Locks conceal these effects, which is one reason to prefer them to hand-written flag protocols.
+Why does `pthread_cond_wait` need to be told about the lock at all? Take it <Try on="queue" do="split">apart into its three steps</Try>, and try to leave somebody asleep beside an item.
 
-## Locks
+The trick is to give `P` its last turn <Try on="queue" do="split:P,C1,C2,P,C2">between `C2`'s look and `C2`'s sleep</Try>. A signal that finds nobody asleep is not kept for later, so `C2` goes to sleep just after the only news it was waiting for. The real call gives up the lock and falls asleep as one step, and no signal can fall between.
 
-A lock provides mutual exclusion with two operations, `acquire` and `release`:
+## Two waiters, one bell
 
-- A lock is either `FREE` or `BUSY`, and starts `FREE`.
-- `acquire` waits until the lock is `FREE`, then sets it to `BUSY`. The check and the set happen as one atomic step.
-- `release` sets the lock to `FREE`. If threads are waiting in `acquire`, one of them can proceed.
+Producers wait for `removed` and consumers for `added`. Now that every thread checks again after waking, one condition variable for both, `changed`, looks like enough. This version has `while` everywhere, and there is still a way to leave two threads asleep while one of them has an item and the queue has room for it.
 
-Only the thread that acquired a lock releases it, and every access to the state the lock protects happens while holding it.
+<SchedulerGame id="bell" version="bell" shown="C1,C2,P,P,C1,C2" />
 
-### What a correct lock guarantees
+<Try on="bell" do="bell:C1,C2,P,P,C1,C2">Both consumers sleep first</Try>. `P` puts item 1, which wakes `C1`, then finds the queue full and falls asleep behind `C2`. When `C1` takes the item, its signal means “there is room”. It reaches `C2`, who has no use for room and goes back to sleep, and `P` is never told.
 
-OSPP requires a correct lock to have these properties:
+Run on a real machine, the version with one condition variable stopped for good in all 20 runs, 13 of them before the tenth item.
 
-| Property         | Meaning                                                                                                                                 |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Mutual exclusion | At most one thread holds the lock at any time. This is the safety property.                                                             |
-| Progress         | If no thread holds the lock and some thread tries to acquire it, some thread eventually succeeds. No deadlock in the lock.              |
-| Bounded waiting  | Once a thread starts trying to acquire the lock, there is a bound on how many times other threads can acquire it first. No starvation. |
+A signal wakes one thread, so one condition variable is enough only when every sleeper could act on every signal. The alternative is to <Try on="bell" do="broadcast">wake everyone</Try> with `pthread_cond_broadcast` and let each check for itself, which is right in every order and wakes some of them for nothing.
 
-Many practical locks give up bounded waiting for throughput. The [fairness measurements](#fairness-bounded-waiting-in-practice) show by how much.
+## The lock has the same gap
 
-### Why the check and the set must be one step
-
-Consider a lock built from ordinary loads and stores. It waits until `held` is 0 and then sets it to 1. That takes two steps, and the counter's race admits two threads:
-
-<RaceStepper preset="broken-lock" />
-
-Both threads read `held = 0` before either writes 1, so both enter. Correct locks can be built from loads and stores alone (Dekker's and Peterson's algorithms, for two threads), but they are slow and need fences on modern processors. Practical locks use interrupts or an atomic read-modify-write instruction.
-
-On a **uniprocessor**, another thread can run in the middle of a critical section only after an interrupt that leads to a context switch. A kernel can therefore lock by disabling interrupts. OSPP's uniprocessor lock disables them only while it updates the lock's own state. The method fails on a multiprocessor, whose other processors keep running, and user code cannot disable interrupts at all.
-
-## Shared objects
-
-OSPP structures concurrent code as **shared objects**. A shared object's state is touched only by its own methods, and the object holds its synchronization variables (a lock, condition variables) next to that state. Callers need no further synchronization, and reasoning about concurrency is confined to one class.
-
-### A thread-safe bounded queue
-
-One lock protects all of the queue's state. Every public method acquires it on entry and releases it on exit, so methods appear atomic to each other. They never wait, and on a full or empty queue they return `false`.
-
-```cpp
-// Thread-safe queue: tryInsert and tryRemove never block.
-const int MAX = 10;
-class ConcurrentQueue {
-  // Synchronization variables
-  Lock lock;
-  // State variables
-  int items[MAX];
-  int front;      // index of the oldest item
-  int nextEmpty;  // index where the next item goes
-
- public:
-  ConcurrentQueue();
-  ~ConcurrentQueue() {}
-  bool tryInsert(int item);
-  bool tryRemove(int *item);
-};
-
-ConcurrentQueue::ConcurrentQueue() {
-  front = nextEmpty = 0;
-}
-
-// If the queue is full, return false; otherwise insert and return true.
-bool ConcurrentQueue::tryInsert(int item) {
-  bool success = false;
-  lock.acquire();
-  if ((nextEmpty - front) < MAX) {
-    items[nextEmpty % MAX] = item;
-    nextEmpty++;
-    success = true;
-  }
-  lock.release();
-  return success;
-}
-
-// If the queue is empty, return false; otherwise remove into *item and return true.
-bool ConcurrentQueue::tryRemove(int *item) {
-  bool success = false;
-  lock.acquire();
-  if (front < nextEmpty) {
-    *item = items[front % MAX];
-    front++;
-    success = true;
-  }
-  lock.release();
-  return success;
-}
-```
-
-`front` and `nextEmpty` only increase, and their difference is the number of items.
-
-### Condition variables: waiting for state to change
-
-A caller of `tryRemove` that needs an item must retry in a loop that consumes CPU time. It should instead *sleep until the queue is not empty*. Sleeping while holding the lock would keep every producer out. Releasing the lock and then sleeping leaves a window in which the item arrives and the wakeup is missed.
-
-A **condition variable** (CV) closes that window. It is a queue of threads waiting for some condition on shared state, always used with the lock that protects that state.
-
-- `wait(lock)`: atomically release the lock and suspend on the CV's queue. When woken, reacquire the lock before returning.
-- `signal()`: if any thread is waiting, wake one.
-- `broadcast()`: wake every waiting thread.
-
-The caller holds the lock for all three. A CV has no memory, and a `signal` with no thread waiting has no effect, unlike a semaphore's `V`, which is counted. A waiter checks the shared state itself rather than relying on having been signaled.
-
-In the blocking bounded queue, `insert` waits while the queue is full, `remove` while it is empty, and each signals the other condition after changing the state.
-
-```cpp
-// Blocking bounded queue (BBQ).
-class BBQ {
-  // Synchronization variables
-  Lock lock;
-  CV itemAdded;
-  CV itemRemoved;
-  // State variables
-  int items[MAX];
-  int front;
-  int nextEmpty;
-
- public:
-  BBQ();
-  ~BBQ() {}
-  void insert(int item);
-  int remove();
-};
-
-BBQ::BBQ() {
-  front = nextEmpty = 0;
-}
-
-// Wait until there is room, then insert an item.
-void BBQ::insert(int item) {
-  lock.acquire();
-  while ((nextEmpty - front) == MAX) {
-    itemRemoved.wait(&lock);
-  }
-  items[nextEmpty % MAX] = item;
-  nextEmpty++;
-  itemAdded.signal();
-  lock.release();
-}
-
-// Wait until there is an item, then remove and return it.
-int BBQ::remove() {
-  int item;
-  lock.acquire();
-  while (front == nextEmpty) {
-    itemAdded.wait(&lock);
-  }
-  item = items[front % MAX];
-  front++;
-  itemRemoved.signal();
-  lock.release();
-  return item;
-}
-```
-
-Every shared-object method follows this pattern: acquire the lock, wait in a loop until the state allows progress, change the state, signal any thread whose condition may now hold, release the lock.
-
-> [!warning] wait goes inside a while loop, never an if
-> Practical systems implement **Mesa semantics** ([Lampson and Redell, 1980](https://dl.acm.org/doi/10.1145/358818.358824)), in which `signal` only moves a waiter to the ready list. The signaler keeps running. By the time the waiter reacquires the lock, another thread may have taken the item it was woken for. POSIX also allows `pthread_cond_wait` to return with no signal at all (a spurious wakeup). A `while` loop re-checks the condition in both cases, while with an `if` the waiter can proceed on a false condition.
->
-> Under **Hoare semantics** the lock passes directly from signaler to waiter, so the condition holds on return. Every signal then costs a context switch, and mainstream thread libraries do not provide it.
-
-### Rules for shared objects
-
-OSPP condenses the method into the following rules (paraphrased):
-
-1. Use the same structure everywhere: shared state lives in objects, and each object has a lock and condition variables.
-2. Synchronize with locks and condition variables, not with semaphores or ad hoc flags.
-3. Acquire the lock at the start of each public method and release it just before the method returns.
-4. Hold the lock whenever calling `wait`, `signal` or `broadcast`.
-5. Always `wait` in a `while` loop.
-6. (Almost) never use `sleep(time)` to wait for another thread; wait on a condition variable.
-
-Rule 3 gives up some concurrency so that each method can be reasoned about as one atomic action. When that costs too much, the alternatives are finer-grained locks, readers/writers locks, or per-processor data, as in the per-processor ready queues of [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]].
-
-Rule 2 excludes Dijkstra's **semaphore**. A semaphore is a counter whose `P` waits until the value is positive and decrements it, and whose `V` increments it and wakes a waiter. It mixes mutual exclusion and waiting in one primitive and keeps state in its count, which makes code harder to check. It remains well suited to counting resources and to signaling from an interrupt handler, which must not block on a lock.
-
-> [!note]- Deep dive: a readers/writers lock
-> A readers/writers lock admits any number of readers at once, or a single writer, which suits objects read far more often than written. OSPP builds one as a shared object with one lock, two condition variables and four counters; in condensed form:
->
-> ```cpp
-> class RWLock {
->   Lock lock;
->   CV readGo, writeGo;
->   int activeReaders = 0, activeWriters = 0;
->   int waitingReaders = 0, waitingWriters = 0;
->
->   bool readShouldWait() { return activeWriters > 0 || waitingWriters > 0; }
->   bool writeShouldWait() { return activeWriters > 0 || activeReaders > 0; }
->  public:
->   void startRead() {
->     lock.acquire();
->     waitingReaders++;
->     while (readShouldWait()) readGo.wait(&lock);
->     waitingReaders--;
->     activeReaders++;
->     lock.release();
->   }
->   void doneRead() {
->     lock.acquire();
->     activeReaders--;
->     if (activeReaders == 0 && waitingWriters > 0) writeGo.signal();
->     lock.release();
->   }
->   void startWrite() {
->     lock.acquire();
->     waitingWriters++;
->     while (writeShouldWait()) writeGo.wait(&lock);
->     waitingWriters--;
->     activeWriters++;
->     lock.release();
->   }
->   void doneWrite() {
->     lock.acquire();
->     activeWriters--;
->     if (waitingWriters > 0) writeGo.signal();
->     else readGo.broadcast();
->     lock.release();
->   }
-> };
-> ```
->
-> `readShouldWait` makes new readers wait behind a waiting writer, so a steady stream of readers cannot starve writers; in exchange, writers can starve readers, because `doneWrite` prefers a waiting writer. Changing the policy means changing only the two predicates and the wakeups. `doneWrite` broadcasts because every waiting reader can proceed. The internal `lock` is held only while the counters change, not while the data is read or written.
-
-## Implementing locks on a multiprocessor
-
-A multiprocessor lock needs an atomic **read-modify-write** instruction. Such an instruction reads a memory word and writes it back, and no other processor can write that word in between. The processor holds the cache line in exclusive state for the duration of the instruction.
-
-x86 provides `xchg`, `lock cmpxchg` and `lock xadd`. Arm and RISC-V provide load-linked/store-conditional pairs and single atomic instructions. C11 exposes them as `atomic_exchange`, `atomic_compare_exchange_*` and `atomic_fetch_add`.
-
-### Test-and-set spinlocks
-
-**Test-and-set** atomically sets a word to 1 and returns its old value. A thread that receives 0 holds the lock. A thread that receives 1 retries, or **spins**, staying on the processor in a loop.
+The queue is safe because a thread checks it and changes it under one lock. The lock itself has no such protection. Suppose it were an ordinary variable:
 
 ```c
-// C11: atomic_exchange is test-and-set.
-void acquire(atomic_int *held) {
-  while (atomic_exchange_explicit(held, 1, memory_order_acquire))
-    ;  // somebody else holds it: try again
-}
-void release(atomic_int *held) {
-  atomic_store_explicit(held, 0, memory_order_release);
-}
+while (held)
+  ;         // somebody has it
+held = 1;   // now it's mine
 ```
 
-The `acquire` and `release` orderings keep the critical section's loads and stores inside the lock. The figure steps through the same increment under this lock:
+Two threads can both read 0 before either writes 1. It is the queue's bug again: a thread checks, another one runs, and the first acts on what it saw. This gap is only a few instructions wide, but there is no lock to put around it.
 
-<RaceStepper preset="tas" />
+The usual way out is one instruction that both reads and writes. `atomic_exchange` stores 1 and returns what was there before. However many threads try at once, only one gets the 0.<Side>Peterson's algorithm makes a lock for two threads out of plain loads and stores. On x86 it [loses updates](/systems/operating-systems/concurrency/memory-ordering#petersons-algorithm-on-x86) unless a fence is added, since the processor lets a load pass an earlier store.</Side>
 
-Under any interleaving only one thread can read 0 from `held`, so `counter` always ends at 2. A thread that finds the lock taken repeats its loop, occupying a processor, until the holder releases.
+<Listing file="lock_bench.c" lines="46-52" name="lock_bench.c" />
 
-Spinning is efficient only while the holder is running and the critical section is shorter than the cost of sleeping and waking (a few microseconds for a context switch).
+The two memory orders keep the work done under the lock [from being moved outside it](/systems/operating-systems/concurrency/memory-ordering), by the compiler or by the processor.
 
-### The cost of contention and scalable spinlocks
+Even `counter = counter + 1` has the gap, between its load and its store. Four threads that ran it for a second without a lock lost 74% of their 1.5 billion increments. A counter needs no lock, because one `atomic_fetch_add` does all three steps.
 
-Every `atomic_exchange` needs the lock's cache line in exclusive state. With several threads spinning, the line moves between cores on every attempt, and the holder's release must wait for it. These designs reduce that traffic:
+Larger structures can go without one too, such as [the deque in a work-stealing scheduler](/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa), but each needs an argument of its own that no order breaks it.
 
-- **Test-and-test-and-set (TTAS)** spins on a plain load, which hits in the spinner's own cache, and attempts the exchange only when the lock looks free. On release, every spinner attempts the exchange at once.
-- A **ticket lock**'s `acquire` takes a number with `fetch_add` on `next` and waits until `serving` equals it. `release` increments `serving`. Waiters are served in arrival order, which bounds waiting. Linux switched its x86 spinlocks to ticket locks in 2.6.25 ([LWN](https://lwn.net/Articles/267968/)). All waiters spin on the same `serving` word, so each release invalidates every waiter's copy.
-- In an **MCS lock** ([Mellor-Crummey and Scott, 1991](https://www.cs.rochester.edu/u/scott/papers/1991_TOCS_synch.pdf)), waiters form a linked queue, each spinning on a flag in its own node. A release writes only the next waiter's flag, so a handoff moves one cache line to one core, however many threads are waiting. Linux's queued spinlock (qspinlock) builds on it ([LWN](https://lwn.net/Articles/590243/)).
+## Going to sleep has it too
 
-```c
-// Ticket lock. FIFO: the order of fetch_add is the order of service.
-void ticket_acquire(ticket_lock *l) {
-  unsigned me = atomic_fetch_add_explicit(&l->next, 1, memory_order_relaxed);
-  while (atomic_load_explicit(&l->serving, memory_order_acquire) != me)
-    cpu_relax();  // the x86 pause instruction
-}
-void ticket_release(ticket_lock *l) {
-  // Only the holder writes serving, so a plain read-then-store is safe.
-  unsigned s = atomic_load_explicit(&l->serving, memory_order_relaxed);
-  atomic_store_explicit(&l->serving, s + 1, memory_order_release);
-}
-```
+A thread that waits in the `atomic_exchange` loop keeps a CPU busy until the lock is free. If the wait is longer than [two context switches](/systems/operating-systems/concurrency/4-concurrency-and-threads), sleeping is cheaper. But a thread that sees the lock taken and then goes to sleep can lose the same race as `C2`: the holder unlocks in between, sees nobody asleep and wakes nobody.
 
-The longer MCS implementation is in [`lock_bench.c`](./lock_bench.c).
+Linux closes the gap by looking once more on the thread's behalf. `futex_wait(w, v)` puts the caller to sleep only if the word still holds `v`, and whoever unlocks changes the word before waking anybody. The kernel [orders the two calls](https://github.com/torvalds/linux/blob/v7.4/kernel/futex/waitwake.c#L11) so that either the look sees the new value or the wake finds the sleeper. With that, a complete lock is short:
 
-### Throughput as threads are added
+<Listing id="mutex" file="5-synchronizing-access-to-shared-objects-experiments/mutex.c" lines="14-29" name="mutex.c, tested on 1 to 16 threads" />
 
-In the benchmark every thread loops on `acquire; counter++; release` with nothing outside the critical section. That is the worst case for a lock, and it isolates the lock's own cost. The chart runs from 1 to 16 threads on four cores, with more threads than cores in the shaded region.
+A lock that nobody else wants is the common case. It goes <Try on="mutex" do="19">from 0 to 1 in one instruction</Try> and never enters the kernel. Everyone else has the lock once their exchange returns 0, just as in the loop above.
 
-<LockScaling preset="throughput" />
+A held lock has two values, because `unlock` has to know whether to call the kernel:
 
-With one thread, a test-and-set acquire, increment and release takes about 8 ns (126 million per second). The lock and counter stay in one core's cache. With two threads, throughput falls to 21 million per second for test-and-set and 5 million for the ticket lock, because each handoff moves cache lines between cores. A critical section cannot run in parallel with itself, so more threads cannot raise its throughput, and every lock's total throughput fell as threads were added.
+- **1** tells `unlock` that nobody is asleep, which saves a system call at every such unlock.
+- **2** tells it that somebody may be, so it has to wake one. A thread that has just been woken <Try on="mutex" do="21">takes the lock with 2 as well</Try>, because it can't know whether others still sleep. At worst that costs a wakeup that finds nobody.
 
-Test-and-set and TTAS outperform the ticket and MCS locks at every thread count up to 4. A ticket or MCS release hands the lock to one particular waiter, which then fetches the line. A test-and-set lock goes to whichever core exchanges first, often the one that just released it.
+glibc's mutex [uses the same three values](https://github.com/bminor/glibc/blob/glibc-2.41/sysdeps/nptl/lowlevellock.h). I ran this one through every order of three threads locking twice each, 5,023 states, and none is bad. If the kernel doesn't compare, or a woken thread takes the lock with 1, the search finds a thread that sleeps for good.
 
-At higher core counts the local spinning of MCS matters more. [Boyd-Wickizer et al.](https://people.csail.mit.edu/nickolai/papers/boyd-wickizer-locks.pdf) found Linux ticket locks causing "dramatic collapse" in real workloads on a 48-core machine, and replacing them with MCS locks avoided it.
+## When the holder stops
 
-At 4 threads the pthread mutex, which puts waiters to sleep, is the fastest lock (14 million per second). It reached 29 million per second at 3 threads, consistently across runs, for a reason the benchmark does not identify.
+Being right in every order says nothing about speed. In this test the threads do nothing but lock, add one and unlock, on a machine with 4 CPUs. The ticket and MCS locks serve threads in the order they arrived. Before you look at the last column, guess what happens to them with two threads too many.
 
-### Fairness: bounded waiting in practice
+| Millions of increments a second | 1 thread | 4 threads | 6 threads |
+| --- | ---: | ---: | ---: |
+| `atomic_exchange` loop | 126 | 8.9 | 6.2 |
+| ticket lock | 112 | 4.1 | **0.017** |
+| MCS lock | 57 | 5.0 | **0.021** |
+| pthread mutex, which sleeps | 51 | 14 | 17 |
+| `atomic_fetch_add`, no lock | 120 | 45 | 48 |
 
-The same runs record each thread's acquisitions. Under a fair lock, each of *n* threads obtains 1/*n* of them.
+Past one thread everything slows down, since the lock and the counter now [move from core to core](/systems/performance/microbenchmarks/false_sharing). At six threads the two fair locks are about 250 times slower again. They must go to the next thread in line, and when that thread has been taken off its CPU, the others spin until the scheduler brings it back. The plain loop gives the lock to whichever running thread asks first, and loses only a third.
 
-<LockScaling preset="fairness" />
+A spinning lock also suffers when the holder is taken off its CPU. An ordinary Linux kernel rules that out by [turning preemption off](/systems/operating-systems/kernels-and-processes/kernel-preemption) while it holds a spinlock. A program can't, so its locks go to sleep instead. The kernel's own mutex does both: a waiter [spins as long as the owner is running](https://github.com/torvalds/linux/blob/v7.4/Documentation/locking/mutex-design.rst) on some CPU, and sleeps once it isn't.<Side>Fair locks earn their place on machines with many cores, where an MCS waiter spins on a word of its own instead of one that everybody writes. [Multiprocessor scheduling](/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling) looks at a stopped holder from the scheduler's side.</Side>
 
-Under the ticket and MCS locks every thread obtained exactly its share. Test-and-set and TTAS impose no order and do not bound waiting. At 4 threads the slowest test-and-set thread obtained 74% of an even share in the median run, because a core that has just released the lock still holds the cache line and often reacquires it at once.
+## Four signals to lose one
 
-### When there are more threads than cores
+For years glibc's own `pthread_cond_signal` could sometimes fail to wake a thread that was waiting. Malte Skarupke [wrote its algorithm down in TLA+](https://probablydance.com/2020/10/31/using-tla-in-the-real-world-to-understand-a-glibc-bug/) and had a program try the orders, as this page does for the queue. After about an hour it had one, 209 steps long and with four signals in it.
 
-With more threads than cores, the scheduler sometimes preempts the lock holder. Every waiter then spins for the rest of a time slice, milliseconds rather than nanoseconds. The shaded region of the [[#Throughput as threads are added|throughput chart]] shows the result.
+glibc puts its waiters into groups by when they arrived, and a signal belongs to one group. In the losing order a waiter saw a signal for its group and stopped just before taking it. By the time it went on, that group was finished, and the signal it took was meant for a later one.
 
-FIFO handoff amplifies the effect, because a ticket or MCS lock must pass to the next waiter in line. If that waiter is not running, no thread can take the lock until it is scheduled again.
+It noticed and put a signal back, which was one too many. From then on the count of waiters was wrong, and the last signal went to a group in which nobody was asleep. The fix came with [glibc 2.41](https://github.com/bminor/glibc/blob/glibc-2.41/NEWS#L166), early in 2025.
 
-Going from 4 to 6 threads cut the ticket lock from 4.1 million acquisitions per second to 17 thousand, and MCS from 5.0 million to 21 thousand, a factor of about 250 for both. TTAS degrades gradually (2.5 million per second at 16 threads), since any running thread can take a free lock. The mutex, which sleeps, stays between 12 and 18 million per second up to 16 threads.
+<details>
+<summary>Chapter 5's six rules, and what goes wrong without them</summary>
 
-A hypervisor that deschedules a virtual CPU holding, or next in line for, a spinlock causes the same effect. Kernels therefore disable preemption while a spinlock is held, and user-space code rarely spins without a fallback to sleeping. Holder preemption seen from the scheduler's side is part of [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|multiprocessor scheduling]].
+The rules are paraphrased from *Operating Systems: Principles and Practice* ([OSPP](https://ospp.cs.washington.edu/)).
 
-### Queueing locks: sleep instead of spin
+| Rule | Without it |
+| --- | --- |
+| Build every shared object the same way: state, one lock, its condition variables | You have to think about the orders of the whole program instead of one object |
+| Use locks and condition variables, not semaphores | A semaphore's count has to be kept in step with the state it stands for |
+| Take the lock at the start of a method and release it at the end | Something you read in the first half can change before the second |
+| Hold the lock when you wait, signal or broadcast | A signal falls between the look and the sleep |
+| Wait in a `while` loop | `C1` takes an item that is gone |
+| Don't use `sleep(time)` to wait for another thread | One day the other thread takes longer than that |
 
-For long critical sections, a lock can put waiters to sleep. A **queueing lock** keeps busy waiting to a few instructions. A spinlock guards the lock's own state and is held only while that state changes. A thread that finds the lock `BUSY` joins a wait queue and suspends. `release` makes the first waiter ready and passes the lock directly to it.
+The fourth is stricter than it has to be. Changing the state needs the lock and so does waiting, but this queue is still right in every order if it signals after it has unlocked.
 
-Suppose the thread gave up the spinlock before it was off the processor. A `release` on another core could then make it ready before it had suspended. OSPP's scheduler avoids this race by taking its own spinlock (with interrupts disabled) *before* releasing the lock's spinlock, and only then switching threads.
+</details>
 
-```cpp
-class Lock {
- private:
-  int value = FREE;
-  SpinLock spinLock;
-  Queue waiting;
- public:
-  void acquire();
-  void release();
-};
+<details>
+<summary>Many readers or one writer</summary>
 
-void Lock::acquire() {
-  spinLock.acquire();
-  if (value != FREE) {
-    waiting.add(runningThread);
-    scheduler.suspend(&spinLock);
-    // scheduler releases spinLock; when we run again, we hold the lock
-  } else {
-    value = BUSY;
-    spinLock.release();
-  }
-}
+When the last reader leaves, one writer can go in, so a signal is enough. When the last writer leaves, every waiting reader can go in, so that wakeup is a broadcast.
 
-void Lock::release() {
-  TCB *next;
-  spinLock.acquire();
-  if (waiting.notEmpty()) {
-    next = waiting.remove();
-    scheduler.makeReady(next);   // value stays BUSY: ownership passes to next
-  } else {
-    value = FREE;
-  }
-  spinLock.release();
-}
+Readers also wait while a writer is waiting, or a steady stream of them would keep it out for good. The price is that a steady stream of writers now keeps the readers out.
 
-class Scheduler {
- private:
-  Queue readyList;
-  SpinLock schedulerSpinLock;
- public:
-  void suspend(SpinLock *lock);
-  void makeReady(TCB *thread);
-};
+<Listing file="5-synchronizing-access-to-shared-objects-experiments/rwlock.c" lines="2-41" name="rwlock.c, tested with 4 readers and 2 writers" />
 
-void Scheduler::suspend(SpinLock *lock) {
-  TCB *chosenTCB;
-  disableInterrupts();
-  schedulerSpinLock.acquire();
-  lock->release();
-  runningThread->state = WAITING;
-  chosenTCB = readyList.getNextThread();
-  thread_switch(runningThread, chosenTCB);
-  runningThread->state = RUNNING;
-  schedulerSpinLock.release();
-  enableInterrupts();
-}
+</details>
 
-void Scheduler::makeReady(TCB *thread) {
-  disableInterrupts();
-  schedulerSpinLock.acquire();
-  readyList.add(thread);
-  thread->state = READY;
-  schedulerSpinLock.release();
-  enableInterrupts();
-}
-```
+<details>
+<summary>How this was made</summary>
 
-`makeReady` needs the scheduler spinlock too, so it cannot run on another core until the suspending thread has switched away. The diagram follows the contended path, from the second acquire to the handoff.
+**The game** counts orders in turns, where a turn ends when a thread sleeps or gives up the lock. A separate search that runs one line at a time, lets a signal wake any sleeper and tries up to five threads agrees on which versions are safe. In the game a signal wakes whoever has slept longest. POSIX promises no order.
 
-```mermaid
-sequenceDiagram
-    participant T1 as Thread 1, holder
-    participant L as Lock
-    participant T2 as Thread 2
+**The queue** was compiled with room for 10 items and run for 5 seconds, three times, with one consumer, and 200 times with two, until an item came out twice or an empty slot did. The version with one condition variable had room for 1. A run counted as stopped when no item moved for a second.
 
-    T2->>L: acquire()
-    Note over L: value is BUSY
-    L->>L: add T2 to wait queue
-    Note over T2: suspended via scheduler.suspend, off the ready list
-    T1->>L: release()
-    Note over L: waiter exists, value stays BUSY
-    L->>T2: scheduler.makeReady(T2)
-    Note over T2: back on the ready list, owns the lock when it runs
-```
+**The locks** ran for a second at each number of threads, five times, and the table has the medians. Nothing happens outside the lock, which is the worst case for all of them. The machine is a virtual one with 4 CPUs (Xeon at 2.10 GHz, Linux 6.18, glibc 2.39, gcc 13.3), so its host may also have stopped a CPU now and then.
 
-Direct handoff keeps the lock FIFO. It shares the ticket lock's drawback, since the lock stays `BUSY` while the woken thread waits for a processor.
+[Queue, locks, searches and results](https://github.com/elimelt/web/tree/main/notes/content/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects-experiments) and [the lock benchmark](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/concurrency/lock_bench.c)
 
-### Case study: the Linux kernel mutex
-
-OSPP's case study is the Linux 2.6 mutex. A lock is usually free, and a held lock usually has no waiters, so the uncontended case is designed to cost one atomic instruction. The 2.6 mutex encoded its state in one counter:
-
-```c
-struct mutex {
-  /* 1: unlocked, 0: locked, negative: locked, possible waiters */
-  atomic_t count;
-  spinlock_t wait_lock;
-  struct list_head wait_list;
-};
-```
-
-The x86 fast path was a few instructions, inlined at every call site:
-
-```asm
-      lock decl (%eax)      // atomically decrement lock->count (address in %eax)
-      jns 1f                // result not negative: it went 1 -> 0, we own the lock
-      call slowpath_acquire
-1:
-```
-
-The slow path set the count to −1 with an atomic exchange, so that the eventual unlock would check the wait list. If the exchange returned 1, the lock had come free and the caller owned it. Otherwise the caller slept:
-
-```c
-for (;;) {
-  /*
-   * Lets try to take the lock again - this is needed even if
-   * we get here for the first time (shortly after failing to
-   * acquire the lock), to make sure that we get a wakeup once
-   * it's unlocked. Later on, if we sleep, this is the
-   * operation that gives us the lock. We xchg it to -1, so
-   * that when we release the lock, we properly wake up the
-   * other waiters:
-   */
-  if (atomic_xchg(&lock->count, -1) == 1)
-    break;
-
-  /* didn't get the lock, go to sleep: */
-  ...
-}
-```
-
-The current mutex's lock word ([kernel docs](https://docs.kernel.org/locking/mutex-design.html)) instead holds a pointer to the owning task, NULL when free. Its low bits are flags, such as "the wait list is non-empty". Acquisition takes one of these paths:
-
-- **Fast path**: one `cmpxchg` of the owner field from NULL to the current task.
-- **Mid path, optimistic spinning**: the waiter spins while the owner is running on another CPU and no higher-priority task needs this CPU, since a running owner will probably release soon. Spinners queue on an MCS-style lock (`osq`), so only one at a time competes for the mutex. Adaptive spinning was proposed for mainline in 2009 ([LWN](https://lwn.net/Articles/314512/)).
-- **Slow path**: the task adds itself to the wait list and sleeps until an unlock wakes it.
-
-### User space: futexes
-
-A user-space mutex cannot disable interrupts or touch the ready list. A system call on every acquire would cost far more than the 8 ns test-and-set acquisition in the benchmark. Linux provides the **futex** ("fast user-space mutex"). The lock is an ordinary integer in user memory, and uncontended acquire and release are atomic instructions in user mode. "The kernel maintains no information about the lock state" ([futex(2)](https://man7.org/linux/man-pages/man2/futex.2.html)).
-
-A thread that has to wait calls `futex(FUTEX_WAIT)`, which sleeps only if the integer still holds the value the caller expects. The kernel performs that check and the sleep atomically. That closes the lost-wakeup window, which the queueing lock closed with its spinlock handoff. The releaser calls `futex(FUTEX_WAKE)` only if the lock word says someone may be waiting.
-
-glibc's `pthread_mutex_lock`, the "pthread mutex" in the charts, works this way. In the benchmark it costs about 20 ns per uncontended acquire, increment and release (51 million per second on one thread).
-
-### Lock-free increment
-
-A single counter requires no lock, since one atomic `fetch_add` (`lock xadd` on x86) increments it correctly. It is the dashed line in the [[#Throughput as threads are added|throughput chart]].
-
-The atomic increment also slows when a second core joins, from 120 to 55 million per second, because the counter's cache line still moves between cores. It needs one cache-line transfer per operation, where a lock needs several (the lock word on acquire and on release, plus the counter). No preempted holder can delay it. At 4 threads it ran 45 million increments per second, about 3 times the fastest lock.
-
-Lock-free techniques extend this approach to queues, stacks and hash tables, with much harder correctness arguments. For state larger than one word, a lock around a short critical section is the simpler starting point.
-
-## How this was measured
-
-> [!note]- Harness, machine, runs and limits
-> **Harness.** [`lock_bench.c`](./lock_bench.c). Each of *n* threads loops `acquire; counter = counter + 1; release` until a stop flag is set; there is no work outside the critical section. The counter's load and store are relaxed atomics so the compiler cannot keep it in a register. Variants: `racy` (no lock, to count lost updates), `atomic` (one `atomic_fetch_add`), `tas` (`atomic_exchange`, no pause), `ttas` (spin on a load with `pause`, then exchange), `ticket`, `mcs` (each queue node on its own cache line) and `mutex` (glibc `pthread_mutex_t`, default type). The lock word and counter sit on separate 64-byte cache lines. Every run of every variant except `racy` ended with the counter equal to the total number of acquisitions.
->
-> **Machine.** A 4-vCPU KVM virtual machine, Intel Xeon at 2.10 GHz, Linux 6.18, glibc 2.39, gcc 13.3 with `-O2`. Threads were not pinned. Virtualization affects the oversubscribed results, because the host may also deschedule vCPUs.
->
-> **Runs.** Thread counts 1, 2, 3, 4, 6, 8, 12 and 16; one second per run; five repetitions of every combination, interleaved so slow drift in the machine spreads over all of them. The charts plot the median of five runs, with whiskers from the slowest to the fastest. Fairness is the slowest thread's acquisitions divided by an even share (total / *n*), median over the five runs.
->
-> **Reproduce.**
->
-> ```sh
-> ./run_lock_bench.sh 1000 5 > lock_bench-results.csv
-> python3 summarize_lock_bench.py lock_bench-results.csv > lock_bench-summary.json
-> ```
->
-> Raw results: [`lock_bench-results.csv`](./lock_bench-results.csv); summary used by the charts: [`lock_bench-summary.json`](./lock_bench-summary.json).
->
-> **Limits.** Four cores is a small count; the published differences between TTAS, ticket and MCS locks grow with core count and with multiple sockets. The workload is the zero-think-time worst case; with work outside the critical section, contention and the differences between locks shrink. No backoff variants were measured.
-
-## Related notes
-
-- [[systems/operating-systems/concurrency/4-concurrency-and-threads|Concurrency and threads]]: what a thread is and how it is scheduled.
-- [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|Multiprocessor scheduling]]: lock contention and holder preemption in the scheduler itself.
-- [[hardware/computer-architecture/multiprocessors-cache-coherence|Multiprocessors and cache coherence]]: why a contended cache line is slow, and memory ordering litmus tests.
-- [[systems/performance/microbenchmarks/false_sharing|False sharing]]: the same cache-line traffic without any shared variable.
+</details>
