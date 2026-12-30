@@ -47,7 +47,7 @@ function object(o: Obj | undefined, i: number): string {
     o.segments.map((g) => (Math.min(g.to, WIDTH) - g.from >= 2 ? `<b style="${place(g.from, g.to)}">${g[key]}</b>` : "")).join("");
   const both = o.nameGone && o.freed && o.nameGone.at === o.freed.at;
   const labels = both
-    ? endLabel(o.freed!, "name and memory removed", "ol-below")
+    ? endLabel(o.freed!, "name and memory gone", "ol-below")
     : (o.nameGone ? endLabel(o.nameGone, "name removed", "ol-above") : "") + (o.freed ? endLabel(o.freed, "memory freed", "ol-below") : "");
   const band = `<div class="ol-named" style="${place(o.from, nameEnd)}"><span>Ready</span></div>${end > nameEnd ? `<div class="ol-nameless" style="${place(nameEnd, end)}"></div>` : ""}${labels}`;
   return `<div class="ol-object ol-o${i + 1}">${row("ol-band", `${i ? "second" : "first"} event`, band)}
