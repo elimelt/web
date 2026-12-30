@@ -10,7 +10,7 @@ export const NAMES: Record<Fix, string> = {
   reload: "Load a new zero before every store",
   block: "Disable interrupts during the zeroing",
   driver: "Save xmm0 in the driver, around its copy",
-  entry: "Save xmm0 on every interrupt again",
+  entry: "Save xmm0 on every interrupt",
 };
 
 const CODE: Record<Step, string> = {
@@ -54,7 +54,7 @@ export function pageHtml(o: Outcome): string {
 
 export function verdict(fix: Fix, o: Outcome): string {
   const bad = dirty(o);
-  if (!bad.length) return fix === "block" ? "The page is clean. The interrupt was handled after the loop." : "The page is clean.";
+  if (!bad.length) return fix === "block" ? "Every byte is zero. The interrupt was handled after the loop." : "Every byte is zero.";
   if (bad.length === 1) return `Bytes ${bad[0] * 16} to ${bad[0] * 16 + 15} are wrong, and the next pass starts from a new zero.`;
   return `Every byte from ${bad[0] * 16} on is wrong.`;
 }

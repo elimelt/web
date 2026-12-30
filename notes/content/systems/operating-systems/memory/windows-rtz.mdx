@@ -29,25 +29,25 @@ sources:
     type: source code
 ---
 
-In the early days of Windows NT, memory that `RtlZeroMemory` had just zeroed sometimes held other data. Two optimizations of the kernel and one change to a driver caused this together; any two of them alone are harmless. Gary Kimura, who worked on Windows NT and found the cause, [describes the bug](https://courses.cs.washington.edu/courses/cse451/24wi/lectures/Extra%2001-24wi%20Rtl%20Zero%20Memory.pdf) in slides for the operating systems class at the University of Washington.
+In early Windows NT, memory that `RtlZeroMemory` had just zeroed sometimes held other data. Two optimizations of the kernel and one change to a driver caused this together; any two of them alone are harmless. Gary Kimura, who found the cause, [describes the bug](https://courses.cs.washington.edu/courses/cse451/24wi/lectures/Extra%2001-24wi%20Rtl%20Zero%20Memory.pdf) in slides for a University of Washington course.
 
 <span id="three-patches"></span>
 
 ## The three changes
 
-**Zeroing with floating-point registers.** `RtlZeroMemory` fills a buffer with zeros. The kernel calls it constantly, because [a program's new pages must be zero](/systems/operating-systems/memory/windows-memory-management) when it first sees them. The routine stores a zeroed register repeatedly, so a wider register means fewer stores, and the floating-point registers were the widest. `RtlCopyMemory`, which copies a buffer, was changed in the same way.
+**Zeroing with floating-point registers.** `RtlZeroMemory` fills a buffer with zeros. The kernel calls it often, because [a program's new pages must be zero](/systems/operating-systems/memory/windows-memory-management) at first use. The routine stores a zeroed register repeatedly, so a wider register means fewer stores. It was changed to use the floating-point registers, which were the widest, and so was `RtlCopyMemory`, which copies a buffer.
 
-**Saving fewer registers on an interrupt.** The kernel [saves the registers on entry](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction) to an interrupt and restores them on return, which adds a cost to every interrupt. Device drivers don't do floating-point arithmetic, so a senior engineer changed the kernel to save only the registers that they use.
+**Saving fewer registers on an interrupt.** The kernel [saves the registers on entry](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction) to an interrupt and restores them on return, which adds a cost to every interrupt. Because device drivers don't do floating-point arithmetic, the kernel was changed to save only the registers that they use.
 
-**Copying a buffer in an interrupt handler.** Another engineer wrote an interrupt handler, the part of a driver that runs when its device interrupts, and called `RtlCopyMemory` in it to move some bytes.
+**Copying a buffer in an interrupt handler.** A new interrupt handler, the part of a driver that runs when its device interrupts, called `RtlCopyMemory` to move some bytes.
 
 <span id="what-the-assertion-found"></span>
 
 ## How the error occurs
 
-Each new build of Windows ran stress tests overnight on many machines. Several began to crash in one part of the file system, whose code looked correct. Kimura added an assertion after a call to `RtlZeroMemory` that checked whether the memory was all zeros, and it failed on many machines that night.
+In nightly stress tests, several machines began to crash in one part of the file system, whose code looked correct. Kimura added an assertion after a call to `RtlZeroMemory` that the memory was all zeros. It failed on many machines that night.
 
-A small program with all three changes reproduces the error. This is part of a page that it had just zeroed:
+A program with all three changes reproduces the error. This is part of a page that it had just zeroed:
 
 ```text
 0510  ................  00000000 00000000 00000000 00000000
@@ -57,7 +57,7 @@ A small program with all three changes reproduces the error. This is part of a p
 0550  ayload, 32 bytes  61796c6f 61642c20 33322062 79746573
 ```
 
-The loop had zeroed 1,328 bytes, up to hex `0530`, when an interrupt stopped it. The handler copied the 32 bytes "network packet payload, 32 bytes", sixteen at a time, through the register that held the loop's zero. The return didn't restore the register, so it still held the second half of the packet, and the loop stored that in the rest of the page. `RtlZeroMemory` returns normally after this, and a crash occurs only when other code relies on the page being zero.
+The loop had zeroed 1,328 bytes, up to hex `0530`, when an interrupt stopped it. The handler copied the 32 bytes "network packet payload, 32 bytes", sixteen at a time, through the register that held the loop's zero. The return didn't restore the register, so the loop stored the second half of the packet in the rest of the page. `RtlZeroMemory` returns normally after this, and a crash occurs only when other code relies on the memory being zero.
 
 The program can leave out any of the changes. Each row had 30,000 interrupts:
 
@@ -72,39 +72,39 @@ The program can leave out any of the changes. Each row had 30,000 interrupts:
 | | yes | yes | 0 |
 | yes | yes | yes | 10,425 |
 
-If the loop and the copy use ordinary registers, the interrupt still saves those. If the wide register is saved, the return restores it. If no handler copies, nothing overwrites it. Tests of any single change, or of any two, therefore find no error.
+If the loop and the copy use ordinary registers, the interrupt still saves those. If the wide register is saved, the return restores it. If no handler copies, nothing overwrites it.
 
-The second change is the one at fault, because it is correct only if no code that runs in an interrupt changes these registers. The author of the handler had no way to know this condition. The handler does no arithmetic, and the name `RtlCopyMemory` doesn't say which registers it uses. Kimura's slides also blame this optimization, whose author was his manager's manager: "Someone had to tell my boss's boss that his optimization didn't work..."
+The second change is the one at fault, because it is correct only if no code that runs in an interrupt changes these registers. The source of the handler doesn't show that it breaks this condition: it does no arithmetic, and the name `RtlCopyMemory` doesn't say which registers the routine uses. Kimura's slides also blame it.
 
 <span id="four-ways-to-fix-it"></span>
 
 ## Comparison of four fixes
 
-The slides don't say how the bug was fixed. Four possible fixes were tested in the program above, an ordinary process on 64-bit x86. A timer signal takes the place of the interrupt, and `xmm0`, a sixteen-byte register, is the wide register. This is the main part of the signal handler:
+The slides don't say how the bug was fixed. Four possible fixes were tested in the program above, an ordinary process on 64-bit x86. A timer signal stands for the interrupt, and the sixteen-byte `xmm0` is the wide register. This is the main part of the signal handler:
 
 <Listing file="windows-rtz-experiments/rtz.c" lines="74-83" id="handler" name="the handler in rtz.c" />
 
-Linux saves the registers before a signal handler and restores them after it, as the NT kernel did before the second change. To undo that, <Try on="handler" do="75">the first `LOAD`</Try> puts the loop's own value into `xmm0`, and <Try on="handler" do="83">the last `STORE`</Try> overwrites the saved copy, so that Linux restores what the handler left. <Try on="handler" do="77-80">The two lines with `polite`</Try> are one of the fixes, saving the register in the driver. The original machines had other registers, but a loop there would fail in the same way.
+Linux saves the registers before a signal handler and restores them after it, as the NT kernel did before the second change. To undo that, <Try on="handler" do="75">the first `LOAD`</Try> puts the loop's own value into `xmm0`, and <Try on="handler" do="83">the last `STORE`</Try> overwrites the saved copy, so that Linux restores what the handler left. <Try on="handler" do="77-80">The two lines with `polite`</Try> are one of the fixes, saving the register in the driver.
 
-The program also runs a function that adds up 512 ones and neither zeroes nor copies memory. Each sum is compared with 512, under another 30,000 interrupts.
+Under another 30,000 interrupts, the program runs a function that adds up 512 ones, without zeroing or copying memory, and compares each sum with 512.
 
-The figure shows the page after an interrupt at the selected line, and the errors recorded with each fix. In the loop, `movdqu` stores sixteen bytes from `xmm0` at the address in `rdi`, and `pxor` sets `xmm0` to zero.
+The figure shows the page after an interrupt at the selected line, and the errors recorded with each fix. With no fix, everything that the loop stores after the interrupt is wrong. In the loop, `movdqu` stores sixteen bytes from `xmm0` at the address in `rdi`, and `pxor` sets `xmm0` to zero.
 
 <FixReview id="review" />
 
-- **A new zero before every store** repairs the register if the interrupt comes <Try on="review" do="reload zero">before the `pxor`</Try>. If it comes <Try on="review" do="reload store">between the `pxor` and the store</Try>, sixteen bytes of the page are still wrong. That happened 168 times instead of 10,425, so the bug remains and is harder to find with stress tests.
-- **Disabling interrupts during the zeroing** keeps every page correct, but 28,995 sums were still wrong. The compiler keeps the running total in `xmm0`, and the driver's copy overwrites it.
-- **Saving in the driver** protects both the page and the sum, because it acts where the register is overwritten. Only drivers that use these registers have the cost, but each of their authors has to know the rule.
-- **Saving on every interrupt** also protects both, and driver authors need no rule. It reverts the second change and brings back the cost: on the test machine, saving and restoring all of the floating-point and vector state takes 250 ns, on every interrupt.
+- **A new zero before every store** repairs the register if the interrupt comes <Try on="review" do="reload zero">before the `pxor`</Try>. If it comes <Try on="review" do="reload store">between the `pxor` and the store</Try>, sixteen bytes of the page are still wrong. That happened 168 times instead of 10,425. The bug remains, and stress tests find it less often.
+- **Disabling interrupts during the zeroing** keeps every page correct, but 28,995 of the 30,000 sums were still wrong. The compiler keeps the running total in `xmm0`, and the driver's copy overwrites it.
+- **Saving in the driver** protects both the page and the sum, because it acts where the register is overwritten. Only drivers that use these registers have the cost, but every author of such a driver has to follow the rule.
+- **Saving on every interrupt** also protects both, and driver authors need no rule. It reverts the second change and brings back its cost. On the test machine, saving and restoring all of the floating-point and vector state takes 250 ns, on every interrupt.
 
 <details>
 <summary>How the counts were made</summary>
 
-[`rtz.c`](/systems/operating-systems/memory/windows-rtz-experiments/rtz.c) zeroes a 4 KiB page, checks every byte, and repeats until 10,000 signals have arrived. It then does the same with the sum. [`run.sh`](/systems/operating-systems/memory/windows-rtz-experiments/run.sh) records each of the twelve cases three times, and the counts above are the totals of the [three runs](/systems/operating-systems/memory/windows-rtz-experiments/counts.jsonl). With the wide registers, about a third of the signals arrive inside the zeroing loop, and the others while the page is being filled or checked. The numbers beside the code are for the loop alone. No signal ever arrived between `sub` and `jnz`, which this processor runs as one, so they share a line.
+[`rtz.c`](/systems/operating-systems/memory/windows-rtz-experiments/rtz.c) zeroes a 4 KiB page, checks every byte, and repeats until 10,000 signals have arrived. It then does the same with the sum. [`run.sh`](/systems/operating-systems/memory/windows-rtz-experiments/run.sh) records each of the twelve cases three times, and the counts above are the totals of the [three runs](/systems/operating-systems/memory/windows-rtz-experiments/counts.jsonl). With the wide registers, about a third of the signals arrive inside the zeroing loop, and the numbers beside the code in the figure count only those. No signal arrived between `sub` and `jnz`, which this processor runs as one, so they share a line.
 
-The code was compiled with gcc 13.3 and run in a virtual machine on an Intel Xeon with Linux 6.18. The parts that check the results are compiled without vector registers, because the handler would damage them too.
+The code was compiled with gcc 13.3 and run in a virtual machine on an Intel Xeon with Linux 6.18. The parts that check the results are compiled without vector registers, because the handler would overwrite their values too.
 
-The times are medians from [`cost.c`](/systems/operating-systems/memory/windows-rtz-experiments/cost.c), run with nothing else on the machine. The vector state there can take up to 11,008 bytes, most of it for the AMX matrix registers.
+The times are medians from [`cost.c`](/systems/operating-systems/memory/windows-rtz-experiments/cost.c), run with nothing else on the machine.
 
 </details>
 
@@ -114,7 +114,7 @@ The times are medians from [`cost.c`](/systems/operating-systems/memory/windows-
 
 On 64-bit x86, a Windows driver [may use the sixteen-byte registers without saving them](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/floating-point-support-for-64-bit-drivers). For the wider AVX registers, a driver must save them itself by calling `KeSaveExtendedProcessorState`, and an interrupt handler may not use them at all.
 
-Linux doesn't save the vector registers on an interrupt either. Code that runs in an interrupt must therefore not change them by accident, and the source code alone doesn't show whether it does. This function copies a 32-byte struct:
+Linux doesn't save the vector registers on an interrupt either. Code that runs in an interrupt must therefore not change them, and its source doesn't show whether it does. This function copies a 32-byte struct:
 
 <Listing file="windows-rtz-experiments/copy.c" lines="3-6" name="copy.c, compiled by gcc 13.3" />
 
@@ -130,11 +130,11 @@ movups 16[rdi], xmm1    mov 8[rdi], rax
                         mov 24[rdi], rax
 ```
 
-In an interrupt handler, the left column would have the same effect as `RtlCopyMemory` above. The Linux kernel is therefore [compiled with flags](https://github.com/torvalds/linux/blob/v7.4/arch/x86/Makefile#L77) that stop the compiler from using these registers. Code that needs them is written in assembly, or in [a file of its own](https://github.com/torvalds/linux/blob/v7.4/Documentation/core-api/floating-point.rst) that is compiled without those flags.
+In an interrupt handler, the left column would have the same effect as `RtlCopyMemory` above. The Linux kernel is therefore [compiled with flags](https://github.com/torvalds/linux/blob/v7.4/arch/x86/Makefile#L77) that stop the compiler from using these registers. Code that needs them is in assembly or in [a file of its own](https://github.com/torvalds/linux/blob/v7.4/Documentation/core-api/floating-point.rst) that is compiled without those flags.
 
-Such code runs between two calls, `kernel_fpu_begin()` and `kernel_fpu_end()`. The first saves the running program's registers.<Side>The first change needed this too. A program can touch a new page in the middle of its arithmetic, and zeroing that page then overwrites its values in these registers. The slides don't say how this was handled.</Side> Until the second call, [other tasks](/systems/operating-systems/kernels-and-processes/kernel-preemption) and [deferred interrupt work](/systems/networks/linux-stack/interrupts-and-polling#the-program-still-comes-last) can't run on this processor.
+Such code runs between two calls, `kernel_fpu_begin()` and `kernel_fpu_end()`. The first saves the running program's registers.<Side>The first change needed this too, because a program can touch a new page in the middle of its arithmetic. The slides don't say how this was handled.</Side> Until the second call, [other tasks](/systems/operating-systems/kernels-and-processes/kernel-preemption) and [deferred interrupt work](/systems/networks/linux-stack/interrupts-and-polling#the-program-still-comes-last) can't run on this processor.
 
-A hardware interrupt can still arrive between the two calls, when the registers hold a kernel loop's own values. A second `kernel_fpu_begin()` in the handler would not protect them, because it saves only the program's registers. Code that may run in an interrupt has to check first. This is how Linux [computes a SHA-256 hash](https://github.com/torvalds/linux/blob/v7.4/lib/crypto/x86/sha256.h#L16-L28), with `asm_fn` standing for one of its assembly routines:
+A hardware interrupt can still arrive between the two calls, when the registers hold values of the kernel code. A second `kernel_fpu_begin()` in the handler would not protect them, because it saves only the program's registers. Code that may run in an interrupt has to check for this case first. This is how Linux [computes a SHA-256 hash](https://github.com/torvalds/linux/blob/v7.4/lib/crypto/x86/sha256.h#L16-L28), with `asm_fn` standing for one of its assembly routines:
 
 ```c
 if (likely(irq_fpu_usable())) {
@@ -146,6 +146,6 @@ if (likely(irq_fpu_usable())) {
 }
 ```
 
-[`irq_fpu_usable()`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/fpu/core.c#L70-L111) is false when, in the words of its comment, "a hardirq interrupted a kernel-mode FPU section". The handler then computes the hash with ordinary registers, which is slower.
+[`irq_fpu_usable()`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/fpu/core.c#L70-L111) is false when, in the words of its comment, "a hardirq interrupted a kernel-mode FPU section". The handler then uses ordinary registers, which is slower.
 
-Fast zeroing no longer needs the wide registers. On processors that run it fast, Linux zeroes a page with [a single instruction, `rep stosb`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64.h#L54-L108). The processor turns it into wide stores internally, and its progress is an address and a count, in registers that every interrupt saves. On the test machine, a cached 4 KiB page takes 194 ns with an eight-byte register, 103 ns with a sixteen-byte one, and 24 ns with `rep stosb`.
+Zeroing no longer needs the wide registers. On processors that support it well, Linux zeroes a page with [a single instruction, `rep stosb`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64.h#L54-L108). The processor turns it into wide stores internally, and its progress is an address and a count, in registers that every interrupt saves. On the test machine, a cached 4 KiB page takes 194 ns with an eight-byte register, 103 ns with a sixteen-byte one, and 24 ns with `rep stosb`.
