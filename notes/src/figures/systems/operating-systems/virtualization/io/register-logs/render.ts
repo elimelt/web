@@ -17,7 +17,7 @@ export const MEANING: Record<Disk, string[]> = {
     "interrupt status", "transfer engine", "stop", "delay", "status: done", "status: done", "transfer status", "clear the interrupt",
   ],
   ahci: ["slot in use", "start the slot", "ports with interrupts", "cause on this port", "clear the cause", "clear link changes", "slots still in use", "clear the port’s bit"],
-  nvme: ["doorbell: request posted", "doorbell: answer taken"],
+  nvme: ["doorbell: request posted", "doorbell: completion taken"],
   "virtio-blk": ["doorbell: look at queue 0"],
 };
 const NAME: Record<Disk, string> = { ide: "IDE", ahci: "AHCI", nvme: "NVMe", "virtio-blk": "virtio" };
