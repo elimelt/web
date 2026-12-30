@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 SERVERS, SERVERS_BUSY, LAYERS = 8, 0.7, 32
+KV_BYTES = 144 * 1024  # per token, Qwen3-8B
 SHARES = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.76, 0.8, 0.85, 0.9, 0.95]
 
 FIGURE = Path(__file__).resolve().parents[4] / "src/figures/ml/serving-systems/cache-transfer/shared-wire"
@@ -93,6 +94,18 @@ def run(stamp, tokens, kind, servers=SERVERS, busy=SERVERS_BUSY, seed=0, shares=
             "mean_prefill": round(float(compute.mean()), 2), "rows": rows}
 
 
+def repeated(trace):
+    """Share of the trace's 512-token blocks that repeat the start of an
+    earlier prompt, if nothing is ever thrown away."""
+    seen, hits, blocks = set(), 0, 0
+    for r in trace:
+        ids = r["hash_ids"]
+        blocks += len(ids)
+        hits += next((i for i, h in enumerate(ids) if h not in seen), len(ids))
+        seen.update(ids)
+    return hits / blocks
+
+
 def main():
     trace = [json.loads(line) for line in open(sys.argv[1])]
     stamp = np.array([r["timestamp"] for r in trace]) / 1000
@@ -100,7 +113,9 @@ def main():
     short = {str(c): [round(float((tokens < c).mean()), 3),
                       round(float(tokens[tokens < c].sum() / tokens.sum()), 3)]
              for c in (2000, 4000, 8000, 19400)}
-    out = {"requests": len(tokens), "shorter_than": short,
+    out = {"requests": len(tokens), "mean_tokens": round(float(tokens.mean())),
+           "gigabits": round(float(tokens.sum()) * KV_BYTES * 8 / (stamp[-1] + 3) / 1e9, 2),
+           "repeated": round(repeated(trace), 3), "shorter_than": short,
            "even": run(stamp, tokens, "even"),
            "grouped": run(stamp, tokens, "grouped"),
            "poisson": run(stamp, tokens, "poisson"),
@@ -111,13 +126,17 @@ def main():
     for share in (0.75, 0.8, 0.85, 0.9, 0.95):
         now, less = run(stamp, tokens, "even", shares=[share, 0.8 * share])["rows"]
         out["fifth_fewer"].append({"busy": share, "whole": now["whole"],
-                                   "by_layer": now["layer"], "fewer_bytes": less["whole"]})
+                                   "by_layer": now["layer"], "fewer_bytes": less["whole"],
+                                   "both": less["layer"]})
+    card = out["gigabits"] / 100  # how busy one 100 Gb/s card would be
+    out["one_card"] = run(stamp, tokens, "even", shares=[card])["rows"][0]
     seeds = [run(stamp, tokens, "poisson", seed=s, shares=[0.95])["rows"][0] for s in range(12)]
     out["poisson_95_seeds"] = [[r["whole"], r["layer"]] for r in seeds]
     here = Path(__file__).parent
     (here / "shared_wire.json").write_text(json.dumps(out, indent=1) + "\n")
     if FIGURE.is_dir():
-        shown = {"requests": len(tokens), "full": SERVERS_BUSY, "rows": out["even"]["rows"]}
+        shown = {"requests": len(tokens), "full": SERVERS_BUSY, "gigabits": out["gigabits"],
+                 "rows": out["even"]["rows"]}
         (FIGURE / "data.json").write_text(json.dumps(shown, indent=1) + "\n")
     print(out["requests"], "requests; share of requests and tokens under a length:", short)
     for name in ("even", "grouped", "poisson", "even_2_servers", "even_half_busy"):
@@ -127,11 +146,14 @@ def main():
         for x in r["rows"]:
             print(f"{x['busy']:5.0%} {x['speed']:5.1f}x | {x['whole']:5.2f}  {x['layer']:5.2f} |"
                   f" {x['whole_alone']:12.2f}  {x['layer_alone']:5.3f} | {x['whole_p99']:10.1f} {x['layer_p99']:5.1f}")
-    print("\nbusy: whole | by layer | whole, a fifth fewer bytes")
+    print(f"\n{out['gigabits']} Gb/s of K,V on average; {out['repeated']:.1%} of blocks repeat a start; one card:", out["one_card"])
+    print("\nbusy: whole | by layer | a fifth fewer bytes: whole | by layer")
     for x in out["fifth_fewer"]:
-        print(f"{x['busy']:.0%}: {x['whole']:.2f} | {x['by_layer']:.2f} | {x['fewer_bytes']:.2f}")
-    w = [a for a, _ in out["poisson_95_seeds"]]
-    print(f"random arrivals at 95%, 12 seeds: {min(w):.1f} to {max(w):.1f} s sent whole")
+        print(f"{x['busy']:.0%}: {x['whole']:.2f} | {x['by_layer']:.2f} | {x['fewer_bytes']:.2f} | {x['both']:.3f}")
+    late = [b for _, b in out["poisson_95_seeds"]]
+    saved = [a - b for a, b in out["poisson_95_seeds"]]
+    print(f"random arrivals at 95%, 12 seeds: {min(late):.1f} to {max(late):.1f} s by layer,"
+          f" {min(saved):.1f} to {max(saved):.1f} s less than whole")
 
 
 if __name__ == "__main__":

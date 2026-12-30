@@ -18,7 +18,7 @@ export function render(): string {
   const { rows } = data;
   const last = rows.at(-1)!;
   const grid = [0, 2, 4, 6].map((s) => `<small class="sw-y" style="top:${(y(s) / 4).toFixed(1)}%">${s ? `${s} s` : "0"}</small>`).join("");
-  const axis = [0, 25, 50, 75, 100].map((p) => `<small style="left:${p}%">${p}%</small>`).join("");
+  const axis = [0, 25, 50, 75, 100].map((p) => `<small style="left:${p}%">${p}%${p ? `<br>${Math.round((data.gigabits / p) * 100)}` : ""}</small>`).join("");
   return `<p class="sw-title">Mean wait between the end of reading and the last byte</p>
 <div class="sw-plot" role="img" aria-label="Wait in seconds against how busy the wire is. At 50% busy: ${rows.find((r) => r.busy === 0.5)!.whole} sent whole, ${rows.find((r) => r.busy === 0.5)!.layer} by layer. At 95%: ${last.whole} and ${last.layer}.">
 ${[2, 4, 6].map((s) => `<i class="sw-grid" style="top:${(y(s) / 4).toFixed(1)}%"></i>`).join("")}<i class="sw-full" style="left:${data.full * 100}%"></i>
@@ -26,5 +26,6 @@ ${curve("sw-line", line("whole"))}${curve("sw-line", line("layer"))}
 ${dots("whole")}${dots("layer")}${grid}
 ${at(last.busy, last.whole, "left", "sw-label", `sent whole<br>${last.whole.toFixed(1)} s`)}${at(last.busy, last.layer, "left", "sw-label", `by layer<br>${last.layer.toFixed(1)} s`)}${at(data.full, 6.9, "right", "sw-note", "eight servers together<br>make K,V as fast as<br>the wire carries it")}</div>
 <div class="sw-axis" aria-hidden="true">${axis}</div>
-<p class="sw-foot">Share of the time the wire is busy: the same prompts on slower and slower wires. A simulation with ${data.requests.toLocaleString("en-US")} prompts of a conversation trace.</p>`;
+<p class="sw-name">How busy the wire is, and below it its speed in Gb/s</p>
+<p class="sw-foot">A simulation: the same ${data.requests.toLocaleString("en-US")} prompts of a conversation trace on slower and slower wires.</p>`;
 }

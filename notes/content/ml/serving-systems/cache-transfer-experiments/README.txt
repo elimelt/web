@@ -11,8 +11,11 @@ shared_wire.py         Simulation: eight prefill servers send into one link,
                        with prompts and arrival times of the Mooncake
                        conversation trace.
 shared_wire.json       Its results for five settings. The figure shows "even".
-                       "fifth_fewer" compares sending by layer with sending a
-                       fifth fewer bytes; "poisson_95_seeds" repeats the random
+                       "fifth_fewer" compares sending by layer, sending a
+                       fifth fewer bytes, and both; "one_card" is one
+                       100 Gb/s card; "gigabits" is the average K,V at
+                       144 KiB per token; "repeated" is the share of blocks
+                       that repeat the start of an earlier prompt; "poisson_95_seeds" repeats the random
                        arrivals with 12 seeds (whole, by layer).
 
     python paced_transfer.py paced_transfer.json    # about 5 minutes, needs an
