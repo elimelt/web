@@ -119,7 +119,7 @@ def wrong_key_rate(model):
             count[2] += changed
     for n, (differ, both, changed) in seen.items():
         print(f"{total} pairs, next {n} tokens: the two prompts' own differ in {differ}; K,V from the wrong prompt changed them in {both} of those, and in {changed} of all")
-    assert (total, seen[1][:2], seen[20][:2]) == (600, [118, 22], [402, 77])  # printed in the note
+    assert (total, seen[1][:2], seen[20][:2]) == (600, [118, 22], [402, 77])  # the first is printed in the note
 
 
 if __name__ == "__main__":

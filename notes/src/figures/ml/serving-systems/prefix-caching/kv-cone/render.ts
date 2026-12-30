@@ -19,7 +19,8 @@ export function columnsHtml(view: View, live: boolean): string {
         ? `<button type="button" class="kc-word" name="word" value="${i}" title="Change to ${esc(swap)}"${live ? "" : " disabled"}>${esc(c.word)}</button>`
         : `<span class="kc-word" title="${esc(c.word)}">${esc(c.word)}</span>`;
       const bars = c.same.map((s) => `<i class="${s ? "kc-same" : "kc-diff"}"></i>`).join("");
-      return `<div class="kc-col">${word}${bars}</div>`;
+      const place = i > view.prefix ? " kc-after" : i === view.prefix && i ? " kc-stop" : "";
+      return `<div class="kc-col${place}">${word}${bars}</div>`;
     })
     .join("");
   const axis = `<div class="kc-col kc-axis" aria-hidden="true"><span class="kc-word">layer</span>${Array.from({ length: LAYERS }, (_, l) => `<b>${l + 1}</b>`).join("")}</div>`;
@@ -34,7 +35,7 @@ export function readout(view: View): string {
       ? "The prompts are the same, so everything can be reused."
       : view.prefix === 0
         ? "Nothing can be reused."
-        : `The first ${view.prefix === 1 ? "word" : `${view.prefix} words`} can be reused.${same > view.prefix * LAYERS ? " The blue bars after them can’t." : ""}`;
+        : `The ${view.prefix === 1 ? "word" : `${view.prefix} words`} before the line can be reused.${same > view.prefix * LAYERS ? " The faded blue bars after it can’t." : ""}`;
   return lead;
 }
 

@@ -10,7 +10,7 @@ export interface Part {
 }
 
 export const PARTS: Part[] = [
-  { id: "clock", label: "time of day" },
+  { id: "clock", label: "clock" },
   { id: "user", label: "user’s profile" },
   { id: "tools", label: "tool definitions" },
   { id: "history", label: "conversation so far" },

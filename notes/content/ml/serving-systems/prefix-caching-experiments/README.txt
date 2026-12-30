@@ -22,4 +22,8 @@ All but time_page_model.ts count or replay, so any machine gives the same
 numbers. The times are medians of 21 runs in Node 22.24 on a 4-core cloud
 machine without a GPU, with nothing else running.
 
+The 1% for Llama-3-8B is arithmetic, not a measurement. One token through 8
+billion weights is about 16 GFLOP. Attending to 400 earlier tokens is
+400 x 4,096 x 2 (scores and values) x 2 (multiply, add) x 32 layers = 0.2 GFLOP.
+
 28 to 30 December 2026.
