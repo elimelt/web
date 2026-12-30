@@ -18,8 +18,9 @@ export function marksHtml(s: State): string {
   return marks(s)
     .map((m, i) => {
       const cls = m.fate === "same" ? "same" : m.fate === "lost" ? "lost" : m.was === s.gone ? "orphan" : "moved";
+      const at = ((m.hash / 2 ** 32) * 100).toFixed(2);
       const title = `${NAMES[m.was]}${m.now === null ? ", then reset" : m.now === m.was ? "" : `, then ${NAMES[m.now]}`}`;
-      return `<i class="cl-${cls}${m.kind === "accepted" ? " cl-accepted" : ""}" style="left:clamp(8px, ${((m.hash / 2 ** 32) * 100).toFixed(2)}%, 100% - 8px);top:${((i % ROWS) + 0.5) * (100 / ROWS)}%" title="${title}">${cls === "lost" ? "×" : ""}</i>`;
+      return `<i class="cl-${cls}${m.kind === "accepted" ? " cl-accepted" : ""}" style="left:${at}%;left:clamp(8px, ${at}%, 100% - 8px);top:${((i % ROWS) + 0.5) * (100 / ROWS)}%" title="${title}">${cls === "lost" ? "×" : ""}</i>`;
     })
     .join("");
 }
