@@ -86,7 +86,7 @@ test("an edit of a row is the command a reader would type", () => {
   assert.equal(line(s, 1, 1, "x", "14"), "ln clip.mp4 /mnt/x");
   assert.equal(line(s, 0, 3, "it's mine", "13"), "ln notes.txt 'it'\\''s mine'");
   assert.equal(line(s, 0, 3, "", ""), null);
-  for (const [name, no] of [["x", ""], ["", "13"], ["a/b", "13"], ["..", "13"], ["x", "99"]]) assert.match(line(s, 0, 3, name, no)!, /^(Which|A row|A name|There is no)/);
+  for (const [name, no] of [["x", ""], ["", "13"], ["a/b", "13"], ["..", "13"], ["x", "99"]]) assert.match(line(s, 0, 3, name, no)!, /^(Enter|A row|A name|There is no)/);
   const gone = after(OPENING).state;
   assert.equal(line(gone, 0, 2, "app.log", "12"), "ln -L /proc/812/fd/3 app.log");
   assert.equal(line(gone, 0, 0, "notes.txt", "12"), "ln -Lf /proc/812/fd/3 notes.txt");
@@ -107,7 +107,7 @@ test("every file on the page has an arrow to it, and text from the reader is esc
   assert.match(render(), /open in logger|, open/);
 });
 
-test("the page's terminal text and the figure tell the same story", () => {
+test("the page's terminal text and the figure agree", () => {
   const { state } = after(OPENING);
   assert.match(read("session.txt"), /53M +6\.7M\n\$ rm app\.log\n.*\n.*\n +53M +6\.7M/);
   assert.equal(Math.ceil(used(state, 0) / 2 ** 20), 53);

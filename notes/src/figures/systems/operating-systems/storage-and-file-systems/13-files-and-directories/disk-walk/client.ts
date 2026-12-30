@@ -1,13 +1,13 @@
 // Browser side: the reader names a block, and the page reads it.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { blockHtml, remarkHtml, stepsHtml, trailHtml, trailLabel } from "./render.ts";
+import { OPENING, blockHtml, remarkHtml, stepsHtml, trailHtml, trailLabel } from "./render.ts";
 
 define("disk-walk", (root) => {
   const input = part<HTMLInputElement>(root, "n");
   const again = part<HTMLButtonElement>(root, "again");
   const trail = part(root, "trail");
-  let reads = [0];
+  let reads = [...OPENING];
 
   const draw = () => {
     part(root, "steps").innerHTML = stepsHtml(reads);
