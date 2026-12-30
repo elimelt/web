@@ -9,7 +9,8 @@ For every N the paced medians are fitted by weighted least squares (weights
 with one B shared by both algorithms and one alpha per algorithm. The
 predicted crossover is the S at which the two fitted lines are equal; the
 measured crossover is interpolated (log-log) between the two sizes where the
-sign of T_ring - T_tree changes.
+sign of T_ring - T_tree changes. The crossover "from two" keeps the delays and
+the B fitted for N = 2, to see how much of its movement the step counts explain.
 
   python3 summarize.py
 """
@@ -99,12 +100,15 @@ def main():
                 f = fit(n, med)
                 g["fit"] = f
                 g["predicted_crossover_bytes"] = crossover_pred(n, f)
+                two = f if n == 2 else two
+                g["crossover_from_two_bytes"] = crossover_pred(n, two)
             out["groups"].append(g)
     with open("summary.json", "w") as fh:
         json.dump(out, fh, indent=1)
     for g in out["groups"]:
         print(g["mode"], "N =", g["n"], "fit:", {k: round(v, 3) for k, v in g.get("fit", {}).items()},
-              "crossover meas:", g["measured_crossover_bytes"], "pred:", g.get("predicted_crossover_bytes"))
+              "crossover meas:", g["measured_crossover_bytes"], "pred:", g.get("predicted_crossover_bytes"),
+              "from two:", g.get("crossover_from_two_bytes"))
         for i, s in enumerate(g["sizes"]):
             print(f"  {s:>8}  ring {g['ring']['median'][i]*1e3:9.3f} ms  tree {g['tree']['median'][i]*1e3:9.3f} ms  "
                   f"spread r {g['ring']['launch_spread'][i]*100:4.1f}% t {g['tree']['launch_spread'][i]*100:4.1f}%")
