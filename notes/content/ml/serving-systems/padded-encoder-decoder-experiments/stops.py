@@ -9,7 +9,8 @@ Three decoders over the same cuts:
               v1.5.4, whisper.cpp:5470, `has_ts && seek + seek_delta + 100 >= seek_end`
   retry       greedy, then openai/whisper's fallback: if the text compresses more than 2.4 times or the mean
               log-probability is under -1, sample five at temperature 0.2, 0.4, ... 1.0 and keep the likeliest
-              (on every fourth sentence, since a retry writes thousands of tokens)
+              (on every fourth sentence, since a retry writes thousands of tokens; one part of the
+              recorded run had it on for all of its 53, so the results have 80)
 `context 128` is whisper.cpp's audio_ctx: the spectrogram itself is cut 128 positions after the sound.
 """
 import json, math, os, sys, zlib
