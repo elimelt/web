@@ -53,21 +53,21 @@ sources:
     type: docs
 ---
 
-A query planner chooses a plan from estimated row counts, before any of the query runs. PostgreSQL's planner treats conditions on different columns as independent. If the columns are correlated, its estimate can be far too low, and the plan it chooses can read many times more rows than necessary.
+A query planner chooses a plan from estimated row counts, before any of the query runs. PostgreSQL's planner treats conditions on different columns as independent. If the columns are correlated, the estimate can be far too low, and the chosen plan can read many times more rows than necessary.
 
-The query below adds up last week's orders from customers in Norway, in a generated database of 100,000 customers and a million orders. Every customer in Norway meets the conditions on currency and language, so they don't change the result. They do change the plan that PostgreSQL 16 chose.
+The query below adds up last week's orders from customers in Norway, in a generated database of 100,000 customers and a million orders. Every customer in Norway also meets the conditions on currency and language. These two conditions change the plan that PostgreSQL 16 chose, but not the result.
 
 <BrokenPlan id="plan" />
 
 With <Try on="plan" do="-language">one redundant condition</Try>, the estimate is 42 customers, nearly fifty times too low, and the orders are read once. With <Try on="plan" do="opening">both</Try>, the estimate is 1, and PostgreSQL scans the orders once per customer. The filter returns 2,000, so the query reads two billion rows instead of about a million.
 
-PostgreSQL does not change a plan while it runs. Some engines can: SQL Server's [adaptive join](https://learn.microsoft.com/sql/relational-databases/performance/intelligent-query-processing-details) counts the first input before it chooses a method.
+PostgreSQL does not change a plan while it runs. SQL Server can: its [adaptive join](https://learn.microsoft.com/sql/relational-databases/performance/intelligent-query-processing-details) counts the first input before it chooses a method.
 
 <span id="a-guess-of-one-customer"></span>
 
 ## Row estimates for correlated columns
 
-`ANALYZE` [[algorithms/probabilistic/stream-sampling#Without keeping tickets|samples each table]] and stores, for each column, its common values, their frequencies and the distribution of the rest. These statistics show that 2% of customers are in Norway, 2% pay in kroner and 2% read Norwegian, but not that they are the same 2%. The planner assumes independence and multiplies the three fractions:
+`ANALYZE` [[algorithms/probabilistic/stream-sampling#Without keeping tickets|samples each table]] and stores each column's common values, their frequencies and the distribution of the rest. These statistics show that 2% of customers are in Norway, 2% pay in kroner and 2% read Norwegian, but not that they are the same 2%. The planner multiplies the three fractions:
 
 $$
 100{,}000 \times 0.02 \times 0.02 \times 0.02 = 0.8
@@ -75,7 +75,7 @@ $$
 
 The minimum estimate is one row, so 0.8 becomes 1.
 
-A statistics object makes `ANALYZE` consider columns together:
+A statistics object makes `ANALYZE` also store [how often the common combinations](https://www.postgresql.org/docs/16/planner-stats.html) of the columns' values occur:
 
 ```sql
 create statistics norway
@@ -83,9 +83,9 @@ create statistics norway
 analyze customers;
 ```
 
-It then also stores [how often the common combinations occur](https://www.postgresql.org/docs/16/planner-stats.html). <Try on="plan" do="stats">The estimate becomes 2,057</Try>, and the orders are read once.
+<Try on="plan" do="stats">The estimate becomes 2,057</Try>, and the orders are read once.
 
-For a join to a key, the planner multiplies the two row counts and divides by the number of keys. Here that is 2,057 customers times 9,844 orders, divided by 100,000, or 202 rows. This assumes that customers in Norway order as often as others. Statistics on several columns [are not used here](https://www.postgresql.org/docs/16/sql-createstatistics.html).
+For a join to a key, the planner multiplies the two row counts and divides by the number of keys. Here that is 2,057 customers times 9,844 orders, divided by 100,000, or 202 rows. This assumes that customers in Norway order as often as others. PostgreSQL [doesn't use](https://www.postgresql.org/docs/16/sql-createstatistics.html) statistics on several columns to estimate joins.
 
 Estimation errors multiply from one join to the next. On 113 queries over a film database, [Leis et al.](https://www.vldb.org/pvldb/vol9/p204-leis.pdf) found PostgreSQL's estimate off by a factor of ten or more in 16% of cases after one join and in 52% after three, mostly too low.
 
@@ -93,21 +93,21 @@ Estimation errors multiply from one join to the next. On 113 queries over a film
 
 ## Nested loop, hash and merge joins
 
-The join methods differ in how often they read the orders, and that determines the cost of a wrong estimate.
+The cost of a wrong estimate depends on how often the join method reads the orders.
 
 <Listing id="joins" file="query-planning-and-joins-experiments/joins.py" lines="8-31" />
 
 A <Try on="joins" do="8-11">nested loop</Try> fetches the orders of one customer at a time. With [[systems/databases/foundations/ch3-storage-and-retrieval|an index]], a customer with ten orders costs about a dozen pages. Without one, every customer costs a scan of the whole table.
 
-A <Try on="joins" do="14-18">hash join</Try> reads each table once, whatever the number of customers. It requires an equality condition. If neither input fits in memory, both are first partitioned into files and then joined one partition at a time.
+A <Try on="joins" do="14-18">hash join</Try> reads each table once. It requires an equality condition. If neither input fits in memory, both are first partitioned into files and then joined one partition at a time.
 
-A <Try on="joins" do="21-31">merge join</Try> also reads each table once, in key order. It suits inputs that are already sorted and mostly needed, because it reads the unneeded rows too.<Side>The last two listings rely on `customers.id` being unique.</Side>
+A <Try on="joins" do="21-31">merge join</Try> also reads each table once, in key order. It suits inputs that are already sorted and mostly needed, because it also reads the unneeded rows.<Side>The last two listings rely on `customers.id` being unique.</Side>
 
-For the single customer that the planner expected, and without an index, a nested loop and a hash join do the same work. Their estimated costs were within 1% of each other. PostgreSQL [treats such costs as equal](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/optimizer/util/pathnode.c) and prefers the plan that can return its first row sooner. That is the nested loop, because a hash join has to build its table first.
+The planner expected a single customer. Without an index, a nested loop and a hash join then do the same work, and their estimated costs were within 1% of each other. PostgreSQL [treats such costs as equal](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/optimizer/util/pathnode.c) and prefers the plan that can return its first row sooner. That is the nested loop, because a hash join has to build its table first.
 
-<Try on="plan" do="index">An index on `orders.cust_id`</Try> reduces the cost of the error. The estimate is still 1, but each extra customer costs a lookup instead of a scan. When Leis et al. disabled nested loops without an index, none of their queries timed out any more.
+<Try on="plan" do="index">An index on `orders.cust_id`</Try> reduces the cost of the error. The estimate is still 1, but each extra customer costs a lookup instead of a scan. When Leis et al. disabled nested loops without an index, none of their queries timed out.
 
-With <Try on="plan" do="index stats">both the index and the statistics</Try>, the estimate is correct, and PostgreSQL chooses a hash join that reads nine times as many rows. That can still be faster, because a row read in a scan costs less than one found by lookup.
+With <Try on="plan" do="index stats">both the index and the statistics</Try>, PostgreSQL chooses a hash join that reads nine times as many rows. That can be faster, because a row read in a scan costs less than one found by lookup.
 
 <span id="the-right-guess-and-a-slower-query"></span>
 
@@ -115,13 +115,13 @@ With <Try on="plan" do="index stats">both the index and the statistics</Try>, th
 
 PostgreSQL adds up the cost of a plan in [its own unit](https://www.postgresql.org/docs/16/runtime-config-query.html): 1 for a page read in sequence, 4 for a page read out of order (`random_page_cost`) and 0.01 for a row. Hash joins read mostly in sequence, and index lookups mostly out of order.
 
-The next figure has a million customers and 10 million orders, all in memory, and a query with the same kind of correlated conditions. The planner chose the nested loop by its cost at an estimated 2,427 customers, in the upper plot. In fact 20,000 passed the filter, and the lower plot shows the times.
+The next figure shows a similar query on a million customers and 10 million orders, all in memory. The planner estimated 2,427 customers and chose the nested loop, which has the lower cost there, but 20,000 passed the filter.
 
 <GuessAndTruth id="sweep" />
 
-With <Try on="sweep" do="20667 20000 4">a correct estimate</Try>, the query is slower: the planner switches to the hash join, although the nested loop is more than twice as fast. The low estimate had hidden an error in the cost constants. With these constants the planner switches at 6,200 customers, but on this machine the nested loop was still faster at 100,000.
+With <Try on="sweep" do="20667 20000 4">a correct estimate</Try>, the query is slower: the planner switches to the hash join, although the nested loop is more than twice as fast. The low estimate had offset an error in the cost constants. With these constants the planner switches at 6,200 customers, but on this machine the nested loop was still faster at 100,000.
 
-The default of 4 is meant for storage on which [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|a page read out of order costs far more]], and assumes that most such pages are already in memory. Here all of them were, and the documentation suggests equal costs for that case. <Try on="sweep" do="20667 20000 1.1">With 1.1</Try>, its value for solid-state drives, the correct estimate leads to the faster join.
+The default of 4 is meant for storage on which [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|a page read out of order costs far more]], and assumes that most such pages are already in memory. Here all of them were, and the documentation suggests equal costs for that case. <Try on="sweep" do="20667 20000 1.1">With 1.1</Try>, its example for solid-state drives, the correct estimate leads to the faster join.
 
 An underestimate can cost this query more than an overestimate. With <Try on="sweep" do="1000000 100 4">far too high an estimate</Try>, it loses about one pass over the orders and takes 520 ms instead of 36. With <Try on="sweep" do="2000 1000000 4">far too low an estimate</Try>, the loss grows with every unexpected customer, here to 7.4 s instead of 2.6 s.
 
@@ -129,7 +129,7 @@ An underestimate can cost this query more than an overestimate. With <Try on="sw
 
 ## Finding estimate errors and cost errors
 
-`EXPLAIN ANALYZE` shows estimate errors. This is its output for the first plan, reduced to the row counts:
+`EXPLAIN ANALYZE` shows estimate errors. For the first plan, its output reduced to the row counts is:
 
 ```text
 Nested Loop  (rows=1)
@@ -140,46 +140,46 @@ Nested Loop  (rows=1)
              (actual rows=9647 loops=2000)
 ```
 
-Read from the innermost lines outwards to the first where the counts differ several times over.<Side>The actual count is an average per loop, so the last step found 19 million rows. Before [version 18](https://www.postgresql.org/docs/19/release-18.html) the average is rounded, and `rows=0` may have found some.</Side> Correct that estimate, then run the query again, because the correction may expose a wrong cost constant.
+Read outwards from the innermost lines to the first where the counts differ several times over.<Side>The actual count is an average per loop, so the last step found 19 million rows.</Side> Correct that estimate and run the query again, because the correction may expose a wrong cost constant.
 
-Cost errors don't appear there. To find one, disable the chosen join and compare. For the query in the last figure, with its estimate corrected and 20,000 customers:
+To find a cost error, disable the chosen join and compare. For the query in the last figure, with its estimate corrected:
 
 | Join | Cost | Time |
 | --- | --- | --- |
 | hash, as chosen | 204,485 | 711 ms |
 | nested loop, after `set enable_hashjoin = off` | 298,491 | 232 ms |
 
-The plan with the higher cost is three times as fast and the estimates are correct, so the constants are wrong for this server.<Side>The figure shows 780 and 300 ms because it interpolates between two neighbouring sizes.</Side> Test `set random_page_cost = 1.1` in one session before you change it for a tablespace or the whole server.
+The plan with the higher cost is three times as fast, so the constants are wrong for this server.<Side>The figure shows 780 and 300 ms because it interpolates between two neighbouring sizes.</Side> Test `set random_page_cost = 1.1` in one session before you change it for a tablespace or the whole server.
 
 <span id="which-tables-first"></span>
 
 ## Choosing a join order
 
-A query for what customers in Norway paid for phones joins four tables: customers, orders, order lines and products. The planner also has to choose the order of the joins. Later joins process the rows that earlier ones produce, so the number of rows produced serves as the cost here.
+A query for what customers in Norway paid for phones joins four tables: customers, orders, order lines and products. Later joins process the rows that earlier ones produce, so the number of rows produced serves as the cost here.
 
-[System R](https://cs186berkeley.net/notes/note10/) showed in 1979 that the planner need not try every order. The lowest-cost way to produce the order lines of customers in Norway stays the same whatever is joined later. The planner can therefore keep one plan per set of tables and build large sets from small ones, by [[algorithms/design-techniques/dynamic-programming|dynamic programming]].
+[System R](https://cs186berkeley.net/notes/note10/) showed in 1979 that the planner need not try every order. The lowest-cost way to join a set of tables stays the same whatever is joined later. The planner can keep one plan per set and build large sets from small ones, by [[algorithms/design-techniques/dynamic-programming|dynamic programming]].
 
-Each row below joins two blocks, with only customers in Norway and only phones included. By the estimates, joining lines to phones produces 15,000 rows, and joining orders to that block another 13,969, for a cost of 28,969. The lowest-cost row of each set is outlined and used in larger sets. Selecting another row uses that one instead.
+Each row below joins two sets of tables, with only customers in Norway and only phones included. By the estimates, joining lines to phones produces 15,000 rows, and joining orders to the result another 13,969, for a cost of 28,969. The outlined row of each set has the lowest cost and is used in larger sets. Select another row to use that one instead.
 
 <OrderTable id="order" />
 
-By the estimates, the best plan starts with the phones, and PostgreSQL's plan did too. With <Try on="order" do="true">actual counts</Try>, the ranking is reversed. The bottom row, with the highest estimated cost, produces 98,192 rows, and the top row, with the lowest, 1.8 million. Phones are 25 of the shop's 5,000 products, so the planner expected them on 0.5% of the order lines, but they are on 30%.
+By the estimates, the best plan starts with the phones, and PostgreSQL's plan did too. With <Try on="order" do="true">actual counts</Try>, the ranking of the three rows for all four tables is reversed. The bottom one, with the highest estimated cost, produces 98,192 rows, and the top one 1.8 million. Phones are 25 of the shop's 5,000 products, so the planner expected them on 0.5% of the order lines, but they are on 30%.
 
 <Listing id="dp" file="query-planning-and-joins-experiments/joins.py" lines="34-49" />
 
-This version <Try on="dp" do="42-43">joins any two finished sets</Try>, as PostgreSQL does. System R only added one table at a time, so it could not consider joining the orders from Norway to the phone lines.<Side>This listing keeps <Try on="dp" do="47-48">one plan</Try> per set. System R and PostgreSQL also keep a costlier one whose rows come out sorted, because it may save a sort later.</Side>
+This search <Try on="dp" do="42-43">joins any two finished sets</Try>, as PostgreSQL does. System R added one table at a time, so it could not join the orders from Norway to the phone lines.<Side>This search keeps <Try on="dp" do="47-48">one plan</Try> per set. System R and PostgreSQL also keep a costlier plan whose rows come out sorted, because it may save a sort later.</Side>
 
 The number of sets can double with each table. Beyond [8 tables](https://www.postgresql.org/docs/16/runtime-config-query.html) written with `join`, PostgreSQL searches in smaller groups, and the written order affects the plan. Tables listed with commas are not split up, and from 12 of those on the search is randomized.
 
-Extended statistics can't correct the phone estimate, because the correlation spans two tables. Two workarounds [work in version 16](query-planning-and-joins-experiments/fixes.txt):
+Extended statistics can't correct the phone estimate, because the correlation spans two tables. Two workarounds [were tested on version 16](query-planning-and-joins-experiments/fixes.txt):
 
-- Join the phones to their lines first, into a temporary table, and run `ANALYZE` on it. With the count of 899,141 phone lines, the planner starts the rest with the customers. This is the middle row, 937,333 rows in all.
-- Write the joins in the intended order and run `set local join_collapse_limit = 1` in the same transaction, which fixes that order.<Side>Version 19 adds [`pg_plan_advice`](https://www.postgresql.org/docs/19/pgplanadvice.html), which can fix a join order without rewriting the query.</Side> This gives the bottom row, but the order has to be revised by hand when the data changes.
+- Join the phones to their lines first, into a temporary table, and run `ANALYZE` on it. The planner then has the count of 899,141 phone lines and starts the rest with the customers. This is the middle row, with 937,333 rows.
+- Write the joins in the intended order and run `set local join_collapse_limit = 1` in the same transaction.<Side>Version 19 adds [`pg_plan_advice`](https://www.postgresql.org/docs/19/pgplanadvice.html), which can fix a join order without rewriting the query.</Side> This gives the bottom row, but the order has to be revised by hand when the data changes.
 
 <details>
 <summary>Join costs in pages read and written</summary>
 
-Textbooks measure the cost of a join in pages read and written, which suits data that has to come from a disk. $[R]$ is the number of pages of $R$, $|R|$ its number of rows, and $B$ the number of pages of memory. $R$ is the outer or build side, and the cost of writing the result is left out. The formulas follow the [CS186 notes](https://cs186berkeley.net/notes/note9/).
+Counting pages read and written suits data that has to come from a disk. $[R]$ is the number of pages of $R$, $|R|$ its number of rows, and $B$ the number of pages of memory. $R$ is the outer or build side, and the cost of writing the result is left out. The formulas follow the [CS186 notes](https://cs186berkeley.net/notes/note9/).
 
 | Join | Pages | When |
 | --- | --- | --- |
@@ -190,25 +190,23 @@ Textbooks measure the cost of a join in pages read and written, which suits data
 | Hash, two passes | $3([R] + [S])$ | equality, both sides large |
 | Sort-merge | sorting both $+\,[R] + [S]$ | equality |
 
-Sorting $N$ pages costs $2N\,(1 + \lceil\log_{B-1}\lceil N/B\rceil\rceil)$, and nothing if the input is already in order. The two-pass hash join costs three times as much as one pass because it reads both sides, writes them to files partitioned by hash, and reads those files. The partitioning step becomes [[systems/databases/derived-data/ch10-batch-processing|a shuffle]] when the join runs on several machines.
-
-By this measure, the hash join has the lower cost from 4,160 of the million customers on, for the tables of the second figure. In the measurements, with all data in memory, it became faster between 100,000 and 300,000.
+Sorting $N$ pages costs $2N\,(1 + \lceil\log_{B-1}\lceil N/B\rceil\rceil)$, and nothing if the input is already in order. The two-pass hash join reads both sides, writes them to files partitioned by hash, and reads those files. On several machines, the partitioning step becomes [[systems/databases/derived-data/ch10-batch-processing|a shuffle]].
 
 </details>
 
 <details>
 <summary>Iterator, batch and compiled execution</summary>
 
-In PostgreSQL nearly every step of a plan has a `next` function that returns one row and calls `next` on the steps below it. This is the [iterator](https://cs186berkeley.net/notes/note9/) or Volcano model. Any step can be placed on top of any other, at the cost of a chain of calls per row.
+In the [iterator](https://cs186berkeley.net/notes/note9/) or Volcano model, which PostgreSQL uses for nearly every step of a plan, each step has a `next` function that returns one row and calls `next` on the steps below it. Any step can be placed on any other, at the cost of a chain of calls per row.
 
-[MonetDB/X100](https://www.cidrdb.org/cidr2005/papers/P19.pdf) kept this structure and passed a batch of values per call. DuckDB also works in batches, but [now pushes them up](https://dsdsd.da.cwi.nl/past_talks/duckdb-push-based-execution) from the scans. HyPer and Umbra [compile the plan](https://www.vldb.org/pvldb/vol4/p539-neumann.pdf) into loops that keep a row in registers until a step has to store it, such as a sort or the build of a hash table.
+[MonetDB/X100](https://www.cidrdb.org/cidr2005/papers/P19.pdf) kept this structure and passed a batch of values per call. DuckDB also works in batches, but [now pushes them up](https://dsdsd.da.cwi.nl/past_talks/duckdb-push-based-execution) from the scans. HyPer and Umbra [compile the plan](https://www.vldb.org/pvldb/vol4/p539-neumann.pdf) into loops that keep a row in registers until a step, such as a sort, has to store it.
 
 </details>
 
 <details>
 <summary>Measured crossover on six tables</summary>
 
-The table gives the number of customers above which the hash join is faster than index lookups. There are ten orders per customer, stored either at random or sorted by customer. The measured crossover is given as two neighbouring sizes, because repeated runs differ too much to place it more exactly. The last three columns give the crossover that each cost model predicts.
+The table gives the number of customers above which the hash join is faster than index lookups. There are ten orders per customer, stored either at random or sorted by customer. Each measured crossover lies between two neighbouring sizes. The last three columns are predictions by PostgreSQL's cost model with each constant and by the page formulas above.
 
 | Orders | Stored | Measured | Default constants | `random_page_cost` 1.1 | Page counts only |
 | --- | --- | --- | --- | --- | --- |
@@ -219,24 +217,23 @@ The table gives the number of customers above which the hash join is faster than
 | 10,000,000 | random | 100,000 to 300,000 | 6,200 | 229,000 | 4,160 |
 | 10,000,000 | sorted | not by 1,000,000 | 34,600 | 143,000 | 13,357 |
 
-With the default constants the planner chose the fastest join at 50 of 66 measured points. Each of the 16 misses was a hash join where lookups or a merge join were faster. With 1.1 it chose the fastest at 62.
+With the default constants the planner chose the fastest join at 50 of 66 measured points. The other 16 were hash joins where lookups or a merge join were faster. With 1.1 it chose the fastest at 62.
 
-No single value fits every table. With ten million sorted orders and 1.1, the planner still switches away from lookups at 143,000 customers, and at 300,000 they were twice as fast. The merge join was fastest once, with all million customers and ten million sorted orders: 1.2 s, against 1.7 s for lookups and 1.9 s for the hash join.
+No single value fits every table: with ten million sorted orders and 1.1, the planner still switches away from lookups at 143,000 customers, and at 300,000 they were twice as fast.
 
 </details>
 
 <details>
 <summary>How the plans and times were recorded</summary>
 
-**The generated shop database** is defined in [shop.sql](query-planning-and-joins-experiments/shop.sql). [record_plans.py](query-planning-and-joins-experiments/record_plans.py) ran every state of the first figure once on PostgreSQL 16.16 and [stored](query-planning-and-joins-experiments/plans.json) the plan, the estimates and the counts, but no times. All states share one `ANALYZE`, which works from a random sample, so estimates in another run will differ by a few percent. Parallel workers and JIT were off, and the only indexes were primary keys and the optional one in the figure.
+**The generated shop database** is defined in [shop.sql](query-planning-and-joins-experiments/shop.sql). [record_plans.py](query-planning-and-joins-experiments/record_plans.py) ran every state of the first figure once on PostgreSQL 16.16 and [stored the results](query-planning-and-joins-experiments/plans.json). All states share one `ANALYZE`, whose random sample makes estimates differ by a few percent between runs. Parallel workers and JIT were off, and the only indexes were primary keys and the optional one in the figure.
 
-**The timings** come from an earlier run. No table page came from a disk, so they don't show where the crossover lies when pages have to be fetched.
+**The timings** come from an earlier run. No table page came from a disk, so the crossovers don't apply when pages have to be fetched.
 
 - **Machine.** PostgreSQL 16.15 on a virtual machine with four 2.30 GHz Xeon cores and 4 GB of shared buffers, one core per query. `work_mem` was the default 4 MB, so from 300,000 customers on the hash join in the plots wrote part of its input to temporary files.
-- **Each join** was forced in turn by switching the other two off, and the planner's own choice was timed as well. Each time is the median of 3 to 5 runs. Two medians of the same plan differed by up to a factor of two.
-- **The plots** draw straight lines between nine sizes from 100 customers up. Their query keeps an exact number of customers, so its estimates were correct.
-- **The query with the wrong estimate**, on three correlated columns, was run separately. It took 265 ms as first planned, 711 ms with the estimate corrected and 224 ms with both the estimate and the constant corrected. Its statistics object held the kinds `dependencies` and `mcv`.
+- **Each join** was forced by switching the other two off. Each time is the median of 3 to 5 runs. Two medians of the same plan differed by up to a factor of two.
+- **The plots** draw straight lines between nine sizes from 100 customers up, measured with correct estimates.
 
-[Scripts and results of the timings](join-experiments/summary.txt), [the shop's scripts](query-planning-and-joins-experiments/record_plans.py), [the two listings and their tests](query-planning-and-joins-experiments/test_joins.py).
+[Scripts and results of the timings](join-experiments/summary.txt), [the two listings and their tests](query-planning-and-joins-experiments/test_joins.py).
 
 </details>
