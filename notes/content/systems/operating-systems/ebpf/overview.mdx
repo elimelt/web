@@ -47,9 +47,9 @@ sources:
     type: article
 ---
 
-A process can add code to a running Linux kernel without building a module or rebooting. It passes the kernel a program in the eBPF instruction set and names an event, such as an arriving packet or a system call. The kernel verifies the program, compiles it and runs it at each event.<Side>The instruction set has been a standard since 2024, [RFC 9669](https://www.rfc-editor.org/rfc/rfc9669), and other systems run it too. The verifier and the available events are specific to each system.</Side>
+A process can add code to a running Linux kernel without building a module or rebooting. It passes the kernel a program in the eBPF instruction set and names an event, such as an arriving packet or a system call. The kernel verifies and compiles the program, then runs it at each event.<Side>The instruction set has been a standard since 2024, [RFC 9669](https://www.rfc-editor.org/rfc/rfc9669), and other systems run it too. The verifier and the available events are specific to each system.</Side>
 
-Cilium routes and filters the traffic of containers with such programs, and bpftrace uses them to trace a running kernel. The script below, which uses no library, loads a program of five instructions that counts the packets arriving on the loopback interface, `lo`.
+Cilium routes and filters the traffic of containers with such programs, and bpftrace uses them to trace a running kernel. The script below uses no library. It loads a program of five instructions that counts the packets arriving on the loopback interface, `lo`.
 
 <Listing id="counter" file="overview-experiments/counter.py" lines="26-55" name="counter.py, with the helpers that pack bytes and make the call" />
 
@@ -72,7 +72,7 @@ The first three results are file descriptors, which later calls take as argument
 
 Descriptor 5 is a **link**, which ties the program to an event. Here the event is a packet arriving on interface 1, `lo`, [before the network stack processes it](/systems/networks/linux-stack/skipping-the-stack) (XDP).<Side>XDP was designed to run in a network card's driver. `lo` has no such driver, so the program runs slightly later, in the receive code that all interfaces share. `ip` and `bpftool` call this mode `xdpgeneric`.</Side> Other programs are attached to [system calls, function entries or permission checks](/systems/operating-systems/ebpf/hooks). The last call gives the program a file name.
 
-A loader built on libbpf, the usual C library, makes the same kinds of call. It starts from C compiled by clang, and first [adapts the program to the running kernel](/systems/operating-systems/ebpf/btf-and-core).
+A loader built on libbpf, the usual C library, makes the same kinds of call. Its program is C compiled by clang, which it first [adapts to the running kernel](/systems/operating-systems/ebpf/btf-and-core).
 
 `BPF_PROG_LOAD` returns after the kernel has verified and compiled the program:
 
@@ -84,7 +84,7 @@ A loader built on libbpf, the usual C library, makes the same kinds of call. It 
 | `r0 = 2` | `mov eax, 2` |
 | `return r0` | `leave`, `ret` |
 
-[The translation](/systems/operating-systems/ebpf/isa-and-jit) is nearly one to one, except for the map reference. A descriptor number is meaningful only inside the script's process, so the kernel replaces it with the counter's address in kernel memory. The compiled program doesn't refer to the script, which can exit without breaking it.
+[The translation](/systems/operating-systems/ebpf/isa-and-jit) is nearly one to one, except for the map reference. A descriptor number is meaningful only inside the script's process, so the kernel replaces it with the counter's address in kernel memory. The compiled program doesn't refer to the script.
 
 <span id="lifecycle-descriptors-links-and-pins"></span>
 
@@ -95,7 +95,7 @@ A loader built on libbpf, the usual C library, makes the same kinds of call. It 
 The kernel keeps a program, a map or a link for as long as something refers to it. The reference can be
 
 - a file descriptor in a running process;
-- another of these objects: a program holds its map, whose address is built into it, and a link holds its program;
+- another of these objects, since a program holds its map and a link holds its program;
 - a **pin**, a file under `/sys/fs/bpf` that refers to one object and needs no process.
 
 The figure starts after `counter.py prog` has exited, <Try on="hanging" do="program pinned">with only the program pinned</Try>. The program stays loaded, but it counts none of the next 20 packets. Only the link records the attachment, and it was freed with the loader's descriptor 5, its only reference.
@@ -104,7 +104,7 @@ The figure starts after `counter.py prog` has exited, <Try on="hanging" do="prog
 
 <Try on="hanging" do="link pinned">With only the link pinned</Try>, all 20 packets are counted, because the link holds the program and the program holds the map. `bpftool prog load` [pins the program without attaching it](https://github.com/torvalds/linux/blob/v7.4/tools/bpf/bpftool/Documentation/bpftool-prog.rst), unless `autoattach` is given.
 
-The older way to attach a program is a netlink message that configures the interface, as `ip link set lo xdp ...` still does. The interface itself then holds the program, which <Try on="hanging" do="netlink">keeps running after the loader exits</Try>, without any pin. Links were [added in 2020](https://lists.openwall.net/netdev/2020/03/03/134) to make an attachment an object like the others, freed with its process unless it is pinned.
+The older way to attach a program is a netlink message that configures the interface, as `ip link set lo xdp ...` still does. The interface itself then holds the program, which <Try on="hanging" do="netlink">stays attached after the loader exits</Try>, without any pin. Links were [added in 2020](https://lists.openwall.net/netdev/2020/03/03/134) to make an attachment an object too, freed with its process unless it is pinned.
 
 <span id="ending-a-program-whose-loader-is-gone"></span>
 
@@ -114,18 +114,17 @@ The older way to attach a program is a netlink message that configures the inter
 
 | What still holds it | What to do |
 | --- | --- |
-| a pinned link | remove the file |
-| a pinned link whose file can't be found or removed | `bpftool link detach id 12` stops the calls, but <Try on="hanging" do="detached">both stay loaded</Try> |
+| a pinned link, or only a pinned program | remove the file |
+| a pinned link whose file can't be found or removed | `bpftool link detach id 12` stops the calls, but <Try on="hanging" do="detached">the link and the program stay loaded</Try> |
 | the interface, attached by netlink | `ip link set lo xdpgeneric off` |
-| a pinned program that nothing calls | remove the file |
 
-The `ip` command doesn't work on a link. While a pinned link holds `lo`, the command fails with `EBUSY`, and so does running the script a second time. Unmounting the file system drops its pins, which live in memory, and a reboot clears everything.
+While a pinned link holds `lo`, both the `ip` command and a second run of the script fail with `EBUSY`. Pins are kept in memory, so unmounting `/sys/fs/bpf` or rebooting removes them.
 
 <span id="checked-once-before-it-ever-runs"></span>
 
 ## Verification at load time
 
-The compiled program doesn't test addresses or limit its running time, because [the verifier](/systems/operating-systems/ebpf/verifier) settles both when the program is loaded. Linux 6.18 gives these answers when one thing in the program above is changed:
+The compiled program doesn't test addresses or limit its running time, because [the verifier](/systems/operating-systems/ebpf/verifier) checks both when the program is loaded. Linux 6.18 gives these answers when the program above is changed in one place:
 
 | Change | Answer |
 | --- | --- |
@@ -137,15 +136,15 @@ The compiled program doesn't test addresses or limit its running time, because [
 | the same, after comparing with the packet's end | loaded |
 | call a helper meant for socket buffers | `program of this type cannot use helper bpf_skb_load_bytes#26` |
 
-The verifier accepts only what it can prove from the program itself. The read in the fifth row would never fail, since every packet on `lo` has a first byte, but the program doesn't show this. A comparison with the packet's end supplies the proof. Much of the work of writing eBPF consists of supplying such proofs.
+The verifier accepts only what it can prove from the program itself. Every packet on `lo` has a first byte, but the program in the fifth row doesn't show this. A comparison with the packet's end does, and much of the work of writing eBPF consists of adding such checks.
 
-The first BPF, from 1993, needed much less checking. [Its language](/systems/security/seccomp) has no pointers and jumps only forward, so a filter of *n* instructions ends after at most *n*. A brief check of each instruction is enough to accept it, and a read past the end of a packet ends the filter. eBPF added pointers, calls and loops, which require a verifier.
+The first BPF, from 1993, needed less checking. [Its language](/systems/security/seccomp) has no pointers and jumps only forward, so a filter of *n* instructions executes at most *n*. A brief check of each instruction is enough, and a read past the end of a packet ends the filter. eBPF added pointers, calls and loops, which require a verifier.
 
 The verifier also enforces eBPF's other limits:
 
-- **Stack size.** A program borrows the few pages of kernel stack of whatever was running, and overflowing them would damage the kernel. It may use 512 bytes, or since 7.4 [2 KiB on x86-64 and arm64](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst).
-- **Verification steps.** The verifier follows each path through the program and gives up after a million steps in all.
-- **Sleeping.** The kernel runs most programs in an interrupt or in a section of code that must not sleep. Only a program loaded as sleepable, for an event that allows it, may call something that blocks.
+- **Stack size.** A program shares the kernel stack in use when it starts, which is only a few pages. It may take 512 bytes of it, or since 7.4 [2 KiB on x86-64 and arm64](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/bpf_design_QA.rst).
+- **Verification steps.** The verifier follows each path through the program and rejects the program after a million steps in all.
+- **Sleeping.** The kernel runs most programs in an interrupt or in a section of code that must not sleep. Only a program loaded as sleepable, for an event that allows it, may call a function that blocks.
 - **Callable functions.** The program's type determines which kernel functions it may use: helpers, whose interface is stable, and [kfuncs](/systems/operating-systems/ebpf/btf-and-core), which can change with any release.
 
 <span id="the-packet-that-never-leaves-the-kernel"></span>
@@ -154,7 +153,7 @@ The verifier also enforces eBPF's other limits:
 
 If a capture tool needs one packet in a hundred and receives all of them, the other 99 are copied to user space and discarded. [McCanne and Jacobson](https://www.usenix.org/conference/usenix-winter-1993-conference/bsd-packet-filter-new-architecture-user-level-packet) moved the selection into the kernel, before the copy.
 
-In this benchmark, one thread sends 64-byte datagrams over `lo` as fast as it can, and another captures the 1 in 100 that goes to port 53. On `lo` the kernel's share of the capture runs in the sender's thread, so the time per datagram includes it.
+In the benchmark below, one thread sends 64-byte datagrams over `lo` as fast as it can, and another captures the 1 in 100 that goes to port 53. The kernel's share of the capture runs in the sender's thread, so the time per datagram includes it.
 
 | Where packets are selected | Time per datagram sent | Capture thread's CPU |
 | --- | ---: | ---: |
@@ -163,14 +162,14 @@ In this benchmark, one thread sends 64-byte datagrams over `lo` as fast as it ca
 | in the kernel, by a classic filter | 759 ns | 4.5% |
 | in the kernel, by an eBPF filter | 790 ns | 4.6% |
 
-Capturing every packet costs the sender about 1,470 ns per datagram. A filter reduces this to 200 or 230 ns, although it runs twice per datagram, because `lo` shows each one both going out and coming in. Linux converts a classic filter to eBPF when it is attached, so both rows run compiled eBPF.
+Capturing every packet costs the sender about 1,470 ns per datagram. A filter reduces this to 200 or 230 ns, although it runs twice per datagram on `lo`, once going out and once coming in. Linux converts a classic filter to eBPF when it is attached, so both rows run compiled eBPF.
 
 The [exokernel](/systems/research/os-and-virtualization/exokernel) extended the idea in 1995: applications could download checked code into the kernel for steering packets and other tasks.
 
 <details>
 <summary>How these were measured</summary>
 
-All runs are on Linux 6.18.44 in a virtual machine with 4 CPUs (Intel Xeon, 2.30 GHz). The [experiments folder](overview-experiments/README.txt) has every script.
+All runs are on Linux 6.18.44 in a virtual machine with 4 CPUs (Intel Xeon, 2.30 GHz). All scripts are in the [experiments folder](overview-experiments/README.txt).
 
 - **Lifetimes.** [`lifetime.py`](overview-experiments/lifetime.py) puts a loader into each of the 48 states that the figure can show, and through 20 random sequences of steps. It lists the objects that still exist, sends 20 packets and reads the counter. The figure's model is tested against [all the results](overview-experiments/lifetime.jsonl).
 - **Rejected programs.** [`refusals.py`](overview-experiments/refusals.py) loads each variant. Linux 7.4 gave [the same verdicts](overview-experiments/refusals-7.4.txt), and it also accepts a program that writes 513 bytes down its stack, which 6.18 rejects.
@@ -192,8 +191,8 @@ The kernel checks the caller's capabilities before it verifies the program:
 | a program for tracing | `CAP_BPF` and `CAP_PERFMON` |
 | a socket filter or cgroup packet filter, up to 4,096 instructions | nothing, if `kernel.unprivileged_bpf_disabled` is 0 |
 
-`CAP_SYS_ADMIN` stands in for any of these capabilities.
+`CAP_SYS_ADMIN` substitutes for any of these capabilities.
 
-Unprivileged loading, the last row, is disabled by default. The verifier covers what a program does, but a processor also [speculatively executes instructions that the program never reaches](/systems/security/speculative-execution). Google's demonstration of that attack on the Linux kernel [ran as eBPF](https://projectzero.google/2018/01/reading-privileged-memory-with-side.html), and in 2021 the kernel's default [changed to refusing](https://lkml.iu.edu/2110.3/07085.html) unprivileged programs.
+Unprivileged loading, the last row, has been [disabled by default](https://lkml.iu.edu/2110.3/07085.html) since 2021. The verifier covers what a program does, but a processor also [speculatively executes instructions that the program never reaches](/systems/security/speculative-execution). Google's demonstration of an attack on the Linux kernel by this route [ran as eBPF](https://projectzero.google/2018/01/reading-privileged-memory-with-side.html).
 
 The capabilities must hold for the whole machine. Root in a [container with its own user namespace](/systems/security/namespaces-and-containers) has them only inside that namespace, so it can load programs only if the host has passed in a [BPF token](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/token.c), which lists what the container may load and attach.

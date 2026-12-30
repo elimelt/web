@@ -37,7 +37,7 @@ sources:
 
 To run an eBPF program when execution reaches a given place, the kernel writes a breakpoint over an instruction, patches in a call or a jump, or uses a call that its own code makes anyway. The place is called a **hook**.
 
-The mechanism determines what each event costs, what the hook can disturb, and whether it still works after an upgrade. On Linux 6.18, a call to a small function with an empty program attached takes about 290 ns through a patched `nop`, and 27,000 ns or more where the thread has to single-step past a breakpoint.
+The mechanism determines what each event costs, what the hook can disturb, and whether it still works after an upgrade. On Linux 6.18 in a virtual machine, a call to a small function with an empty program attached takes about 290 ns through a patched `nop`, and 27,000 ns or more where the thread has to single-step past a breakpoint.
 
 <span id="an-instruction-the-code-still-needs"></span>
 
@@ -51,7 +51,7 @@ The figure shows an empty program on each of them. Seven probes leave the result
 
 <ProbePlant id="add" board="user" />
 
-A probe on <Try on="add" do="1">the first `mov`</Try> changes one byte, to `cc`. That is `int3`, the breakpoint instruction, whose single byte fits over any instruction. A thread that reaches it traps into the kernel, which runs the program.
+A probe on <Try on="add" do="1">the first `mov`</Try> changes one byte, to `cc`. This is `int3`, the breakpoint instruction, which is one byte long and so fits over any other. A thread that reaches it traps into the kernel, which runs the program.
 
 The displaced `mov` must still be executed. The kernel keeps a copy in a page of its own inside the process and lets the thread single-step over it. A second trap then returns to the kernel, which resumes the thread at the instruction after the probed one.
 
@@ -64,9 +64,9 @@ The kernel [emulates some simple instructions](https://github.com/torvalds/linux
 | `push %rbp` | the kernel writes the word to the stack | 414 ns | 328 ns |
 | `mov`, `ret`, `endbr64` | the thread steps over a copy, then a second trap | 27,000 to 29,000 ns | 913 ns |
 
-A single step costs 3 times as much as a `nop` on Olsa's machine and about 70 times as much here.<Side>Olsa wrote the kernel code in question. The numbers are from [the patch](https://www.mail-archive.com/linux-trace-kernel@vger.kernel.org/msg22493.html) that fixes the wrong sum above, given there as hits per second.</Side> KVM [intercepts every debug exception](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/vmx/vmx.c), so in a virtual machine the trap that ends the step leaves the guest. [One round trip to the hypervisor](/systems/operating-systems/virtualization/cpu#from-a-rate-to-a-share) takes 6,000 ns here. A few of them would explain the gap, but they weren't counted.
+A single step costs 3 times as much as a `nop` on Olsa's machine and about 70 times as much here.<Side>Olsa's numbers are from [the patch](https://www.mail-archive.com/linux-trace-kernel@vger.kernel.org/msg22493.html) that fixes the wrong sum above, which gives them as hits per second.</Side> KVM [intercepts every debug exception](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/vmx/vmx.c), so the trap that ends the step leaves the guest. [One round trip to the hypervisor](/systems/operating-systems/virtualization/cpu#from-a-rate-to-a-share) takes 6,000 ns here. A few of them would explain the gap, but they weren't counted.
 
-A uprobe on a function's name usually needs the single step, because Ubuntu's GCC begins every function that another file can call with `endbr64`. The next build may have a different instruction at the probed offset, or may have inlined the function.
+A uprobe on a function's name usually needs the single step, because Ubuntu's GCC begins every function that another file can call with `endbr64`. After a rebuild, the probed offset may hold a different instruction, or the function may have been inlined.
 
 <span id="room-left-on-purpose"></span>
 
@@ -74,7 +74,7 @@ A uprobe on a function's name usually needs the single step, because Ubuntu's GC
 
 A 5-byte `nop` is exactly as long as a `call`, and it leaves no displaced instruction to execute. On the first hit, Linux 6.18 [replaces it with a call](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/uprobes.c) to a page that the kernel has added to the process. The code there enters the kernel with a system call, so later hits cause no trap.
 
-A `call` also pushes a return address onto the stack. The x86-64 ABI lets a function use the 128 bytes below the stack pointer, the **red zone**, without moving the stack pointer. `add()` does this, and the compiler put `a` and `b` there.<Side>The `volatile` in `add()` forces both into memory. A function with more values than registers does the same without it.</Side>
+A `call` also pushes a return address onto the stack. The x86-64 ABI lets a function use the 128 bytes below the stack pointer, the **red zone**, without moving the stack pointer. `add()` keeps `a` and `b` there.<Side>The `volatile` in `add()` forces both into memory. A function with more values than registers does the same without it.</Side>
 
 <RedZone id="stack" />
 
@@ -82,29 +82,29 @@ The return address overwrites `b`. The called code saves three registers, and th
 
 The bug was reported in May 2026 and fixed in Linux 7.3. The new code requires a 10-byte `nop`, which has room to move the stack pointer past the red zone before the call. A 5-byte `nop` gets the breakpoint again.
 
-Linux 6.18.44, used here, still has the bug. On any kernel from 6.18 to 7.2, don't probe a 5-byte `nop` in the middle of a function that calls nothing.<Side>The usual USDT markers, from `sys/sdt.h`, are 1-byte `nop`s and were never affected. A newer header [puts a 10-byte one](https://github.com/torvalds/linux/blob/v7.4/tools/testing/selftests/bpf/usdt.h) behind each of them, for kernels that can use it.</Side>
+Linux 6.18.44, used here, still has the bug. On any kernel from 6.18 to 7.2, don't probe a 5-byte `nop` in the middle of a function that calls no other function, since such a function may use the red zone.<Side>The usual USDT markers, from `sys/sdt.h`, are 1-byte `nop`s and were never affected. A newer header [puts a 10-byte one](https://github.com/torvalds/linux/blob/v7.4/tools/testing/selftests/bpf/usdt.h) behind each of them, for kernels that can use it.</Side>
 
 <span id="room-the-kernel-leaves-in-itself"></span>
 
 ## Kprobes, fentry and fexit
 
-A **kprobe** is attached to an instruction of the kernel. In the kernels that distributions ship, nearly every function starts with `endbr64` and a 5-byte `nop`. A call can safely replace that `nop`, because the whole kernel is [compiled without a red zone](https://github.com/torvalds/linux/blob/v7.4/arch/x86/Makefile): an interrupt can push onto the running thread's stack at any moment, so no kernel function may keep anything below the stack pointer.
+A **kprobe** is attached to an instruction of the kernel. In the kernels that distributions ship, nearly every function starts with `endbr64` and a 5-byte `nop`. A call can safely replace that `nop`, because the kernel is [compiled without a red zone](https://github.com/torvalds/linux/blob/v7.4/arch/x86/Makefile). An interrupt can push onto the running thread's stack at any moment, so no kernel function may keep data below the stack pointer.
 
 The figure shows the kernel's own `getpid()` in Linux 7.4, again eight instructions. A probe on either of the first two becomes a call, and one on any of the next three becomes a jump. The last three keep the breakpoint.
 
 <ProbePlant id="getpid" board="kernel" />
 
-Where there is no `nop`, the kernel can [write a 5-byte jump over live instructions](https://docs.kernel.org/trace/kprobes.html). It first checks that nothing jumps into the middle of them, and waits until no thread can still be there. The displaced instructions run from a copy, followed by a jump back. A probe on <Try on="getpid" do="3">the `xor`</Try> also displaces the next `mov`. A `call` isn't copied that way, and the last two instructions leave fewer than five bytes for a jump.
+Where there is no `nop`, the kernel can [write a 5-byte jump over live instructions](https://docs.kernel.org/trace/kprobes.html). It first checks that nothing jumps into the middle of them, and waits until no thread can still be executing them. The displaced instructions run from a copy, followed by a jump back. A probe on <Try on="getpid" do="3">the `xor`</Try> also displaces the next `mov`. A `call` isn't copied that way, and the last two instructions leave fewer than five bytes for a jump.
 
-The jump adds 263 instructions and leads to code written for this one probe. The call adds 320, because it enters code shared with [function tracing](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/kprobes/ftrace.c), which among other things has to look the probe up by its address.
+The jump adds 263 instructions and leads to code generated for this one probe. The call adds 320, because it enters code shared with [function tracing](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/kprobes/ftrace.c), which has to look the probe up by its address.
 
-This kernel ran in an emulator, where times are not meaningful, so the figure counts instructions. That understates breakpoints, since a trap is one instruction however long it takes. On a `nop` in a user program, the breakpoint and the call each add about 1,000 instructions, but on Olsa's machine they take 320 ns and 139 ns respectively.
+This kernel ran in an emulator, where times are not meaningful, so the figure counts instructions. The count understates breakpoints, since a trap is one instruction however long it takes. On a `nop` in a user program, the breakpoint and the call each add about 1,000 instructions, but on Olsa's machine they take 320 ns and 139 ns respectively.
 
-An **fentry** program uses the same `nop` as the kprobe and adds 67 instructions instead of 320. The kernel generates code for this one function, with no lookup and no perf layer. It passes the program the function's arguments with their types, taken from [BTF](/systems/operating-systems/ebpf/btf-and-core). At function exit, **fexit** adds 92 instructions and a kretprobe 595.
+An **fentry** program uses the same `nop` as the kprobe and adds 67 instructions instead of 320. The kernel generates code for this one function, with no lookup and no perf layer. The program receives the function's arguments with their types, taken from [BTF](/systems/operating-systems/ebpf/btf-and-core). At function exit, **fexit** adds 92 instructions and a kretprobe 595.
 
 ## Tracepoints
 
-A **tracepoint** is a place that a kernel developer marked for tracing, with arguments chosen for it. It holds a `nop` until a program is attached, and then every thread that reaches it bears the cost. For system calls the cost extends to calls that aren't traced. The table gives the time of `getppid()` on Linux 6.18, with no program attached to it by name:
+A **tracepoint** is a place that a kernel developer marked for tracing, with arguments chosen for it. It holds a `nop` until a program is attached, and then every thread that reaches it bears the cost. For system calls the cost extends to calls that aren't traced. The table gives the time of `getppid()` on Linux 6.18, which no program is attached to by name:
 
 | Attached somewhere in the system | `getppid()` takes |
 | --- | ---: |
@@ -112,15 +112,15 @@ A **tracepoint** is a place that a kernel developer marked for tracing, with arg
 | a program on `getpid()`'s tracepoint | 106 ns |
 | a raw tracepoint program on every system call | 109 ns |
 
-In the second row `getppid()` never starts the program. The tracepoints of all system calls share one switch, which [sets a flag on every thread](https://github.com/torvalds/linux/blob/v7.4/kernel/tracepoint.c) in the system. Every system call then takes a longer path [into the kernel](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction), where the tracing code looks up the call's number and finds nothing to do.<Side>`getpid()` itself goes from 90 to 132 ns with a `TRACEPOINT` program and to 110 with a raw one. Since Linux 7.2 the first kind runs [before the perf record is made](https://github.com/torvalds/linux/blob/v7.4/kernel/trace/trace_syscalls.c), so the gap may have changed.</Side>
+In the second row the program never runs on `getppid()`. The tracepoints of all system calls share one switch, which [sets a flag on every thread](https://github.com/torvalds/linux/blob/v7.4/kernel/tracepoint.c). Every system call then takes a longer path [into the kernel](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction), where the tracing code looks up the call's number and finds nothing to do.<Side>`getpid()` itself goes from 90 to 132 ns with a `TRACEPOINT` program and to 110 with a raw one. Since Linux 7.2 the first kind runs [before the perf record is made](https://github.com/torvalds/linux/blob/v7.4/kernel/trace/trace_syscalls.c), so the gap may have changed.</Side>
 
 <span id="a-call-the-kernel-makes-anyway"></span>
 
 ## Hooks built into the kernel's own code
 
-An [XDP program](/systems/networks/linux-stack/skipping-the-stack) displaces nothing. The network driver has [a line that runs the device's program](https://github.com/torvalds/linux/blob/v7.4/drivers/net/virtio_net.c) on each packet it receives, and the return value says whether to pass, drop or redirect it. A cgroup's traffic filter and a [security hook](/systems/security/lsm-and-landlock) work the same way. Since Linux 6.12 so can [the scheduler](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals), with a set of BPF programs in place of its functions.
+An [XDP program](/systems/networks/linux-stack/skipping-the-stack) displaces nothing. The network driver has [a line that runs the device's program](https://github.com/torvalds/linux/blob/v7.4/drivers/net/virtio_net.c) on each packet it receives, and the return value says whether to pass, drop or redirect it. A cgroup's traffic filter and a [security hook](/systems/security/lsm-and-landlock) work the same way.<Side>So does traffic control (tc), where several programs can share a hook. Since Linux 6.6 each can be placed before or after another, and a request can name the revision of the list it expects, so that it fails if another tool has changed the list.</Side> Since Linux 6.12, a set of BPF programs can also replace the functions of [the scheduler](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals).
 
-The kernel acts on what these programs return. The return value of a tracing program changes nothing in the code it traces.<Side>Two exceptions exist for testing and for security: `fmod_ret` programs, and the helper `bpf_override_return` in a kprobe. Both can replace a function's result, but only where the kernel allows it, mostly on functions [listed for error injection](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/verifier.c).</Side>
+The kernel acts on what these programs return. The return value of a tracing program changes nothing in the code it traces.<Side>There are two exceptions, for testing and security. `fmod_ret` programs, and the helper `bpf_override_return` in a kprobe, can replace a function's result, but only where the kernel allows it, mostly on functions [listed for error injection](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/verifier.c).</Side>
 
 Networking hooks are also the most stable, because their packet structures, `xdp_md` and `__sk_buff`, belong to the kernel's stable [interface to user space](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/bpf.h). The kernel's [design notes](https://docs.kernel.org/bpf/bpf_design_QA.html) give no such promise for probes. Even tracepoints are "tied to internal implementation details hence they are subject to change and can break with newer kernels", though in practice they move less often than the instructions that a compiler generates.
 
@@ -132,8 +132,8 @@ The **program type**, declared when the program is loaded, fixes the argument th
 
 | Type, and since when | Runs at | Receives | Returns | After an upgrade |
 | --- | --- | --- | --- | --- |
-| `KPROBE`, 4.1 | a kprobe or uprobe | saved registers | 0 skips perf's record | the place may be gone |
-| `TRACING`, 5.5 | fentry, fexit, `tp_btf` | typed arguments | 0 at fentry and fexit | won't load if the function is gone |
+| `KPROBE`, 4.1 | a kprobe or uprobe | saved registers | 0 skips perf's record | the probed code may be gone |
+| `TRACING`, 5.5 | fentry, fexit, `tp_btf` | typed arguments | 0 at fentry and fexit | fails to load if the function is gone |
 | `TRACEPOINT`, 4.7 | a tracepoint, through perf | the event's record | 0 skips perf's record | usually there, not promised |
 | `RAW_TRACEPOINT`, 4.17 | a tracepoint, directly | its raw arguments | ignored | usually there, not promised |
 | `XDP`, 4.8 | the network driver | `xdp_md` | pass, drop, redirect | stable |
@@ -154,18 +154,18 @@ The **program type**, declared when the program is loaded, fixes the argument th
 
 ## Choosing a hook
 
-A program that decides something for the kernel needs one of the last four types in the main table, or `CGROUP_SKB`. For tracing, the choice depends on the target:
+A program that changes what the kernel does needs one of the last four types in the main table, or `CGROUP_SKB`. For tracing, the choice depends on the target:
 
-- **Kernel code.** Use a tracepoint if there is one, because its place and arguments were chosen for tracing. Otherwise use fentry on a function. A kprobe is needed only inside a function, or on a kernel too old for BTF.
-- **Application code.** Use a USDT marker, a `nop` left for probes, if the program has one. Otherwise probe the function, but count its calls first: 10,000 hits a second use 1% of a CPU at Olsa's 0.9 µs, and 27% in the virtual machine.
-- **Events that user space reads one by one.** The hook is then rarely the main cost. [Waking a reader](/systems/operating-systems/ebpf/maps#the-reader-that-never-wakes) for each event took 8 to 15 µs on the same machine, which is why [profilers summarize in the kernel](/systems/performance/profiling-tracing-flame-graphs).
+- **Kernel code.** Use a tracepoint if there is one, and otherwise fentry on a function. A kprobe is needed only inside a function, or on a kernel too old for BTF.
+- **Application code.** Use a USDT marker, a `nop` compiled in for probes, if the program has one. Otherwise probe the function, but count its calls first: 10,000 hits a second use 1% of a CPU at Olsa's 0.9 µs, and 27% in the virtual machine.
+- **Events that user space reads one by one.** The hook is then rarely the main cost. [Waking a reader](/systems/operating-systems/ebpf/maps#the-reader-that-never-wakes) for each event took 8 to 15 µs on the same machine, so [profilers summarize in the kernel](/systems/performance/profiling-tracing-flame-graphs).
 
-Security monitoring also has to account for the [events that each hook misses](/systems/security/runtime-monitoring). Whether an attachment [outlives the process that made it](/systems/operating-systems/ebpf/overview#lifetime-of-programs-maps-and-links) depends on what refers to it.<Side>Several programs can share a tc hook. Since Linux 6.6 each can be placed before or after another, and a request can name the revision of the list it expects, so that it fails if another tool has changed the list.</Side>
+Security monitoring also has to account for the [events that each hook misses](/systems/security/runtime-monitoring). Whether an attachment [outlives the process that made it](/systems/operating-systems/ebpf/overview#lifetime-of-programs-maps-and-links) depends on what refers to it.
 
 <details>
 <summary>How this was measured</summary>
 
-- **Times.** Linux 6.18.44 in a Firecracker virtual machine with 4 virtual CPUs (Intel Xeon, 2.10 GHz), pinned to one of them, with nothing else heavy running. Each number is the median of five runs. The stepped probes ranged from 26,600 to 40,500 ns. [`every.c`](hooks-experiments/every.c) puts the probe on each instruction of `add()` ([results](hooks-experiments/every.jsonl)), [`kinds.c`](hooks-experiments/kinds.c) on one instruction of each kind ([results](hooks-experiments/kinds.jsonl)), and [`hookbench.c`](hooks-experiments/hookbench.c) times the system calls ([results](hooks-experiments/syscalls.jsonl)).
+- **Times.** Linux 6.18.44 in a Firecracker virtual machine with 4 virtual CPUs (Intel Xeon, 2.10 GHz), pinned to one of them, with little else running. Each number is the median of five runs. The stepped probes ranged from 26,600 to 40,500 ns. [`every.c`](hooks-experiments/every.c) puts the probe on each instruction of `add()` ([results](hooks-experiments/every.jsonl)), [`kinds.c`](hooks-experiments/kinds.c) on one instruction of each kind ([results](hooks-experiments/kinds.jsonl)), and [`hookbench.c`](hooks-experiments/hookbench.c) times the system calls ([results](hooks-experiments/syscalls.jsonl)).
 - **Counts.** Linux 7.4 under QEMU's emulator, set so that its clock advances by one for each instruction. [`kernel.c`](hooks-experiments/kernel.c) runs as the first process and also repeats the `add()` experiment, with the 5-byte and the 10-byte `nop` ([results](hooks-experiments/guest.jsonl)).
 - **Not measured.** Kprobes and fentry in time: the 6.18 machine allows neither. The 10-byte `nop` in time: Linux 6.18 [refuses a probe on it](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/uprobes.c).
 - **Program types.** The versions were checked in each release's `bpf.h`.
