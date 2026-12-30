@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: InfLLM runs LLMs pre-trained on short contexts on very long sequences without further training. It adds to sliding window attention a block-level KV memory that is offloaded to CPU memory and retrieved at each attention step.
+description: InfLLM lets a model trained on short texts read very long ones without training, by keeping every old key and value and looking up a few blocks at each step. Which tasks that helps, going by the paper's own table and by two later papers that tested it again.
 sources:
   - title: "InfLLM: Training-Free Long-Context Extrapolation for LLMs with an Efficient Context Memory"
     url: https://arxiv.org/abs/2402.04617
@@ -23,78 +23,73 @@ sources:
   - title: InfLLM reference implementation (thunlp)
     url: https://github.com/thunlp/InfLLM
     type: code
+  - title: "InfLLM-V2: Dense-Sparse Switchable Attention for Seamless Short-to-Long Adaptation"
+    url: https://arxiv.org/abs/2509.24663
+    type: paper
+  - title: "Mixture of Attention Spans: Optimizing LLM Inference Efficiency with Heterogeneous Sliding-Window Lengths"
+    url: https://arxiv.org/abs/2406.14909
+    type: paper
+  - title: ∞-Bench, data and scoring code
+    url: https://github.com/OpenBMB/InfiniteBench
+    type: code
 ---
 
-Mistral-7B-Instruct-v0.2 was pre-trained on sequences of at most 32K tokens. With InfLLM (Xiao et al., NeurIPS 2024) and no further training, it retrieves a passkey from inputs of up to 1,024K tokens with 100% accuracy. Each attention step reads a fixed-size context of a few initial tokens, a sliding window of recent tokens, and a few blocks of older key-value (KV) vectors retrieved from an external context memory. The older KV vectors are all kept, mostly in CPU memory.
+In the spring of 2024, there were three usual ways to give a book to a model trained on inputs of up to 8,000 tokens. Train it further on longer text, which took 512 GPUs for Llama-1M, a version of Llama-3. Squeeze the long input's positions into the range it knows, and pay for attention over all of it. Or slide a window over the book, and let the model forget all but the last few pages.
 
-## Citation
+[InfLLM](https://arxiv.org/abs/2402.04617) (Xiao et al., NeurIPS 2024) leaves the weights alone, forgets nothing, and reads only a little of what it keeps.<Side>See [a copy of the paper](./papers/inf-llm.pdf) and [the code](https://github.com/thunlp/InfLLM). Numbers without another source are the paper's.</Side>
 
-- [InfLLM: Training-Free Long-Context Extrapolation for LLMs with an Efficient Context Memory](https://arxiv.org/abs/2402.04617) (Xiao et al., NeurIPS 2024). A copy (arXiv v2) is at [papers/inf-llm.pdf](./papers/inf-llm.pdf); the reference implementation is [thunlp/InfLLM](https://github.com/thunlp/InfLLM).
+The paper gives two reasons why such a model fails on a longer input. Tokens end up at [distances](/ml/serving-systems/transformers#rotary-positional-encoding) that it never met in training, and its attention is spread over many tokens that have nothing to do with the question. A sliding window avoids both by dropping the [keys and values](/ml/serving-systems/memory-management) of old tokens, and every old fact with them.
 
-## Problem
+## Keep everything, read a little
 
-The paper's other base model, Llama-3-8B-Instruct, was pre-trained on at most 8K tokens. The paper attributes the failure of such models on longer inputs to relative positions beyond the training length, which are out of distribution, and to attention over a very long input being distracted by many irrelevant tokens.
+InfLLM moves the old keys and values to the CPU's memory instead of dropping them, in blocks of 128 tokens. Each step of attention reads the input's first 128 tokens, its latest 4,096, and the old blocks that best match what is being read or written: 96 in the paper's tests with Mistral 7B.<Side>The [released settings](https://github.com/thunlp/InfLLM/blob/main/config/mistral-inf-llm.yaml) load 16.</Side>
 
-Continual pre-training on longer sequences is costly and can degrade short-context performance. Sliding window methods such as [StreamingLLM](https://arxiv.org/abs/2309.17453) and LM-Infinite keep positions in range by discarding distant tokens, and they lose any dependency longer than the window.
+<OneRead />
 
-## Main idea
+That makes 16,512 keys, 13% of this input. A longer input adds only to what is stored: 16 GiB of CPU memory here.
 
-InfLLM keeps the sliding window and adds a memory for the tokens it evicts. The design rests on attention sparsity. A query places most of its weight on a small fraction of keys ([H2O](https://arxiv.org/abs/2306.14048)), so attending to a few retrieved blocks loses little, and omitting the rest removes the distraction.
+On inputs of about 100,000 tokens, Llama-3 with InfLLM took 26 GB of GPU memory and 27 seconds. Llama-1M reads everything, and took 77 GB and 40 seconds.
 
-## Mechanism
+## Finding a block again
 
-For each step the past KV vectors divide into initial tokens $I$, evicted tokens $E$ and local tokens $L$, ordered from oldest to newest. The current tokens $X$ (512 per chunk in prefill, one in decoding) attend over $\mathrm{Concat}(I, f(X, E), L)$ and themselves, where $f$ is the memory lookup.
+Retrieval-augmented generation usually finds passages with a second model, trained for it. InfLLM borrows the search that attention already does, matching queries to keys.
 
-- **Memory units.** $E$ is split into contiguous blocks of 128 tokens. Each block is represented by its 4 tokens with the highest representative score $r_m = \frac{1}{l_L}\sum_{j=1}^{l_L} q_{m+j} \cdot k_m$, the mean attention logit that token $m$ receives from the next $l_L$ queries. No parameters are added or trained.
-- **Lookup.** The relevance of block $B$ is $\sum_{i}\sum_{j} q_i \cdot \hat k^B_j$, summed over current queries $q_i$ and representative keys $\hat k^B_j$. The top blocks are loaded: 96 per step for Mistral and 32 for Llama-3.
-- **Positions.** Every token in a retrieved block is placed at the same relative distance from the current tokens, the window size $l_L$, so relative positions stay within the range seen in training. Order within memory survives only implicitly, in the causal encoding of the KV vectors. InfLLM still returned two passkeys in order on all 50 test inputs of 64K tokens.
-- **Offloading.** Memory units live in CPU memory, and representative keys stay on GPU for scoring. A fixed-size GPU cache holds recently used units. The paper calls its eviction policy LRU, but the eviction score is a decayed sum of attention, $s_b \leftarrow d\, s_b + a_b$ with $d = 0.1$, where $a_b$ is the attention the block received this step. The lowest-scoring units are offloaded. The cache's miss rate on a GovReport sample is a few percent, below FIFO and random eviction.
+While a block is still inside the window, later tokens attend to it anyway. The four of its keys that score highest with the queries of those tokens, on average, become the block's label. Once the block has left the window, its score is the sum of the dot products between those four keys and the current queries. Every layer looks up its own blocks, for each chunk of 512 tokens while reading and for each new token while writing.
 
-The figure replays a trace of 40 decoding steps that each retrieve 3 of 24 memory blocks. The trace comes from a lexical stand-in for the lookup, not from a model's queries and keys. On each miss the reader picks the block to offload, and the same trace is replayed under the decayed score, LRU, FIFO and Belady's offline rule, which evicts the block retrieved farthest in the future and gives the fewest misses possible. With $d = 0.1$, a block that received more than about 11% of a step's attention outscores every block last retrieved earlier, so on this trace the decayed score orders blocks by recency and misses about as often as LRU.
+Asked for one key in a large JSON object, Mistral with InfLLM gets 97% right. Averaging all 128 keys into the label gives 85%, and so does looking blocks up only for the answer. With no lookup at all, InfLLM is a sliding window, and gets 0.4%. Sliding windows of 32,000 tokens do no better.
 
-<BlockCache />
+A block may be 100,000 tokens old, a distance the model never met, so all retrieved tokens are placed at the window's far end. Positions no longer tell the model how old a passage is, or which of two came first. Even so, InfLLM gave two hidden numbers in the right order in all 50 tries. The authors think the keys and values show the order, since each was computed after reading what came before it.
 
-```mermaid
-flowchart LR
-    Q["current tokens"] --> INIT["initial tokens<br/>(128, on GPU)"]
-    Q --> LW["local window KV<br/>(4K, on GPU)"]
-    Q --> SCORE["relevance score against<br/>representative keys (on GPU)"]
-    SCORE -->|"top-k blocks"| CACHE["GPU block cache"]
-    CACHE -.->|"on miss, load block"| CPU["CPU context memory<br/>(all evicted KV blocks)"]
-    INIT --> ATT["attention over initial tokens,<br/>retrieved blocks and window"]
-    LW --> ATT
-    CACHE --> ATT
-```
+## Where the points come from
 
-At the paper's Mistral settings, with 128 initial tokens, a 4,096-token window and 96 blocks of 128, each step attends over $128 + 96 \times 128 + 4{,}096 = 16{,}512$ keys. A 128,000-token input leaves 123,776 tokens (967 blocks) in memory, and scoring reads 3,868 representative keys instead of 123,776 keys.
+The paper's main test is seven tasks from [∞-Bench](https://github.com/OpenBMB/InfiniteBench), with inputs of 145,000 tokens on average. Each model also takes the test alone, on as much of the input's end as it can read: 32,000 tokens for Mistral, 8,000 for Llama-3.
 
-Retrieval bounds what one step reads, but the full history is still stored. Mistral-7B and Llama-3-8B each store $2 \times 32 \text{ layers} \times 8 \text{ KV heads} \times 128 \times 2$ bytes $= 128$ KiB of fp16 KV per token, so 1,024K tokens occupy 128 GiB of host memory.
+Three tasks hide one thing in the input: a pass key, a longer number, one of 2,500 keys in a JSON object. Three are about a novel: multiple choice, a short answer, a summary. The last asks for, say, the third largest number in a list. Guess which ones gain.
 
-> [!tip] Relation to KV offloading
-> The block cache is the offloading pattern from [[ml/serving-systems/memory-management|Memory Management]] applied at attention time. The full KV history is stored in CPU memory, which costs less per byte. A GPU cache keeps frequently attended blocks resident, and relevance scoring determines which blocks are loaded. InfLLM adds retrieval, which bounds how much of that history any single attention step reads.
+<TaskGains />
 
-## Evidence
+With Mistral, the three hidden things bring 97% of the average gain. With Llama-3, two of them bring 98%, and the JSON key gets no better.
 
-The main benchmark, ∞-Bench, has inputs averaging 145.1K tokens.
+The other four hardly move: Mistral averages 27.7 with InfLLM and 26.0 alone. Llama-1M, which reads everything, averages 25.5, below the 27.8 of Llama-3 with InfLLM. With models of this size, these tasks can't show what a lookup misses.<Side>[GPT-4 gets](https://github.com/OpenBMB/InfiniteBench#evaluation-result) 67 on multiple choice and 60 on the list.</Side>
 
-- With Mistral, InfLLM averages 57.7, compared with 44.8 for SelfExtend, 44.3 for NTK-aware RoPE scaling and 21.5 for StreamingLLM.
-- With Llama-3 it averages 45.0, compared with 38.0 for SelfExtend, comparable on average to Llama-3-8B-Instruct-Gradient-1048k, a version continually trained to 1M tokens. It scores higher on QA, summarization and Math.Find and lower on key-value retrieval (5.0 against 23.2) and multiple choice. It uses 26.3 GB of GPU memory against 76.6 GB, and 34% less time.
-- On passkey retrieval with Mistral, accuracy stays at 100% from 32K to 1,024K tokens, while LM-Infinite declines as length grows.
-- On the three retrieval tasks it outperforms RAG with a trained retriever (E5-Mistral-7B).
+The first two tasks are easier than they look. The text around the hidden thing is one line, “The grass is green. The sky is blue. …”, [repeated 5,220 times](https://github.com/OpenBMB/InfiniteBench/blob/main/data/construct_synthetic_dataset.py), and anything else stands out. SelfExtend, which squeezes positions and reads up to 128,000 tokens, gets 100 on both.
 
-## Assumptions and limits
+In the JSON object every entry looks like every other. There SelfExtend gets 16 with Mistral, and InfLLM 97. With Llama-3, InfLLM gets 5. It loaded 32 blocks instead of 96, but Mistral still gets about 96 with 32 (Figure 2b). The authors met the same failure with Vicuna, and blame hidden vectors that can't tell the right entry from the noise. Llama-1M, trained further, gets 56 from the same 32 blocks.
 
-The GPU savings come from moving the KV history to host memory, which the paper lists as a limitation to address with KV quantization. Retrieving more blocks raises both transfer and attention time. Block size is fixed, while the best size varies by task.
+## What later tests found
 
-Retrieval quality depends on the base model, whose own queries and keys it uses. Key-value retrieval reaches 96.8 with Mistral but 5.0 with Llama-3. With Vicuna (4K training length), InfLLM does not improve key-value retrieval or Math.Find, and the authors attribute this to weaker noise filtering in its hidden states.
+Two later papers tried InfLLM on models that can read the whole input. [One](https://arxiv.org/abs/2406.14909) took a Llama-3 trained for 262,000 tokens, and let InfLLM read half of the input at each step of its answer. On LongBench, a set of reading tasks, it came close: 42, against 44 with full attention. It found only 65% of single facts in 4,000 tokens and 37% in 16,000, where full attention found at least 97%.
 
-## Open questions
+The other is [InfLLM-V2](https://arxiv.org/abs/2509.24663), by some of the same authors:
 
-The paper names a trained block encoder and content-dependent segmentation as future work, and how much either would improve retrieval is unknown. It is also open how block selection by representative tokens compares with bound-based page selection such as Quest (see [[ml/serving-systems/sparsity-and-pruning#KV cache sparsity|KV cache sparsity]]), and whether it composes with KV quantization.
+| Score at 32,000 tokens | Full attention | InfLLM | InfLLM-V2 |
+| --- | --- | --- | --- |
+| Sentence hidden in the line about grass | 100 | 98 | 100 |
+| Sentence hidden in essays | 100 | 6 | 100 |
+| Average of all 13 tasks | 84 | 28 | 83 |
 
-## Related notes
+Only the text around the sentence differs in the first two rows.<Side>`niah_single_1` and `niah_single_2` in [RULER](https://github.com/NVIDIA/RULER/blob/main/scripts/synthetic.yaml).</Side> The paper doesn't say why InfLLM loses it in essays. It may have loaded too little: it ran at “the same sparsity level” as V2, which reads about 6,000 tokens a step. In the first paper, matching a summary to one of several real paragraphs, Mistral got 87% right alone and with 12,000 tokens a step from InfLLM, but 64% with 6,000.
 
-- [[ml/serving-systems/memory-management|Memory Management in LLM Serving Systems]]
-- [[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning]]
-- [[ml/serving-systems/sparsity-notes|Faster Causal Self Attention]]
-- [[ml/nlp/prompting|Prompting Language Models]]
+V2 uses averages as labels, which cost 12 points above, but trains the model on 5 billion more tokens with the lookup in place.
+
+Try InfLLM when the model has to stay as it is, the input is too long for it, and the question is after one distinct thing. Test it on your own text first, with as many blocks as you can load. If the model can read the whole input, let it: in both later papers that scored higher.

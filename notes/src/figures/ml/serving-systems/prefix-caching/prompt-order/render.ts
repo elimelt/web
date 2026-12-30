@@ -23,10 +23,12 @@ export function partsHtml(order: string[], live: boolean): string {
 }
 
 export function barsHtml(o: Outcome): string {
+  // On a phone there is no room for names, and numbers tie the wider parts of the first bar to the list above.
+  const places = [...new Set(o.bars[0].pieces.map((p) => p.part))];
   return o.bars
     .map((b, r) => {
       // The first prompt reuses nothing, so its parts are whole and can carry their names.
-      const pieces = b.pieces.map((p) => `<i class="${p.reused ? "po-reused" : "po-computed"}" data-part-id="${p.part}" style="width:${((p.tokens / WIDEST) * 100).toFixed(2)}%">${r ? "" : (SHORT[p.part] ?? "")}</i>`).join("");
+      const pieces = b.pieces.map((p) => `<i class="${p.reused ? "po-reused" : "po-computed"}" data-part-id="${p.part}"${r || p.tokens < 100 ? "" : ` data-n="${places.indexOf(p.part) + 1}"`} style="width:${((p.tokens / WIDEST) * 100).toFixed(2)}%">${r ? "" : (SHORT[p.part] ?? "")}</i>`).join("");
       return `<div class="po-row"><span class="po-user">${b.user}</span><span class="po-bar" role="img" aria-label="${b.reused} of ${b.total} tokens reused">${pieces}</span></div>`;
     })
     .join("");

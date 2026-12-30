@@ -91,7 +91,18 @@ def wrong_key_rate(model):
     first = ["Sue was scared.", "Sue was sad.", "Sue was sick.", "Sue was lost.", "Sue was brave.", "Sue was happy.", "Sue was proud.", "Sue was safe."]
     middle = ["Mom gave her a hug.", "Mom saw her face.", "She ran home.", "She sat down.", "She told her mom."]
     ends = ["She was very", "She felt", "Mom said"]
-    total = changed = differ = 0
+    total = 0
+    seen = {n: [0, 0, 0] for n in (1, 20)}  # tokens compared: [right ones differ, of those changed, changed]
+
+    def answer(past, tokens, n=20):
+        out, past = [], list(past)
+        for _ in range(n):
+            logits, new = model(tokens, past)
+            past.append(new)
+            tokens = [int(logits.argmax())]
+            out += tokens
+        return out
+
     for (x, y), ms, e in itertools.product(itertools.permutations(first, 2), itertools.permutations(middle, 2), ends):
         a, b = model.encode(x), model.encode(y)
         if len(a) != len(b):
@@ -99,13 +110,16 @@ def wrong_key_rate(model):
         mid, end = [t for m in ms for t in model.encode(m, False)], model.encode(e, False)
         _, ka = model(a + mid, [])
         _, kb = model(b, [])
-        right = model(b + mid + end, [])[0].argmax()
-        wrong = model(end, [kb, ka[len(a):]])[0].argmax()
-        other = model(a + mid + end, [])[0].argmax()
+        right, wrong, other = answer([], b + mid + end), answer([kb, ka[len(a):]], end), answer([], a + mid + end)
         total += 1
-        changed += wrong != right
-        differ += other != right
-    print(f"{total} pairs: K,V from the wrong prompt changed the next token in {changed} ({changed / total:.0%}); the two prompts' own next tokens differ in {differ} ({differ / total:.0%})")
+        for n, count in seen.items():
+            differ, changed = other[:n] != right[:n], wrong[:n] != right[:n]
+            count[0] += differ
+            count[1] += differ and changed
+            count[2] += changed
+    for n, (differ, both, changed) in seen.items():
+        print(f"{total} pairs, next {n} tokens: the two prompts' own differ in {differ}; K,V from the wrong prompt changed them in {both} of those, and in {changed} of all")
+    assert (total, seen[1][:2], seen[20][:2]) == (600, [118, 22], [402, 77])  # the first is printed in the note
 
 
 if __name__ == "__main__":

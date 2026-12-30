@@ -8,7 +8,8 @@ between consecutive output tokens.
 The per-iteration cost comes from `CostModel`, built from the medians of
 Splitwise's published profiling runs (see measure.py). The simulator has no
 other notion of time: an iteration's duration is a function of how many
-prompt tokens and how many decoding requests it carries.
+prompt tokens and how many decoding requests it carries and, with
+`look_back`, of how much of each prompt was read in earlier iterations.
 
 Policies (see POLICIES):
   static      request-level batching: when the instance is idle, take up to
@@ -23,6 +24,10 @@ Policies (see POLICIES):
               whole in the same iteration as the running decodes.
   chunked     Sarathi-Serve style: every iteration carries all running
               decodes plus prefill chunks up to a token budget.
+
+`shortest=True` orders the queue by output length under any policy but
+static, and `limit` puts whoever has waited longer than that many seconds
+ahead of all others, oldest first.
 """
 
 from bisect import bisect_right
@@ -52,20 +57,32 @@ class CostModel:
 
     prefill: {batch_tokens: ms} for prefill-only iterations.
     decode:  {batch_size: ms} for decode-only iterations.
+    look_back: seconds per pair of a token read now and a token of the same
+    prompt read earlier, which attention has to compare. 0 leaves it out.
     """
 
-    def __init__(self, prefill, decode):
+    def __init__(self, prefill, decode, look_back=0.0):
+        self.look_back = look_back
         p = sorted((int(k), v) for k, v in prefill.items())
         d = sorted((int(k), v) for k, v in decode.items())
         self.pf = Interp([k for k, _ in p], [v / 1000 for _, v in p])
         self.dec = Interp([k for k, _ in d], [v / 1000 for _, v in d])
 
-    def iteration(self, prefill_tokens, decodes):
+    def iteration(self, prefill_tokens, decodes, pairs=0):
         if prefill_tokens == 0:
             return self.dec(decodes)
         if decodes == 0:
-            return self.pf(prefill_tokens)
-        return max(self.dec(decodes), MIXED_FACTOR * self.pf(prefill_tokens + decodes))
+            return self.pf(prefill_tokens) + self.look_back * pairs
+        return max(self.dec(decodes), MIXED_FACTOR * (self.pf(prefill_tokens + decodes) + self.look_back * pairs))
+
+
+def look_back(prefill):
+    """The look_back at which four pieces of 1,024 tokens of one prompt take as
+    long as the 4,096 tokens do in one iteration, so that cutting a prompt into
+    those never saves time."""
+    ms = {int(k): v for k, v in prefill.items()}
+    pairs = 1024 * 1024 * (1 + 2 + 3)
+    return (ms[4096] - 4 * ms[1024]) / pairs / 1000
 
 
 class Req:
@@ -80,7 +97,7 @@ class Req:
         self.last = None    # time of the latest output token
 
 
-def simulate(reqs, policy, cost, chunk=512, keys=None, trace=None):
+def simulate(reqs, policy, cost, chunk=512, keys=None, trace=None, shortest=False, limit=None):
     """reqs: list of (arrival_s, prompt, output), sorted by arrival.
     keys: optional per-request sort key for sjf (default: true output length).
     trace: optional list; each iteration appends (start, end, kind, [(req, tokens)]).
@@ -104,8 +121,8 @@ def simulate(reqs, policy, cost, chunk=512, keys=None, trace=None):
             r.finish = now
 
     def order(w):
-        if policy == "sjf":
-            w.sort(key=lambda r: (r.key, r.arr, r.i))
+        if policy == "sjf" or shortest:
+            w.sort(key=lambda r: (0, r.arr, r.i) if limit is not None and t - r.arr > limit else (1, r.key, r.arr, r.i))
 
     while nxt < n or waiting or running:
         while nxt < n and rs[nxt].arr <= t:
@@ -196,7 +213,7 @@ def simulate(reqs, policy, cost, chunk=512, keys=None, trace=None):
                 work.append((r, c))
                 budget -= c
             ptok = sum(c for _, c in work)
-            dt = cost.iteration(ptok, len(decodes))
+            dt = cost.iteration(ptok, len(decodes), sum(r.done_p * c for r, c in work))
             if trace is not None:
                 kind = "mixed" if work and decodes else ("prefill" if work else "decode")
                 trace.append((t, t + dt, kind, [(r.i, c) for r, c in work] + [(r.i, 1) for r in decodes]))

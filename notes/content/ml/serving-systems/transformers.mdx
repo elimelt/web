@@ -1,5 +1,5 @@
 ---
-title: Transformer Architecture and Implementation
+title: What a Llama-style model computes and what it costs
 aliases:
   - llm-serving-systems/transformers
 category: Machine Learning Systems
@@ -13,12 +13,12 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: The components of a Llama-style decoder-only transformer, from prefill and decode through attention with GQA, the FFN and normalization, and which of its operations are bound by compute, memory or network.
+description: How to read the config of a Llama-style model. Which lines set the size of the weights, which set the memory each conversation takes, and which only say how to compute, with a file to edit and a small program that runs it.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
-  - title: Attention Is All You Need
-    url: https://arxiv.org/abs/1706.03762
+  - title: The Llama 3 Herd of Models
+    url: https://arxiv.org/abs/2407.21783
     type: paper
   - title: "Llama 2: Open Foundation and Fine-Tuned Chat Models"
     url: https://arxiv.org/abs/2307.09288
@@ -29,132 +29,164 @@ sources:
   - title: "RoFormer: Enhanced Transformer with Rotary Position Embedding"
     url: https://arxiv.org/abs/2104.09864
     type: paper
-  - title: "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism"
-    url: https://arxiv.org/abs/1909.08053
+  - title: Attention Is All You Need
+    url: https://arxiv.org/abs/1706.03762
     type: paper
-  - title: The Llama 3 Herd of Models
-    url: https://arxiv.org/abs/2407.21783
-    type: paper
-  - title: Reducing Activation Recomputation in Large Transformer Models
-    url: https://arxiv.org/abs/2205.05198
-    type: paper
+  - title: Config and file index of Llama 3 8B, a public copy
+    url: https://huggingface.co/NousResearch/Meta-Llama-3-8B/tree/main
+    type: model
+  - title: Meta's reference code for Llama 3
+    url: https://github.com/meta-llama/llama3/blob/main/llama/model.py
+    type: code
+  - title: Karpathy, llama2.c
+    url: https://github.com/karpathy/llama2.c
+    type: code
 ---
 
-A prefill step of a Llama-style model reads each weight once for an entire prompt, and a decode step reads every weight again to produce a single token per request. Both run the same stack of layers. A decoder-only transformer maps a token sequence to a next-token distribution at every position, and each of its layers combines causal self-attention and a feed-forward network, joined by residual connections and normalization.
+Llama 3 8B is 16 GB of numbers and a short text file, its config. From the file alone you can tell how many numbers there are, how much memory a conversation takes, and how much a GPU has to read to write one more token, which limits how fast an answer can come.
 
-The stack descends from the transformer of [Attention Is All You Need](https://arxiv.org/abs/1706.03762), an encoder-decoder with cross-attention. That model applied LayerNorm after each sublayer, used ReLU in the feed-forward network, and added fixed sinusoidal position encodings to the embeddings. Llama keeps the attention and residual structure and replaces the rest. It is decoder-only and applies RMSNorm before each sublayer. Its feed-forward network is gated (SwiGLU), and it encodes positions by rotating queries and keys (RoPE). Llama 2 34B and 70B, and the Llama 3 models, also replace multi-head attention with grouped-query attention.
+These are twelve of its lines.<Side>From [a public copy](https://huggingface.co/NousResearch/Meta-Llama-3-8B/blob/main/config.json), as Meta's own page asks for a login. The lines left out name the code that runs the model, the special tokens and settings that change nothing here.</Side> The width of the model (`hidden_size`), its number of layers and the format of its numbers (`torch_dtype`) scale nearly everything. Of the other nine lines, one sets the size of 70% of the weights. Change some numbers and find it.
 
-For serving, each component matters through what it computes and whether its execution is bound by compute, memory or network. The lecture material follows CSE 599K "LLM Serving Systems" (University of Washington, Spring 2025), taught by Prof. Baris Kasikci with TA Kan Zhu.
+<ConfigFile id="file" />
 
-## Prefill and decode
+## One line, seventy percent
 
-Inference has two phases with different performance characteristics. Prefill processes the whole prompt in one forward pass. Each weight read from memory is used for every prompt token, and the phase is compute bound for all but short prompts.
+It is `intermediate_size`. <Try on="file" do="intermediate_size=28672">Double it</Try>, and the model grows from 16.1 to 27.3 GB.
 
-Decode generates one token per request per step. Besides the weights, each step reads the accumulated KV cache, and decode is memory bound until the batch holds a few hundred requests ([numbers below](#where-each-operation-binds)).
-
-An iteration is one forward pass through all layers, producing one token per request in the batch (or, in prefill, processing the prompt).
-
-## Components
-
-### Layer structure
-
-Each layer normalizes the input of each sublayer and adds the output back to that input (pre-normalization with residual connections):
-
-$$h = x + \text{Attn}(\text{RMSNorm}(x))$$
-
-$$y = h + \text{FFN}(\text{RMSNorm}(h))$$
-
-The residual path preserves gradient flow in deep stacks. After the last layer, a final RMSNorm and the output head, a linear projection to vocabulary size, produce the logits from which the next token is sampled.
-
-### Embedding layer
-
-The embedding layer maps each token ID to a learned vector of model width (4096 in Llama 2 7B, 8192 in Llama 2 70B). It is a table lookup with one row per vocabulary entry (32,000 in Llama 2).
-
-### Self-attention
-
-$$\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V$$
-
-from [Attention Is All You Need](https://arxiv.org/abs/1706.03762). Each query is compared with the keys of all positions, and the resulting weights mix the values. The factor $\sqrt{d_k}$ keeps dot products from growing with head dimension and saturating the softmax.
-
-Decoder-only models use causal attention, in which each position attends only to itself and earlier positions. The mask sets future positions to $-\infty$ before the softmax. Since $\text{softmax}(x_i) \to 0$ as $x_i \to -\infty$, masked positions contribute nothing.
-
-Multi-head attention splits the hidden dimension into heads that attend separately:
-
-```python
-#Original query tensor
-q = [[1, 2, 3, 4, 5, 6],    # Token 1
-     [7, 8, 9, 10, 11, 12]] # Token 2
-#Shape: (seq_len, hidden_dim) = (2, 6)
-
-#Separated into heads
-sub_q = [[[1, 2, 3],    # Head 1 for Token 1
-          [4, 5, 6]],   # Head 2 for Token 1
-         [[7, 8, 9],    # Head 1 for Token 2
-          [10, 11, 12]]] # Head 2 for Token 2
-#Shape: (seq_len, num_heads, head_dim) = (2, 2, 3)
-```
-
-In [grouped-query attention](https://arxiv.org/abs/2305.13245) (GQA), several query heads share one key/value head. Llama 2 70B has 64 query heads and 8 KV heads, a group size of 8. Ainslie et al. report quality close to multi-head attention. The KV cache shrinks by the group size, permitting a larger batch.
-
-### Feed-forward network
-
-The Llama FFN uses a gated design with three projections. Gate and up projections expand the hidden dimension. The gate passes through SiLU and multiplies the up path elementwise (SwiGLU), and the down projection returns to model width:
-
-$$\text{FFN}(x) = W_{down}\left(\text{SiLU}(W_{gate}\,x) \odot W_{up}\,x\right)$$
-
-### Normalization
-
-Llama replaces LayerNorm with RMSNorm, which omits the mean subtraction:
-
-$$\text{RMSNorm}(x) = \frac{x}{\sqrt{\frac{1}{n}\sum_{i=1}^n x_i^2 + \epsilon}} \odot g$$
-
-with $\epsilon$ a small stability constant and $g$ a learned per-dimension scale.
-
-### Rotary positional encoding
-
-RoPE ([RoFormer](https://arxiv.org/abs/2104.09864)) rotates query and key vectors by angles proportional to position. The $d$ dimensions of a head form $d/2$ pairs (in Hugging Face's Llama code, dimension $j$ with $j + d/2$), and pair $j$ at position $p$ is rotated by the angle $p\theta_j$, with $\theta_j = 10000^{-2j/d}$. Writing pair $j$ of a vector as the complex number $q^{(j)}$, the score between a query at position $m$ and a key at position $n$ is
+The model keeps a vector of 4,096 numbers for each token, and each of its 32 layers adds to that vector twice. Attention adds something taken from this token and the ones before it. Then a feed-forward network adds something worked out from the token's own vector alone, with three matrices of 4,096 by 14,336:
 
 $$
-q_m^\top k_n = \sum_{j=0}^{d/2-1} \operatorname{Re}\Big[q^{(j)}\, \overline{k^{(j)}}\, e^{\,i(m-n)\theta_j}\Big],
+\text{FFN}(x) = W_\text{down}\big(\text{SiLU}(W_\text{gate}\,x) \odot W_\text{up}\,x\big)
 $$
 
-so it depends on position only through $m - n$. For $d = 64$ the fastest pair completes a turn every 6.3 tokens and the slowest every 47,000, so offsets are encoded at many scales at once. A key is rotated once, before it is written to the KV cache, and is reused unchanged afterward.
+$W_\text{up}$ widens the vector to 14,336 numbers. $W_\text{gate}$ makes 14,336 more, which decide how much of each gets through, and $W_\text{down}$ brings the result back to 4,096. The arrangement is called SwiGLU.<Side>$\text{SiLU}(z) = z/(1+e^{-z})$ is close to $z$ for large $z$ and to 0 for very negative $z$. The [2017 transformer](/ml/deep-learning/encoder-decoder-transformers) had two matrices with ReLU between them.</Side>
 
-In the figure, moving both markers by the same amount turns every pair's query and key hands by the same angle, which leaves each pair's term and the score unchanged. Moving one marker changes the offset, which turns the fast pairs much further than the slow ones.
+The three hold 176 million weights in each layer. Attention's four matrices hold 42 million, 17% of the model. The vocabulary takes the last 13%: one table gives each of the 128,256 tokens a vector to start from, and a second rates each token as the next one by the last layer's vector. With `tie_word_embeddings` set to true, one table does both jobs.
 
-<RopeOffset />
+## Self-attention
 
-### Softmax in practice
+Three matrices turn each token's vector into a query, a key and a value. The dot product of a query and a key is a score. A token's query gets one with its own key and with that of every token before it, [but with none that comes later](/ml/deep-learning/decoder-only-transformers).
 
-$$\text{softmax}(x_i) = \frac{e^{x_i}}{\sum_j e^{x_j}}$$
+[Softmax](/ml/serving-systems/attention-kernels) turns the scores into shares that add up to 1. The result is the average of the values, weighted by those shares.
 
-Implementations subtract the row maximum before exponentiating to avoid overflow, which leaves the output unchanged. The online version of this computation is the core of FlashAttention (see [[ml/serving-systems/attention-kernels|Attention Kernels]]).
+Several heads do this side by side, each with shorter queries, keys and values of its own. Their results are put end to end, and a fourth matrix turns them into what attention adds to the token's vector. Llama 3 8B has 32 query heads but only 8 heads of keys and values, each serving four of the queries. This is called [grouped-query attention](https://arxiv.org/abs/2305.13245).
 
 ## KV cache
 
-During decode, each new token attends to every previous position's keys and values. Without a cache, step $t$ would recompute the K and V projections of all $t$ earlier tokens in every layer, $O(n^2)$ projections over $n$ tokens instead of $O(n)$. K and V are therefore cached as they are produced. The cache is per request and per layer, and it grows linearly with sequence length.
+A token's key and value never change once they are made, because no token looks ahead. They are also all that later tokens take from it, which is why a server keeps them.
 
-Llama 2 7B (32 layers, width 4096, multi-head attention) stores $2 \times 32 \times 4096 \times 2 = 524{,}288$ bytes, 512 KiB, per token in FP16. A 4,096-token request holds 2 GiB, and seven such requests (15.0 GB) exceed the 13.5 GB of weights. GQA with group size 4, as in Llama 3 8B, cuts the per-token figure to 128 KiB. Cache sizing and allocation are treated in [[ml/serving-systems/memory-management|Memory Management]].
+Four numbers, times two for a key and a value, give the size for one token. The width of a head has no line in the file: it is `hidden_size` / `num_attention_heads`, here 4,096 / 32 = 128.
 
-## Multi-GPU execution
+$$
+\begin{aligned}
+2 \times \underbrace{32}_{\text{layers}} &\times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{head width}} \times \underbrace{2}_{\text{bytes}} \\
+&= 131{,}072 \text{ bytes} = 128 \text{ KiB}
+\end{aligned}
+$$
 
-Tensor parallelism splits the weight matrices across GPUs ([Megatron-LM](https://arxiv.org/abs/1909.08053), Section 3; details in [[ml/training-systems/parallelism|Parallelism]]). The Q, K, V, gate and up projections are split by columns, so each GPU computes a subset of the heads or FFN units. The attention output and FFN down projections are split by rows, so each GPU produces a partial sum. One AllReduce after each sums them, two per layer in the forward pass. With [sequence parallelism](https://arxiv.org/abs/2205.05198), each AllReduce becomes a ReduceScatter and a later AllGather that send the same bytes.
+The last 2 is `torch_dtype`: a bfloat16 number takes two bytes. A conversation of 4,096 tokens holds 0.54 GB. Where two conversations [begin alike](/ml/serving-systems/prefix-caching), one copy of that part can serve both.
 
-## Where each operation binds
+Give every query head its own keys and values, as in Llama 2 7B. Does that cost more in weights, or in cache?
 
-A matmul against a weight matrix performs 2 FLOPs per weight for each token in the batch. With 2-byte weights its arithmetic intensity is about $B$ FLOP/byte for $B$ tokens. An H100 SXM (989 TFLOPS dense BF16, 3.35 TB/s) needs about 295 FLOP/byte to be compute bound ([[ml/serving-systems/performance-modeling|Performance Modeling]]).
+<Try on="file" do="num_key_value_heads=32">With 32 key-value heads</Try> the weights grow by 10%. The keys and values of the eight conversations grow four times, from 4.3 to 17.2 GB.
 
-The dense projections are compute bound in prefill, where $B$ counts every prompt token in the batch. In decode $B$ is the number of running requests, and below about 295 the projections are bound by weight reads. Decoding a single request on Llama 2 7B reads 13.5 GB of weights per token, which takes at least 4.0 ms at 3.35 TB/s.
+Sharing them costs little quality. A T5 model cut to eight key-value heads, then trained for another 5% of its pre-training steps, averaged [47.1 out of 100 over seven language tasks](https://arxiv.org/abs/2305.13245). Before the cut it had 47.2.
 
-Decode attention is memory bound at every batch size. Each request reads its own KV cache, so its intensity is the GQA group size (1 for multi-head attention, 8 for Llama 2 70B), independent of $B$. Prefill attention reuses each key across all prompt queries and is compute bound for long prompts. The tensor-parallel collectives are network bound.
+## The lines that weigh nothing
 
-Prefill and decode therefore call for different batching ([[ml/serving-systems/batching|Batching]]) and different hardware ratios.
+Double `max_position_embeddings`, the longest text the model was made for, and no square moves. Like `rope_theta`, `rms_norm_eps` and `hidden_act`, which names the SiLU above, it says how to compute and not how much to store.
 
-## Related notes
+`rms_norm_eps` is the $\epsilon$ of a step before each attention and each feed-forward network. It scales a copy of the vector to a standard size, so that only its direction matters, and multiplies it by learned gains $g$:
 
-- [[ml/serving-systems/memory-management|Memory Management]]
-- [[ml/serving-systems/batching|Batching]]
-- [[ml/training-systems/parallelism|Parallelism]]
-- [[ml/serving-systems/performance-modeling|Performance Modeling]]
-- [[ml/serving-systems/speculative-decoding|Speculative Decoding]]
-- [[ml/serving-systems/quantization|Quantization]]
+$$
+\text{RMSNorm}(x) = \frac{x}{\sqrt{\tfrac{1}{n}\sum_i x_i^2 + \epsilon}} \odot g
+$$
+
+### Rotary positional encoding
+
+Nothing so far tells attention how far back a token stands. RoPE, rotary position encoding, turns each query and key by an angle that grows with the position. The 128 numbers of a head are taken as 64 pairs, and each pair is a point on a plane, like the tip of a clock hand. Every hand has its own speed, and `rope_theta` sets how slow the slowest ones are.
+
+Here are four of the 64, for a query and a <Key c="green">key</Key> that are the same vector. Before turning, their hands point the same way, and all are equally long.
+
+<RopeHands id="hands" />
+
+<Try on="hands" do="key=300, query=340">Move both 200 tokens on</Try>. The hands turn, but the angle between the two on each dial stays as it was, and so does the score. For each pair it adds the two hands' lengths times the cosine of that angle:
+
+$$
+\begin{gathered}
+q_m \cdot k_n = \sum_{j=0}^{63} |q_j|\,|k_j| \cos\big(\varphi_j + (m - n)\,\theta_j\big) \\
+\theta_j = 500{,}000^{-j/64}
+\end{gathered}
+$$
+
+Here $\varphi_j$ is the angle between the two hands before turning, which was zero in the figure. The positions, $m$ of the query and $n$ of the key, appear only as $m - n$.<Side>Meta's code pairs neighbouring numbers. Hugging Face's pairs number $j$ with $j + 64$, and the weights it publishes have their rows reordered to match.</Side>
+
+<Try on="hands" do="key=100, query=101">A distance of one token</Try> puts the fastest hands 57 degrees apart and those of pair 16 only 2 degrees. Slower hands tell longer distances apart, and the last ones hardly turn at all within the 8,192 tokens this model was made for. Llama 2 had a `rope_theta` of 10,000, and its slowest hand took 54,000 tokens for a turn. Meta raised it to 500,000 [to support longer texts](https://arxiv.org/abs/2407.21783).
+
+A key's angle depends on its own position alone, so a key can be stored already turned. Even so, [a cache](/ml/serving-systems/prefix-caching) can't reuse a sentence in a new place: from the second layer on, its keys and values were made with the text that stood before it.
+
+## Shared or private
+
+To write one more token, a GPU reads the weights, all but the first vocabulary table, and that conversation's keys and values. The reading sets the time. While an H100 reads one weight from [its memory](/ml/serving-systems/performance-modeling), it could do about 590 multiplications and additions, and a token needs two.
+
+When several conversations take the step together, each weight is still read once and used for all of them. These have 4,096 tokens each and nothing in common:
+
+| Conversations | GB of weights | GB of keys and values | GB read for each token | Time in ms, at least |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 15.0 | 0.5 | 15.5 | 4.6 |
+| 8 | 15.0 | 4.3 | 2.4 | 5.8 |
+| 28 | 15.0 | 15.0 | 1.1 | 9.0 |
+| 119 | 15.0 | 63.9 | 0.7 | 23.6 |
+
+Eight tokens take only a quarter more time than one, which is why servers [batch](/ml/serving-systems/batching). Keys and values gain nothing from it, as each query meets only those of its own conversation.
+
+Beyond 115,000 tokens in all, about the 28 conversations here, more keys and values are read than weights. A larger batch then helps less and less, as no token gets below the 0.54 GB of its own conversation. With the weights, 119 conversations fill the H100's 80 GB, with [no room left to work in](/ml/serving-systems/memory-management).
+
+[Speculative decoding](/ml/serving-systems/speculative-decoding) can get several tokens out of one reading, and [quantization](/ml/serving-systems/quantization) stores weights, or keys and values, in fewer bits. Fewer key-value heads would shrink the cache too, but as with T5, that takes more training.
+
+## A program that reads the file
+
+The file only names the code that runs the model, `LlamaForCausalLM`. The same computation fits in 80 lines of NumPy. This is its attention step, where `cfg` is the file, `y` has a row for each new token, and `mat` multiplies by the matrix of that name.
+
+<Listing id="code" file="transformers-experiments/llama.py" lines="28-51" name="llama.py, attention in one layer" />
+
+<Try on="code" do="38-43">Keys are turned and then stored</Try>, and <Try on="code" do="45">each key-value head is repeated</Try> for the query heads that share it. <Try on="code" do="46">The first `einsum`</Try> takes every query `q` and key `k` of a head `h`, multiplies their `n` numbers and adds them up. <Try on="code" do="47">The division</Try> keeps the scores of wide heads from being larger than those of narrow ones, and <Try on="code" do="48-49">what lies ahead is hidden</Try> when several tokens run at once.
+
+On random weights in six shapes, the scores agree with those of Hugging Face's code to five decimal places. With stories260K, a tiny model that writes children's stories, the program writes the same words as [llama2.c](https://github.com/karpathy/llama2.c).
+
+<details>
+<summary>The rest of the program</summary>
+
+<Listing file="transformers-experiments/llama.py" lines="7-25" name="llama.py, before the attention step" />
+
+<Listing file="transformers-experiments/llama.py" lines="54-81" name="llama.py, after it: the whole model" />
+
+</details>
+
+<details>
+<summary>Four published models</summary>
+
+| | Llama 2 7B | Llama 2 70B | Llama 3 8B | Llama 3 70B |
+| --- | ---: | ---: | ---: | ---: |
+| Width | 4,096 | 8,192 | 4,096 | 8,192 |
+| Layers | 32 | 80 | 32 | 80 |
+| Query heads | 32 | 64 | 32 | 64 |
+| Key-value heads | 32 | 8 | 8 | 8 |
+| Feed-forward width | 11,008 | 28,672 | 14,336 | 28,672 |
+| Vocabulary | 32,000 | 32,000 | 128,256 | 128,256 |
+| Weights, millions | 6,738 | 68,977 | 8,030 | 70,554 |
+| Share in feed-forward | 64% | 82% | 70% | 80% |
+| GB of weights, 2 bytes each | 13.5 | 138.0 | 16.1 | 141.1 |
+| Keys and values for a token, KiB | 512 | 320 | 128 | 320 |
+| Tokens whose keys and values equal the weights read | 25,205 | 419,400 | 114,516 | 424,213 |
+
+</details>
+
+<details>
+<summary>How this was checked</summary>
+
+The parameter counts come from listing every matrix, and add up to the same bytes as the tensors in the published files. (The two Llama 2 files also store the speeds of the RoPE hands, which are left out here.) The times are the bytes read divided by the data sheet bandwidth of the H100's SXM module, which no program quite reaches. No GPU was used, and Llama 3 itself was not run. Keys and values are taken to be stored in the format of the weights. [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/transformers-experiments)
+
+The note began as lecture notes from CSE 599K, LLM Serving Systems (University of Washington, Spring 2025), taught by Prof. Baris Kasikci with TA Kan Zhu.
+
+</details>

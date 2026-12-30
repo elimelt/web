@@ -1,0 +1,136 @@
+---
+title: Which server gets the prompt
+category: Machine Learning Systems
+tags:
+  - kv-cache
+  - llm-inference
+  - load-balancing
+date: 2026-12-29
+authors:
+  - elimelt
+status: evergreen
+description: How to choose a server for a prompt when each server caches what it has read. Five rules replayed on recorded traffic, why the one that reuses the most makes people wait, and what to charge for a queue instead.
+sources:
+  - title: Mooncake FAST'25 traces
+    url: https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release
+    type: dataset
+  - title: "Nixon et al. (2026), A Year in LLM Serving: Workload Evolution, Caching and Load-Balancing"
+    url: https://arxiv.org/abs/2608.13573
+    type: paper
+  - title: NVIDIA Dynamo v1.8.0, routing concepts
+    url: https://github.com/ai-dynamo/dynamo/blob/v1.8.0/docs/fern/pages/developer-guide/knowledge-base/modular-components/router/routing-concepts.md
+    type: docs
+  - title: SGLang router v1.0.1
+    url: https://github.com/sgl-project/sglang/blob/v1.0.1/sgl-router/README.md
+    type: docs
+---
+
+Send each prompt to the server that already holds the most of it. That server [has the least left to compute](/ml/serving-systems/prefix-caching). On an hour of real conversations it sent all 12,031 prompts to the same server and left seven idle.
+
+As a server reads a prompt, it stores a key and a value vector for every token in every layer. This KV cache is kept in blocks of 512 tokens. A new prompt can skip every block it shares with an old one, from the beginning up to the first difference. The vectors after that depend on different text.
+
+<RouteHour id="hour" />
+
+The hour is [a recorded one](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release) and the servers are simulated. Each reads 5,000 tokens a second, one prompt after another, and stores 5,000 blocks, dropping [the least recently used](/ml/serving-systems/cache-eviction).<Side>For Llama-3-8B, 5,000 blocks take 312 GiB: host memory, not a GPU's.</Side> Loading a stored block takes no time. The servers only read, while many real ones also write the answers.
+
+## Everyone shares the first block
+
+Every prompt in this hour opens with the same 512 tokens. Once one server has read them, it matches at least one block of any prompt that follows, and the other seven never match any.
+
+That server then reuses little, though every conversation comes back to it. Its cache holds what arrives in a little over a minute, while half of the next messages take more than two. By then their history has been dropped. Seven hours of reading pile up in one, and the average prompt waits for more than three.
+
+## Kept, but somewhere else
+
+Give <Try on="hour" do="turns">each server its turn</Try>, and all eight caches fill up. Yet reuse falls from 12.1% of tokens to 11.1%.
+
+The history is still there. Counted as each prompt arrives, some server already holds 34.5% of all tokens, nearly the 35.9% that one big cache would reuse. But the last message went to that server, and the next goes to whichever has its turn.
+
+A hit needs the beginning of the prompt to be kept, and the prompt to be sent where it is kept. Turns achieve only the first, the longest match only the second.
+
+## Cutting the tree
+
+Drawn as a tree, with prompts that begin alike on one stem, the hour has a trunk of one block. After two blocks there are about 6,000 branches, and a conversation that has reached one stays on it. Hash the first two blocks of each prompt and let the hash name a server, and every branch has a home.<Side>If the application sends an ID with each conversation, that can be hashed instead.</Side> Then <Try on="hour" do="home2">each conversation returns to its own history</Try>.
+
+This reuses 35.9%, as much as a single server with all the memory. Each home gets about an eighth of the new blocks and has an eighth of the room, so a block lasts as long there as in the one big cache.
+
+Until a prompt is as long as the cut is deep, every block it gains changes what is hashed. <Try on="hour" do="home8">Cut after 8 blocks</Try>, and the conversation in the figure, picked to show this, visits four servers in its first five messages. Over the whole hour that cut costs little: 34.6% is still reused. <Try on="hour" do="home32">After 32</Try>, this conversation never settles, and the hour's reuse falls to 27.6%.
+
+## The minute, not the hour
+
+People notice how long it takes until their prompt has been read. Compare the homes with a rule that ignores the caches and picks the shortest queue, counted in tokens left to read. It reuses 11%, a third as much. Which of the two makes people wait longer?
+
+<RouteQueues id="queues" />
+
+The homes do: 8.0 seconds on average, against 4.9. Over the whole hour the busiest home did only 6% more work than the average one. In an average minute the busiest did 68% more, because a hash can't see that several long prompts have just gone to the same home. A cut elsewhere doesn't help in this hour: the wait is 7.9 seconds after 4 blocks and 10.3 after 32.
+
+## A price for the queue
+
+A prompt waits for the queue in front of it, then for its own unmatched blocks: queue + prompt − match. The prompt is equally long everywhere, which leaves the match and the queue to choose by:
+
+<Listing id="rule" file="cache-aware-routing-experiments/routing.py" lines="9-17" name="routing.py, tested on both traces" />
+
+The price says how many matched blocks one queued block is worth. At 0 this is the longest match again. At a very high price the match only settles ties between the shortest queues. At 1, it picks the server that will have read this prompt first. Can another price make people wait less?
+
+<RoutePrice id="price" />
+
+The busier the servers, the lower the best price. While they have time to spare, 1 is as good as any. At 140% load the wait is 18 seconds at <Try on="price" do="1">a price of 1</Try>, 7 at <Try on="price" do="0.3">0.3</Try> and 6 at <Try on="price" do="0.1">0.1</Try>. A prompt that leaves its history to save itself a moment has that history read a second time elsewhere. Later prompts wait for that work, and more of them do when the servers are busy. The shortest queue leaves most histories behind, and above 112% load more is left to read than eight servers can.
+
+What should you set? In the recorded hour it hardly matters: every price from 0.1 to 1 waits between 2.1 and 2.3 seconds. At 160% load it matters a lot: 180 seconds at 1, 100 at 0.3, 67 at 0.1. The homes wait 94. If your servers are ever overloaded, start near 0.1, which costs less than 0.2 seconds in calmer hours. On servers that also write answers, the best price may differ.
+
+An hour of tool and agent traffic is heavier, at 143% load against 102%, but more than half of it can be reused. The rules come out in the same order:
+
+| | Chat: reused | Chat: mean wait | Tools: reused | Tools: mean wait |
+| --- | --: | --: | --: | --: |
+| Longest match | 12% | 3.2 h | 42% | 1.2 h |
+| In turn | 11% | 20.3 s | 40% | 16.5 s |
+| Home by first 2 blocks | 36% | 8.0 s | 57% | 10.3 s |
+| Shortest queue | 11% | 4.9 s | 40% | 2.4 s |
+| Match − 0.3 × queue | 34% | 2.1 s | 56% | 1.1 s |
+
+We picked 0.3 as the best of nine prices on these same two hours. At 0.1 the waits are 2.3 and 1.2 seconds.
+
+In the tool traffic, one branch holds 39% of all prompts. Most of each is cached, which leaves 6% of the work. But the hash also gives their home its share of everything else: 19% in all, not an even 12.5%. A cut after 16 blocks brings the wait down, but only to 5.7 seconds.
+
+With a price, the branch spreads. When the queue at its server costs more than the match is worth, the next prompt goes elsewhere, and by the end four servers held the branch.
+
+## How fresh the reports must be
+
+The router learns from reports what each server holds and how long its queue is. Here is the mean wait of the chat hour, at a price of 0.3, when one of the two is reported only this often:
+
+| A report every | Blocks held | Queue | Queue, plus what the router sent since |
+| --- | --: | --: | --: |
+| 1 s | 2.1 s | 4.0 s | 2.1 s |
+| 10 s | 2.1 s | 25 s | 2.2 s |
+| 60 s | 2.1 s | 189 s | 2.2 s |
+
+An old list of blocks is still nearly complete: 93% of the blocks that prompts match were first read more than a minute before. A queue is different the moment a prompt joins it. Until the next report, prompts keep going to the server whose queue [used to be the shortest](/systems/distributed-systems/scaling/load-balancing#when-the-counts-are-old).
+
+A single router repairs this by adding what it has sent itself. Several would have to tell each other, which we didn't test.
+
+## Rules in use
+
+| Router | In the words of this note |
+| --- | --- |
+| [OpenAI's API](https://developers.openai.com/api/docs/guides/prompt-caching) | A home, by a hash of the prompt's first tokens (before GPT-5.6, also by a key you send). A machine with more than about 15 requests a minute may pass some on. |
+| [SGLang's router](https://github.com/sgl-project/sglang/blob/v1.0.1/sgl-router/README.md), `cache_aware` | The longest match, if it is at least 1,024 tokens, whatever the queue there, unless you set a limit. Otherwise the less loaded of two random servers. |
+| [NVIDIA Dynamo](https://github.com/ai-dynamo/dynamo/blob/v1.8.0/docs/fern/pages/developer-guide/knowledge-base/modular-components/router/routing-concepts.md) | A price of 1, plus the prompt blocks of requests still being answered there. Several routers share their queues [only if you ask](https://github.com/ai-dynamo/dynamo/blob/v1.8.0/docs/fern/pages/developer-guide/knowledge-base/modular-components/router/router-operations.md). |
+| An unnamed provider, in [a 2026 study](https://arxiv.org/abs/2608.13573) | Of the few least loaded servers, the one with the best match. |
+
+SGLang's rule charges nothing for the queue behind a match. On the chat hour it waits 3.4 seconds, less than the homes or the shortest queue, and at 160% load 56, as good as the lowest prices. On the tool traffic its 3.1 seconds are worse than ignoring the caches, at 2.4.
+
+With 32 servers, each a quarter as big and as fast, the popular branch is more than one of them can read. Rules that keep it in one place wait for minutes: 156 seconds with SGLang's, 880 with the homes, against 3.8 at a price of 0.3.
+
+If a server can [fetch blocks from another one](/ml/serving-systems/cache-transfer), a prompt no longer has to go where its history is.
+
+<details>
+<summary>How this was simulated</summary>
+
+**Servers.** Only full blocks are reused, and the last token always runs. Batching is left out.
+
+**Traffic.** Two hours from the Mooncake release. Published times are multiples of 3 seconds, so each prompt was moved to a random moment within its 3 seconds. Ten different draws change the mean waits in the first table by less than 5%.
+
+**Other sizes.** With 2 to 32 servers and with 500 to 10,000 blocks each, a price of 0.3 still has the shortest mean wait of the rules in the first table. A server that joins or fails, which [gives some branches a new home](/systems/distributed-systems/scaling/sharding), was not tested.
+
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/cache-aware-routing-experiments)
+
+</details>
