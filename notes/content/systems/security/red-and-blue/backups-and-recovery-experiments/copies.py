@@ -1,7 +1,7 @@
-"""Four nightly copies of one toy shop's database: three ways of copying, and a good copy of altered data.
+"""Four copies of one toy shop's database: three ways of copying, and a faithful copy of altered data.
 
-One process does both jobs in turn: it copies one MiB, then makes a few sales, and so on, so every run
-gives the same counts. Everything happens in a temporary folder.  python3 copies.py > copies.json
+One process alternates between copying one MiB and making a few sales, so every run gives the same
+counts. All files are in a temporary folder.  python3 copies.py > copies.json
 """
 import hashlib, json, random, shutil, sqlite3, sys, tempfile
 from pathlib import Path
@@ -50,7 +50,7 @@ def file_copy(db, rng, source, target, sales=SALES_PER_MIB):
 
 
 def quiet_copy(db, rng, source, target):
-    """The same, on an evening when nobody buys anything while it runs."""
+    """The same, with no sales while it runs."""
     return file_copy(db, rng, source, target, sales=0)
 
 
@@ -70,7 +70,7 @@ def own_copy(db, rng, source, target):
 
 
 def altered(db, rng, source, target):
-    """The good way of copying, after somebody has changed the note of every order."""
+    """SQLite's own backup, after the note of every order has been changed."""
     db.execute("UPDATE orders SET note = 'something else'")
     return own_copy(db, rng, source, target)
 
@@ -80,7 +80,7 @@ def digest(path):
 
 
 def complaints(copy):
-    """What single questions to the copy get as an answer."""
+    """The copy's answer to each single query."""
     db = sqlite3.connect(f"file:{copy}?immutable=1", uri=True)
     answers = {}
     for sql in ("SELECT n FROM stock WHERE item = 5", "SELECT count(*) FROM orders", "SELECT max(id) FROM orders", "SELECT sum(n) FROM stock"):
@@ -99,7 +99,7 @@ def complaints(copy):
 def night(folder, name, copier):
     source, target = folder / f"{name}.db", folder / f"{name}-copy.db"
     db, rng = shop(source)
-    sell(db, rng, 400)  # the evening's trade, all of it confirmed to customers
+    sell(db, rng, 400)  # the evening's orders, all of them confirmed
     receipt = {"orders": db.execute("SELECT count(*) FROM orders").fetchone()[0], "delivered": ITEMS * EACH}
     log = Path(f"{source}-wal").stat().st_size
     during = copier(db, rng, source, target)

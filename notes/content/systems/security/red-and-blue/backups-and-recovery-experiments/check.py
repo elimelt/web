@@ -1,19 +1,19 @@
-"""Is this copy of the toy shop's database good? Asks the copy itself."""
+"""Checks a restored copy of the toy shop's database by querying the copy."""
 import sqlite3
 
 
 def judge(copy, receipt):
-    """receipt: asked of the live shop as the copy began"""
+    """receipt: counts from the live shop as the copy began"""
     address = f"file:{copy}?immutable=1"
     db = sqlite3.connect(address, uri=True)
     one = lambda sql: db.execute(sql).fetchone()[0]
     try:
-        # 1. Are the pages in order?
+        # 1. The page structure is intact.
         pages = one("PRAGMA integrity_check(1)") == "ok"
-        # 2. Is everything there that was there before?
+        # 2. No order in the receipt is missing.
         orders = one("SELECT count(*) FROM orders")
         missing = max(0, receipt["orders"] - orders)
-        # 3. Do two tables that must agree still agree?
+        # 3. The stock and orders tables agree.
         left = one("SELECT sum(n) FROM stock")
         sold = receipt["delivered"] - left
         agree = sold == orders
