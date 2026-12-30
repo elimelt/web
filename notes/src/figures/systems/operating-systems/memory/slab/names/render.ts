@@ -1,7 +1,7 @@
 import { count } from "#lib/format.ts";
 import { DROPPED, NAMES, PAGES, PLACES, STAYS, STEPS, inUse, pageByPage, pagesLeft } from "./model.ts";
 
-export const START = 0;
+export const START = 23; // the first state the text describes
 const COLS = 3;
 const C = 5; // one place, in units
 const ROWS = Math.ceil(PLACES / COLS);
@@ -27,7 +27,7 @@ export function said(step: number): string {
   const back = PAGES.length - pagesLeft(step);
   if (!step) return `<b>${count(NAMES)}</b> names on <b>${PAGES.length}</b> pages.`;
   const best = pageByPage(step);
-  return `<b>${count(DROPPED[step])}</b> names dropped, <b>${back}</b> ${back === 1 ? "page" : "pages"} back. Chosen page by page, as many names would have freed ${best}.`;
+  return `<b>${count(DROPPED[step])}</b> names dropped, <b>${back}</b> ${back === 1 ? "page" : "pages"} freed. Dropping as many names page by page would have freed ${best}.`;
 }
 
 export function render(): string {

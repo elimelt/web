@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "When a program unmaps a page, other cores may still hold copies of its translation and use them. Reorder the five steps of an unmap until no timing breaks them, then see which page table changes interrupt other cores, which don't, and what each interrupt costs."
+description: "How the kernel removes cached translations from other cores when a page table changes: the order of steps in a TLB shootdown, which changes and which cores need an interrupt, and what one costs on Linux."
 sources:
   - title: Operating systems course lecture notes
     type: lecture
@@ -38,57 +38,55 @@ sources:
     type: dataset
 ---
 
-One thread unmaps a page. Until another core is told, a thread there can still write to it, and the write goes through.
+Unmapping a page takes five steps when the program is running on two cores. The kernel clears the page table entry, removes the running core's cached copy of it, interrupts the other core so that it removes its copy, waits for the answer, and frees the physical frame. Until the other core has removed its copy, a thread there can still write to the unmapped page.
 
-The page table already says no, but the other core isn't reading the page table. Each core keeps the entries it used recently in a translation lookaside buffer (TLB) and works from those copies, because [walking the table](/systems/operating-systems/memory/paging) for every access would take up to four more memory reads with the usual four-level table.<Side>A copy stays until newer ones push it out or somebody removes it. The [TLB benchmarks](/systems/performance/microbenchmarks/tlb) show how many fit and what a miss costs.</Side> When the table changes, nothing corrects the copies. Hardware keeps the data caches [coherent](/hardware/computer-architecture/multiprocessors-cache-coherence); on x86 it leaves the TLBs to the kernel.
+Each core caches recently used entries in a translation lookaside buffer (TLB), because [walking a four-level page table](/systems/operating-systems/memory/paging) takes up to four more memory reads per access.<Side>A copy stays until newer entries replace it or it is removed. The [TLB benchmarks](/systems/performance/microbenchmarks/tlb) show how many fit and what a miss costs.</Side> Hardware keeps the data caches [coherent](/hardware/computer-architecture/multiprocessors-cache-coherence), but on x86 the kernel has to remove outdated TLB entries itself.
 
-## Five steps, 120 orders
+<span id="five-steps-120-orders"></span>
 
-An old copy turns dangerous when the kernel gives the page's frame, the physical memory behind it, to someone else. Taking a page away from a program that runs on two cores is five steps of work. Drag them into an order that holds up however the two cores are timed.
+## Order of the steps in a TLB shootdown
+
+An old copy becomes dangerous when the kernel gives the page's frame to a new owner. Of the 120 possible orders of the five steps, three are safe for every timing of two cores. They clear the entry first, free the frame last, and wait for the answer in between. Core 0 can drop its own copy anywhere in between. The figure shows one of the three; its steps can be dragged into another order.
 
 <UnmapOrder id="unmap" />
 
-Three orders survive. All of them clear the entry first, free the frame last, and wait for the answer in between. Core 0 can drop its own copy at any point between the first step and the last.
+- <Try on="unmap" do="clear flush send wait free">In the safe order</Try>, core 1 may write through its copy until it answers. This does no harm, because the frame still belongs to the process.
+- <Try on="unmap" do="clear flush send free wait">If the frame is freed before the answer</Try>, core 1 may not have taken the interrupt yet and can write to the new owner's frame.
+- <Try on="unmap" do="flush send wait clear free">If the copies are removed before the entry is cleared</Try>, a core can load the entry from the table again, even if the program doesn't access the page, because processors load translations speculatively.
 
-Writes through an old copy do no harm while the frame still belongs to the process, so <Try on="unmap" do="clear flush send wait free">core 1 may go on writing until it answers</Try>. Sending the interrupt isn't enough, though. <Try on="unmap" do="clear flush send free wait">Free the frame before the answer comes</Try>, and core 1 may not have taken the interrupt yet.
+This exchange is called a **TLB shootdown**. In Linux, `munmap` clears the entries, sets the frames aside, and frees them after [`flush_tlb_mm_range`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/tlb.c) has returned, when every interrupted core has answered.
 
-The tempting mistake is to <Try on="unmap" do="flush send wait clear free">throw out the copies and then clear the entry</Try>. A core without a copy looks in the table, and until the entry is cleared it finds the old one there and copies it again. The program needn't even touch the page: processors load translations speculatively.
+<span id="what-could-an-old-copy-do"></span>
 
-This exchange is called a TLB shootdown. In Linux, `munmap` clears the entries and sets the frames aside. It frees them only after [`flush_tlb_mm_range`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/tlb.c) has returned, which happens once every interrupted core has answered.
+## Page table changes that need a flush
 
-## What could an old copy do?
-
-An unmap is one kind of edit. Page faults, `fork`, `mprotect` and writing files back all change entries too, and interrupting other cores for every change would be slow. The question to ask of each is what a core could still do with the entry as it was before.
-
-The last column was counted on Linux. One thread edited hundreds or thousands of pages, one at a time, while another thread of the process ran on a second core and took the interrupts.
+Page faults, `fork`, `mprotect` and writing files back also change entries, and interrupting other cores for each change would be slow. Whether a flush is needed depends on what a core could do with an old copy. The last column was measured on Linux, for single pages, while another thread of the process ran on a second core.
 
 | Edit | An old copy could | Interrupts per edit |
 | --- | --- | ---: |
-| empty to present, on first use | not exist: empty entries aren't copied | 0 |
+| empty to present, on first use | not exist, since empty entries aren't cached | 0 |
 | present to empty, `munmap` | reach a frame with a new owner | 1 |
-| shared frame to a private copy, on a write after `fork` | go on reading the shared frame and miss new writes | 1 |
-| writable to read-only, `mprotect` | let a forbidden write through | 1 |
-| dirty to clean and read-only, when the page is written back to its file, `msync` | let a new write through without marking the page dirty, so it may never be saved | 1 |
-| read-only to writable, on a write after `fork`, once the child is gone | refuse a write that is now allowed | 0 |
-| read-only to writable, `mprotect` | refuse a write that is now allowed | 1 |
+| shared frame to a private copy, on a write after `fork` | read the shared frame and miss new writes | 1 |
+| writable to read-only, `mprotect` | allow a forbidden write | 1 |
+| dirty to clean and read-only, when the page is written back to its file, `msync` | allow a write without marking the page dirty, so it may never be saved | 1 |
+| read-only to writable, on a write after `fork`, once the child is gone | block a write that is now allowed | 0 |
+| read-only to writable, `mprotect` | block a write that is now allowed | 1 |
 
-The last two rows make the same change and leave the same old copy behind, one that is too strict. Such a copy corrects itself. The write [faults](/systems/operating-systems/memory/page-faults), the processor drops the copy, the kernel <span id="soft-page-faults">finds the entry already right</span>, and the retry succeeds.
+In the last two rows the old copy is too strict, and it corrects itself. The write [faults](/systems/operating-systems/memory/page-faults), the processor drops the copy, the kernel <span id="soft-page-faults">finds the entry already correct</span>, and the retry succeeds. A second thread that had read 32 such pages before the change took 32 extra faults when it wrote to them, and none on the next round.
 
-When a second thread read 32 such pages before the change and wrote to them after it, it took 32 extra faults, one per page, and none on the next round.
+The interrupt from `mprotect` isn't needed for safety. Linux [sends it for any change to the write permission](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/tlbflush.h) to avoid those faults.
 
-So the interrupt from `mprotect` isn't needed for safety. Linux [sends one for any change to the write permission](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/tlbflush.h) to spare the program those extra faults.
+An old copy can also hide accesses. The processor sets an entry's accessed bit when it loads the entry, and the kernel periodically clears the bit to find out which pages are in use. A core that already has a copy uses the page without setting the bit again.
 
-An old copy can also hide something. The processor sets an entry's accessed bit when it loads the entry, and the kernel clears the bit now and then to learn which pages are still in use. A core that already has a copy goes on using the page without setting the bit again.
+In 20 trials, the bits of 512 busy pages were cleared and every page was used again at once. Only 0 to 70 of them had the bit set afterwards. With a flush in between, all 512 did. [Linux omits that flush on purpose](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/pgtable.c), because the worst result is that it [evicts a busy page](/systems/operating-systems/memory/page-faults) and has to read it back.
 
-In 20 trials, the bits of 512 busy pages were cleared and every page was used again at once. Only 0 to 70 of them showed as used. With a flush in between, all 512 did, every time.
+A copy that points to the wrong frame or allows too much must therefore be removed before the change is complete. One that allows too little or hides an access can be removed later.
 
-[Linux skips that flush on purpose](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/pgtable.c). The worst that can follow is that it [evicts a busy page](/systems/operating-systems/memory/page-faults) and has to read it back, which costs time and corrupts nothing.
+<span id="who-has-to-be-interrupted"></span>
 
-For any edit, then, a copy that leads to the wrong frame or allows too much has to be gone before the change can count as done. One that refuses too much, or hides a use, can wait.
+## Cores that are interrupted
 
-## Who has to be interrupted
-
-The kernel can't see what a core's TLB holds. It does know which address space each core is running, and it interrupts the cores that run the one it changed.
+The kernel can't read a core's TLB, but it records which address space each core is running. It interrupts the cores that are running the one it changed.
 
 | The other core is running | Interrupts per `munmap` | Time per `munmap` |
 | --- | ---: | ---: |
@@ -98,46 +96,50 @@ The kernel can't see what a core's TLB holds. It does know which address space e
 | a thread of this process | 1 | 15.9 µs |
 | eight threads of this process, in turns | 1 | 15.9 µs |
 
-The core whose thread fell asleep may still hold old copies. They can't be used until a thread of the process runs there again, so the kernel puts the flush off until then.
+A core whose thread fell asleep may still hold old copies, but they can't be used until a thread of the process runs there again. The kernel delays the flush until then.<Side>If the unmap also frees parts of the page table itself, idle cores that still have that table loaded are interrupted too, because a speculative walk could read the freed memory.</Side>
 
-Each address space has a counter that every flush raises, and each core remembers the value it last caught up with. When a core returns to an address space and finds itself behind, it flushes before the program runs.<Side>It can't always be put off. When the unmap also frees parts of the page table itself, idle cores that still have that table loaded are interrupted too, because a speculative walk could read the freed memory.</Side>
+Each address space has a counter that every flush increments, and each core stores the last value it has caught up with. A core that returns to an address space with an older value flushes first.
 
-Switching to another process raises a second problem: two processes can use the same address for different frames. A core that can't tell their entries apart has to drop them all at every switch, and the misses that follow are part of [what a switch costs](/systems/operating-systems/concurrency/4-concurrency-and-threads).
+Two processes can use the same address for different frames. A core that can't distinguish their entries has to drop them all at every switch, and the following misses are part of [the cost of a switch](/systems/operating-systems/concurrency/4-concurrency-and-threads). Processors therefore tag each entry with an address space number (PCID on x86, ASID on ARM and MIPS) and use only entries whose number matches.
 
-To avoid that, processors tag each entry with a number for its address space (PCID on x86, ASID on ARM and MIPS) and use a copy only if its number matches. A returning process finds its entries still there, and the counter tells the core whether they are out of date. Linux on x86 rotates [six numbers per core](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/tlbflush.h) among the processes that run there.
+The entries of a returning process may then still be cached, and the counter shows whether they are out of date. Linux on x86 rotates [six numbers per core](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/tlbflush.h) among the processes that run there.
 
-## Paying less often
+<span id="paying-less-often"></span>
 
-One interrupt made a 0.9 µs call take 15.9 µs. That was in a virtual machine, where [an interrupt to another core goes through the hypervisor](/systems/operating-systems/virtualization/cpu), and part of the price is the detour. On physical machines, [Kumar et al.](https://doi.org/10.1145/3173162.3173198) measured up to 6 µs with 16 cores in two sockets and up to 80 µs with 120 cores in eight.
+## Cost of a shootdown
 
-The price is per call, hardly per page. With one core to interrupt, unmapping 64 pages in one call took 19 µs. In 64 calls it would take about a millisecond. If a threaded program is slow in `munmap`, `mprotect` or `madvise`, change larger ranges at once, or keep the memory and reuse it. To see whether shootdowns are the reason, run this before and after. It counts them on each core:
+One interrupt raised the time from 0.9 µs to 15.9 µs, partly because the test ran in a virtual machine, where [an interrupt to another core goes through the hypervisor](/systems/operating-systems/virtualization/cpu). On physical machines, [Kumar et al.](https://doi.org/10.1145/3173162.3173198) measured up to 6 µs with 16 cores in two sockets and up to 80 µs with 120 cores in eight.
+
+The cost is mostly per call. With one core to interrupt, unmapping 64 pages took 19 µs in one call and would take about a millisecond in 64. A threaded program that is slow in `munmap`, `mprotect` or `madvise` can change larger ranges at once, or keep the memory and reuse it. This prints the number of shootdowns on each core so far:
 
 ```sh
 grep TLB: /proc/interrupts
 ```
 
-Past [33 pages](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/tlb.c#L1370-L1392) in one call, Linux stops dropping copies page by page and drops all that the address space has. With no other core involved, unmapping 33 pages took 5.5 µs and 34 pages took 2.8 µs. The longer call can still cost more in the end, because the program then misses on everything else it uses. Those misses weren't counted.
+For more than [33 pages](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/tlb.c#L1370-L1392) in one call, Linux drops all of the address space's copies instead of removing them page by page. With no other core involved, unmapping 33 pages took 5.5 µs and 34 pages took 2.8 µs. The full flush can still cost more in total, because of later misses on other pages. Those weren't measured.
 
-## Machines that change the steps
+<span id="machines-that-change-the-steps"></span>
 
-| Where | What happens to the five steps |
+## Shootdown on other systems
+
+| System | Difference from the five steps |
 | --- | --- |
-| Mach, 1989 | [Its shootdown](https://doi.org/10.1145/68182.68193) interrupts first. The other cores wait inside the interrupt handler until the table has changed, and flush afterwards, so none of them can copy the old entry back. |
-| ARM | [One instruction](https://github.com/torvalds/linux/blob/v7.4/arch/arm64/include/asm/tlbflush.h) drops the copy on every core, and a barrier waits until all have done so. No core is interrupted. |
-| Newer AMD processors | `INVLPGB` and `TLBSYNC` do the same. Linux 7.4 moves a process to them once it finds it [running on four or more cores](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/tlb.c). |
-| LATR, a changed Linux from 2018 | For an unmap, [nobody is interrupted and nobody waits](https://doi.org/10.1145/3173162.3173198). Each core flushes at its next timer tick or context switch, and the frame is kept until every core must have done so. `mprotect` can't wait like that and still interrupts. |
+| Mach, 1989 | [Its shootdown](https://doi.org/10.1145/68182.68193) interrupts first. The other cores wait in the interrupt handler until the table has changed and then flush, so none can load the old entry again. |
+| ARM | [One instruction](https://github.com/torvalds/linux/blob/v7.4/arch/arm64/include/asm/tlbflush.h) removes the copy on every core without an interrupt, and a barrier waits until all have done so. |
+| Newer AMD processors | `INVLPGB` and `TLBSYNC` do the same. Linux 7.4 uses them for a process once it finds it [running on four or more cores](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/tlb.c). |
+| LATR, a modified Linux from 2018 | An unmap [sends no interrupt and doesn't wait](https://doi.org/10.1145/3173162.3173198). Each core flushes at its next timer tick or context switch, and the frame is kept until all must have done so. `mprotect` still interrupts. |
 | Barrelfish, a research system | [Messages between cores](/systems/research/os-and-virtualization/barrelfish) replace the interrupts. |
-| Classic MIPS | On a miss the processor traps, and the kernel reads the table and loads the TLB itself. The old copies still have to be removed by the same five steps. |
+| Classic MIPS | The kernel loads the TLB itself, after a trap on each miss. Old copies are removed by the same five steps. |
 
 <details>
 <summary>How this was measured</summary>
 
-A shared virtual machine with 4 CPUs of an Intel Xeon (Granite Rapids), 2.3 GHz, Linux 6.18.44. The calling thread was pinned to CPU 2 and the other work to CPU 3. The code links are to Linux 7.4.
+The tests ran on a shared virtual machine with 4 CPUs of an Intel Xeon (Granite Rapids), 2.3 GHz, Linux 6.18.44, with the calling thread pinned to CPU 2 and the other work to CPU 3.
 
-- **Interrupts per edit:** [`edits.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/edits.c), 4,096 edits of each kind (512 for `msync`), five runs. The table rounds the medians of the `TLB` row of `/proc/interrupts` for CPU 3. Single runs gave 0.91 to 1.00 where it says 1, and 0 where it says 0 ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/edits.jsonl)).
-- **Late faults:** [`late_fault.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/late_fault.c), five repeats, all with 32 faults. A thread that had not read the pages first took none ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/late_fault.jsonl)).
-- **Accessed bits:** [`accessed.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/accessed.c), four runs of five trials, pinned to one CPU. The count depends on what else empties the TLB in that moment, so another run or machine will give other numbers ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/accessed.jsonl)).
-- **Times:** [`shootdown.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/shootdown.c), medians of five runs of 10,000 calls on one page, or 3,000 calls on several. The five medians for one page lay within 1.1 µs of each other ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/summary.json)). The millisecond for 64 calls is 64 times the time of one.
-- **The search:** the figure tries every timing of two cores under two assumptions: an interrupt is never lost, and a core may use its copy until it drops it. A test compares all 120 orders with a separate program, [`unmap_orders.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/unmap_orders.py).
+- **Interrupts per edit:** [`edits.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/edits.c), 4,096 edits of each kind (512 for `msync`), five runs. The table rounds the medians of the `TLB` row of `/proc/interrupts` for CPU 3. Single runs gave 0.91 to 1.00 or 0 ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/edits.jsonl)).
+- **Extra faults:** [`late_fault.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/late_fault.c), five repeats, all with 32 faults. A thread that had not read the pages first took none ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/late_fault.jsonl)).
+- **Accessed bits:** [`accessed.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/accessed.c), four runs of five trials, pinned to one CPU. The count varies with what else empties the TLB ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/accessed.jsonl)).
+- **Times:** [`shootdown.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/shootdown.c), medians of five runs of 10,000 calls on one page, or 3,000 calls on several. The medians for one page lay within 1.1 µs of each other ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/summary.json)). The millisecond for 64 calls is 64 times the time of one.
+- **Orders of the steps:** the figure assumes that an interrupt is never lost and that a core may use its copy until it drops it. A test compares all 120 orders with a separate program, [`unmap_orders.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/memory/tlb-experiments/unmap_orders.py).
 
 </details>

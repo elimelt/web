@@ -49,7 +49,8 @@ test("what the text says about single orders", () => {
     const v = check(order(s));
     return v.safe ? "safe" : cause(v.run);
   };
-  assert.equal(cause(check(FIRST).run), "never told");
+  assert.ok(check(FIRST).safe);
+  assert.equal(why("clear flush free send wait"), "never told");
   assert.equal(why("clear flush send free wait"), "not answered");
   assert.equal(why("flush send wait clear free"), "reloaded");
   assert.equal(why("clear send wait free flush"), "own copy");

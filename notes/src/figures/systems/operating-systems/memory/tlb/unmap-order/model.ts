@@ -114,5 +114,5 @@ export function move<T>(order: readonly T[], item: T, to: number): T[] {
   return rest;
 }
 
-/** Where the page starts: the frame goes before core 1 has heard anything. */
-export const FIRST: Step[] = ["clear", "flush", "free", "send", "wait"];
+/** Where the page starts: one of the three safe orders. */
+export const FIRST: Step[] = ["clear", "flush", "send", "wait", "free"];

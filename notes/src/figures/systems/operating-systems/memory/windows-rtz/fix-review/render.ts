@@ -8,7 +8,7 @@ import { FIXES, RECORDED, RUNS, ZERO, dirty, run, steps, type Fix, type Outcome,
 export const NAMES: Record<Fix, string> = {
   none: "No fix",
   reload: "Load a new zero before every store",
-  block: "Hold interrupts back during the zeroing",
+  block: "Disable interrupts during the zeroing",
   driver: "Save xmm0 in the driver, around its copy",
   entry: "Save xmm0 on every interrupt again",
 };
@@ -37,8 +37,8 @@ export function loopHtml(fix: Fix, at: Step, live: boolean): string {
 
 export function traceHtml(fix: Fix, o: Outcome): string {
   const row = (what: string, v: string) => `<li><span>${what}</span>${value(v)}</li>`;
-  if (fix === "block") return row("the loop runs to its end", ZERO) + row("then the driver copies", o.copied);
-  const back = { none: "back in the loop", reload: "back in the loop", block: "", driver: "the driver puts it back", entry: "the return puts it back" }[fix];
+  if (fix === "block") return row("the loop runs to its end", ZERO) + row("after it, the driver copies", o.copied);
+  const back = { none: "back in the loop", reload: "back in the loop", block: "", driver: "the driver restores it", entry: "the return restores it" }[fix];
   return row("before the interrupt", ZERO) + row("after the driver’s copy", o.copied) + row(back, o.back) + row("at the next store", o.stored);
 }
 
@@ -54,7 +54,7 @@ export function pageHtml(o: Outcome): string {
 
 export function verdict(fix: Fix, o: Outcome): string {
   const bad = dirty(o);
-  if (!bad.length) return fix === "block" ? "The page is clean. The interrupt came when the loop had finished." : "The page is clean.";
+  if (!bad.length) return fix === "block" ? "The page is clean. The interrupt was handled after the loop." : "The page is clean.";
   if (bad.length === 1) return `Bytes ${bad[0] * 16} to ${bad[0] * 16 + 15} are wrong, and the next pass starts from a new zero.`;
   return `Every byte from ${bad[0] * 16} on is wrong.`;
 }

@@ -9,7 +9,7 @@ date: 2026-12-29
 authors:
   - elimelt
 status: evergreen
-description: "How Linux's slab allocator packs small kernel objects into pages, what one allocation costs in instructions, and why freeing objects so often gives no memory back. With a working model of the 7.4 allocator and a reader for your own /proc/slabinfo."
+description: "How Linux's slab allocator packs small kernel objects into pages, why freeing most of them can free few pages, and what the per-CPU arrays in Linux 7.4 cost in instructions and memory. Includes a model of the allocator and a reader for /proc/slabinfo."
 sources:
   - title: Linux 7.4 source, mm/slub.c, mm/slab.h and fs/dcache.c
     url: https://github.com/torvalds/linux/blob/v7.4/mm/slub.c
@@ -27,42 +27,39 @@ sources:
     type: experiment
 ---
 
-A *dentry* is [the kernel's record of one file name](/systems/operating-systems/storage-and-file-systems/13-files-and-directories#what-linux-doesnt-read-twice). It takes 192 bytes. The smallest piece of memory the kernel can take from [its free pages](/systems/operating-systems/memory/page-frames), or give back, is 4,096.
+The kernel's [page allocator](/systems/operating-systems/memory/page-frames) hands out at least 4,096 bytes at a time. A *dentry*, [the kernel's record of one file name](/systems/operating-systems/storage-and-file-systems/13-files-and-directories#what-linux-doesnt-read-twice), takes 192. The slab allocator therefore divides a page into 21 dentries and hands them out one at a time.
 
-So the kernel cuts a page into 21 dentries and hands them out one at a time. A page cut up like this is a **slab**, and all the slabs cut for one kind of object are a **cache**.<Side>A slab can also be a run of 2, 4 or 8 pages, for larger objects or on machines with many processors. With 64 of them, dentries come 42 to a slab of two pages.</Side> Inodes, open files, processes and [network buffers](/systems/networks/linux-stack/merging-packets) have caches of their own, and `kmalloc` rounds any other request up to the next of about a dozen sizes.
+A page divided like this is a **slab**, and all slabs for one kind of object form a **cache**.<Side>A slab can also be a run of 2, 4 or 8 pages, for larger objects or on machines with many processors. With 64 processors, a dentry slab is two pages and holds 42.</Side> Inodes, open files, processes and [network buffers](/systems/networks/linux-stack/merging-packets) have their own caches, and `kmalloc` rounds other requests up to one of about a dozen sizes.
 
-Taking a page is easy. Giving it back needs all 21 places empty at once, and the kernel can't bring that about by moving a dentry elsewhere, because other parts of the kernel hold its address.
+A page can be returned only when all 21 objects on it are free. The kernel can't empty it by moving a dentry, because other parts of the kernel hold the dentry's address. Freeing most of the objects in a cache may therefore return few of its pages.
 
-## Drop the names, keep the pages
+<span id="drop-the-names-keep-the-pages"></span>
 
-These are the pages of a real dentry cache, after a program had looked up 2,361 file names. About 6% of the names stayed in use: they were looked up again and again, or their files were open. The slider makes the kernel drop names that nobody has used for a while. When 1,500 are gone, how many of the 114 pages do you expect back?
+## Pages returned when dentries are freed
+
+The figure shows the 114 pages of a recorded dentry cache after a program had looked up 2,361 file names. About 6% of the names stayed in use, because they were looked up repeatedly or their files were open. The slider sets how many names the kernel has dropped.
 
 <NamePages id="names" />
 
-After <Try on="names" do="23">1,498 names</Try> it has 23 pages back. At <Try on="names" do="43">the end</Try> 94% of the names are gone and two thirds of the pages are still there, most of them for the sake of one or two names.
+After <Try on="names" do="23">1,498 names</Try> are dropped, 23 pages are free. At <Try on="names" do="43">the last step</Try>, 94% of the names are gone and two thirds of the pages remain, most of them holding one or two names.
 
-The kernel picks names by age, because an old name is the one least likely to be missed. It doesn't look at who shares a page with whom, so whether a page comes free is left to chance. Here 37 pages held no name in use. Dropping the 764 names on them, and no others, would have brought all 37 back. By age it took 2,219.
+The kernel drops names by age and ignores which page they are on. In this cache, 37 pages held no name in use, and dropping the 764 names on them would have freed all 37. By age it took 2,219.
 
-The odds are easy to work out. If a share *p* of the objects stays, spread at random, a slab with *n* places keeps at least one with probability
+If a share *p* of the objects stays, spread at random, a slab with *n* places keeps at least one with probability
 
 $$
 1 - (1 - p)^n
 $$
 
-With 21 places, 1% of the names hold 19% of the pages, and 5% hold 66%. The cache for ext4 inodes puts 28 in a slab of eight pages. What share of the inodes is enough to hold half of its memory?
+With 21 places, 1% of the names hold 19% of the pages, and 5% hold 66%. The cache for ext4 inodes has 28 objects of 1,144 bytes in a slab of eight pages (32 KiB). There, 2.4% of the inodes are enough to hold half of the memory, since $1 - 0.976^{28}$ is about a half.
 
-<details>
-<summary>The answer</summary>
+<span id="most-allocations-never-look-at-a-page"></span>
 
-2.4%. One inode of 1,144 bytes holds 32 KiB, and $1 - 0.976^{28}$ is about a half.
+## Per-CPU arrays of free objects
 
-</details>
+The allocator counts the objects in use on each page, so that it can return the page when the count reaches zero. Any processor may free an object on any page, so the count needs atomic updates, in memory that [moves between the processors' caches](/systems/performance/microbenchmarks/false_sharing).
 
-## Most allocations never look at a page
-
-Each page needs a count of its objects in use, so that the kernel notices when it reaches zero. Any processor may free an object of any page, so the count has to be changed atomically, in memory that [the processors pass back and forth](/systems/performance/microbenchmarks/false_sharing).
-
-Linux 7.4 stays away from the count as long as it can. For each cache, every processor has an array of pointers to objects that are ready to be handed out. This is all that [a usual allocation](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L4864) does with it, slightly trimmed:
+Linux 7.4 avoids most of these updates with an array of pointers to free objects, one for each processor and cache. It is called a *sheaf*, and for objects of this size it holds 60 pointers. [Most allocations](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L4864) only take the last pointer from it (code slightly trimmed):
 
 ```c
 pcs = this_cpu_ptr(s->cpu_sheaves);
@@ -74,54 +71,49 @@ object = pcs->main->objects[pcs->main->size - 1];
 pcs->main->size--;
 ```
 
-And a usual free:
+Most frees only add one:
 
 ```c
 pcs->main->objects[pcs->main->size++] = object;
 ```
 
-The array is called a *sheaf*, and for objects this small it holds 60 pointers. No other processor touches it, so nothing here is atomic. With everything around them the two pieces take 71 and 74 instructions.
+No other processor uses the array, so none of this is atomic. With the surrounding code, an allocation takes 71 instructions and a free 74. A free also looks at the page to find the object's cache, but changes nothing there.
 
-An allocation never asks which page its object is on. A free does look, to learn which cache the object belongs to, but it changes nothing there.
+Each processor has two such arrays, and all processors share a store of ten more. When both of its own are empty, a processor takes a full array from the store; when both are full, it puts one there. If the store can't help, the call takes 60 objects from the pages or returns 60 to them, in about 4,000 instructions.
 
-Each processor has two such arrays, and all processors share a store of ten more. When both of its own are empty, a processor takes a full one from the store. When both are full, it puts one there. Only when the store can't help does a call go to the pages, for 60 objects in one go, and that takes some 4,000 instructions.
-
-Now you are the caller, on a machine with one processor. Each bar at the bottom is one call. The scale is logarithmic: every line is ten times the one below.
+The figure simulates a cache of 192-byte objects on a machine with one processor. The scale at the bottom is logarithmic.
 
 <SlabMachine id="machine" />
 
-Why two arrays for each processor? With only one, a caller that keeps allocating two objects and freeing two could run into an end of it at every other call: empty, then full, then empty again. Try to do the same to the pair: with the buttons marked 1, find a pattern that makes the kernel go beyond the two arrays more often than once in 60 calls.
+With a single array per processor, a caller that alternates two allocations and two frees could go beyond it at every other call. With two arrays, the same pattern at worst makes them <Try on="machine" do="+61 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest">change places</Try>, for 115 instructions. After each access to the store or the pages, one array has about 60 objects and the other about none, so it takes 60 calls in one direction to fill or empty both.
 
-<details>
-<summary>Is there one?</summary>
+The design comes from Solaris, where Bonwick and Adams called the arrays [magazines](https://www.usenix.org/legacy/event/usenix01/full_papers/bonwick/bonwick_html/index.html) and gave the general bound: with room for *M* objects, at most one call in *M* goes beyond them.
 
-No. The worst you can do is make the two arrays <Try on="machine" do="+61 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest +2 -2oldest">change places</Try>, for 115 instructions. After every trip further out, one array has about 60 objects and the other about none, so it takes 60 calls in one direction to fill both or empty both.
+<span id="freed-and-still-counted"></span>
 
-The pair comes from Solaris, where Bonwick and Adams called the arrays [magazines](https://www.usenix.org/legacy/event/usenix01/full_papers/bonwick/bonwick_html/index.html) and gave the same bound: with room for *M* objects, at most one call in *M* goes further.
+## Memory held by freed objects
 
-</details>
+An object in an array still counts as in use on its page. If a caller <Try on="machine" do="+600 -600oldest">allocates 600 objects and frees all of them</Try>, all 29 pages stay allocated.
 
-## Freed, and still counted
+A free returns objects to their pages only when the store already has its ten arrays.<Side>There is one store for each NUMA node. It lets an object freed on one processor be allocated on another without an access to its page.</Side> With one processor, up to twelve arrays can fill first, which hold 720 objects. With four processors it is 18 arrays and 1,080 objects.
 
-<Try on="machine" do="+600 -600oldest">Allocate 600 objects and free all of them.</Try> The caller holds nothing, and all 29 pages are still there. The free put a pointer into an array and told the page nothing, so the page goes on counting all its objects as in use.
+How much memory this holds depends on how the 720 objects are spread. After 2,000 objects are <Try on="machine" do="+2000 -2000oldest">freed in the order of allocation</Try>, 41 of 98 pages stay. If they are <Try on="machine" do="+2000 -2000random">freed in random order</Try>, nearly every page has an object among the last 720, and the kernel kept 97 of the 98 pages.
 
-Full arrays go to the store.<Side>One store for each NUMA node. Its arrays are why an object freed on one processor can be handed out on another without either of them visiting the page.</Side> Only when the store has its ten does a free carry 60 objects back to their pages. Until then twelve arrays can fill up, ten there and two on the processor, which makes 720 objects. With four processors it's 18 arrays and 1,080 objects.
-
-How much memory that holds back depends on where the 720 lie. <Try on="machine" do="+2000 -2000oldest">Free 2,000 objects in the order they came</Try> and 41 of 98 pages stay. <Try on="machine" do="+2000 -2000random">Free them in random order</Try>, and nearly every page has an object among the last 720. When the kernel did it, 97 of the 98 pages stayed.
-
-Nothing comes round later to clean up, not even [when memory runs short](/systems/operating-systems/memory/reclaim). The arrays are emptied when a processor or some of the memory is taken offline, when the cache is destroyed, or when someone asks:
+The kernel doesn't empty the arrays even [when memory runs short](/systems/operating-systems/memory/reclaim). It does so only when a processor or some of the memory is taken offline, when the cache is destroyed, or on request:
 
 ```sh
 echo 1 | sudo tee /sys/kernel/slab/dentry/shrink
 ```
 
-After that, none of the 97 was left. The price is a few trips to the pages for the next callers.
+This freed all 97 pages. The next allocations then have to go to the pages.
 
-The dentry pages at the top were shrunk like this after every step, so that nothing but names held them. In a run without it, 91 of the 114 pages were left at the end, not 77.
+The dentry cache in the first figure was shrunk after every step, so that only names held its pages. Without shrinking, 91 of the 114 pages were left at the end instead of 77.
 
-## What the arrays replaced
+<span id="what-the-arrays-replaced"></span>
 
-The arrays became the rule in [Linux 7.0](https://lwn.net/Articles/1055693/). In 6.18 only two caches had them. For all others, a processor took over a page and allocated from it directly. An allocation took hardly more instructions than today. But an object that was freed after its processor had moved on to another page had to go back to its own page at once, with an atomic change to the count.
+## Comparison with Linux 6.18
+
+The arrays became the general mechanism in [Linux 7.0](https://lwn.net/Articles/1055693/). In 6.18 only two caches had them. For the others, a processor took over a page and allocated from it directly. An object freed after its processor had moved to another page went back to its own page at once, with an atomic change to the count.
 
 | Objects of 192 bytes | 6.18 | 7.4 |
 | --- | ---: | ---: |
@@ -132,40 +124,40 @@ The arrays became the rule in [Linux 7.0](https://lwn.net/Articles/1055693/). In
 | 2,000 frees in random order, average | 186 | 207 |
 | Pages still held after those frees | 16 of 96 | 97 of 98 |
 
-The last two rows are the price. When many objects come back at once and nobody wants them, the arrays put the work off without saving any, and the pages wait with it.
+The arrays reduce the cost when allocations and frees alternate. When many objects are freed at once and not reallocated, the arrays only postpone the return to the pages, at the cost in the last two rows.
 
-The arrays pay off when allocations and frees alternate. With several processors they should gain more than the table shows, because it leaves out how long a processor waits for a count that another one has just changed. That wasn't measured.
+With several processors the gain should be larger, because an atomic change also waits for a count that another processor has just changed; that wait wasn't measured. On a cloud machine with 6.18, `kmalloc` and `kfree` together take 18 ns. 7.4 wasn't timed.
 
-For a sense of time, `kmalloc` and `kfree` together take 18 ns on a cloud machine with 6.18. None with 7.4 was at hand.
+<span id="what-procslabinfo-calls-active"></span>
 
-## What `/proc/slabinfo` calls active
+## Reading `/proc/slabinfo`
 
-`/proc/slabinfo` has one line per cache. These are the ten largest on a 6.18 machine that had been reading and compiling source trees for hours. The filled part of a bar is counted as in use. The open part is empty places, on pages that something still holds.
+`/proc/slabinfo` has one line per cache. The figure shows the ten largest on a 6.18 machine that had been reading and compiling source trees for hours. The filled part of a bar is counted as in use, and the open part is empty places.
 
 <SlabinfoReader id="slabinfo" />
 
-The largest cache has 282 MiB of empty places. The other 1.1 GiB are inodes, which the kernel may drop when nobody uses them. So the `free` command counts [nearly all of it as *available*](https://github.com/torvalds/linux/blob/v7.4/mm/show_mem.c#L60). The first figure shows how far off that can be: 94% of the names gone, and a third of the pages back.
+The largest cache has 282 MiB of empty places. The other 1.1 GiB are inodes, which the kernel may drop when they are unused, so the `free` command counts [nearly all of it as *available*](https://github.com/torvalds/linux/blob/v7.4/mm/show_mem.c#L60). That can be far too high: in the dentry cache above, dropping 94% of the names returned a third of the pages.
 
-Two things make the file easy to misread. The first number, `active_objs`, includes the objects that wait in arrays. And caches whose objects have the same size may be merged, so that one name stands for several: names in `/sys/kernel/slab` that link to the same directory are one cache.
+The first number, `active_objs`, includes the free objects in arrays. Caches whose objects have the same size may be merged under one name. Names in `/sys/kernel/slab` that link to the same directory are one cache.
 
-If slabs take more memory than you can explain, and the machine can bear to read a lot from disk again, drop its unused names and inodes with `echo 2 | sudo tee /proc/sys/vm/drop_caches`. Then use `shrink` on the largest caches and look again:
+If slabs take more memory than expected, drop the unused names and inodes with `echo 2 | sudo tee /proc/sys/vm/drop_caches`, use `shrink` on the largest caches, and read the file again. Afterwards the machine has to read a lot from disk.
 
-| What you see | What it is |
+| Result | Explanation |
 | --- | --- |
-| Pages come back | A cache doing its job. Leave it alone. |
-| The objects go, the pages stay | A few objects still in use, spread over many pages. They have to be released by whoever holds them. |
-| Neither goes, and the count grows from day to day | Perhaps a leak. [`/proc/allocinfo`](https://docs.kernel.org/mm/allocation-profiling.html), where the kernel is built with it, says which line of code allocated what. |
+| Pages are freed | The cache is working normally. |
+| Objects are freed, pages stay | A few objects still in use are spread over many pages. Their holders have to release them. |
+| Neither is freed, and the count grows daily | Possibly a leak. [`/proc/allocinfo`](https://docs.kernel.org/mm/allocation-profiling.html), if the kernel is built with it, shows which line of code allocated what. |
 
 <details>
 <summary>How this was measured</summary>
 
-[`slab_lab.c`](slab-experiments/slab_lab.c) was compiled into the allocator of otherwise unchanged 6.18 and 7.4 kernels, which ran in QEMU with one processor and `-icount shift=0`. There the time stamp counter advances by one per instruction, so counts are exact and repeat: of three runs, all took the same path at every call. Counts depend on the build. These kernels have hardened and shuffled free lists, no NUMA, no memory cgroups, and no patching of unused branches, which adds a few instructions.
+[`slab_lab.c`](slab-experiments/slab_lab.c) was compiled into the allocator of otherwise unchanged 6.18 and 7.4 kernels, which ran in QEMU with one processor and `-icount shift=0`. There the time stamp counter advances by one per instruction, so counts are exact, and three runs took the same path at every call. The kernels were built with hardened and shuffled free lists, and without NUMA, memory cgroups and the patching of unused branches, which adds a few instructions.
 
-The model behind the second figure was compared with 7.4 after each call of eight recorded runs, three object sizes and three orders of freeing: arrays, store, partly free pages and the page of each object all agreed. Its costs are the recorded ones. For calls that reach the pages they are a fit, right on average, and off by up to half for one call, because every thirty pages or so the page allocator restocks [the processor's own free pages](/systems/operating-systems/memory/page-frames#the-list-is-seldom-consulted).
+The model behind the second figure agreed with 7.4 after each call of eight recorded runs, with three object sizes and three orders of freeing: arrays, store, partly free pages and the page of each object. Its costs are the recorded ones. For calls that reach the pages they are a fit, right on average and off by up to half for one call, because every thirty pages or so the page allocator restocks [the processor's own free pages](/systems/operating-systems/memory/page-frames#the-list-is-seldom-consulted).
 
-The names were 2,400 empty files on ext4, looked up by [`names.c`](slab-experiments/names.c). In five runs with other names in use, 33 to 46 of the 114 pages came back.
+The names were 2,400 empty files on ext4, looked up by [`names.c`](slab-experiments/names.c). In five runs with other names in use, 33 to 46 pages were freed.
 
-The 18 ns are a BPF program that calls the kernel's `bpf_lookup_system_key` and `bpf_key_put`, one `kmalloc` and one `kfree` of 16 bytes, less the same call with an argument it refuses ([`pair_time.py`](slab-experiments/pair_time.py)). Five times 2,000 runs of 1,000 pairs gave medians from 18.1 to 18.5 ns, on a virtual machine with 4 vCPUs of an Intel Xeon at 2.1 GHz.
+The 18 ns come from a BPF program that calls the kernel's `bpf_lookup_system_key` and `bpf_key_put`, which make one `kmalloc` and one `kfree` of 16 bytes, minus the time of the same call with an invalid argument ([`pair_time.py`](slab-experiments/pair_time.py)). Five times 2,000 runs of 1,000 pairs gave medians from 18.1 to 18.5 ns, on a virtual machine with 4 vCPUs of an Intel Xeon at 2.1 GHz.
 
 All numbers are in [`results.json`](slab-experiments/results.json).
 
