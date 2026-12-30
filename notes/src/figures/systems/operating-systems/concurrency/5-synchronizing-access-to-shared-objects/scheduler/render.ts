@@ -1,15 +1,18 @@
-// Markup for the scheduler game: the code with a badge where each thread stands, the threads to run, and
+// Markup for the scheduler: the code with a badge where each thread stands, the threads to run, and
 // what has happened so far.
 
 import { esc } from "#lib/format.ts";
 import { THREADS, count, ending, every, fn, play, program, start, type Fn, type Move, type State, type Thread, type Version } from "./model.ts";
 
-const GOAL: Record<Version, string> = {
-  if: "Make <code>take</code> return an item that another thread already has.",
-  while: "Try to make <code>take</code> return an item that another thread already has.",
-  split: "Leave a thread asleep with nobody to wake it.",
-  bell: "Leave two threads asleep with nobody to wake them.",
-  broadcast: "Try to leave two threads asleep with nobody to wake them.",
+/** What goes wrong in the bad orders of a version. */
+const FAILS: Partial<Record<Version, string>> = {
+  if: "<code>take</code> returns an item that another thread already has",
+  split: "a consumer stays asleep while an item is in the queue",
+  bell: "two threads stay asleep with no thread left to wake them",
+};
+const resultHtml = (v: Version): string => {
+  const { orders, bad } = every(v);
+  return bad ? `In ${bad} of the ${orders} possible orders, ${FAILS[v]}.` : `In all ${orders} possible orders, every item goes to one thread.`;
 };
 
 const token = (n: number, wrong = false): string => `<i class="sg-item${wrong ? " sg-wrong" : ""}">${n}</i>`;
@@ -54,7 +57,7 @@ export const slotHtml = (s: State): string => (count(s) > 0 ? token(s.slot) : ""
 
 export function moveText(v: Version, m: Move): string {
   const woke = m.woke.length ? `, wakes ${m.woke.join(" and ")}` : "";
-  if (m.did === "puts") return `${m.who} puts ${m.item}${woke || (v === "split" ? ", nobody to wake" : "")}`;
+  if (m.did === "puts") return `${m.who} puts ${m.item}${woke || (v === "split" ? ", no thread to wake" : "")}`;
   if (m.did === "takes") return `${m.who} takes ${m.item}${m.wrong ? " again" : woke}`;
   if (m.did === "unlocks") return `${m.who} finds it empty, unlocks`;
   return m.looked ? `${m.who} finds it ${m.who === "P" ? "full" : "empty"}, sleeps` : `${m.who} sleeps`;
@@ -71,7 +74,7 @@ export function sayHtml(v: Version, moves: Move[]): string {
   const n = moves.length;
   if (end === "wrong") {
     const other = THREADS.find((w) => w !== "P" && w !== last!.who && s.t[w].items.includes(last!.item));
-    return `<span class="sg-bad">${other} already has item ${last!.item}.</span> The queue is broken, in ${n} moves.`;
+    return `<span class="sg-bad">${last!.who} took item ${last!.item}, which ${other} already has.</span> ${n} moves.`;
   }
   if (end === "stuck") {
     const who = THREADS.filter((w) => s.t[w].state === "asleep");
@@ -79,10 +82,9 @@ export function sayHtml(v: Version, moves: Move[]): string {
     const why = count(s) > 0 ? `item ${s.slot} is waiting in the queue` : "the queue has room";
     return `<span class="sg-bad">${names} asleep for good,</span> and ${why}. ${n} moves.`;
   }
+  if (end !== "well") return resultHtml(v);
   const { orders, bad } = every(v);
-  if (end === "well") return `Every item went to one thread. ${bad ? `${orders - bad} of the ${orders} possible orders end well, and ${bad} don’t.` : `So do all ${orders} possible orders.`}`;
-  if (!n) return `${GOAL[v]}${bad ? "" : ` All ${orders} orders have been tried, and none does.`}`;
-  return GOAL[v];
+  return `Every item went to one thread${bad ? `. ${resultHtml(v)}` : `, as in all ${orders} possible orders.`}`;
 }
 
 export function render(v: Version, who: Thread[] = []): string {
@@ -92,10 +94,10 @@ export function render(v: Version, who: Thread[] = []): string {
   const thread = (w: Thread) =>
     `<button type="button" class="sg-thread" data-thread="${w}"${s.t[w].state === "ready" ? "" : ' aria-disabled="true"'} disabled><b class="sg-at sg-${s.t[w].state}">${w}</b><span class="sg-now">${nowText(v, s, w)}</span><span class="sg-items">${itemsHtml(w, s, last)}</span></button>`;
   return `<div class="sg-code" data-part="code" tabindex="0" role="region" aria-label="The code, with each thread’s place in it">${codeHtml(v, s, last)}</div>
-<div class="sg-play"><p class="sg-ask">Who runs next?</p>
+<div class="sg-play"><p class="sg-ask">Run a thread</p>
 <div class="sg-threads">${THREADS.map(thread).join("")}</div>
 <p class="sg-queue">In the queue <span class="sg-slot" data-part="slot">${slotHtml(s)}</span></p>
 <p class="sg-say" data-part="say" aria-live="polite">${sayHtml(v, moves)}</p>
 <ol class="sg-moves" data-part="moves">${movesHtml(v, moves)}</ol>
-<p class="sg-back"><button type="button" name="back" disabled>take back</button> <button type="button" name="again" disabled>start over</button></p></div>`;
+<p class="sg-back"><button type="button" name="back" disabled>Undo</button> <button type="button" name="again" disabled>Reset</button></p></div>`;
 }
