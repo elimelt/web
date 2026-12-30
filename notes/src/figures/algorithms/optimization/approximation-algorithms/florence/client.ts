@@ -5,7 +5,7 @@ import { STATES, missed, same, sentence, toggleClaim, togglePick, type State } f
 import { LAYOUTS, claimLabel, fills, numbers, pickLabel, scale } from "./render.ts";
 
 define("florence-map", (root) => {
-  let s: State = STATES.opening;
+  let s: State = STATES.met;
   const maps = LAYOUTS.map((l) => ({ l, svg: root.querySelector<SVGElement>(`.fl-${l.name}`)! }));
 
   const draw = (last = -1, gave = 0) => {
@@ -27,7 +27,7 @@ define("florence-map", (root) => {
         el.setAttribute("aria-label", claimLabel(s, i));
       }
     }
-    part(root, "reset").setAttribute("aria-disabled", String(same(s, STATES.opening)));
+    part(root, "reset").setAttribute("aria-disabled", String(same(s, STATES.met)));
     part(root, "scale").innerHTML = scale(s);
     part(root, "say").textContent = sentence(s, last, gave);
   };
@@ -51,7 +51,7 @@ define("florence-map", (root) => {
     if (el) press(el);
   });
   part(root, "reset").addEventListener("click", () => {
-    s = STATES.opening;
+    s = STATES.met;
     draw();
   });
   // One tab stop for the marriages and one for the families; arrows move within.

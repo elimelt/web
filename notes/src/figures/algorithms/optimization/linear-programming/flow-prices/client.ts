@@ -1,9 +1,9 @@
 import { define, enable, part } from "#lib/figure.ts";
-import { ALL, START, press, type State } from "./model.ts";
+import { ALL, press, type State } from "./model.ts";
 import { cut, isFull, isPriced, label, sentence, texts } from "./render.ts";
 
 define("lp-flow-prices", (root) => {
-  let state: State = START;
+  let state: State = ALL;
   const pipes = [...root.querySelectorAll<SVGElement>("[data-pipe]")];
 
   const undo = part<HTMLButtonElement>(root, "undo");

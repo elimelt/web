@@ -126,21 +126,21 @@ const list = (names: string[]): string => (names.length < 2 ? names.join() : `${
 export function sentence(s: State, last = -1, gave = 0): string {
   const out = missed(s.picked);
   const low = floor(s.claims);
-  if (!out.length && low === s.picked.length) return `They meet. ${Word(low)} is enough, and nobody can do with fewer.`;
+  if (!out.length && low === s.picked.length) return `The bound equals the size of the cover, so these ${word(low)} families are a minimum cover.`;
   const g = groups(s.claims).find((x) => x.claims.includes(last));
-  if (gave) return `${MARRIAGES[last].join("–")} replaced ${word(gave)} marriage${gave === 1 ? " that shares" : "s that share"} a family with it. A group holds at most three families.`;
+  if (gave) return `${MARRIAGES[last].join("–")} replaced ${word(gave)} marriage${gave === 1 ? " that shares" : "s that share"} a family with it. A piece holds at most three families.`;
   if (g?.claims.length === 2) {
     const [a, b] = g.claims.map((c) => MARRIAGES[c]);
     const shared = a.find((f) => b.includes(f));
     const ends = [...a, ...b].filter((f) => f !== shared);
     const third = MARRIAGES.find((m) => ends.every((f) => m.includes(f)));
-    return `${shared} is in both marriages, so one pick can settle both. ${third ? `Claim ${third.join("–")} too, and these three families need two.` : "The second adds nothing."}`;
+    return `${shared} is in both marriages, so one pick can cover both. ${third ? `With ${third.join("–")} as well, these three families need two.` : "The second doesn’t raise the bound."}`;
   }
-  if (g?.claims.length === 3) return `${list([...g.families].sort())} are all tied to one another. One pick leaves a marriage unsettled, so they need two.`;
-  if (out.length) return out.length <= 3 ? `Still missed: ${list(out.map((i) => MARRIAGES[i].join("–")))}.` : `${out.length === MARRIAGES.length ? "All twenty" : Word(out.length)} marriages have neither family picked.`;
-  if (!low) return "Every marriage is settled. Nothing proves yet that fewer won’t do.";
-  const between = `The smallest cover has ${low + 1 === s.picked.length ? `${word(low)} or ${word(low + 1)}` : `between ${word(low)} and ${word(s.picked.length)}`} families.`;
+  if (g?.claims.length === 3) return `${list([...g.families].sort())} are all married to one another. One pick leaves a marriage uncovered, so they need two.`;
+  if (out.length) return out.length <= 3 ? `Not covered: ${list(out.map((i) => MARRIAGES[i].join("–")))}.` : `${out.length === MARRIAGES.length ? "All twenty" : Word(out.length)} marriages have neither family picked.`;
+  if (!low) return "Every marriage is covered. No marriage is selected for the lower bound.";
+  const between = `A minimum cover has ${low + 1 === s.picked.length ? `${word(low)} or ${word(low + 1)}` : `between ${word(low)} and ${word(s.picked.length)}`} families.`;
   // Seven pairs use fourteen of the fifteen families.
   const pairsOnly = groups(s.claims).every((x) => x.families.length === 2);
-  return pairsOnly && low === Math.floor(FAMILIES.length / 2) ? `${between} Separate pairs can prove no more, since fifteen families make at most seven.` : between;
+  return pairsOnly && low === Math.floor(FAMILIES.length / 2) ? `${between} A matching can’t prove more, since fifteen families form at most seven pairs.` : between;
 }
