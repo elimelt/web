@@ -52,8 +52,8 @@ define("controller-repair", (root) => {
     });
     return b;
   };
-  const toStart = back("Back to the eight lines", () => COUNT.trimEnd());
-  const toOwn = back("Back to your version", () => own);
+  const toStart = back("Restore the original code", () => COUNT.trimEnd());
+  const toOwn = back("Restore your version", () => own);
   const tell = (text: string, stale = false): void => {
     said.textContent = text;
     root.classList.toggle("cr-stale", stale);
@@ -99,7 +99,7 @@ define("controller-repair", (root) => {
     // The limit counts from here, not from when the worker began to load.
     clock = window.setTimeout(() => {
       stop();
-      tell("Stopped after a second. Is there a loop that never ends?", true);
+      tell("Stopped after one second, probably because of an endless loop.", true);
     }, LIMIT);
     worker.postMessage({ source: code.value, lag: Number(lags.find((l) => l.checked)?.value ?? 50), two });
   };

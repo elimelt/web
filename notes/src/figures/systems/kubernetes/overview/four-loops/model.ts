@@ -201,7 +201,7 @@ const RULES: Record<Who, (s: Records, max?: Limits) => Write[]> = {
   scheduler: (s) =>
     s.pods
       .filter((p) => !p.node)
-      .map((p) => ({ who: "scheduler", kind: "bind", did: `gave pod ${podName(p.id)} node-1`, at: `node-${p.id}`, apply: (q) => void (q.pods.find((x) => x.id === p.id)!.node = "node-1") })),
+      .map((p) => ({ who: "scheduler", kind: "bind", did: `assigned pod ${podName(p.id)} to node-1`, at: `node-${p.id}`, apply: (q) => void (q.pods.find((x) => x.id === p.id)!.node = "node-1") })),
 
   kubelet: (s) => [
     ...s.pods
@@ -249,7 +249,7 @@ export function summary(writes: Write[]): string {
     case "create": return `create ${n} pod${s(n)}`;
     case "delete": return `delete ${n} pod${s(n)}`;
     case "count": return "count the ready pods";
-    case "bind": return n === 1 ? "give 1 pod a node" : `give ${n} pods a node`;
+    case "bind": return `assign ${n} pod${s(n)} to a node`;
     case "start": return `start ${n} pod${s(n)}`;
     case "remove": return `stop ${n} pod${s(n)}`;
   }

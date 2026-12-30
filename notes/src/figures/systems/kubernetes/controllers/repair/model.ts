@@ -50,10 +50,10 @@ export const TESTS: Test[] = [
   { id: "asleep", title: "2 becomes 5 while it’s down", before: 2, asked: 2, script: [{ at: 20, do: "down" }, { at: 50, do: "scale", to: 5 }, { at: 80, do: "up" }] },
   { id: "burst", title: "2 becomes 5, at once 3", before: 2, asked: 2, script: [{ at: 20, do: "scale", to: 5 }, { at: 21, do: "scale", to: 3 }] },
   { id: "dies", title: "A pod dies", before: 5, asked: 5, script: [{ at: 20, do: "kill", note: "dies" }] },
-  { id: "crash", title: "It crashes after two pods", before: 0, asked: 5, crashAfter: 2, script: [{ at: 60, do: "up" }] },
+  { id: "crash", title: "A crash after two pods", before: 0, asked: 5, crashAfter: 2, script: [{ at: 60, do: "up" }] },
 ];
 
-export const TWO: Test = { id: "two", title: "Two copies of it run", before: 0, asked: 5, copies: 2, script: [] };
+export const TWO: Test = { id: "two", title: "Two copies run", before: 0, asked: 5, copies: 2, script: [] };
 
 export interface Run {
   t: number;

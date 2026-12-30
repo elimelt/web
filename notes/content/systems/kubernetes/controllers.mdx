@@ -9,7 +9,7 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "A controller in eight lines that starts fifteen pods on its way to five, and how to repair it. The code runs in the page against a simulated cluster, with six tests to pass."
+description: "How a Kubernetes controller reconciles through a cache and a queue of keys, why a stale cache makes a simple one create fifteen pods instead of five, and two fixes, with code that runs in the page. Also retries, finalizers and leader election."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -46,51 +46,55 @@ sources:
     type: source
 ---
 
-Here is a controller in eight lines. Its job is to keep five pods running, and on its way there it starts fifteen.
+Almost every Kubernetes controller is built around a `reconcile` function, which compares what an object asks for with what exists and writes the difference. The function reads the existing state from a local cache that lags behind the controller's own writes. If the code ignores this lag, it creates too many objects. The eight-line version below creates fifteen pods on its way to five.
 
-Almost every controller in Kubernetes has a function like this at its centre. Here the object is called `web`, and it asks for five pods. When it or one of its pods changes, the key `web` goes into a queue, and a worker calls `reconcile` with it. The function looks up what is asked for and what is there, and writes the difference.
-
-The code is JavaScript and runs in your browser, against a simulated cluster. Find out where the other ten pods come from, then change the code until all six tests pass.
+In the figure an object called `web` asks for five pods. When it or one of its pods changes, the key `web` goes into a queue, and a worker calls the function with it. The code is JavaScript and runs in the browser against a simulated cluster. You can edit it, and the six tests run again after each change. As shown it passes one of them.
 
 <ControllerRepair id="ctl" />
 
-## Why fifteen
+<span id="why-fifteen"></span>
 
-`cache` is not the cluster. It is the controller's own copy, kept current by a [watch](/systems/kubernetes/api-server-and-etcd#reading-on-from-where-you-stopped) so that looking things up costs no request. News of a write takes a while to reach it, and here that is 50 ms.
+## Stale reads create extra pods
 
-The first run finds no pods and starts five. When the first of them shows up in the cache, the controller runs again, counts one pod, and starts four. Then it counts two and starts three. The sum is 5 + 4 + 3 + 2 + 1.
+`cache` is the controller's own copy of the cluster's state, kept current by a [watch](/systems/kubernetes/api-server-and-etcd#watching-from-a-revision) so that lookups cost no request. A write takes a while to appear in it, here 50 ms.
 
-For $n$ pods that makes $n(n+1)/2$: 55 on the way to 10, 210 on the way to 20. That holds when every pod that shows up gets a run of its own. If the last four show up while the second run is still busy, the total is nine.
+The first run finds no pods and creates five. When the first of them appears in the cache, the controller runs again, counts one pod and creates four. The next run counts two and creates three. The total is 5 + 4 + 3 + 2 + 1 = 15.
 
-The number of pods always ends right, because the extra pods are deleted once the cache shows them. A test that looks a second later finds nothing wrong. And with <Try on="ctl" do="count fresh now">a cache that is up to date</Try>, all six tests pass.
+For $n$ pods the total is $n(n+1)/2$, or 55 for 10 pods and 210 for 20, if every pod that appears gets a run of its own. If the last four appear while the second run is still in progress, the total is nine.
 
-In a real cluster the delay may be short, but it is never zero. On an idle v1.38 control plane, a program added one to a stored counter 50 times, reading the counter from its cache each time. In each of three rounds the server refused 19 to 27 of its writes, because the cache didn't yet show the program's own last one.
+The final number is always right, because the extra pods are deleted once the cache shows them, so a test that checks a second later finds nothing wrong. With <Try on="ctl" do="count fresh now">a cache that is up to date</Try>, all six tests pass.
 
-## Repair it
+In a real cluster the delay may be short, but it is never zero. On an idle v1.38 control plane, a program added one to a stored counter 50 times, reading the counter from its cache each time. In each of three rounds the server refused 19 to 27 of its writes, because the cache didn't yet show the program's own previous write.
 
-The deletions read the same old cache, and none of them goes wrong. `slice(want)` always keeps the five oldest pods. A run that hasn't heard that a pod is gone asks to delete that same pod again, and nothing happens. `delete` says *this one*. `create` says *one more*, and saying that twice gives two.
+<span id="repair-it"></span>
 
-Creation can say which one, too. <Try on="ctl" do="names fresh">Give the pods fixed names</Try>, `web-0` to `web-4`, and create the ones that are missing. A run with an old cache asks for `web-1` a second time, and the server refuses because the name is taken. Nothing has to be remembered.
+## Two fixes: fixed names, or waiting for the cache
 
-A StatefulSet names its pods like this. A Deployment names each ReplicaSet after a hash of its pod template, and when that name is taken it [checks that the ReplicaSet is its own](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/sync.go#L245-L266) and carries on.
+Deletions read the same stale cache without harm. `slice(want)` always keeps the five oldest pods, and a second request to delete the same pod has no effect, because `delete` names its target. `create` without a name adds another pod each time.
 
-The other repair is to <Try on="ctl" do="wait fresh">wait</Try>. Every write gets a version number, and the cache knows the newest one it shows. If that is older than the controller's own last write, the run stops. It takes one more line. The notice of that write is still on its way, and it will start another run.
+Creation is also safe to repeat if <Try on="ctl" do="names fresh">the pods have fixed names</Try>, here `web-0` to `web-4`. A run with a stale cache asks for `web-1` a second time, and the server refuses because the name is taken. The controller needs no record of its own writes.
 
-The ReplicaSet controller [has done this since v1.36](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/features/kube_features.go#L2169-L2171).<Side>As a beta feature, on by default, and [not for ReplicaSets alone](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/5647-stale-controller-handling). A run that comes too early returns an error, so its key is tried again.</Side> An older guard still runs beside it: the controller counts the creations and deletions it has yet to see, and makes no more of them until that count is zero.<Side>These counts are called expectations. If a notice never comes, the controller [stops waiting after five minutes](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/controller_utils.go#L60-L72).</Side>
+A StatefulSet names its pods like this. A Deployment names each ReplicaSet after a hash of its pod template, and when that name is taken it [checks that the ReplicaSet is its own](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/sync.go#L245-L266) and continues.
 
-A name stays taken until the old pod is gone, so a StatefulSet can't replace a pod before it has finished shutting down, which may take 30 seconds. A ReplicaSet starts the replacement at once, at the price of remembering what it wrote.
+The other fix is to <Try on="ctl" do="wait fresh">wait until the cache shows the controller's own last write</Try>, which takes one more line. Every write gets a version number. If the newest one in the cache is lower than that of the controller's last write, the run stops. The notice of that write will start another run.
 
-## What a key leaves out
+The ReplicaSet controller [has done this since v1.36](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/features/kube_features.go#L2169-L2171).<Side>As a beta feature, on by default, and [not for ReplicaSets alone](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/5647-stale-controller-handling). A run that comes too early returns an error, so its key is tried again.</Side> An older guard, called *expectations*, still runs beside it. The controller counts the creations and deletions that it hasn't yet seen, and makes no more until that count is zero.<Side>If a notice never comes, the controller [stops waiting after five minutes](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/controller_utils.go#L60-L72).</Side>
 
-The queue holds `web` and not what happened to it. That looks wasteful, since the notice knew that 2 had become 5. <Try on="ctl" do="events asleep">Here is a controller that uses what the notice says</Try>. It keeps its own list of pods and never reads the cache. It passes four of the six tests, where the eight lines passed one.
+A name stays taken until the old pod is gone, so a StatefulSet can't replace a pod before it has finished shutting down, which may take 30 seconds. A ReplicaSet creates the replacement at once.
 
-It fails the two in which it goes down. In one of them 2 becomes 5 while it is away, and nobody keeps that notice for it. When it starts again it gets a list of what exists now, with everything reported as new: `replicas: 0 to 5`. It starts five pods beside the two that are there. It stays at seven, because no later notice will say that this is wrong.
+<span id="what-a-key-leaves-out"></span>
 
-A function that compares can miss any number of notices, since the difference is still there when it looks. That is what [level-triggered](/systems/kubernetes/overview#five-replicas-that-never-existed) means.
+## The queue holds keys, not changes
 
-It also means that two notices about one object are worth no more than one. If `web` is already waiting in [the queue](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/queue.go), adding it again does nothing. If a worker is busy with it, it gets one more run afterwards, and never a second run at the same time.
+The queue holds `web` and no description of what happened to it. <Try on="ctl" do="events asleep">Another version</Try> acts on the changes themselves: it keeps its own list of pods from the notices and never reads the cache. It passes four of the six tests and fails the two in which it goes down.
 
-Suppose one object changes 500 times in a second. How often does its controller run? That depends on how long a run takes. These counts come from a real control plane, with the queue of client-go, the library that most controllers are built on:
+In one of those, 2 becomes 5 while the controller is down, and the notice is lost. After the restart it gets a list of what exists now, with everything reported as new: `replicas: 0 to 5`. It creates five pods beside the two that exist and stays at seven, because no later notice corrects the count.
+
+A function that compares can miss any number of notices, since the difference is still there when it next runs. This is what [level-triggered](/systems/kubernetes/overview#level-triggered-control) means.
+
+Repeated notices about one object can also be merged. If the key is already waiting in [the queue](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/queue.go), adding it again does nothing. If a worker is busy with it, it gets one more run afterwards, and never a second run at the same time.
+
+The number of runs therefore depends on how long a run takes. These counts were measured on a real control plane, with one object changed 500 times about 2 ms apart and the queue of client-go, the library that most controllers are built on:
 
 | One run takes | Runs for 500 changes |
 | --- | --- |
@@ -98,27 +102,27 @@ Suppose one object changes 500 times in a second. How often does its controller 
 | 10 ms | 81 to 96 |
 | 100 ms | 9 to 12 |
 
-The changes came about 2 ms apart, so a run of 1 ms was over before the next one. A longer run finds a single key waiting when it ends, however many changes came in meanwhile. Runs of 100 ms fit ten times into the second, and the last of them always read the last value.
+A run of 1 ms is over before the next change. A longer run finds a single key waiting when it ends, however many changes came in meanwhile. The last of the 100 ms runs always read the last value.
 
-## Failing, and trying again
+<span id="failing-and-trying-again"></span>
 
-A run that fails puts its key back in the queue after [5 ms, and twice as long after each further failure](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/default_rate_limiters.go), up to 1,000 seconds. Ethernet spreads out its collisions with [the same doubling](/systems/networks/2-direct-links/multiple-access).
+## Retries
 
-Some failures are gone a moment later. An update based on an old copy is [refused with a 409](/systems/kubernetes/api-server-and-etcd#saving-from-an-old-copy), and by the next try the cache usually has the new one.
+A run that fails puts its key back in the queue after [5 ms, and twice as long after each further failure](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/default_rate_limiters.go), up to 1,000 seconds. Ethernet spaces retransmissions after a collision with [the same doubling](/systems/networks/2-direct-links/multiple-access).
 
-In a long outage the pause reaches its limit after 22 minutes of failing. From then on a key is tried every 17 minutes, and an object can stay broken that long after the cause is fixed.
+Some failures last only a moment. An update based on an old copy is [refused with a 409](/systems/kubernetes/api-server-and-etcd#conditional-updates-and-status-409), and by the next try the cache usually has the new one.
 
-A new notice doesn't wait for the pause. Add an annotation to the object, and its key is queued at once, unless the controller ignores changes outside the spec.
+In a long outage the delay reaches its limit after 22 minutes of failing. From then on a key is tried every 17 minutes, and an object can stay broken that long after the cause is fixed. A new notice doesn't wait for the delay, so adding an annotation to the object queues its key at once, unless the controller ignores changes outside the spec.
 
-All of a controller's retries also share [a token bucket](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload): 100 right away, then 10 a second. If 1,000 objects fail together, the last of them gets its second try after a minute and a half.
+All of a controller's retries also share [a token bucket](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload): 100 at once, then 10 a second. If 1,000 objects fail together, the last of them gets its second try after a minute and a half.
 
-<span id="finalizers"></span>
+<span id="deletion-has-to-be-a-state-too"></span>
 
-## Deletion has to be a state too
+## Finalizers
 
-A controller that looks only at what exists has a problem with things that stop existing. Say it rented a load balancer from a cloud provider for the Service `shop`, and `shop` is deleted while the controller is down. When it starts again, no `shop` is in the list, and nothing says that a load balancer is still running up a bill.
+A controller that looks only at what exists can't clean up after an object that was deleted while the controller was down. Suppose the controller ordered a load balancer from a cloud provider for the Service `shop`, and `shop` is deleted during the downtime. After the restart, no record says that the load balancer still exists and costs money.
 
-The way out is to leave a mark on the Service beforehand. A **finalizer** is a name in an object's metadata, and as long as there is one, deleting the object only marks it:
+A **finalizer** is a name in an object's metadata that prevents this. As long as an object has one, deleting the object only marks it:
 
 ```yaml
 apiVersion: v1
@@ -130,32 +134,34 @@ metadata:
     - service.kubernetes.io/load-balancer-cleanup
 ```
 
-Now “being deleted” is something a run can find, however late it comes. The controller gives up the load balancer and takes its line out of `finalizers`, and the server removes the object once that list is empty. The line has to go in [before the load balancer is ordered](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/cloud-provider/controllers/service/controller.go#L405-L409). Otherwise a crash between the two leaves one that nobody knows about.
+A later run can find an object that is being deleted, however late it comes. The controller releases the load balancer and takes its entry out of `finalizers`, and the server removes the object once that list is empty. The entry has to be added [before the load balancer is ordered](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/cloud-provider/controllers/service/controller.go#L405-L409). Otherwise a crash between the two steps leaves a load balancer that no object refers to.
 
-If that controller is gone for good, the object is never removed, and deleting its namespace hangs in `Terminating`. Taking the line out by hand frees the object and abandons whatever the line was guarding.
+If the controller has been removed for good, the object is never deleted, and deleting its namespace hangs in `Terminating`. Taking the entry out by hand frees the object and abandons the load balancer.
 
-What a controller makes inside the cluster rarely needs this. A pod names its ReplicaSet as its owner, and yet another controller, the [garbage collector](https://kubernetes.io/docs/concepts/architecture/garbage-collection/), deletes whatever has lost its last owner.
+Objects inside the cluster rarely need a finalizer. A pod names its ReplicaSet as its owner, and a separate controller, the [garbage collector](https://kubernetes.io/docs/concepts/architecture/garbage-collection/), deletes whatever has lost its last owner.
 
-## A second copy, just in case
+<span id="a-second-copy-just-in-case"></span>
 
-A controller that has crashed repairs nothing, so the important ones run as several copies. One of them leads, and the others wait for [its lease](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) to run out.
+## Leader election
 
-By default a leader stops when it hasn't managed to renew for 10 seconds, and another copy takes over after 15. In six tries, with the leader killed or stopped, the handover took 15.8 to 18.6 seconds, because a waiting copy looks at the lease only every 2 to 4.4 seconds.
+Important controllers run as several copies, so that a crash of one doesn't stop the work. One copy leads, and the others wait for [its lease](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) to expire.
 
-Two leaders at once are unlikely, but possible. If a leader's machine freezes for 20 seconds, it can wake in the middle of a run and send its next write before it looks at the clock. The API server doesn't check who leads. “Even leader election is imperfect”, says [the guide for people who write controllers](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md).
+By default a leader stops when it hasn't managed to renew for 10 seconds, and another copy takes over after 15. In six trials, with the leader killed or stopped, the handover took 15.8 to 18.6 seconds, because a waiting copy checks the lease only every 2 to 4.4 seconds.
 
-So take both repairs and run each as two copies at once. Which one still stops at five?
+Two leaders at once are unlikely, but possible. If a leader's machine freezes for 20 seconds, the process can resume in the middle of a run and send its next write before it checks the clock. The API server doesn't check who leads. “Even leader election is imperfect”, says [the guide for people who write controllers](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md).
+
+With two copies running at once, waiting for the cache creates ten pods, and fixed names still create five:
 
 <TwoCopies />
 
-What a controller remembers about its own writes says nothing about anyone else's. A name works for both copies, because it is checked in the one place they share. You can <Try on="ctl" do="two">run your own version in two copies</Try> as well.
+Waiting covers only a copy's own writes. A name works for both copies, because the server checks it. The <Try on="ctl" do="two">code in the editor can also run as two copies</Try>.
 
-This also settles which repair to choose. A ReplicaSet can live with a few pods too many for a moment. A StatefulSet promises at most one `web-0`, and only the server can keep that promise.
+This decides which fix a controller needs. A ReplicaSet can tolerate a few extra pods for a moment. A StatefulSet promises at most one `web-0`, and only the server can enforce that.
 
 <details>
 <summary>How the cache is filled</summary>
 
-The part that keeps the cache is called an informer. In v1.38 it opens one watch and asks for everything that exists first, then stays on for the changes. The watch is closed after 5 to 10 minutes, a random time so that not all clients come back at once, and the informer picks up from the last version it saw. If the server no longer has the changes since then, [the informer starts over](/systems/kubernetes/api-server-and-etcd#the-log-is-cut-behind-you) with a new list, and whatever happened in between is never reported.
+The part that keeps the cache is called an informer. In v1.38 it opens one watch, asks for everything that exists first, and then receives the changes. The watch is closed after 5 to 10 minutes, a random time so that clients don't all reconnect at once, and the informer continues from the last version it received. If the server no longer has the changes since then, [the informer starts over](/systems/kubernetes/api-server-and-etcd#compaction-and-status-410) with a new list, and the changes in between are never reported.
 
 One process keeps one cache per kind of object, however many of its controllers use it. An object read from it must be copied before it is changed.
 
@@ -177,9 +183,9 @@ The garbage collector reads each object again before deleting it, and may send 4
 <details>
 <summary>What the simulation leaves out</summary>
 
-A write takes no time. News of it reaches the cache 50 ms later, in order and 1 ms apart, and the controller runs after each piece of news. A deleted pod is gone at once. All objects share one sequence of versions and one cache, where a real controller has a cache per kind and compares each with its last write of that kind. It also remembers those writes for each key, and here there is only `web`.
+A write takes no time. Its notice reaches the cache 50 ms later, in order and 1 ms apart, and the controller runs after each notice. A deleted pod is gone at once. All objects share one sequence of versions and one cache, where a real controller has a cache per kind and compares each with its last write of that kind. It also records those writes for each key, and here there is only `web`.
 
-Both repairs also went through 2,000 random histories of scaling, killed pods, repeated notices and restarts, with the cache up to 59 ms behind and writes that took up to 2 ms. They never ran too many pods and always ended with the right number. The eight lines ran too many in 697 of them, though they always ended right. The controller that acts on events ended with the wrong number in 1,295.
+Both fixes also went through 2,000 random histories of scaling, killed pods, repeated notices and restarts, with the cache up to 59 ms behind and writes that took up to 2 ms. They never ran too many pods and always ended with the right number. The eight lines ran too many in 697 of them, though they always ended right. The controller that acts on events ended with the wrong number in 1,295.
 
 </details>
 

@@ -33,7 +33,7 @@ const field = (at: string, by: Who, text: string | number, owe: Owed): string =>
   return `<span class="fl-f${late ? " fl-owed" : ""}" data-by="${late ?? by}" data-at="${at}">${text}</span>`;
 };
 
-export const nowText = (on: boolean, writes: Write[], did?: Write): string => (writes.length ? (on ? (did?.did ?? "") : `not done: ${summary(writes)}`) : on ? (did?.did ?? "nothing to do") : "nothing left undone");
+export const nowText = (on: boolean, writes: Write[], did?: Write): string => (writes.length ? (on ? (did?.did ?? "") : `pending: ${summary(writes)}`) : on ? (did?.did ?? "nothing to do") : "nothing pending");
 
 export const statusHtml = (s: Records, owe: Owed): string => `observedGeneration ${field("seen", "deployment", s.seen || "none", owe)}<span class="fl-gap"></span> ready ${field("ready", "deployment", s.ready, owe)}`;
 
