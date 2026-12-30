@@ -37,13 +37,13 @@ export function drawHtml(s: Setting): string {
   const colour = (c: number) => (r.by[c] < 0 ? null : `nd-n${node(r.by[c])}`);
   const label = `The tree of calls, coloured by the node that ran each. ${percent(across(r))} of the pieces were read from the other node.`;
   return `<svg class="nd-tree" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${label}">${shapes(TREE, W, H / (deepest(TREE) + 1), colour)}</svg>
-<div class="nd-rows"><span>memory on</span>${strip((c) => `nd-n${home(c)}`)}<span>read across</span>${strip((c) => (node(r.by[c]) === home(c) ? null : "nd-far"))}</div>`;
+<div class="nd-rows"><span>memory on</span>${strip((c) => `nd-n${home(c)}`)}<span>read from the other node</span>${strip((c) => (node(r.by[c]) === home(c) ? null : "nd-far"))}</div>`;
 }
 
 export function sayHtml(s: Setting): string {
   const r = once(s, SEED);
   const m = meanOf(s);
-  return `<b>${percent(across(r))}</b> of the pieces are read across, and the run takes <b>${count(r.ticks)}</b> ticks. <span>Mean of 200 runs: ${percent(m.across)} and ${count(Math.round(m.ticks))} ticks.</span>`;
+  return `<b>${percent(across(r))}</b> of the pieces are read from the other node, and the run takes <b>${count(r.ticks)}</b> ticks. <span>Mean of 200 runs: ${percent(m.across)} and ${count(Math.round(m.ticks))} ticks.</span>`;
 }
 
 export function render(): string {
@@ -51,5 +51,5 @@ export function render(): string {
   return `<p class="nd-key"><i class="nd-k0"></i>node 0 <i class="nd-k1"></i>node 1, four workers each</p>
 <div data-part="draw">${drawHtml(s)}</div>
 <p class="nd-say" data-part="say" aria-live="polite">${sayHtml(s)}</p>
-<div class="nd-set"><label><input type="checkbox" name="near" disabled> try your own node first, three times out of four</label><label><input type="checkbox" name="start" disabled> start each half where its memory is</label></div>`;
+<div class="nd-set"><label><input type="checkbox" name="near" disabled> try the worker's own node first, three times out of four</label><label><input type="checkbox" name="start" disabled> start each half on the node with its memory</label></div>`;
 }

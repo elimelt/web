@@ -24,14 +24,14 @@ export function sayHtml(pieces: number, cut: number, rule: Rule = "oldest"): str
   return `<span>${count(pieces)} pieces, cut ${ratio(cut)}, ${deepest(tree(pieces, cut)) + 1} levels deep${how}. This run took <b>${count(r.steals.length)}</b> steals in <b>${count(r.attempts)}</b> tries.</span> <span class="sp-sum">${count(s.work)} calls and joins + ${count(r.attempts)} tries = ${WORKERS} workers × ${count(r.ticks)} ticks</span>`;
 }
 
-/** `seen` holds the programs whose number is shown, as "row col". */
-export function tableHtml(seen: Set<string>, now: string | null, live: boolean): string {
+/** The mean number of tries of all sixteen programs, `now` pressed. A press draws one run of a program. */
+function tableHtml(now: string): string {
   const head = PIECES.map((p) => `<th scope="col">${count(p)}</th>`).join("");
   const rows = CUTS.map((cut, i) => {
     const cells = PIECES.map((p, j) => {
       const key = `${i} ${j}`;
-      const known = seen.has(key) ? count(Math.round(mean(p, cut).attempts)) : "?";
-      return `<td><button type="button" data-at="${key}" aria-pressed="${key === now}"${live ? "" : " disabled"} aria-label="${count(p)} pieces, cut ${ratio(cut)}: ${known === "?" ? "run it" : `${known} tries`}">${known}</button></td>`;
+      const tries = count(Math.round(mean(p, cut).attempts));
+      return `<td><button type="button" data-at="${key}" aria-pressed="${key === now}" disabled aria-label="${count(p)} pieces, cut ${ratio(cut)}: ${tries} tries">${tries}</button></td>`;
     }).join("");
     return `<tr><th scope="row">${ratio(cut)}</th>${cells}</tr>`;
   }).join("");
@@ -39,12 +39,10 @@ export function tableHtml(seen: Set<string>, now: string | null, live: boolean):
 }
 
 export function render(): string {
-  const all = new Set(CUTS.flatMap((_, i) => PIECES.map((__, j) => `${i} ${j}`)));
   return `<div data-part="tree">${treeSvg(64, 0.5)}</div>
 <p class="sp-say" data-part="say" aria-live="polite">${sayHtml(64, 0.5)}</p>
-<div data-part="table">${tableHtml(new Set(["0 0"]), "0 0", false)}</div>
-<p class="sp-key">The table counts tries, with or without a find, as the mean of ${RUNS} runs. The tree is one of them, coloured by worker: ${["blue", "orange", "green", "purple"].map((c, i) => `<i class="sp-k${i}"></i><span class="sp-sr">${c}</span>`).join("")}</p>
-<noscript>${tableHtml(all, null, false)}</noscript>`;
+<div data-part="table">${tableHtml("0 0")}</div>
+<p class="sp-key">The table counts tries to steal, successful or not, as the mean of ${RUNS} runs. Pressing a number draws one of its runs, coloured by worker: ${["blue", "orange", "green", "purple"].map((c, i) => `<i class="sp-k${i}"></i><span class="sp-sr">${c}</span>`).join("")}</p>`;
 }
 
 /** Two log-log plots of the mean number of tries, against work and against span. */

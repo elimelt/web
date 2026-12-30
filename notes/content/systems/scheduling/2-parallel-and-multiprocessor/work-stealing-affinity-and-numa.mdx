@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Why an idle worker steals the oldest task, how that keeps steals few enough to carry the cost of balancing a parallel program, and why memory on another NUMA node needs more than that."
+description: "How work-stealing deques distribute the tasks of a recursive program without knowing their sizes, why the span bounds the number of steal attempts, and what steals cost in cold caches and remote NUMA memory."
 sources:
   - title: "Blumofe and Leiserson (1999), Scheduling Multithreaded Computations by Work Stealing,"
     url: https://dl.acm.org/doi/10.1145/324133.324234
@@ -42,60 +42,64 @@ sources:
     type: code
 ---
 
-Cut a job in two, offer one half to whoever is free, and do the same again inside the half you kept. A recursive program makes tasks this way by the thousand, and in most programs nobody can say beforehand how much work is inside each.
+Work stealing distributes the tasks of a recursive parallel program among workers without knowing how large any task is. Each worker (a thread, usually one per core) keeps a list of the tasks that it has created but not started. A worker with no tasks left steals one from another worker's list.
 
-In **work stealing**, every worker (a thread, usually one per core) keeps a list of the tasks it has offered. A worker with nothing left takes one from somebody else's list. Below, two workers go through 64 pieces of data. Each bar is a call, as wide as its share of the pieces, with the two calls it makes underneath. B began by stealing from A, and now A has run out.
+The oldest task in a list is usually the largest, because it was created closest to the root of the recursion. Stealing it therefore keeps the number of steals small.
+
+In the figure, two workers process 64 pieces of data. Each bar is a call, as wide as its share of the pieces, with the two calls it makes underneath. <Try on="thief" do="oldest">Always stealing the oldest task</Try> takes 3 steals, and <Try on="thief" do="newest">always the newest</Try> takes 12.<Side>This tree was chosen for its clear difference. Over 200 random trees of 64 pieces, the oldest needs 4.0 steals on average and the newest 6.3. The gap widens with size.</Side>
 
 <Thief id="thief" />
 
-The newest task keeps A busy for six ticks, one for each call or join, and then you are asked again. <Try on="thief" do="newest">Always taking the newest</Try> costs 12 steals, and <Try on="thief" do="oldest">always taking the oldest</Try> costs 3.
+<span id="the-owner-takes-the-newest"></span>
 
-A scheduler can't see how wide a bar is, but it does know the order in which the tasks were offered. B offered its first task near the root and each later one further down, inside a smaller part of the program. The task that has waited longest is therefore usually the largest.<Side>Usually, because the cuts here are uneven. This tree was picked for its clear difference: over 200 random ones of 64 pieces, the oldest needs 4.0 steals on average and the newest 6.3. The gap widens with size.</Side>
+## The work-stealing deque
 
-## The owner takes the newest
+The owner works at the other end of its list and continues with the task that it created last. In a program that forks in two, this is the order that a single worker would follow, so a call finds in the cache what the previous call left there. The owner also doesn't touch the thieves' end until the list is nearly empty.
 
-The owner works at the other end of its list and goes on with the task it offered last. In a program that forks in two, that is the order one worker alone would follow, so a call finds in the cache what the call before it left there. It also keeps the owner out of the thieves' way until the list is nearly empty.
-
-A list used from both ends is a double-ended queue, a deque. In [Chase and Lev's version](https://dl.acm.org/doi/10.1145/1073970.1073974), `top` is the place of the oldest task and `bottom` the place after the newest.
+A list used from both ends is a double-ended queue, or deque. In [Chase and Lev's version](https://dl.acm.org/doi/10.1145/1073970.1073974), `top` is the position of the oldest task and `bottom` the position after the newest.
 
 <Listing id="code" file="work-stealing-lab/deque.c" lines="45-76" name="deque.c, after figure 1 of Lê et al. (2013)" />
 
-<Try on="code" do="73">Every steal</Try> pays for a compare-and-swap, which moves `top` on only if nobody else has done so first. The owner needs one only for <Try on="code" do="59">the last task</Try>, where a thief may be after the same one. Such a program forks far more often than it steals, so it pays to move cost from the fork to the steal, even at a bad rate. Cilk's authors call this the [work-first principle](https://dl.acm.org/doi/10.1145/277650.277725).
+<Try on="code" do="73">Every steal</Try> needs a compare-and-swap, which advances `top` only if no other worker has done so first. The owner needs one only for <Try on="code" do="59">the last task</Try>, which a thief may be taking at the same time. Fork-join programs fork far more often than they steal, so moving overhead from the fork to the steal saves time even if a steal becomes much slower. Cilk's authors call this the [work-first principle](https://dl.acm.org/doi/10.1145/277650.277725).
 
-If no task may ever be handed out twice, one cost has to stay with the owner: <Try on="code" do="50">the fence</Try>. The owner must announce which task it is taking before it looks at how far the thieves have come, and without a fence the processor may [[systems/operating-systems/concurrency/memory-ordering|let the later load overtake the store]].
+If no task may be handed out twice, the owner also needs <Try on="code" do="50">the fence</Try>. It must publish the new `bottom` before it reads `top`, and without a fence the processor may [[systems/operating-systems/concurrency/memory-ordering|let the later load overtake the store]].
 
-An old `top` does no harm while it shows only one task, since the owner must win the compare-and-swap to get that one. If it shows two, the owner walks off with the newer task unchallenged, while thieves that haven't seen the new `bottom` take both. `top` is then one past `bottom`, so the next task offered lands below `top`, where neither side looks, and is lost.
+An outdated `top` is harmless if it shows only one task, since the owner must win the compare-and-swap to get it. If it shows two, the owner takes the newer task without one, while thieves that haven't seen the new `bottom` take both. `top` is then one past `bottom`, so the next task is stored below `top`, where neither side looks, and is lost.
 
-Five times, 20 million tasks were passed through this deque without the fence, with two thieves. In four runs 1 to 5 of them were handed out twice, in the fifth 738, and as many were never handed out. With the fence there were none.
+Without the fence, five test runs each passed 20 million tasks through this deque with two thieves. Four runs handed out 1 to 5 tasks twice and the fifth 738, and as many were never handed out. With the fence there were none.
 
-A list for each worker pays off most in a program that does almost nothing but fork. This is `fib(32)` on two cores, with a task offered at each of its 3.5 million forks:
+## Per-worker deques compared with a shared list
+
+Per-worker deques matter most in a program that does almost nothing but fork, such as `fib(32)` with a task created at each of its 3.5 million forks. Median run times on two cores:
 
 | | 1 worker | 2 workers |
 | --- | --- | --- |
 | One list for all, behind a lock | 106 ms | 913 ms |
 | A deque for each | 52 ms | 26 ms |
 
-With one list, every fork and every join needs [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|the same lock]], and a second worker makes the program almost nine times slower. With two deques it halves the time, and only 15 tasks change hands.
+With one list, every fork and every join needs [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|the same lock]], and a second worker makes the program almost nine times slower. With two deques it halves the time, and only 15 tasks are stolen.
 
-A plain function computes the same number in 3 ms, so tasks this small aren't worth offering to two cores. Real programs stop forking at some size. When calls below `fib(16)` are left to the plain function, two workers finish `fib(42)` in 0.18 s with 17 steals, against 0.36 s for the plain function alone.
+A plain function computes the same number in 3 ms, so tasks this small aren't worth creating. Real programs stop forking below some size. When calls below `fib(16)` use the plain function, two workers finish `fib(42)` in 0.18 s with 17 steals, against 0.36 s for the plain function alone.
 
-## What idle workers cost
+<span id="what-idle-workers-cost"></span>
 
-An idle worker doesn't know who has tasks. It tries another worker at random, and if that deque is empty, it tries again. A failed try takes time too, so the count to watch is tries.
+## The span bounds the number of steal attempts
 
-Here four workers run sixteen programs. Which will need more tries, a program 64 times as large, or one that is cut less evenly?
+An idle worker tries another worker at random, and tries again if that deque is empty. Failed tries take time too, so tries measure the overhead. The table counts them for sixteen programs on four workers.
 
 <Span id="span" />
 
 Cut in half, <Try on="span" do="0 3">4,096 pieces</Try> need a third more tries than 64, for 64 times the work. <Try on="span" do="3 3">Cut 97 : 3</Try>, the same 4,096 pieces need twelve times as many tries as cut in half.
 
-Thieves take the tasks nearest the root. After about as many random tries as there are workers, most deques have been hit and have given up their highest task, and what is left starts further down. How many such rounds a program lasts depends on how tall its tree is, not how wide, and lopsided cuts make it tall.
+Thieves take the tasks nearest the root. After about as many random tries as there are workers, most deques have lost their highest task, and the remaining work starts further down. The number of such rounds depends on the height of the tree rather than its width, and uneven cuts increase the height.
 
-<span id="tasks-work-and-span"></span>The height that counts is the longest chain of calls and joins that have to follow one another, a join being the step that combines two halves once both are done. This chain is the **span**, $T_\infty$, because it is the time the program would take on [[algorithms/graphs/DAGs|unlimited workers]]. All calls and joins together are the **work**, $T_1$. Here are the same sixteen programs against both:
+<span id="tasks-work-and-span"></span>The relevant height is the longest chain of calls and joins that have to follow one another, where a join combines two halves once both are done. This chain is the **span**, $T_\infty$, the time that the program would take on [[algorithms/graphs/DAGs|unlimited workers]]. All calls and joins together are the **work**, $T_1$. The charts show the same sixteen programs against both:
 
 <Collapse />
 
-Programs of one size lie up to twelve times apart, and programs of about the same span at most 2.6 times. Span doesn't fix the number of tries, but it limits it. Blumofe and Leiserson [proved](https://dl.acm.org/doi/10.1145/324133.324234) this for programs in which every task is waited for by the one that made it: with random victims, the expected number of tries on $P$ workers is at most a constant times $P\,T_\infty$.<Side>In these programs, which offer the smaller part, it is 0.2 to 0.7 times that. Offering the larger part brings it to between 0.75 and 1. The same paper limits memory: $P$ workers need at most $P$ times the stack of one.</Side> Since every worker spends every tick either on work or on a try,
+Programs of equal work differ in tries by up to a factor of 12, and programs of about equal span by at most 2.6.
+
+Blumofe and Leiserson [proved](https://dl.acm.org/doi/10.1145/324133.324234) that the span limits the number of tries in programs where every task is waited for by the one that made it. With random victims, the expected number on $P$ workers is at most a constant times $P\,T_\infty$.<Side>In these sixteen programs, which offer the smaller part, the mean is 0.2 to 0.7 times $P\,T_\infty$. Offering the larger part brings it to between 0.75 and 1. The same paper limits memory: $P$ workers need at most $P$ times the stack of one.</Side> Since every worker spends every tick either on work or on a try,
 
 $$
 \begin{aligned}
@@ -104,56 +108,64 @@ P\,T_P &= T_1 + \text{tries} \\
 \end{aligned}
 $$
 
-More workers shrink the first term and leave the second alone. They stop helping when $P$ comes near $T_1/T_\infty$, the program's **parallelism**. <Try on="span" do="3 0">64 pieces cut 97 : 3</Try> are past that point: 113 of their 190 calls and joins form one chain. Four workers have 452 ticks to spend in the time it takes, so at least 262 go into tries, most of them at empty deques.
+Adding workers reduces only the first term. They stop helping when $P$ comes near $T_1/T_\infty$, the program's **parallelism**. <Try on="span" do="3 0">64 pieces cut 97 : 3</Try> are past that point, because 113 of their 190 calls and joins form one chain. In that time four workers have 452 ticks, so at least 262 go into tries, most of them at empty deques.
 
 <details>
-<summary>Why the span limits the tries: a proof in four steps</summary>
+<summary>Proof that the span bounds the tries</summary>
 
 This is the argument of [Arora, Blumofe and Plaxton](https://people.cs.umass.edu/~emery/classes/cmpsci691s-fall2004/papers/arora98thread.pdf), for a deque of this kind.
 
-1. Every task but the first was made ready by another one, and these pairs form a tree. Let $h$ be $T_\infty$ minus a task's depth in it. A task that waits in a deque weighs $3^{2h}$, and one in a worker's hands a third of that. Running a task replaces it by at most two that are one level deeper, so the total weight only falls.
-2. Along a deque, from oldest to newest, $h$ falls at every step. The oldest task therefore has at least three quarters of its deque's weight. A steal cuts that task to a third, and the deque's weight by at least half.
-3. $P$ random tries miss a given deque with probability at most $1/e$. With probability above one quarter they hit deques that hold half of the weight or more, and the total falls by a quarter. Workers with an empty deque lower it too, by running what they hold.
+1. Every task but the first was made ready by another one, and these pairs form a tree. Let $h$ be $T_\infty$ minus a task's depth in it. A task in a deque has weight $3^{2h}$, and a task being run a third of that. Running a task replaces it by at most two that are one level deeper, so the total weight only falls.
+2. Along a deque, from oldest to newest, $h$ falls at every step. The oldest task therefore has at least three quarters of its deque's weight. A steal reduces that task's weight to a third, and the deque's weight by at least half.
+3. $P$ random tries miss a given deque with probability at most $1/e$. With probability above one quarter they hit deques that hold half of the weight or more, and the total falls by a quarter. Workers with an empty deque lower it too, by running their current task.
 4. The total starts below $3^{2T_\infty}$ and is at least $1/3$ while a task is left. It can fall by a quarter only $O(T_\infty)$ times, and each time takes at most four rounds of $P$ tries on average.
 
 </details>
 
-## The price of a cold cache
+<span id="the-price-of-a-cold-cache"></span>
 
-A stolen task arrives at a core whose cache holds nothing it needs. When it is done, the code that waited for it may go on at a core that is just as cold. After those two refills, everything runs in the order it would have anyway. [Acar, Blelloch and Blumofe](https://www.cs.cmu.edu/~guyb/papers/locality2000.pdf) show that when each worker has its own cache of $C$ lines, a fork-join program has at most $2C$ more misses per steal than on one worker. Cut 90 : 10, the 4,096 pieces above take about 50 steals when thieves take the oldest task. <Try on="span" do="2 3 newest">With the newest</Try> they take over 1,100, and pieces that lie side by side are scattered over all four caches.
+## Cache misses caused by a steal
 
-A program that goes over the same data again and again loses more. The previous pass has left each piece in some worker's cache, and random victims ignore that: with eight simulated workers, 15% of the pieces went to the same worker as in the pass before, where drawing lots would have given 12.5%.
+A stolen task starts on a core whose cache holds none of its data. The code that waited for it may then continue on a core whose cache is just as cold. After those two refills, execution follows the order of a single worker. [Acar, Blelloch and Blumofe](https://www.cs.cmu.edu/~guyb/papers/locality2000.pdf) show that when each worker has its own cache of $C$ lines, a fork-join program has at most $2C$ more misses per steal than on one worker.
 
-Sending work back to the core that still holds its data is called **affinity**. The authors of the bound gave every worker a mailbox for tasks that would rather run there, and gained up to 80% over plain stealing. It helps only if the worker itself stays on its core, which the operating system decides unless [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|the thread is pinned]].
+Cut 90 : 10, the 4,096 pieces above take about 50 steals when thieves take the oldest task. <Try on="span" do="2 3 newest">With the newest</Try> they take over 1,100, and adjacent pieces are scattered over all four caches.
 
-## Memory stays where it was
+A program that passes over the same data repeatedly loses more. Each pass leaves every piece in some worker's cache, and random victims ignore this. With eight simulated workers, 15% of the pieces went to the same worker as in the previous pass, against 12.5% for random assignment.
 
-A cold cache costs two refills at most, however large the stolen task is, so a few large steals are cheap. On a [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA machine]], each node, usually one processor, has its own memory and reaches the others' more slowly. A steal moves the task and not the pages it reads, so a thief from another node pays for as long as the task runs. Smaller steals don't help: as much of the work ends up on the wrong node, only in more pieces.<Side>In the program below, thieves that take the newest task read 41% of the pieces across, against 40% with the oldest.</Side>
+Sending work back to the core that still holds its data is called **affinity**. The same authors gave every worker a mailbox for tasks with affinity to it, and gained up to 80% over plain stealing. This requires that the worker itself stays on its core, which the operating system decides unless [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling|the thread is pinned]].
 
-Below, eight workers on two nodes run a program over an array of 512 pieces, the left half in node 0's memory and the right half in node 1's. A piece takes 6 ticks from a worker's own node and 12 from the other, both made up. Try the two remedies, first each alone.
+<span id="memory-stays-where-it-was"></span>
+
+## Stealing across NUMA nodes
+
+On a [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA machine]], each node, usually one processor, has its own memory and reaches the others' more slowly. A steal moves the task but not the pages that it reads, so a thief on another node reads that memory slowly for as long as the task runs. Smaller steals don't help, because as much of the work is done on the wrong node, in more pieces.<Side>In the program below, thieves that take the newest task read 41% of the pieces from the other node, against 40% with the oldest.</Side>
+
+In the figure, eight simulated workers on two nodes run a program over an array of 512 pieces, the left half in node 0's memory and the right half in node 1's. A piece takes 6 ticks from a worker's own node and 12 from the other, both assumed values. With plain stealing, 40% of the pieces are read from the other node on average.
 
 <Nodes id="nodes" />
 
-<Try on="nodes" do="near">Trying your own node first</Try> makes it worse: 50% of the pieces are read across instead of 40%, and the run takes 5% longer. The program begins on node 0, and its oldest task is the whole right half. A neighbour on node 0 now almost always gets there first and keeps it away from the node that has its memory.
+- <Try on="nodes" do="near">Trying the worker's own node first</Try> raises this to 50%, and the run takes 5% longer. The program begins on node 0, and its oldest task is the whole right half. Another worker on node 0 now almost always steals it, which keeps it away from its memory.
+- <Try on="nodes" do="start">Starting each half on its own node</Try> changes almost nothing on average, because random steals soon mix the halves again.
+- <Try on="nodes" do="near start">Both together</Try> reduce it to 20%, and the run is 11% shorter.
 
-<Try on="nodes" do="start">Starting each half at home</Try> changes next to nothing on average, because random thieves soon mix the halves again. <Try on="nodes" do="near start">Only both together</Try> work, with 20% read across and the run 11% shorter.
+The remaining 20% come from the rule, which sends one try in four to the other node even when there is local work. With one in sixteen, almost no piece is read from the other node, and the run is 24% shorter than with plain stealing. These halves hold equal work, however. When they don't, only tries across nodes let one node help the other.
 
-Those 20% come from the rule itself, which sends one try in four across even when there is work at home. With one in sixteen, hardly a piece is read across and the run is 24% shorter than with plain stealing. But these halves happen to hold equal work. When they don't, only a try across lets one node help the other.
+[NUMA-WS](https://arxiv.org/abs/1806.11128) builds both changes into Cilk. A thief that has stolen another node's task tries to pass it to a worker there, and runs it itself after a few refusals. The time is still $T_1/P + O(T_\infty)$, with a larger constant. On 32 cores in four nodes, the speedup of a conjugate gradient solver over one core rose from 13 to 26.
 
-[NUMA-WS](https://arxiv.org/abs/1806.11128) builds both into Cilk, and a thief that comes away with another node's task tries to pass it to a worker there, and after a few refusals runs it itself. The time is still $T_1/P + O(T_\infty)$, with a larger constant. On 32 cores in four nodes, a conjugate gradient solver went from 13 times faster than one core to 26 times.
+<span id="when-the-oldest-is-no-bigger"></span>
 
-## When the oldest is no bigger
+## Loops and goroutines
 
-Age tells you size only when tasks are offered on the way down a tree. A loop that offers its 1,000 iterations one at a time fills the deque with 1,000 equal tasks, and each steal brings back one. Cut the range in halves instead, and the oldest task is half the loop again. Cilk has [another way](https://open-std.org/JTC1/sc22/wg21/docs/papers/2014/n3872.pdf). There a worker starts on the new task at once and offers the rest of its own loop, so a thief takes all the iterations that are left.
+The oldest task is the largest only when tasks are created on the way down a tree. A loop that creates its 1,000 iterations one at a time fills the deque with 1,000 equal tasks, and each steal gets one. If the range is split in halves instead, the oldest task is again half the loop. Cilk uses [another method](https://open-std.org/JTC1/sc22/wg21/docs/papers/2014/n3872.pdf): a worker starts on the new task at once and offers the rest of its own loop, so a thief takes all remaining iterations.
 
-Go's goroutines are like that loop, because one that has waited longer isn't likely to have more to do. In the [Go runtime](https://github.com/golang/go/blob/go1.27.5/src/runtime/proc.go#L7713-L7776) the owner itself takes the oldest, once the goroutine it made last has had its turn, and a thief takes half of the queue.
+Goroutines resemble the tasks of that loop, because one that has waited longer isn't likely to have more work. In the [Go runtime](https://github.com/golang/go/blob/go1.27.5/src/runtime/proc.go#L7713-L7776) the owner itself takes the oldest, after running the goroutine that it created last, and a thief takes half of the queue.
 
 <details>
-<summary>How this was made</summary>
+<summary>Simulation and measurement method</summary>
 
-**The figures** simulate stealing in ticks. A call, a join and a try take one tick each. A worker that splits its range offers the second part and goes on with the first, and whoever finishes the second of two parts runs their join. The rules are those of [`ws_sim.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-lab/ws_sim.py), and tests replay its recorded runs. The table of sixteen programs and the two charts give means of 100 runs, and the tree above the table is one of them.
+**The figures** simulate stealing in ticks. A call, a join and a try take one tick each. A worker that splits its range offers the second part and goes on with the first, and whoever finishes the second of two parts runs their join. The rules are those of [`ws_sim.py`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-lab/ws_sim.py), and tests replay its recorded runs. The table of sixteen programs and the two charts give means of 100 runs.
 
-**The timings** are from [`ws.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-lab/ws.c), about 250 lines of C with the same deque. A worker that waits for a stolen task runs others in the meantime. The numbers are medians of 5 runs on a shared 4-vCPU cloud machine (Intel Xeon, Linux 6.18, GCC 13.3, one NUMA node), with two vCPUs reserved and checked to run independently. The shared list with two workers varied from 708 to 1,245 ms. The bound on tries is for programs in which whoever finishes last runs the join, so it doesn't strictly cover `ws.c`. The test of the fence offers only two to four tasks at a time, which keeps the owner close to the thieves.
+**The timings** are from [`ws.c`](https://github.com/elimelt/web/blob/main/notes/content/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-lab/ws.c), about 250 lines of C with the same deque. A worker that waits for a stolen task runs others in the meantime. The numbers are medians of 5 runs on a shared 4-vCPU cloud machine (Intel Xeon, Linux 6.18, GCC 13.3, one NUMA node), with two vCPUs reserved and checked to run independently. The shared list with two workers varied from 708 to 1,245 ms. The bound on tries is for programs in which whoever finishes last runs the join, so it doesn't strictly cover `ws.c`. The fence test offers only two to four tasks at a time, which keeps the owner close to the thieves.
 
 Nothing was timed on more than two workers or on a machine with two nodes.
 

@@ -10,7 +10,7 @@ define("steal-thief", (root) => {
   const say = part(root, "say");
   const count = part(root, "count");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  let choices: number[] = [];
+  let choices = auto("oldest");
   let timer = 0;
 
   const settle = (focus: boolean) => {

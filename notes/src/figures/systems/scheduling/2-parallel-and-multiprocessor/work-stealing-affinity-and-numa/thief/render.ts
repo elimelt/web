@@ -1,5 +1,5 @@
-// Markup of the thief's choice: the call tree as far as it has run, the tasks
-// that wait, and a line that says who is out of work.
+// Markup of a run of two workers: the call tree as far as it has run, the
+// tasks that wait, and a line with the result or the idle worker's choice.
 
 import { deepest, shapes } from "../draw.ts";
 import type { Run } from "../steal.ts";
@@ -37,21 +37,21 @@ export function sayHtml(r: Run, first: boolean): string {
   const w = r.waiting;
   const waits = r.deques[1 - w].length;
   const had = kept(r, w);
-  const why = first || had === null ? `<b class="ws-t${w}">${NAME[w]}</b> has nothing to do.` : `That kept <b class="ws-t${w}">${NAME[w]}</b> busy for ${plural(had, "tick")}.`;
-  return `${why} ${NAME[1 - w]} has ${plural(waits, "task")} waiting. Which one should ${NAME[w]} take?`;
+  const why = first || had === null ? `<b class="ws-t${w}">${NAME[w]}</b> is idle.` : `That task kept <b class="ws-t${w}">${NAME[w]}</b> busy for ${plural(had, "tick")}.`;
+  return `${why} ${NAME[1 - w]} has ${plural(waits, "task")} waiting. Click the one that ${NAME[w]} should steal.`;
 }
 
 export const countHtml = (r: Run, tick: number): string => `${plural(r.steals.filter((s) => s.tick <= tick).length, "steal")}, tick ${tick}`;
 
 export function render(): string {
-  const r = play([]);
+  const r = play(auto("oldest"));
   const end = (rule: "oldest" | "newest") => {
     const d = play(auto(rule));
     return `<p>Always the ${rule}: ${plural(d.steals.length, "steal")}</p>${treeSvg(d, d.ticks, false)}`;
   };
-  return `<p class="ws-say" data-part="say" aria-live="polite">${sayHtml(r, true)}</p>
+  return `<p class="ws-say" data-part="say" aria-live="polite">${sayHtml(r, false)}</p>
 <div data-part="tree">${treeSvg(r, r.ticks, true)}</div>
-<div class="ws-foot"><span data-part="count">${countHtml(r, r.ticks)}</span><button type="button" name="oldest" disabled>always the oldest</button><button type="button" name="newest" disabled>always the newest</button><button type="button" name="again" disabled>start again</button></div>
+<div class="ws-foot"><span data-part="count">${countHtml(r, r.ticks)}</span><button type="button" name="oldest" disabled>always the oldest</button><button type="button" name="newest" disabled>always the newest</button><button type="button" name="again" disabled>choose each steal</button></div>
 <p class="ws-key"><i class="ws-k0"></i>run by A <i class="ws-k1"></i>run by B <i class="ws-kw"></i>waiting <i class="ws-km"></i>stolen</p>
-<noscript>${end("oldest")}${end("newest")}</noscript>`;
+<noscript>${end("newest")}</noscript>`;
 }
