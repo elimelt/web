@@ -48,7 +48,7 @@ export function chart(open: boolean): string {
     const last = shown(all, open).at(-1)!;
     return text(`pr-name ${open ? "pr-last" : "pr-end"} pr-${key}`, last.passes, last.analogy[0], name);
   }).join("");
-  return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="pr-column" d="M${X(ASK)} 0V${H}"/>${lines}${curves}</svg>${text("pr-name pr-counts", 1, SHORT, "shortened counts, 100 numbers")}${text("pr-name pr-counts", 1, LONG, "full rows of counts")}${names}`;
+  return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="pr-column" d="M${X(ASK)} 0V${H}"/>${lines}${curves}</svg>${text("pr-name pr-counts", 1, SHORT, "shortened counts, 100 numbers")}${text("pr-name pr-counts", 1, LONG, "full rows, PPMI")}${names}`;
 }
 
 export const alt = (open: boolean): string =>

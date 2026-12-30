@@ -9,7 +9,7 @@ here = sys.argv[1]
 load = lambda name: [json.loads(line) for line in open(os.path.join(here, name))]
 runs = load("sweep.jsonl") + load("passes.jsonl")
 counts = load("counts.jsonl")
-SCORES = ("analogy", "ws353", "simlex", "acc_noexcl", "top_is_query")
+SCORES = ("analogy", "semantic", "syntactic", "ws353", "simlex", "acc_noexcl", "top_is_query")
 
 
 def spread(rows):

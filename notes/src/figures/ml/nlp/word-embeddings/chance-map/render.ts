@@ -57,6 +57,15 @@ function edge(top: Entry[], by: By, least: number): string {
   return `${start}L${sx(Y[1] / r)} 0`;
 }
 
+/** The edge's name: over its left end when it is level, before its upper end when it slants. */
+function edgeName(top: Entry[], by: By, least: number): string {
+  if (!top.length) return "";
+  const last = top.at(-1)!;
+  return by === "count"
+    ? `<span class="cm-ten" style="top:${f(py(0.93 * Math.max(least, last.met)))}%">top ten</span>`
+    : `<span class="cm-ten cm-slant" style="left:${f(Math.min(100, px(Y[1] / (0.93 * ratio(last)))))}%">top ten</span>`;
+}
+
 /** Names for as many of the ten as fit, each beside its dot. Boxes are per cent of the map at its narrowest, 330 px. */
 export function labels(top: Entry[]): { word: string; x: number; y: number; side: string; box: number[] }[] {
   const out: { word: string; x: number; y: number; side: string; box: number[] }[] = [];
@@ -88,7 +97,7 @@ export function map(row: Row, s: State): string {
   const names = labels(top)
     .map((l) => `<span class="cm-name cm-${l.side}" style="left:${f(l.x)}%;top:${f(l.y)}%">${esc(l.word)}</span>`)
     .join("");
-  return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="cm-chance" d="M${sx(Y[0])} ${H}L${sx(X[1])} ${sy(X[1])}"/>${dots(row.entries, least)}<path class="cm-edge" d="${edge(top, s.by, least)}"/>${top.map((e) => `<circle class="cm-top" cx="${sx(e.chance)}" cy="${sy(e.met)}" r="3.6"/>`).join("")}</svg>${names}`;
+  return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="cm-chance" d="M${sx(Y[0])} ${H}L${sx(X[1])} ${sy(X[1])}"/>${dots(row.entries, least)}<path class="cm-edge" d="${edge(top, s.by, least)}"/>${top.map((e) => `<circle class="cm-top" cx="${sx(e.chance)}" cy="${sy(e.met)}" r="3.6"/>`).join("")}</svg>${edgeName(top, s.by, least)}${names}`;
 }
 
 export function list(row: Row, s: State): string {
