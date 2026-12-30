@@ -26,7 +26,7 @@ export function why(s: State): string {
   if (!held.map) return "Nothing refers to any of them, so the kernel has freed them all.";
   if (!held.prog) return "Only the map has a file. Its last count can still be read, and nothing adds to it.";
   if (runs && s.how === "netlink") return s.loader ? "lo refers to the program itself, so the loader isn't needed." : "lo refers to the program itself, so no process or file is needed.";
-  if (runs && s.loader) return s.pins.includes("link") ? "The link has two references, the loader's descriptor and the file. Either is enough." : "The loader's descriptors hold all three. When the loader exits, only what a file refers to is kept.";
+  if (runs && s.loader) return s.pins.includes("link") ? "The link has two references, the loader's descriptor and the file. Either is enough." : "The loader's descriptors hold all three. When it exits, an object is kept only if a file holds it, directly or through another object.";
   if (runs) return "/sys/fs/bpf/link holds the link, the link holds the program, and the program holds the map.";
   const by = s.loader ? "the loader" : files.filter((f) => !f.endsWith("map")).join(" and ");
   if (s.off) return `The program is detached and no longer called. It stays loaded because of ${by}.`;
