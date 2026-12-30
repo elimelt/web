@@ -1,16 +1,22 @@
-// How long half of all possible passwords take to try, and what one check
-// costs. The prices are measured (guessing-passwords-experiments/prices.py);
-// everything else is a multiplication.
+// How long graphics cards take to try half of all possible passwords, and what
+// one login costs the server. The server's prices are measured
+// (guessing-passwords-experiments/prices.py), a card's speeds are the round
+// numbers explained in the note, and the rest is multiplication.
 
 import prices from "./prices.json" with { type: "json" };
 
 export type Way = keyof typeof prices;
 export const WAYS: { id: Way; name: string }[] = [
   { id: "sha256", name: "SHA-256, once" },
-  { id: "pbkdf2", name: "PBKDF2" },
-  { id: "scrypt", name: "scrypt" },
   { id: "argon2id", name: "Argon2id" },
+  { id: "scrypt", name: "scrypt" },
+  { id: "pbkdf2", name: "PBKDF2" },
 ];
+
+/** Guesses a second on one graphics card: a plain hash, and any of the slow three at their lowest settings. */
+export const FAST = 1e10;
+export const SLOW = 1e4;
+export const rate = (way: Way): number => (way === "sha256" ? FAST : SLOW);
 
 export interface Choice { id: string; name: string; many: number }
 export const CHOICES: Choice[] = [
@@ -25,20 +31,18 @@ export const CHOICES: Choice[] = [
 export const YEAR = 365.25 * 86400;
 /** The wrong tries in a row after which NIST wants an account closed to guesses. */
 export const TRIES = 100;
-/** Most copies of our core that the figure goes to, as a power of ten. */
-export const MOST = 9;
+/** Most cards that the figure goes to, as a power of ten. */
+export const MOST = 4;
 
+/** What one check costs the server: seconds on one core of ours, and bytes of memory. */
 export const price = (way: Way): { seconds: number; memory: number } => prices[way];
 
-/** Seconds until half of all possibilities have been tried. */
-export const half = (way: Way, many: number, copies: number): number => ((many / 2) * price(way).seconds) / copies;
+/** Seconds until so many cards have tried half of all possibilities. */
+export const half = (way: Way, many: number, cards: number): number => many / 2 / rate(way) / cards;
 
-/** Memory in bytes for one check on each copy at the same time. */
-export const memory = (way: Way, copies: number): number => price(way).memory * copies;
-
-// The axis: powers of ten of seconds, from a tenth of a second.
-const FROM = -1;
-const TO = 18;
+// The axis: powers of ten of seconds, from a tenth of a microsecond.
+const FROM = -7;
+const TO = 20;
 /** Place on the axis from 0 to 1, and which end it lies beyond, if any. */
 export function place(seconds: number): { at: number; off: "" | "left" | "right" } {
   const x = (Math.log10(seconds) - FROM) / (TO - FROM);
@@ -74,7 +78,7 @@ export function bytes(b: number): string {
 /** Seconds of one check, short enough for a button. */
 export const cost = (s: number): string => (s < 1e-3 ? `${+(s * 1e6).toPrecision(2)} µs` : `${+(s * 1e3).toPrecision(2)} ms`);
 
-export const copiesWords = (power: number): string => ["1", "10", "100", "1,000", "10,000", "100,000", "1 million", "10 million", "100 million", "1 billion"][power];
+export const cardsWords = (power: number): string => ["1 graphics card", "10 graphics cards", "100 graphics cards", "1,000 graphics cards", "10,000 graphics cards"][power];
 
 /** The chance that the allowed tries at a login page meet the password: 1 in this many. */
 export const oneIn = (many: number): string => {

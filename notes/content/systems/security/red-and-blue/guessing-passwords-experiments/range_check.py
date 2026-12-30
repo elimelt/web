@@ -14,7 +14,7 @@ def digest(password):
     return hashlib.sha1(password.encode()).hexdigest()
 
 
-# On the service: endings, by how they start.
+# The service keeps endings, by how they start.
 def buckets(leaked):
     by_prefix = defaultdict(set)
     for password in leaked:
@@ -24,10 +24,11 @@ def buckets(leaked):
     return by_prefix
 
 
-# On our server: only the prefix leaves.
 def is_leaked(password, ask):
     d = digest(password)
-    return d[PREFIX:] in ask(d[:PREFIX])
+    start, ending = d[:PREFIX], d[PREFIX:]
+    # Only the start leaves our server.
+    return ending in ask(start)
 
 
 if __name__ == "__main__":

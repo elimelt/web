@@ -1,25 +1,27 @@
 """Storing and checking a password with a slow hash. Run: python3 stored.py > stored.txt"""
 import hashlib
-import hmac
 import os
 
-
-def slow_hash(password, salt, n):
-    return hashlib.scrypt(
-        password.encode(), salt=salt,
-        n=n, r=8, p=1, maxmem=256 * 2**20)
+from cryptography.exceptions import InvalidKey
+from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 
-def store(password, n=2**17):
-    salt = os.urandom(16)
-    # Everything but the password is kept.
-    return n, salt, slow_hash(password, salt, n)
+def store(password):
+    slow = Argon2id(
+        salt=os.urandom(16), length=32,
+        memory_cost=19 * 1024,  # in KiB
+        iterations=2, lanes=1)
+    return slow.derive_phc_encoded(
+        password.encode())
 
 
 def check(password, record):
-    n, salt, kept = record
-    again = slow_hash(password, salt, n)
-    return hmac.compare_digest(kept, again)
+    try:
+        Argon2id.verify_phc_encoded(
+            password.encode(), record)
+    except InvalidKey:
+        return False
+    return True
 
 
 if __name__ == "__main__":
@@ -28,12 +30,16 @@ if __name__ == "__main__":
     print("\nSHA-256, no salt")
     for who in ("dorrit", "ximun"):
         print(f"{who:8}{hashlib.sha256(same.encode()).hexdigest()[:24]}...")
-    print("\nscrypt, own salt each")
+    print("\nArgon2id, own salt each")
     records = {who: store(same) for who in ("dorrit", "ximun")}
-    for who, (n, salt, kept) in records.items():
-        print(f"{who:8}{salt.hex()[:8]}... {kept.hex()[:12]}...")
+    for who, record in records.items():
+        salt, kept = record.split("$")[4:]
+        print(f"{who:8}salt {salt[:6]}  hash {kept[:8]}...")
 
-    old = store(same, n=2**14)
-    assert check(same, old) and all(check(same, r) for r in records.values())
-    assert not check("tin teapots", old) and not check("", old)
-    assert records["dorrit"][2] != records["ximun"][2]
+    assert all(check(same, r) for r in records.values())
+    assert not any(check(p, r) for r in records.values() for p in ("tin teapots", ""))
+    # The settings travel with the record, so one made at another price still checks.
+    other = Argon2id(salt=os.urandom(16), length=32, memory_cost=65536, iterations=3, lanes=4)
+    assert check(same, other.derive_phc_encoded(same.encode()))
+    salts, hashes = zip(*(r.split("$")[4:] for r in records.values()))
+    assert len(set(salts)) == len(set(hashes)) == 2

@@ -1,19 +1,19 @@
 import { define, enable, part } from "#lib/figure.ts";
-import { copiesWords, type Way } from "./model.ts";
+import { cardsWords, type Way } from "./model.ts";
 import { START, footHtml, rowsHtml } from "./render.ts";
 
 define("rb-guess-price", (root) => {
   const s = { ...START };
   const rows = part(root, "rows");
   const foot = part(root, "foot");
-  const copies = part(root, "copies");
+  const cards = part(root, "cards");
   const power = part<HTMLInputElement>(root, "power");
   const ways = [...root.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
   const draw = () => {
     for (const w of ways) w.checked = w.value === s.way;
     power.value = String(s.power);
-    copies.textContent = copiesWords(s.power);
-    power.setAttribute("aria-valuetext", copiesWords(s.power));
+    cards.textContent = cardsWords(s.power);
+    power.setAttribute("aria-valuetext", cardsWords(s.power));
     rows.innerHTML = rowsHtml(s);
     foot.textContent = footHtml(s);
   };
@@ -28,7 +28,7 @@ define("rb-guess-price", (root) => {
   });
   enable(root);
   return {
-    // "scrypt 0" is scrypt against one core, "sha256 6" SHA-256 against a million.
+    // "scrypt 0" is scrypt against one graphics card, "sha256 3" SHA-256 against a thousand.
     apply: (state) => {
       const [way, p] = state.split(" ");
       s.way = way as Way;
