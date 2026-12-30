@@ -152,6 +152,7 @@ for n in (5, 20):
     mse = lambda c: F(2 * v_, c * c) + (F(v_, c) - 1) ** 2
     best = min(range(1, 100), key=mse)
     print(f"n={n}:", ", ".join(f"c={c}: {float(mse(c)):.4f}" for c in (n - 1, n, n + 1, n + 2)), f"best whole c {best}")
+print(f"floor for unbiased estimates of the variance, 1/(n I) with I = 1/(2 sigma^4), n=5: {2 / 5:.4f}")
 sim = rng.normal(size=(1_000_000, 5))
 ss = ((sim - sim.mean(1, keepdims=True)) ** 2).sum(1)
 for c in (4, 5, 6):

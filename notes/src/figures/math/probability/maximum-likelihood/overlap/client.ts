@@ -20,7 +20,7 @@ define("pb-ml-overlap", (root) => {
     bar.toggleAttribute("data-open", v.open);
     const ends = part(root, "ends");
     ends.style.left = `${v.barLeft}%`;
-    ends.textContent = `${v.low} to ${v.high}`;
+    ends.textContent = v.range;
     const peak = part(root, "peak");
     peak.style.left = `${v.peak}%`;
     peak.style.top = `${v.peakTop}%`;

@@ -26,8 +26,7 @@ export interface View {
   barLeft: number;
   barWidth: number;
   open: boolean;
-  low: string;
-  high: string;
+  range: string;
   peak: number;
   peakTop: number;
   peakText: string;
@@ -52,8 +51,7 @@ export function view(both: number): View {
     barLeft: pct(e.low - 0.5),
     barWidth: pct(Math.min(right + 0.5, RIGHT)) - pct(e.low - 0.5),
     open: e.high > RIGHT,
-    low: `${e.low}`,
-    high: e.high === Infinity ? "no end" : count(e.high),
+    range: e.high === Infinity ? `${e.low} and up` : `${e.low} to ${count(e.high)}`,
     peak: pct(middle),
     peakTop: (1 - likelihood(last ?? RIGHT, both)) * 100,
     peakText: last === undefined ? "rises towards 1" : e.best.join(", "),
@@ -81,7 +79,7 @@ export function render(): string {
 <span class="mo-peak" data-part="peak" style="left:${v.peak}%;top:${v.peakTop}%">${v.peakText}</span>
 </div>
 <div class="mo-ticks" aria-hidden="true">${ticks}</div>
-<div class="mo-range" aria-hidden="true"><i data-part="bar" style="left:${v.barLeft}%;width:${v.barWidth}%"></i><span data-part="ends" style="left:${v.barLeft}%">${v.low} to ${v.high}</span></div>
+<div class="mo-range" aria-hidden="true"><i data-part="bar" style="left:${v.barLeft}%;width:${v.barWidth}%"></i><span data-part="ends" style="left:${v.barLeft}%">${v.range}</span></div>
 <p class="mo-key"><i></i>totals that predict this overlap at least 1/7 as well as the best</p>
 <dl class="mo-result" aria-live="polite"><div><dt>Found</dt><dd data-part="found">${v.found}</dd></div><div><dt>Best total</dt><dd data-part="best">${v.best}</dd></div><div><dt>Never found</dt><dd data-part="unseen">${v.unseen}</dd></div></dl>`;
 }
