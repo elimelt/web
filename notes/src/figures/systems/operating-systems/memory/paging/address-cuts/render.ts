@@ -60,7 +60,7 @@ ${Array.from({ length: MOST }, (_, i) => `<span class="ac-read" style="left:${pc
 <span class="ac-label ac-data-label" style="top:${pct(y(data))}">the pages themselves, ${size(data)}</span>
 <span class="ac-label ac-best-label" style="${at(1, BEST[1].cost)}">least possible</span>
 ${BEST.slice(1).map((b, i) => `<i class="ac-dot" style="${at(i + 1, b.cost)}"></i>`).join("")}
-<i class="ac-dot ac-real" style="${at(4, cost(REAL))}"></i><span class="ac-label ac-real-label" style="${at(4, cost(REAL))}">x86-64: 9 9 9 9</span>
+<i class="ac-dot ac-real" style="${at(4, cost(REAL))}"></i><span class="ac-label ac-real-label" style="${at(4, cost(REAL))}">x86-64</span>
 <div data-part="dot">${dotHtml(START)}</div></div>
 <p class="ac-axis">reads to translate one address</p>`;
 }
