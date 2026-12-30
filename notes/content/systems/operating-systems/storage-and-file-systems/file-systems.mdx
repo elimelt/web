@@ -73,7 +73,7 @@ If <Try on="append" do="11011">only the bitmap</Try> is lost, the file is right,
 
 A **journal** makes the five writes take effect together. ext4 writes the text to its final place, and copies of the other changed blocks to a reserved part of the disk. After a flush, it writes the **commit block** and flushes again. The changed blocks go to their real places later.
 
-After a power cut, the kernel copies the blocks before each commit block to their places, and ignores changes without one. The first flush ensures that everything a commit block covers is on the disk before it.<Side>[OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) derives the same protocol from an append. A cut can also lose some of the commit block's eight sectors of 512 bytes. In all 256 combinations only the first sector mattered, because the block uses only its [first 60 bytes](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/journal.rst#commit-block), and recovery [accepts the header alone](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/recovery.c) if the rest of the block doesn't match.</Side>
+After a power cut, the kernel copies the blocks before each commit block to their places, and ignores changes without one. The first flush ensures that everything a commit block covers is on the disk before it.<Side>[OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) derives the same protocol from an append. A disk writes a sector of 512 bytes whole, but a cut can lose some of the commit block's eight. In all 256 combinations only the first sector mattered, because the block uses only its [first 60 bytes](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/journal.rst#commit-block), and recovery [accepts the header alone](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/recovery.c) if the rest of the block doesn't match.</Side>
 
 In the recorded rename with ext4's defaults, <Try on="cut" do="rename before1">just before the flush</Try>, four writes may still be lost, and all 16 combinations leave the old text. (Untick a write to lose it.) <Try on="cut" do="rename commit1">After the commit block</Try>, only that block may be lost, and its arrival switches the whole file from old to new. In every program that doesn't write over the old bytes, `config` changes only at a commit block.
 
@@ -89,9 +89,9 @@ Ordered mode doesn't protect a program that <Try on="cut" do="overwrite-f text -
 
 <Listing id="code" file="file-systems-experiments/save.c" lines="5-27" name="save.c, as recorded" />
 
-<Try on="code" do="18">The first `fsync`</Try> makes the text permanent before the name points to it. Without it, the rename can be committed while the text is still in memory, and a cut then loses both versions. With `auto_da_alloc` off, calling <Try on="cut" do="rename-d-raw saved">only the second</Try> is worse than calling neither: the program waits for the disk to store an empty file.
+<Try on="code" do="18">The first `fsync`</Try> makes the text permanent before the name points to it. Without it, and with `auto_da_alloc` off, the rename can be committed while the text is still in memory, and a cut then loses both versions. In that case, calling <Try on="cut" do="rename-d-raw saved">only the second</Try> is worse than calling neither: the program waits for the disk to store an empty file.
 
-<Try on="code" do="22">The second</Try> makes the rename permanent before `saved` is printed. The new name is a directory entry, and `fsync` on a file [doesn't guarantee](https://man7.org/linux/man-pages/man2/fsync.2.html) that this entry is stored. With <Try on="cut" do="rename-f-raw saved">only the first</Try>, a cut in the first seconds after `saved` leaves the old text. That is acceptable for data such as a cache or a window position.
+<Try on="code" do="22">The second</Try> makes the rename permanent before `saved` is printed. The new name is a directory entry, and `fsync` on a file [doesn't guarantee](https://man7.org/linux/man-pages/man2/fsync.2.html) that this entry is stored. With <Try on="cut" do="rename-f-raw saved">only the first</Try>, a cut in the first seconds after `saved` leaves the old text. That may be acceptable for data such as a cache or a window position.
 
 Each `fsync` here is one commit, with a flush before the commit block and one after:
 
@@ -102,11 +102,11 @@ Each `fsync` here is one commit, with a flush before the commit block and one af
 | the directory | 2 | 40 KiB | 242 µs |
 | both | 4 | 68 KiB | 563 µs |
 
-The times are medians on a virtual disk with fast flushes. The number of flushes is the same on other disks, except those with FUA, a write that is permanent when it returns. There the commit block [goes out that way](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/commit.c) and saves the second flush.
+The times are medians on a virtual disk with fast flushes. The number of flushes doesn't depend on the disk's speed. Some disks support FUA, a write that is permanent when it returns. There the commit block [goes out that way](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/commit.c) and saves the second flush. A disk that [reports no write cache](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage#write-caches-and-flushes) gets no flushes.
 
 On a Mac, `fsync` only hands the data to the drive, which may store it late and [out of order](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html). `fcntl(fd, F_FULLFSYNC)` requests the flush as well.
 
-A failed `fsync` must not be retried. Linux may have [dropped the text by then](/systems/databases/write-ahead-logging-and-recovery#when-fsync-fails), and the next call can report success. `save` therefore returns before the rename, which leaves the old file in place.<Side>After a successful `save`, the name leads to a new file, with the owner and permissions of a new file. Any [other hard link](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview) still leads to the old text.</Side>
+If the first `fsync` fails, it must not be retried. Linux may have [dropped the text by then](/systems/databases/write-ahead-logging-and-recovery#when-fsync-fails), and the next call can report success. `save` therefore returns before the rename, which leaves the old file in place.<Side>After a successful `save`, the name leads to a new file, with the owner and permissions of a new file. Any [other hard link](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview) still leads to the old text.</Side>
 
 <span id="what-ext4-does-for-careless-programs"></span>
 
@@ -120,7 +120,7 @@ The chart shows what `config` would hold after a power cut in the first 50 secon
 
 <AfterSaved />
 
-Even with the option, the new text isn't permanent until the commit about 5 seconds after `saved`. A program that empties the file first can still lose both texts, if <Try on="cut" do="truncate-x gap1">another program calls `fsync`</Try> before the new one is written. All programs share one journal, so a commit for one includes the changes of the others.
+Even with the option, the text of a program that doesn't call `fsync` isn't permanent until the commit about 5 seconds after `saved`. A program that empties the file first can still lose both texts, if <Try on="cut" do="truncate-x gap1">another program calls `fsync`</Try> before the new one is written. All programs share one journal, so a commit for one includes the changes of the others.
 
 In Linux 7.4, Btrfs also [starts writing the text](https://github.com/torvalds/linux/blob/v7.4/fs/btrfs/inode.c) when a rename replaces a file. XFS does it only [when an emptied file is closed](https://github.com/torvalds/linux/blob/v7.4/fs/xfs/xfs_file.c), which doesn't protect a program that renames without `fsync`.
 
@@ -154,14 +154,14 @@ The cost is that a small change rewrites every block on the path to the root, an
 | `DeleteFile` | `unlink` |
 | `MoveFileEx`, replacing | `rename` |
 
-Every `open` makes its own file offset. [Descriptors share one](/systems/operating-systems/kernels-and-processes/handle-tables) only after `dup` or `fork`.
+Every `open` makes its own file offset. [Descriptors share one](/systems/operating-systems/kernels-and-processes/handle-tables) after `dup` or `fork`.
 
 </details>
 
 <details>
 <summary>How the disks were recorded and rebuilt</summary>
 
-`record.py` boots Linux 6.18 in QEMU 8.2 with one small program, `guest.c`, as its first process. QEMU's `blklogwrites` driver logs every write and flush that the guest's ext4 sends to its 62 MiB disk, and the script notes the second each one arrived. The old text is 6,000 letters O, the new text 6,000 letters N.
+`record.py` boots Linux 6.18 in QEMU 8.2 with one small program, `guest.c`, as its first process. QEMU's `blklogwrites` driver logs every write and flush that the guest's ext4 sends to its 62 MiB disk, and the script notes the second each one arrived. The program marks its calls by writing to a spare block of the same disk, and the figure omits these writes. The old text is 6,000 letters O, the new text 6,000 letters N.
 
 `replay.py` puts every write that is followed by a flush on the disk. It tries every combination of the later ones, mounts each with the running kernel (6.18.44) and reads the files. The text is split into 4 KiB blocks. Requests to the journal count as one write in the figure. In two runs they were also split into blocks, and the commit block into 512-byte sectors, with the same results. A drive that reports a flush as done without storing the data isn't covered.
 
