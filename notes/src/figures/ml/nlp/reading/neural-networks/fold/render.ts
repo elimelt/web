@@ -162,7 +162,7 @@ export const live = (us: Units): boolean => INPUTS.some((x) => us.some((u) => su
 
 export function render(us: Units): string {
   return `<div class="nf-pair">
-<div class="nf-panel"><p class="nf-title">Before the layer</p><div data-part="before">${before(us)}</div></div>
+<div class="nf-panel"><p class="nf-title">Before the layer <span class="nf-hint" data-part="hint">Drag a number, or turn an arrow</span></p><div data-part="before">${before(us)}</div></div>
 <div class="nf-panel"><p class="nf-title">After it</p><div data-part="after">${after(us)}</div></div>
 </div>
 <p class="nf-say" data-part="say" aria-live="polite">${say(judge(us).verdict)}</p>

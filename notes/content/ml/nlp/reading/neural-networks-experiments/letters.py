@@ -1,6 +1,6 @@
 """Predict a letter from the three before it: averaged, or side by side.
 
-    python3 letters.py input.txt      # writes letters.json, about 10 minutes
+    python3 letters.py input.txt      # writes letters.json
 
 input.txt is Karpathy's tinyshakespeare, 1,115,394 characters:
 https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt
@@ -18,7 +18,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 torch.set_num_threads(2)
-N, DIM = 3, 16
+N = 3
 
 
 def load(path):
@@ -36,11 +36,11 @@ def windows(ids):
 
 
 class Net(nn.Module):
-    def __init__(self, mode, width, vocab):
+    def __init__(self, mode, width, vocab, dim=16):
         super().__init__()
         self.mode = mode
-        self.emb = nn.Embedding(vocab, DIM)
-        d = DIM * (N if mode == "side by side" else 1)
+        self.emb = nn.Embedding(vocab, dim)
+        d = dim * (N if mode == "side by side" else 1)
         self.f = nn.Linear(d, vocab) if not width else nn.Sequential(
             nn.Linear(d, width), nn.ReLU(), nn.Linear(width, vocab))
 
@@ -49,9 +49,9 @@ class Net(nn.Module):
         return self.f(e.flatten(1) if self.mode == "side by side" else e.mean(1))
 
 
-def fit(mode, width, seed, tr, va, vocab, steps=6000):
+def fit(mode, width, dim, seed, tr, va, vocab, steps=6000):
     torch.manual_seed(seed)
-    net = Net(mode, width, vocab)
+    net = Net(mode, width, vocab, dim)
     opt = torch.optim.Adam(net.parameters(), 2e-3)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
     X, Y = tr
@@ -105,10 +105,12 @@ if __name__ == "__main__":
     for name, key in (("averaged", lambda c: tuple(sorted(c))), ("side by side", tuple)):
         out["tables"][name] = {str(a): round(table(tr, va, V, key, a), 3) for a in (1, 3, 10, 30)}
         print(name, out["tables"][name], flush=True)
-    for mode, width in (("averaged", 0), ("side by side", 0), ("averaged", 128),
-                        ("side by side", 128), ("averaged", 178)):
-        runs = [fit(mode, width, s, tr, va, V) for s in range(3)]
-        out["nets"].append(dict(mode=mode, width=width, numbers=runs[0][0],
+    for mode, width, dim in (
+            ("averaged", 0, 16), ("side by side", 0, 16),
+            ("averaged", 128, 16), ("side by side", 128, 16),
+            ("averaged", 178, 16), ("averaged", 1024, 32)):
+        runs = [fit(mode, width, dim, s, tr, va, V) for s in range(3)]
+        out["nets"].append(dict(mode=mode, width=width, dim=dim, numbers=runs[0][0],
                                 nats=[round(r[1], 3) for r in runs]))
         print(out["nets"][-1], flush=True)
     Path(__file__).with_name("letters.json").write_text(json.dumps(out, indent=1))

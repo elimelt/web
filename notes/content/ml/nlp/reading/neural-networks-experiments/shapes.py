@@ -12,6 +12,7 @@ def softmax(z):
 
 
 def forward(x, W, b, g):
+    # W[0] is unused: l starts at 1
     a = x
     for l in range(1, len(W)):
         a = g[l](W[l] @ a + b[l])
@@ -19,7 +20,7 @@ def forward(x, W, b, g):
 
 
 def forward_batch(X, W, b, g):
-    # one text per row, so each product is transposed
+    # one text per row: transposed
     A = X
     for l in range(1, len(W)):
         A = g[l](A @ W[l].T + b[l])
@@ -29,7 +30,6 @@ def forward_batch(X, W, b, g):
 if __name__ == "__main__":
     n = [300, 100, 3]
     r = np.random.default_rng(0)
-    # index 0 is unused: layers count from 1
     W = [None] + [r.normal(size=(n[l], n[l - 1])) for l in (1, 2)]
     b = [None] + [r.normal(size=n[l]) for l in (1, 2)]
     g = [None, relu, softmax]

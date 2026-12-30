@@ -7,7 +7,7 @@ export interface Run {
   lr: number;
   n: number;
   solved: number;
-  stuck_floors: Record<string, number>;
+  stuck_floors: Record<string, number | undefined>;
 }
 
 const COLS = 100;
@@ -40,7 +40,7 @@ export function cells(from: number, to: number): string {
   return d;
 }
 
-const KEYS = ["learned it (the count at the right)", "stuck, two inputs with different answers on one point", "stuck, three inputs on one point", "stuck, no better than guessing"];
+const KEYS = ["learned it (the count at the right)", "stuck at 0.35: two inputs with different answers on one point", "stuck at 0.48: three inputs on one point", "at 0.69: no better than guessing"];
 
 export function render(runs: Run[]): string {
   const W = COLS * CELL;

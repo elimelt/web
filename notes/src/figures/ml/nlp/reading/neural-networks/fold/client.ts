@@ -91,6 +91,7 @@ define("nn-fold", (root) => {
   });
 
   live();
+  part(root, "hint").classList.add("nf-on");
   return {
     apply(state) {
       if (!STATES[state]) return;

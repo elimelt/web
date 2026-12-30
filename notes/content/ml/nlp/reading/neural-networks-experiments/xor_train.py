@@ -1,12 +1,13 @@
 """Train tiny ReLU networks on XOR from random starts and see which get there.
 
-    python3 xor_train.py            # writes xor.json, about 5 minutes
+    python3 xor_train.py            # writes xor.json
 
 Each run: h hidden ReLU units, one sigmoid output, weights drawn from a
 standard normal, biases 0, full-batch Adam (0.9, 0.999, 1e-8) on the four
 inputs. 1,000 starts per size and seed, trained side by side. For every start
 we also ask, before and after training, whether *some* output line would split
-the classes where the hidden layer puts them.
+the classes where the hidden layer puts them. The last rows put other bends
+in place of ReLU, from the same starts.
 """
 import json
 import sys
@@ -20,8 +21,17 @@ Y = np.array([0, 1, 1, 0.0])
 SIGN = 2 * Y - 1
 
 
-def hidden(W, b):
-    return np.maximum(W @ X.T + b, 0)
+# each bend with its slope
+BENDS = {
+    "relu": (lambda z: np.maximum(z, 0), lambda z: (z > 0) * 1.0),
+    "leaky relu": (lambda z: np.where(z > 0, z, .1 * z),
+                   lambda z: np.where(z > 0, 1, .1)),
+    "tanh": (np.tanh, lambda z: 1 - np.tanh(z) ** 2),
+}
+
+
+def hidden(W, b, bend="relu"):
+    return BENDS[bend][0](W @ X.T + b)
 
 
 def separable(H):
@@ -46,7 +56,8 @@ def floor(H, tol=1e-3):
     return loss
 
 
-def train(h, n, steps, lr, seed):
+def train(h, n, steps, lr, seed, bend="relu"):
+    act, slope = BENDS[bend]
     r = np.random.default_rng([seed, h])
     P = [r.standard_normal((n, h, 2)), np.zeros((n, h, 1)),
          r.standard_normal((n, 1, h)), np.zeros((n, 1, 1))]
@@ -56,10 +67,10 @@ def train(h, n, steps, lr, seed):
     for t in range(1, steps + 1):
         W, b, u, c = P
         z = W @ X.T + b
-        H = np.maximum(z, 0)
+        H = act(z)
         s = u @ H + c
         e = (1 / (1 + np.exp(-s)) - Y) / 4
-        D = (u.transpose(0, 2, 1) @ e) * (z > 0)
+        D = (u.transpose(0, 2, 1) @ e) * slope(z)
         G = [D @ X, D.sum(2, keepdims=True),
              e @ H.transpose(0, 2, 1), e.sum(2, keepdims=True)]
         for i in range(4):
@@ -70,21 +81,21 @@ def train(h, n, steps, lr, seed):
     return start, P
 
 
-def summary(h, seed, n=1000, steps=5000, lr=.02, check=True):
-    start, P = train(h, n, steps, lr, seed)
+def summary(h, seed, n=1000, steps=5000, lr=.02, bend="relu", check=True):
+    start, P = train(h, n, steps, lr, seed, bend)
     W, b, u, c = P
-    s = (u @ hidden(W, b) + c)[:, 0]
+    s = (u @ hidden(W, b, bend) + c)[:, 0]
     right = ((s > 0) == (Y > 0)).sum(1)
     loss = np.logaddexp(0, -SIGN * s).mean(1)
-    out = dict(h=h, seed=seed, steps=steps, lr=lr, n=n,
+    out = dict(h=h, seed=seed, bend=bend, steps=steps, lr=lr, n=n,
                solved=int((right == 4).sum()),
                right=np.bincount(right, minlength=5).tolist(),
                solved_loss_max=round(float(loss[right == 4].max()), 4))
     vals, k = np.unique(np.round(loss[right < 4], 2), return_counts=True)
     out["stuck_loss"] = {str(a): int(q) for a, q in zip(vals, k) if q > 4}
     if check:
-        H0 = hidden(start[0], start[1])
-        H1 = hidden(W, b)
+        H0 = hidden(start[0], start[1], bend)
+        H1 = hidden(W, b, bend)
         before = np.array([separable(H) for H in H0])
         after = np.array([separable(H) for H in H1])
         ok = right == 4
@@ -110,4 +121,8 @@ if __name__ == "__main__":
     for lr, steps in ((.002, 5000), (.02, 50000), (.1, 5000)):
         rows.append(summary(2, 0, steps=steps, lr=lr)[0])
         print(rows[-1], flush=True)
+    for bend in ("tanh", "leaky relu"):
+        for seed in (0, 1, 2):
+            rows.append(summary(2, seed, bend=bend)[0])
+            print(rows[-1], flush=True)
     Path(__file__).with_name("xor.json").write_text(json.dumps(rows, indent=1))
