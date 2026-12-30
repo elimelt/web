@@ -64,6 +64,7 @@ for cfg in "1 1" "2 1" "2 2" "4 1"; do
 done
 
 # ---------- worked trace, both simulators ----------
+: > "$OUT/trace_check.txt"
 iverilog -g2012 -o "$B/part.vvp" $RTL tb/tb_partition.sv 2> /dev/null
 verilator $VFLAGS --top-module tb_partition -Mdir "$B/v_part" $RTL tb/tb_partition.sv > /dev/null 2>&1
 for t in "1 0 2" "2 0 2" "3 1 3"; do

@@ -4,8 +4,9 @@
 //   bench shape N SEEDS P      structure: skip-list height and level counts,
 //                              mean and largest search cost over every key,
 //                              treap mean depth and height, for SEEDS seeds
-//   bench nodes N SEEDS P      skip list: mean number of distinct nodes whose
-//                              key a search reads, against its comparisons
+//   bench nodes N SEEDS P      skip list: mean number of times a search turns to
+//                              another node than the one it read last
+//                              (more than the distinct nodes, see below)
 //   bench time N P ORDER        build and lookup time (ns per operation, median
 //                              of 3) for each structure; ORDER is "hash" or
 //                              "sorted" (keys inserted in increasing order)
@@ -64,8 +65,11 @@ struct Skip {
     cmps++;
     return x && x->key == k;
   }
-  // Counts the distinct nodes whose key the search reads: a level-ending
+  // Counts the reads of a node other than the last one read: a level-ending
   // comparison and the first comparison one level down often read the same node.
+  // A node that ends a level is counted again when the search first moves and
+  // then stops at it, so this is more than the number of distinct nodes, which
+  // search_counts.py computes.
   uint64_t nodesRead(uint64_t k) const {
     const SNode *x = head, *last = nullptr; uint64_t n = 0;
     for (int i = level - 1; i >= 0; i--) {

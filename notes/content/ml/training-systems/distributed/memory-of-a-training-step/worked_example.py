@@ -65,7 +65,8 @@ def main():
     for gamma, name in ((4, "FP32 main gradients"), (2, "BF16 gradients")):
         sbstar = gamma * P_l / (alpha * h)
         out[f"crossover_tokens_{gamma}"] = sbstar
-        print(f"backward-start peak needs s*b > {sbstar:,.0f} tokens with {name} (alpha = {alpha:.2f} bytes per sbh)")
+        # Not where the peak moves: see crossover.py.
+        print(f"the backward pass shrinks memory layer by layer from s*b = {sbstar:,.0f} tokens with {name} (alpha = {alpha:.2f} bytes per sbh)")
     return out
 
 
