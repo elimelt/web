@@ -1,16 +1,16 @@
 // Browser side: a slider for the time between saves. Every setting tried
-// leaves its dot, so the reader draws the curve.
+// leaves its dot.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
-import { COSTS, EVERY, shares, young } from "./model.ts";
-import { FAILS, START, curveSvg, dotsHtml, namesHtml, place, sharesHtml, span, stripHtml } from "./render.ts";
+import { COSTS, EVERY, shares } from "./model.ts";
+import { FAILS, START, SUM_OFF, SUM_ON, curveSvg, dotsHtml, namesHtml, sharesHtml, span, stripHtml, youngAt, youngText } from "./render.ts";
 
 define("training-saves", (root) => {
   const slider = part<HTMLInputElement>(root, "step");
   const all = part<HTMLButtonElement>(root, "all");
   const radios = [...root.querySelectorAll<HTMLInputElement>('[type="radio"]')];
   let tried: number[] = [START.step];
-  let curve = false;
+  let curve = true;
 
   const draw = eachFrame(() => {
     const cost = Number(radios.find((r) => r.checked)!.value);
@@ -22,11 +22,10 @@ define("training-saves", (root) => {
     part(root, "curve").innerHTML = curveSvg(cost, curve);
     part(root, "names").innerHTML = namesHtml(cost);
     const mark = part(root, "young");
-    const best = young(COSTS[cost]);
     mark.hidden = !curve;
-    mark.textContent = `Young: ${best < 10 ? best.toFixed(1) : Math.round(best)} min`;
-    mark.style.left = `${(100 * place(best)) / (EVERY.length - 1)}%`;
-    all.textContent = curve ? "hide the sum" : "show the sum of the two lines";
+    mark.textContent = youngText(cost);
+    mark.style.left = `${youngAt(cost)}%`;
+    all.textContent = curve ? SUM_ON : SUM_OFF;
     part(root, "shares").innerHTML = sharesHtml(shares(EVERY[step], COSTS[cost], FAILS));
     part(root, "strip").innerHTML = stripHtml(EVERY[step], COSTS[cost]);
   });

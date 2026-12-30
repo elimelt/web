@@ -1,9 +1,10 @@
 // The share of 54 days lost at each setting tried, and the first day drawn out.
+// Opens at the setting that loses least, with the total loss drawn.
 
 import { COSTS, EVERY, expected, expectedParts, failures, replay, shares, young, type Shares } from "./model.ts";
 
 export const FAILS = failures(4);
-export const START = { step: EVERY.indexOf(240), cost: 1 };
+export const START = { step: EVERY.indexOf(19), cost: 1 };
 const ROW = 240; // minutes in a row of the strip
 const ROWS = 6;
 const pct = (x: number): string => `${(100 * x).toFixed(x < 0.0995 ? 1 : 0)}%`;
@@ -53,12 +54,22 @@ export function curveSvg(cost: number, sum: boolean): string {
   return `${parts}<line x1="${x}" x2="${x}" y1="0" y2="100"/>${line("ts-l-sum", (e) => expected(e, c))}`;
 }
 
+/** The mark at Young's interval: its words and its place in percent. */
+export function youngText(cost: number): string {
+  const best = young(COSTS[cost]);
+  return `Young: ${best < 10 ? best.toFixed(1) : Math.round(best)} min`;
+}
+export const youngAt = (cost: number): string => at(place(young(COSTS[cost])));
+
+export const SUM_ON = "hide the total";
+export const SUM_OFF = "show the total";
+
 /** Names on the two lines, each on the side away from the other curve. */
 export function namesHtml(cost: number): string {
   // Below the falling line, where it leaves room.
   const under = 100 * expectedParts(EVERY[3], COSTS[cost]).save;
   const save = under > 12 ? `<span class="ts-n-save" style="bottom:${(under / 2 - 3).toFixed(1)}%">saving</span>` : "";
-  return `${save}<span class="ts-n-lost">done again</span>`;
+  return `${save}<span class="ts-n-lost">repeated work</span>`;
 }
 
 export function stripHtml(every: number, cost: number): string {
@@ -83,7 +94,7 @@ export function stripHtml(every: number, cost: number): string {
 }
 
 export function sharesHtml(s: Shares): string {
-  return `<span><i class="ts-kept"></i>kept ${pct(s.kept)}</span><span><i class="ts-save"></i>saving ${pct(s.save)}</span><span><i class="ts-lost"></i>done again ${pct(s.lost)}</span><span><i class="ts-stop"></i>interruption</span>`;
+  return `<span><i class="ts-kept"></i>kept ${pct(s.kept)}</span><span><i class="ts-save"></i>saving ${pct(s.save)}</span><span><i class="ts-lost"></i>repeated work ${pct(s.lost)}</span><span><i class="ts-stop"></i>interruption</span>`;
 }
 
 const TICKS: [number, string][] = [[2, "2 min"], [10, "10 min"], [60, "1 h"], [240, "4 h"], [480, "8 h"]];
@@ -95,11 +106,11 @@ export function render(): string {
   const ticks = TICKS.map(([m, t]) => `<span style="left:${at(EVERY.indexOf(m))}%">${t}</span>`).join("");
   const costs = COSTS.map((c, i) => `<label><input type="radio" name="training-saves-cost" value="${i}"${i === cost ? " checked" : ""} disabled> ${costText(c)}</label>`).join("");
   return `<fieldset class="ts-costs"><legend>A save stops the GPUs for</legend><div>${costs}</div></fieldset>
-<p class="ts-set"><span>Save every <output data-part="every">${span(every)}</output></span><button type="button" data-part="all" disabled>show the sum of the two lines</button></p>
-<div class="ts-plot"><span class="ts-y" style="bottom:100%">100% of the time lost</span><span class="ts-y ts-half" style="bottom:50%">50%</span><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-part="curve">${curveSvg(cost, false)}</svg><div data-part="names" aria-hidden="true">${namesHtml(cost)}</div><div data-part="dots">${dotsHtml([], step, cost)}</div><em data-part="young" hidden></em></div>
+<p class="ts-set"><span>Save every <output data-part="every">${span(every)}</output></span><button type="button" data-part="all" disabled>${SUM_ON}</button></p>
+<div class="ts-plot"><span class="ts-y" style="bottom:100%">100% of the time lost</span><span class="ts-y ts-half" style="bottom:50%">50%</span><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-part="curve">${curveSvg(cost, true)}</svg><div data-part="names" aria-hidden="true">${namesHtml(cost)}</div><div data-part="dots">${dotsHtml([], step, cost)}</div><em data-part="young" style="left:${youngAt(cost)}%">${youngText(cost)}</em></div>
 <input class="ts-every" type="range" name="step" min="0" max="${EVERY.length - 1}" step="1" value="${step}" aria-label="Time between saves" aria-valuetext="${span(every)}" disabled>
 <div class="ts-ticks" aria-hidden="true">${ticks}</div>
 <p class="ts-shares" data-part="shares" aria-live="polite">${sharesHtml(s)}</p>
 <div class="ts-strip" data-part="strip" aria-hidden="true">${stripHtml(every, COSTS[cost])}</div>
-<p class="ts-note">A simulation: 419 interruptions at random moments in 54 days. The lines are what to expect at each setting, the dot is this run. Below: its first day, four hours to a row. Restarting is taken to be instant.</p>`;
+<p class="ts-note">Simulated with 419 interruptions at random moments in 54 days. The lines are expected values, and the dot is the simulated run. The strip shows its first day, four hours to a row. Restarts take no time.</p>`;
 }
