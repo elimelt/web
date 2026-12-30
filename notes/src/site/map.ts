@@ -1,7 +1,8 @@
 // The map of the notes: a place for every note, worked out from what the notes
 // link to when the site is built. Notes that link to each other lie close, and
 // the notes of one section lie together, so a section is a region with a border.
-// The same notes always give the same map: nothing here is random.
+// The same notes always give the same map: nothing here is random, and new notes
+// leave the others about where they were.
 import { corpus, resolve, type Note } from "./corpus.ts";
 import { hue, linksOf, shortName, tree, type Branch } from "./site.ts";
 
@@ -50,10 +51,10 @@ export function notesMap(): NotesMap {
 }
 
 function build(): NotesMap {
-  const order = new Map<string, number>(), short = new Map<string, string>();
-  const walk = (list: Branch[]) => list.forEach((b) => (order.set(b.url, order.size), short.set(b.url, b.title), walk(b.children)));
+  const short = new Map<string, string>();
+  const walk = (list: Branch[]) => list.forEach((b) => (short.set(b.url, b.title), walk(b.children)));
   walk(tree());
-  const notes = corpus().notes.filter(isNote).sort((a, b) => order.get(`/${a.slug}`)! - order.get(`/${b.slug}`)!);
+  const notes = corpus().notes.filter(isNote);
   const at = new Map(notes.map((n, i) => [`/${n.slug}`, i]));
   const links: [number, number][] = [];
   const linked = noteLinks();
@@ -62,7 +63,6 @@ function build(): NotesMap {
   const degree = notes.map(() => 0);
   for (const [a, b] of pairs) degree[a]++, degree[b]++;
 
-  // Regions, in the order of the tree.
   const regions = regionsOf(linked);
   const names = [...new Set(notes.map((n) => regions.get(`/${n.slug}`)!))];
   const region = notes.map((n) => names.indexOf(regions.get(`/${n.slug}`)!));
@@ -91,6 +91,25 @@ const mean = (a: number[]): number => a.reduce((s, v) => s + v, 0) / a.length;
 const radius = (degree: number): number => Math.round((3 + 0.95 * Math.sqrt(degree)) * 10) / 10;
 const room = (count: number): number => 36 + 21.5 * Math.sqrt(count);
 
+/**
+ * Where each region lay when the map was made, from its links at the time. The
+ * map grows from here, so a reader finds a place again after new notes have come.
+ * A region that isn't listed finds its own place; one that is gone does no harm.
+ */
+const ANCHORS: Record<string, [number, number] | undefined> = {
+  "algorithms/design-techniques": [302, 145], "algorithms/foundations": [425, 221], "algorithms/graphs": [152, 180],
+  "algorithms/optimization": [279, 278], "algorithms/practice": [155, 334], "algorithms/probabilistic": [-5, 279],
+  "hardware/computer-architecture": [2, 76], "hardware/digital-design": [-182, 355], "hardware/signal-conditioning": [-154, 168],
+  "math/linear-algebra": [-324, 235], "math/optimization": [-272, 86], "math/probability": [-320, -17],
+  "ml/deep-learning": [-432, 93], "ml/gpu-programming": [-451, -75], "ml/nlp": [-623, 108],
+  "ml/recommender-systems": [-637, -98], "ml/serving-systems": [-491, -273], "ml/training-systems": [-295, -171],
+  "reference/cheatsheets": [-161, -24], "reference/slides": [-195, -303], "software/java": [-127, -185],
+  "systems/databases": [18, -116], "systems/distributed-systems": [2, -360], "systems/kubernetes": [185, -216],
+  "systems/networks": [306, -431], "systems/operating-systems": [656, -283], "systems/performance": [211, -15],
+  "systems/research": [624, -7], "systems/scheduling": [398, -167], "systems/security": [421, 42],
+  "thoughts/recipe": [534, 140],
+};
+
 /** Regions as discs that pull on each other as hard as their notes are linked. */
 function placeRegions(names: string[], members: number[][], pairs: [number, number][], region: number[]): Body[] {
   const pull = names.map(() => names.map(() => 0));
@@ -98,36 +117,33 @@ function placeRegions(names: string[], members: number[][], pairs: [number, numb
   const subject = names.map((n) => n.split("/")[0]);
   const size = members.map((m) => room(m.length));
   const total = pull.map((row) => row.reduce((s, v) => s + v, 0));
-  let best: Body[] = [], least = Infinity;
-  // From a few starts, the one with the shortest links.
-  for (let start = 0; start < 24; start++) {
-    const bodies = names.map((_, i) => {
-      const angle = (2 * Math.PI * ((i * (start % 2 ? 1 : 7) + start) % names.length)) / names.length;
-      return { x: 520 * Math.cos(angle), y: 380 * Math.sin(angle), vx: 0, vy: 0 };
-    });
-    for (let step = 0; step < 500; step++) {
-      const heat = 1 - step / 500;
-      for (let i = 0; i < bodies.length; i++) {
-        for (let j = i + 1; j < bodies.length; j++) {
-          const a = bodies[i], b = bodies[j];
-          const dx = b.x - a.x || 0.01, dy = b.y - a.y || 0.01, d = Math.hypot(dx, dy);
-          const near = size[i] + size[j] + 4;
-          const w = pull[i][j] / Math.sqrt((total[i] + 4) * (total[j] + 4)) + (subject[i] === subject[j] ? 0.12 : 0);
-          let f = w * (d - near) * 0.05 * heat;
-          if (d < near) f = (d - near) * 0.35;
-          a.vx += (f * dx) / d, a.vy += (f * dy) / d, b.vx -= (f * dx) / d, b.vy -= (f * dy) / d;
-        }
-        // A little wider than tall, as most windows are.
-        bodies[i].vx -= bodies[i].x * 0.005;
-        bodies[i].vy -= bodies[i].y * 0.016;
+  // A new region starts where the ones it is linked with lie.
+  const known = names.map((n) => ANCHORS[n.slice(0, -1)]);
+  const bodies = names.map((_, i): Body => {
+    const near = names.flatMap((_n, j) => (known[j] && (pull[i][j] || subject[i] === subject[j]) ? [j] : []));
+    const weight = (j: number) => pull[i][j] + (subject[i] === subject[j] ? 3 : 0);
+    const all = near.reduce((s, j) => s + weight(j), 0) || 1;
+    const [x, y] = known[i] ?? [0, 1].map((k) => near.reduce((s, j) => s + known[j]![k] * weight(j), 0) / all + i / 7);
+    return { x, y, vx: 0, vy: 0 };
+  });
+  for (let step = 0; step < 300; step++) {
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) {
+        const a = bodies[i], b = bodies[j];
+        const dx = b.x - a.x || 0.01, dy = b.y - a.y || 0.01, d = Math.hypot(dx, dy);
+        const near = size[i] + size[j] + 4;
+        const w = pull[i][j] / Math.sqrt((total[i] + 4) * (total[j] + 4)) + (subject[i] === subject[j] ? 0.12 : 0);
+        const f = d < near ? (d - near) * 0.35 : w * (d - near) * 0.01 * (1 - step / 300);
+        a.vx += (f * dx) / d, a.vy += (f * dy) / d, b.vx -= (f * dx) / d, b.vy -= (f * dy) / d;
       }
-      for (const b of bodies) (b.x += b.vx), (b.y += b.vy), (b.vx *= 0.55), (b.vy *= 0.55);
+      // Back towards where it was, so that a new note moves its neighbours and not the map.
+      const home = known[i] ?? [bodies[i].x * 0.98, bodies[i].y * 0.96];
+      bodies[i].vx += (home[0] - bodies[i].x) * 0.05;
+      bodies[i].vy += (home[1] - bodies[i].y) * 0.05;
     }
-    let cost = 0;
-    for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) cost += (pull[i][j] + (subject[i] === subject[j] ? 3 : 0)) * Math.hypot(bodies[i].x - bodies[j].x, bodies[i].y - bodies[j].y);
-    if (cost < least) (least = cost), (best = bodies);
+    for (const b of bodies) (b.x += b.vx), (b.y += b.vy), (b.vx *= 0.55), (b.vy *= 0.55);
   }
-  return best;
+  return bodies;
 }
 
 /** Notes inside their regions: links pull, everything else pushes apart. */
