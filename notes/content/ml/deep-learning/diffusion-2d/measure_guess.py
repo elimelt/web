@@ -1,6 +1,7 @@
 """The measurements behind the note that aren't in diffusion2d.py.
 
     python3 measure_guess.py steps      # exact averages against the trained networks, by number of steps
+    python3 measure_guess.py placed     # the same walks with the noise levels put elsewhere
     python3 measure_guess.py swap       # three steps: which guess ruins the sample?
     python3 measure_guess.py copies     # how far samples are from the nearest training point
     python3 measure_guess.py error      # the network's error against the exact average, by noise level
@@ -111,6 +112,32 @@ def steps():
     return out
 
 
+def placed():
+    """Does the number of steps decide the sample, or the levels they stop at?
+    Each level is the nearest of the 1,000 that the networks were trained at."""
+    near = lambda s: float(SIGMAS[np.argmin(np.abs(np.log(SIGMAS / s)))])
+    plans = {f"{k} even in t": levels(k) for k in (3, 5, 10)}
+    plans |= {"157, 1, 0.3": [near(s) for s in (157.4, 1, 0.3)], "20, 1, 0.3": [near(s) for s in (20, 1, 0.3)]}
+
+    def score(x):
+        d2 = ((x[:, None] - CORNERS) ** 2).sum(-1)
+        crowd = np.bincount(d2.argmin(1), minlength=8) / len(x)
+        return {"within 0.3 of a centre": float((d2.min(1) < 0.09).mean()), "fullest": float(crowd.max()), "emptiest": float(crowd.min())}
+
+    def summary(xs):
+        rows = [score(x) for x in xs]
+        return {key: stat([r[key] for r in rows]) for key in rows[0]}
+
+    nets = networks("eight")
+    out = {"networks": len(nets), "real": summary([d.dataset("eight", N, s) for s in (900, 901, 902)])}
+    for name, at in plans.items():
+        out[name] = {"sigmas": [round(s, 2) for s in at]}
+        for label, guesses in {"endless": [endless(CORNERS, WIDTH)] * 3, "network": nets}.items():
+            out[name][label] = summary([walk(guesses[i // 2], at, N, np.random.default_rng(s)) for i, s in enumerate(STARTS[: 2 * len(guesses)])])
+        print(name, out[name], flush=True)
+    return out
+
+
 def swap():
     """All eight ways to let the network (N) or the exact average (E) make the three guesses."""
     test = d.dataset("eight", N, 900)
@@ -181,6 +208,6 @@ def guidance():
 if __name__ == "__main__":
     path = HERE / "guess-results.json"
     for name in sys.argv[1:]:
-        result = {"steps": steps, "swap": swap, "copies": copies, "error": error, "guidance": guidance}[name]()
+        result = {"steps": steps, "placed": placed, "swap": swap, "copies": copies, "error": error, "guidance": guidance}[name]()
         saved = json.loads(path.read_text()) if path.exists() else {}
         path.write_text(json.dumps({**saved, name: result}, indent=1))

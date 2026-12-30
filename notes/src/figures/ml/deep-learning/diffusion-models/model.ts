@@ -50,6 +50,13 @@ export function levels(k: number): number[] {
   return Array.from({ length: k }, (_, i) => SIGMAS[even(i === k - 1 ? 0 : T - 1 - (i * (T - 1)) / (k - 1))]);
 }
 
+/** Which of the 1,000 levels is nearest, by ratio. */
+export function nearest(sigma: number): number {
+  let best = 0;
+  for (let t = 1; t < T; t++) if (Math.abs(Math.log(SIGMAS[t] / sigma)) < Math.abs(Math.log(SIGMAS[best] / sigma))) best = t;
+  return best;
+}
+
 /** How likely each data point is to be the origin of one noisy point; the shares sum to 1. */
 export function shares(x: number, y: number, sigma: number, data: Points, width = 0): Float64Array {
   const n = data.length / 2;
@@ -90,6 +97,16 @@ export function average(data: Points, width = 0): Guess {
 /** The eight clusters of the note, scaled to unit variance. */
 export const WIDTH = 0.1 / Math.sqrt(2.01);
 export const CORNERS: Points = Float64Array.from({ length: 16 }, (_, i) => (2 / Math.sqrt(2.01)) * (i % 2 ? Math.sin : Math.cos)((Math.PI / 4) * (i >> 1)));
+
+/** How many points are within 0.3 of each cluster's centre; practically all of the data is. */
+export function landed(x: Points): number[] {
+  const out = Array<number>(8).fill(0);
+  for (let i = 0; i < x.length; i += 2) {
+    const c = corner(x[i], x[i + 1]);
+    if (Math.hypot(x[i] - CORNERS[2 * c], x[i + 1] - CORNERS[2 * c + 1]) < 0.3) out[c]++;
+  }
+  return out;
+}
 
 /** One step: towards the guess by the share of the noise that goes. */
 export function step(noisy: Points, clean: Points, now: number, then: number): Points {

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CORNERS, SIGMAS, WIDTH, average, corner, flat, gaussians, guided, levels, network, noise, predictNoise, radius, shares, walk } from "./model.ts";
+import { WHO, along, ends, levelAt, plan } from "./steps/render.ts";
+import { CORNERS, SIGMAS, WIDTH, average, corner, flat, gaussians, guided, landed, levels, nearest, network, noise, predictNoise, radius, shares, walk } from "./model.ts";
 
 const dir = new URL("../../../../../content/ml/deep-learning/diffusion-2d/", import.meta.url);
 const json = (name: string) => JSON.parse(readFileSync(new URL(name, dir), "utf8"));
@@ -94,12 +95,6 @@ print(json.dumps(walk(lambda x, s: best_guess(x, s, data), q["sigmas"], len(star
 
 test("what the text says about the figures", () => {
   const start = noise(300, 1);
-  const exact = average(CORNERS, WIDTH);
-  const net = network(json("weights-eight.json"));
-  const end = (g: typeof exact, k: number) => radius(walk(g, levels(k), start).states.at(-1)!);
-  assert.ok(end(exact, 1) < 0.02 && end(net, 1) > 2.5);
-  assert.ok(end(exact, 3) < 0.5 && end(net, 3) < 0.65);
-  assert.ok(end(exact, 20) > 1.35 && end(net, 20) > 1.35);
   const all = flat(json("points-eight.json").points);
   const wanted = all.filter((_, i) => [1, 2, 3].includes(corner(all[i & ~1], all[i | 1])));
   const middle = (w: number) => {
@@ -108,4 +103,62 @@ test("what the text says about the figures", () => {
   };
   console.log("share in the middle cluster", middle(0), middle(1), middle(3));
   assert.ok(middle(0) < 0.42 && middle(3) > 0.65);
+});
+
+test("the counts the text gives for walks that stop at chosen levels", () => {
+  const counts = (text: string) => ends(plan(text)).map(landed);
+  const total = (c: number[]) => c.reduce((a, b) => a + b);
+  assert.deepEqual(counts("even 3").map(total), [0, 0]);
+  assert.equal(total(counts("even 10")[0]), 211);
+  const [exact, net] = counts("157 1 0.3");
+  assert.deepEqual([total(exact), Math.min(...exact), Math.max(...exact)], [218, 23, 37]);
+  assert.deepEqual([Math.min(...net), Math.max(...net)], [10, 56]);
+  const [, later] = counts("20 1 0.3");
+  assert.deepEqual([Math.min(...later), Math.max(...later)], [21, 42]);
+});
+
+test("the network's first guess alone crowds the samples", () => {
+  const [[, exact], [, net]] = WHO;
+  const sigmas = plan("157 1 0.3").map((t) => SIGMAS[t]);
+  const spread = (first: typeof exact, later: typeof exact, seed: number) => {
+    const c = landed(walk((x, s) => (s > 100 ? first : later)(x, s), sigmas, noise(300, seed)).states.at(-1)!);
+    return Math.max(...c) - Math.min(...c);
+  };
+  for (const seed of [1, 2, 3]) assert.ok(spread(net, exact, seed) > 1.5 * spread(exact, net, seed));
+  const off = (sigma: number) => {
+    const s = SIGMAS[nearest(sigma)];
+    const x = noise(300, 1, s);
+    const e = exact(x, s);
+    return radius(net(x, s).map((v, i) => v - e[i]));
+  };
+  assert.ok(Math.abs(off(157.4) - 3) < 0.1 && Math.abs(off(20) - 0.15) < 0.01);
+});
+
+test("a level keeps its place on the axis", () => {
+  for (const t of [0, 40, 270, 600, 999]) assert.equal(levelAt(along(SIGMAS[t])), t);
+});
+
+test("flow matching's step is this note's step", () => {
+  // Euler on the exact velocity, noise - clean, against the walk at sigma = t / (1 - t).
+  const [[, exact]] = WHO;
+  const ts = [0.99, 2 / 3, 1 / 3, 0];
+  let z = noise(50, 4, 1);
+  const run = walk(exact, ts.slice(0, 3).map((t) => t / (1 - t)), z.map((v) => v / (1 - ts[0])));
+  for (let i = 0; i < 3; i++) {
+    const [t, then] = [ts[i], ts[i + 1]];
+    const clean = exact(z.map((v) => v / (1 - t)), t / (1 - t));
+    z = z.map((v, j) => v + (then - t) * ((v - (1 - t) * clean[j]) / t - clean[j]));
+  }
+  near(z, run.states.at(-1)!, 1e-9);
+});
+
+test("the table of placements is the stored result", () => {
+  const { placed } = json("guess-results.json");
+  const page = readFileSync(new URL("../diffusion-models.mdx", dir), "utf8");
+  const percent = (v: { mean: number }) => Math.round(100 * v.mean);
+  const cell = (r: Record<string, { mean: number }>) => `${percent(r["within 0.3 of a centre"])}%, ${percent(r.emptiest)} to ${percent(r.fullest)}%`;
+  for (const [name, key] of [["3 even", "3 even in t"], ["10 even", "10 even in t"], ["157, 1, 0.3", "157, 1, 0.3"], ["20, 1, 0.3", "20, 1, 0.3"]]) {
+    const row = `| ${name} | ${cell(placed[key].endless)} | ${cell(placed[key].network)} |`;
+    assert.ok(page.includes(row), row);
+  }
 });
