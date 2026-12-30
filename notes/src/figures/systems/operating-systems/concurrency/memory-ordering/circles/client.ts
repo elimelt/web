@@ -3,7 +3,7 @@ import { MACHINES, PAIRS, parse, type State } from "./model.ts";
 import { START, machinesHtml, programHtml, ringSvg, tabsHtml, verdictText } from "./render.ts";
 
 define("memory-circles", (root) => {
-  let state: State = START;
+  let state: State = root.dataset.start ? parse(root.dataset.start, START) : START;
   const tabs = part(root, "tabs");
   const machines = part(root, "machines");
   const box = (p: string) => part<HTMLInputElement>(root, p);

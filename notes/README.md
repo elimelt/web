@@ -100,6 +100,19 @@ Notes that aren't rewritten yet use figures of the old site, in
 `quartz-site/plugins/mdx/src/components/`. They run unchanged through
 `scripts/legacy.mjs`; new figures don't go there.
 
+## Getting around
+
+The tree beside each page, the small graph on it and the map at `/graph/` are
+worked out from the notes on every build. There is no list to keep.
+
+- **Tree** (`src/site/site.ts`): folders and notes come in the order in which the
+  folder's `index` links them, then by address. Folders numbered by name
+  (`0-foundation`) keep that order. A folder without an `index` and with one note
+  in it gives way to the note.
+- **Map** (`src/site/map.ts`): a region for each `subject/section`, with notes that
+  link to each other placed close together. `src/client/atlas.ts` draws it.
+- **Colours**: `ARC` in `site.ts` gives each subject its stretch of the colour circle.
+
 ## Notebooks
 
 A link to a notebook in a paragraph of its own shows the notebook in the note,

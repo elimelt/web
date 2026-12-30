@@ -17,7 +17,7 @@ I = np.zeros((len(pairs), Li), np.int64); M = np.zeros_like(I, bool); Tg = np.ze
 for k, (a, b) in enumerate(pairs):
     I[k, :len(a)] = a; M[k, :len(a)] = True; Tg[k, :len(b)] = b; TM[k, :len(b)] = True
 CK = sys.argv[1] if len(sys.argv) > 1 else "ck/e8"
-for act, sc in [("relu", False)]:
+for act, sc in [("relu", False), ("relu", True)]:  # the second is wrong on purpose
     m = Switch(CK, act=act, scale_attn=sc, expert_dtype=np.float16)  # fp16 experts: e64 encoder+decoder fit in 15 GB
     enc = m.encode(I, M)
     din = np.concatenate([np.zeros((len(Tg), 1), np.int64), Tg[:, :-1]], 1)

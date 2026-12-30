@@ -89,17 +89,3 @@ document.querySelector<HTMLButtonElement>("[data-copy-note]")?.addEventListener(
   }
   setTimeout(() => (button.textContent = words), 1800);
 });
-
-// Which heading the reader is under.
-const toc = [...document.querySelectorAll<HTMLAnchorElement>(".toc a")];
-if (toc.length) {
-  const heads = toc.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1)))!);
-  let frame = 0;
-  const mark = () => {
-    frame = 0;
-    const now = heads.findLastIndex((h) => h.getBoundingClientRect().top < innerHeight * 0.3);
-    toc.forEach((a, i) => (i === now ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
-  };
-  addEventListener("scroll", () => (frame ||= requestAnimationFrame(mark)), { passive: true });
-  mark();
-}
