@@ -1,7 +1,20 @@
-"""Simulate the slicelat experiment with eevdf_sim and print latency quantiles."""
-import random, sys
-sys.path.insert(0, ".")
+"""The wakeup experiment of schedlab.c (slicelat) in the simulator, beside the
+kernel's own result: the share of wakeups served at once.
+
+  python3 probe_model.py > probe_model.txt
+
+The kernel's numbers come from the recorded summary.json. The model improves in
+two steps: the probe's constant reading of its CPU clock, then 20 us of CPU for
+waking up and going back to sleep, which the probe doesn't count as work.
+"""
+import json
+import os
+import random
+
 from eevdf_sim import Sim
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 
 def run(slice_us, work, seed, secs=20, hogs=2):
     rng = random.Random(seed)
@@ -10,17 +23,32 @@ def run(slice_us, work, seed, secs=20, hogs=2):
         t += 10000 + rng.random() * 5000
         wakes.append(t)
     tasks = [{"kind": "hog", "nice": 0, "slice": 0} for _ in range(hogs)]
-    tasks.append({"kind": "periodic", "nice": 0, "slice": slice_us, "wakes": wakes, "work": work})
+    tasks.append({"kind": "periodic", "nice": 0, "slice": slice_us,
+                  "wakes": wakes, "work": work})
     s = Sim(tasks, secs * 1e6 + 20000, tick0=rng.random() * 4000).run()
-    return sorted(s.e[-1].lat)
+    cpu = sum(b - a for i, a, b in s.runs if i == hogs)
+    return s.e[-1].lat, cpu / (secs * 1e6)
 
-def q(v, p): return v[min(len(v) - 1, int(len(v) * p))]
+
+def at_once(slice_us, work):
+    lat, shares = [], []
+    for seed in range(3):
+        l, c = run(slice_us, work, seed)
+        lat += l
+        shares.append(c)
+    return 100 * sum(x < 1 for x in lat) / len(lat), 100 * sum(shares) / 3
+
 
 if __name__ == "__main__":
-    for work in (500, 50, 2000):
-        for sl in (0, 100, 500, 1000, 2100, 8000):
-            if work != 500 and sl not in (0, 100): continue
-            lat = []
-            for seed in range(3): lat += run(sl, work, seed)
-            lat.sort()
-            print(f"sim work={work} slice={sl} n={len(lat)} p50={q(lat,.5):.0f} p90={q(lat,.9):.0f} p99={q(lat,.99):.0f} max={lat[-1]:.0f} frac0={sum(1 for x in lat if x < 1)/len(lat):.2f}")
+    kernel = json.load(open(os.path.join(HERE, "summary.json")))["slicelat"]
+    print("% of wakeups served at once")
+    print("work slice | plain  +clock +20us | kernel | share of CPU")
+    for work, sl in [(500, 100), (500, 500), (500, 1000), (500, 0), (500, 8000),
+                     (50, 0), (50, 100), (2000, 0), (2000, 100)]:
+        row = []
+        for polls, extra in [(0, 0), (1, 0), (1, 20)]:
+            Sim.polls = bool(polls)
+            row.append(at_once(sl, work + extra))
+        k = 100 * kernel[f"h2-s{sl}-w{work}"]["fast"]
+        print(f"{work:4} {sl or 2100:5} | " + " ".join(f"{r[0]:6.1f}" for r in row)
+              + f" | {k:6.1f} | {row[2][1]:.2f}")

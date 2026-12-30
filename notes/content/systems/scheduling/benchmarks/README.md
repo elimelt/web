@@ -10,39 +10,30 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Runnable simulators for queueing, CPU scheduling, packet fairness, work stealing and LLM request scheduling.
-sources:
-  - title: "Operating Systems: Principles and Practice"
-    url: https://www.kea.nu/files/textbooks/ospp/
-    type: textbook
+description: Five small Python simulators to change and run, for a queue, CPU policies, packet scheduling, work stealing and LLM request scheduling, with what each one prints.
 ---
 
-Each simulator is a small Python program that models a queue or a set of scheduling policies, so that an analytical result can be checked against simulation. None of them is a microbenchmark of a kernel scheduler, and none attempts to reproduce the behavior of a production system.
+Five short Python programs that model a scheduler or a queue. They need only Python 3.10 or later, and they are small enough to change: another size distribution, another rule for who goes next. They model no real kernel, router or server.
 
-For queues and CPU scheduling, the simulators measure how a queue grows with utilization and the mean and tail latency of each policy. For packet and task schedulers they measure per-flow fairness, load balance and steal counts. For simple LLM-serving schedulers they measure the tradeoff between time to first token (TTFT) and throughput.
+| Program | What it models | What it printed |
+| --- | --- | --- |
+| `queue_sim.py` | One server, random arrivals, exponential service of 1 ms on average, 80% load | Mean response 4.86 ms, where the formula gives 5. The 99th percentile is 22.7 ms. |
+| `cpu_policies.py` | 40 jobs of 1 to 20 units, all arriving within the first 10, under FIFO, SJF, SRPT and round robin | Mean response 251, 168, 167 and 320 units |
+| `packet_fairness.py` | Three flows with packets of 64, 1,500 and 512 bytes, stopped after 10 rounds | Round robin sent 640, 15,000 and 5,120 bytes. Deficit round robin sent 2,560, 4,500 and 5,120, and the first flow had no more to send. |
+| `work_stealing.py` | 2,000 equal tasks dealt at random to 8 workers, who steal when they run out | 58 steals, 18 by the busiest thief |
+| `llm_batching.py` | 256 requests that share a token budget per step and a limit on cached tokens | First token after 555 steps on average, last after 1,093 |
 
-## Files
+These are results of simulations with the seeds below, run on 29 December 2026 with Python 3.13.
 
-- `queue_sim.py`: M/M/1-style queue simulator with average and percentile latency
-- `cpu_policies.py`: FIFO, SJF, SRPT, and RR on the same job set
-- `packet_fairness.py`: FIFO, RR, and DRR over multiple packet flows
-- `work_stealing.py`: toy task scheduler with local queues and steals
-- `llm_batching.py`: simple request scheduler with KV-budget and batch-token constraints
-
-## Reproduction
-
-```bash
-python3 content/systems/scheduling/benchmarks/queue_sim.py --rho 0.8 --jobs 20000
-python3 content/systems/scheduling/benchmarks/cpu_policies.py --jobs 40 --seed 0
-python3 content/systems/scheduling/benchmarks/packet_fairness.py --rounds 200
-python3 content/systems/scheduling/benchmarks/work_stealing.py --workers 8 --tasks 2000 --seed 0
-python3 content/systems/scheduling/benchmarks/llm_batching.py --requests 256 --seed 0
+```sh
+cd notes/content/systems/scheduling/benchmarks
+python3 queue_sim.py --rho 0.8 --jobs 20000 --seed 0
+python3 cpu_policies.py --jobs 40 --seed 0 --quantum 2
+python3 packet_fairness.py --rounds 10 --quantum 512
+python3 work_stealing.py --workers 8 --tasks 2000 --seed 0
+python3 llm_batching.py --requests 256 --seed 0
 ```
 
-## Related Notes
+`packet_fairness.py` runs 200 rounds unless told otherwise. By then every flow is empty, and both rules have sent the same as FIFO, which the program also prints. Use a small number of rounds to see a difference.
 
-- [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing Models and Tail Latency]]
-- [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|FIFO, SJF, SRPT, RR, and MLFQ]]
-- [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|Fair Queueing, WFQ, and DRR]]
-- [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request Scheduling for LLM Serving]]
-
+Each subject has a note with a fuller simulator, tested and with its results saved: [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|queues and tail latency]], [[systems/scheduling/1-single-resource/fifo-sjf-srpt-rr-and-mlfq|CPU policies]], [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]], [[systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa|work stealing]] and [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|LLM serving]].

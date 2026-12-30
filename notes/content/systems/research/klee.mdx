@@ -11,94 +11,136 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Notes on KLEE, a symbolic execution engine that generates high-coverage tests for systems programs, and its coverage results on GNU Coreutils and BusyBox."
+description: "KLEE treats each path through a program as a set of inputs and asks a solver for a member of it. The note maps every two-character argument to a small parser, shows why random tests miss the sets that crash it, and reads the OSDI 2008 coverage results."
 sources:
   - title: "KLEE: Unassisted and Automatic Generation of High-Coverage Tests for Complex Systems Programs (OSDI 2008)"
     url: https://llvm.org/pubs/2008-12-OSDI-KLEE.pdf
     type: paper
-  - title: KLEE source code and docs
-    url: https://klee.github.io/
-    type: docs
-  - title: "Execution Synthesis: A Technique for Automated Software Debugging (EuroSys 2010)"
-    url: https://dl.acm.org/doi/pdf/10.1145/1755913.1755946
+  - title: "SAGE: Whitebox Fuzzing for Security Testing (ACM Queue 2012)"
+    url: https://queue.acm.org/detail.cfm?id=2094081
+    type: article
+  - title: "Driller: Augmenting Fuzzing Through Selective Symbolic Execution (NDSS 2016)"
+    url: https://sites.cs.ucsb.edu/~vigna/publications/2016_NDSS_Driller.pdf
     type: paper
+  - title: KLEE releases
+    url: https://github.com/klee/klee/releases
+    type: code
   - title: "S2E: A Platform for In-Vivo Multi-Path Analysis of Software Systems (ASPLOS 2011)"
     url: https://infoscience.epfl.ch/record/163071/
     type: paper
+  - title: "The S2E Platform: Design, Implementation, and Applications (ACM TOCS 2012)"
+    url: https://dslab.epfl.ch/pubs/s2e-tocs.pdf
+    type: paper
 ---
 
-How does a test generator find the input that reaches a branch guarded by a single 32-bit equality? Random testing makes no use of the branch condition. As the KLEE paper puts it, satisfying that equality requires guessing one value out of four billion. Manual tests are time-consuming to write and still miss such edge cases.
+MINIX's `tr` starts by expanding arguments such as <span style="white-space:nowrap">`[a-d]`</span> into `abcd`. The code for that had a bug, and [KLEE](https://llvm.org/pubs/2008-12-OSDI-KLEE.pdf) found it without being told where to look. Below is every argument of up to two characters you could give that code, one dot each: the first character runs across, the second down. The <Key c="red">red</Key> ones make it read past the end of the string.
 
-[KLEE](https://llvm.org/pubs/2008-12-OSDI-KLEE.pdf) (Cadar, Dunbar and Engler, OSDI 2008) answers with symbolic execution. It runs a program on symbolic inputs, which stand for every possible value, and records the conditions each path places on them. Solving those conditions yields concrete inputs that drive the real program down each path. KLEE generates high-coverage tests this way for systems programs, including ones that read files and make system calls. Earlier symbolic execution tools mostly could not handle a program's environment (files, system calls and their failures), and in a systems program the environment drives much of the behavior.
+<ArgumentMap id="map" />
 
-## Path conditions and forking
+*End* is the zero byte that closes a string, so the top row holds the one-character arguments. The listing was written for this page and behaves as the paper's Figure 1 does, bug included.<Side>Characters are 7-bit here, 128 of them. With all 256 byte values the sets grow and there are still 13 paths. KLEE needs every buffer to have a known size, so it would find `[` in a run with a one-character argument and `a[` in a run with two; the map shows both runs at once. [`check.py`](klee-experiments/check.py) runs the compiled C on every argument, and the map is tested against the result.</Side>
 
-For each path, KLEE keeps a *path condition*, the conjunction of branch conditions taken so far. At a branch whose condition depends on a symbolic value, it asks a constraint solver ([STP](https://stp.github.io/)) whether each side is feasible. If both are, it forks the state, adding the condition to one side and its negation to the other. When a path ends, solving its path condition gives a concrete test.
+## A path is a set of inputs
 
-Take a function of one 32-bit input `x`:
+Choose a few dots inside the grey area. The same lines of the listing light up each time, and the conditions beside the map don't change. Those 15,625 arguments are all different, but every test in the code gives the same answer for each of them, and without a different answer the program can't take a different path. The whole square falls into 13 such sets.
 
-```c
-int f(int x) {
-  if (x > 10) {
-    if (x == 42) abort();
-    return 1;
-  }
-  return 0;
-}
+The list of answers describes its set exactly. An argument is in the long red row if its first character isn't the end, isn't `\` and isn't `[`, and its second is `[`. All 125 arguments in the row satisfy that list, and nothing outside the row does. The list is called the *path condition*.
+
+KLEE builds these lists without trying any arguments. It runs the program with the characters left unknown, and for each unfinished path it holds the program's state (its memory and the next instruction) together with the conditions so far.
+
+When a branch depends on something unknown, KLEE asks a constraint solver whether the condition can be true, given the list, and whether it can be false. If both can, it copies the state and follows both, adding the condition to one list and its opposite to the other.
+
+At the end of a path, the solver returns one argument that satisfies the list. That argument is the test: run it on the ordinary compiled program, and it takes the same path as every other member of its set.
+
+Now look closely at where the red row crosses the <Key c="blue">blue</Key> column and the <Key c="purple">purple</Key> one. One argument there ends in `[` and is safe. Which one, and what saves it?
+
+It is <Try on="map" do="\[">`\[`</Try>. The backslash branch consumes the character after it, so line 16 never sees that `[`.
+
+## Asking instead of guessing
+
+Random testing reaches a path only by landing in its set. A random argument here is two characters picked evenly from the 128. Before you <Try on="map" do="throw">throw 1,000 random arguments</Try> at the square, guess how many of the 13 paths they will reach.
+
+It is 8 or 9 on average. Four of the sets hold one argument each, and a random argument has 1 chance in 16,384 of being that one. Throw as many arguments as there are dots and you still miss one or two paths in a typical run.
+
+For the solver, <Try on="map" do="[[">`[[`</Try> is as easy as any grey dot. The path condition already says that both characters are `[`, so there is nothing to search for. What makes a question hard is the arithmetic in the conditions, not how few arguments satisfy them. If the program compared a cryptographic hash of its input with a constant, the solver would be stuck too.
+
+### The branch nobody wrote
+
+These five tests run every line of the listing, and none of them crashes:
+
+```text
+a    \n    \101    [a    [a-c]
 ```
 
-KLEE explores three paths, one test each. The fork tree below is computed in the page by a small symbolic executor for a C-like language with 16-bit inputs. The program can be edited, and each leaf shows the input the solver chose and the share of uniformly random inputs that reach it.
+Yet line 18 is wrong. It runs for 253 of the arguments in the square and fails for 127 of them, depending on where the string ends. In <Try on="map" do="[a">`[a`</Try> the character after the `a` is the closing zero, which may be read. In <Try on="map" do="a[">`a[`</Try> line 17 has already taken the zero, and line 18 reads the byte after it.
 
-<KleeForkTree />
+The single character <Try on="map" do="[">`[`</Try> fails on line 18 as well, and it is the argument KLEE came up with in the paper: `tr [ "" ""`. Every test before that line gives `[` and `[a` the same answers, so no branch in the code separates the fatal argument from the safe one. Only the read does. For this reason KLEE treats a dangerous operation as one more branch.
 
-The solver finds `x = 42` in one query. A uniformly random 32-bit input reaches the `abort` with probability $2^{-32} \approx 2.3 \times 10^{-10}$. With the 16-bit input of the figure, the chance is 1 in 65,536. The "Two inputs" example guards the `abort` with a second equality on a second input: random inputs then reach it with probability $2^{-32}$, and symbolic execution still finds it with four solver queries.
+At every memory access and every division it asks whether any input that satisfies the path condition would make the operation fail. If one can, the failing inputs become a set of their own, and the solver returns a member with the bug report.
 
-Each input-dependent branch inside a loop multiplies the leaves. In the loop example each iteration branches on one bit of `x`, so three iterations give eight paths, and raising the bound to four gives sixteen.
+## What a longer argument does
 
-KLEE also checks operations that are not branches. At every dangerous operation (a pointer dereference, a division, an `assert`), it asks whether any input allowed by the path condition makes the operation fail, and it emits that input if one exists.
+Let the argument grow, and count the paths again:
 
-To check two implementations `f` and `g` for functional equivalence, KLEE runs `assert(f(x) == g(x))` on a symbolic `x`. Any violating input shows where they differ.
+| Longest argument | Arguments | Paths | Paths that crash |
+| ---: | ---: | ---: | ---: |
+| 1 | 128 | 4 | 1 |
+| 2 | 16,384 | 13 | 3 |
+| 3 | 2,097,152 | 43 | 11 |
+| 4 | 268,435,456 | 265 | 162 |
 
-## What makes it practical
+The number of paths triples with each extra character, until the fourth multiplies it by six. Which line of the listing is responsible?
 
-KLEE interprets LLVM bitcode. Four parts of the interpreter's design account for most of its practicality.
+Line 24. Four characters are the first that can hold a whole range, such as `[a-z`, and the loop then runs once for every character in the range. Each number of turns, from 0 to 127, is a path of its own. Count those 128 as one and 138 paths are left.<Side>The range also shows a second bug in this listing. In `[a-z` there is no `]` to skip, so line 25 steps over the closing zero and line 5 reads past the end. `[a-` does the same.</Side>
 
-- **State representation.** Each path is an explicit state inside the engine (stack, heap, globals, path condition), so forking never reruns the path prefix. Object-level copy-on-write keeps thousands of concurrent states affordable.
-- **Constraint solving.** Solver queries dominate running time. KLEE simplifies expressions, splits each query into independent subsets that share no variables, and caches solutions in a counter-example cache that also answers subset and superset queries. These optimizations cut the average number of STP queries to 5% of the unoptimized count.
-- **Search heuristics.** A run has far more paths than it can finish, so KLEE alternates two state-selection strategies. Random path selection walks the fork tree from the root and so favors shallow states. Coverage-optimized search favors states near uncovered code.
-- **Environment models.** About 2,500 lines of C model roughly 40 system calls (`open`, `read`, `stat` and others), much as mocks replace dependencies in unit tests. Symbolic files live in a per-state symbolic file system. KLEE can optionally make system calls fail, which exercises error-handling code.
+A loop that depends on the input can do this in any program, so KLEE often can't finish and has to choose which half-run path to continue.
 
-## Coverage results
+One rule walks down from the start of the program and picks a side at random at each fork, which keeps a single busy loop from taking all the time. Another prefers paths close to code that no test has reached. KLEE takes turns between the two, so that a program which defeats one of them doesn't stop the search.
 
-The paper reports line coverage with library code excluded.
+At its peak an average run in the paper held about 51,000 unfinished paths. So many fit because they share the memory that they haven't changed.
 
-- GNU Coreutils (89 tools): 84.5% overall, compared with 67.7% for the developers' test suite; 100% on 16 tools
-- BusyBox (75 tools): 90.5% overall, compared with 44.8% for the developers' test suite; 100% on 31 tools
-- 56 serious bugs across 452 applications (about 430K lines), including MINIX utilities and the HiStar kernel
-- Cross-checking 67 Coreutils tools against their BusyBox counterparts found functional errors and many inconsistencies
+Most of the time goes to the solver. Before asking, KLEE drops the conditions that share no unknowns with the question, and then looks for an earlier answer that still settles it. On work that took a tool 300 seconds on average without these two steps, they removed 95% of the queries and brought the time down to 20 seconds (Table 1).
 
-On 15 Coreutils tools, random testing covered less than both the manual tests and KLEE. Adding more random tests barely raised its coverage.
+The [[systems/operating-systems/ebpf/verifier|eBPF verifier]] in the Linux kernel also walks a program path by path, but it must account for all of them. It can drop a path only when a more general state has already been checked at the same point.
 
-## Assumptions and limits
+## An hour for each tool
 
-Path explosion remains the limiting factor, since paths grow exponentially with input-dependent branches. Coverage therefore depends on the search heuristics and on bounded input sizes. Equivalence results hold only on the explored paths.
+The paper gave KLEE about an hour for each of the 89 tools in GNU Coreutils and compared the tests it wrote with the ones the developers had collected over 15 years. It did the same with 75 tools of BusyBox, a separate and smaller implementation. The numbers are line coverage, without library code (Table 2).
 
-The 2008 version did not support symbolic floating point, `longjmp`, threads or assembly, and every memory object needs a concrete size. Nondeterminism and bugs in the models produced false positives in practice. Compiling a large system to LLVM bitcode is itself substantial work (`wllvm` helps).
+| | KLEE | Developers' tests |
+| --- | ---: | ---: |
+| Coreutils, all lines together | 84.5% | 67.7% |
+| Coreutils, median tool | 94.7% | 72.5% |
+| Coreutils tools at 100% | 16 | 1 |
+| BusyBox, all lines together | 90.5% | 44.8% |
+| BusyBox, median tool | 97.5% | 58.9% |
+| BusyBox tools at 100% | 31 | 4 |
+
+KLEE answers system calls itself: about 2,500 lines of C model some 40 of them, much as mocks replace dependencies in unit tests. A model can also be told to fail, which opens the error-handling code. The 84.5% includes a second round of runs with such failures, and without it the figure is 79.9%. The price is that a mistake in a model can cause a false report, which the authors saw happen.
+
+On 15 of the tools they also ran random tests, for 65 minutes each. Those covered less than the developers' tests did, and KLEE covered more than both. With 44% more random tests, coverage didn't move at all for 11 of the 15 tools. Keep throwing arguments at the map and you'll see how that happens: most of them land in sets that have already been hit.
+
+How many bugs are left in a tool with 94.7% coverage? The number can't say: five tests reached 100% on the listing and missed its bug. The better evidence is what KLEE found by checking for failure on every path it took, which was 56 serious bugs in 452 programs.
+
+It can only recognise a failure that shows without knowing what the program is for: a bad memory access, a division by zero, an `assert` that somebody wrote. A tool that prints the wrong answer passes. And the random tests were purely random, so the comparison doesn't tell you how a modern fuzzer, which keeps and mutates the inputs that reach new code, would have done in the same hour.
+
+### With a second program to compare
+
+One way to catch wrong answers is to run two implementations on the same unknown `x` and check `assert(f(x) == g(x))`. Any argument the solver returns is an input on which they differ. The authors did this for 67 Coreutils tools and their BusyBox versions and found functional errors, along with many smaller inconsistencies.
+
+Suppose the assertion never fails. What may you conclude?
+
+That `f` and `g` agree on every input in every set that KLEE visited, which is more than the same number of tests would show, because each path covers its whole set. About a path it didn't reach, or an argument longer than you allowed, you know nothing.
+
+## What came after
+
+Microsoft's [SAGE](https://queue.acm.org/detail.cfm?id=2094081) turned the search around. It starts from a real input, such as a valid image file, records the branches it takes, and asks the solver for inputs that flip them one at a time. It found about a third of the bugs that file fuzzing turned up while Windows 7 was being developed.
+
+[Driller](https://sites.cs.ucsb.edu/~vigna/publications/2016_NDSS_Driller.pdf) (2016) gives guessing and asking each the work it is good at. A fuzzer runs until its mutations stop reaching new code, and only then does symbolic execution solve for an input that gets past the branch in the way. On 126 programs from a DARPA contest, fuzzing alone found a crash in 68, symbolic execution alone in 16, and the two together in 77.
+
+KLEE is still maintained: [version 3.3](https://github.com/klee/klee/releases) came out in October 2026. The 2008 version had no symbolic floating point, `longjmp`, threads or assembly, and every object in memory needed a known size. It runs LLVM bitcode, not machine code, and compiling a large system to that is substantial work in itself (`wllvm` helps).
 
 ## Open questions
 
 - Can symbolic execution handle non-deterministic programs? Could KLEE's constraints capture the theoretical bounds of randomized algorithms?
-- Is symbolic execution possible at a lower level, like the instruction set, or do the semantics stop being interpretable there? If so, the result would be a language-agnostic engine. [S2E](https://infoscience.epfl.ch/record/163071/) (ASPLOS 2011) does this for x86 binaries by translating machine code to LLVM inside QEMU and running KLEE on it.
+- Is symbolic execution possible at a lower level, like the instruction set, or do the semantics stop being interpretable there? If so, the result would be a language-agnostic engine. [S2E](https://dslab.epfl.ch/pubs/s2e-tocs.pdf) (ASPLOS 2011) does this for x86 binaries by translating machine code to LLVM inside QEMU and running KLEE on it.
 - Can the same constraint techniques simplify program logic by detecting redundant constraints?
-
-## Sources
-
-- [KLEE: Unassisted and Automatic Generation of High-Coverage Tests for Complex Systems Programs](https://llvm.org/pubs/2008-12-OSDI-KLEE.pdf), Cadar, Dunbar, and Engler, OSDI 2008
-- [KLEE source code](https://klee.github.io/)
-- [Execution Synthesis: A Technique for Automated Software Debugging](https://dl.acm.org/doi/pdf/10.1145/1755913.1755946), Zamfir and Candea, EuroSys 2010 (builds on KLEE to reproduce bug reports)
-- [S2E: A Platform for In-Vivo Multi-Path Analysis of Software Systems](https://infoscience.epfl.ch/record/163071/), Chipounov, Kuznetsov and Candea, ASPLOS 2011
-
-## Related notes
-
-- [[systems/research/methods/paper-review-template|Paper Review Template]]
-- [[systems/research/methods/how-to-read-a-paper|How to Read a Paper]]

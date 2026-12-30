@@ -15,6 +15,7 @@ seen on h1's interface to a pcap file (Ethernet link type), as tcpdump would.
                    size the Frag Needed message reported
   burst            many TTL-limited probes as fast as possible or paced, counting
                    the Time Exceeded replies (rate limiting)
+  two-sources      a burst from one address, then one probe from another
 """
 
 import argparse
@@ -271,6 +272,24 @@ def burst(dst, n, rate, ttl=1, wait=2.0):
     return {"n": n, "rate": rate, "send_s": end - t0, "replies": len(got), "reply_t": got}
 
 
+def two_sources(dst, first, second, n):
+    """n probes that die at router 1, back to back from one address, then one
+    from another: does the first burst use up what the second would get?"""
+    socks = []
+    for src in (first, second):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind((src, 0))
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, 1)
+        socks.append(s)
+    socks[1].setsockopt(socket.IPPROTO_IP, IP_RECVERR, 1)
+    t0 = now()
+    for i in range(n):
+        socks[0].sendto(bytes(32), (dst, BASE_PORT + i))
+    socks[1].sendto(bytes(32), (dst, BASE_PORT + n))
+    t1 = now()
+    return {"n": n, "send_s": t1 - t0, "second_answered": read_err(socks[1], 1.0) is not None}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd")
@@ -283,6 +302,7 @@ def main():
     ap.add_argument("--rate", type=float, default=0)
     ap.add_argument("--ttl", type=int, default=1)
     ap.add_argument("--size", type=int, default=56)
+    ap.add_argument("--src", nargs=2)
     ap.add_argument("--wait", type=float, default=1.0)
     a = ap.parse_args()
     cap = Capture(a.iface) if a.iface else None
@@ -296,6 +316,8 @@ def main():
         out = pmtud(a.dst)
     elif a.cmd == "burst":
         out = burst(a.dst, a.n, a.rate, a.ttl)
+    elif a.cmd == "two-sources":
+        out = two_sources(a.dst, *a.src, a.n)
     else:
         raise SystemExit(f"unknown command {a.cmd}")
     if cap:
