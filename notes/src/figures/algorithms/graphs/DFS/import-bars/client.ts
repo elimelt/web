@@ -15,7 +15,7 @@ define("dfs-import-bars", (root) => {
       menu.disabled = false;
       menu.value = graph && [...menu.options].some((o) => o.value === state) ? state : "";
       const chosen = menu.value !== "";
-      menu.options[0].text = chosen ? "take it out" : "add…";
+      menu.options[0].text = chosen ? "remove it" : "add…";
       menu.parentElement!.classList.toggle("ib-added", chosen);
       menu.previousElementSibling!.textContent = chosen ? menu.selectedOptions[0].text : "add…";
     }

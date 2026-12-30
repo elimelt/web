@@ -63,9 +63,9 @@ export function render(s: Setting, withList: boolean): string {
   const preset = (value: string, list: number[], text: string) => `<button type="button" name="preset" value="${value}" aria-pressed="${same(s.list, list)}" disabled>${text}</button>`;
   const list = `
 <div class="nt-list"><p>The list. Press a task to put it first.</p><div class="nt-tasks" data-part="list" role="group" aria-label="The list">${listHtml(s, false)}</div>
-<div class="nt-presets" role="group" aria-label="Lists to try">${preset("order", IN_ORDER, "1 to 9")}${preset("chain", CHAIN_FIRST, "longest chain first")}</div></div>`;
+<div class="nt-presets" role="group" aria-label="Preset lists">${preset("order", IN_ORDER, "1 to 9")}${preset("chain", CHAIN_FIRST, "longest chain first")}</div></div>`;
   return `<div class="nt-top"><div class="nt-graph" data-part="graph">${graphHtml(s)}</div>
-<div class="nt-side"><div class="nt-help" role="group" aria-label="Changes that ought to help">${toggle("worker", s.workers === 4, "a fourth worker")}${toggle("shorter", s.shorter, "every task an hour shorter")}${toggle("dropped", s.dropped, "5 and 6 don’t wait for 4")}</div>${withList ? list : ""}</div></div>
+<div class="nt-side"><div class="nt-help" role="group" aria-label="Changes to the workers and tasks">${toggle("worker", s.workers === 4, "a fourth worker")}${toggle("shorter", s.shorter, "every task an hour shorter")}${toggle("dropped", s.dropped, "5 and 6 don’t wait for 4")}</div>${withList ? list : ""}</div></div>
 <div class="nt-chart"><p class="nt-worker">worker</p><div class="nt-rows">${rows}</div><div class="nt-plot"><span class="nt-rule" data-part="rule" style="${ruleStyle(s)}"><b>${ruleText(s)}</b></span>${bars}<div class="nt-axis" aria-hidden="true">${ticks}</div></div></div>
 <p class="nt-verdict" data-part="verdict" aria-live="polite">${verdictHtml(s)}</p>`;
 }
