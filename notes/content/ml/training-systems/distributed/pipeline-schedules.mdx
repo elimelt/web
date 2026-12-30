@@ -36,7 +36,7 @@ sources:
     type: code
 ---
 
-On four GPUs with eight microbatches per step, the [1F1B](/ml/training-systems/parallelism#pipeline-parallelism) pipeline schedule leaves each GPU idle for 27% of the step if a backward pass takes twice as long as a forward pass. Later schedules reduce the idle time by splitting the backward pass in two and postponing the half that no other GPU depends on.
+On four GPUs with eight microbatches per step, the [1F1B](/ml/training-systems/parallelism#pipeline-parallelism) pipeline schedule leaves each GPU idle for 27% of the step if all stages take equally long and messages take no time. Later schedules reduce the idle time by splitting the backward pass in two and postponing the half that no other GPU depends on.
 
 In a pipeline, each GPU holds one stage, a run of consecutive layers, and a batch passes through in small parts called microbatches. The backward pass of a stage computes two gradients. The **input gradient** goes to the previous stage, which can't start its own backward pass without it. The **weight gradient** is used only by the optimizer, at the end of the step.
 
@@ -62,13 +62,13 @@ With <Try on="rule" do="IWF 8">weight gradients in second place</Try>, GPU 4 fin
 
 A microbatch's [[ml/training-systems/distributed/memory-of-a-training-step#What a layer leaves behind|activations stay in memory]] until its weight gradient is done. In the best order every GPU ends up holding all eight microbatches. With a limit of <Try on="rule" do="IFW 5">five</Try> the step still ends at 27. With <Try on="rule" do="IFW 4">four</Try>, the most that 1F1B holds, it ends at 29.
 
-Four are enough if the order is planned in advance. In [ZB-H1](https://arxiv.org/abs/2401.10241), the simplest schedule of the Zero Bubble paper, GPU 1 postpones no weight gradients, GPU 2 postpones each by one microbatch, GPU 3 by two and GPU 4 by three. It <Try on="rule" do="ZB-H1">ends at 27 with four held</Try>.
+Four are enough if the order is planned in advance. In [ZB-H1](https://arxiv.org/abs/2401.10241), the simplest schedule of the Zero Bubble paper, GPU 1 postpones no weight gradients, GPU 2 keeps one postponed at a time, GPU 3 two and GPU 4 three. It <Try on="rule" do="ZB-H1">ends at 27 with four held</Try>.
 
 <span id="the-floor"></span>
 
 ## Lower bound on step time
 
-The last GPU can't start until the first microbatch has passed through all the others, and then it has all its own jobs to do. With $p$ GPUs, $m$ microbatches, and $t_F$, $t_I$ and $t_W$ for the three jobs, a step takes at least
+The last GPU can't start until the first microbatch has passed through all the others, and then it has all its own jobs to do. With $p$ GPUs of one stage each, $m$ microbatches, and $t_F$, $t_I$ and $t_W$ for the three jobs, a step takes at least
 
 $$
 (p-1)\,t_F + m\,(t_F + t_I + t_W).
@@ -96,7 +96,7 @@ ZB-1p makes each step 13% shorter. With 256 microbatches the gain is 8%, because
 
 ## Measurements on four CPU processes
 
-With a small model in PyTorch, ZB-H1 spent less time waiting than 1F1B at every number of microbatches. With four and eight microbatches its step was still longer, because computing time grew by more than waiting time fell.
+With a small model in PyTorch, ZB-H1 spent less time waiting than 1F1B with four, eight and 16 microbatches. With four and eight its step was still longer, because computing time grew by more than waiting time fell.
 
 <RecordedSteps />
 
@@ -104,11 +104,11 @@ With 16 it was 3% shorter, which is within the variation between steps: 1F1B too
 
 Part of the extra computing comes from the split, because PyTorch then walks through the recorded operations twice. In a single process that cost 10% with this model's matrices, which are 256 wide, and 2% with matrices 1,024 wide.
 
-The rest may come from the shared machine. With four microbatches, the forward passes took 62% longer although they are the same work under both schedules.
+The rest may come from contention among the four processes or with other jobs on the machine. With four microbatches, the forward passes took 62% longer although they are the same work under both schedules.
 
 Extra computing also lowers the share of idle time, so schedules should be compared by step time.
 
-A postponed weight gradient keeps everything the microbatch's forward pass saved, plus the gradients from which it will be computed. In this model that is 1.6 times as much, so the four that ZB-H1 holds on GPU 4 needed as much memory as 6.4 without postponed gradients.
+In PyTorch, a microbatch whose weight gradient is postponed keeps in memory everything its forward pass saved, plus the gradients from which the weight gradient will be computed. In this model that is 1.6 times as much as the forward pass saved, so the four microbatches that ZB-H1 holds on GPU 4 needed as much memory as 6.4 ordinary ones.
 
 <span id="schedules-side-by-side"></span>
 
@@ -135,7 +135,7 @@ The table assumes $p$ GPUs and jobs of equal length. *Idle* and *sent*, the traf
 | DualPipe | under 1/3 | $p+1$ | 1 | 2 |
 | DualPipeV | at most 1/3 | $p+1/2$ | 2 | 1 |
 
-The zeros hold only if each step starts before the previous one has ended. In a step on its own, ZB-H2 idles 1/3 as long as 1F1B and ZB-V 1/6. V-Min depends on jobs of equal length, and its authors found it [about as fast as 1F1B](https://github.com/sail-sg/zero-bubble-pipeline-parallelism) in practice.
+The zeros hold only if each step starts before the previous one has ended. In a step on its own, ZB-H2 idles 1/3 as long as 1F1B and ZB-V 1/6. V-Min reaches 2/3 only with jobs of equal length, and in practice its authors found it [about as fast as 1F1B](https://github.com/sail-sg/zero-bubble-pipeline-parallelism).
 
 With equal jobs, 1F1B idles for $\frac{p-1}{m+p-1}$ of a step: 27% with 4 GPUs and 8 microbatches, but 6% with 48.
 
@@ -188,7 +188,7 @@ Other jobs on the machine changed its speed between runs, so step times are only
 
 **Slow last stage.** With an output layer on GPU 4, 1F1B took 433 ms (421 to 434). Removing one of that GPU's four blocks made it 399 (377 to 481), a gain of 8% where the recorded job lengths allow 16%.
 
-**The gradients** were bit-identical to those of a single process for seven schedules. Looped breadth-first, which goes backward through the microbatches in reverse, differed by at most $2 \times 10^{-18}$.
+**The gradients** were bit-identical to those of a single process running the same microbatches for seven schedules. Looped breadth-first, which goes backward through the microbatches in reverse, differed by at most $2 \times 10^{-18}$.
 
 **A PyTorch bug.** The list of jobs that `Schedule1F1B` reports numbers the last GPU's forward passes from 1 instead of 0, in 2.15 and still in 2.16. The schedule itself runs correctly, since it doesn't use the list.
 
