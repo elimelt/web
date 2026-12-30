@@ -19,6 +19,6 @@ test("words", () => {
   assert.equal(verdict(2, 0, [0, 1, 2, 3]), "1/4");
   assert.equal(verdict(2, 3, [0, 2, 3]), "ruled out");
   assert.equal(verdict(2, 2, [0]), "certain");
-  assert.equal(summary(2, [0]), "After 10 only 1 of the 4 messages is possible.");
+  assert.equal(summary(2, [0]), "Given cipher 10, only 1 of the 4 messages is possible.");
   assert.equal(render().match(/kt-hit/g)!.length, START.keys.length);
 });
