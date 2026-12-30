@@ -32,6 +32,16 @@ test("first maps move exactly with the digit; pooled maps do for 2 pixels and no
   assert.ok(apart(right(1).pool1, moved(home.pool1, 14, 1), 14, 1) > 0.5);
 });
 
+test("last maps move with the digit for 4 pixels, not for 2, and the answer is a 4 for both", () => {
+  const home = right(0).pool2;
+  const byOne = home.map((_, i) => (i % 7 ? home[i - 1] : 0));
+  const norm = (v: Float32Array) => Math.hypot(...v);
+  const apart = (n: number) => norm(right(n).pool2.map((v, i) => v - byOne[i])) / norm(home);
+  assert.ok(apart(4) < 0.05);
+  assert.ok(apart(2) > 0.6);
+  assert.equal(Math.round(100 * right(4).probs[4]), 96);
+});
+
 test("one filter at one place gives one value of the map", () => {
   for (const [y, x] of [[15, 12], [9, 13], [0, 0], [27, 27], [20, 19]]) assert.ok(Math.abs(Math.max(0, apply({ y, x }).sum) - MAP[y * 28 + x]) < 1e-6);
   assert.ok(FILTER < MAPS1);

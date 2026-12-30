@@ -8,6 +8,7 @@ Run: python wider_frame.py --data mnist.npz --nets NETS --seed 0
 """
 
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,8 @@ import torch
 import torch.nn.functional as F
 
 from last_layer import Net, move
+
+HERE = Path(__file__).resolve().parent
 
 
 @torch.no_grad()
@@ -34,17 +37,21 @@ def main():
     big = F.pad(x, (20,) * 4)
     blank = net.features(torch.zeros(1, 1, 68, 68))
     rest = net.features(torch.zeros(1, 1, 28, 28)).mean((2, 3))
-    home = None
+    home, rows = None, []
     for s in (0, 1, 2, 3, 4, 5, 6, 8):
         frame = torch.cat([net(b).argmax(1) for b in move(x, 0, s).split(1000)])
         batches = move(big, 0, s).split(500)
         out = torch.cat([net.out((net.features(b) - blank).sum((2, 3)) / 49 + rest) for b in batches])
         home = out if home is None else home
-        print(
-            f"{s} px right: {100 * (frame == y).float().mean():.1f}% in the frame, "
-            f"{100 * (out.argmax(1) == y).float().mean():.1f}% in a wide one; answers changed "
-            f"{int((out.argmax(1) != home.argmax(1)).sum())}, largest change of a score {(out - home).abs().max():.4f}"
-        )
+        rows.append({
+            "px_right": s,
+            "right_in_frame": (frame == y).float().mean().item(),
+            "right_in_wide_frame": (out.argmax(1) == y).float().mean().item(),
+            "answers_changed": int((out.argmax(1) != home.argmax(1)).sum()),
+            "largest_change_of_a_score": round((out - home).abs().max().item(), 4),
+        })
+        print(rows[-1], flush=True)
+    (HERE / f"wider_frame_seed{args.seed}.json").write_text(json.dumps({"digits": len(x), "moves": rows}, indent=1) + "\n")
 
 
 if __name__ == "__main__":

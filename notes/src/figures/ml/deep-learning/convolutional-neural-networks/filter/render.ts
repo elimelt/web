@@ -28,9 +28,9 @@ export function render(): string {
   const p = parts(OPENING);
   const weights = cells(WEIGHTS, (v) => `--s:${((0.6 * Math.abs(v)) / BIG).toFixed(2)};--c:var(--c-${v < 0 ? "orange" : "blue"})`);
   return `<div class="cf-side"><div class="cf-pad" data-part="image" role="application" aria-label="The place of the filter on the image. Move it with the arrow keys.">${p.image}</div><p>the image</p></div>
-<div class="cf-mid"><div class="cf-sum"><div><div class="cf-five cf-patch" data-part="patch" role="img" aria-label="The 25 pixels under the filter">${p.patch}</div><p>25 pixels</p></div>
+<div class="cf-mid"><div class="cf-sum"><div><div class="cf-five cf-patch" data-part="patch" role="img" aria-label="The 25 pixels under the filter">${p.patch}</div><p>25 pixels, rounded</p></div>
 <span class="cf-sign">×</span>
-<div><div class="cf-five" role="img" aria-label="The 25 weights">${weights}</div><p>25 weights</p></div></div>
+<div><div class="cf-five" role="img" aria-label="The 25 weights">${weights}</div><p>25 weights, rounded</p></div></div>
 <p class="cf-total">products added up, ${CONSTANT < 0 ? "less" : "plus"} ${num(Math.abs(CONSTANT), 2)} = <output data-part="sum">${p.sum}</output></p></div>
 <div class="cf-side"><div class="cf-map" data-part="map">${p.map}</div><p>its map</p></div>`;
 }

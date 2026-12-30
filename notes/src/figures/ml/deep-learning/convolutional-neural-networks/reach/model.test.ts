@@ -36,7 +36,7 @@ test("the numbers in the text", () => {
   const seen = (kinds: string) => reach(layers(kinds.split(" ")));
   assert.deepEqual([seen("c3d2 c3d2 c3d2").side, seen("c3d2 c3d2 c3d2").reached], [13, 49]);
   assert.deepEqual([seen("c3 c3d2 c3d4").side, seen("c3 c3d2 c3d4").reached], [15, 225]);
-  assert.deepEqual(recurrence(layers(["c5", "p2", "c5"])).map((s) => s.r), [5, 6, 14]); // this network
+  assert.deepEqual(recurrence(layers(["c5", "p2", "c5", "p2"])).map((s) => s.r), [5, 6, 14, 16]); // this network
   assert.equal(seen("c3 c3 c3").side, 7);
   assert.deepEqual(sizes(["c5", "p2", "c5", "none"]), ["5 × 5", "6 × 6", "14 × 14", ""]);
   assert.match(readout(OPENING), /spans 13 × 13 pixels and sees 49 of those 169/);
