@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { least } from "./render.ts";
-import { GOALS, VOLUMES, about, amount, bill, cheapest, loss, tokensFor, wall } from "./model.ts";
+import { FAR, GOALS, VOLUMES, about, amount, bill, cheapest, loss, tokensFor, wall } from "./model.ts";
 
 const url = new URL("../../../../../../content/ml/deep-learning/modeling-architecture-and-data-experiments/equal_loss.json", import.meta.url);
 const ref = JSON.parse(readFileSync(url, "utf8"));
@@ -40,6 +40,13 @@ test("the numbers the note prints", () => {
   assert.equal((bill(7e9, l, 0).total / cheapest(l, 0).total).toFixed(1), "1.4");
   assert.equal(about(cheapest(l, 3e12).n), "7B");
   assert.equal(about(tokensFor(3.5e9, l)), "11T");
+  assert.equal(about(cheapest(l, 1e12).n), "9.2B");
+  assert.equal(about(cheapest(l, 1e13).n), "5.4B");
+  assert.ok(Math.abs(bill(10e9, l, 0).total / cheapest(l, 0).total - 1.1) < 0.01);
+  assert.ok(Math.abs(bill(28e9, l, 0).total / cheapest(l, 0).total - 1.1) < 0.01);
+  // Tokens served until the smaller model's dearer training is earned back.
+  const back = (n: number) => (bill(n, l, 0).total - cheapest(l, 0).total) / (2 * (cheapest(l, 0).n - n));
+  assert.equal(about(back(7e9)), "690B");
   const g = loss(280e9, 300e9);
   assert.equal(about(cheapest(g, 0).n), "47B");
   assert.equal((bill(280e9, g, 0).total / cheapest(g, 0).total).toFixed(1), "2.0");
@@ -55,4 +62,9 @@ test("the handle can't leave the chart", () => {
     near(tokensFor(n, loss(g.n, g.d)), 3e13);
     assert.ok(n < g.n);
   }
+});
+
+test("the dashed part starts where the runs behind the fit stop", () => {
+  const fit = JSON.parse(readFileSync(new URL("fit_uncertainty.json", url), "utf8"));
+  assert.equal(Math.round(fit.tokens_per_param[1]), FAR);
 });

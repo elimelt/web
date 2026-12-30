@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import data from "./data.json" with { type: "json" };
-import { ACROSS, series } from "./render.ts";
+import { ACROSS, AT, series } from "./render.ts";
 
 const url = new URL("../../../../../../content/ml/deep-learning/modeling-architecture-and-data-experiments/", import.meta.url);
 const runs = readFileSync(new URL("learning_curves.jsonl", url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -22,12 +22,11 @@ test("each point is the mean of five runs at the learning rate with the least va
   }
 });
 
-test("the sideways reading lies on the other curve", () => {
-  for (const [name, a] of Object.entries(ACROSS)) {
-    const shuffled = name === "shuffled";
-    const target = series(a.few, shuffled).find((p) => p.n === a.n)!.error;
-    const other = series(a.few === "conv" ? "full" : "conv", shuffled);
-    const n = a.n * (a.needs as Record<string, { times: number }>)[a.n].times;
+test("the sideways readings lie on the other curve", () => {
+  for (const a of ACROSS) {
+    const target = series(a.from, a.shuffled).find((p) => p.n === AT)!.error;
+    const other = series(a.to, a.shuffled);
+    const n = AT * a.needs[AT].times;
     const i = other.findIndex((p) => p.n >= n);
     assert.ok(other[i - 1].error >= target && other[i].error <= target);
   }

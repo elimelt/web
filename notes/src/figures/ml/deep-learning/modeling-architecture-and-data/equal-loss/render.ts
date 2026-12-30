@@ -1,7 +1,7 @@
 // Markup for the equal-loss figure: tokens needed against size, and under it, on the same sizes, the bill.
 // It is drawn twice, once for a wide column and once for a phone, and the style sheet shows one.
 
-import { GOALS, VOLUMES, about, amount, bill, cheapest, goal, loss, tokensFor, wall } from "./model.ts";
+import { FAR, GOALS, VOLUMES, about, amount, bill, cheapest, goal, loss, tokensFor, wall } from "./model.ts";
 
 export interface State {
   of: string;
@@ -9,7 +9,7 @@ export interface State {
   served: number;
 }
 
-export const START: State = { of: "llama", n: 7e9, served: 0 };
+export const START: State = { of: "llama", n: 7e9, served: 1e12 };
 export const STEPS = 400;
 export const N = [1e9, 4e11];
 const D = [5e10, 3e13];
@@ -49,6 +49,10 @@ export const SHAPES: Record<string, Shape> = {
   phone: { w: 350, tokens: 205, gap: 36, bill: 165, left: 36 },
 };
 
+/** A label with a rim of the paper's colour behind it, for where it crosses a line. */
+const named = (kind: string, x: number, y: number, anchor: string, words: string): string =>
+  ["el-rim", `el-${kind}-name`].map((c) => `<text class="${c}" x="${f(x)}" y="${f(y)}" text-anchor="${anchor}">${words}</text>`).join("");
+
 export function chart(s: State, g: Shape): string {
   const own = goal(s.of);
   const l = loss(own.n, own.d);
@@ -56,13 +60,17 @@ export function chart(s: State, g: Shape): string {
   const x = (n: number) => g.left + span(n, N) * (g.w - g.left - EDGE);
   const y = (d: number) => 6 + g.tokens - span(d, D) * g.tokens;
   const base = 6 + g.tokens + g.gap + g.bill;
-  const c = (v: number) => base - (Math.min(v, TOP * 1.04) / TOP) * g.bill;
+  const c = (v: number) => base - (v / TOP) * g.bill;
   const small = g.w < 500;
   const right = x(N[1]);
   const sizes = Array.from({ length: 161 }, (_, i) => wall(l) * 1.0005 * (N[1] / (wall(l) * 1.0005)) ** ((i / 160) ** 1.6));
 
-  const curve = sizes.map((n) => [n, tokensFor(n, l)]).filter(([, d]) => d < D[1] * 1.6).map(([n, d]) => [x(n), y(d)]);
-  const bills = sizes.map((n) => bill(n, l, s.served));
+  const curve = sizes.map((n) => [n, tokensFor(n, l)]).filter(([, d]) => d < D[1] * 1.6);
+  const seen = curve.findIndex(([n, d]) => d / n <= FAR);
+  const draw = (part: number[][]) => path(part.map(([n, d]) => [x(n), y(d)]));
+  // Only sizes whose bill fits the chart are filled; the rest is labelled, so that a cut top can't pass for a plateau.
+  const fits = Array.from({ length: 241 }, (_, i) => wall(l) * 1.0005 * (N[1] / (wall(l) * 1.0005)) ** (i / 240)).map((n) => bill(n, l, s.served)).filter((b) => b.total <= best.total * TOP);
+  const bills = fits;
   const zero = [`L${f(x(bills.at(-1)!.n))} ${f(base)}`, `L${f(x(bills[0].n))} ${f(base)}Z`].join("");
   // Serving stands on the axis, because it is the straight one; training is stacked on it.
   const serve = bills.map((b) => [x(b.n), c(b.serve / best.total)]);
@@ -81,21 +89,27 @@ export function chart(s: State, g: Shape): string {
     .join("");
   const wallX = x(wall(l));
   // As many lines as fit the narrowest gap, set against the curve's own wall.
-  const words = wallX - g.left > 60 ? ["no number", "of tokens", "is enough"] : ["never", "enough"];
+  const words = wallX - g.left > 60 ? ["by this fit,", "no number", "of tokens", "is enough"] : ["by this", "fit,", "never"];
+  const over = [[wallX, x(fits[0].n)], [x(fits.at(-1)!.n), right]]
+    .filter(([a, b]) => b - a > 42)
+    .map(([a, b]) => `<text class="el-tick" x="${f((a + b) / 2)}" y="${f(c(TOP) + 16)}" text-anchor="middle">over ${TOP}×</text>`)
+    .join("");
+  // Beside the dashed part, where the curve is at 6 trillion tokens.
+  const far = curve.find(([, d]) => d < 6e12)!;
   const never = words.map((t, i) => `<text class="el-never-name" x="${f(wallX - 6)}" y="${f(y(3e11) - (words.length - 1) * 7 + 4 + i * 14)}" text-anchor="end">${t}</text>`).join("");
   const edge = own.n > 2e11;
   const top = 6 + g.tokens + g.gap - 12;
   return `<svg viewBox="0 0 ${g.w} ${f(base + 24)}" class="el-${small ? "phone" : "wide"}" aria-hidden="true">
-<clipPath id="el-clip-${g.w}"><rect x="${g.left}" y="0" width="${f(right - g.left)}" height="${f(6 + g.tokens)}"/></clipPath><clipPath id="el-clip2-${g.w}"><rect x="${g.left}" y="${f(c(TOP))}" width="${f(right - g.left)}" height="${f(g.bill)}"/></clipPath>
+<clipPath id="el-clip-${g.w}"><rect x="${g.left}" y="0" width="${f(right - g.left)}" height="${f(6 + g.tokens)}"/></clipPath>
 ${dTicks}<rect class="el-never" x="${g.left}" y="6" width="${f(wallX - g.left)}" height="${f(base - 6)}"/>${never}
-<path class="el-curve" clip-path="url(#el-clip-${g.w})" d="${path(curve)}"/>
-${dots}<circle class="el-own" cx="${f(x(own.n))}" cy="${f(y(own.d))}" r="3.5"/><text class="el-own-name" x="${f(x(own.n) + (edge ? 8 : 9))}" y="${f(y(own.d) - (edge ? 12 : 7))}" text-anchor="${edge ? "end" : "start"}">${own.name}</text>
+<g clip-path="url(#el-clip-${g.w})"><path class="el-curve el-far" d="${draw(curve.slice(0, seen + 1))}"/><path class="el-curve" d="${draw(curve.slice(seen))}"/></g><text class="el-tick" x="${f(x(far[0]) + 9)}" y="${f(y(far[1]))}">dashed: past the fitted runs</text>
+${dots}<circle class="el-own" cx="${f(x(own.n))}" cy="${f(y(own.d))}" r="3.5"/>${named("own", x(own.n) + (edge ? 8 : 9), y(own.d) - (edge ? 12 : 7), edge ? "end" : "start", own.name)}
 <text class="el-title" x="${f(right)}" y="18" text-anchor="end">Training tokens it takes</text>
-<g clip-path="url(#el-clip2-${g.w})"><path class="el-train" d="${path(total)}${zero}"/><path class="el-serve" d="${path(serve)}${zero}"/></g>
+<path class="el-train" d="${path(total)}${zero}"/><path class="el-serve" d="${path(serve)}${zero}"/>${over}
 ${cTicks}<text class="el-title" x="${f(right)}" y="${f(top)}" text-anchor="end">Compute, against the cheapest size</text>
 <path class="el-best" d="M${f(xb)} ${f(c(1) - 3)}l-4.5 -8h9z"/><path class="el-axis" d="M${g.left} ${f(base)}H${f(right)}"/>${nTicks}
 <g class="el-hand"><path d="M${f(xh)} ${f(y(here.d))}V${f(base)}"/><circle cx="${f(xh)}" cy="${f(y(here.d))}" r="7"/>${times <= TOP ? `<circle cx="${f(xh)}" cy="${f(c(times))}" r="4"/>` : ""}</g>
-<text class="el-best-name" x="${f(xb)}" y="${f(c(1) - 17)}" text-anchor="middle">cheapest, ${about(best.n)}</text>
+${named("best", xb, c(1) - 17, "middle", `cheapest, ${about(best.n)}`)}
 </svg>`;
 }
 
@@ -125,5 +139,5 @@ export function render(): string {
 <p class="el-x">Parameters</p>
 <p class="el-reading" data-part="reading">${reading(s)}</p>
 <div class="el-sliders"><label><span>Size <output name="n-out">${about(s.n)}</output></span><input type="range" name="n" min="0" max="${STEPS}" value="${toStep(s.n)}" aria-label="Parameters" aria-valuetext="${about(s.n)}" disabled></label>
-<label><span>Served over its life <output name="served-out">${volume(s.served)}</output></span><input type="range" name="served" min="0" max="${VOLUMES.length - 1}" value="0" aria-label="Tokens served over its life" aria-valuetext="${volume(s.served)}" disabled></label></div>`;
+<label><span>Served over its life <output name="served-out">${volume(s.served)}</output></span><input type="range" name="served" min="0" max="${VOLUMES.length - 1}" value="${VOLUMES.indexOf(s.served)}" aria-label="Tokens served over its life" aria-valuetext="${volume(s.served)}" disabled></label></div>`;
 }

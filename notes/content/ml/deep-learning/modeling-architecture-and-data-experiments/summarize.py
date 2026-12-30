@@ -54,7 +54,9 @@ kinds = {k for k, *_ in rows}
 print(json.dumps(dict(
     sizes=sizes, points=points,
     full_needs=times("conv", "full", False),
+    full_needs_unpooled=times("conv-stride", "full", False),
     conv_needs_shuffled=times("full", "conv", True),
+    unpooled_needs_shuffled=times("full", "conv-stride", True),
     big_needs=times("conv", "full-4x", False) if "full-4x" in kinds else None,
     rates={f"{k} {'shuffled' if s else 'plain'} {n}": best[k, s, n] for k, s, n in sorted(rows)},
 ), indent=1))

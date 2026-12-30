@@ -1,7 +1,7 @@
 """How many labelled digits is a convolution's assumption worth?
 
-Trains a small convolutional network and a fully connected one of the same
-size on n digits, for n from 100 to 50,000, and measures the error on the
+Trains a small convolutional network with pooling, the same without pooling,
+and a fully connected one of the same size on n digits, for n from 100 to 50,000, and measures the error on the
 10,000 test digits. Then does it all again with the pixels of every image
 moved by one fixed shuffle, which removes the thing a convolution assumes
 (that nearby pixels belong together) and no information.
@@ -14,6 +14,7 @@ digits held out of the training set.
 
 DIR holds the four original MNIST files. Results are appended line by line, and a
 run already in the file is skipped, so several copies can share one file.
+The network with average pooling was run with --kinds conv-average --sizes 1000.
 """
 import argparse, gzip, json, os, time
 from pathlib import Path
@@ -48,11 +49,15 @@ def load(folder):
 
 
 def network(kind):
-    if kind == "conv":
+    if kind.startswith("conv"):
+        # The three differ only in how each layer halves the picture: by keeping the largest (or the mean)
+        # of every 2 by 2 square, or by moving the filter two pixels at a time. The weights are the same.
+        stride = 2 if kind == "conv-stride" else 1
+        half = {"conv": nn.MaxPool2d(2), "conv-average": nn.AvgPool2d(2), "conv-stride": nn.Identity()}[kind]
         return nn.Sequential(
             nn.Unflatten(1, (1, 28, 28)),
-            nn.Conv2d(1, 8, 5, padding=2), nn.ReLU(), nn.MaxPool2d(2),
-            nn.Conv2d(8, 16, 5, padding=2), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(1, 8, 5, stride, padding=2), nn.ReLU(), half,
+            nn.Conv2d(8, 16, 5, stride, padding=2), nn.ReLU(), half,
             nn.Flatten(), nn.Linear(16 * 7 * 7, 128), nn.ReLU(), nn.Linear(128, 10))
     hidden = {"full": 132, "full-4x": 528}[kind]
     return nn.Sequential(nn.Linear(784, hidden), nn.ReLU(), nn.Linear(hidden, 10))
@@ -90,7 +95,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", default="learning_curves.jsonl")
-    ap.add_argument("--kinds", default="conv,full,full-4x")
+    ap.add_argument("--kinds", default="conv,conv-stride,full,full-4x")
     ap.add_argument("--shuffled", default="0,1")
     ap.add_argument("--sizes", default=",".join(map(str, SIZES)))
     a = ap.parse_args()
@@ -119,5 +124,5 @@ def main():
 
 
 if __name__ == "__main__":
-    print({k: size(k) for k in ("conv", "full", "full-4x")})
+    print({k: size(k) for k in ("conv", "conv-average", "conv-stride", "full", "full-4x")})
     main()

@@ -56,9 +56,15 @@ def readings(f):
     pick = lambda s: int((train + 2 * n * s).argmin())
     i = pick(0)
     half = room0 - A / 3.5e9 ** al
+    big = np.logspace(9.5, 13, 9001)
+    left = A / 280e9 ** al + B / 300e9 ** be - A / big ** al
+    big, left = big[left > 0], left[left > 0]
+    cost = big * (B / left) ** (1 / be)
     return dict(loss=E + room0, cheapest_n=n[i], cheapest_d=d[i], train_ratio=6 * 7e9 * 1e12 / train[i],
                 ratio_1e23=ratio(f, 1e23), smallest_n=(A / room0) ** (1 / al),
-                n_at_10T=n[pick(1e13)], own_volume=3e12 * (al * A / 7e9 ** al / (be * B / 1e12 ** be) - 1))
+                n_at_10T=n[pick(1e13)], half_size_tokens=(B / half) ** (1 / be) if half > 0 else np.inf,
+                cheapest_tokens_per_param=d[i] / n[i], gopher_train_ratio=280e9 * 300e9 / cost.min(), gopher_size_ratio=280e9 / big[cost.argmin()],
+                own_volume=3e12 * (al * A / 7e9 ** al / (be * B / 1e12 ** be) - 1))
 
 
 def ratio(f, c):
@@ -84,7 +90,7 @@ def main():
         r = readings(fit(n[i], d[i], loss[i], [x, start])[0])
         if r:
             draws.append(r)
-    show = lambda q: {k: float(np.quantile([r[k] for r in draws], q)) for k in draws[0]}
+    show = lambda q: {k: float(np.quantile([r[k] for r in draws], q, method="nearest")) for k in draws[0]}
     print(json.dumps(dict(
         runs=len(n), params=[n.min(), n.max()], tokens=[d.min(), d.max()], tokens_per_param=[(d / n).min(), (d / n).max()], loss=[loss.min(), loss.max()],
         flops=[(6 * n * d).min(), (6 * n * d).max()], ours=ours, paper=PAPER, at_paper=readings(PAPER), at_ours=readings(ours), draws=len(draws),

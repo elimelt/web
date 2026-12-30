@@ -20,6 +20,9 @@ export const GOALS: Goal[] = [
   { id: "gopher", name: "Gopher", n: 280e9, d: 300e9 },
 ];
 
+/** The most tokens per parameter among the 240 runs behind the fit. */
+export const FAR = 341;
+
 export const VOLUMES = [0, 1e11, 3e11, 1e12, 3e12, 1e13, 3e13, 1e14];
 
 export const loss = (n: number, d: number): number => FIT.E + FIT.A / n ** FIT.alpha + FIT.B / d ** FIT.beta;
