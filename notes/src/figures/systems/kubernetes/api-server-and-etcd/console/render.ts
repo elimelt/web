@@ -6,7 +6,7 @@ import type { Answer, Data, Write } from "./model.ts";
 import { Session, show, type Exchange, type Kind } from "./session.ts";
 
 const STATUS: Record<number, string> = { 200: "OK", 201: "Created", 404: "Not Found", 409: "Conflict", 410: "Gone" };
-const WHO = { you: "you", mira: "Mira", plane: "control plane,", elsewhere: "elsewhere," };
+const WHO = { you: "you", mira: "client B", plane: "control plane,", elsewhere: "elsewhere," };
 /** Requests kept in view; a phone shows two. */
 const KEEP = 3;
 
@@ -104,8 +104,8 @@ function exchangeHtml(x: Exchange, kind: Kind): string {
 
 export const pastHtml = (kind: Kind, s: Session): string => s.past.slice(-KEEP).map((x) => exchangeHtml(x, kind)).join("");
 
-/** Two of the console's words mean nothing to someone who hasn't typed them yet. */
-const label = (p: string): string => p.replace(/^flood (\d+)$/, "$1 writes elsewhere").replace(/^wait (\d+)$/, "wait $1 seconds").replace(/^mira /, "Mira: ");
+/** The console's short words, spelled out on the buttons. */
+const label = (p: string): string => p.replace(/^flood (\d+)$/, "$1 writes elsewhere").replace(/^wait (\d+)$/, "wait $1 seconds").replace(/^mira /, "client B: ");
 
 export const picksHtml = (picks: string[]): string => picks.map((p) => `<button type="button" name="pick" value="${esc(p)}" disabled>${esc(label(p))}</button>`).join("");
 

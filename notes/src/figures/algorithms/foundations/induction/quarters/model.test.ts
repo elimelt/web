@@ -56,8 +56,8 @@ test("moves stay on the board, and four turns bring a piece back", () => {
   assert.equal(new Set([p, turn(p), turn(turn(p)), turn(turn(turn(p)))].map((x) => x.out)).size, 4);
 });
 
-test("the figure opens on a piece that doesn't work", () => {
+test("the figure opens on the first piece of the proof", () => {
   const v = judge(START.hole, START.piece);
-  assert.equal(v.works, false);
-  assert.equal(v.overlaps, false);
+  assert.equal(v.works, true);
+  assert.deepEqual(START.piece, across(START.hole));
 });

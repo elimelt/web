@@ -1,5 +1,5 @@
 // The message as columns of possible readings, with the right letter above each column. A reading is as tall as
-// its share of the walk's time. The right one is dark, the others pale, as in the figure of the walk.
+// its share of the chain's steps. The right one is dark, the others pale, as in the figure of the walk.
 
 import { MESSAGE, SHARES } from "./shares.ts";
 
@@ -39,6 +39,6 @@ export function render(): string {
   const words = MESSAGE.split(" ").map((w) => `<svg viewBox="0 0 ${w.length * CELL} ${HEAD + TALL}" style="width:${(w.length * 1.1).toFixed(1)}rem">${[...w].map(column).join("")}</svg>`);
   const list = Object.keys(SHARES).map((c) => `<li><i>${c}</i> ${inNumbers(c)}</li>`);
   return `<div class="cs-words" role="img" aria-label="The message, with every letter drawn as a column of its possible readings. E, T, H, A and S are nearly certain. F is mostly read as O, K as Y, M as D, and P is split between W, P, F, C and M. The list below gives the shares.">${words.join("")}</div>
-<p class="cs-under">The small letters are the message. Below each, a reading is as tall as its share, strong if it is right and pale if not. The block on top is for readings under 5%.</p>
+<p class="cs-under">The small letters are the message. Below each, a reading is as tall as its share, strong if it is right and pale if not. The block on top stands for all readings under 5%.</p>
 <details class="cs-numbers"><summary>The shares in numbers</summary><ul>${list.join("")}</ul></details>`;
 }

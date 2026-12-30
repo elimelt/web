@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { LIE, LOOP, NINE, ask, begin, finish, handIn, matching, nextAsk, permutations, settle, stable, swap, unhappy, waiting, type Market, type Run } from "./market.ts";
 import { AFTER_THREE } from "./ask/render.ts";
 import { asks } from "./lie/render.ts";
-import { START, ring as inTheRing } from "./settle/render.ts";
+import { START, cycle, ring as inTheRing } from "./settle/render.ts";
 
 const key = (m: unknown) => JSON.stringify(m);
 
@@ -57,6 +57,12 @@ test("the loop: every way of settling from the start ends in the same eight pair
   assert.equal(finish(LOOP).asks, 4);
 });
 
+test("the cycle the figure opens in", () => {
+  const w = cycle();
+  assert.deepEqual([w.seen.length, w.at, w.again], [9, 1, true]);
+  assert.deepEqual(new Set(inTheRing(w.seen[w.at]).map(key)), new Set(w.seen.slice(1).map(key)));
+});
+
 test("nine asks and five refusals in every order", () => {
   const ends = new Set<string>();
   const walk = (r: Run) => {
@@ -68,7 +74,7 @@ test("nine asks and five refusals in every order", () => {
   assert.deepEqual([...ends], [key([9, [1, 3, 0, 2], ["00", "10", "11", "12", "31"]])]);
 });
 
-test("the state the figure opens in", () => {
+test("the state after three proposals", () => {
   assert.deepEqual(waiting(AFTER_THREE), [0, 3]);
   assert.deepEqual(waiting(AFTER_THREE).map((c) => nextAsk(NINE, AFTER_THREE, c)), [1, 1]);
   assert.deepEqual(AFTER_THREE.last, { company: 2, student: 0, other: 0, loser: 0 });
@@ -102,13 +108,13 @@ test("same result as trying every pairing", () => {
 test("the asks listed under the lie", () => {
   assert.equal(asks([2, 0, 1]).length, 5);
   assert.deepEqual(asks([2, 1, 0]).map((a) => a.replace(/<\/?b>/g, "")), [
-    "C1 asks S1",
-    "C2 asks S1, who drops C1",
-    "C1 asks S2",
-    "C3 asks S2, who keeps C1",
-    "C3 asks S1, who drops C2",
-    "C2 asks S2, who keeps C1",
-    "C2 asks S3",
+    "C1 proposes to S1",
+    "C2 proposes to S1, who drops C1",
+    "C1 proposes to S2",
+    "C3 proposes to S2, who keeps C1",
+    "C3 proposes to S1, who drops C2",
+    "C2 proposes to S2, who keeps C1",
+    "C2 proposes to S3",
   ]);
   for (const l of permutations(3)) assert.equal(asks(l).length, handIn(LIE, 0, l).asks);
 });

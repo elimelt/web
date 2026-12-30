@@ -31,7 +31,7 @@ define("pb-ml-overlap", (root) => {
     text("found", v.found);
     text("best", v.best);
     text("unseen", v.unseen);
-    input.setAttribute("aria-valuetext", `${input.value} on both lists, best total ${v.best}`);
+    input.setAttribute("aria-valuetext", `${input.value} on both lists, estimated total ${v.best}`);
   };
 
   enable(root);

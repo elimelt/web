@@ -41,7 +41,7 @@ export function view(start: number): View {
     size: size(KIB[i]),
     lead,
     cost: time(start),
-    spoken: `${time(start)}: threads win from ${size(KIB[i])}, at best ${lead}`,
+    spoken: `${time(start)}: threads are faster from ${size(KIB[i])}, at most ${lead}`,
   };
 }
 
@@ -69,7 +69,7 @@ export function render(): string {
 <span class="sc-name sc-one-name">one core</span><span class="sc-name sc-four-name">four threads</span>
 <div class="sc-from" data-part="from" style="left:${v.left}"></div></div>
 <div class="sc-xs" aria-hidden="true">${xs}</div>
-<p class="sc-say" role="status">Threads win from <b data-part="size">${v.size}</b>. At best they are <span data-part="lead">${v.lead}</span>.</p>
+<p class="sc-say" role="status">Four threads are faster from <b data-part="size">${v.size}</b>, and at most <span data-part="lead">${v.lead}</span>.</p>
 <label class="sc-start"><span>Starting four threads costs <output data-part="cost">${v.cost}</output></span>
 <span class="sc-slide"><span class="sc-ticks" aria-hidden="true">${ticks}</span><input type="range" name="start" min="0" max="${toStep(MAX)}" step="1" value="${toStep(START.create)}" aria-label="Cost of starting four threads" aria-valuetext="${v.spoken}" disabled></span></label>
 <div class="sc-kinds">${kinds}</div>

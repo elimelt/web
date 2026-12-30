@@ -4,8 +4,8 @@ import { C, S, W, listSvg, type Look } from "../sides.ts";
 const COL = 118;
 const ROW = 27;
 const TITLES = {
-  companies: ["The run’s result", "Also stable", "Also stable"],
-  students: ["Companies ask", "Also stable", "Students ask"],
+  companies: ["Result of the run", "Also stable", "Also stable"],
+  students: ["Companies propose", "Also stable", "Students propose"],
 };
 
 /** The three stable matchings, read in one side's lists; in the companies', their run's refusals are crossed out. */

@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How much of a file or socket a program should read at a time, and how many pieces it may hold: measured on Linux from 4 KiB to 8 MiB, then with sizes set by file formats, by sendfile and splice, and by the slowest stage."
+description: "How large a buffer to use when streaming a file or socket, and how many chunks to hold in memory: read and mmap measured on Linux, cache effects, CSV, Parquet and Arrow files, zero-copy with sendfile and splice, and back-pressure."
 sources:
   - title: Apache Parquet documentation, configurations
     url: https://parquet.apache.org/docs/file-format/configurations/
@@ -48,41 +48,43 @@ sources:
     type: article
 ---
 
-To copy, count or compress a file bigger than memory, you read a piece, deal with it, and reuse the buffer for the next one. This loop counts lines that way, and one of its numbers is missing:
+A file larger than memory can be copied, counted or compressed in a fixed amount of memory. The program reads one chunk into a buffer, processes it, and reuses the buffer for the next chunk. This loop counts lines that way:
 
 ```c
-while ((n = read(fd, buf, ____)) > 0)
+while ((n = read(fd, buf, PIECE)) > 0)
   for (ssize_t i = 0; i < n; i++)
     lines += buf[i] == '\n';
 ```
 
-Any number from 1 up gives the right count ([`linecount.c`](streaming-experiments/linecount.c) lets you try). What should it be?
+The count is right for any `PIECE` of at least 1 byte ([`linecount.c`](streaming-experiments/linecount.c)). In the measurement below, 16 KiB was enough for full speed.
 
-## Fill in the blank
+<span id="fill-in-the-blank"></span>
 
-A loop like it, which adds up the bytes, was timed on a 1 GiB file that Linux already held in memory, in its [page cache](/systems/operating-systems/memory/page-cache). Move the mark, and find the smallest piece that streams about as fast as any other.
+## Buffer size for `read`
+
+A similar loop, which adds up the bytes, was timed on a 1 GiB file that was already in Linux's [page cache](/systems/operating-systems/memory/page-cache). No size was clearly faster than <Try on="piece" do="14">16 KiB</Try> per `read`.
 
 <PieceSize id="piece" />
 
-About <Try on="piece" do="14">16 KiB</Try>. Every `read` costs some 0.11 µs before it has moved a single byte.<Side>That is 1.6 times a `getpid` on the same machine. It depends on the processor, the kernel, and which [[systems/security/speculative-execution|speculative-execution mitigations]] are on.</Side> At 4 KiB there are 262,144 of them, which makes 29 ms. Pieces four times the size take three quarters of that away, and then there is hardly anything left to save.
+Each `read` call costs about 0.11 µs regardless of how much it reads.<Side>The cost depends on the processor, the kernel, and which [[systems/security/speculative-execution|speculative-execution mitigations]] are on.</Side> At <Try on="piece" do="12">4 KiB</Try> there are 262,144 calls, which take 29 ms. A buffer of 16 KiB removes three quarters of that.
 
-What remains is 135 ms for copying and adding up the bytes, and 1 GiB has the same number of bytes however you cut it. So <Try on="piece" do="20">1 MiB</Try> buys no speed over 16 KiB, and its buffer takes 64 times the memory.
+The other 135 ms are for copying and adding up the bytes, whatever the buffer size. A buffer of <Try on="piece" do="20">1 MiB</Try> is therefore no faster than one of 16 KiB and takes 64 times the memory.
 
-The thin lines show the range of nine runs. They are longer than any difference in the flat part, and even the range at 4 KiB overlaps the others. A sensible habit is <Try on="piece" do="16">64 KiB</Try>, with room for error on both sides.
+The thin lines show the range of nine runs, which is wider than any difference in the flat part. Even the range at 4 KiB overlaps the others. A buffer of <Try on="piece" do="16">64 KiB</Try> is well inside the flat part.
 
-Only this cached file was timed, but one that is still on disk shouldn't change the answer much. When you read in order, the kernel [[systems/operating-systems/memory/page-cache#A read has to be guessed|reads ahead]], normally by up to 128 KiB, so a small piece doesn't mean a small visit to the disk.
+Only this cached file was timed. For sequential reads from disk the result should be similar, because the kernel [[systems/operating-systems/memory/page-cache#A read has to be guessed|reads ahead]], normally by up to 128 KiB, so a small buffer does not mean small reads from the disk.
 
-You can also leave the blank to the kernel. With `mmap` there is no `read` and no copy. Your loop runs into [[systems/operating-systems/memory/page-faults|page faults]] instead, and the kernel answers each one by mapping the 16 pages, 64 KiB, around it.<Side>`fault_around_bytes` in [mm/memory.c](https://github.com/torvalds/linux/blob/v6.18/mm/memory.c). `MADV_SEQUENTIAL` changed neither the count nor the time. It steers how far ahead the disk is read, and here no disk was involved.</Side> For 1 GiB that came to 16,387 faults and 127 ms, about what a good `read` takes.
+With `mmap` there is no buffer size to choose, no `read` and no copy. The loop causes [[systems/operating-systems/memory/page-faults|page faults]] instead, and the kernel handles each one by mapping the 16 pages, 64 KiB, around it.<Side>The kernel's name for this size is `fault_around_bytes`, in [mm/memory.c](https://github.com/torvalds/linux/blob/v6.18/mm/memory.c).</Side> For 1 GiB that was 16,387 faults and 127 ms, about as long as `read` with a well-chosen buffer.
 
-## The second pass should find it in cache
+<span id="the-second-pass-should-find-it-in-cache"></span>
 
-At <Try on="piece" do="22">4 MiB</Try> the stream is slower again, by 77 ms, and the calls can't be the reason. There are only 256.
+## Chunks that fit in the cache
 
-Your loop is the second to pass over each piece. The first pass is the kernel's, when it copies the piece into `buf`. If the piece has 256 KiB, all of it can still be in the core's 2 MiB L2 cache when you start adding. If it has 4 MiB, its end has pushed out its beginning, which you then fetch again from the slower L3.
+With a buffer of <Try on="piece" do="22">4 MiB</Try> the loop is slower again, by 77 ms, although it makes only 256 calls. The likely cause is the core's 2 MiB L2 cache.
 
-The sizes fit that explanation, and nothing else was done to confirm it. If it is right, a core with half the L2 should slow down at half the size.
+Each chunk is passed over twice: the kernel copies it into `buf`, and then the loop adds it up. A chunk of 256 KiB can still be in L2 when the loop starts. With 4 MiB, the end of the chunk has evicted the beginning, which has to be fetched again from the slower L3. The sizes fit this explanation, but it was not tested further.
 
-The more often a job passes over its data, the more this matters. Suppose one scales, clips and gamma-corrects an image much bigger than the cache, in place. How often does each byte cross the memory bus in either version?
+The effect grows with the number of passes. Suppose a program scales, clips and gamma-corrects an image much larger than the cache, in place:
 
 ```python
 # one step at a time
@@ -96,23 +98,25 @@ for piece in image:
         step(piece)
 ```
 
-Six times in the first, in and out for each step. Twice in the second, if a piece fits in the cache: in before `scale`, out after `gamma`. On memory that moves 20 GB/s, the first version can't pass 3.3 GB/s and the second can reach 10.<Side>In general $B/2n$ against $B/2$, for a bandwidth $B$ and $n$ steps. A step that writes to a new array instead costs more, because [[systems/performance/microbenchmarks/bandwidth|a store that misses reads the line first]].</Side>
+In the first version each byte crosses the memory bus six times, in and out for each step. In the second it crosses twice if a chunk (`piece`) fits in the cache: in before `scale` and out after `gamma`. With a memory bandwidth of 20 GB/s, the first version can process at most 3.3 GB/s and the second 10.<Side>In general $B/2n$ against $B/2$, for a bandwidth $B$ and $n$ steps. A step that writes to a new array instead costs more, because [[systems/performance/microbenchmarks/bandwidth|a store that misses reads the line first]].</Side>
 
-## Sometimes the file has chosen
+<span id="sometimes-the-file-has-chosen"></span>
 
-A piece is only useful if you can work on it alone.<Side>The same goes for paging through a database query. `OFFSET` makes the database read and drop all earlier rows again for each page. A page that [continues from the last key](https://use-the-index-luke.com/no-offset) doesn't.</Side> Bytes to add up can be cut anywhere, because [[systems/databases/derived-data/ch10-batch-processing|partial sums]] add up to the whole. Lines of text can't: a 64 KiB piece ends somewhere inside a line. The repair is small. You carry the torn end over to the next piece:
+## Chunk sizes set by the file format
+
+A chunk is useful only if it can be processed on its own.<Side>In a paged database query, `OFFSET` makes the database read and drop all earlier rows again for each page. A page that [continues from the last key](https://use-the-index-luke.com/no-offset) doesn't.</Side> Bytes to add up can be cut anywhere, because [[systems/databases/derived-data/ch10-batch-processing|partial sums]] add up to the whole. Lines of text can't, since a 64 KiB chunk usually ends inside a line. The incomplete line has to be carried over to the next chunk:
 
 <Listing file="streaming-experiments/rows.py" lines="4-11" />
 
-Memory is then one piece plus the longest line, whatever `size` you pick.<Side>A quoted CSV field may contain newlines, and then this function tears rows apart. A real CSV reader also keeps track of the quotes.</Side>
+Memory use is then one chunk plus the longest line, for any `size`.<Side>This function doesn't handle quoted CSV fields that contain newlines.</Side>
 
-Parquet takes the choice away from you. It cuts the table into *row groups* and stores each group column by column, so the values of a single row lie in as many places as there are columns. A reader usually takes a group at a time, and the program that wrote the file decided how big a group is.
+In Parquet, the program that writes the file sets the chunk size. The table is cut into *row groups*, and each group is stored column by column. A reader usually takes a whole group at a time. The [format's own advice](https://parquet.apache.org/docs/file-format/configurations/) is 512 MB to 1 GB per group, and [pyarrow](https://arrow.apache.org/docs/python/generated/pyarrow.parquet.write_table.html) by default starts a new group after about a million rows.
 
-The [format's own advice](https://parquet.apache.org/docs/file-format/configurations/) is 512 MB to 1 GB, and [pyarrow](https://arrow.apache.org/docs/python/generated/pyarrow.parquet.write_table.html) starts a new group after about a million rows unless told otherwise.
+Suppose the groups take 128 MB on disk, compressed 2 to 1, and a query needs 5 of 20 columns of about equal size. The reader fetches 32 MB of the group and decompresses it to 64, so it may hold 96 MB at a time.
 
-Suppose the groups take 128 MB on disk, compressed 2 to 1, and you want 5 of 20 columns that are about equally big. The reader fetches 32 MB of the group and unpacks it to 64, so it may hold 96 MB at a time. Asking the library for a thousand rows doesn't promise less, since it can unpack the group first and then hand you slices.<Side>Inside a group each column is a row of pages, compressed one by one, so a reader can also go page by page and hold less. Measure what yours does.</Side>
+Requesting a thousand rows at a time doesn't guarantee less, since the library can decompress the whole group first and then return slices.<Side>A reader can also hold less by going page by page, because each column in a group is a sequence of separately compressed pages.</Side>
 
-In return, the other fifteen columns are never read. To see what that is worth, one table of 184,451 rows and 11 columns was stored in four ways. On one core, pyarrow loaded either a single column or all of them, and then added up that one column:
+The savings from [[systems/databases/foundations/ch3-storage-and-retrieval|column storage]] were measured on one table of 184,451 rows and 11 columns, stored in four formats. On one core, pyarrow loaded either one column or all of them, and then added up that one column:
 
 | Format | Read for one column | Time, one column | Time, all columns |
 | --- | --: | --: | --: |
@@ -121,15 +125,17 @@ In return, the other fifteen columns are never read. To see what that is worth, 
 | Arrow, LZ4 | mapped | 1.0 ms | 7.1 ms |
 | Arrow, uncompressed | mapped | 0.4 ms | 0.5 ms |
 
-In a CSV file only the end of one field shows where the next begins, so the reader takes in all 22 MB either way. [[systems/databases/foundations/ch3-storage-and-retrieval|Column storage]] skips what you didn't ask for.
+A CSV reader has to read all 22 MB for one column, because only the end of one field shows where the next begins.
 
-An uncompressed Arrow file goes one step further. On disk it already has [the layout it needs in memory](https://arrow.apache.org/docs/format/Columnar.html), so it can be mapped and used as it is, and the piece shrinks back to a page. That is also why "all columns" costs 0.5 ms: the ten that nobody added up were mapped and never touched.
+An uncompressed Arrow file already has [the layout it needs in memory](https://arrow.apache.org/docs/format/Columnar.html), so it can be mapped and used directly, one page at a time. Loading all columns takes only 0.5 ms because the ten that were not added up were mapped but never touched.
 
-Columns help once more after loading. Memory reaches the core in cache lines, usually of 64 bytes. A loop over whole records that needs 8 bytes of each line [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|pays for the other 56 as well]], while in a column the neighbours are the next values it wants.
+A column layout is also faster to scan in memory. Memory reaches the core in cache lines, usually of 64 bytes. A loop over whole records that needs 8 bytes of each line [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|loads the other 56 as well]], while in a column the adjacent bytes are the next values.
 
-## If you never look, don't fetch it
+<span id="if-you-never-look-dont-fetch-it"></span>
 
-A server that sends a file runs the same loop with a `write` in it. The kernel copies each piece out to your buffer and right back in, and in between nobody looks at it. `sendfile` takes both descriptors and leaves your program out:
+## Zero-copy with `sendfile` and `splice`
+
+A server that sends a file with `read` and `write` copies each chunk into its own buffer and back into the kernel without using the data. `sendfile` takes both descriptors and needs no buffer:
 
 ```c
 while (off < size)
@@ -137,62 +143,60 @@ while (off < size)
     return -1;
 ```
 
-There is no buffer, so there is nothing to size. Linux gives the socket [references to the file's pages](https://github.com/torvalds/linux/blob/v6.18/fs/splice.c) in the page cache, and a network card can [read them from there by itself](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage). `splice` does the same between a pipe and a file or socket.
+Linux gives the socket [references to the file's pages](https://github.com/torvalds/linux/blob/v6.18/fs/splice.c) in the page cache, and a network card can [read them from there directly](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage). `splice` does the same between a pipe and a file or socket.
 
-How much of the sender's work that saves depends on what else the sender does. CPU seconds for 1 GiB, with the receiver on another core:
+The saving depends on what else the sender does. These are its CPU seconds for 1 GiB, with the receiver on another core:
 
 | Sent over | `read` + `write` | `sendfile` | `splice` |
 | --- | --: | --: | --: |
 | a Unix socket | 0.32 | 0.08 | 0.07 |
 | TCP on loopback | 0.35 | 0.35 | 0.35 |
 
-A Unix socket does little besides copying, and three quarters of the work is gone. Over loopback TCP nothing was gained: without the copies the sender was just as busy, and these counters don't show with what. Loopback is an odd case anyway. The sender's core does the receiver's TCP work too, and there is no network card. Try `sendfile` on the network you will use.
+A Unix socket does little besides copying, and `sendfile` removed three quarters of the work. Over loopback TCP it saved nothing, and these counters don't show why. Loopback is not representative of a real network, because the sender's core also does the receiver's TCP work and there is no network card.
 
-Would it speed up the loop at the top of this page, the one that counts lines?
+`sendfile` can't replace a loop that needs the data, for example to count its lines, compress it or encrypt it in the program itself.
 
-It can't even do that job. Counting is looking, so the bytes have to come into your memory. The same goes for a program that compresses what it sends, or encrypts it itself.
+<span id="how-many-pieces-at-once"></span>
 
-## How many pieces at once
+## Back-pressure
 
-In `cat big.csv | gzip`, `cat` reads much faster than `gzip` compresses. Why doesn't the difference pile up in memory?
+In `cat big.csv | gzip`, `cat` reads much faster than `gzip` compresses, but the difference doesn't accumulate in memory. The pipe between them [holds 64 KiB](https://man7.org/linux/man-pages/man7/pipe.7.html), and when it is full, `write` blocks `cat` until `gzip` has read some. This is [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|back-pressure]]: a full buffer makes the producer wait for the consumer.
 
-The pipe between them [holds 64 KiB](https://man7.org/linux/man-pages/man7/pipe.7.html). When it is full, `write` puts `cat` to sleep until `gzip` has taken some out. This is [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|back-pressure]]: the slow side makes the fast side wait.
-
-Inside one program, a queue with a maximum length does the same. Here `work` might be a call to another machine, so it pays to have many pieces under way:
+Inside one program, a queue with a maximum length does the same. Here `work` could be a call to another machine, with many chunks in flight:
 
 <Listing id="queue" file="streaming-experiments/bounded.py" lines="8-25" />
 
-What holds the reader back is <Try on="queue" do="14">the `put`</Try>. At most 22 pieces exist at a time: 20 in the queue, one whose `put` is waiting, and one being written. At 64 KiB each they take 1.4 MiB, whether the file has 40 MB or 40 GB.<Side>In Node, [`pipeline`](https://nodejs.org/api/stream.html) does this for you, by pausing the reader once the writer's buffer has passed its `highWaterMark`. In Java, take a permit from a `Semaphore` before each read and give it back after the write.</Side>
+The reader waits at <Try on="queue" do="14">the `put`</Try> while the queue is full. At most 22 chunks exist at a time: 20 in the queue, one whose `put` is waiting, and one being written. At 64 KiB each they take 1.4 MiB, whatever the size of the file.<Side>In Node, [`pipeline`](https://nodejs.org/api/stream.html) pauses the reader once the writer's buffer has passed its `highWaterMark`.</Side>
 
-Take the limit away and the program still runs, and its output is still right, which makes the mistake easy to miss. In a test with a slow writer, more than 900 of 1,000 pieces sat in memory together.
+Without the limit the output is the same, but in a test with a slow writer more than 900 of 1,000 chunks were in memory at once.
 
-What should the limit be? If `work` keeps a core busy, one piece per core and a few in reserve will do. More of them only wait.
+## Number of chunks in flight
 
-If `work` waits for another machine, count what the network can have under way. Take an upload to S3 in parts of 8 MB,<Side>Here the service has a say in the size: every part but the last must have [at least 5 MiB](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html).</Side> each on its own connection, over a link that carries 100 MB/s. A connection may send [[systems/networks/4-transport/flow-control|only so much]] before the other end confirms it, and here that holds each one to 20 MB/s. (All of these numbers are made up.)
+If `work` keeps a core busy, the limit should be one chunk per core and a few in reserve, since any others only wait. If `work` waits for another machine, the limit follows from [[systems/performance/latency-throughput-and-utilization|Little's law]]:
 
-A queue of 20 fills the link. What is the fewest that still does? Then let the network get ten times slower, which can mean two things, and guess the new number for each before you look.
+$$
+\text{chunks} = \frac{\text{link rate} \times \text{time for one chunk}}{\text{size of a chunk}}
+$$
+
+Suppose a file is uploaded to S3 in parts of 8 MB,<Side>S3 limits the size: every part but the last must have [at least 5 MiB](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html).</Side> each on its own connection, over a link that carries 100 MB/s. [[systems/networks/4-transport/flow-control|Flow control]] limits how much a connection may send before the other end confirms it.
+
+If that holds each one to 20 MB/s, a part takes 0.4 s, and <Try on="parts" do="5 now">5 parts</Try> fill the link. The figure starts at 20, which upload no faster. They share the link, so each takes four times as long and stays in memory that long.
 
 <PartsHeld id="parts" />
 
-At first <Try on="parts" do="5 now">5</Try> are enough, because one connection fills a fifth of the link. Twenty go no faster. They share the link, so each part takes four times as long and sits in your memory all the while.
+If answers take ten times as long, a connection carries only 2 MB/s, and it takes <Try on="parts" do="50 far">50 parts</Try> to fill the link. If instead the link carries ten times less, <Try on="parts" do="1 thin">one part</Try> fills it.
 
-If answers take ten times as long, a connection manages only 2 MB/s, and it takes <Try on="parts" do="50 far">50</Try> to fill the link. If instead the link carries ten times less, <Try on="parts" do="1 thin">one</Try> connection fills it, and the rest are [[systems/performance/latency-throughput-and-utilization|waiting in line]]. "The network is slow" can call for more pieces or for fewer.
-
-$$
-\text{pieces} = \frac{\text{link rate} \times \text{time for one piece}}{\text{size of a piece}}
-$$
-
-With 0.4 s for a part of 8 MB, that gives the 5. The time has to be what a piece takes with the link to itself. If you measure it while the queue is too long, it includes the waiting, and the formula hands you back the queue you already have.
+The time in the formula is what a chunk takes with the link to itself. If it is measured while too many chunks are in flight, it includes their waiting, and the formula returns the number already in flight.
 
 <details>
 <summary>How this was measured</summary>
 
-A 4-vCPU KVM guest on an Intel Granite Rapids Xeon at 2.3 GHz, 2 MiB of L2 per core, Linux 6.18.44, gcc 13.3 with `-O3 -march=native`, Python 3.13 with pyarrow 26.0.1, December 2026. Timed runs held a lock against other benchmarks and had cores 2 and 3 to themselves. Other jobs ran on cores 0 and 1, which explains part of the spread.
+Everything ran on a 4-vCPU KVM guest on an Intel Granite Rapids Xeon at 2.3 GHz, 2 MiB of L2 per core, Linux 6.18.44, gcc 13.3 with `-O3 -march=native`, Python 3.13 with pyarrow 26.0.1, in December 2026. Timed runs had cores 2 and 3 to themselves. Other jobs ran on cores 0 and 1, which explains part of the spread.
 
-[`iopath.c`](streaming-experiments/iopath.c) reads, maps or sends 1 GiB of random bytes, and counts its own system calls. Every size and every path ran once per round, for nine rounds. The page gives medians. In the figure, the price of a call comes from the medians at 4 KiB and 256 KiB. The two prices then predict every size up to 1 MiB within its measured range. Dashed parts are that prediction, not measurements. The second figure is a calculation, checked against a simulation that sends the same upload packet by packet.
+[`iopath.c`](streaming-experiments/iopath.c) reads, maps or sends 1 GiB of random bytes, and counts its own system calls. Every size and every path ran once per round, for nine rounds, and the numbers above are medians. In the figure, the cost of a call comes from the medians at 4 KiB and 256 KiB. The costs per call and per byte then predict every size up to 1 MiB within its measured range. The dashed parts are that prediction. The second figure is a calculation, checked against a packet-by-packet simulation.
 
-[`formats.py`](streaming-experiments/formats.py) wrote the `lstat` data of every entry under four system directories in each format and summed the `size` column, 15 times each. The bytes are the kernel's count of what went through `read`, so they are missing where the file was mapped. One oddity: `feather.read_table(columns=["size"])` on the mapped, uncompressed file set aside memory for all 11 columns. Opening it with `ipc.open_file` and choosing the column afterwards set aside none, and that is the way timed here.
+[`formats.py`](streaming-experiments/formats.py) wrote the `lstat` data of every entry under four system directories in each format and summed the `size` column, 15 times each. The bytes are the kernel's count of what went through `read`, so they are missing where the file was mapped. `feather.read_table(columns=["size"])` on the mapped, uncompressed file allocated memory for all 11 columns. Opening it with `ipc.open_file` and choosing the column afterwards allocated none, and that was timed here.
 
-[`test_pieces.py`](streaming-experiments/test_pieces.py) checks the three programs on this page: line counts against `wc`, rows for every piece size from 1 to 69 bytes, and the number of pieces in memory. The raw runs lie [beside them](https://github.com/elimelt/web/tree/main/notes/content/systems/performance/streaming-experiments).
+[`test_pieces.py`](streaming-experiments/test_pieces.py) checks `linecount.c`, `rows.py` and `bounded.py`: line counts against `wc`, rows for every chunk size from 1 to 69 bytes, and the number of chunks in memory. The raw runs lie [beside them](https://github.com/elimelt/web/tree/main/notes/content/systems/performance/streaming-experiments).
 
 </details>

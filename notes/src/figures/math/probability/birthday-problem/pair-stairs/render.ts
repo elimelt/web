@@ -78,8 +78,8 @@ export function view(s: State): View {
     height: p * 100,
     chance: percent(p),
     dots: dots(s.digits, s.batch),
-    none: without ? `${without} batches have none.` : "",
-    first: first ? `Here the first equal pair is commits ${first[0]} and ${first[1]}, which both begin with <code>${name}</code>.` : `Here all ${SIZE} names differ.`,
+    none: without ? `${without} batches have no equal pair.` : "",
+    first: first ? `In this batch the first equal pair is commits ${first[0]} and ${first[1]}, which both begin with <code>${name}</code>.` : `In this batch all ${SIZE} names differ.`,
   };
 }
 
@@ -93,11 +93,11 @@ export function render(): string {
 <div class="ps-plot ps-top"><svg viewBox="0 0 ${SIZE} ${SIZE}" preserveAspectRatio="none" aria-hidden="true"><path class="ps-all" d="${stairs(SIZE)}"/><path class="ps-taken" data-part="taken" d="${v.taken}"/><path class="ps-later" data-part="later" d="${v.later}"/><path class="ps-here" data-part="here" d="${v.here}"/></svg>
 <dl class="ps-count"><div><dt data-part="commits">${v.commits}</dt><dd>make <b data-part="pairs">${v.pairs}</b></dd></div>
 <div><dt>equal pairs</dt><dd><b data-part="average">${v.average}</b> on average, <b class="ps-found"><i></i><span data-part="found">${v.found}</span></b> here</dd></div></dl></div>
-<p class="ps-chance">Chance that some two are equal: <output name="chance">${v.chance}</output></p>
-<div class="ps-plot ps-low" role="img" aria-label="Chance that some two of the commits so far share a name"><svg viewBox="0 0 ${SIZE} 100" preserveAspectRatio="none" aria-hidden="true"><path class="ps-half" d="M0 50H${SIZE}"/><path class="ps-curve" data-part="curve" d="${v.curve}"/></svg>
+<p class="ps-chance">Chance of at least one equal pair: <output name="chance">${v.chance}</output></p>
+<div class="ps-plot ps-low" role="img" aria-label="Chance that at least two of the commits so far share a name"><svg viewBox="0 0 ${SIZE} 100" preserveAspectRatio="none" aria-hidden="true"><path class="ps-half" d="M0 50H${SIZE}"/><path class="ps-curve" data-part="curve" d="${v.curve}"/></svg>
 <i class="ps-at" data-part="at" style="left:${v.at}%;bottom:${v.height}%"></i><span class="ps-half-name">50%</span></div>
 <div class="ps-ticks" aria-hidden="true">${ticks}</div>
-<p class="ps-under">Where the first equal pair came in ${BATCHES.length} batches of ${SIZE} commits, one dot each. The outlined batch is drawn above. <span data-part="none">${v.none}</span></p>
-<div class="ps-dots" data-part="dots" role="img" aria-label="Where the first equal pair came in each batch">${v.dots}</div>
+<p class="ps-under">Position of the first equal pair in ${BATCHES.length} batches of ${SIZE} commits, one dot per batch. The outlined batch is drawn above. <span data-part="none">${v.none}</span></p>
+<div class="ps-dots" data-part="dots" role="img" aria-label="Position of the first equal pair in each batch">${v.dots}</div>
 <p class="ps-first" data-part="first" aria-live="polite">${v.first}</p>`;
 }

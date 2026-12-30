@@ -44,8 +44,8 @@ export function areas(t: Timings) {
 
 export function result(t: Timings): string {
   const v = verdict(t);
-  if (v.kind === "flat") return "Random order costs nothing extra. Is there a branch in the binary at all?";
-  const cost = `One wrong guess costs <b>${trim(penalty(t))} ns</b>. `;
+  if (v.kind === "flat") return "Random order adds no time, which suggests that the binary has no branch.";
+  const cost = `One misprediction costs <b>${trim(penalty(t))} ns</b>. `;
   if (v.kind !== "between") return `${cost}The ${v.kind} is faster at every share.`;
   return `${cost}The mask is faster when <b>${percent(v.tie)}</b> to <b>${percent(1 - v.tie)}</b> pass.`;
 }
@@ -87,13 +87,13 @@ export function render(): string {
   const field = (name: keyof Timings, words: string): string =>
     `<label><i class="be-dot be-dot-${name}"></i><span>${words}</span><input type="number" name="${name}" value="${t[name]}" min="0" max="999" step="0.05" inputmode="decimal" disabled></label>`;
   const share = "tie" in verdict(t) ? a.tie : 0;
-  return `<div class="be-fields">${field("right", "branch, guessed right")}${field("half", "branch, half wrong")}${field("mask", "mask")}</div>
+  return `<div class="be-fields">${field("right", "branch, predicted")}${field("half", "branch, random order")}${field("mask", "mask")}</div>
 <div class="be-plot"><span class="be-unit">ns per element</span><div class="be-rows" data-part="rows" aria-hidden="true">${ticks(t)}</div>
 <div class="be-stage">
 <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${path("saves")}${path("wastes")}${path("floor")}${path("tent")}${path("mask")}</svg>
 <span class="be-drop" data-part="left" style="${style(p.left)}"><b data-part="low">${percent(share)}</b></span>
 <span class="be-drop be-far" data-part="far" style="${style(p.far)}"><b data-part="high">${percent(1 - share)}</b></span>
-<span class="be-at" data-part="right" style="${style(p.right)}"><i class="be-dot be-dot-right"></i><em>branch, guessed right</em></span>
+<span class="be-at" data-part="right" style="${style(p.right)}"><i class="be-dot be-dot-right"></i><em>branch, predicted</em></span>
 <span class="be-at" data-part="half" style="${style(p.half)}"><i class="be-dot be-dot-half"></i><em>branch, random order</em></span>
 <span class="be-at" data-part="maskdot" style="${style(p.maskdot)}"><i class="be-dot be-dot-mask"></i><em>mask</em></span>
 </div>

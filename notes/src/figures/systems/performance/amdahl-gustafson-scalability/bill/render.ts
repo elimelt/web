@@ -75,7 +75,7 @@ export function render(crowded: boolean): string {
   const grow = (value: string, words: string): string => `<button type="button" name="grow" value="${value}" aria-pressed="${value === j.grow}" disabled>${words}</button>`;
   const controls = crowded
     ? `<label>Every core loses ${field("each", j.each, MAX_EACH, 0.1, "Seconds lost for each other core")} s for each other core</label>`
-    : `<span class="ab-grow" role="group" aria-label="What more cores are for">${grow("work", "Same work")}${grow("time", "Same time")}</span>
+    : `<span class="ab-grow" role="group" aria-label="What stays fixed as cores are added">${grow("work", "Same work")}${grow("time", "Same time")}</span>
 <label>Of ${ONE} s on one core, ${field("serial", j.serial, MAX_SERIAL, 0.5, "Serial seconds")} s are serial</label>`;
   const part = (name: string): string => `<div class="ab-${name}" data-part="${name}" style="${style(p[name])}"></div>`;
   const rows = [16, 32, 48, 64].map((n) => `<span style="bottom:${y(n)}">${n}</span>`).join("");

@@ -7,7 +7,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "Why a processor can use data before the check in front of it has been decided, and why one fix adds a few nanoseconds where another makes the same code 14 times slower. With a schedule of four lookups to repair, measured costs, and how to read the kernel's own report."
+description: "Why processors run the code behind a check before the check is decided, and how index masks, fences, retpolines and page table isolation prevent the resulting leaks. With measured costs of masks, fences and retpolines, and an explanation of the kernel's vulnerability report."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -47,7 +47,9 @@ sources:
     type: source
 ---
 
-These lines run at [every system call](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c#L59-L61) on 64-bit x86 Linux:
+A processor may execute a load before the bounds check that guards it is decided. If the check then fails, the processor discards the loaded value, but the change to the cache remains, and other programs can detect it by timing. Attacks that use this effect are called Spectre.
+
+Where a user program can choose an index, Linux therefore also limits the index with arithmetic, which is not predicted. These lines run at [every system call](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c#L59-L61) on 64-bit x86:
 
 ```c
 if (likely(nr < NR_syscalls)) {
@@ -55,77 +57,85 @@ if (likely(nr < NR_syscalls)) {
     regs->ax = x64_sys_call(regs, (unsigned int)nr);
 ```
 
-The first line checks the number. The second checks it again, though nothing can have changed it in between. If somebody took it out, every test would still pass.
-
-It is there because the processor doesn't wait for the first check. It guesses how it will turn out, and starts on what comes after.
+The first line rejects invalid system call numbers. The second limits the number that the processor uses if it mispredicts the first.
 
 <span id="cache-timing-flushreload"></span>
-## Work done on a guess
+<span id="work-done-on-a-guess"></span>
 
-A comparison needs both of its numbers. If one of them has to come from memory, that takes a hundred nanoseconds or more, and a processor would lose hundreds of instructions waiting.
+## Speculative execution and the cache
 
-So it [predicts the branch](/hardware/computer-architecture/pipelining-hazards-branch-prediction#remember-what-it-did-last-time) from how it went before and [runs ahead](/hardware/computer-architecture/out-of-order-execution). It does so even when both numbers are at hand, as with the system call, because the next instructions are ready before the comparison is done. When the guess was wrong, the results are thrown away, and no register or memory location ever shows them.
+A comparison may have to wait a hundred nanoseconds or more for an operand from memory, enough time for hundreds of instructions. Instead of waiting, the processor [predicts the branch](/hardware/computer-architecture/pipelining-hazards-branch-prediction#remember-what-it-did-last-time) from its earlier outcomes and [executes ahead](/hardware/computer-architecture/out-of-order-execution). It does the same when both operands are available, as with the system call number, because later instructions can start before the comparison is done.
 
-One thing isn't put back: what the early work brought into the cache. If a value was read on a wrong guess and then used to pick the next address, the line that came in depends on that value. Another program that shares the cache can time its own reads and learn something about data that it was [never allowed to see](https://spectreattack.com/spectre.pdf).
-
-So a check protects data only from the moment when it is decided. Everything read before that moment was read on trust.
-
-Below is a program that looks up four entries. Each lookup has its own table, whose size has to come from memory. The entries are already in the cache, and each one is the index for the next lookup. All four indexes are fine. Get rid of the hatched reads, and lose as little time as you can.
-
-<Lookups id="lookups" />
-
-<Try on="lookups" do="fence">A fence</Try> tells the processor to finish everything before it and start nothing after it. That stops the early read, and with it the request for the next table's size, which was never a danger to anybody. The lookups stand in a queue.
-
-<Try on="lookups" do="mask">A mask</Try> makes only the entry wait. Then all four sizes are on their way at once, and the entries come only a little later.
-
-That holds until <Try on="lookups" do="mask linked">one entry leads to the next table</Try>, as in a linked list or a tree. The next request can't go out before the entry is there, the entry waits for its check, and the mask costs about as much as the fence.
-
-<Try on="lookups" do="none linked">Without a fix</Try> the guess had hidden all of that waiting. The work that leaks and the work that makes the program fast are the same work.
+After a misprediction, the registers are restored, but the cache is not. If a speculatively read value was used to compute another address, the cache line that was loaded depends on that value. By timing its own reads, a program that shares the cache can then learn about data that it was [not allowed to read](https://spectreattack.com/spectre.pdf).
 
 <span id="spectre-variant-1-bounds-check-bypass"></span>
-## A check that isn't a guess
+<span id="a-check-that-isnt-a-guess"></span>
+
+## Index masks and fences
+
+Speculation past a bounds check is Spectre variant 1. An index mask limits what the speculative load can read, and a fence delays the load until the check is decided.
+
+A mask is computed from the index and the size by subtraction. An x86 processor doesn't predict the result of a subtraction, so any load that uses the mask waits for both numbers.
 
 <Listing id="mask" file="speculative-execution-experiments/checks.c" lines="28-36" name="the lookup with a mask, from the test" />
 
-<Try on="mask" do="31-32">The two instructions</Try> subtract the size from the index and spread the borrow over a whole register. The result is all ones if the index is in range and zero if it isn't.
+<Try on="mask" do="31-32">Two instructions</Try> subtract the size from the index and copy the borrow to every bit of a register. The result is all ones if the index is in range and zero if it isn't. <Try on="mask" do="33">The load</Try> then uses the index ANDed with the mask. If the index is out of range, a speculative load reads entry 0, which the program may read anyway.
 
-This is the same comparison once more, but as arithmetic. An x86 processor guesses where a branch goes, but it doesn't guess the result of a subtraction. For that it has to wait until both numbers are there.
+`array_index_nospec` does this in Linux. Version 7.4 uses it in some 320 places, each added by hand.
 
-Then <Try on="mask" do="33">the index is cut down</Try> by the mask. On a wrong guess the program reads entry 0, which it may read anyway. `array_index_nospec` is this, and Linux 7.4 has it at some 320 places. People put each of them there, after finding an index that a user can choose.
+A fence (`lfence` on x86) prevents later instructions from starting until all earlier ones have finished. Linux uses one where there is no index to mask, for example [where interrupts enter the kernel](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h#L353-L362). A branch there decides whether to switch a base register from the program's value to the kernel's. Without the fence, the kernel could speculatively run with the program's value after a misprediction.
 
-Where there's no index to cut down, a fence has to do. One stands [where interrupts enter the kernel](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h#L353-L362). A branch decides there whether a base register has to be switched from the program's value to the kernel's, and after a wrong guess the kernel would run ahead with the program's.
+<span id="the-price-when-nothing-is-wrong"></span>
 
-## The price when nothing is wrong
+## Cost of masks and fences
 
-In this test every index is in range and every guess is right, so the fixes never have anything to stop. Before you look: in which row is the mask hardly better than the fence, and how much faster is no fix there?
+The figure models four lookups in a row, each in its own table. The sizes come from memory, and the entries are in the cache. Each entry is the index for the next lookup, and all indexes are in range.
 
-| One lookup, in ns | No fix | Mask | Fence |
+Without a mitigation, all four entries are read before their checks are decided (hatched). The requests for sizes overlap, so all four lookups take about one trip to memory.
+
+<Lookups id="lookups" />
+
+With <Try on="lookups" do="fence">a fence</Try>, no entry is read early, but each request for a size also waits for the previous lookup, so the trips don't overlap.
+
+With <Try on="lookups" do="mask">a mask</Try>, only the entries wait. The requests for sizes still overlap, and the lookups take slightly more than one trip.
+
+A mask costs about as much as a fence when <Try on="lookups" do="mask linked">each entry selects the next table</Try>, as in a linked list or a tree, because each request for a size then waits for the previous check. <Try on="lookups" do="none linked">Without a mitigation</Try>, speculation avoids this wait.
+
+The measurements use valid indexes and correctly predicted branches, so the differences are overhead.
+
+| One lookup, in ns | No mitigation | Mask | Fence |
 | --- | ---: | ---: | ---: |
-| the size is in the cache | 1.6 | 2.6 | 10 |
-| the size comes from memory | 15 | 19 | 210 |
-| the same, and each entry says which table comes next | 16 | 201 | 226 |
+| size in the cache | 1.6 | 2.6 | 10 |
+| size in memory | 15 | 19 | 210 |
+| size in memory, each entry selects the next table | 16 | 201 | 226 |
 
-The first column shows what guessing is worth. A trip to memory takes some 200 ns here, and a lookup takes 15, because a dozen trips overlap.
+A trip to memory takes some 200 ns on this machine, and an unmitigated lookup takes 15 ns because about a dozen trips overlap.
 
-A compiler can put a mask on every load. LLVM's makers tried that on a large server at Google, and it [lost 29% of its throughput](https://llvm.org/docs/SpeculativeLoadHardening.html). With fences it lost 62%.
+A compiler can also add masks to all loads. In LLVM's test on a large server at Google, this [cost 29% of the throughput](https://llvm.org/docs/SpeculativeLoadHardening.html), and fences cost 62%.
+
+<span id="other-things-a-processor-doesnt-wait-for"></span>
+
+## Variant 2, variant 4 and Meltdown
+
+Processors also speculate on other assumptions, and Linux mitigates each differently.
+
+| What the processor assumes | What can run too early | What Linux does | What becomes slower |
+| --- | --- | --- | --- |
+| an indirect call goes where such calls went before (variant 2) | code that this call never leads to | keeps the user's branches out of the kernel's predictions | every indirect call, or every kernel entry |
+| a load doesn't overlap an earlier store whose address isn't known yet (variant 4) | work on the value from before the store | switches the prediction off for programs that ask | the programs that ask |
+| a load is allowed (Meltdown) | work on a value that the program may not read | removes the kernel from the page table while a program runs | every system call and interrupt |
 
 <span id="meltdown-and-page-table-isolation"></span>
-## Other things a processor doesn't wait for
 
-A bounds check is only one of the questions that are answered with a guess first and properly later.
+### Page table isolation
 
-| What is assumed for the moment | What can run too early | What Linux does | Who pays |
-| --- | --- | --- | --- |
-| a check will pass (Spectre variant 1) | the code behind it, with a bad index | mask or fence | the places where one was put |
-| an indirect call goes where such calls went before (variant 2) | code that this call never leads to | keeps the user's branches out of the kernel's guesses | every indirect call, or every kernel entry |
-| a load from memory doesn't overlap a store whose address isn't known yet (variant 4) | work on the value from before the store | switches it off for programs that ask | the programs that ask |
-| a load is allowed (Meltdown) | work on a value the program may not read | takes the kernel out of the page table while a program runs | every system call and interrupt |
+The kernel can't prevent Meltdown with fences or masks, because the late check is the processor's own permission check on [a load in the attacker's program](https://meltdownattack.com/meltdown.pdf). With page table isolation, the page table used while a program runs has no entries for the kernel's data, so the attacker's load finds nothing.
 
-For Meltdown no fence or mask would help. The check that came too late is the processor's own, in the middle of [the attacker's own load](https://meltdownattack.com/meltdown.pdf). What's left is to give that load nothing to find: the page table in force while a program runs has no entries for the kernel's data.
+Every trip into the kernel then takes [two writes to CR3](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst), the register that selects the page table, at about a hundred cycles each. Newer processors don't have the fault, and on them Linux leaves the kernel mapped.
 
-This costs [two writes to CR3](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst), the register that says which page table is in force, at about a hundred cycles each for every trip into the kernel. Newer processors don't have the fault, and on them Linux leaves the kernel mapped.
+### Retpolines
 
-For indirect calls there was a fix in software before there was one in hardware. The [retpoline](https://support.google.com/faqs/answer/7625886) turns a call to the address in `rax` into a call to this routine:
+The [retpoline](https://support.google.com/faqs/answer/7625886) is a software mitigation for variant 2. It replaces a call to the address in `rax` with a call to this routine:
 
 ```asm
     call  2f
@@ -136,15 +146,15 @@ For indirect calls there was a fix in software before there was one in hardware.
     ret
 ```
 
-A processor guesses that a `ret` goes back to where the last `call` came from. Here that is label 1, a loop that does nothing until the guess turns out wrong. The real target is on the stack, and no one's earlier branches had any say in the guess.
+A processor predicts that a `ret` returns to the instruction after the last `call`. Here that is label 1, a loop that does nothing until the misprediction is detected. The real target is on the stack, and earlier indirect branches don't influence the prediction. Every such call is mispredicted, which raises the time of an indirect call from 1.1 to 14.6 ns.
 
-But the guess is now wrong every time. An indirect call that took 1.1 ns takes 14.6 this way.
+On some processors, retpolines are not sufficient, because a `ret` can be [predicted like any indirect jump](https://comsec.ethz.ch/research/microarch/retbleed/). This happens on AMD's Zen 1 to Zen 2 whatever was called before, and on Intel's sixth to eighth generation when calls are nested too deeply.
 
-It didn't hold for good, either. On some processors a `ret` can be [guessed like any indirect jump](https://comsec.ethz.ch/research/microarch/retbleed/): on AMD's Zen 1 to Zen 2 whatever was called before, on Intel's sixth to eighth generation when calls are nested too deeply. Fixes to the way guesses are made have had to be fixed again. Taking the data away doesn't depend on how the processor guesses.
+<span id="what-your-kernel-decided"></span>
 
-## What your kernel decided
+## The kernel's vulnerability report
 
-Linux keeps a file for each of these problems. On the machine that ran the tests, all but three say `Not affected`. Here are the three, with their long lines broken:
+Linux reports the state of each known vulnerability in its own file. On the test machine, all but these three say `Not affected` (long lines broken):
 
 ```text
 $ cd /sys/devices/system/cpu/vulnerabilities
@@ -162,41 +172,43 @@ spectre_v2:Mitigation:
   BHI: Vulnerable
 ```
 
-The first is variant 4: a program can ask for the guess about stores to be switched off. The second is variant 1.
+- **`spec_store_bypass`** is variant 4. A program can switch the prediction about stores off for itself with `prctl`.
+- **`spectre_v1`** is variant 1, mitigated with fences and masks.
+- **`spectre_v2`** is variant 2. `Enhanced IBRS` is the hardware's own way to keep a program's branches out of the kernel's predictions. `IBPB: conditional` clears the predictions between two programs if one of them asked for it. `PBRSB` concerns hosts of virtual machines.
 
-The third, variant 2, is a list. `Enhanced IBRS` is the hardware's own way to keep a program's branches out of the kernel's guesses, and `IBPB: conditional` clears them between two programs if one of them asked for it. `PBRSB` concerns hosts of virtual machines.
-
-That leaves `BHI: Vulnerable`. BHI is [a way round Enhanced IBRS](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/spectre.rst), found in 2022: the guesses are kept apart, but the record of recent branches that helps to choose among them is shared. Linux has a fix, and nobody switched it off. This is how the machine was started:
+`BHI: Vulnerable` means that a mitigation is missing. BHI, found in 2022, [bypasses Enhanced IBRS](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/spectre.rst): programs and the kernel have separate predictions, but share the history of recent branches that selects among them. Linux's mitigation is inactive here because of the kernel's command line:
 
 ```text
 mitigations=auto,no_guest_host,no_guest_guest
 ```
 
-It says not to bother with attacks from virtual machines, because this one runs none. Fixes against attacks from ordinary programs should have stayed, and [the kernel's own table](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/attack_vector_controls.rst) lists BHI among them. But Linux 6.18 [chose this one fix](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cpu/bugs.c#L2213) only if virtual machines were to be guarded against. [7.4 turns it on](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/cpu/bugs.c#L2083) against ordinary programs too. On 6.18, `spectre_bhi=on` asks for it by name.
+These options turn off mitigations against attacks from virtual machines, because this machine runs none. Mitigations against attacks from ordinary programs should stay on, and [the documentation](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/attack_vector_controls.rst) lists BHI among them. Linux 6.18, however, [selects this one](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cpu/bugs.c#L2213) only if the host has to be protected from virtual machines. [Linux 7.4 selects it](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/cpu/bugs.c#L2083) against ordinary programs too. On 6.18, `spectre_bhi=on` turns it on explicitly.
 
-So what a fleet of machines is exposed to follows from their command lines as much as from their processors. And a virtual machine's report rests on what its host lets it see of the processor.
+In a virtual machine, the report also depends on what the host reveals about the processor.
 
-## Whether your code needs any of this
+<span id="whether-your-code-needs-any-of-this"></span>
 
-An attack needs two things: somebody you don't trust picks an index or supplies code, and data they mustn't see is in the same address space. A server that keeps only one customer's data in each process has nothing to do beyond keeping its kernel up to date and reading that report.
+## Which programs need their own mitigations
 
-A server that parses requests from strangers, with everybody's data in one process, meets both conditions. Its risk is smaller than if it ran their code, because a stranger can only time its answers from outside.
+A program needs its own mitigations if an untrusted party can choose an index or supply code, and the same address space holds data that this party must not read. A server that keeps one customer's data in each process needs only an up-to-date kernel whose report shows no missing mitigation.
 
-- **Separate the data first.** Then no check inside the process has to be found and repaired. In a server, begin with what would hurt most, such as private keys. Chrome on desktops gives [every site a process of its own](https://www.chromium.org/Home/chromium-security/site-isolation/), partly for this reason, and pays about 10 to 13% more memory for it.
-- **In kernel code**, use `array_index_nospec` after the check on any index from user space. The [documentation](https://github.com/torvalds/linux/blob/v7.4/Documentation/staging/speculation.rst) shows how in ten lines.
-- **If you run other people's code** in your own process, as [the eBPF verifier](/systems/operating-systems/ebpf/verifier#speculative-execution) does for the kernel, let the compiler add the masks, because people will miss some. In Clang this is `-mspeculative-load-hardening`.
+A server that parses untrusted requests with every customer's data in one process meets both conditions. Its risk is smaller than if it ran clients' code, because clients can only time its replies.
+
+- **Separate the data first**, starting with the most sensitive, such as private keys. The checks inside each process then don't have to be found and changed. Chrome on desktops gives [every site a process of its own](https://www.chromium.org/Home/chromium-security/site-isolation/), partly for this reason, and uses about 10 to 13% more memory as a result.
+- **In kernel code**, use `array_index_nospec` after the check on any index from user space ([example](https://github.com/torvalds/linux/blob/v7.4/Documentation/staging/speculation.rst)).
+- **If a process runs untrusted code**, let the compiler add the masks, because manual review misses some. In Clang the option is `-mspeculative-load-hardening`. [The eBPF verifier](/systems/operating-systems/ebpf/verifier#speculative-execution) does the same for untrusted programs in the kernel.
 
 <details>
 <summary>How the costs were measured</summary>
 
 [`checks.c`](/systems/security/speculative-execution-experiments/checks.c) does millions of lookups in random order, in 8 tables whose sizes stay in the cache or in 4 million whose sizes don't. Every result is the index for the next lookup.
 
-The table shows the median of [five runs](/systems/security/speculative-execution-experiments/checks.jsonl), which lie within 13% of the median where sizes come from memory, and within 2% where they don't. [`jumps.c`](/systems/security/speculative-execution-experiments/jumps.c) makes 100 million calls through a pointer, built once as usual and once with GCC's `-mindirect-branch=thunk`. Its two times are medians of [five runs](/systems/security/speculative-execution-experiments/jumps.json) as well.
+The table shows the median of [five runs](/systems/security/speculative-execution-experiments/checks.jsonl). All runs are within 13% of the median where sizes come from memory, and within 2% where they don't. [`jumps.c`](/systems/security/speculative-execution-experiments/jumps.c) makes 100 million calls through a pointer, built once with default options and once with GCC's `-mindirect-branch=thunk`. Both times are medians of [five runs](/systems/security/speculative-execution-experiments/jumps.json).
 
 Everything ran on one core of a virtual machine with 4 vCPUs of an Intel Xeon at 2.10 GHz (family 6, model 207), Linux 6.18.44, GCC 13.3 at `-O2`.
 
-Memory was in pages of 4 KiB, so most of the 200 ns trips include a walk through the page tables. Other processors have other costs. The switch of page tables for Meltdown wasn't measured, since this processor doesn't need it.
+Memory was in pages of 4 KiB, so most of the 200 ns trips include a page table walk. Page table isolation wasn't measured, since this processor doesn't need it.
 
-The figure is a model. It has one trip to memory for each size, no limit on how many overlap, and an entry drawn wider than it is. The times under it are the measured ones.
+The figure is a model with one trip to memory for each size, no limit on how many overlap, and entries drawn wider than to scale. The times under it are measured.
 
 </details>

@@ -13,7 +13,7 @@ export const up = (height: number): string => `${((height / TALL) * 100).toFixed
 const along = (v: number): string => `${((v / WIDE) * 100).toFixed(3)}%`;
 const two = (n: number): string => (n / UNIT).toFixed(2);
 
-export const channelText = (s: State, i: number): string => `${two(s.power[i])} units, misses ${missed(s)[i].toFixed(3)}`;
+export const channelText = (s: State, i: number): string => `${two(s.power[i])} units, gap ${missed(s)[i].toFixed(3)}`;
 export const priceText = (price: number): string => `price ${price.toFixed(2)}, line ${(1 / price).toFixed(2)} high`;
 
 export function verdict(s: State): string {
@@ -32,12 +32,12 @@ export function scale(s: State): string {
       const left = at;
       at += m;
       // A letter needs about 4% of the width.
-      return m < 0.0005 ? "" : `<i class="pp-piece" style="left:${along(left)};width:${along(m)}">${m / WIDE > 0.04 ? (NAMES[i] ?? (m / WIDE > 0.15 ? "unspent" : "–")) : ""}</i>`;
+      return m < 0.0005 ? "" : `<i class="pp-piece" style="left:${along(left)};width:${along(m)}">${m / WIDE > 0.04 ? (NAMES[i] ?? (m / WIDE > 0.15 ? "unused" : "–")) : ""}</i>`;
     })
     .join("");
   const top = ceiling(s.price);
   // On a phone, the words need about 27% of the width and the number 13%; the sentence below has both.
-  return `<i class="pp-carried" style="width:${along(c)}">${c / WIDE > 0.27 ? `<span>carried ${c.toFixed(3)}</span>` : c / WIDE > 0.13 ? `<span>${c.toFixed(3)}</span>` : ""}</i>${pieces}<i class="pp-ceiling" style="left:${along(top)}"><span>ceiling ${top.toFixed(3)}</span></i>`;
+  return `<i class="pp-carried" style="width:${along(c)}">${c / WIDE > 0.27 ? `<span>carried ${c.toFixed(3)}</span>` : c / WIDE > 0.13 ? `<span>${c.toFixed(3)}</span>` : ""}</i>${pieces}<i class="pp-ceiling" style="left:${along(top)}"><span>bound ${top.toFixed(3)}</span></i>`;
 }
 
 export function render(s: State = START): string {
@@ -49,11 +49,11 @@ export function render(s: State = START): string {
   }).join("");
   const row = (name: string, part: string, cells: string[], last: string) =>
     `<div class="pp-row pp-of-${part}"><span>${name}</span>${cells.map((c) => `<span data-cell="${part}">${c}</span>`).join("")}<span></span><span data-cell="${part}">${last}</span></div>`;
-  return `<div class="pp-stage"><div class="pp-cols"><span></span>${columns}<span></span><div class="pp-col pp-spare"><b>unspent</b><i class="pp-power" data-part="spare" style="bottom:0;height:${up(spare / UNIT)}"></i></div></div>
+  return `<div class="pp-stage"><div class="pp-cols"><span></span>${columns}<span></span><div class="pp-col pp-spare"><b>unused</b><i class="pp-power" data-part="spare" style="bottom:0;height:${up(spare / UNIT)}"></i></div></div>
 <div class="pp-line" data-part="line" style="bottom:${up(1 / s.price)}"><div class="pp-rail"><span class="pp-tag" data-part="price" role="slider" aria-orientation="vertical" aria-label="Price of power" aria-valuemin="0.5" aria-valuemax="2" aria-valuenow="${(1 / s.price).toFixed(3)}" aria-valuetext="${priceText(s.price)}">price <b>${s.price.toFixed(2)}</b></span></div></div></div>
 ${row("noise", "noise", NOISE.map((a) => a.toFixed(2)), "")}
 ${row("power", "power", s.power.map(two), two(spare))}
-${row("missed", "missed", miss.slice(0, 4), miss[4])}
+${row("gap", "missed", miss.slice(0, 4), miss[4])}
 <div class="pp-scale" data-part="scale">${scale(s)}</div>
 <p class="pp-verdict" data-part="verdict" aria-live="polite">${verdict(s)}</p>`;
 }

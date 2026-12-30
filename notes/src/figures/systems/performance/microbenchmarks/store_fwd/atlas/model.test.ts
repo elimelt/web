@@ -43,7 +43,7 @@ test("loads that hang over an edge all stalled", () => {
   assert.ok(Math.min(...over) >= 18.99 && Math.max(...over) < 25);
 });
 
-test("the conditions explain every stall and blame three loads wrongly", () => {
+test("the conditions match every stall and three loads that did not stall", () => {
   assert.deepEqual(score(new Map()), { left: 293, wrong: [] });
   assert.deepEqual(["cross 8", "start size", "end 32"].map((g) => score(parse(g)).left), [252, 125, 165]);
   const { left, wrong } = score(all);
@@ -51,7 +51,7 @@ test("the conditions explain every stall and blame three loads wrongly", () => {
   assert.deepEqual(wrong.map((c) => [c.s, c.l, c.d]), [[16, 2, 7], [32, 2, 7], [64, 2, 7]]);
 });
 
-test("no other choice of numbers explains every stall and blames as few", () => {
+test("no other choice of numbers matches every stall and as few other loads", () => {
   const seen: string[] = [];
   for (const a of [undefined, ...CLAUSES[0].choices]) for (const b of [undefined, ...CLAUSES[1].choices]) for (const c of [undefined, ...CLAUSES[2].choices]) {
     const on = new Map<string, number>();
@@ -62,7 +62,7 @@ test("no other choice of numbers explains every stall and blames as few", () => 
   assert.deepEqual(seen, [`8 ${SIZE} 32`]);
 });
 
-test("a guess is read from words, and nonsense is left out", () => {
+test("conditions are read from words, and nonsense is left out", () => {
   assert.deepEqual([...parse("cross 8 start size end 32")], [["cross", 8], ["start", 0], ["end", 32]]);
   assert.deepEqual([...parse("cross 9 nothing 8 end")], []);
   assert.deepEqual([...parse("")], []);
@@ -86,10 +86,10 @@ test("steps stay inside, and the markup draws every load once", () => {
   assert.equal(step(find(1, 1, 0)!, -1, -1).s, 1);
   for (const on of [new Map<string, number>(), all]) {
     for (const row of ROWS) {
-      const drawn = [...bars(row, on).matchAll(/class="fa-(free|forwarded|stalled|explained)" d="([^"]*)"/g)].reduce((n, m) => n + m[2].split("z").length - 1, 0);
+      const drawn = [...bars(row, on).matchAll(/class="fa-(free|forwarded|stalled|unmatched)" d="([^"]*)"/g)].reduce((n, m) => n + m[2].split("z").length - 1, 0);
       assert.equal(drawn, row.cells.length);
     }
   }
   assert.ok(CELLS.some((c) => blamed(c, all)));
-  assert.match(render(), /293 stalls to explain/);
+  assert.match(render(), /All 293 stalls match.*3 loads match without stalling/);
 });

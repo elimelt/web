@@ -1,5 +1,5 @@
 // A struct used by two threads, its fields spread over up to four cache lines.
-// Two fields on one line hold each other up when different threads use them
+// Two fields on one line cause false sharing when different threads use them
 // and at least one of the two is written.
 
 export const ROWS = 4;

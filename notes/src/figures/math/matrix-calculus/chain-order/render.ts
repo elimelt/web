@@ -1,5 +1,5 @@
 // Markup of the chain (boxes drawn to the matrices' shapes, a button at each
-// joint) and of the orders tried so far.
+// joint) and of the orders listed so far.
 import { count } from "#lib/format.ts";
 import { letters, orders, type Block, type Chain, type Run } from "./model.ts";
 
@@ -26,17 +26,17 @@ export function runsHtml(chain: Chain, runs: Run[], latest?: string): string {
     .map((r) => {
       const n = r.steps.length;
       const from = r.order.startsWith("(".repeat(n - 1)) ? ` <span>from the ${chain.first}</span>` : r.order.endsWith(")".repeat(n - 1)) ? ` <span>from the ${chain.last}</span>` : "";
-      const best = r.total === all[0].total ? ` <span class="co-best">cheapest</span>` : "";
+      const best = r.total === all[0].total ? ` <span class="co-best">fewest</span>` : "";
       return `<li class="co-run${r.order === latest ? " co-latest" : ""}"><span class="co-line"><span class="co-order"><b>${r.order}</b>${from}${best}</span><span class="co-total">${count(r.total)}</span></span><span class="co-bar" style="width:${pct(r.total / max)}"></span><span class="co-steps">${r.steps.map(count).join(" + ")}</span></li>`;
     })
     .join("");
 }
 
-/** What the current joins have cost, or how many orders are left to try. */
+/** What the current joins have cost, or how many of the orders are listed. */
 export function noteHtml(chain: Chain, spent: number[], found: number): string {
-  if (spent.length) return `So far ${spent.map(count).join(" + ")} multiplications.`;
+  if (spent.length) return `${spent.map(count).join(" + ")} multiplications so far.`;
   const all = orders(chain.sizes).length;
-  return found === all ? `All ${all} orders tried.` : `${found} of ${all} orders tried.`;
+  return found === all ? `All ${all} orders shown.` : `${found} of ${all} orders shown.`;
 }
 
 export function render(chain: Chain, start: Block[]): string {

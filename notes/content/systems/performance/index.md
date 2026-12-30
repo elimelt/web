@@ -7,23 +7,27 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Which performance note to read for which symptom, from a server that slows down under load to a loop that is slow for no visible reason."
+description: "Notes on software performance: profiling, latency and utilization, tail latency, scalability limits, streaming, and microbenchmarks of memory, the core and sharing between cores."
 ---
 
-Something is too slow. Which of these sounds like it?
+These notes cover how to find where a program or service spends its time, and what limits its latency and throughput. Read the note on utilization before the one on tail latency. The others can be read alone.
 
-**You don't know where the time goes.** [[systems/performance/profiling-tracing-flame-graphs|Profiling, tracing, and flame graphs]] has you find the two costliest functions in a real recording, one of them well hidden, and shows when a profile can't be trusted.
+## Latency and load
 
-**It's fine until the traffic comes.** With [[systems/performance/latency-throughput-and-utilization|latency, throughput, and utilization]] you can work out how long a busy server takes to recover from a pause, and which stage to widen. If nothing is slow and you're here to learn, start with this one.
+1. [[systems/performance/latency-throughput-and-utilization|Latency, throughput, and utilization]]: how utilization sets the time a server needs to recover from a pause, the utilization law, and which stage of a service to optimize. Start here if the subject is new to you.
+2. [[systems/performance/tail-latency-percentiles|Tail latency]]: how fan-out turns rare slow calls into frequent slow pages, and when hedged requests help.
 
-**The averages look good, and users still wait.** [[systems/performance/tail-latency-percentiles|Tail latency]] shows how a rare slow call spoils many pages, and when asking a second server helps. It is easier after the note above.
+## Finding and removing limits
 
-**More cores stopped helping.** [[systems/performance/amdahl-gustafson-scalability|Amdahl, Gustafson, and scalability limits]] works out from two timings how much of a program can't be split, and the most that extra cores can still buy.
+- [[systems/performance/profiling-tracing-flame-graphs|Profiling, tracing, and flame graphs]]: reading a recorded profile by own time, and the sampling errors that make a profile unreliable.
+- [[systems/performance/amdahl-gustafson-scalability|Amdahl, Gustafson, and scalability limits]]: the speedup that more cores can give, and how to compute a program's serial share from two timings.
+- [[systems/performance/streaming|Streaming data]]: buffer sizes, and how many chunks to hold, for data larger than memory.
 
-**The data doesn't fit in memory.** [[systems/performance/streaming|Streaming data]] helps you choose how much to read at a time and how many pieces to hold.
+## Benchmarks
 
-**One small loop is slow, and nothing in it looks expensive.** The [[systems/performance/microbenchmarks/index|microbenchmarks]] measure what the processor is waiting for, one cause at a time.
+- [[systems/performance/microbenchmarks/index|Microbenchmarks]]: small C loops that each measure one limit of the memory system or the core.
+- [[hardware/computer-architecture/experiments-and-benchmarking|Experiments and benchmarking]]: run order, confounders and what to record when two versions are compared.
+- [[systems/performance/efficiently-implementing-state-pattern-JVM|State pattern on the JVM]]: why a timing of two designs can't rank them. The test object stopped changing state after two calls.
+- [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|Cache line efficiency]]: a reported factor of eight in bandwidth, most likely an error from counting bytes that the compiled loop didn't load.
 
-**You have two timings and are about to believe them.** First see two benchmarks that measured something other than what they were written for: the [[systems/performance/efficiently-implementing-state-pattern-JVM|state pattern on the JVM]], and a [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|bandwidth test on a laptop]]. Then see [[hardware/computer-architecture/experiments-and-benchmarking|how to order and record the runs]] so that yours can be believed.
-
-When the wait turns out to be a queue, go on to [[systems/scheduling/index|scheduling]]. When it is the hardware, [[hardware/computer-architecture/index|computer architecture]] explains the causes.
+[[systems/scheduling/index|Scheduling]] covers queueing in more depth, and [[hardware/computer-architecture/index|computer architecture]] the hardware behind the microbenchmarks.

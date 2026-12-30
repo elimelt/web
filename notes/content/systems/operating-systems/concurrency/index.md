@@ -8,18 +8,20 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Three notes for three questions about threads that share memory: who is running, who may touch the data, and in what order another core sees the writes."
+description: "Notes on threads that share memory: how threads are implemented, how condition variables and locks work and fail, and how processors and compilers reorder memory accesses."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Two threads that never touch the same memory can run in any order, and neither will notice. Once they share something, the order matters, and three questions come up. If the subject is new to you, take them from the top.
+These notes cover threads that share memory. The first two follow chapters 4 and 5 of [the textbook](/systems/operating-systems/reference), and beginners should read the three in order.
 
-**Who is running?** [Concurrency and Threads](/systems/operating-systems/concurrency/4-concurrency-and-threads) builds a thread library in about fifty lines of C. Afterwards you can say what is left of a thread while it waits, why switching costs more in the kernel, and what goes wrong when a timer strikes at a bad moment. It follows chapter 4 of [the textbook](/systems/operating-systems/reference).
+1. [Concurrency and Threads](/systems/operating-systems/concurrency/4-concurrency-and-threads): a thread library in about fifty lines of C, preemption by a timer, blocking calls, event loops, and the cost of a switch in user space and in the kernel.
+2. [Synchronizing Access to Shared Objects](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects): why a condition wait needs a loop, how wakeups are lost, locks built from atomic instructions and a futex, and lock throughput with more threads than CPUs.
+3. [Memory Ordering](/systems/operating-systems/concurrency/memory-ordering): which accesses processors and compilers reorder, how to derive the possible results of a short program, and which fences or C11 memory orders prevent the reordering. This matters for code that shares data without a lock, because a lock also orders the accesses.
 
-Two notes elsewhere go on from there. [Kernel preemption](/systems/operating-systems/kernels-and-processes/kernel-preemption) is about when a thread can lose the CPU in the middle of the kernel's own code, and [multiprocessor scheduling](/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling) about which core each thread should get.
+## Related notes
 
-**Who may touch this?** In [Synchronizing Access to Shared Objects](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects) you choose the next thread until a queue breaks. You learn to spot the gap between a check and the action that relies on it, in a queue, in a lock and in going to sleep. It follows chapter 5. If the locks are right and the program is still slow, look at [false sharing](/systems/performance/microbenchmarks/false_sharing).
-
-**In what order does another core see the writes?** Let each of two threads raise a flag and then look at the other's. Whichever looks second should see a flag up, yet on an x86 machine both saw the other's down in 2.8% of 50 million tries. [Memory Ordering](/systems/operating-systems/concurrency/memory-ordering) lets you work out which results a short program can have, and which fence forbids the bad ones. You need it only for code that shares data without a lock, because a lock keeps the order for you.
+- [Kernel preemption](/systems/operating-systems/kernels-and-processes/kernel-preemption): when a thread can lose the CPU while it runs kernel code.
+- [Multiprocessor scheduling](/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling): which core each thread runs on.
+- [False sharing](/systems/performance/microbenchmarks/false_sharing): a reason why a program with correct locks can still be slow.

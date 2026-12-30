@@ -59,7 +59,7 @@ const idle = (r: Run): boolean => !r.created && !r.taken && !r.deleted && !r.err
 
 const did = (r: Run): string => {
   const out: string[] = [];
-  if (r.created) out.push(`starts ${r.created}`);
+  if (r.created) out.push(`creates ${r.created}`);
   if (r.taken) out.push(r.created ? `${r.taken} names taken` : `asks for ${r.taken}: name${r.taken > 1 ? "s" : ""} taken`);
   if (r.deleted) out.push(`deletes ${r.deleted}`);
   if (r.error) out.push(r.error === "crash" ? "crashes" : `fails: ${r.error}`);
@@ -87,7 +87,7 @@ export function log(r: Result, copies = 1): string {
     i += same;
   }
   const events = r.runs.some((run) => run.counted === null);
-  return `<table><thead><tr><th>ms</th>${copies > 1 ? "<th>copy</th>" : ""}<th>${events ? "it’s told" : "the cache shows"}</th><th>the run</th><th>really there</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  return `<table><thead><tr><th>ms</th>${copies > 1 ? "<th>copy</th>" : ""}<th>${events ? "notice" : "the cache shows"}</th><th>the run</th><th>pods</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
 const WORDS = /(\/\/.*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(async|await|break|class|const|continue|do|else|false|for|function|if|in|let|new|null|of|return|throw|true|try|catch|typeof|undefined|var|while)\b/g;
@@ -114,8 +114,8 @@ const CALLS: [string, string][] = [
   ["cache.pods(key)", "names of the pods, oldest first"],
   ["cache.version", "newest write the cache shows"],
   ["api.create(key, name)", "without a name, the server picks one; if the name is taken, returns null"],
-  ["api.delete(pod)", "does nothing if it’s gone"],
-  ["api.version", "your own last write"],
+  ["api.delete(pod)", "does nothing if the pod is gone"],
+  ["api.version", "this controller’s own last write"],
 ];
 
 export function render(): string {

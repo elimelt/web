@@ -1,9 +1,11 @@
 // Three points, the line so far, and a table with a row for every move.
-import { errors, squares, type Kind, type Line } from "../moves.ts";
+import { errors, inTurn, squares, type Kind, type Line } from "../moves.ts";
 import { frame, gaps, H, num, points, short, stroke, W } from "../draw.ts";
 
 export interface Row { line: Line; kind?: Kind; n: number }
 const SHOWN = 5;
+/** Moves made when the page opens: the slope is still short of the best, -3. */
+export const OPEN = 10;
 
 export function plotHtml(rows: Row[]): string {
   const now = rows[rows.length - 1];
@@ -29,7 +31,7 @@ export function start(lines: Line[]): Row[] {
 
 export function render(): string {
   const p = 0;
-  const rows = start([{ h: 0, s: 0, p }, { h: 2, s: 0, p }, { h: 2, s: -1.2, p }]);
+  const rows = start(inTurn(p, OPEN));
   return `<div class="ls-two"><div data-part="plot">${plotHtml(rows)}</div>
 <div><div class="ls-buttons"><button type="button" name="height" disabled><span class="ls-k ls-height">Best height</span></button><button type="button" name="slope" disabled><span class="ls-k ls-slope">Best slope</span></button><button class="ls-again" type="button" name="again" disabled>Start over</button></div>
 <p class="ls-say" data-part="say" aria-live="polite">Height is measured at t = 0. Squares is the sum of the squared errors.</p>

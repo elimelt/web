@@ -48,14 +48,14 @@ export function render(): string {
 <div class="ps-side ps-left"><p class="ps-title" data-part="title">Kept apart by a program</p>
 <div class="ps-pane" data-part="pane">${pane("left", left)}</div>
 <p class="ps-sum" data-part="left-sum" aria-live="polite">${summary(a)}</p>
-<p class="ps-buttons"><button type="button" name="own" disabled>Place ${POINTS} yourself</button><button type="button" name="apart" disabled>Another set kept apart</button></p></div>
-<div class="ps-side ps-right" data-part="right"><p class="ps-title">Placed by chance</p>
+<p class="ps-buttons"><button type="button" name="own" disabled>Place ${POINTS} yourself</button><button type="button" name="apart" disabled>New set kept apart</button></p></div>
+<div class="ps-side ps-right" data-part="right"><p class="ps-title">Placed at random</p>
 <div class="ps-pane">${pane("right", right)}</div>
 <p class="ps-sum" data-part="right-sum" aria-live="polite">${summary(b)}</p>
-<p class="ps-buttons"><button type="button" name="chance" disabled>Another set by chance</button></p></div>
+<p class="ps-buttons"><button type="button" name="chance" disabled>New random set</button></p></div>
 </div>
 <div class="ps-chart" data-part="chart" role="group" aria-label="How many of the ${CELLS} cells hold no point, one, two and so on">
-<p class="ps-row ps-head"><span>Cells with</span><span></span><b class="ps-left" data-part="key">kept apart</b><b class="ps-right">by chance</b><b>Poisson<i class="ps-tick"></i></b></p>
+<p class="ps-row ps-head"><span>Cells with</span><span></span><b class="ps-left" data-part="key">kept apart</b><b class="ps-right">random</b><b>Poisson<i class="ps-tick"></i></b></p>
 ${rows}
-<p class="ps-usual">Of 100 sets placed by chance, 96 have 11 to 18 empty cells, and 96 have 12 to 29 pairs of points that share a cell.</p></div>`;
+<p class="ps-usual">Of sets placed at random, 96% have 11 to 18 empty cells, and 96% have 12 to 29 pairs of points that share a cell.</p></div>`;
 }

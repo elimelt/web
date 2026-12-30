@@ -1,11 +1,11 @@
 // Browser side: a case, the answers so far, and the repairs.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { type Case, CASES, type Command, SUSPECTS, type Suspect, another, ask, fix, open } from "./model.ts";
+import { type Case, CASES, type Command, SUSPECTS, type Suspect, another, ask, fix, open, started } from "./model.ts";
 import { boardHtml, logHtml, verdictHtml } from "./render.ts";
 
 define("sec-line-up", (root) => {
-  let state: Case = open(CASES[0]);
+  let state: Case = started();
   const log = part(root, "log");
   const board = part(root, "board");
 

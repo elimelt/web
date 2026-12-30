@@ -13,7 +13,6 @@ const TOP = 0.999;
 const EDGE = 0.001;
 const APART = 1 + 1e-9;
 
-export const START: Pt[] = [{ x: -0.97, y: 0 }, { x: 0.45, y: 0.5 }];
 /** Three on each side, close to an equilateral triangle tilted by 15 degrees. */
 export const FULL: Pt[] = [
   { x: -0.99, y: 0 },

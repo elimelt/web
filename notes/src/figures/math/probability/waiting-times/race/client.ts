@@ -16,7 +16,7 @@ define("pb-race", (root) => {
       part(root, `rate${n}`).textContent = `${setup.rates[i]}`;
       part(root, `wins${n}`).innerHTML = v.wins[i];
       part(root, `length${n}`).textContent = v.lengths[i];
-      sliders[i].setAttribute("aria-valuetext", `rate ${setup.rates[i]} a minute, wins ${v.wins[i].replace("&lt;", "under ")}`);
+      sliders[i].setAttribute("aria-valuetext", `rate ${setup.rates[i]} a minute, first in ${v.wins[i].replace("&lt;", "under ")}`);
     });
     part(root, "fifths").innerHTML = v.fifths;
     part(root, "say").innerHTML = say(setup);

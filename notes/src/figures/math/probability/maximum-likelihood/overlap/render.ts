@@ -72,7 +72,7 @@ export function render(): string {
 <span>Second list, ${SECOND}</span><div class="mo-row"><div class="mo-second" data-part="second" style="left:${v.shift}%">${cells(SECOND)}</div></div>
 </div>
 <label class="mo-control"><span>On both lists <output name="bothText">${START}</output></span><input type="range" name="both" min="0" max="${FIRST}" step="1" value="${START}" disabled></label>
-<p class="mo-axis">Chance of this overlap if there are that many bugs in all</p>
+<p class="mo-axis">Likelihood: probability of this overlap for each total number of bugs</p>
 <div class="mo-plot" role="img" aria-label="The likelihood of each total number of bugs from ${LEFT} to ${RIGHT}">
 <svg viewBox="0 0 ${WIDTH} 100" preserveAspectRatio="none" aria-hidden="true"><path class="mo-all" fill="currentColor" fill-opacity="0.3" data-part="all" d="${v.all}"/><path class="mo-inside" fill="currentColor" data-part="inside" d="${v.inside}"/></svg>
 <i class="mo-line" style="top:0"></i><i class="mo-line" style="top:50%"></i><b class="mo-y" style="top:0">1</b><b class="mo-y" style="top:50%">0.5</b>
@@ -80,6 +80,6 @@ export function render(): string {
 </div>
 <div class="mo-ticks" aria-hidden="true">${ticks}</div>
 <div class="mo-range" aria-hidden="true"><i data-part="bar" style="left:${v.barLeft}%;width:${v.barWidth}%"></i><span data-part="ends" style="left:${v.barLeft}%">${v.range}</span></div>
-<p class="mo-key"><i></i>totals that predict this overlap at least 1/7 as well as the best</p>
-<dl class="mo-result" aria-live="polite"><div><dt>Found</dt><dd data-part="found">${v.found}</dd></div><div><dt>Best total</dt><dd data-part="best">${v.best}</dd></div><div><dt>Never found</dt><dd data-part="unseen">${v.unseen}</dd></div></dl>`;
+<p class="mo-key"><i></i>totals with at least 1/7 of the maximum likelihood</p>
+<dl class="mo-result" aria-live="polite"><div><dt>Found by either</dt><dd data-part="found">${v.found}</dd></div><div><dt>Estimated total</dt><dd data-part="best">${v.best}</dd></div><div><dt>Undetected</dt><dd data-part="unseen">${v.unseen}</dd></div></dl>`;
 }

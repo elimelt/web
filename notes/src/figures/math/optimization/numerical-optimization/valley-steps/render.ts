@@ -64,9 +64,9 @@ export function scoreHtml(s: State): string {
   const list = merged(s.runs);
   const words = list.slice(-6).map((r) => `${r.size}${r.times > 1 ? ` × ${count(r.times)}` : ""}`).join(", then ");
   const what = `<b>${count(n)} step${n > 1 ? "s" : ""}</b>: ${list.length > 6 ? "…, " : ""}${words}.`;
-  if (gone(s)) return `${what} The error is past counting.`;
+  if (gone(s)) return `${what} An error exceeds 10<sup>12</sup>, so no further steps can be taken.`;
   if (!solved(s)) return what;
-  return `${what} <span class="vs-done">${s.dirs === 2 ? "Both" : "All three"} errors are below ${GOAL}${n > s.dirs ? ", though fewer steps can do it" : ""}.</span>`;
+  return `${what} <span class="vs-done">${s.dirs === 2 ? "Both" : "All three"} errors are below ${GOAL}.</span>`;
 }
 
 export function render(s: State = OPENING): string {

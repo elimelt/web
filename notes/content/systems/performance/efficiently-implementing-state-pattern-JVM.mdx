@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: "Post-mortem of a benchmark. A plain enum field was timed against an AtomicReference for ten million calls, and the document had stopped changing state after two. What the log shows, what it can't settle, and what happens when the state does move."
+description: "A December 2024 timing of two state pattern implementations in Java, a plain enum field and an AtomicReference, and why it can't rank them: the object stopped changing state after two calls. Also lost updates with a plain or volatile field, and what a valid benchmark needs."
 sources:
   - title: "State pattern (Refactoring Guru)"
     url: https://refactoring.guru/design-patterns/state
@@ -29,7 +29,7 @@ sources:
     type: code
 ---
 
-In December 2024 two versions of a small class were timed, ten million calls each. One keeps its state in a plain field, the other in an `AtomicReference`.
+In December 2024 I timed two Java implementations of the state pattern. The inline version keeps its state in a plain enum field, the polymorphic one in an `AtomicReference`. The result can't be used to choose between them, because the test object reached its final state after two of the ten million calls.
 
 ```text
 Inline State Pattern - Single Thread:
@@ -42,51 +42,57 @@ Polymorphic State Pattern - Single Thread:
   Published: Single-threaded Test
 ```
 
-The inline version, with the plain field, was expected to win because it pays for no atomics. It lost: 201 ms against 133. Before you look for a reason, find the word in this log that says what both loops were doing nearly all the time.
+I expected the inline version to be faster because it uses no atomic operations. It was slower, at 201 ms against 133.
 
-## Two ways to hold a state
+<span id="two-ways-to-hold-a-state"></span>
 
-In the [state pattern](https://refactoring.guru/design-patterns/state) an object hands its work to another object that stands for its current state. Here a document goes from draft through moderation to published. The question came up while reading another engineer's code, and none of that code is here. The classes that were timed are lost too, so both listings are rebuilt from a description of them.
+## The two implementations
 
-The inline version makes each state an enum constant. To change state it does a check and an assignment.
+In the [state pattern](https://refactoring.guru/design-patterns/state) an object delegates its behaviour to another object that represents its current state. Here a document moves from draft through moderation to published. I made the comparison after reading another engineer's code, none of which is shown here. The classes that were timed are lost, so both listings are reconstructed from a description of them.
+
+The inline version makes each state an enum constant.
 
 <Listing id="inline" file="efficiently-implementing-state-pattern-JVM-experiments/InlineStatePattern.java" lines="3-30" />
 
-The polymorphic version has a class for each state, and keeps the current one in an `AtomicReference`.
+The polymorphic version has a class for each state and keeps the current one in an `AtomicReference`.
 
 <Listing id="poly" file="efficiently-implementing-state-pattern-JVM-experiments/PolymorphicStatePattern.java" lines="20-32" />
 
-`compareAndSet(s, n)`, or CAS, stores `n` only if the reference still holds `s`, and no other thread can get in between the comparison and the store. Both versions write <Try on="poly" do="29">only when the state changes</Try>. In ten million calls, how often is that?
+`compareAndSet(s, n)`, a compare-and-swap (CAS), stores `n` only if the reference still holds `s`, in one atomic step. Both versions write <Try on="poly" do="29">only when the state changes</Try>.
 
-## What `Published` gives away
+<span id="what-published-gives-away"></span>
 
-Twice. The first call takes the document to moderation and the second publishes it. After that `nextState` returns `this`, and the other 9,999,998 calls find nothing to do. Every result in the log, from every test, is `Published`.
+## The timed document changed state only twice
 
-Could the lost original have gone back to draft, round and round, and stopped there by chance? Ten million is one more than a multiple of three, so a ring of three states ends on the answer its first call gave. That is `Moderation` in the rebuilt code, or `Draft` if the original answered before it moved. It is never `Published`.
+The first call moves the document to moderation and the second publishes it. After that `nextState` returns `this`, so the other 9,999,998 calls change nothing. Every result in the log is `Published`.
 
-So the loops timed what a settled document does: load the state, ask it for the next one, compare the two, and join `"Published: "` to a title. The CAS that was supposed to be costly ran twice.
+The lost classes can't have cycled from published back to draft either. Ten million is one more than a multiple of three, so the last call would have printed the same state as the first, `Moderation` or `Draft`.
 
-In those calls the rebuilt versions differ in two ways. The polymorphic one calls its state through an interface, and finds it by way of one more object, with a volatile read. On an x86 processor that read is [the same `mov`](/systems/operating-systems/concurrency/memory-ordering) as a plain one.
+The loops therefore timed calls on a published document: load the state, call `nextState`, compare the two, and concatenate `"Published: "` with a title. The CAS, which I expected to be the extra cost of the polymorphic version, ran twice.
 
-## Swap the order, swap the winner
+In those calls the reconstructed polymorphic version does two things that the inline one doesn't. It calls its state through an interface, and it reaches the state through one more object, with a volatile read. On an x86 processor that read is [the same `mov`](/systems/operating-systems/concurrency/memory-ordering) as a plain one.
 
-Then four threads shared one document, with 2,500,000 calls each. The prediction was the same, and inline came second again, by 3%. Perhaps going first or second was what counted, so the order of the two tests was swapped. Now inline won by 3%. For a third run each design got a JVM of its own. Here is every time in the log. Is 3% a lot?
+<span id="swap-the-order-swap-the-winner"></span>
+
+## Differences between runs exceed the difference between designs
+
+A second test ran four threads on one shared document, with 2,500,000 calls each. I again expected the inline version to be faster, and it was 3% slower. With the order of the two designs swapped, it was 3% faster. In a third run each design had its own JVM, and the inline version was 2.5% slower.
 
 <RecordedRuns id="runs" />
 
-Follow one design from row to row. With the order swapped, the polymorphic version became 38% slower and the inline version 30%, while inside each row the two stay within 3% of each other. Whatever moved both of them did ten times as much as the choice of design, so 3% is no evidence for either.
+After the swap, the polymorphic version took 38% longer than in the first four-thread run, and the inline version 30% longer. Whatever changed between those runs had about ten times the effect of the design, so a 3% difference is no evidence for either.
 
-The four marks in a lane aren't four measurements of a design. Those threads ran together, so anything odd about their run reached all of them. To judge a gap you need the same test repeated in fresh runs, and the log has none.
+The four threads of a lane ran together, so their times are not independent measurements. Comparing the designs requires repeated runs, and the log has none.
 
-Why give each design its own JVM? Because in a shared one, the first test can change how the second is compiled. [A sample in JMH](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java), OpenJDK's benchmark harness, times two counters with identical code. The first is fast, the second is slow, and the first is slow too when it is timed again, because the compiler's profiles of the two have merged.
+Separate JVMs matter because in a shared one, the first test can change how the second is compiled. [A sample in JMH](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java), OpenJDK's benchmark harness, times two counters with identical code. The first is fast, the second is slow, and the first is slow when timed again, because the compiler's profiles of the two have merged. The third run avoids this effect.
 
-That makes the third run here the fairest, but it is still one run.
+The single-thread result, where inline took 51% longer, is also one run. Inline ran first, and the order was never swapped. The JVM may still have been compiling during the first loop, or the design may be slower.
 
-And the single thread, where inline took 51% more? Inline went first, each loop ran once, and there is no run with the two swapped. Going first may have cost it something, for instance if the JVM was still compiling during the loop. The design may have cost it something too. With one order recorded, the log can't separate the two.
+<span id="what-the-record-cant-settle"></span>
 
-## What the record can't settle
+## Conflicts between the log and the saved code
 
-The code of the tests was kept with the log. Cut down to what matters here, the one with four threads does this:
+The test code was kept with the log. Reduced to its loops, the four-thread test is:
 
 ```java
 for (int i = 0; i < 4; i++)
@@ -95,61 +101,63 @@ for (int i = 0; i < 4; i++)
     threads2[i].start();    // polymorphic
 ```
 
-Which line is missing, if the two designs are to be timed one after the other?
+There is no `join` between the loops, so the second four threads start while the first four may still be running. The joins may have been left out of the saved code. The log doesn't show which, because the saved code did not produce it:
 
-A `join` between the loops. As recorded, the second four threads start while the first four may still be running, and all eight compete for the machine. Perhaps the joins were there and weren't written down. The log doesn't help, because this code as it stands didn't print that log:
+- **Names**: the code prints "Optimized Pattern" and "Generic Pattern", the log "Inline Pattern" and "Polymorphic Pattern".
+- **Order**: the code starts inline first, yet the log of the first four-thread run lists all four polymorphic loops before any inline one. With joins, inline would come first. Without joins, the inline loop that took 342 ms should have reported before the polymorphic one that took 375 ms. After the swap the log still lists polymorphic first.
+- **Lists**: of the lists that were averaged, the one called `idata` holds the polymorphic times in the first two runs and the inline times in the third. The figure uses the log's labels.
 
-- **The names differ.** The code calls the designs "Optimized Pattern" and "Generic Pattern". The log says "Inline Pattern" and "Polymorphic Pattern".
-- **The order differs.** The code starts inline first, yet the log of the first run with four threads has all four polymorphic loops before any inline one. With joins, inline would come first. Without them, the inline loop that took 342 ms should have reported before the polymorphic one that took 375. After the swap the log still lists polymorphic first.
-- **The lists are crossed.** Where the times were copied out to be averaged, the list called `idata` holds the polymorphic times in the first two runs, and the inline times in the third. This page goes by the labels in the log.
+It is therefore unknown which design started first in each run, and whether they overlapped. The machine, the JVM and the code of `benchmark` weren't recorded.
 
-So the record can't tell you which design started first in which run, or whether they overlapped. The machine, the JVM and the code of `benchmark` weren't recorded either.
+With four threads, each call took 7 to 15 times as long as with one, and the log doesn't show why. In the reconstructed versions [contention for the document](/hardware/computer-architecture/multiprocessors-cache-coherence#one-writer-or-many-readers) is an unlikely cause, because no thread writes to it once it is published.
 
-One large effect stays unexplained for that reason: each call took 7 to 15 times as long with four threads as with one, in both designs. In the rebuilt versions the threads can hardly be [fighting over the document](/hardware/computer-architecture/multiprocessors-cache-coherence#one-writer-or-many-readers), because once it is published nobody writes to it.
+<span id="when-the-state-does-move"></span>
 
-## When the state does move
+## Lost updates with a plain or volatile field
 
-Suppose the document isn't settled yet. Thread A reads the state and is held up. Meanwhile thread B publishes the document, and then A carries on. One thread can play both parts, so nothing here depends on luck:
+When several threads change the state, a plain field can lose updates. Suppose thread A reads the state and is delayed, thread B publishes the document, and then A continues. This program performs those steps in one thread, so the order is fixed:
 
 <Listing id="stalled" file="efficiently-implementing-state-pattern-JVM-experiments/Stalled.java" lines="4-13" />
 
-What is the state at the end? What would it be with `compareAndSet` in place of the last line? And would it help to declare the field `volatile`?
+The rest of the program repeats this with `compareAndSet`. The output is:
 
 ```text
 assignment: MODERATION
 compareAndSet: Published, moved: false
 ```
 
-The assignment takes a published document back to moderation. `volatile` would show A the new state at its next read, but A has done its reading.<Side>[Regress.java](efficiently-implementing-state-pattern-JVM-experiments/Regress.java) does it with two real threads and a `volatile` field, and gets the same.</Side> The check and the write [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#The lock has the same gap|have to be one step]], under a lock or in a CAS.
+The assignment returns a published document to moderation. Declaring the field `volatile` does not prevent this, because it affects A's next read and A has already read.<Side>[Regress.java](efficiently-implementing-state-pattern-JVM-experiments/Regress.java) shows the same result with two real threads and a `volatile` field.</Side> The check and the write [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#Locks need an atomic read-modify-write|have to be one step]], under a lock or in a CAS.
 
-The CAS refuses A's move, and `handleState` ignores the refusal: A handles the title as if its move had worked. The polymorphic version was expected to slow down under contention because of its retries, but the rebuilt one never retries. Trying again takes a loop, or [`updateAndGet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html), which contains one.
+The CAS fails, and `handleState` ignores the failure: it handles A's title as if the change had been made. I expected retries to slow the polymorphic version under contention, but the reconstructed one never retries. A retry needs a loop, or [`updateAndGet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html), which contains one.
 
-To make writes collide, let a published document go back to draft, and have four threads call it a million times each. Each state carries a number, one more than the state it was made from, so the last one tells how many moves survived. A call on the plain or the `volatile` field always reports a move. A CAS reports one only if it succeeded.
+To count lost updates, a modified document returns from published to draft, and four threads call it a million times each. Each state carries a number, one more than that of the state it was made from, so the last number counts the changes that were kept. A call on the plain or the `volatile` field always reports a change. A CAS reports one only if it succeeded.
 
-| State held in | Moves the calls reported | Moves the document kept |
+| State held in | Changes the calls reported | Changes the document kept |
 | --- | ---: | ---: |
 | plain field | 4,000,000 | 1.3 to 2.8 million |
 | `volatile` field | 4,000,000 | 1.7 to 3.2 million |
-| `AtomicReference`, CAS tried once | 2.8 to 3.9 million | the same number, each time |
+| `AtomicReference`, CAS tried once | 2.8 to 3.9 million | the same number |
 
-These are counts from ten runs, not timings, and the ranges will differ on your machine. The last row's two numbers will still agree, because a CAS can only replace the state that its own move was made from.
+The ranges cover ten runs. The CAS loses no change that it reported, because it can only replace the state that its own change was computed from.
 
-So the first thing to ask is who may move the document, and only then which version is faster. If one thread owns it, a plain enum field is enough. If several may move it, use the `AtomicReference` or a lock. Separate state classes can earn their place even with one thread, because complicated transitions are easier to read and maintain that way.
+A plain enum field is therefore enough if one thread owns the document. If several threads may change it, use the `AtomicReference` or a lock. Separate state classes can be worth using even with one thread, because complicated transitions are easier to read and maintain that way.
 
-## A run that would answer it
+<span id="a-run-that-would-answer-it"></span>
 
-There was one more test, called high contention: eight threads on one document, with 1,250,000 calls each. Its output is lost. Could it have shown what contention does to CAS?
+## Requirements for a valid benchmark
 
-Hardly. Eight threads or eighty, a document that stops at published accepts two moves, and after them there is nothing left to contend for. A run that measures what the choice of design costs needs:
+A second multi-threaded test ran eight threads on one document. Its output is lost. The saved code uses the same two classes, whose documents change state only twice, so the test can't have shown much about contention for the CAS.
 
-- **a state that keeps moving**, such as the ring in the table above;
-- **a count beside every time**: moves made and moves refused. "2 moves in 10,000,000 calls" next to 0.02 µs would have shown at once what was timed;
-- **a rival that is also correct**. With several threads that is a lock, since the plain field loses moves;
-- **a new JVM for each test, and several of each**, with the order alternating. JMH starts new JVMs unless you tell it not to;
-- **the machine, the JDK and the code that ran**, [[hardware/computer-architecture/experiments-and-benchmarking|written down by the program itself]].
+A benchmark that compares the designs needs:
+
+- **a state that keeps changing**, such as the three-state cycle in the table above;
+- **a count beside every time** of the changes made and rejected;
+- **a correct alternative to compare with**. With several threads that is a lock, since the plain field loses updates;
+- **a new JVM for each test, and several of each**, with the order alternating. JMH starts new JVMs by default;
+- **the machine, the JDK and the code that ran**, [[hardware/computer-architecture/experiments-and-benchmarking|recorded by the program itself]].
 
 <details>
-<summary>The log, all 26 lines, unbroken</summary>
+<summary>Complete log (26 lines)</summary>
 
 ```text
 # one thread
@@ -192,7 +200,7 @@ Inline Pattern - Multi-thread Low Contention: 419996 µs for 2500000 iterations 
 </details>
 
 <details>
-<summary>The code of the tests, as recorded</summary>
+<summary>Test code, as recorded</summary>
 
 ```java
 Document doc1 = new InlineStatePattern.Document("Single-threaded Test");
@@ -242,8 +250,8 @@ for (int i = 0; i < 8; i++) {
 </details>
 
 <details>
-<summary>Where the counts come from</summary>
+<summary>How the counts were made</summary>
 
-[`run.sh`](efficiently-implementing-state-pattern-JVM-experiments/run.sh) compiles the rebuilt classes and prints every count on this page. The [recorded output](efficiently-implementing-state-pattern-JVM-experiments/counts.txt) is from OpenJDK 21 on a virtual machine with four processors, December 2026. Nothing was timed there: all the times on this page are from 2024.
+[`run.sh`](efficiently-implementing-state-pattern-JVM-experiments/run.sh) compiles the reconstructed classes and prints every count given above. The [recorded output](efficiently-implementing-state-pattern-JVM-experiments/counts.txt) is from OpenJDK 21 on a virtual machine with four processors, December 2026. It contains no timings.
 
 </details>

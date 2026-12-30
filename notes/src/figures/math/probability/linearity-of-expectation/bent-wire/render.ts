@@ -87,8 +87,8 @@ export function render(): string {
 <path class="bw-ruler" d="M14 ${mid - half}h8M18 ${mid - half}V${mid + half}M14 ${mid + half}h8"/><text class="bw-ruled" transform="translate(12 ${mid}) rotate(-90)" text-anchor="middle">one board</text>
 <path class="bw-first" data-part="first" d="${b.first}"/><path class="bw-second" data-part="second" d="${b.second}"/><path class="bw-grip" data-part="grip" d="${b.whole}"/></svg>
 <label><span>Bend</span><input type="range" name="turns" min="0" max="2" step="0.05" value="${START}" aria-valuetext="${turned(START)}" disabled><output name="turned">${turned(START)}</output></label></div>
-<div class="bw-chart"><p>How often each number of crossings comes up, over all throws</p>
-<div class="bw-bars" role="img" data-part="bars" aria-label="Your wire: ${said(mine)}. Straight wire: ${said(still)}.">${bars}</div>
+<div class="bw-chart"><p>Share of all throws with each number of crossings</p>
+<div class="bw-bars" role="img" data-part="bars" aria-label="This wire: ${said(mine)}. Straight wire: ${said(still)}.">${bars}</div>
 <div class="bw-ticks" aria-hidden="true">${ticks}</div><div class="bw-balance"><i aria-hidden="true"></i><span aria-hidden="true">average</span><output data-part="rest">${rest(now)}</output></div>
 <p class="bw-key"><span><i class="bw-solid"></i>this wire, average <output name="averages">${averages(now)}</output></span><span><i class="bw-dashed"></i>straight wire, average <b>2.00</b></span></p></div>
 </div>

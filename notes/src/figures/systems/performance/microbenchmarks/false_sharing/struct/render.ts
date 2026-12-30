@@ -1,26 +1,26 @@
 import { FIELDS, bytes, declare, lines, parse, quiet, type Layout } from "./model.ts";
 
-export const START = "000000";
+export const START = "001212";
 
 export function linesHtml(at: Layout, live: boolean): string {
   let next = 0;
   return lines(at).map(({ fields, waits }, line) => {
     const cells = fields.map((i) => {
       const name = FIELDS[i]!.name;
-      return `<span class="fs-cell${waits ? " fs-waits" : ""}"><button type="button" data-field="${i}" aria-label="${name}, line ${line + 1}, ${waits ? "has to wait" : "no wait"}. Press to move it to the next line."${live ? "" : " disabled"}>${name.replace("_", "_<br>")}</button></span>`;
+      return `<span class="fs-cell${waits ? " fs-waits" : ""}"><button type="button" data-field="${i}" aria-label="${name}, line ${line + 1}, ${waits ? "false sharing" : "no false sharing"}. Press to move it to the next line."${live ? "" : " disabled"}>${name.replace("_", "_<br>")}</button></span>`;
     }).join("") + "<span></span>".repeat(8 - fields.length);
     const from = next;
     if (fields.length) next += 64;
     const where = fields.length ? `bytes ${from} to ${from + 63}` : "unused";
-    const what = fields.length ? `<b class="${waits ? "fs-shared" : "fs-alone"}">${waits ? "both threads wait" : "nobody waits"}</b>` : "";
+    const what = fields.length ? `<b class="${waits ? "fs-shared" : "fs-alone"}">${waits ? "false sharing" : "no false sharing"}</b>` : "";
     return `<div class="fs-line${fields.length ? "" : " fs-empty"}"><p class="fs-cap"><span>${where}</span>${what}</p><div class="fs-cells">${cells}</div></div>`;
   }).join("");
 }
 
 export function say(at: Layout): string {
   const size = `<b>${bytes(at)} bytes</b>`;
-  if (!quiet(at)) return `${size}, and threads still wait for each other.`;
-  return bytes(at) > 192 ? `${size}, and nobody waits. It fits in less.` : `${size}, and nobody waits.`;
+  if (!quiet(at)) return `${size}, with false sharing.`;
+  return bytes(at) > 192 ? `${size}, no false sharing. 192 bytes are enough.` : `${size}, no false sharing.`;
 }
 
 export const code = (at: Layout): string => declare(at).replace(/alignas\(64\)/g, "<b>$&</b>");

@@ -8,7 +8,7 @@ export interface State {
   sp: number;
   returns: boolean;
 }
-export const OPENING: State = { f: 1, sp: 1, returns: false };
+export const OPENING: State = { f: 2, sp: 8, returns: false };
 
 const word = (i: number): string => (i === 1 ? "the top word" : `word ${i}`);
 
@@ -18,13 +18,13 @@ export function verdictHtml(s: State): string {
   const f = lost?.startsWith("pop") ? ` The address of <code>f</code> went into <code>${lost.slice(4)}</code>.` : "";
   switch (o.end) {
     case "fault":
-      return `<b class="fs-bad">✗ f never starts.</b> <code>${o.at}</code> reads past the top of the stack, and the program dies.${f}`;
+      return `<b class="fs-bad">✗ f never starts.</b> <code>${o.at}</code> reads past the top of the stack, and the program crashes.${f}`;
     case "zero":
       return `<b class="fs-bad">✗ f never starts.</b> <code>ret</code> takes ${word(o.word!)}, which holds 0, and jumps to address 0.${f}`;
     case "printf":
-      return `<b class="fs-bad">✗ f starts, then dies inside printf.</b> <code>ret</code> took the right word, but it left <code>rsp</code> on a multiple of 16. A compiled function counts on being 8 bytes off one, as <code>call</code> would leave it, and storing 1.5 depends on that.`;
+      return `<b class="fs-bad">✗ f starts, then crashes inside printf.</b> <code>ret</code> took the right word, but it left <code>rsp</code> on a multiple of 16. Compiled functions assume that it is 8 bytes off one, as <code>call</code> leaves it, and <code>printf</code> depends on that to store 1.5.`;
     case "f returned":
-      return `<b class="fs-bad">✗ f prints 1.5, then dies.</b> Its own <code>ret</code> takes the next word up, ${word(o.word!)}. That holds 0, and the CPU jumps to address 0.`;
+      return `<b class="fs-bad">✗ f prints 1.5, then crashes.</b> Its own <code>ret</code> takes the next word up, ${word(o.word!)}. That holds 0, and the CPU jumps to address 0.`;
     case "works":
       return `<b class="fs-good">✓ f prints 1.5 and switches back to main.</b>`;
   }
@@ -48,7 +48,7 @@ export function render(s: State = OPENING): string {
   return `<pre class="fs-code"><code>void f(void) { printf("%.1f", 1.5); swap(&amp;f_sp, main_sp); }</code></pre>
 <div class="fs-body"><div class="fs-stack">
 <p class="fs-head"><span>saved sp</span><span>stack</span><span>taken by</span></p>
-<p class="fs-past"><span></span><span>not ours</span><code data-part="taken">${taken[0]}</code></p>
+<p class="fs-past"><span></span><span>outside</span><code data-part="taken">${taken[0]}</code></p>
 <ol>${rows}</ol></div>
 <div class="fs-side"><p data-part="verdict" aria-live="polite">${verdictHtml(s)}</p>
 <label class="fs-returns"><input type="checkbox" name="returns" disabled${s.returns ? " checked" : ""}> <span>Let <code>f</code> return instead of switching back</span></label></div></div>`;

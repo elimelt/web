@@ -64,7 +64,7 @@ export function says({ arm, depth }: State): string {
 export const rate = (depth: number): string => {
   const r = RATES[depth];
   return depth === 1
-    ? `With one read waiting there is nothing to choose: ${r.soonest} reads a second.`
+    ? `With one read waiting there is no choice: ${r.soonest} reads a second.`
     : `Kept at ${depth} waiting, the drive does ${r.nearest} reads a second by nearest track, ${r.soonest} by first to come round.`;
 };
 

@@ -84,7 +84,7 @@ export function render(): string {
   const line = (e: number, kind: string) => `<line class="${kind}" x2="100%" y1="${height(10 ** e).toFixed(2)}%" y2="${height(10 ** e).toFixed(2)}%"/>`;
   const lines = [-8, -10, -12, -14, -16, -18].map((e) => line(e, "rt-line")).join("");
   const groups = RATES.map((p) => `<g data-rate="${p}">${dots(p, estimates(p, START.round))}</g>`).join("");
-  return `<p class="rt-title"><b>Each dot is an estimate from ${RUNS.toLocaleString("en-US")} runs</b>, ${ESTIMATES} at every rate. <span class="rt-key"><i class="rt-dot rt-blue"></i>its error bar holds the true value</span> <span class="rt-key"><i class="rt-dot rt-orange"></i>it doesn't</span></p>
+  return `<p class="rt-title"><b>Each dot is an estimate from ${RUNS.toLocaleString("en-US")} runs</b>, ${ESTIMATES} at every rate. <span class="rt-key"><i class="rt-dot rt-blue"></i>its error bar contains the true value</span> <span class="rt-key"><i class="rt-dot rt-orange"></i>it does not</span></p>
 <div class="rt-chart">
 <div class="rt-scale" aria-hidden="true">${scale}<span style="top:96%">0</span></div>
 <div class="rt-plot" role="img" aria-label="Estimates at simulated rates from 5 to 15 percent. They agree with the true value near 10 percent, and are 0 or far too low at both ends.">
@@ -97,7 +97,7 @@ export function render(): string {
 <label class="rt-slide"><span>Failure rate in the simulation</span><input type="range" name="percent" min="${RATES[0]}" max="${RATES[RATES.length - 1]}" step="1" value="${START.percent}" aria-valuetext="${v.spoken}" disabled></label>
 </div>
 <div class="rt-said"><p aria-live="polite">At <output data-part="rate">${v.percent}</output> the estimates <span data-part="spread">${v.spread}</span>. The true value is inside the error bar, two standard errors each way, for <b data-part="hold">${v.hold}</b>. <span data-part="largest">${v.largest}</span></p><button type="button" name="again" disabled>New estimates</button></div>
-<p class="rt-second"><b>How many failures a run has.</b> The simulation is useful where it covers the false alarms.</p>
+<p class="rt-second"><b>Number of failures per run.</b> Estimates are accurate where the simulated runs overlap the false alarms.</p>
 <div class="rt-counts" role="img" aria-label="How often the simulation gives each number of failures, beside the numbers that false alarms at the true rate have">
 <svg viewBox="0 0 ${TO - FROM + 1} 100" preserveAspectRatio="none" aria-hidden="true"><path class="rt-runs" data-part="runs" d="${v.runs}"/><path class="rt-answer" d="${shape(answer, 0.56)}"/></svg>
 <i class="rt-level" style="left:${count(LEVEL - 0.5)}%"></i>

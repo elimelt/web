@@ -1,5 +1,5 @@
 // Browser side: pressing a joint multiplies its two matrices; a finished chain
-// joins the list of orders tried, and the matrices come back for the next.
+// joins the list of orders, and the matrices come back for the next.
 import { define, part } from "#lib/figure.ts";
 import { CHAINS, blocks, join, orders } from "./model.ts";
 import { chainHtml, noteHtml, runsHtml } from "./render.ts";
@@ -20,7 +20,7 @@ define("chain-order", (root) => {
     const done = row.length === 1;
     part(root, "note").textContent = done ? `${spent.reduce((s, c) => s + c, 0).toLocaleString("en-US")} multiplications. ${noteHtml(chain, [], tried.size)}` : noteHtml(chain, spent, tried.size);
     again.hidden = !spent.length;
-    again.textContent = done ? "Try another order" : "Start over";
+    again.textContent = done ? "Multiply in another order" : "Start over";
   };
   const finish = () => {
     latest = row[0].name;

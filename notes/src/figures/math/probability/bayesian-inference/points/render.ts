@@ -21,7 +21,7 @@ function line({ rate, visitors }: Throw, first: boolean): string {
 }
 
 export function render(): string {
-  return `<div role="img" aria-label="Three lines from 0 to 100%, each with five points thrown on it. In all three, the second point from the left is the rate, one visitor who signs up lies below it, and three visitors who leave lie above it. The five points leave six gaps, two of them below the rate. The widths of the gaps differ from line to line.">${THROWS.map((t, i) => line(t, i === 0)).join("\n")}</div>
+  return `<div role="img" aria-label="Three lines from 0 to 100%, each with five random points. In all three, the second point from the left is the rate, one visitor who signs up lies below it, and three visitors who leave lie above it. The five points leave six gaps, two of them below the rate. The widths of the gaps differ from line to line.">${THROWS.map((t, i) => line(t, i === 0)).join("\n")}</div>
 <div class="bq-ends" aria-hidden="true"><span>0</span><span>100%</span></div>
 <p class="bq-key"><span><i class="bq-dot bq-yes"></i>signs up</span> <span><i class="bq-dot"></i>leaves</span> <span><i class="bq-gap"></i>gaps in which the next visitor signs up</span></p>`;
 }

@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How to measure one cost inside a load. A strided scan seems to give the price of a TLB miss and cannot. The same random chase on 4 KiB and on 2 MiB pages, from 32 KiB to 8 GiB, can: about 2.5 ns for a second-level hit, about 14 ns for a page walk whose tables are cached, up to hundreds where they are not."
+description: "The cost of a TLB miss, measured by running the same random pointer chase on 4 KiB and 2 MiB pages: about 2.5 ns for a second-level hit, about 14 ns for a page walk whose tables are cached, and up to hundreds where they are not. Also why a strided scan can't measure it, and the limits of the subtraction."
 sources:
   - title: Benchmark measurements on a 4-vCPU Emerald Rapids KVM guest (tlb_sweep.c, tlb_stride.c)
     type: experiment
@@ -49,15 +49,21 @@ sources:
     type: documentation
 ---
 
-Step through a 256 MB array 512 bytes at a time and each load takes 5.4 ns. Step 4 KiB at a time and each takes 12.5. At the larger step every load lands on a page of its own, and the [[systems/operating-systems/memory/tlb|translation lookaside buffer]] (TLB) may have no entry for it, so it's tempting to call the extra 7 ns the price of a TLB miss.
+On the virtual machine (VM) measured here, a load took about 2.5 ns longer when its address translation came from the second level of the [[systems/operating-systems/memory/tlb|translation lookaside buffer]] (TLB) instead of the first. A page walk, the lookup in the page table when neither level has the translation, added about 14 ns while the tables were in the caches, and up to 300 ns when they weren't.
+
+A strided scan can't isolate these costs. Running the same random chain of loads on 4 KiB and on 2 MiB pages can.
+
+<span id="three-changes-in-one-step"></span>
+
+## Why a stride test doesn't isolate translation
+
+An older scan of a 256 MB array, on a machine that wasn't recorded, gave these times:
 
 | Stride | 8 B | 64 B | 512 B | 4 KiB | 8 KiB |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | ns per load | 1.36 | 2.49 | 5.38 | 12.51 | 13.31 |
 
-The timings are old and the machine wasn't written down, but that isn't the trouble with them. Before you read on, find something other than translation that also changes between the 512-byte column and the 4 KiB column.
-
-## Three changes in one step
+At a stride of 4 KiB every load is on a page of its own, and the TLB may have no entry for it. The extra 7 ns over the 512-byte stride looks like the cost of a TLB miss, but the change of stride has three effects:
 
 | | 512 B | 4 KiB |
 | --- | ---: | ---: |
@@ -65,67 +71,67 @@ The timings are old and the machine wasn't written down, but that isn't the trou
 | Cache lines the whole scan reads | 32 MB | 4 MB |
 | Within the 2 KiB reach of Intel's [stride prefetcher](https://arxiv.org/abs/2109.00474) | yes | no |
 
-Only the first row is about translation. The second should make loads faster, because 4 MB is likelier than 32 MB to be still in a cache from an earlier pass. The third should make them slower. The 7 ns is whatever the three add up to, and nothing in the table of timings can take them apart.<Side>The prefetcher's reach was measured on two older Intel cores. If the lost machine wasn't Intel's, its prefetcher may reach less or further.</Side>
+Only the first is about translation. The second should make loads faster, because 4 MB is likelier than 32 MB to remain in a cache from an earlier pass. The third should make them slower.<Side>The prefetcher's reach was measured on two older Intel cores, and the scan's machine may not have been Intel's.</Side>
 
-There's a second problem. The loop knows all its addresses in advance, so [[systems/performance/microbenchmarks/mlp|its loads overlap]], and the time per load is shorter than the wait for one.
+The addresses in a scan don't depend on earlier loads, so [[systems/performance/microbenchmarks/mlp|the loads overlap]], and the time per load is shorter than the latency of one.
 
-## Same lines, bigger pages
+<span id="same-lines-bigger-pages"></span>
 
-Leave the loads alone, then, and change the size of the pages. One TLB entry for a 2 MiB page covers as much memory as 512 entries for 4 KiB pages. Run the same loads on both, subtract, and whatever the two runs have in common drops out.
+## Isolating translation by page size
 
-So the program has to give both runs everything else in common: the same cache lines, in the same order, one load at a time.
+One TLB entry for a 2 MiB page covers as much memory as 512 entries for 4 KiB pages. If both page sizes run the same loads, on the same cache lines, in the same order and one at a time, subtracting the two times removes whatever the runs have in common.
 
 <Listing id="chain" file="tlb-experiments/chase.c" lines="19-38" name="chase.c" />
 
-<Try on="chain" do="21-24">`spot`</Try> puts one node in every 4 KiB and never asks how big the pages are, so both runs read the same lines. It picks the line by a hash, because nodes exactly 4 KiB apart would all crowd into [[hardware/computer-architecture/caches-virtual-memory|one set of the L1 cache]].
+<Try on="chain" do="21-24">`spot`</Try> puts one node in every 4 KiB regardless of the page size. It picks the line by a hash, because nodes exactly 4 KiB apart would all map to [[hardware/computer-architecture/caches-virtual-memory|one set of the L1 cache]].
 
-<Try on="chain" do="27-32">`join`</Try> links the nodes into one [[systems/performance/microbenchmarks/README|random cycle]], which gives a prefetcher nothing to predict. <Try on="chain" do="36">`follow`</Try> can't start a load before the last one has answered, so every wait counts in full.
+<Try on="chain" do="27-32">`join`</Try> links the nodes into one [[systems/performance/microbenchmarks/README|random cycle]], which a prefetcher can't predict. <Try on="chain" do="36">`follow`</Try> can't start a load before the previous one has returned, so the full latency of each load is counted.
 
-Run it as `./chase 32` to compare the two page sizes over 32 MiB of your own machine. The charts below come from its longer sibling, [`tlb_sweep.c`](tlb_sweep.c), which did the same at 37 sizes on a virtual machine with an Emerald Rapids Xeon.
+`./chase 32` compares the two page sizes over 32 MiB. The charts come from [`tlb_sweep.c`](tlb_sweep.c), which made the same comparison at 37 sizes on a VM with an Emerald Rapids Xeon.
 
-## Where the lines part
+<span id="where-the-lines-part"></span>
 
-The first-level TLB of this core has [96 entries](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) for loads from 4 KiB pages, and the second level is thought to have [2,048](https://at-web1.www.anandtech.com/show/16881/a-deep-dive-into-intels-alder-lake-microarchitectures/3). Drag across the charts to find the smallest region where small pages cost anything, and the one where that cost jumps.
+## Cost at each TLB level
+
+The first-level TLB of this core has [96 entries](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) for loads from 4 KiB pages, and the second level is thought to have [2,048](https://at-web1.www.anandtech.com/show/16881/a-deep-dive-into-intels-alder-lake-microarchitectures/3). The extra time on small pages starts just above the first limit and jumps just above the second. Drag across a chart or move the slider to read one size.
 
 <TlbPrice id="price" />
 
-Up to 90 pages the lines lie on top of each other. At <Try on="price" do="0.5">128 pages</Try> the first level has overflowed, and from there to 512 pages small pages cost 2.4 to 2.9 ns a load. The 512 cache lines still fit in the L1 cache, so that is the price of getting a translation from the second level.<Side>On Redwood Cove, a later relative of this core, the same step costs [7 cycles](https://jia.je/hardware/2025/04/23/intel-redwood-cove/).</Side>
+Up to 90 pages the two page sizes take the same time. From <Try on="price" do="0.5">128 pages</Try> to 512, more than the first level can hold, small pages cost 2.4 to 2.9 ns per load. The 512 cache lines still fit in the L1 cache, so this is the cost of a translation from the second level.<Side>On Redwood Cove, a later relative of this core, the same step costs [7 cycles](https://jia.je/hardware/2025/04/23/intel-redwood-cove/).</Side>
 
-At <Try on="price" do="4">4 MiB</Try> both lines climb together, so this can't be about the page size. What else has filled up? Count the cache lines that one lap of the chain reads.
+At <Try on="price" do="4">4 MiB</Try> both page sizes slow down, because the chain has 1,024 cache lines and the L1 holds 768. Both runs read the same lines, so the wait for the L2 cancels in the difference.<Side>Small pages cost 1.3 ns here and 2.6 ns one size earlier. The five pairs of runs lie 0 to 2.7 ns apart, so the dip may be chance.</Side>
 
-There are 1,024 of them, and the L1 has room for 768. Both runs now wait for the L2, and that wait drops out of the difference because both read the same lines.<Side>It doesn't drop out perfectly. Small pages cost 1.3 ns here and 2.6 ns one size earlier. The five pairs of runs lie 0 to 2.7 ns apart, so the dip may be chance.</Side>
+Between 2,048 and <Try on="price" do="11.3">2,896 pages</Try> the second level overflows. Nearly every load then needs a walk through the [[systems/operating-systems/memory/paging|four levels of the page table]], and up to 64 MiB small pages cost 13 to 20 ns, mostly about 14.
 
-Between 2,048 and <Try on="price" do="11.3">2,896 pages</Try> the second level overflows too. Nearly every load now needs a walk through the [[systems/operating-systems/memory/paging|four levels of the page table]], and up to 64 MiB small pages cost 13 to 20 ns, mostly about 14.
+That is too short for an access to DRAM, which takes [[systems/performance/microbenchmarks/README|about 100 ns]]. The walker has [caches of its own](https://doi.org/10.1145/1815961.1815970) for the upper levels, and the bottom level needs 8 bytes per page, or 128 KiB for 64 MiB, which fits in the L2.
 
-That is too little for a trip to DRAM, which takes [[systems/performance/microbenchmarks/README|about 100 ns]]. The walker has [caches of its own](https://doi.org/10.1145/1815961.1815970) for the upper levels, and the bottom level needs 8 bytes a page. For 64 MiB that makes 128 KiB, which fits in the L2.
+Past 64 MiB the page table and the data compete for the L2 and then for the L3, and the cost rises unevenly from tens of nanoseconds to hundreds. At 8 GiB it reaches 300 ns, though the five runs with small pages ranged from 338 to 690 ns.
 
-Past 64 MiB the page table and the data compete for the L2 and then for the L3, and the cost climbs unevenly from tens of nanoseconds to hundreds. At 8 GiB it reaches 300 ns, though the five runs with small pages took anywhere from 338 to 690 ns.
+<span id="what-the-subtraction-leaves-in"></span>
 
-Now suppose you have two hash tables, one of 32 MiB and one of 4 GiB, and probe them at random. What would 2 MiB pages save on a probe of each? Read it off the charts, and keep your two answers for the last section.
+## Limits of the subtraction
 
-## What the subtraction leaves in
-
-At 512 MiB small pages cost about 140 ns a load, and at 1 GiB only 50. How can translation get cheaper when there is twice as much to translate? Look at the single runs before you answer:
+At 512 MiB small pages cost about 140 ns per load, and at 1 GiB only 50. Most of that drop comes from a jump of about 90 ns in the time per load on both page sizes, which only some of the runs had made at 512 MiB:
 
 <TlbJump id="jump" />
 
-It doesn't get cheaper. Follow the large pages: up to 362 MiB all runs but one lie near 45 ns, and from 724 MiB on all of them lie above 120. In between, every load becomes about 90 ns slower. Small pages make the same jump, and so do pages of 1 GiB, so the cause is probably in the data's path, though these runs don't say what it is.
+On large pages, all runs but one lie near 45 ns at 256 and 362 MiB, and all lie above 120 from 724 MiB on. Small pages and pages of 1 GiB make the same jump, so its cause is probably in the data access, but these runs don't identify it.
 
-At 512 MiB small pages have made the jump in all five runs, and large pages in only two. The two medians stand on different sides of it, and about 90 of the 140 ns between them are the jump.
+At 512 MiB all five runs on small pages have made the jump, but only two of the five on large pages. The jump therefore accounts for about 90 of the 140 ns between the medians.
 
-Two other flaws don't show in the charts. One is that large pages need TLB entries as well. [Sunny Cove](https://en.wikichip.org/wiki/Sunny_Cove), an earlier core, had 32 in the first level for pages of 2 MiB. No source was found for this core, but suppose it has 32 too. From which size on does the subtraction hide part of the price of translation?
+Two other errors don't show in the charts. Large pages need TLB entries as well. [Sunny Cove](https://en.wikichip.org/wiki/Sunny_Cove), an earlier core, had 32 in the first level for pages of 2 MiB, and no source was found for this core. With 32 entries, large pages would add translation time beyond 64 MiB too, and the difference would underestimate the cost.
 
-From 64 MiB, because that is what 32 pages of 2 MiB cover. Beyond it the runs on large pages pay for translation too, and subtracting them takes away some of what you wanted to measure.
+The page table also evicts data from the caches. At 8 GiB its bottom level is 16 MiB with small pages and 32 KiB with large ones, so the difference includes slower data accesses as well as walks.
 
-The other flaw works the opposite way. The page table takes up room in the caches: at 8 GiB its bottom level is 16 MiB with small pages and 32 KiB with large ones. It pushes out data, so small pages are charged for slower data on top of their walks.
+Neither error matters for choosing a page size, because the difference is the time that large pages save.
 
-If you're only choosing a page size, none of this matters: the difference is what you would save, whatever it is made of.
+In a virtual machine the cost of a walk also depends on the host. Every address in the guest's page table has to be translated [[systems/operating-systems/virtualization/memory|through the host's page table]], so a walk of 4 reads can become 24. The guest can't observe the host's page size, so results can differ between hosts with the same CPU.
 
-In a virtual machine a walk doesn't even have a price of its own. Every address in the guest's page table has to be translated [[systems/operating-systems/virtualization/memory|through the host's page table]], so a walk of 4 reads can turn into 24. The guest can't see what page size the host uses, and the same program on the same CPU can give other numbers on another host.
+<span id="the-scan-again-with-a-control"></span>
 
-## The scan again, with a control
+## The strided scan on both page sizes
 
-The machine of the first table is gone, but the loop has since run on this one, over 1 GiB. If the jump from 512 B to 4 KiB is the price of translation, 2 MiB pages should flatten it.
+The strided scan also ran on this VM, over 1 GiB. If translation caused the jump from 512 B to 4 KiB, 2 MiB pages would remove it.
 
 | ns per load | 512 B | 4 KiB | Jump |
 | --- | ---: | ---: | ---: |
@@ -133,42 +139,40 @@ The machine of the first table is gone, but the loop has since run on this one, 
 | 2 MiB pages | 10.75 | 8.50 | −2.25 |
 | Difference | 0.18 | 3.21 | +3.03 |
 
-This machine hardly has a jump to flatten. And its 0.78 ns is what remains of two larger changes: translation became 3.03 ns dearer, and everything else 2.25 ns cheaper, perhaps because the scan reads an eighth as many lines. The 7 ns of the first table could be made of any such pair.
+The jump of 0.78 ns is the sum of two larger changes. Translation added 3.03 ns, and everything else became 2.25 ns faster, perhaps because the scan reads an eighth as many lines. The 7 ns in the first table could be such a sum.
 
-Translation costs the scan 3.2 ns a load. It cost the chase 50 ns, on a region of the same size. What does the scan have that the chase lacks?
+At a stride of 4 KiB, translation costs the scan 3.2 ns per load, against 50 ns for the random chain on a region of the same size. The scan's walks overlap, [up to four at a time](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf). One cache line of the page table also holds the entries of eight neighbouring pages, which the scan visits in order. The chain's higher cost applies only where each address depends on the load before it.
 
-It has its next addresses early, so its walks overlap, [up to four at a time](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf). And it takes the pages in order, so one cache line of the page table holds the entries for eight of them. You pay the chase's price only where each address has to wait for the load before it.
+<span id="asking-linux-for-huge-pages"></span>
 
-## Asking Linux for huge pages
+## Using huge pages on Linux
 
-Your two hash tables, then. At 32 MiB a load on small pages took 22.7 ns, and 2 MiB pages save about 13 of them.
+For a hash table whose random probes wait for one another, the sweep gives an estimate of what 2 MiB pages save. At 32 MiB a load on small pages took 22.7 ns, and large pages save about 13.
 
-At 4 GiB you'll have read about 110 ns, but look at the neighbours: one size down it is 212, and one size up 265. A single point of that chart is no forecast. Expect 100 to 250 ns, and run `./chase 4096` on the machine you care about.
+At 4 GiB the saving was about 110 ns, but 212 one size down and 265 one size up, so 100 to 250 ns is a more realistic estimate. `./chase 4096` measures the saving on a given machine. A real table uses more than one line per 4 KiB, so its data comes from further away than the chain's, but it has as many pages to translate.
 
-Both numbers are for probes that wait for one another. A real table also uses more than one line in each 4 KiB, so its data comes from further away than the chase's did. But it has just as many pages to translate, and those are what you save on.
-
-Linux has two ways to give you [large pages](/systems/operating-systems/memory/huge-pages):
+Linux provides [large pages](/systems/operating-systems/memory/huge-pages) in two ways:
 
 | | [Transparent](https://docs.kernel.org/admin-guide/mm/transhuge.html) | [Reserved](https://docs.kernel.org/admin-guide/mm/hugetlbpage.html) (hugetlbfs) |
 | --- | --- | --- |
-| Ask with | `madvise(p, n, MADV_HUGEPAGE)` before the first write, with `p` aligned to 2 MiB | `mmap` with `MAP_HUGETLB` |
-| Beforehand | nothing, unless the policy is `never` | root sets a pool aside |
-| If none is free | you get 4 KiB pages and no error | `mmap` fails |
+| Request | `madvise(p, n, MADV_HUGEPAGE)` before the first write, with `p` aligned to 2 MiB | `mmap` with `MAP_HUGETLB` |
+| Setup | none, unless the policy is `never` | root reserves a pool |
+| If none is free | 4 KiB pages and no error | `mmap` fails |
 | Sizes | 2 MiB (smaller ones are off by default) | 2 MiB or 1 GiB |
 | Check in `/proc/PID/smaps` | `AnonHugePages` | `Private_Hugetlb` |
 
-Either way, the first write to a 2 MiB page has to wait until the kernel has zeroed all of it, [[systems/operating-systems/memory/page-faults|about 420 µs]] on this machine. For a table that you fill completely that is still a gain, since small pages take twice as long per byte. A program that touches a few bytes here and there pays 420 µs and 2 MiB of memory for each place it touches.
+With either, the first write to a 2 MiB page waits until the kernel has zeroed all of it, [[systems/operating-systems/memory/page-faults|about 420 µs]] on this machine. A table that is filled completely still gains, since small pages take twice as long per byte. A program that touches a few bytes in scattered places spends that time and 2 MiB of memory on each place.
 
 <details>
-<summary>How this was measured, and what 1 GiB pages did</summary>
+<summary>How this was measured, and results for 1 GiB pages</summary>
 
-- **Machine**: a shared KVM guest with 4 vCPUs of an Intel Xeon at 2.10 GHz, family 6, model 207 (Emerald Rapids). L1 data cache 48 KiB, L2 2 MiB, L3 reported as 260 MiB, 15 GiB of memory, Linux 6.18.44, four-level paging, transparent huge pages set to `madvise`. The guest has no hardware counters, so neither misses nor walks were counted.
-- **Sweep**: 37 regions from 32 KiB to 8 GiB in steps of √2, five runs each, every run on fresh memory, pinned to one CPU. Each run walks the chain twice, or 4 million loads if that is less, then times 20 million loads below 64 MiB and 4 million from there on. Every large-page run was checked to be fully on large pages.
-- **Scan**: `uint64_t` over 1 GiB, one pass to warm up and three timed, five runs. The other strides, on 4 KiB and 2 MiB pages: 8 B 1.33 and 1.33 ns, 64 B 5.08 and 4.77, 8 KiB 13.20 and 8.79.
-- **A third flaw of the subtraction**: small pages are scattered over physical memory, so their lines fill the sets of the L2 less evenly. [In a model](tlb-experiments/l2_frames.txt) this matters most near 128 MiB, where the L2 is full: 53% of loads miss it, against 38% on large pages.
-- **An odd run**: in one of the five runs, regions of 0.5 to 2 MiB took 4.3 to 5.0 ns on 2 MiB pages, as if they were small ones, although the guest had mapped large pages.
-- **1 GiB pages**, up to 2 GiB, take the first step like 4 KiB pages: 2.0 ns at 90 loads a lap, 4.1 at 128. They don't take the second, and from 8 MiB on stay near the 2 MiB line except at 512 MiB (69 against 48 ns). If the host backs them with smaller pages, the hardware [can't cache them whole](https://doi.org/10.1145/2830772.2830773), and the first-level TLB may hold them in 4 KiB pieces. From inside the guest that can't be checked.
-- **Files**: [`tlb_sweep.c`](tlb_sweep.c) with its [runs](tlb_sweep-results.jsonl), [`tlb_stride.c`](tlb_stride.c) with its [runs](tlb_stride-results.jsonl), the [summary](tlb-summary.json) and the [script](analyze_tlb.py) that makes it, and the [L2 model](tlb-experiments/l2_frames.py). `chase.c` was written later and made none of the numbers here.
+- **Machine**: a shared KVM guest with 4 vCPUs of an Intel Xeon at 2.10 GHz, family 6, model 207 (Emerald Rapids). L1 data cache 48 KiB, L2 2 MiB, L3 reported as 260 MiB, 15 GiB of memory, Linux 6.18.44, transparent huge pages set to `madvise`. The guest has no hardware counters, so misses and walks weren't counted.
+- **Sweep**: 37 regions from 32 KiB to 8 GiB in steps of √2, five runs each, every run on fresh memory, pinned to one CPU. After a warm-up, each run times 20 million loads below 64 MiB and 4 million from there on. Every large-page run was checked to be on large pages.
+- **Scan**: `uint64_t` over 1 GiB, one pass to warm up and three timed, five runs.
+- **A third error of the subtraction**: small pages are scattered over physical memory, so their lines fill the sets of the L2 less evenly. [In a model](tlb-experiments/l2_frames.txt) of a 128 MiB region, 53% of loads miss the L2, against 38% on large pages.
+- **An outlying run**: in one of the five runs, regions of 0.5 to 2 MiB took 4.3 to 5.0 ns on 2 MiB pages, about as long as on small ones, although the guest had mapped large pages.
+- **1 GiB pages**, measured up to 2 GiB, take 2.2 to 2.7 ns longer than 2 MiB pages at 128 to 512 loads a lap, about the same as 4 KiB pages. From 8 MiB on they stay near the 2 MiB line, except at 512 MiB (69 against 48 ns). If the host backs them with smaller pages, the hardware [can't cache them whole](https://doi.org/10.1145/2830772.2830773), and the first-level TLB may hold them in 4 KiB pieces.
+- **Files**: [`tlb_sweep.c`](tlb_sweep.c) with its [runs](tlb_sweep-results.jsonl), [`tlb_stride.c`](tlb_stride.c) with its [runs](tlb_stride-results.jsonl), the [summary](tlb-summary.json) and the [script](analyze_tlb.py) that makes it, and the [L2 model](tlb-experiments/l2_frames.py). `chase.c` was written later and produced none of the numbers here.
 
 ```sh
 gcc -O2 -o tlb_sweep tlb_sweep.c

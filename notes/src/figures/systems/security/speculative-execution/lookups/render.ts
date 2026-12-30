@@ -40,7 +40,7 @@ ${rows}<line class="sl-end" x1="${x(end)}" x2="${x(end)}" y1="${TOP - 6}" y2="${
 }
 
 const ns = (v: number) => `${v < 10 ? v : Math.round(v)} ns`;
-const words = ["No entry is", "One entry is", "Two entries are", "Three entries are", "All four entries are"];
+const words = ["No entry is", "One entry is", "Two entries are", "Three entries are", "Every entry is"];
 
 export function say(fix: Fix, linked: boolean): string {
   const all = schedule(fix, linked);
@@ -48,19 +48,19 @@ export function say(fix: Fix, linked: boolean): string {
   const trips = Math.floor(end);
   const count = ["no trips", "one trip", "two trips", "three trips", "four trips"][trips];
   const more = end > trips ? " and a little more" : "";
-  return `<b>${words[guesses(all)]} read on a guess.</b> The four lookups take the time of ${count} to memory${more}. Measured over millions of lookups: ${ns(MEASURED[linked ? "chain" : "far"][fix])} each.`;
+  return `<b>${words[guesses(all)]} read before its check is decided.</b> The four lookups take the time of ${count} to memory${more}. Measured over millions of lookups: ${ns(MEASURED[linked ? "chain" : "far"][fix])} each.`;
 }
 
 const plain = (s: string) => s.replace(/<[^>]+>/g, "");
 export const label = (fix: Fix, linked: boolean) => `Four lookups in time. ${plain(say(fix, linked))}`;
 
-const NAMES: [Fix, string][] = [["none", "nothing"], ["mask", "a mask"], ["fence", "a fence"]];
+const NAMES: [Fix, string][] = [["none", "none"], ["mask", "mask"], ["fence", "fence"]];
 
 export function render(): string {
   const radios = NAMES.map(([v, name]) => `<label><input type="radio" name="fix" value="${v}"${v === "none" ? " checked" : ""} disabled>${name}</label>`).join("");
-  return `<fieldset class="sl-fix"><legend>After the check comes</legend>${radios}</fieldset>
-<label class="sl-link"><input type="checkbox" name="linked" disabled>each entry says which table comes next</label>
+  return `<fieldset class="sl-fix"><legend>Mitigation</legend>${radios}</fieldset>
+<label class="sl-link"><input type="checkbox" name="linked" disabled>each entry selects the next table</label>
 <svg viewBox="0 0 ${W} ${H}" data-part="drawing" role="img" aria-label="${label("none", false)}">${drawing("none", false)}</svg>
-<p class="sl-key"><span><i class="sl-k-size"></i>the size is on its way</span><span><i class="sl-k-check"></i>check decided</span><span><i class="sl-k-early"></i>entry read on a guess</span><span><i class="sl-k-late"></i>entry read after the check</span></p>
+<p class="sl-key"><span><i class="sl-k-size"></i>size requested from memory</span><span><i class="sl-k-check"></i>check decided</span><span><i class="sl-k-early"></i>entry read before its check</span><span><i class="sl-k-late"></i>entry read after its check</span></p>
 <p class="sl-say" data-part="say" aria-live="polite">${say("none", false)}</p>`;
 }

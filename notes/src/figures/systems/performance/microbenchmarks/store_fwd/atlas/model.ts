@@ -26,7 +26,7 @@ export const CELLS: Cell[] = ROWS.flatMap((r) => r.cells);
 /** The choice "its size" of a condition's number. */
 export const SIZE = 0;
 
-/** Conditions on a load from a store of 16 bytes or more. Each leaves one number to find. */
+/** Conditions on a load from a store of 16 bytes or more. The buttons set the number in each. */
 export const CLAUSES = [
   { name: "cross", who: "under 8 bytes", what: "and crosses a multiple of", choices: [4, 8, 16], holds: (l: number, d: number, n: number) => l < 8 && (d % n) + l > n },
   { name: "start", who: "8 bytes or more", what: "and doesn't start at a multiple of", choices: [8, 16, SIZE], holds: (l: number, d: number, n: number) => l >= 8 && d % (n || l) !== 0 },
