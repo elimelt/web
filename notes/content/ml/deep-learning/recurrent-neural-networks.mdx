@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How far back a recurrent network can learn to look, and why every version of its one line of code, from the 1990 network to the LSTM, the GRU and Mamba, is a way to set a single factor. With recall experiments to predict and two trained networks to type into.
+description: Vanishing gradients in recurrent networks, and how the gates of the LSTM and the GRU and their initial bias determine how far back a network can learn, measured on a recall task and on Shakespeare. Also covers attention and linear recurrences such as Mamba.
 sources:
   - title: Elman (1990), Finding Structure in Time
     url: https://doi.org/10.1207/s15516709cog1402_1
@@ -69,19 +69,23 @@ sources:
     type: documentation
 ---
 
-Read one letter, then fifty more chosen at random, and then say what the first one was. A person writes it down. A recurrent network has nowhere to write except its state, a fixed list of numbers that it rewrites after every letter.
+Of five small tanh recurrent networks trained from default weights to recall a letter read 30 steps earlier, none succeeded. Five LSTMs with an initial forget-gate bias of 5 all did over 100 steps. A recurrent network updates a fixed-size state with the same weights at every step, and how far back it can learn depends on the factor by which each update multiplies the old state.
 
-The rewriting is one line of code, run once per letter with the same weights each time. Its plainest form goes back to [Elman](https://doi.org/10.1207/s15516709cog1402_1) in 1990. We trained small networks on this game with 8 different letters, five networks for each distance:
+<span id="fifty-multiplications"></span>
+
+## The tanh network
+
+The plainest update goes back to [Elman](https://doi.org/10.1207/s15516709cog1402_1) in 1990. In the recall task, a network reads one of 8 letters, then a number of random ones, and has to output the first:
 
 <StateLine of="tanh" run="rnn/0" />
 
-`x` is the letter as a vector, `h` is the state, and `W` and `U` are learned matrices. After the last letter, one more matrix turns `h` into an answer.
+`x` is the letter as a vector, `h` is the state, and `W` and `U` are learned matrices. After the last letter, an output matrix maps `h` to the answer.
 
-## Fifty multiplications
+## Vanishing and exploding gradients
 
-The first letter enters the state once. From then on, every step multiplies what is there by $U$ and squeezes it through tanh. Leave the squeezing out, and let $U$ be a single number. At 0.9, fifty steps leave $0.9^{50} = 0.005$ of the letter. At 1.1 they make it 117 times as large.
+The first letter enters the state once, and every later step multiplies the state by $U$ and applies tanh. Without the tanh, and with a single number for $U$, fifty steps at 0.9 leave $0.9^{50} = 0.005$ of the letter, and at 1.1 they make it 117 times as large.
 
-In a real network, nudge an early state and see how far the last one moves:
+In a real network, an early state affects the last one through a product of matrices:
 
 $$
 \frac{\partial h_{50}}{\partial h_0} = D_{50}\,U \cdots D_2\,U\; D_1\,U
@@ -89,87 +93,103 @@ $$
 
 Each $D_t$ is diagonal and holds the slopes of tanh at step $t$, which lie between 0 and 1.
 
-<span id="backpropagation-through-time"></span>Learning depends on the same product, read from the other end. To find out that it should have stored the letter, the network has to hear how a different early state would have changed its error. [Backpropagation](/ml/deep-learning/neural-networks-from-scratch#backpropagation-derivation), here called backpropagation through time, carries that back step by step, through the same factors. A network that loses the letter therefore hears almost nothing about having lost it.
+<span id="backpropagation-through-time"></span>Training depends on the same product. [Backpropagation](/ml/deep-learning/neural-networks-from-scratch#backpropagation-derivation), here called backpropagation through time, multiplies the gradient by these factors from the last step back to the first. A network that loses the letter therefore gets almost no gradient for storing it.
 
-One factor stretches a vector by at most the [[math/linear-algebra/svd-and-pseudoinverse#Stretches at right angles|largest singular value]] of $U$, since the slopes only shrink it.<Side>Below 1, the gradient must vanish. Above 1, it may explode. [Pascanu, Mikolov and Bengio](https://arxiv.org/abs/1211.5063) write this with the largest eigenvalue, but their proof needs the singular value.</Side> The networks above, with PyTorch's small random start, keep 0.53 of the gradient per step, or 10⁻¹⁴ after fifty.
+One factor stretches a vector by at most the [[math/linear-algebra/svd-and-pseudoinverse#Stretches at right angles|largest singular value]] of $U$, since the slopes only shrink it.<Side>Below 1, the gradient must vanish. Above 1, it may explode. [Pascanu, Mikolov and Bengio](https://arxiv.org/abs/1211.5063) write this with the largest eigenvalue, but their proof needs the singular value.</Side> The networks above start with PyTorch's default weights and keep 0.53 of the gradient per step, or 10⁻¹⁴ after fifty.
 
-A better start helps. An orthogonal $U$ turns vectors without changing their length. Multiplied by 1.5 to make up for the slopes, it gives a factor of almost exactly 1. All five networks then learned 30 letters, and three learned 50. None learned 100. $U$ moves with every update, and within 200 of them the factor in those networks had fallen to between 0.6 and 0.83.
+An orthogonal $U$ preserves the length of vectors. Multiplied by 1.5 to compensate for the slopes, it gives an initial factor of almost exactly 1. All five networks then learned 30 letters, three learned 50, and none learned 100. Every update changes $U$, and in the networks trained on 100 letters the factor had fallen to between 0.6 and 0.83 within 200 updates.
 
-A factor above 1 is the easier problem. The gradient comes out far too long but still points the right way, and training can cut it to a fixed length, which is called clipping. For a product that shrinks there is no such fix. Scale the gradient up, and the last few letters' share of it grows by as much as the first letter's.
+An exploding gradient is too long but still points the right way, and gradient clipping cuts it to a fixed length. Scaling up a vanished gradient doesn't help, because the share of the last few letters grows by as much as that of the first.
 
-## Add instead of overwrite
+<span id="add-instead-of-overwrite"></span>
 
-In 1997 [Hochreiter and Schmidhuber](https://deeplearning.cs.cmu.edu/S23/document/readings/LSTM.pdf) gave the network a second state, the cell `c`, and only ever added to it:
+## The LSTM cell
+
+In 1997 [Hochreiter and Schmidhuber](https://deeplearning.cs.cmu.edu/S23/document/readings/LSTM.pdf) added a second state, the cell `c`, which is only ever added to:
 
 <StateLine of="add" run="lstm/30" />
 
-`new` is what the old line would have written, and `i` is a gate: it says, for each number in the cell, how much of `new` to add, from 0 to 1. The state `h` is still there, but it no longer carries the memory. It is read off the cell after every step and feeds the gates, `new` and the answer.<Side>A gate of its own decides how much of the cell `h` shows. The full equations are [at the end](#every-equation).</Side>
+`new` is computed like the state of the tanh network. The input gate `i` sets, for each number in the cell, how much of `new` to add, from 0 to 1. The state `h` is computed from the cell after every step. It feeds the gates, `new` and the answer, but no longer carries the memory.<Side>An output gate sets how much of the cell `h` shows. The full equations are [at the end](#every-equation).</Side>
 
-Whatever part of the letter got into `c` is there after 50 steps, whole, and so is the gradient on its way back. The price is that nothing ever leaves. These games all began with an empty cell. Play a second one without emptying it, and its letter lands on top of the first.
+With a factor of 1, whatever part of the letter enters `c` is unchanged after 50 steps, and so is the gradient on its way back. Nothing ever leaves the cell, however. Unless it is emptied, the letter of a second sequence is added to the first.
 
-## Learn when to forget
+<span id="learn-when-to-forget"></span>
 
-[Gers, Schmidhuber and Cummins](https://doi.org/10.1162/089976600300015015) warned that on a stream that never ends such a cell may grow without limit. Their repair, in 2000, was to multiply the old state after all, by a number the network chooses at every step:
+## The forget gate
+
+[Gers, Schmidhuber and Cummins](https://doi.org/10.1162/089976600300015015) warned that such a cell may grow without limit on an endless stream. In 2000 they added a gate that multiplies the old state:
 
 <StateLine of="forget" />
 
-`f` is a second gate, computed like `i` from the letter just read and `h`. Each number in the cell has its own, which lets a network hold one thing while it drops another. This is the LSTM in use today.
+`f` is computed like `i`, from the current letter and `h`. Each number in the cell has its own, so a network can keep one while it clears another. This is the LSTM in use today.
 
-But now the gate has to learn to stay open, and what teaches it comes back through the product that it controls. Before training, a gate is about half open. Half, thirty times over, is a billionth.
+### Initial bias
 
-A gate is a sigmoid of a sum, and a constant added to that sum, its bias, sets where it starts. Each row here is an LSTM with one starting bias, and each square shows how much of the first letter that leaves before any training. Five of each then got 2,000 updates. Which of them learn?
+The gradient that trains the forget gate passes through the product that the gate controls. An untrained gate is about half open, and $0.5^{30}$ is a billionth. A constant in the gate's sigmoid, its bias, sets where it starts. The figure shows, for each bias and distance, the share of the first letter left before training and how many of five LSTMs learned within 2,000 updates.
 
-<RecallGrid id="grid" />
+<RecallGrid />
 
-[The usual advice](https://proceedings.mlr.press/v37/jozefowicz15.html) is a bias of 1. At 30 letters it failed <Try on="grid" do="show">all five times</Try>. Wherever 2% or more of the letter was left at the start, every run learned. Below 1%, all five runs still learned over 10 letters, slowly, and 2 of 45 over anything longer.
+Every run learned where at least 2% of the letter was left at the start. Below 1%, all five runs still learned over 10 letters, slowly, but only 2 of 45 over longer distances. A bias of 1, [the usual advice](https://proceedings.mlr.press/v37/jozefowicz15.html), failed all five times at 30 letters. At 50 letters, three LSTMs with that bias were still guessing after 10,000 updates.
 
-Longer training didn't rescue a bias of 1 at 50 letters. After 10,000 updates, three LSTMs were still guessing.
+The bias should therefore be set from the distance. A gate of $1 - 1/n$ leaves about a third after $n$ steps, and its bias is $\log(n-1)$, or 3.9 for 50 letters. Since the right distance is rarely known, [Tallec and Ollivier](https://arxiv.org/abs/1804.11188) spread the biases of one layer from short distances to the longest one expected, and start each input gate as far closed as its forget gate is open.<Side>PyTorch adds two biases in every gate. If both are set to 1, the gate starts at 2.</Side>
 
-The bias should therefore come from the distance. A gate of $1 - 1/n$ leaves about a third after $n$ steps, and the bias for it is $\log(n-1)$, or 3.9 for 50 letters. Since the right distance is rarely known, [Tallec and Ollivier](https://arxiv.org/abs/1804.11188) spread the biases of one layer from short distances to the longest one expected, and start each input gate as far closed as its forget gate is open.<Side>PyTorch adds two biases in every gate. Set both to 1, and the gate starts at 2.</Side>
+## The GRU
 
-The [GRU](https://arxiv.org/abs/1406.1078) of 2014 has one state and lets a single gate both erase and write, always by the same amount. Its second gate is in the equations [at the end](#every-equation).
+The [GRU](https://arxiv.org/abs/1406.1078) of 2014 has one state and a single gate, `z`, that sets both how much is erased and how much is written. Its second gate is in the equations [at the end](#every-equation).
 
 <StateLine of="gru" run="gru/1" />
 
-From a bias of 1, no LSTM got past 10 letters. The GRU needs a push too: at 0 it never learned 30, and at 3 it learned every distance.
+At a bias of 1, no LSTM learned more than 10 letters. The GRU never learned 30 at a bias of 0, and learned every distance at 3.
 
+<span id="the-same-cells-on-shakespeare"></span>
 <span id="character-level-language-models-on-shakespeare"></span>
 
-## The same cells on Shakespeare
+## Character models of Shakespeare
 
-Now the task is to predict the next letter of a play, with about 100,000 weights in each network. Each kind was trained at several learning rates, and the table has the best.
+Networks with about 100,000 weights each were trained to predict the next letter of a play. The table shows each at the best of several learning rates.
 
-| | Learning rate | Loss, nats per letter (lower is better) | Lost when it reads only the last 20 letters |
+| | Learning rate | Loss, nats per letter (lower is better) | Increase in loss when only the last 20 letters are read |
 | --- | --- | --- | --- |
 | tanh | 0.005 | 1.67 | 0.00 |
 | LSTM, bias 1 | 0.04 | 1.60 | 0.09 |
 | GRU | 0.02 | 1.55 | 0.11 |
 
-Both gated networks win, and only they use letters further back than 20. What do they find there? Here a tanh network and an LSTM read two lines, with ↵ for the line break. Each curve shows how much of the gradient at the last letter is left at each earlier one. Where it runs flat, the factor is close to 1.
+The gated networks have a lower loss, and only they use letters further back than 20.
+
+The figure shows how much of the gradient at the last letter is left at each earlier one, for a tanh network and an LSTM that read two lines (↵ is the line break). A flat curve means a factor close to 1.
 
 <ReachTape id="tape" />
 
-The LSTM's curve is nearly flat back to the line break and drops behind it. <Try on="tape" do="First Citizen: Before we proceed any further, hear me speak.">Take the break out</Try>, and less than 1% is left 30 letters back. All the gated networks do this, if less sharply. They kept about 0.9 of the gradient per letter within a line, and 0.25 to 0.65 of it at a break. The tanh networks kept about 0.8 within a line.
+The LSTM's curve is nearly flat back to the line break and drops before it. <Try on="tape" do="First Citizen: Before we proceed any further, hear me speak.">Without the break</Try>, less than 1% is left 30 letters back. All the gated networks show this pattern, if less sharply. They kept about 0.9 of the gradient per letter within a line and 0.25 to 0.65 at a break, and the tanh networks about 0.8 within a line.
 
-A line in these plays is about 40 letters long, and a network that knows how far along it is can tell where the line will end. The older letters seem to serve little else. With a line break among the last 20 letters, reading nothing before those 20 costs no network in the table even 0.01.
+Older letters seem to serve mainly to predict the end of the line; lines in these plays are about 40 letters long. With a line break among the last 20 letters, ignoring everything before those 20 costs each network less than 0.01.
 
-This memory explains only part of the win. At those same places, on 20 letters alone, the GRU is still 0.10 ahead of the tanh network, against 0.12 over the whole text. What else its gates do better, these runs don't show.
+Longer memory explains only part of the lower loss. At those same places, on 20 letters alone, the GRU is still 0.10 ahead of the tanh network, against 0.12 over the whole text. These runs don't show why.
 
-No distance beyond 64 letters was taught. Training cut the plays into windows of that length and handed on the state from one to the next, but not the gradient, which would need [[ml/training-systems/distributed/memory-of-a-training-step#What a layer leaves behind|every state kept]]. This is called truncated backpropagation through time.
+Training cut the plays into windows of 64 letters and passed the state from one window to the next, but not the gradient, which would need [[ml/training-systems/distributed/memory-of-a-training-step#What a layer leaves behind|every state kept]]. This is truncated backpropagation through time. It trains no dependency longer than a window.
 
-## Leave the loop, or straighten it
+<span id="leave-the-loop-or-straighten-it"></span>
+<span id="encoder-decoder-models-and-attention"></span>
 
-<span id="encoder-decoder-models-and-attention"></span>Translation needs a longer memory. The recurrent translators of 2014 read a whole sentence into their state and wrote the other language out of it. [Bahdanau, Cho and Bengio](https://arxiv.org/abs/1409.0473) saw theirs get much worse as sentences grew. [Sutskever, Vinyals and Le](https://arxiv.org/abs/1409.3215) avoided that by feeding sentences in backwards, which brings the first words read close to the first words written.
+## Attention instead of recurrence
 
-[Attention](/ml/deep-learning/encoder-decoder-transformers#bahdanau-attention) keeps every state instead of the last and lets the output look straight at any of them. An old word then reaches the answer through one multiplication instead of fifty. [Transformers](/ml/deep-learning/decoder-only-transformers) kept the attention and dropped the loop. The price is [a cache that grows with the context](/ml/serving-systems/memory-management) and is read again for every new token.
+The recurrent translation models of 2014 read a whole sentence into their state and generated the translation from it. [Bahdanau, Cho and Bengio](https://arxiv.org/abs/1409.0473) found theirs much worse on longer sentences. [Sutskever, Vinyals and Le](https://arxiv.org/abs/1409.3215) avoided that by reversing the input sentence, which puts the first words read close to the first words written.
 
-The other way out makes the line simpler. In an LSTM or a GRU the gates look at the old state, and step 50 has to wait for step 49.<Side>Unless you guess all the states and correct them together, a few times over, as [ParaRNN](https://arxiv.org/abs/2510.21450) does.</Side> Compute `z` and `new` from the letter alone, and the line becomes `h = a * h + b`, where `a = 1 - z` and `b = z * new` are known for every step in advance. Two such steps make one step of the same kind. Neighbours can be merged, then neighbouring pairs, and so on:
+[Attention](/ml/deep-learning/encoder-decoder-transformers#bahdanau-attention) keeps every state and lets the output read any of them directly, so an old word reaches the answer through one multiplication instead of fifty. [Transformers](/ml/deep-learning/decoder-only-transformers) kept the attention and dropped the recurrence. The cost is [a cache that grows with the context](/ml/serving-systems/memory-management) and is read again for every new token.
+
+## Linear recurrences
+
+In an LSTM or a GRU the gates read the old state, so step 50 has to wait for step 49.<Side>[ParaRNN](https://arxiv.org/abs/2510.21450) avoids this by guessing all the states and correcting them together over a few iterations.</Side> If `z` and `new` are computed from the letter alone, the update becomes `h = a * h + b`, where `a = 1 - z` and `b = z * new` are known for every step in advance. Two such steps combine into one of the same form, so neighboring steps can be merged, then neighboring pairs, and so on:
 
 <Listing id="scan" file="recurrent-neural-networks-experiments/scan.py" lines="17-25" name="scan.py, checked against the loop" />
 
-Fifty steps take 6 rounds, and within a round a GPU can compute all of them at once.<Side>A [parallel scan](https://arxiv.org/abs/1709.04057). This short version does about log n times the loop's work in total. Longer ones avoid that.</Side> [minGRU](https://arxiv.org/abs/2410.01201) makes this change to a GRU, dropping its tanh as well. [Mamba](https://arxiv.org/abs/2312.00752) also computes `a` from the letter. The [LRU](https://arxiv.org/abs/2303.06349) learns one `a` for all letters, written so that it can't exceed 1 in size and started close to 1, for the same reason as the bias above.
+Fifty steps take 6 rounds, and a GPU can compute all of a round at once.<Side>This is a [parallel scan](https://arxiv.org/abs/1709.04057). The short version here does about log n times the loop's work in total. Longer ones avoid that.</Side>
 
-All of them still squeeze what they have read into [[ml/serving-systems/hybrid-model-caches#What each layer leaves behind|one state of fixed size]], which suits a stream too long to keep. Where any old word may be asked for, attention can go back and look.
+- [minGRU](https://arxiv.org/abs/2410.01201) makes this change to a GRU and also drops its tanh.
+- [Mamba](https://arxiv.org/abs/2312.00752) also computes `a` from the letter.
+- The [LRU](https://arxiv.org/abs/2303.06349) learns one `a` for all letters, parameterized so that its size can't exceed 1. It starts close to 1 for the same reason as the bias above.
+
+All of them still compress what they have read into [[ml/serving-systems/hybrid-model-caches#What each layer leaves behind|one state of fixed size]]. That suits a stream too long to store. Attention suits tasks where any old word may be needed.
 
 <span id="every-equation"></span>
 
@@ -198,7 +218,7 @@ h_t &= (1 - z_t)\odot h_{t-1} + z_t \odot \tilde{h}_t
 \end{aligned}
 $$
 
-- **The factor is one path of several.** $f$ and $1 - z$ are what the old state is multiplied by directly. It also reaches the new state through the gates and through `new`, and those paths can add to the gradient or make it explode.
+- **Other gradient paths.** $f$ and $1 - z$ multiply the old state directly. It also reaches the new state through the gates and through `new`, and those paths can add to the gradient or make it explode.
 - **The first LSTM** had no $f$, and its training rule cut off every path but the direct one. Libraries today follow all of them.
 - **PyTorch's GRU** swaps $z$ and $1 - z$, as [the paper that introduced it](https://arxiv.org/abs/1406.1078) does. The form above is that of [Chung et al.](https://arxiv.org/abs/1412.3555) PyTorch also applies $r$ after multiplying by $U_h$, which is a different function, so weights don't carry over.
 
@@ -207,9 +227,9 @@ $$
 <details>
 <summary>How this was made</summary>
 
-**The game.** An embedding of 16, one recurrent layer, a linear readout from its last state. The tanh network has 64 units, the LSTM 32 and the GRU 37. Adam at 0.003, batches of 64, gradients clipped to a length of 1, 2,000 updates. A run has learned when it is right on 99% of 1,000 fresh sequences, and stops there. Biases other than the keeping gate's start at 0. The LSTM without a forget gate is one whose gate is held at 1. The numbers in the squares are the sigmoid of the bias to the power of the distance. Random weights make the real gates differ a little.
+**The recall task.** An embedding of 16, one recurrent layer, a linear readout from its last state. The tanh network has 64 units, the LSTM 32 and the GRU 37. Adam at 0.003, batches of 64, gradients clipped to a length of 1, 2,000 updates. A run counts as learned, and stops, when it is right on 99% of 1,000 fresh sequences. Biases other than the forget gate's (in the GRU, that of $1 - z$) start at 0. The LSTM without a forget gate is one whose gate is held at 1. The percentages in the figure are the sigmoid of the bias to the power of the distance; random weights make the real gates differ a little.
 
-| Runs that learned | 10 back | 30 | 50 | 100 |
+| Runs that learned | 10 steps | 30 | 50 | 100 |
 | --- | --- | --- | --- | --- |
 | tanh, PyTorch's start | 4/5 | 0/5 | 0/5 | 0/5 |
 | tanh, orthogonal | 5/5 | 4/5 | 2/5 | 1/5 |
@@ -221,7 +241,7 @@ $$
 
 The factor 0.53 is the middle of five starts, the fiftieth root of what is left of the gradient after 50 letters in the untrained tanh network, in the median of 100 sequences. The drift to between 0.6 and 0.83 was measured the same way on five networks learning to recall 100 letters.
 
-Other learning rates move the edge a little. At 0.001, 0.01 and 0.03, with two LSTMs each, a bias of 1 failed at 30 and 50 letters too. But at 0.001 a bias of 2 learned 50 letters both times, and given 10,000 updates one of two LSTMs with a bias of 1 learned 30.
+Other learning rates change these results a little. At 0.001, 0.01 and 0.03, with two LSTMs each, a bias of 1 failed at 30 and 50 letters too. At 0.001, a bias of 2 learned 50 letters both times. Given 10,000 updates one of two LSTMs with a bias of 1 learned 30.
 
 **The Shakespeare models** have 99,137 weights (tanh, 256 units), 104,701 (GRU, 148) and 107,713 (LSTM, 128). They were trained on the first 90% of Karpathy's [tinyshakespeare](https://github.com/karpathy/char-rnn) for 3,000 updates of Adam, with the rate falling to 0 along a cosine and gradients clipped to a length of 5. Loss is the mean on the last 10%, over one to three seeds:
 
@@ -238,9 +258,9 @@ Other learning rates move the edge a little. At 0.001, 0.01 and 0.03, with two L
 
 At the best rates the three seeds gave 1.67 each (tanh), 1.59 to 1.62 (LSTM) and 1.54 to 1.56 (GRU). The rates were picked on that same last 10%, and either half of it alone picks the same ones. A tanh network started near a factor of 1, with an orthogonal matrix times 1.2, did worse: 1.79 at its best rate.
 
-The test with 20 letters used 20,000 held-out places, 54% of them with a line break among those letters, and started from an empty state. The share kept per letter is the median of 300 places in each network: 0.89 to 0.94 within a line for the gated ones, 0.77 to 0.85 for tanh. For the LSTM it counts both states.
+The comparison with 20 letters used 20,000 held-out places, 54% of them with a line break among those letters, and started from an empty state. The share kept per letter is the median of 300 places in each network: 0.89 to 0.94 within a line for the gated ones, 0.77 to 0.85 for tanh. For the LSTM it counts both states.
 
-**The chart** runs the first tanh network and the first LSTM of the table in the page, with weights rounded to 8 bits. The gradient is that of the loss on the letter the network finds most likely to come next.
+**The gradient figure** runs the first tanh network and the first LSTM of the table in the browser, with weights rounded to 8 bits. The gradient is that of the loss on the letter the network finds most likely to come next.
 
 Nothing ran on a GPU. [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/deep-learning/recurrent-neural-networks-experiments). An older notebook [trains a GRU on WikiText-2](/ml/deep-learning/character-level-rnn-on-wikitext-2.ipynb).
 

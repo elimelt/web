@@ -1,5 +1,5 @@
-// Markup for the two-ends figure: a 4-4-3 network drawn upwards, what came in
-// and the blame at every unit, and each weight as thick as its derivative.
+// Markup for the two-ends figure: a 4-4-3 network drawn upwards, the input
+// and the error signal at every unit, and each weight as thick as its derivative.
 
 import { CLASSES, FEATURES, N_HID, N_IN, N_OUT, OPENING, RANGE_CM, analytic, compute, edgeIds, parse, read, toCm, type ParamId, type Params, type State } from "./model.ts";
 
@@ -52,11 +52,11 @@ export function stage({ P, edge }: State, live: boolean): string {
   const outs = Array.from({ length: N_OUT }, (_, k) => {
     const t = k === P.y ? 1 : 0;
     const on = at.kind === "W2" && at.a === k;
-    return node(X.out(k), Y.out, `<b>${CLASSES[k]}</b><small>${num(s.p[k])} − ${t} =</small>${chip("blame", "blame", num(s.d2[k]), on)}`, t ? " te-target" : "");
+    return node(X.out(k), Y.out, `<b>${CLASSES[k]}</b><small>${num(s.p[k])} − ${t} =</small>${chip("blame", "δ", num(s.d2[k]), on)}`, t ? " te-target" : "");
   });
   const hids = Array.from({ length: N_HID }, (_, j) => {
     const off = s.z1[j] <= 0;
-    return node(X.hid(j), Y.hid, `${chip("came", "output", num(s.a1[j]), at.kind === "W2" && at.b === j)}<b>${unit(j)}${off ? " silent" : ""}</b>${chip("blame", "blame", num(off ? 0 : s.d1[j]), at.kind === "W1" && at.a === j)}`, off ? " te-off" : "");
+    return node(X.hid(j), Y.hid, `${chip("came", "output", num(s.a1[j]), at.kind === "W2" && at.b === j)}<b>${unit(j)}${off ? " inactive" : ""}</b>${chip("blame", "δ", num(off ? 0 : s.d1[j]), at.kind === "W1" && at.a === j)}`, off ? " te-off" : "");
   });
   const ins = Array.from({ length: N_IN }, (_, i) => node(X.in(i), Y.in, chip("came", "scaled", num(P.x[i]), at.kind === "W1" && at.b === i)));
   return `<svg width="100%" height="${H}" aria-hidden="${!live}">${drawn.join("")}${hits.join("")}</svg>${outs.join("")}${hids.join("")}${ins.join("")}`;
@@ -69,13 +69,13 @@ export function readout({ P, edge }: State): string {
   const blame = kind === "W1" ? (s.z1[a] > 0 ? s.d1[a] : 0) : s.d2[a];
   const why =
     kind === "W2"
-      ? `The blame at ${CLASSES[a]} is its probability minus its target.`
+      ? `The error signal δ of ${CLASSES[a]} is its probability minus its target.`
       : s.z1[a] > 0
-        ? `The blame at ${unit(a)} is the blame of the three outputs, each times the weight that leads there.`
-        : `The outputs send ${num(s.da1[a])} down to ${unit(a)}. It is silent, so nothing gets past it.`;
+        ? `The error signal δ of ${unit(a)} is the sum of the three outputs’ δ, each times its connecting weight.`
+        : `The outputs’ δ, each times its connecting weight, add up to ${num(s.da1[a])} at ${unit(a)}. The unit is inactive, so its δ is 0.`;
   const g = came * blame;
-  const then = Number(g.toFixed(3)) === 0 ? "A step leaves this weight where it is." : `A step makes this weight ${g < 0 ? "larger" : "smaller"}.`;
-  return `<p class="te-sum"><span class="te-name">${edgeName(edge)}</span> <span class="te-came">${num(came, 3)}</span> came in × <span class="te-blame">${num(blame, 3)}</span> blame = <b>${num(g, 3)}</b></p><p class="te-why">${then} ${why}</p>`;
+  const then = Number(g.toFixed(3)) === 0 ? "A training step leaves this weight unchanged." : `A training step makes this weight ${g < 0 ? "larger" : "smaller"}.`;
+  return `<p class="te-sum"><span class="te-name">${edgeName(edge)}</span> <span class="te-came">${num(came, 3)}</span> input × <span class="te-blame">${num(blame, 3)}</span> δ = <b>${num(g, 3)}</b></p><p class="te-why">${then} ${why}</p>`;
 }
 
 export const cm = (P: Params, i: number): string => toCm(P, i).toFixed(1);

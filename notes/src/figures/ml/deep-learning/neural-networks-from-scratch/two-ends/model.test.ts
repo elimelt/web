@@ -71,7 +71,7 @@ test("each number stands on the side its lines end, and the readout says where a
   const h1 = stage(st, true).split('<div class="te-node')[4];
   assert.ok(h1.indexOf("te-came") < h1.indexOf("<b>h₁") && h1.indexOf("<b>h₁") < h1.indexOf("te-blame"), h1);
   assert.match(readout(st), /−1\.521<\/b>.*larger\./);
-  assert.match(readout(m.read("W1:3:2")), /where it is\./);
+  assert.match(readout(m.read("W1:3:2")), /unchanged\./);
   const P = m.setParam(st.P, st.edge, m.getParam(st.P, st.edge) + 0.01);
   assert.ok(lossRef(P) < lossRef(st.P));
 });
