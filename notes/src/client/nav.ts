@@ -3,7 +3,7 @@
 const root = document.documentElement;
 const nav = document.getElementById("nav")!;
 const menu = document.querySelector<HTMLButtonElement>(".menu")!;
-const wide = matchMedia("(min-width: 1280px)");
+const wide = matchMedia("(min-width: 80em)");
 const column = (): boolean => wide.matches && !root.classList.contains("full");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
