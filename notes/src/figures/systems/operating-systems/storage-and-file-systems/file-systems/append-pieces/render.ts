@@ -1,8 +1,8 @@
 import { fileStrip, inWords } from "../power-cut/draw.ts";
 import { PIECES, result } from "./model.ts";
 
-/** What the figure opens on: only the inode made it. */
-export const OPENS = [false, true, false, false, false];
+/** What the figure opens on: only the text is lost, and e2fsck finds nothing wrong. */
+export const OPENS = [false, true, true, true, true];
 
 export function resultHtml(landed: boolean[]): string {
   const { config, fsck } = result(landed);

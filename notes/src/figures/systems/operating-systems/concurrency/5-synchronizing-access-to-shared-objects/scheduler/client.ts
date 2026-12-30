@@ -6,7 +6,7 @@ import { codeHtml, itemsHtml, movesHtml, nowText, sayHtml, slotHtml } from "./re
 
 define("scheduler-game", (root) => {
   let version = root.dataset.version as Version;
-  let moves: Move[] = [];
+  let moves: Move[] = play(version, (root.dataset.moves ?? "").split(",").filter(Boolean) as Thread[]);
   const back = part<HTMLButtonElement>(root, "back");
   const again = part<HTMLButtonElement>(root, "again");
   const button = (w: Thread) => root.querySelector<HTMLButtonElement>(`[data-thread="${w}"]`)!;

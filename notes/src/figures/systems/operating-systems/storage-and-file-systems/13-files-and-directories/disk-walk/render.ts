@@ -3,6 +3,10 @@
 
 import { esc } from "#lib/format.ts";
 import { STEPS, known, remark, view, type Row, type Words } from "./model.ts";
+import { readsOf } from "./disk.ts";
+
+/** The figure opens on the whole walk, with nothing kept between reads. */
+export const OPENING: readonly number[] = readsOf(STEPS);
 
 const words = (w: Words): string =>
   w
@@ -68,12 +72,12 @@ export function trailHtml(reads: number[]): string {
 export const trailLabel = (reads: number[]): string => `Blocks read so far, in order: ${reads.join(", ")}`;
 
 export function render(): string {
-  const reads = [0];
+  const reads = [...OPENING];
   return `<ol class="dw-steps" data-part="steps">${stepsHtml(reads)}</ol>
-<form class="dw-form" data-part="form"><label class="dw-ask">Read block <input class="dw-input" name="n" type="text" inputmode="numeric" maxlength="4" size="4" autocomplete="off" disabled></label><button class="dw-button" type="submit" disabled>Read</button><button class="dw-button dw-again" type="button" name="again" hidden>Start again</button></form>
-<div class="dw-view" data-part="view" aria-live="polite">${blockHtml(0)}</div>
+<form class="dw-form" data-part="form"><label class="dw-ask">Read block <input class="dw-input" name="n" type="text" inputmode="numeric" maxlength="4" size="4" autocomplete="off" disabled></label><button class="dw-button" type="submit" disabled>Read</button><button class="dw-button dw-again" type="button" name="again" disabled>Start from block 0</button></form>
+<div class="dw-view" data-part="view" aria-live="polite">${blockHtml(reads.at(-1)!)}</div>
 <p class="dw-remark" data-part="remark" aria-live="polite">${remarkHtml(reads)}</p>
-<noscript><p class="dw-remark">Without scripts this disk can’t be read here. The reads that find the line are 0, 1, 34, 3, 34, 8, 34, 9, 34 and 87.</p></noscript>
+<noscript><p class="dw-remark">Reading other blocks needs JavaScript.</p></noscript>
 <div class="dw-trail" data-part="trail" role="img" aria-label="${trailLabel(reads)}">${trailHtml(reads)}</div>
-<p class="dw-key">Each dot is a read, placed as deep as its block lies in the disk.</p>`;
+<p class="dw-key">Each dot is one read. The horizontal axis is the order of the reads, and the vertical axis is the block number, with block 0 at the top.</p>`;
 }

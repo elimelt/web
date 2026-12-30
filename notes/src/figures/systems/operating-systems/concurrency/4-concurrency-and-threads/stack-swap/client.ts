@@ -1,10 +1,10 @@
 import { define, enable, part } from "#lib/figure.ts";
-import { LAST, OPENING, codeHtml, cpuHtml, sayHtml, stackHtml } from "./render.ts";
+import { LAST, SHOWN, codeHtml, cpuHtml, sayHtml, stackHtml } from "./render.ts";
 
 define("stack-swap", (root) => {
   const back = part<HTMLButtonElement>(root, "back");
   const step = part<HTMLButtonElement>(root, "step");
-  let k = OPENING;
+  let k = SHOWN;
 
   const show = (next: number) => {
     k = Math.max(0, Math.min(LAST, next));
