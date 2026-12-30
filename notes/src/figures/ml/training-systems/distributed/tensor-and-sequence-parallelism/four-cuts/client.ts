@@ -1,8 +1,8 @@
-// Browser side: a button picks one of the four cuts, and each keeps its number once tried.
+// Browser side: a button selects one of the four cuts, and shows its units for the selected pass.
 
 import { define, enable, part } from "#lib/figure.ts";
 import type { Cut, Pass } from "./model.ts";
-import { OPENING, answer, flowHtml, scoreHtml } from "./render.ts";
+import { OPENING, flowHtml, scoreHtml, sent } from "./render.ts";
 
 define("tensor-four-cuts", (root) => {
   let s = { ...OPENING };
@@ -11,10 +11,10 @@ define("tensor-four-cuts", (root) => {
 
   const set = (cuts: string, pass: string) => {
     const [a, b] = cuts.split(" ") as [Cut, Cut];
-    s = { a, b, pass: pass as Pass, tried: s.tried.includes(cuts) ? s.tried : [...s.tried, cuts] };
+    s = { a, b, pass: pass as Pass };
     for (const el of buttons) {
       const [x, y] = el.value.split(" ") as [Cut, Cut];
-      el.textContent = answer(s, x, y);
+      el.textContent = sent(s, x, y);
       el.setAttribute("aria-pressed", String(el.value === cuts));
     }
     for (const el of passes) el.checked = el.value === pass;
