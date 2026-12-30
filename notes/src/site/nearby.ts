@@ -104,3 +104,29 @@ ${map.regions.map((r, k) => {
   }).join("")}</svg>`;
   return { svg, count: own.length, from: [] };
 }
+
+/** The whole map with its names, for the front page. Each section leads to its own page. */
+export function overview(): { svg: string; count: number; sections: number } {
+  const map = notesMap();
+  const [left, top, w, h] = [36, 36, map.width - 72, map.height - 72];
+  // Names as on /graph/: on the border above a section, or below it where another name is in the way.
+  const taken: [number, number, number, number][] = [];
+  const names = map.regions.map((r, k) => ({ r, k })).sort((a, b) => b.r.size - a.r.size).map(({ r, k }) => {
+    const px = Math.round(18 + Math.sqrt(r.size) * 1.7), half = r.name.length * px * 0.235 + 4;
+    const x = Math.min(left + w - half, Math.max(left + half, r.x));
+    const foot = Math.max(...map.places.filter((p) => p.region === k).map((p) => p.y));
+    const spots = [r.y - 34, foot + 40].map((y) => ({ y, box: [x - half, y - px * 0.8, x + half, y + px * 0.4] as [number, number, number, number] }));
+    const free = spots.find(({ box: b }) => b[1] > top && b[3] < top + h && !taken.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) ?? spots[0];
+    taken.push(free.box);
+    return { k, text: `<text x="${Math.round(x)}" y="${Math.round(free.y + px * 0.3)}" font-size="${px}">${text(r.name)}</text>` };
+  });
+  const name = new Map(names.map((n) => [n.k, n.text]));
+  const svg = `<svg viewBox="${left} ${top} ${w} ${h}" role="group" aria-label="Map of the notes">
+${map.regions.map((r, k) => {
+    const dots = map.places.filter((p) => p.region === k);
+    const at = (list: typeof dots) => list.map((p) => `M${p.x} ${p.y}h0`).join("");
+    return `<a ${hued(r.hue)} href="${r.url}" tabindex="-1" aria-hidden="true">${r.shape.slice(0, 3).map((d) => `<path class="ground" d="${d}"/>`).join("")}<path class="dots" d="${at(dots.filter((p) => p.r < 6.5))}"/><path class="dots big" d="${at(dots.filter((p) => p.r >= 6.5))}"/></a>`;
+  }).join("\n")}
+<g class="names" aria-hidden="true">${map.regions.map((_, k) => name.get(k)).join("")}</g></svg>`;
+  return { svg, count: map.places.length, sections: map.regions.length };
+}
