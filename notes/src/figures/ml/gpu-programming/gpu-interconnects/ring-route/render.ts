@@ -107,14 +107,14 @@ const fastest = SIZES.map((s) => total(ring(GROUPED, s.bytes)));
 export function result(order: number[], which: number): string {
   if (!isRing(order)) {
     const left = GPUS - order.length;
-    return `<p class="rr-time rr-wait">…</p><div class="rr-bar"></div><p class="rr-say">${order.length ? `${left} more to connect. The last returns to number 1.` : "Pick the GPU to start from."}</p>`;
+    return `<p class="rr-time rr-wait">…</p><div class="rr-bar"></div><p class="rr-say">${order.length ? `${left} more to connect. The last returns to number 1.` : "Select the first GPU."}</p>`;
   }
   const t = ring(order, SIZES[which].bytes);
   const pct = (v: number) => ((v / longest[which]) * 100).toFixed(1);
   const n = sharing(order);
   const slow = slowHops(order);
   const best = total(t) <= fastest[which] * 1.0001;
-  const say = which === 0 ? (n === 1 ? "Each piece has the whole cable." : `At every step ${n} pieces share the cable each way.`) : `Of ${2 * (GPUS - 1)} hops in a row, ${slow} cross the cable.`;
+  const say = which === 0 ? (n === 1 ? "Each hop has the whole cable." : `At every step ${n} hops share the cable in each direction.`) : `Of ${2 * (GPUS - 1)} successive hops, ${slow} cross the cable.`;
   return `<p class="rr-time">${timeText(total(t))}</p><div class="rr-bar" role="img" aria-label="${timeText(t.steps)} of delays, ${timeText(t.bytes)} moving bytes"><i class="gi-steps" style="width:${pct(t.steps)}%"></i><i class="gi-bytes" style="width:${pct(t.bytes)}%"></i></div><p class="rr-say">${say}${best ? " <b>No ring is faster.</b>" : ""}</p>`;
 }
 
@@ -123,5 +123,5 @@ export function render(): string {
   return `<div class="rr-board"><div data-part="drawing">${drawing(DEALT)}</div><div data-part="gpus">${gpus(DEALT, false)}</div></div>
 <div class="rr-side"><fieldset class="rr-sizes"><legend>Every GPU holds</legend>${sizes}</fieldset>
 <div data-part="result" aria-live="polite">${result(DEALT, 0)}</div>
-<p class="rr-how">Click the GPUs in a new order. Clicking the latest one takes it back.</p></div>`;
+<p class="rr-how">Click the GPUs in order to set another ring. Clicking the latest one removes it.</p></div>`;
 }
