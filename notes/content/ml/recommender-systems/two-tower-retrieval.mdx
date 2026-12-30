@@ -25,6 +25,9 @@ sources:
   - title: Yi et al. (2019), Sampling-Bias-Corrected Neural Modeling for Large Corpus Item Recommendations
     url: https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/
     type: paper
+  - title: Yang et al. (2020), Mixed Negative Sampling for Learning Two-tower Neural Networks in Recommendations
+    url: https://research.google/pubs/mixed-negative-sampling-for-learning-two-tower-neural-networks-in-recommendations/
+    type: paper
   - title: Huang et al. (2020), Embedding-based Retrieval in Facebook Search
     url: https://arxiv.org/abs/2006.11632
     type: paper
@@ -49,7 +52,7 @@ An index of vectors answers one kind of question: which of the vectors stored he
 
 ## One vector each
 
-Two networks, the two towers, write the vectors. The item tower $g$ reads an item's title, author or ID, and runs over the whole catalogue in advance. The user tower $f$ reads the history, the query and the time of day, and runs once per request. The score is the inner product of the two:
+Two networks, the two towers, write the vectors. The item tower $g$ reads an item's title, author or ID, over the whole catalogue in advance. The user tower $f$ reads the history, the query and the time of day, once per request. The score is the inner product of the two:
 
 $$
 s(u, i) = f(u) \cdot g(i)
@@ -57,15 +60,13 @@ $$
 
 An index can then [find most of the best items while looking at a fraction of them](/ml/recommender-systems/retrieval-and-ranking).
 
-Now give $f$ one more input: how many books by this item's author the user has liked. The user vector becomes different for every item, so $f$ has to run ten million times, and there is no longer one question to ask the index. A ranker works that way, but on a few hundred candidates.
+Now give $f$ one more input: how many books by this item's author the user has liked. The user vector becomes different for every item, so $f$ has to run ten million times, and there is no longer one question to ask the index.
 
 If each tower only looks up a row in a table by ID, the model is [matrix factorization](/ml/recommender-systems/recommender-systems). An item tower that also reads the content can place a new item before anyone has liked it.
 
 ## Learning from the other rows
 
-The training data is a list of likes: this reader, this book. It doesn't say which books a reader would have turned down, so training sets a multiple-choice question: which of these did the reader like?
-
-The wrong answers can come from the data itself. Take 256 likes at a time, and for each reader use the books of the other 255 rows. Their vectors have been computed anyway:
+The training data is a list of likes: this reader, this book. Training turns each into a multiple-choice question: which of these did the reader like? The data doesn't say which books they would have turned down. But if you take 256 likes at a time, the books of the other 255 rows can serve as wrong answers, and their vectors have been computed anyway:
 
 ```python
 scores = users @ items.T  # 256 by 256
@@ -73,33 +74,35 @@ right = torch.arange(256)
 loss = F.cross_entropy(scores, right)
 ```
 
-These are called in-batch negatives. For 512 runs of a tower, the model gets to compare 256 right answers with 65,280 wrong ones.
+These are called in-batch negatives. For 512 runs of a tower, the model compares 256 right answers with 65,280 presumed wrong ones.<Side>Presumed, because a book from another row may be one that this reader likes too. In the data below that is true of 5% of them.</Side>
 
 ## No bestsellers
 
 Here is a model trained this way on 457,000 likes from 6,000 Goodreads readers, with 32 numbers for every reader and every book. The last book each reader liked was kept out of training. For each reader the model picks 50 of 10,000 books, and it scores a hit when that last book is one of them.
 
-The slider adds $b \log p$ to the score of every book, where $p$ is the book's share of all likes. Look for the $b$ that is best for readers as a whole. Then see whether it suits the reader who liked *Cibola Burn*.
+The slider adds $b \log p$ to the score of every book, where $p$ is the book's share of all likes. Look for the $b$ that is best for readers as a whole. Does it suit the reader who liked *Cibola Burn*?
 
 <Dial id="dial" />
 
-At $b = 0$ someone who has just finished *The Two Towers* is offered fifty books that few people read, while *The Return of the King* waits in 252nd place. Over all readers the model hits 8.4% of the time. Handing everybody the same 50 bestsellers gets 6.3%.
+At $b = 0$ someone who has just finished *The Two Towers* is offered fifty books that few people read, while *The Return of the King* waits in 252nd place. Over all readers the model hits 8.4% of the time. Giving each reader the 50 biggest bestsellers they haven't rated gets 6.3%.
 
-At <Try on="dial" do="1:0">*b* = 1</Try> the same vectors hit 15.1% of the time, about as often as a model trained to compare each like with all 10,000 books (14.7%). So the vectors knew what these readers like. Their product was measuring something else.
+At <Try on="dial" do="1:0">*b* = 1</Try> the same vectors hit 15.1% of the time, about as often as a model trained to compare each like with all 10,000 books (14.7%). So what these readers like was in the vectors all along. Training had only taken each book's popularity out of the score.
 
-Not every reader gains. The one who had read four volumes of The Expanse goes on to the fifth, which only 23 readers in the data like, and the bestsellers push it <Try on="dial" do="1:2">from 12th to 53rd</Try>. Among readers whose next book is a rare one, hits fall from 13% to 7%.
+Not every reader gains. The one who had read four volumes of The Expanse goes on to the fifth, which only 23 of the 6,000 readers like, and the bestsellers push it <Try on="dial" do="1:2">from 12th to 53rd</Try>. Among readers whose next book is a rare one, hits fall from 13% to 7%.
 
-## What the score was measuring
+## Where the popularity went
 
-Take one reader and one book, and count how often training pulls on their score. The book is a right answer as often as this reader likes it, $P(i \mid u)$. It is a wrong answer as often as it turns up in somebody else's row, which is as often as anyone likes it, $p_i$. The first raises the score and the second lowers it. If the vectors are long enough to follow, they balance at
+Follow the score of one reader and one book through training. It goes up when the book is the right answer, in proportion to $P(i \mid u)$, the book's share of this reader's likes. It goes down when the book turns up in somebody else's row, in proportion to $p_i$, its share of everyone's likes.
+
+The push down also grows with the score, as $e^{s}$, because the loss minds a wrong answer more the better it scores. The two balance when $P(i \mid u)$ is proportional to $p_i\, e^{s}$, which means
 
 $$
 s(u, i) = \log P(i \mid u) - \log p_i + c_u
 $$
 
-The score says how much more this reader likes the book than readers in general do.<Side>[Word vectors](/ml/nlp/word-embeddings) trained with negative sampling settle on a score of the same form, for the same reason.</Side> A bestseller earns nothing for being liked by everybody. Adding $\log p_i$ back leaves $\log P(i \mid u)$, and $c_u$ is the same for all of a reader's books, so it can't change their order.
+So the score says how much more this reader likes the book than readers in general do.<Side>[Word vectors](/ml/nlp/word-embeddings) trained with negative sampling settle on a score of the same form, for the same reason.</Side> A bestseller earns nothing for being liked by everybody. Adding $\log p_i$ back leaves $\log P(i \mid u)$, and $c_u$ is the same for all of a reader's books, so it can't change their order. Vectors of 32 numbers can't follow the formula exactly, but the slider does do best near 1.
 
-This also answers a question that the slider raises: should people with obscure taste get a lower $b$? Split into quarters by how popular their books were, $b = 1$ stays within half a point of the best setting in every quarter. What is particular about a reader is in $P(i \mid u)$ already.
+Should people with obscure taste get a lower $b$, then? No, because $P(i \mid u)$ already says how much they like rare books. Even in the quarter of readers whose past books were rarest, $b = 1$ does best. The ones who lost above are those whose *next* book was rare, which nobody knows in advance.
 
 ## One more number per vector
 
@@ -107,80 +110,91 @@ The correction depends on the book alone, so it fits in the product. Give every 
 
 <ExtraCell />
 
-The index is built once, and each request brings its own $b$: 1 for a home page, less for a shelf of books the reader won't have heard of.<Side>An approximate index copes too. A small one of 100 lists, built once over all 33 numbers, found 82% of the exact top 50 at $b = 0$ and 93% at $b = 1$ while scanning ten lists. Without the extra number it found 85%.</Side> Changing a trained classifier's scores like this is known as [logit adjustment](https://arxiv.org/abs/2007.07314).
+The index is built once, and each request brings its own $b$: 1 for a home page, less for a shelf of books the reader won't have heard of.<Side>Search it by inner product: a cosine index rescales every book's vector, which spoils the extra cell.</Side> Classifiers trained on very unequal classes are repaired in the same way, by [logit adjustment](https://arxiv.org/abs/2007.07314).
 
 The usual remedy, which [Yi et al.](https://research.google/pubs/sampling-bias-corrected-neural-modeling-for-large-corpus-item-recommendations/) built for YouTube, puts the same number into training. <Try on="loss" do="10">Subtract log *p*</Try> from the scores inside the loss only, and the vectors have to make up for it: they learn $\log P(i \mid u)$ themselves.
 
 <Listing id="loss" file="two-tower-retrieval-experiments/in_batch.py" lines="6-18" name="in_batch.py, with the gradients of the model above" />
 
-Retrained this way, the model hits 15.2% of the time, against 15.1% for $b = 1$.
-
-All this is for a plain inner product. Yi et al. scale every vector to length 1 and divide the score by a temperature, which limits how far apart two scores can be. Whether one number still repairs that model wasn't tested here.
+Retrained this way, the model hits 15.2% of the time, against 15.1% for $b = 1$.<Side>Both with a plain inner product. Yi et al. scale all vectors to length 1 and divide by a temperature, which wasn't tested here.</Side>
 
 ## When you have to estimate p
 
-Below, the bestsellers are the 312 books that received the first third of all likes, and the rare ones the 8,175 that share the last third. One of these five treats rare books far worse than the others do. It uses the same formula, so what went wrong?
+A system that trains without end has no final counts, so Yi et al. estimate them. For each item they keep a running average of the steps between two sightings, and use one over that as $p$. The average has to start from a guess. There are 10,000 books, so the first runs for this page started every book at 10,000 steps:
 
-| Trained on | All readers | Next book is a bestseller | Next book is rare | Places held by bestsellers |
-| --- | ---: | ---: | ---: | ---: |
-| All 10,000 books | 14.7% | 31.4% | 7.0% | 43% |
-| 256 rows | 8.4% | 0.6% | 12.9% | 0.7% |
-| 256 rows, served with $b = 1$ | 15.1% | 30.1% | 7.4% | 39% |
-| 256 rows, corrected in training | 15.2% | 31.9% | 7.0% | 42% |
-| The same, $p$ estimated on the way | 14.0% | 36.7% | 1.2% | 55% |
+| Where $p$ comes from | All readers | Next book a bestseller | Next book rare |
+| --- | ---: | ---: | ---: |
+| Counted | 15.2% | 31.9% | 7.0% |
+| Estimated from 10,000 | 14.0% | 36.7% | 1.2% |
+| Estimated from 39 | 14.7% | 30.6% | 7.1% |
 
-A system that trains without end has no final counts, so Yi et al. estimate $p$ from the stream. For each item they keep a running average of the number of steps between two sightings. That average moves by 1% per sighting, and it has to start from a guess, here 10,000 steps.
+A step is a batch of 256 books, so an average book comes by every 39 steps, not every 10,000. The mistake cost about a point over all readers, which is easy to miss, and most of the hits on rare books.<Side>Bestsellers are the 312 books with the first third of all likes, rare ones the 8,175 that share the last third. Rare is relative: a typical one still has 17,760 ratings on Goodreads.</Side>
 
-A typical rare book comes by every 119 steps, 150 times in the whole training. By then $0.99^{150}$, or 22%, of its average is still the guess. The book passes for 19 times rarer than it is, so $-\log p$ is too large, and the model makes up for that with a score that is too low. So before you use such an average, count how often your rare items are seen. It takes several hundred sightings to forget where it started.
+Here each sighting moves the average by 1%. A typical rare book is seen 150 times in the whole training, and by then $0.99^{150}$, or 22%, of its average is still the guess. It passed for 19 times rarer than it is. So the correction lifted its score too much inside the loss, and the vectors learned one that was too low.
+
+Start from the size of the catalogue divided by the size of the batch, and look at your rare items separately.
 
 ## Negatives that are too good
 
-Books from other rows teach the model to tell fantasy from cookery, and little about which of two fantasy novels a reader would pick. So it's tempting to train on closer calls, such as items that were shown and not clicked.
+Books from other rows teach the model to tell fantasy from cookery, but little about which of two fantasy novels a reader would pick. So why not train on closer calls, such as items that were shown and not clicked?
 
-[Facebook tried it](https://arxiv.org/abs/2006.11632) in people search, and recall fell by 55 percentage points against random negatives. A result that was passed over may still have been a good one. And a model that has seen only near misses was never told that the rest of the catalogue is wrong, although it will be searching all of it.
+[Facebook tried it](https://arxiv.org/abs/2006.11632) in people search. With such near misses as the only negatives, the model retrieved a share of the right results that was 55 percentage points lower than with random ones. It had never been told that the rest of the catalogue is wrong, and it was searching all of it.
 
-Near misses did help in small doses. The best ones came from ranks 101 to 500 of an earlier model, below the items most likely to be right, and the gain kept growing up to 100 random negatives for each of them.
+Near misses did help in small doses. The best came from ranks 101 to 500 of an earlier model, below the items most likely to be right, and the gain grew until there were 100 random negatives to each near miss.
 
-The batch has a blind spot at the other end. An item nobody has liked yet is never in it, so nothing teaches the model to score that item low. Adding a few items drawn evenly from the catalogue closes the gap, and $p$ is then the chance of being drawn either way.
+The batch has a blind spot at the other end. An item nobody has liked yet is never in it, so nothing teaches the model to score it low. Google Play's remedy is to [mix in items drawn evenly from the catalogue](https://research.google/pubs/mixed-negative-sampling-for-learning-two-tower-neural-networks-in-recommendations/).
 
 ## What won't fit in a product
 
-“Has this reader liked this author before?” is a fact about a pair, and neither tower sees the pair. Can a product of two vectors still answer it? It can, if the reader's vector has one number for every author and the book's vector points at its own.
+“Has this reader liked this author before?” is a fact about a pair, and neither tower sees the pair. Can a product of two vectors still answer it? It can, if both vectors have one cell for every author.
 
 <Author />
 
-The price is length. The books in the data have 3,885 authors, and the vectors above have 32 numbers. Any finite table of scores can be written as such a product if the vectors may be as long as it takes. At a fixed length, only [so many different sets of items](https://arxiv.org/abs/2508.21038) can ever come out on top, whatever the user vector.
+The price is length. The books in the data have 3,885 authors, and the vectors above have 32 numbers. At a fixed length, there are [sets of items that no user vector can bring to the top together](https://arxiv.org/abs/2508.21038).
 
-What does the model lose by leaving that fact out? Add it to the score of the corrected model, and on a held-back half of the readers hits go from 15.7% to 20.3%. Use it only to reorder the 200 books that the two towers ranked first, and they reach 18.9%. 
+What does the model lose by leaving that fact out? Add it to the score of the corrected model, and on a held-back half of the readers hits go from 15.7% to 20.3%. Use it only to reorder the 200 books that the two towers ranked first, and they reach 18.9%.
 
-A ranker does see pairs, so it can use such facts, and [Wide and Deep](/ml/recommender-systems/wide-and-deep) is about how to give it them. But it gets back only part of what the product couldn't hold, because it can't choose a book that the towers left out.
+That second way is a ranker, and [Wide and Deep](/ml/recommender-systems/wide-and-deep) is about how to give it such facts. It can't choose a book that the towers left out, so it pays to retrieve from a second source as well. Unread books by the reader's authors need only a lookup.
 
-So don't split the score when an index gains you nothing: when the catalogue is small enough to score in full with a model that sees pairs, or when the choice hangs on things like stock, bids and the other items on the page, which no vector stored last night can hold.
+If the catalogue is small enough to score in full with a model that sees pairs, don't split the score at all. Nor does a product help when the choice depends on the other items on the page, because it scores each item alone.
 
 ## Executable experiment
 
-The [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb) trains the smallest version: a table of 64 numbers and a bias for each user and each movie. Its negatives aren't from the batch. Each liked movie is set against one drawn evenly from all movies. Which $b$ does that model need?
+The [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb) trains the smallest version: 64 numbers and a bias for each user and each movie. It sets each liked movie against one drawn evenly from all movies. Which $b$ does that model need?
 
 None. Every movie is equally often a wrong answer, so $\log p_i$ becomes a constant.
 
-It finds the held-out movie in its top ten for 4.1% of users, and compares that with a random order, which gets under 1%. By now you know which comparison is missing. It takes a few lines with the notebook's own variables:
+It finds the held-out movie in its top ten for 4.1% of users, where a random order would get under 1%. The fairer rival is a list of bestsellers, which takes a few lines with the notebook's own variables:
 
-<Listing file="two-tower-retrieval-experiments/bestsellers.py" lines="5-14" name="bestsellers.py" />
+<Listing file="two-tower-retrieval-experiments/bestsellers.py" lines="5-16" name="bestsellers.py" />
 
-On a piece of the Goodreads data cut to the size of MovieLens, with the notebook's training code unchanged, the two towers found 1.8% and the list of bestsellers 2.4%. In one of three draws they tied, and the towers never won. Whether they do on MovieLens itself, a run of the notebook will tell you.
+On a piece of the Goodreads data cut to the size of MovieLens, with the notebook's training code unchanged, the two towers found 1.8% and the bestsellers 2.4%.
+
+The fault lies in how the model starts. PyTorch fills the tables with random numbers of about size 1, so a product of 64 of them begins somewhere around ±8, and 2,500 steps don't wash that noise out. One line before the training loop makes the numbers smaller:
+
+```python
+for p in model.parameters():
+    p.data *= 0.1
+```
+
+With it the towers found 5.8%, more than twice as many as the bestsellers. Whether the line does as much on MovieLens itself, a run of the notebook will tell you.
 
 <details>
 <summary>How this was measured</summary>
 
-**Data.** `ratings.csv` of [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k) at commit `6dd165b`: 5,976,479 ratings, 53,424 readers, 10,000 books, sorted by time according to its README. 6,000 readers were drawn at random. A like is a rating of 4 or 5. Each reader's last like in file order is the test, for the 5,997 readers with at least two, and 457,476 likes remain for training. Books the reader had rated are never recommended. The likes are cut into thirds by popularity: 312 bestsellers, 1,513 books between, 8,175 rare ones.
+**Data.** `ratings.csv` of [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k) at commit `6dd165b`: 5,976,479 ratings, 53,424 readers, 10,000 books, sorted by time according to its README. 6,000 readers were drawn at random, and every count of likes on this page is among them. A like is a rating of 4 or 5. The 1,513 books between bestsellers and rare ones share the middle third of the likes.
 
-**Model.** One vector of 32 numbers per reader and per book, a plain product, no regularisation. Adam at 0.005 with updates only for the rows in a batch, ten epochs. The full comparison uses batches of 512. The epochs were chosen on each reader's second-to-last like. Stopping the uncorrected model early doesn't help: it peaked at 9.2% after one epoch.
+**Test.** Each reader's last like in file order, for the 5,997 readers with at least two; 457,476 likes remain for training. Books the reader had rated are never recommended. People mostly like what they were shown, so such a test favours bestsellers.
 
-**Runs.** Every hit rate is a mean over three seeds, which differ by up to 0.8 points. In-batch training with 64 or 1,024 rows gives the same picture as with 256. The figure's scores are those of seed 0, and its four readers were picked to show different outcomes. Quarters of readers, the index and the author test have scripts of their own. The weight of the author fact was chosen on half of the readers and measured on the other half. The author is the first name listed.
+**Model.** One vector of 32 numbers per reader and per book, a plain product, no regularisation. Adam at 0.005 with updates only for the rows in a batch, ten epochs, chosen on each reader's second-to-last like. The full comparison uses batches of 512. Stopping the uncorrected model early doesn't help: after one epoch it hits 8.6%.
+
+**Runs.** Every hit rate is a mean over three seeds, which differ by up to 0.8 points over all readers and up to 2.4 in the other columns. In-batch training with 64 or 1,024 rows gives the same picture as with 256. The slider's scores are those of seed 0, and its four readers were picked to show different outcomes.
+
+**Other tests.** One approximate index over the 33 numbers (100 lists, ten scanned) found 82% of the exact top 50 at $b = 0$ and 93% at $b = 1$; without the extra number it found 85%. The weight of the author fact was chosen on half of the readers and measured on the other half. The author is the first name listed.
 
 **The notebook.** MovieLens could not be downloaded on the machine used here, so its 4.1% comes from the saved output. The stand-in is 943 readers drawn at random and the 1,682 books they rated most, three draws, with about 942 readers tested in each.
 
-**Not measured.** Towers that read content, normalised vectors, a live system.
+**Not measured.** Towers that read content, vectors scaled to length 1, a live system.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/two-tower-retrieval-experiments)
 

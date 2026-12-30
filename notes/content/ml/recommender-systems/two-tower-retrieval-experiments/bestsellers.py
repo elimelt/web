@@ -2,8 +2,10 @@
 import torch
 
 
-def bestseller_recall(train_item, test_pairs,
-                      positives_by_user, num_items, k=10):
+def bestseller_recall(
+    train_item, test_pairs,
+    positives_by_user, num_items, k=10,
+):
     likes = torch.bincount(train_item, minlength=num_items)
     hits = 0
     for user, target in test_pairs:

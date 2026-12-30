@@ -49,12 +49,13 @@ export function plotSvg(reader: number, step: number): string {
   const nx = px(r.next.likes);
   const ny = py(r.next.score);
   const left = nx > W * 0.6;
+  const cap = `<text class="td-cap" x="${f(right)}" y="13" text-anchor="end">● the 50 it picks</text>`;
   const ticks = [1, 10, 100, 1000]
     .map((n) => `<text class="td-tick" x="${f(px(n))}" y="${H - 6}"${n > 1 ? ' text-anchor="middle"' : ""}>${count(n)}${n === 1 ? " like" : n === 1000 ? " likes" : ""}</text><path class="td-grid" d="M${f(px(n))} ${PAD.t}V${H - PAD.b}"/>`)
     .join("");
   return `${ticks}<path class="td-rest" d="${grey}"/><path class="td-line" d="M${f(x1)} ${f(Math.max(y1, PAD.t))}L${f(right)} ${f(y2)}"/><path class="td-in" d="${blue}"/>
 <circle class="td-next" cx="${f(nx)}" cy="${f(ny)}" r="6.5"/><text class="td-label" x="${f(nx + (left ? -11 : 11))}" y="${f(ny + 4)}"${left ? ' text-anchor="end"' : ""}>liked next</text>
-<text class="td-axis" x="${PAD.l}" y="13">↑ the model’s score for this reader</text>`;
+<text class="td-axis" x="${PAD.l}" y="13">↑ score for this reader, one dot per book</text>${cap}`;
 }
 
 export function listHtml(reader: number, step: number): string {
@@ -76,6 +77,7 @@ export function nextHtml(reader: number, step: number): string {
 }
 
 const CH = 118;
+const AXIS = 22;
 const TOP = 0.17;
 const cx = (step: number): number => (step / (STEPS.length - 1)) * W;
 const cy = (hit: number): number => CH - 4 - (hit / TOP) * (CH - 12);
@@ -87,8 +89,11 @@ export function curveSvg(step: number): string {
   const hi = STEPS.map((_, i) => `${f(cx(i))} ${f(cy(Math.max(...CURVE.hit.map((h) => h[i]))))}`);
   const lo = STEPS.map((_, i) => `${f(cx(i))} ${f(cy(Math.min(...CURVE.hit.map((h) => h[i]))))}`).reverse();
   const pop = cy(CURVE.popularity);
-  return `<path class="td-band" d="M${hi.join("L")}L${lo.join("L")}Z"/><path class="td-pop" d="M0 ${f(pop)}H${W}"/><text class="td-tick" x="8" y="${f(pop + 15)}">50 bestsellers for everyone, ${percent(CURVE.popularity)}</text>
-<path class="td-curve" d="M${line}"/><path class="td-stem" d="M${f(cx(step))} ${CH}V${f(cy(hitAt(step)))}"/><circle class="td-now" cx="${f(cx(step))}" cy="${f(cy(hitAt(step)))}" r="5"/>`;
+  const marks = [0, 0.5, 1, 1.5]
+    .map((b) => `<text class="td-tick" x="${f(cx(STEPS.indexOf(b)))}" y="${CH + 17}" text-anchor="${b === 0 ? "start" : b === 1.5 ? "end" : "middle"}">${b === 0 ? "b = 0" : b}</text>`)
+    .join("");
+  return `<path class="td-band" d="M${hi.join("L")}L${lo.join("L")}Z"/><path class="td-pop" d="M0 ${f(pop)}H${W}"/><text class="td-tick" x="8" y="${f(pop + 15)}">bestsellers only, ${percent(CURVE.popularity)}</text>
+<path class="td-curve" d="M${line}"/><path class="td-stem" d="M${f(cx(step))} ${CH}V${f(cy(hitAt(step)))}"/><circle class="td-now" cx="${f(cx(step))}" cy="${f(cy(hitAt(step)))}" r="5"/>${marks}`;
 }
 
 export function render(): string {
@@ -97,9 +102,9 @@ export function render(): string {
 <div class="td-body"><div class="td-left">
 <svg class="td-plot" viewBox="0 0 ${W} ${H}" data-part="plot" role="img" aria-label="Every dot is a book, placed by how many readers like it and by the score the model gives it for this reader. A line separates the 50 books with the highest total.">${plotSvg(0, 0)}</svg>
 <p class="td-rate"><span>Readers whose next liked book is among their 50</span> <output name="hit">${percent(hitAt(0))}</output></p>
-<svg class="td-hits" viewBox="0 0 ${W} ${CH}" data-part="curve" role="img" aria-label="Hit rate over all readers for every setting of b">${curveSvg(0)}</svg>
+<svg class="td-hits" viewBox="0 0 ${W} ${CH + AXIS}" data-part="curve" role="img" aria-label="Hit rate over all readers for every setting of b">${curveSvg(0)}</svg>
 <input type="range" name="b" min="0" max="${STEPS.length - 1}" step="1" value="0" aria-label="b, the weight of popularity" aria-valuetext="0" disabled>
 <p class="td-b"><span>score only</span><span>score + <output name="b-now">0</output> × log p</span></p>
-</div><div class="td-right"><p class="td-after" data-part="next">${nextHtml(0, 0)}</p><p class="td-head"><span>First ten of the 50</span><small>likes</small></p>
+</div><div class="td-right"><p class="td-after" data-part="next">${nextHtml(0, 0)}</p><p class="td-head"><span>First ten of the 50</span><small>likes, of 6,000 readers</small></p>
 <ol data-part="list">${listHtml(0, 0)}</ol></div></div>`;
 }

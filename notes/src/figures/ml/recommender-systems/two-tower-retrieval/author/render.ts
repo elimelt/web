@@ -1,33 +1,33 @@
-// Three tables laid out like a matrix product: readers by authors at the left,
-// authors by books above, and what their product says in the corner.
+// Three tables laid out like a matrix product: books by authors at the left,
+// authors by readers above, and what their product says in the corner.
 
 import { AUTHORS, BOOKS, READERS, bookVector, product } from "./model.ts";
 
-const S = 27;
-const LEFT = 96;
-const GAP = 26;
-const TOP = 116;
+const S = 28;
+const LEFT = 122;
+const GAP = 24;
+const TOP = 44;
 const X = LEFT + AUTHORS.length * S + GAP;
 const Y = TOP + AUTHORS.length * S + GAP;
-const LETTERS = ["A", "B", "C", "D", "E"];
-/** The cell whose row and column are marked: reader B and Small Gods. */
-const AT = [1, 5];
+const W = X + READERS.length * S + 4;
+const LETTERS = ["A", "B", "C", "D"];
+/** The pair whose row and column are marked: reader B and Small Gods. */
+const READER = 1;
+const BOOK = 4;
 
-const f = (x: number): string => x.toFixed(1);
 const cell = (x: number, y: number, on: number, kind = ""): string =>
-  `<rect class="ta-cell${on ? ` ta-on${kind}` : ""}" x="${f(x + 1.5)}" y="${f(y + 1.5)}" width="${S - 3}" height="${S - 3}" rx="3"/>`;
+  `<rect class="ta-cell${on ? ` ta-on${kind}` : ""}" x="${x + 1.5}" y="${y + 1.5}" width="${S - 3}" height="${S - 3}" rx="3"/><text class="${on ? "ta-one" : "ta-zero"}" x="${x + S / 2}" y="${y + 19}" text-anchor="middle">${on}</text>`;
+const ring = (x: number, y: number, w: number, h: number): string => `<rect class="ta-mark" x="${x - 1}" y="${y - 1}" width="${w + 2}" height="${h + 2}" rx="5"/>`;
 
 export function render(): string {
-  const w = X + BOOKS.length * S;
-  const h = Y + READERS.length * S;
-  const users = READERS.map((u, i) => u.map((on, a) => cell(LEFT + a * S, Y + i * S, on)).join("") + `<text x="${LEFT - 10}" y="${Y + i * S + 18}" text-anchor="end">reader ${LETTERS[i]}</text>`).join("");
-  const items = BOOKS.map(([title, a], j) => {
-    const x = X + j * S;
-    return bookVector(a).map((on, k) => cell(x, TOP + k * S, on)).join("") + `<text transform="translate(${f(x + 17)} ${TOP - 8}) rotate(-50)">${title}</text>`;
-  }).join("");
-  const out = READERS.map((u, i) => BOOKS.map(([, a], j) => cell(X + j * S, Y + i * S, product(u, bookVector(a)), " ta-out")).join("")).join("");
-  const names = AUTHORS.map((n, a) => `<text x="${X - 10}" y="${TOP + a * S + 18}" text-anchor="end">${n}</text>`).join("");
-  const mark = `<rect class="ta-mark" x="${LEFT - 1}" y="${Y + AT[0] * S - 1}" width="${AUTHORS.length * S + 2}" height="${S + 2}" rx="5"/><rect class="ta-mark" x="${X + AT[1] * S - 1}" y="${TOP - 1}" width="${S + 2}" height="${AUTHORS.length * S + 2}" rx="5"/><rect class="ta-mark" x="${X + AT[1] * S - 1}" y="${Y + AT[0] * S - 1}" width="${S + 2}" height="${S + 2}" rx="5"/>`;
-  const notes = `<text class="ta-note" x="0" y="${TOP + 2 * S + 5}">book vectors</text><text class="ta-note" x="${LEFT + 2 * S}" y="${h + 20}" text-anchor="middle">reader vectors</text><text class="ta-note" x="${X + 4 * S}" y="${h + 20}" text-anchor="middle">their products</text>`;
-  return `<svg viewBox="0 0 ${w + 58} ${h + 26}" role="img" aria-label="At the left, five readers by the four authors they have liked. Above, the four authors by eight books. In the corner, five readers by eight books, filled where the reader has liked the book's author.">${users}${items}${out}${names}${mark}${notes}</svg>`;
+  const h = Y + BOOKS.length * S;
+  const above = READERS.map((u, i) => u.map((on, a) => cell(X + i * S, TOP + a * S, on)).join("") + `<text x="${X + i * S + S / 2}" y="${TOP - 7}" text-anchor="middle">${LETTERS[i]}</text>`).join("");
+  const left = BOOKS.map(([title, a], j) => bookVector(a).map((on, k) => cell(LEFT + k * S, Y + j * S, on)).join("") + `<text x="${LEFT - 9}" y="${Y + j * S + 19}" text-anchor="end">${title}</text>`).join("");
+  const out = BOOKS.map(([, a], j) => READERS.map((u, i) => cell(X + i * S, Y + j * S, product(u, bookVector(a)), " ta-out")).join("")).join("");
+  const names = AUTHORS.map((n, a) => `<text x="${X - 9}" y="${TOP + a * S + 19}" text-anchor="end">${n}</text>`).join("");
+  const heads = AUTHORS.map((n, a) => `<text x="${LEFT + a * S + S / 2}" y="${Y - 7}" text-anchor="middle">${n[0]}</text>`).join("");
+  const marks = ring(X + READER * S, TOP, S, AUTHORS.length * S) + ring(LEFT, Y + BOOK * S, AUTHORS.length * S, S) + ring(X + READER * S, Y + BOOK * S, S, S);
+  const notes = `<text class="ta-note" x="${W - 4}" y="14" text-anchor="end">reader vectors</text><text class="ta-note" x="0" y="${Y - 7}">book vectors</text>`;
+  return `<svg viewBox="0 0 ${W} ${h + 3}" role="img" aria-label="At the left, six books by four authors, a 1 at each book's own author. Above, the four authors by four readers, a 1 where the reader has liked the author. In the corner their products: 1 where the reader has liked the book's author.">${above}${left}${out}${names}${heads}${marks}${notes}</svg>
+<p class="ta-say"><b>Reader B</b> and <b>Small Gods</b> both have a 1 at Pratchett, so their product is 1.</p>`;
 }
