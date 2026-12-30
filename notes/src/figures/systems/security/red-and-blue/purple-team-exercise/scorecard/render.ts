@@ -1,4 +1,4 @@
-import { CHANGED, COUNT, RULES, RUNS, SPAN, refused, verdict, type Step } from "./model.ts";
+import { CHANGED, COUNT, LABELS, RULES, RUNS, SPAN, refused, result, verdict, type Step } from "./model.ts";
 
 const NAMES = ["First run", "Second run", "Third run"];
 const W = 248;
@@ -18,7 +18,7 @@ function strip(s: Step): string {
   return `<svg viewBox="0 -9 ${W} 41" aria-hidden="true"><path class="base" d="M0 31.5H${W}"/><g class="acts">${acts}</g><g class="lines">${lines}</g>${alarm}</svg>`;
 }
 
-/** Whether another rule rang in the third run than in the second. */
+/** Whether another rule raised the alarm in the third run than in the second. */
 const changedAgain = (i: number): boolean => RUNS[2][i].alerts[0]?.rule !== RUNS[1][i].alerts[0]?.rule;
 
 function cell(run: number, i: number): string {
@@ -41,9 +41,9 @@ function detail(i: number): string {
   const runs = changedAgain(i) ? [0, 1, 2] : [0, 1];
   const rows = runs.map((run) => {
     const s = RUNS[run][i];
-    const line = s.first ? logged(s.first) + (s.last && s.last.event !== s.first.event ? ` \u2026 ${logged(s.last)}` : "") : "nothing in the log";
+    const line = s.first ? logged(s.first) + (s.last && s.last.event !== s.first.event ? ` \u2026 ${logged(s.last)}` : "") : "no log line";
     const rang = s.alerts[0];
-    return `<div><dt>${NAMES[run]}</dt><dd>${line}<span>Red: ${s.got}. ${rang ? `Rule: ${RULES[rang.rule]}.` : "No rule rang."}</span></dd></div>`;
+    return `<div><dt>${NAMES[run]}</dt><dd>${line}<span>Result: ${result(s)}. ${rang ? `Alarm rule: ${RULES[rang.rule]}.` : "No alarm."}</span></dd></div>`;
   });
   return `<div class="detail" id="rb-step-${i + 1}"><p>${CHANGED[i]}</p><dl>${rows.join("")}</dl></div>`;
 }
@@ -51,11 +51,11 @@ function detail(i: number): string {
 export function render(open: number, off = false): string {
   const rows = Array.from({ length: COUNT }, (_, i) => {
     const on = i + 1 === open;
-    return `<li class="${on ? "open" : ""}" data-step="${i + 1}"><div class="row"><button type="button" aria-expanded="${on}"${on ? ` aria-controls="rb-step-${i + 1}"` : ""}${off ? " disabled" : ""}>${RUNS[0][i].what}</button>${cell(0, i)}${cell(1, i)}</div>${on ? detail(i) : ""}</li>`;
+    return `<li class="${on ? "open" : ""}" data-step="${i + 1}"><div class="row"><button type="button" aria-expanded="${on}"${on ? ` aria-controls="rb-step-${i + 1}"` : ""}${off ? " disabled" : ""}>${LABELS[i]}</button>${cell(0, i)}${cell(1, i)}</div>${on ? detail(i) : ""}</li>`;
   });
   const key = (cls: string, shape: string, words: string) => `<span><svg viewBox="0 0 14 14" aria-hidden="true"><g class="${cls}">${shape}</g></svg>${words}</span>`;
-  return `<p class="signs">${key("acts", '<circle cx="7" cy="7" r="3.4"/>', "red did something")}${key("lines", '<path d="M7 1v12"/>', "a line in the log")}${key("lines", '<path d="M3.5 2.5l7 9M10.5 2.5l-7 9"/>', "a line about something refused")}${key("alarm", '<path d="M3 1v13"/><path class="flag" d="M3 1l9 4l-9 4z"/>', "the alarm")}</p>
+  return `<p class="signs">${key("acts", '<circle cx="7" cy="7" r="3.4"/>', "red team action")}${key("lines", '<path d="M7 1v12"/>', "log line")}${key("lines", '<path d="M3.5 2.5l7 9M10.5 2.5l-7 9"/>', "log line, request refused")}${key("alarm", '<path d="M3 1v13"/><path class="flag" d="M3 1l9 4l-9 4z"/>', "alarm")}</p>
 <div class="row top"><p></p><p class="run">First run</p><p class="run">Second run</p></div>
 <ol>${rows.join("")}</ol>
-<p class="scale">Every strip is ${SPAN} seconds long and starts with the step. The rules read the log every five seconds, and the flag marks the reading at which the alarm rang. All of it was recorded; the server, the people and the steps are made up.</p>`;
+<p class="scale">Each strip covers ${SPAN} seconds from the start of the step. The rules read the log every five seconds, and the flag marks the reading that raised the alarm. The times are recorded; the server, its users and the steps are examples.</p>`;
 }

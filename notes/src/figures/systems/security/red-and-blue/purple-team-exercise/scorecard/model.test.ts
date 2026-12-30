@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { CHANGED, COUNT, RULES, RUNS, SPAN, refused, verdict } from "./model.ts";
+import { CHANGED, COUNT, LABELS, RULES, RUNS, SPAN, refused, verdict } from "./model.ts";
 import { render } from "./render.ts";
 
 const dir = new URL("../../../../../../../content/systems/security/red-and-blue/purple-team-exercise-experiments/", import.meta.url);
@@ -61,6 +61,7 @@ test("everything drawn fits the strip, and every rule has words", () => {
     for (const a of s.alerts) assert.ok(RULES[a.rule]);
   }
   assert.equal(CHANGED.length, COUNT);
+  assert.equal(LABELS.length, COUNT);
 });
 
 test("it draws with any step open and with none", () => {
@@ -73,15 +74,17 @@ test("it draws with any step open and with none", () => {
   assert.doesNotMatch(render(2), /Third run/);
 });
 
-test("the card printed in the note is the recorded one, and the seconds in the text hold", () => {
+test("the table in the note holds the recorded first run, and the seconds in the text hold", () => {
   const note = readFileSync(new URL("../purple-team-exercise.mdx", dir), "utf8");
-  assert.ok(note.includes(read("run-1.txt").trimEnd()));
   const [first, second, third] = RUNS;
+  const rows = [...note.matchAll(/^\| \d\. .*\|$/gm)].map(([row]) => row.split("|").slice(2, 5).map((c) => c.trim()));
+  assert.deepEqual(rows, first.map((s) => [s.stopped ? "yes" : "no", `${s.lines.length}`, s.alerts.length ? `after ${s.alerts[0].after.toFixed(1)} s` : "none"]));
   const last = second[6].acts.at(-1)!;
   const rang = second[6].alerts[0].after;
   assert.ok(last > 2.7 && last < 3.1 && rang - last > 1.7 && rang - last < 2);
   assert.ok(second[4].alerts[0].after < 4);
-  assert.ok(Math.abs(third[0].alerts[0].after - first[0].alerts[0].after) < 0.5);
+  assert.equal(third[0].alerts[0].after, 6.7);
+  assert.equal(first[0].alerts[0].after, 6.7);
   assert.ok(second.every((s) => !s.alerts.length || s.alerts[0].after < 5));
 });
 

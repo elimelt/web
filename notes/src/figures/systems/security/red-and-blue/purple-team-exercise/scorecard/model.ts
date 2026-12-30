@@ -34,24 +34,44 @@ export function verdict(s: Step): { stopped: boolean; lines: string; alarm: stri
   };
 }
 
+/** The steps as the table in the note numbers them; `what` holds the script's own names. */
+export const LABELS: string[] = [
+  "1. Ten wrong passwords",
+  "2. Correct password at 02:40",
+  "3. Administrators' page",
+  "4. File of old passwords",
+  "5. Job added to settings",
+  "6. Connections by the job",
+  "7. Copy of 36 MB",
+  "8. Read with the log off",
+];
+
+/** The recorded result of a step, in the note's words. */
+const RESULTS: Record<string, string> = {
+  "turned away": "refused",
+  "read it": "file read",
+  "the server took it up": "settings applied",
+};
+export const result = (s: Step): string => RESULTS[s.got] ?? s.got.replace("were checked", "passwords checked");
+
 export const RULES: Record<string, string> = {
-  guessing: "ten lines that say wrong password, for one account, in a minute",
-  guessing_held: "ten wrong or refused tries for one account in a minute",
-  decoy: "any read of the decoy",
-  new_hour: "a login at an hour that is new for this person",
-  much_copied: "20 MB read by one person in a minute",
+  guessing: "ten “wrong password” lines for one account in a minute",
+  guessing_held: "ten wrong or refused attempts on one account in a minute",
+  decoy: "any read of the decoy file",
+  new_hour: "a login at an hour that is new for this user",
+  much_copied: "20 MB read by one user in a minute",
   settings: "any change to the settings",
-  call_refused: "any call that was refused",
+  call_refused: "any refused connection",
 };
 
 /** What was changed between the runs because of this step, and what is left. */
 export const CHANGED: string[] = [
-  "After five wrong passwords the server refuses every try for that account for a minute, which also lets anybody shut a colleague out. The rule still counted lines that say wrong password, and now there were only five. For the third run it counts refused tries too.",
-  "A new rule compares the hour of a login with the hours at which this person has signed in before.",
-  "Nothing. One refused page is mostly a mistyped address, so the line is enough.",
-  "The file became a decoy. Nobody needs it, so a single read is reason to ring.",
-  "The server now writes a line whenever its settings change, and a rule rings on that line. Who can write the file is unchanged.",
-  "The server may open connections only to the ports it was given when it started, and a refused call leaves a line.",
-  "The first rule looked for one large file. The new one adds up what a person reads in a minute. It rang after the last file had gone.",
-  "The line about changed settings is written even if the change is to switch the log off. The read itself, the second dot, is still on no record.",
+  "After five wrong passwords the server refuses every attempt on that account for a minute. This also lets anyone lock the owner out. The rule still counted only “wrong password” lines, of which there were now five. For the third run it counts refused attempts too.",
+  "A new rule compares the hour of a login with the hours at which this user has logged in before.",
+  "No change. Most refused requests are mistyped addresses, so the log line is sufficient.",
+  "The file became a decoy. Nobody needs it, so a single read raises an alarm.",
+  "The server now logs every change to its settings, and a rule raises an alarm on that line. Write access to the file is unchanged.",
+  "The server opens connections only to the ports it was given at startup, and logs each refused connection.",
+  "The first rule looked for one large file. The new rule adds up what a user reads in a minute. Its alarm came after the last file had been copied.",
+  "The change of settings is logged even when it switches the log off. The read itself, the second dot, is still not logged.",
 ];
