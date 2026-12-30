@@ -136,10 +136,10 @@ test("Linux goes on from the limit it had: up within milliseconds, down after a 
 
 test("what the text says of the figure's states", () => {
   const at = (words: string) => result(state(words));
-  assert.match(centreSvg(at("limit=8000")), />74 µs<.*>62 µs before it got in</);
+  assert.match(centreSvg(at("limit=8000")), />74 µs<.*>62 µs of it in the scheduler</);
   assert.match(centreSvg(at("limit=ring")), />3\.1 ms</);
   assert.equal(at("limit=8000").idle, 0);
-  assert.match(centreSvg(at("limit=5000")), />63 µs<.*>62 µs before it got in</);
+  assert.match(centreSvg(at("limit=5000")), />63 µs<.*>62 µs of it in the scheduler</);
   near(at("limit=5000").idle, 0.2, 0.1, "a fifth");
   near(at("limit=8000 rate=10").idle, 0.86, 0.01, "86%");
   const say = (words: string) => saysHtml(state(words), at(words));
