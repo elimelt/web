@@ -29,13 +29,22 @@ Scripts
   combine.py            headline numbers of all of the above                            -> results.json
   run_counts.sh, run_timing.sh, run_all.sh
 
+Added 29 December 2026 (torch 2.16.0, counts and gradients only, no timing)
+  mini_ddp.py           the listings printed in the note
+  mini_ddp_check.py     those listings against one process, the thousand-step bit comparison, and the
+                        six changes of the note's guessing list                         -> results-mini.json
+  message_units.py      the message figure's data.json, from runs/timing-s1.r0.json.gz
+  bucket_list_check.py  the messages DDP builds from bucket_cap_mb_list
+  unused_check.py       what DDP does when all processes, or only one, skip a layer
+  tokens_to_hide.py     thresholds of the note's last two sections
+
 Timing statistics: for each launch (seed) the median over the 12 recorded
 steps of rank 0 (after the first iteration and 2 warm-up rounds); the
 summaries report the mean of the three per-launch medians and the smallest
 and largest of them. The bucket layout check covers every rank and every
 iteration after the first.
 
-The figure (quartz-site/plugins/mdx/src/components/ddp-buckets/) uses rank 0
+The note's first figure (quartz-site/plugins/mdx/src/components/ddp-buckets/, no longer shown) uses rank 0
 of launch 1, the recorded step whose backward time is the median for each
 configuration: the 100 MiB step's gradient-ready times drive its queue model,
 and the step with the same bucket layout is drawn beside the model.
