@@ -37,7 +37,7 @@ export const way = (all: Frame[], n: number): "store" | "ask" | null =>
 export function play(before: Frame[], move: Move, on: Checks): Frame[] {
   const all = before.map((f) => ({ ...f, words: [...f.words] }));
   if (move.do === "register") register(all, move.frame, on);
-  else if (move.do === "unregister") unregister(all, move.frame);
+  else if (move.do !== "write") unregister(all, move.frame);
   else if (way(all, move.frame) === "store") all[move.frame].words[move.word] = move.entry;
   else update(all, move.frame, move.word, move.entry, on);
   return all;

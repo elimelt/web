@@ -37,7 +37,7 @@ export function translate(va: bigint, edits: Edits = new Map()): bigint {
 const read = (va: bigint, edits: Edits): bigint => word(translate(va, edits), edits);
 const field = (task: bigint, name: keyof typeof at, edits: Edits): bigint => read(task + BigInt(at[name]), edits);
 
-const TASKS = new Map(run.processes!.map((p: { pid: number; task: string }) => [p.pid, BigInt(p.task)]));
+const TASKS = new Map((run.processes as { pid: number; task: string }[]).map((p) => [p.pid, BigInt(p.task)]));
 const INIT = BigInt(recorded.init_task);
 
 export interface Walk {

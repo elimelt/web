@@ -27,8 +27,8 @@ export const accesses = (d: Disk): number => READS[d].filter((a) => a[0] !== "in
 function log(d: Disk): string {
   let i = 0;
   const rows = READS[d].map((a) => {
-    if (a[0] === "interrupt") return `<li class="rl-int">interrupt</li>`;
-    const [op, , , value] = a as [string, string, string, string];
+    if (a.length === 1) return `<li class="rl-int">interrupt</li>`;
+    const [op, , , value] = a;
     return `<li><b>${op}</b><span>${esc(MEANING[d][i++])}</span><code>${value.replace(/^0x/, "")}</code></li>`;
   });
   return `<section class="rl-${d}"><h4>${NAME[d]} <span>${accesses(d)}</span></h4><ol>${rows.join("")}</ol></section>`;
