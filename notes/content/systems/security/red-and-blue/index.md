@@ -13,7 +13,7 @@ description: "Fundamentals of offensive and defensive security: authorization, t
 
 These notes cover the fundamentals of attacking and defending computer systems. Each one describes a class of attack, the condition that makes it possible, the defenses that remove that condition, and the evidence the attack leaves. The examples are toy programs written for the notes, and the incidents are taken from published reports.
 
-Testing a system requires written permission from its owner. [[systems/security/red-and-blue/authorization-and-scope|Authorization and scope]] covers what that permission has to contain, and the [[systems/security/red-and-blue/reference|reference]] lists places where practice is allowed.
+Testing a system requires written permission from its owner. [[systems/security/red-and-blue/authorization-and-scope|Authorization and scope]] covers what that permission has to contain, and the reference at the end lists places where practice is allowed.
 
 The notes on [[systems/security/index|Linux security]] cover the kernel's own defenses: capabilities, namespaces, seccomp, security modules and runtime monitoring.
 
