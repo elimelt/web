@@ -99,7 +99,7 @@ def scatter(idx, g, n_rows):
     return uniq, out
 
 
-def train(data, mode, batch, logq, seed, dim, epochs, lr, l2, freq="exact", trace=False):
+def train(data, mode, batch, logq, seed, dim, epochs, lr, l2, freq="exact", trace=False, start=None):
     rng = np.random.default_rng(seed)
     nu, ni = data["n_users"], data["n_items"]
     U = (rng.standard_normal((nu, dim)) * 0.1).astype(np.float32)
@@ -110,7 +110,9 @@ def train(data, mode, batch, logq, seed, dim, epochs, lr, l2, freq="exact", trac
     logp_exact = np.log(np.maximum(counts, 1) / counts.sum()).astype(np.float32)
     # streaming estimator of Yi et al. (2019), Algorithm 2, one hash array (identity hash)
     A = np.zeros(ni)
-    Bdelta = np.full(ni, float(ni))  # initial guess: uniform
+    # The first guess of the steps between two sightings, for every item. With all items
+    # equally likely it is ni / batch. The first runs of this grid used ni itself.
+    Bdelta = np.full(ni, float(start or ni / batch))
     alpha, step = 0.01, 0
     P = len(tu)
     for ep in range(epochs):
@@ -205,6 +207,7 @@ def main():
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--logq", action="store_true")
     ap.add_argument("--freq", choices=["exact", "stream"], default="exact")
+    ap.add_argument("--start", type=float, help="first guess of the streaming estimate, in steps (default: items / batch)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--dim", type=int, default=32)
     ap.add_argument("--epochs", type=int, default=8)
@@ -216,7 +219,7 @@ def main():
     a = ap.parse_args()
     data = load(a.ratings, val=a.val)
     t0 = time.time()
-    U, V, counts = train(data, a.mode, a.batch, a.logq, a.seed, a.dim, a.epochs, a.lr, a.l2, a.freq, a.trace)
+    U, V, counts = train(data, a.mode, a.batch, a.logq, a.seed, a.dim, a.epochs, a.lr, a.l2, a.freq, a.trace, a.start)
     t1 = time.time()
     users, ranks, bk, share, topk_b = evaluate(data, U, V, counts)
     hb = bk[data["held"][users]]

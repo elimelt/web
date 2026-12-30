@@ -10,7 +10,7 @@ tags:
 date: 2025-05-17
 updated: 2026-12-22
 status: evergreen
-description: Facebook's 2014 ads click model, boosted-tree leaves fed to logistic regression, evaluated by normalized entropy and calibration, together with the paper's results on freshness, online learning and negative downsampling. A small replication on the Open Bandit Dataset does not reproduce the hybrid's advantage.
+description: An ad auction multiplies a click prediction by a bid, so a model can put every impression in the right order and still pick the wrong ad. Facebook's 2014 paper read from that end, with a replication on a data set too small to settle its most famous claim.
 authors:
   - elimelt
   - gpt-5.6-sol
@@ -25,179 +25,158 @@ sources:
   - title: Open Bandit Pipeline repository (small dataset sample)
     url: https://github.com/st-tech/zr-obp/tree/master/obd
     type: dataset
+  - title: "McMahan et al. (2013), Ad Click Prediction: a View from the Trenches"
+    url: https://research.google.com/pubs/archive/41159.pdf
+    type: paper
   - title: LightGBM documentation, Parameters
     url: https://lightgbm.readthedocs.io/en/latest/Parameters.html
     type: docs
 ---
 
-Take two boosted decision trees, the first with 3 leaves and the second with 2, as in Figure 1 of [He et al. (2014)](https://quinonero.net/Publications/predicting-clicks-facebook.pdf). An impression that reaches leaf 2 of the first tree and leaf 1 of the second becomes the binary feature vector $[0, 1, 0, 1, 0]$. Logistic regression on such vectors estimates the click-through rate (CTR), the probability $P(\text{click} \mid u, a, c)$ for an impression of ad $a$ shown to user $u$ in context $c$.
+A click model says 17%. Shown to a thousand people, the ad will get about five clicks. The model isn't broken. To save time it was trained on every click and only one non-click in forty, and 17% is the right answer for the world it was shown. The trouble starts when that number is multiplied by a bid.
 
-He et al. use this hybrid in Facebook's ads ranking. Because the auction consumes its output as a probability, the paper measures both how well the model separates clicks from non-clicks and whether its average prediction matches the observed rate. The system described is the one of 2014, and Facebook's current ads stack may differ.
+In 2014 Facebook described the model that made the final choice among its ads, after [cheaper ones](/ml/recommender-systems/retrieval-and-ranking) had cut down the list. [The paper](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) is mostly remembered for feeding decision trees into a linear model. It is also a collection of shortcuts for training on more data than anyone can afford. Some of them can hand a view to the wrong ad.
 
-## Background
+## A probability that gets multiplied
 
-Facebook ads were not retrieved by query, as in sponsored search. They were targeted by demographics and interests, so the set of eligible ads for a request could be large. Ranking therefore ran as a cascade of models of increasing cost. The paper studies the last stage, where the candidate set is small enough to justify a more expensive model. The offline experiments use data from "an arbitrary week of the 4th quarter of 2013".
+If advertisers pay per click, one view of an ad is worth its bid times its chance of being clicked, and the auction ranks ads by that product. In this made-up auction the mug deserves the view, because 2% of \$1 is 2 cents and 0.5% of \$3 is only 1.5. The sofa gets it. Win it back for the mug, by keeping more non-clicks or by correcting the numbers before the auction sees them.
 
-## Metrics
+<TwoAds id="ads" />
 
-The main metric is normalized entropy (NE), the average log loss divided by the entropy of the background CTR:
+Dividing looks as if it should work. <Try on="ads" do="40 average">Divide both predictions by 24.7</Try>, and they are right on average again. The sofa still wins. Its rate was inflated 33 times and the mug's only 22 times, and dividing both by one number can't even that out.
 
-$$
-\text{NE} = \frac{H}{H_{\max}}
-$$
+Had both rates been inflated by the *same* factor, no harm would have come of it, since it cancels when two products are compared.<Side>It does harm when the product meets a number that wasn't inflated: a bid paid per view, a reserve price, a daily budget, or a quality score that is added to it.</Side> A factor that differs from ad to ad changes who wins. After the division, the usual measures barely show it:
 
-with
+- **AUC** is the chance that a random click was given a higher prediction than a random non-click. Ties count as half, and with only two ads half of all pairs are ties. It looks only at order, and the mug is above the sofa all along, so it stays at 0.65.
+- **Calibration** is predicted clicks over actual clicks. It is 1.00 after the division, because the sofa's excess and the mug's shortfall cancel out.
+- **Normalised entropy** is the paper's main measure. Log loss charges each prediction for the probability it gave to what didn't happen, and this is the model's loss divided by that of always answering the average rate. Every wrong probability costs something, but with the wrong winner it is 0.966 and with the right one 0.964.
 
-$$
-H = -\frac{1}{n} \sum_{i=1}^{n} \left( \frac{1 + y_i}{2} \log p_i + \frac{1 - y_i}{2} \log (1 - p_i) \right)
-$$
+## Throwing away non-clicks
 
-and
+A thousand views of the sofa are 5 clicks and 995 non-clicks. Keep one non-click in forty and about 25 are left, so the model sees 5 clicks in 30 views, or 17%. The mug goes from 20 against 980 to 20 against about 25, or 45%.
 
-$$
-H_{\max} = -\big(p \log p + (1 - p) \log (1 - p)\big)
-$$
+Clicks *per non-click*, the odds, rose forty times for both. That is why the two orange lines in the figure, drawn on a logarithmic scale of odds, are equally long.
 
-Here $y_i \in \{-1, +1\}$ records whether impression $i$ was clicked, $p_i$ is the predicted probability, and $p$ is the empirical CTR. The fractions $(1 \pm y_i)/2$ select one of the two log terms, so $H$ is ordinary log loss. A model that predicts the background CTR for every impression scores NE $= 1$, and lower is better.
+A probability follows its odds closely while it is small and then has to flatten out below 1, so the ad with the higher rate gains less. <Try on="ads" do="1000 none">Keep one in a thousand</Try> and the sofa is at 83%, the mug at 95%. Little is left to compare but the bids.
 
-Log loss is smaller when the CTR is near 0 or 1, and dividing by $H_{\max}$ removes most of that dependence. At $p = 0.02$, $H_{\max} \approx 0.098$ nats, so a log loss of $0.09$ is NE $\approx 0.92$.
-
-**Calibration** is the ratio of the average predicted CTR to the empirical CTR, equivalently expected clicks over observed clicks, with 1 as the ideal. An auction that ranks and prices by bid times predicted CTR misallocates if the scores are well ordered but inflated or deflated. AUC is invariant to any monotone transformation of the scores and cannot detect that error. Log loss does penalize probabilities that are off by a constant factor, which is one reason the authors prefer NE.
-
-## Hybrid Model: GBDT Plus Logistic Regression
-
-The hybrid model is built as follows.
-
-- train boosted decision trees in batch (at most 12 leaves per tree in the paper)
-- record the leaf each impression reaches in each tree as a categorical feature
-- one-hot encode those leaf indices and train logistic regression on them
-
-Each root-to-leaf path is a learned conjunction of feature thresholds, so the input to the linear model is a sparse code of which rules apply. The trees supply supervised feature crosses that would otherwise be engineered by hand, the role the cross-product features play in [[ml/recommender-systems/wide-and-deep|Wide & Deep]].
-
-In Table 1 of the paper, the hybrid reduces NE by 3.4% relative to trees alone and by 2.9% relative to logistic regression alone.
-
-| Model | NE relative to trees only |
-| --- | ---: |
-| LR + Trees | 96.58% |
-| LR only | 99.43% |
-| Trees only | 100% |
-
-The paper calls this significant, since most of its feature-engineering changes moved NE by a fraction of a percent.
-
-### Replication at small scale
-
-The [Open Bandit Dataset](https://arxiv.org/abs/2008.07146) (Saito et al., 2021) logs item recommendations on the ZOZOTOWN fashion site with a click label per impression. Its authors' [repository](https://github.com/st-tech/zr-obp/tree/master/obd) ships a sample of 60,000 impressions with 287 clicks (CTR 0.48%).
-
-The replication uses 16 input features. The contextual ones are position, item, campaign, hour, weekday, four hashed user features and item features. The historical ones are the dataset's user-item affinity scores, which are derived from past clicks between the pair. Each model is scored on pooled out-of-fold predictions from 5-fold cross-validation, repeated for 5 split seeds.
-
-| Model (Open Bandit sample) | NE, mean of 5 seeds |
-| --- | ---: |
-| LR on one-hot features | 0.9694 |
-| LR on leaves, trees fit on other half | 0.9760 |
-| LightGBM trees only | 0.9839 |
-| LR on leaves of trees fit on same rows | 1.0090 |
-
-Plain logistic regression has the lowest mean NE here, and the paper's ordering does not reproduce. The half-split hybrid is lower in one of the five seeds (0.9688 compared with 0.9700). The trees and the half-split hybrid rank impressions better (AUC 0.607, compared with 0.592 for plain logistic regression) but have higher log loss.
-
-When the trees and the leaf weights are fit on the same rows, the leaves already separate the training clicks, and the logistic regression on them scores NE between 1.002 and 1.018, worse than predicting the base rate. Giving the trees and the linear layer disjoint halves of each training fold removes most of that loss.
-
-Each training fold holds about 230 clicks, from which few feature interactions can be estimated. The paper trained on hundreds of millions of impressions with more than 300 features. The replication cannot test the paper's result at the paper's scale. It shows only that the hybrid does not improve on logistic regression on every dataset.
-
-## Data Freshness Matters
-
-The authors train on one day and test on each of the following six days, and accuracy degrades steadily as the gap grows. Moving from weekly to daily retraining reduces NE by about 1% for both the trees and the hybrid. Because training the trees on hundreds of millions of examples is expensive, the paper retrains them "daily or every couple of days" and updates the linear layer online in near real time.
-
-## Online Learning for the Linear Layer
-
-The paper compares these SGD learning-rate schedules for online logistic regression:
-
-1. Per-coordinate: the rate below, driven by accumulated squared gradients
-2. Per-weight square root: $\alpha / \sqrt{n_{t,i}}$, where $n_{t,i}$ counts examples with feature $i$ up to step $t$
-3. Per-weight: $\alpha / n_{t,i}$
-4. Global: $\alpha / \sqrt{t}$
-5. Constant: $\alpha$
-
-The per-coordinate schedule
+The undoing therefore belongs in the odds too. If $w$ is the share of non-clicks kept, $p$ the model's prediction and $q$ the true rate:
 
 $$
-\eta_{t,i} = \frac{\alpha}{\beta + \sqrt{\sum_{j=1}^{t} \nabla_{j,i}^2}}
+\frac{q}{1-q} = w \cdot \frac{p}{1-p}
 $$
 
-with $\alpha = 0.1$ and $\beta = 1.0$ achieves the lowest NE. It is almost 5% lower than the per-weight $\alpha / n_{t,i}$ schedule, which is the worst. Feature frequencies are highly uneven, so a single global schedule decays the rate too quickly for rare features. The per-weight schedule decays every rate so fast that training stops at a suboptimal point. Per-weight square root and constant rates come close to per-coordinate.
+What a [logistic regression](/ml/nlp/reading/multinomial-logistic-regression) adds up is the logarithm of the odds. Multiplying the odds by $w$ is adding $\ln w$ to that sum, so <Try on="code" do="16">one change to the intercept</Try> corrects every prediction.<Side>Google's ads team [avoided the correction](https://research.google.com/pubs/archive/41159.pdf) by weighting. What was kept with chance 1/40 counts 40 times in the loss, and the predictions come out right by themselves.</Side>
 
-The paper also compares this LR to Bayesian online probit regression (BOPR). In Table 3, BOPR's NE is 99.82% of LR's, 0.18% lower. The paper still prefers LR in production. LR stores one weight per active feature instead of a mean and variance, and its prediction needs one sparse inner product instead of two. The smaller model also has better cache locality and lower latency. BOPR's predictive distribution could support explore-exploit schemes, which the paper notes but does not evaluate.
+<Listing id="code" file="predicting-clicks-on-ads-at-facebook-experiments/one_in_forty.py" lines="10-17" name="one_in_forty.py" />
 
-## Online Joiner
+On 200,000 made-up views whose true click rates are known, this reads 7,100 rows instead of all of them. The median error of its predictions is 4.7% of the true rate, against 3.5% for a model trained on everything, averaged over five runs.
 
-Online training needs a real-time stream of labeled examples. The **online joiner** produces it from a stream of impressions, which carry the features used at ranking time, and a stream of clicks, which arrive later if at all.
+The paper found a rate of 0.025 the best. That value isn't on its own list of the rates it tried, so read it as “a few in a hundred” and measure your own.
 
-A user takes no action that records a non-click. An impression is therefore labeled negative only after a waiting window long enough that a later click is unlikely. A longer window improves click coverage, while a shorter one reduces label delay and the memory needed to hold pending impressions. Pending impressions sit in a `HashQueue`, a FIFO buffer combined with a hash map keyed by request ID, and leave it as a positive or, once the window expires, a negative.
+## A click that comes late
 
-Clicks that arrive after the window are recorded as negatives, which biases the stream's CTR slightly downward. The authors report that this bias can be kept to "decimal points of a percent" and corrected. A stale or broken click stream would push predictions toward zero and reduce ad delivery. The authors recommend disconnecting the online trainer automatically when the real-time data distribution shifts abruptly.
+Nobody reports a non-click. An impression waits in a queue for its click, and at some point the system has to give up and write down “not clicked”.
 
-## Containing Memory and Latency
+Wait long, and the queue grows while the model trains on older data. Give up early, and the clicks still on their way are recorded as non-clicks. The paper names no waiting time. It says that the resulting bias can be brought down to fractions of a percent, and corrected.
 
-NE improves with the number of trees, with diminishing returns. In experiments with 1 to 2,000 trees, trained on one day and tested on the next, almost all of the improvement comes from the first 500. The last 1,000 reduce NE by less than 0.1% while adding memory and latency. One submodel, trained on 4 times less data, starts to overfit after 1,000 trees.
+But is that bias shared? If the window loses 2% of the clicks on every ad, all rates shrink alike and the same ads win this auction. Some ads are clicked later than others, though, after a two-minute video for instance. They lose more clicks to the window, and then auctions that they should have won.
 
-Feature importance, measured as cumulative loss reduction in the boosting model, is highly skewed. The top 10 features account for about half of total importance and the last 300 for less than 1%. Pruning the low-importance features reduces model size with little loss of accuracy.
+An overall figure can hide that, so look ad by ad. Take a few days of clicks and count, for each kind of ad, the share that arrives after 1, 5, 10 or 60 minutes. The window is long enough once those late shares are small *and alike*. After that, waiting buys little and lengthens the queue.
 
-## Historical and Contextual Features
+The worst case is a click stream that breaks. Every impression becomes a non-click, and the model learns that nobody clicks. The paper suggests cutting the trainer off automatically when its data changes abruptly.
 
-The paper splits features into **contextual** ones, describing the current impression (device, page), and **historical** ones, aggregating past behavior (the ad's or the user's past CTR). All of the top 10 features by importance are historical, and only 2 of the top 20 are contextual. Table 4 compares feature groups:
+## Leaves as features
 
-| Features used | NE relative to contextual only |
-| --- | ---: |
-| All | 95.65% |
-| Historical only | 96.32% |
-| Contextual only | 100% |
+A linear model gives every feature one weight and adds them up. If “clicked an ad this week, *but not* on a phone” means more than its two parts together, the model can't learn that unless somebody makes the combination a feature.
 
-Dropping the historical features raises NE by about 4.5% relative, and dropping the contextual ones raises it by under 1%. Contextual features remain necessary for cold start, when a user or ad has little history. The paper also reports that contextual features depend more on freshness, while historical features are more stable over time.
+Decision trees make such features all the time, because every leaf is reached by one combination of answers. So the paper lets an impression fall through each tree, and hands the linear model a 1 for the leaf where it lands.
 
-The same split on the Open Bandit sample, with logistic regression, reproduces the direction. All features give NE 0.9694, and the three affinity features alone give 0.9700 (97.07% of contextual-only). The contextual features alone give 0.9993, barely below the base-rate constant. The contextual group is likely weak here because the user features are hashed and the items are few (80 in the largest campaign), while past clicks on the same user-item pair bear directly on the next one.
+<LeafVector />
 
-## Coping With Massive Training Data
+In [Wide & Deep](/ml/recommender-systems/wide-and-deep), a later design, engineers choose the combinations for the linear half by hand. Here boosted trees find them, hundreds of trees with up to twelve leaves each.
 
-### Uniform subsampling
+The two halves also age at different speeds. Building the trees takes over a day on one core and a few hours on many, so they are replaced daily or every couple of days. The linear weights on top are cheap to change and learn continuously. The step rule matters there. Entropy was about 5% higher with the worst of five than with the best, which divides each weight's step by the root of its summed squared gradients.
 
-The authors train on uniform subsamples at rates from 0.001 to 1. Accuracy improves with data, with diminishing returns. Training on 10% of the data costs about 1% in NE, with no change in calibration.
+## What each idea was worth
 
-### Negative downsampling and recalibration
+The paper measures all its choices in normalised entropy. Before you look: would you rather lose the trees, nine tenths of the training data, or everything you know about what people clicked before?
 
-Clicks are rare, so the paper keeps every click and keeps each non-click with probability $w$, the negative downsampling rate. The text lists rates in $\{0.1, 0.01, 0.001, 0.0001\}$ yet reports the best result at $w = 0.025$, which is not in that list. A model trained on the downsampled data predicts probabilities $p$ for the downsampled population. Its predictions are inflated and must be mapped back:
+<WhatItWasWorth />
+
+Give up the data. Nine tenths of it are worth about 1%, the trees 3% and the history 4.5%.
+
+The ten most important features all look back, at the past click rate of the ad or of the person. Features of the moment, such as the device or the page, add little on top, though for a new user or a new ad they are all there is.
+
+## On 60,000 impressions from a shop
+
+The [Open Bandit Dataset](https://arxiv.org/abs/2008.07146) has a public sample of 60,000 recommendations shown in a Japanese fashion shop, 287 of them clicked. Here is how the paper's three models did on it, with the hybrid trained in two ways:
+
+| Model | Normalised entropy | AUC |
+| --- | ---: | ---: |
+| Linear model on the raw features | 0.969 | 0.592 |
+| Hybrid, trees trained on other rows | 0.976 | 0.606 |
+| Trees alone | 0.984 | 0.607 |
+| Hybrid, trees trained on the same rows | 1.009 | 0.587 |
+
+Did the hybrid lose? Take the better one, with trees trained on other rows. By normalised entropy the linear model beat it in four random splits of five. By AUC the hybrid was ahead in four of five. Every split scores the same 287 clicks, and drawing them again at random can turn either result round.
+
+At Facebook, a small fraction of one day held many hundreds of millions of impressions, so this neither refutes the paper nor confirms it.
+
+The other hybrid did lose. Its entropy is worse than the linear model's in all five splits, by 0.025 to 0.056 when the impressions are drawn again (95% interval).
+
+The trees had already sorted the training clicks into their own leaves, so on those rows the leaves looked far more reliable than they were, and the linear model believed them. Giving each its own half of the rows removes most of the damage.
+
+History seems to win here too. Three features about the user's past clicks reach 0.970 alone, almost as good as all sixteen, and the thirteen others alone reach 0.999. All of that gain comes from setting apart 2,677 impressions, those of users with a recorded click, which hold 61 of the 287 clicks.
+
+But is it really history? The dataset's paper calls these numbers past clicks and doesn't say up to which day they were counted. If the week being scored is included, the features have partly seen the answers, and 0.970 is too good.
+
+Sampling did carry over. Keeping only one non-click in forty, 1,435 rows instead of 48,000, costs almost nothing once corrected: 0.970 against 0.969. Uncorrected, its predictions add up to 32 times the real number of clicks.
+
+How often does that change who wins? In a simulation, ten items with made-up bids competed for each view. Uncorrected, the auction chose another item once or twice in a hundred views and lost 1 or 2% of the total value.
+
+Half of the wrong choices were within about 1% of the right one. Almost all the loss came from views where the right item was one that the user had clicked before. Those items have by far the highest predicted rates, and sampling flattens high rates most.
+
+<details>
+<summary>Normalised entropy, written out</summary>
+
+With $y_i = 1$ for a click and 0 otherwise, $p_i$ the prediction and $\bar p$ the share of all $n$ impressions that were clicked:
 
 $$
-q = \frac{p}{p + (1 - p) / w}
+\text{NE} = \frac{-\frac1n \sum_i \big( y_i \ln p_i + (1-y_i) \ln(1-p_i) \big)}{-\big( \bar p \ln \bar p + (1-\bar p) \ln (1-\bar p) \big)}
 $$
 
-Removing negatives with probability $1 - w$ multiplies the odds of a click by $1/w$, and the correction multiplies them back by $w$, so $q/(1-q) = w \cdot p/(1-p)$. At $w = 0.025$, a training-space prediction $p = 0.2$ maps to $q = 0.2 / (0.2 + 0.8/0.025) \approx 0.0062$. The map is monotone, so it changes NE and calibration but not AUC.
+The division is there because log loss is small wherever clicks are rare. At a click rate of 2% the denominator is 0.098, so a log loss of 0.09 sounds good and is only 8% better than knowing nothing but the average.
 
-<CtrDownsample />
+</details>
 
-On the Open Bandit sample, logistic regression trained with negatives kept at $w = 0.025$ sees on average 1,435 of the 48,000 rows in each training fold, about 230 clicks and 1,205 non-clicks. Its raw predictions have NE 5.78 and calibration 31.6. Calibration is below $1/w = 40$ because the correction scales odds, and for predictions that are not small the probability grows more slowly than the odds.
+<details>
+<summary>Keeping fewer and fewer non-clicks</summary>
 
-After recalibration, NE is 0.9700 (range over seeds 0.9689 to 0.9711), compared with 0.9694 for the model trained on every row, and calibration is 0.994. At $w = 0.01$, with 710 rows, recalibrated NE rises to 0.972, and calibration also falls to 0.972.
+Linear model on the Open Bandit sample, means of five splits. Where there are two numbers, the first is before the correction and the second after. AUC is the same for both.
 
-AUC rises from 0.592 at $w = 1$ to 0.603 at $w = 0.025$. The L2 penalty was held fixed while the data term shrank, though, so downsampling also strengthened regularization, and the increase cannot be attributed to the sampling alone.
+| Kept | Rows per fit | Calibration | Normalised entropy | AUC |
+| :--- | ---: | ---: | ---: | ---: |
+| all | 48,000 | 1.00 | 0.969 | 0.592 |
+| 1/2 | 24,126 | 1.98, 1.00 | 1.017, 0.969 | 0.594 |
+| 1/10 | 5,008 | 9.33, 1.01 | 1.981, 0.970 | 0.600 |
+| 1/40 | 1,435 | 31.6, 0.99 | 5.775, 0.970 | 0.603 |
+| 1/100 | 710 | 63.8, 0.97 | 12.33, 0.972 | 0.603 |
 
-Downsampling also reduces training cost roughly in proportion to the rows kept. On one fold, single-threaded, fitting the logistic regression takes 61 ms on all 48,000 rows and 4.0 ms on the 1,398 rows kept at $w = 0.025$. Fitting 200 LightGBM trees takes 504 ms and 29 ms (medians of 5 fits). The reduction is 15 to 17 times for 34 times fewer rows, consistent with a fixed overhead per fit.
+AUC rises by about 0.01, which on 287 clicks is too little to read anything into.
 
-> [!note]- Data, models, protocol and environment
-> - **Data:** the Open Bandit Dataset sample from [`st-tech/zr-obp/obd`](https://github.com/st-tech/zr-obp/tree/master/obd): 10,000 impressions for each of 2 logging policies (uniform random, Bernoulli Thompson sampling) and 3 campaigns, 60,000 rows and 287 clicks. Features: one-hot position, campaign, item, hour, weekday, the four hashed user features and three categorical item features; the numeric item feature; and, standardized, $\log(1+x)$ of the user's affinity for the shown item, of the user's total affinity, and of the number of items with nonzero affinity.
-> - **Models:** scikit-learn `LogisticRegression` (lbfgs, $C = 0.01$); LightGBM, 200 trees of 4 leaves, learning rate 0.02, at least 200 rows per leaf, native categorical splits ([parameters](https://lightgbm.readthedocs.io/en/latest/Parameters.html)); hybrid: one-hot leaf indices into logistic regression, $C = 10^{-3}$ when trees and LR share the training fold, $C = 10^{-2}$ when the fold is split at random into halves for the trees and the LR. Hyperparameters were chosen in exploratory runs on seed 0, so the numbers carry a small selection bias.
-> - **Protocol:** `StratifiedKFold(5, shuffle=True, random_state=s)` for seeds $s = 0$ to 4; each metric is computed once per seed on the pooled out-of-fold predictions of all 60,000 impressions. For downsampling, each training fold keeps every click and each non-click with probability $w \in \{1, 0.5, 0.2, 0.1, 0.05, 0.025, 0.01\}$; test folds are never downsampled. The seed range of recalibrated LR NE is at most 0.0022 at any $w$; the trees' NE spans 0.9789 to 0.9919.
-> - **Code and raw results:** [`predicting-clicks-on-ads-at-facebook-experiments/`](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/predicting-clicks-on-ads-at-facebook-experiments). `sh fetch_data.sh data`, then `OBD_DIR=data python run.py models`, `run.py groups` and `run.py sample` write `results/models.json`, `groups.json`, `sample.json` and the figure's `figure-hist.json`. `python timing.py`, run under `taskset -c 2,3` while no other benchmark held those cores, writes `timing.json` (one warm-up fit, then 5 timed fits per rate).
-> - **Environment:** Python 3.13.18, numpy 2.5.5, pandas 3.1.2, scipy 1.18.1, scikit-learn 1.9.1, LightGBM 4.7.0, single-threaded, on a 4-vCPU Intel Xeon VM at 2.3 GHz with 15 GB RAM, Linux 6.18.44.
+</details>
 
-## Related Notes
+<details>
+<summary>How this was measured</summary>
 
-- [[ml/recommender-systems/wide-and-deep|Wide and Deep]]
-- [[ml/recommender-systems/retrieval-and-ranking|Retrieval and Ranking]]
-- [[ml/recommender-systems/ranking-objectives|Ranking Objectives and Implicit Feedback]]
-- [[ml/recommender-systems/bias-and-marketplace-effects|Bias, Marketplace Effects, and Counterfactual Evaluation]]
-- [[ml/recommender-systems/two-tower-retrieval|Two-Tower Retrieval]]
-- [[ml/recommender-systems/recommender-systems|Recommender Systems]]
+**Data.** The [sample](https://github.com/st-tech/zr-obp/tree/master/obd) of the Open Bandit Dataset: 10,000 impressions for each of two logging policies and three campaigns. Sixteen features: position, campaign, item, hour, weekday, four hashed user features, three categories and one number for the item, and three made from the dataset's affinity scores, which count a user's past clicks.
 
-## Sources
+**Models.** scikit-learn's `LogisticRegression` ($C = 0.01$; for the leaves $10^{-2}$ on separate halves and $10^{-3}$ on the same rows). LightGBM with 200 trees of 4 leaves, learning rate 0.02 and at least 200 rows per leaf. The settings were chosen on the first split, which favours all of these numbers slightly.
 
-- [He et al. (2014), Practical Lessons from Predicting Clicks on Ads at Facebook](https://quinonero.net/Publications/predicting-clicks-facebook.pdf)
-- [Saito et al. (2021), Open Bandit Dataset and Pipeline: Towards Realistic and Reproducible Off-Policy Evaluation](https://arxiv.org/abs/2008.07146)
+**Scoring.** Five-fold cross-validation, repeated with five random splits. Each score is computed once per split, on the predictions for all 60,000 impressions made by models that hadn't seen them. The folds are random, though the data runs from 24 to 30 November 2019, so a model may train on days after the ones it is scored on. Only training rows were thinned out.
+
+**Auctions.** 20,000 for each of the five splits. Each takes a held-out impression and swaps in ten items of its campaign. Bids are drawn from a log-normal distribution, with spread 0.5 (another winner 1.9 times in a hundred, 2.2% of the value lost) or 1 (1.0 times and 0.9%). The share of the value can be the larger one because the views that went to another item were worth 2.5 to 2.9 times the average. The corrected prediction stands for the true rate, so only the missing correction is counted.
+
+**Code and results** are in [`predicting-clicks-on-ads-at-facebook-experiments`](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/predicting-clicks-on-ads-at-facebook-experiments). Run with Python 3.13, LightGBM 4.7.0 and scikit-learn 1.10; the runs with fewer non-clicks (`sample.json`) and with groups of features (`groups.json`) used 1.9.1.
+
+</details>
