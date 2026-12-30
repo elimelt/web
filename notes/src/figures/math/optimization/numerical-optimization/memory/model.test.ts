@@ -20,7 +20,7 @@ function closedForm({ size: a, keep: b }: State, h: number, k: number): number {
 }
 
 test("the errors follow the closed form", () => {
-  for (const s of [OPENING, PLAIN, parse("0.033,0.67"), parse("0.01,0.9"), parse("0.03,0.2")]) for (const h of CURVATURES) {
+  for (const s of [parse("0.02,0.4"), PLAIN, parse("0.033,0.67"), parse("0.01,0.9"), parse("0.03,0.2")]) for (const h of CURVATURES) {
     const e = errors(s, h, 60);
     for (const k of [0, 1, 2, 7, 30, 60]) {
       const want = closedForm(s, h, k);
@@ -40,7 +40,8 @@ test("the step may be as long as 2 (1 + memory) / 100, and no longer", () => {
 test("the numbers in the text", () => {
   assert.equal(stepsNeeded(PLAIN), 691);
   assert.equal(stepsNeeded(parse("0.02,0")), "never");
-  assert.equal(stepsNeeded(OPENING), 389);
+  assert.equal(stepsNeeded(parse("0.02,0.4")), 389);
+  assert.deepEqual(OPENING, parse("0.033,0.67"));
   assert.equal(stepsNeeded(parse("0.02,0.95")), 457);
   assert.equal(stepsNeeded(parse("0.033,0.67")), 84);
   assert.equal(stepsNeeded({ size: 4 / 121, keep: 81 / 121 }), 93);
@@ -52,6 +53,6 @@ test("the numbers in the text", () => {
 });
 
 test("no setting breaks the drawing", () => {
-  for (const s of [OPENING, PLAIN, parse("0.04,0"), parse("0.005,0.95"), parse("0.04,0.95"), parse("0.02,0")]) assert.ok(!/NaN|undefined|Infinity/.test(chart(s)));
-  assert.ok(render().includes("389 steps"));
+  for (const s of [OPENING, parse("0.02,0.4"), PLAIN, parse("0.04,0"), parse("0.005,0.95"), parse("0.04,0.95"), parse("0.02,0")]) assert.ok(!/NaN|undefined|Infinity/.test(chart(s)));
+  assert.ok(render().includes("84 steps"));
 });
