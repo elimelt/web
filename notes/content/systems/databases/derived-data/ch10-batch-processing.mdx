@@ -52,17 +52,17 @@ sources:
 
 Sorting a file by key places equal keys next to each other, so a program can count them with memory for one key at a time. `uniq -c` counts consecutive equal lines this way. MapReduce relies on the same property for data spread over many machines.
 
-The pipeline below finds the five most common destinations among the first 24 flights to leave New York in 2013. The marked lines are the three flights to Atlanta, the most common.
+The pipeline below finds the five most common destinations among the first 24 flights to leave New York in 2013. The marked lines are the flights to Atlanta, the most common one.
 
 <Pipes id="pipes" />
 
 <Try on="pipes" do="nosort">Without the first `sort`</Try>, `uniq -c` counts each run of equal lines separately. The pipeline then reports Houston, because two flights to IAH are adjacent in the log, and prints no error. On all 336,776 flights scheduled that year the full pipeline prints 17,283 for Chicago, and without `sort` it prints 17 for Charlotte.
 
-Chapter 10 of [Designing Data-Intensive Applications](https://dataintensive.net/) uses the same five commands to find the most requested pages in a web server's log. A hash table also works:
+Chapter 10 of [Designing Data-Intensive Applications](https://dataintensive.net/) runs the same five commands on a web server's log. A hash table counts without sorting:
 
 <Listing id="table" file="ch10-batch-processing-experiments/count.py" lines="4-9" name="count.py" />
 
-It keeps one entry in memory per distinct key, which is little for 105 destinations but may not fit for a hundred million URLs. `sort` can handle more data than fits in memory. Whenever its memory is full it writes a sorted piece to disk, and it merges the pieces at the end, holding only the next line of each.
+It keeps one entry in memory per distinct key, which is little for 105 destinations but may not fit for a hundred million URLs. `sort` can handle more data than fits in memory, because it writes a sorted piece to disk whenever its memory is full. At the end it merges the pieces, holding only the next line of each.
 
 These programs are **batch** jobs. The input is finite and complete before the job starts, no user waits for a reply, and the measure is throughput.<Side>A [**stream** processor](/systems/performance/streaming) reads events soon after they happen, from an input that never ends.</Side>
 
@@ -70,23 +70,23 @@ These programs are **batch** jobs. The input is finite and complete before the j
 
 ## The MapReduce shuffle
 
-Suppose the log is split over eight machines. Each can sort the destinations in its part but can't produce final counts, because other parts may hold flights to the same destinations.
+Suppose the log is split over eight machines. None can produce final counts from its own part, because other parts may hold flights to the same destinations.
 
-All lines for one destination have to reach the same machine. The machines need no coordination if the choice depends only on the line. Each sender [hashes the destination](ch10-batch-processing-experiments/partition.awk) and divides by the number of machines that count, the **reducers**. The remainder names the reducer that gets the line.
+All lines for one destination have to reach the same machine. The senders need no coordination if the choice depends only on the line. Each [hashes the destination](ch10-batch-processing-experiments/partition.awk) and divides by the number of machines that count, the **reducers**. The remainder names the reducer that gets the line.
 
 Each machine writes one sorted file per reducer, and a reducer merges the eight files that carry its number and runs `uniq -c` on the result:
 
 <Listing id="shell" file="ch10-batch-processing-experiments/mapreduce.sh" lines="10-22" name="mapreduce.sh, tested against the plain pipeline" />
 
-With eight processes as the machines, the script prints the same five lines as the plain pipeline for the year of flights. It <Try on="shell" do="19">waits</Try> between its two loops because no reducer can finish before the last map has: any map may still send it a line.
+In the script eight processes stand for the machines. It <Try on="shell" do="19">waits</Try> between its two loops because no reducer can finish before the last map, which may still send it a line.
 
-This is [MapReduce](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html). The programmer writes two functions: *map* picks a key from a record, and *reduce* handles all records of one key. The system does the partitioning, sorting and copying in between, called the **shuffle**. It also tries to run each map on a machine that already [has that part of the file](/systems/distributed-systems/case-studies/google-file-system) on its disk.<Side>Hadoop's [partitioner](https://github.com/apache/hadoop/blob/rel/release-3.4.1/hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/lib/partition/HashPartitioner.java) does the same division, and its maps sort too. In Google's original the reducer sorted.</Side>
+This is [MapReduce](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/index.html). The programmer writes two functions: *map* picks a key from a record, and *reduce* handles all records of one key. The system does the partitioning, sorting and copying in between, called the **shuffle**. It also tries to run each map on a machine that already [has that part of the file](/systems/distributed-systems/case-studies/google-file-system) on its disk.<Side>Hadoop's [partitioner](https://github.com/apache/hadoop/blob/rel/release-3.4.1/hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/lib/partition/HashPartitioner.java) does the same division.</Side>
 
-In the next figure the 24 flights are on three machines. Each cell is a file, sent by the machine of its row to the reducer of its column.
+In the next figure the 24 flights are on three machines, and each cell is one of the files.
 
 <Shuffle id="files" />
 
-The hash spreads these lines unevenly, with 13 for reducer 0 and 5 for reducer 2. Assigning lines <Try on="files" do="turn">in turn</Try> spreads them evenly, but Atlanta's three flights then reach two reducers, and each prints a partial count.
+The hash spreads these lines unevenly, with 13 for reducer 0 and 5 for reducer 2. Assigning lines <Try on="files" do="turn">in turn</Try> spreads them evenly, but then two reducers each print a partial count for Atlanta.
 
 <span id="counting-before-sending"></span>
 
@@ -96,7 +96,7 @@ Machine A sends IAH twice, where `2 IAH` would be enough. If each machine runs `
 
 The reducer has to <Try on="files" do="both">add the counts</Try> instead. This works for a sum or a maximum, whose result is the same however the parts are grouped. For an average, each machine has to send its sum and its count.
 
-MapReduce calls the early step a **combiner**.<Side>Hadoop [runs it](https://github.com/apache/hadoop/blob/rel/release-3.4.1/hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapred/MapTask.java) on every sorted piece that a map writes, and sometimes again when the pieces are merged, so it must accept its own output.</Side> For the whole year, each machine sends each of the 105 destinations at most once, and the eight machines send 759 lines instead of 336,776. A combiner saves little when keys seldom repeat, as when [every pair of items bought together](/ml/recommender-systems/intro-mapreduce-spark) is a key.
+MapReduce calls the early step a **combiner**.<Side>Hadoop [runs it](https://github.com/apache/hadoop/blob/rel/release-3.4.1/hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapred/MapTask.java) on every sorted piece that a map writes, and sometimes again when the pieces are merged, so it must accept its own output.</Side> With a combiner the eight machines send 759 lines for the whole year, instead of 336,776. A combiner saves little when keys seldom repeat, as when [every pair of items bought together](/ml/recommender-systems/intro-mapreduce-spark) is a key.
 
 <span id="two-inputs-one-sort"></span>
 
@@ -116,19 +116,19 @@ A reducer receives one user's records in this order:
 
 The tags <Try on="join" do="29">0</Try> and <Try on="join" do="32">1</Try> place the user's row first, because the engine behind this code sorts by key and then by value. The reducer can then <Try on="join" do="38">store one year</Try> and stream any number of events. If the row could come last, the reducer would have to buffer all of the user's events.<Side>Hadoop sorts by the key alone. There the 0 or 1 becomes part of the key, and partitioning and grouping are configured to use only the id. This is a **secondary sort**.</Side>
 
-An event whose user has no row is dropped, because <Try on="join" do="39-40">the last two lines</Try> need a year. This makes it an **inner join**, and the job doesn't report the dropped events. The algorithm is the [sort-merge join](/systems/databases/query-planning-and-joins) that a database runs on one machine, with data sent over the network during the sort.
+An event whose user has no row is dropped, because <Try on="join" do="39-40">the last two lines</Try> need a year. This makes it an **inner join**, and the job doesn't report the dropped events. A database runs the same [sort-merge join](/systems/databases/query-planning-and-joins) on one machine.
 
 <span id="united-is-more-than-one-reducers-share"></span>
 
 ## Skewed keys
 
-A job finishes with its slowest reducer, and a key with many records slows the reducer that receives it. The figure joins the year's flights with the 16 airlines on eight reducers. The airline is the key, so each goes whole to one reducer.
+A job finishes with its slowest reducer, and a key with many records slows the reducer that receives it. The figure joins the year's flights with the 16 airlines on eight reducers, with the airline as the key.
 
 <Reducers id="bars" />
 
-Hadoop's hash puts United, JetBlue and two others on reducer 5, which receives 158,161 records. The best assignment of whole airlines <Try on="bars" do="largest">lowers the maximum to 58,666</Try>, which is United's flights and one row of the airline table. Adding reducers can't lower it further. To go lower, United's flights have to be split over two reducers, each with its own copy of United's row.<Side>Splitting a key is harder for a `GROUP BY`. Each half gives a partial count, and a further step has to add them up.</Side>
+Hadoop's hash puts United, JetBlue and two others on reducer 5, which receives 158,161 records. The best assignment of whole airlines <Try on="bars" do="largest">lowers the maximum to 58,666</Try>, which is United's flights and one row of the airline table. More reducers can't lower it further. That requires splitting United's flights over two reducers, each with its own copy of United's row.<Side>Splitting a key is harder for a `GROUP BY`. Each half gives a partial count, and a further step has to add them up.</Side>
 
-Pig samples the input first and [splits every key that is too big](https://github.com/apache/pig/blob/release-0.17.0/src/org/apache/pig/impl/builtin/PartitionSkewedKeys.java) for one reducer's memory. If the limit is an even share, it <Try on="bars" do="pig">splits four airlines in two</Try>, and the maximum is about 72,000, more than the 58,666 above. Pig assigns the pieces to reducers in turn and leaves the other airlines where the hash put them, so half of ExpressJet joins Envoy and Endeavor on reducer 5. If only United is split and everything is placed by size, the maximum is JetBlue's 54,636.
+Pig samples the input first and [splits every key that is too big](https://github.com/apache/pig/blob/release-0.17.0/src/org/apache/pig/impl/builtin/PartitionSkewedKeys.java) for one reducer's memory. If the limit is an even share, it <Try on="bars" do="pig">splits four airlines in two</Try>, and the maximum is about 72,000. This is more than 58,666 because Pig assigns the pieces to reducers in turn and leaves the other airlines where the hash put them. If only United is split and everything is placed by size, the maximum is JetBlue's 54,636.
 
 Balancing saves the most time when each reducer has its own machine. In the measured run eight reducers shared two processes, and Pig's splits only reduced the join from 0.46 to 0.43 s.
 
@@ -136,7 +136,7 @@ Balancing saves the most time when each reducer has its own machine. In the meas
 
 ## Broadcast and partitioned hash joins
 
-The airline table has only 16 rows, so every map can receive all of it and [keep it in a hash table](ch10-batch-processing-experiments/jobs.py), and the flights stay in place. This **broadcast hash join** sends 128 rows to eight maps, where the sort-merge join sends 336,792. Skew has no effect, because nothing is gathered by key. The join took 0.10 s instead of 0.46 s, not counting the time to send the table.
+The airline table has only 16 rows. Every map can receive all of it and [keep it in a hash table](ch10-batch-processing-experiments/jobs.py), while the flights stay in place. This **broadcast hash join** sends 128 rows to eight maps, where the sort-merge join sends 336,792. Skew has no effect, because nothing is gathered by key. The join took 0.10 s instead of 0.46 s, not counting the time to send the table.
 
 The small table has to fit in memory on every machine. Spark chooses this join automatically when it expects one side to be [under 10 MB](https://github.com/apache/spark/blob/v4.0.0/docs/sql-performance-tuning.md#automatically-broadcasting-joins).
 
@@ -146,9 +146,9 @@ A join of two big tables can also avoid the shuffle if both were already partiti
 
 ## Dataflow engines
 
-A MapReduce job has one shuffle, so a query with several shuffles takes several jobs. One example ranks plane makers by that year's scheduled flights: a join with the planes, a count and a sort. Boeing comes first, with 82,912 flights, although [the data](#rows-dropped-by-the-inner-join) makes this ranking uncertain.
+A MapReduce job has one shuffle, so a query with several shuffles takes several jobs. One example ranks plane makers by that year's scheduled flights: a join with the planes, a count and a sort.
 
-If the table of planes is too big to broadcast, the join is keyed by tail number, the count by maker, and the last sort by the count itself. The query then takes three jobs, and each writes its result to the distributed file system for the next to read. If the join keeps every column, its result is 47 MB, written in the usual three copies, read once and deleted.
+If the table of planes is too big to broadcast, the join is keyed by tail number, the count by maker, and the sort by the count itself. The query then takes three jobs, which pass their results on through the distributed file system. Each of these files is written in three copies and read once.
 
 Spark, Flink and Tez run the whole computation as **one graph of operators**: read, join, count, take the top five. An operator can pass its rows directly to the next one. Only a shuffle writes files, and in Spark these [stay on the sender's own disk](https://github.com/apache/spark/blob/v4.0.0/docs/rdd-programming-guide.md#performance-impact), without copies.
 
@@ -164,17 +164,17 @@ The figure runs the plane maker query on four machines, as three jobs and as one
 
 <Lost id="lost" />
 
-With files between the jobs, only the current job has tasks to repeat. In the graph, the lost partition of the count needs the join's partition from the same machine, and that one needs two reads. A later loss therefore repeats more tasks: two <Try on="lost" do="0">before the join</Try>, four <Try on="lost" do="2">before the top five</Try>. In exchange the graph writes no copies between the steps. Spark [records how each partition was made](https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final138.pdf), so that it can repeat only the lost ones.
+With files between the jobs, only the current job has tasks to repeat. In the graph, the lost partition of the count needs the join's partition from the same machine, and that one needs two reads. A later loss therefore repeats more tasks: two <Try on="lost" do="0">before the join</Try>, four <Try on="lost" do="2">before the top five</Try>. Spark [records how each partition was made](https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final138.pdf), so that it can repeat only the lost ones.
 
 A repeated task has to send every row to the same reducer as the first time. Suppose a map splits United by sending each flight to one of two reducers at random. The first reducer finishes, the map's machine is lost, and the map runs again for the second reducer. A flight that is assigned differently this time appears twice in the output or not at all.
 
-A finished job can also be repeated, because its output is a set of new files. LinkedIn used Hadoop to build the files of [Voldemort](https://www.usenix.org/system/files/conference/fast12/sumbaly.pdf), the database behind its recommendations. Each server fetched its share into a new folder and pointed a symbolic link at it. If the data was wrong, the link went back to the old folder.
+A finished job can also be undone, because its output is a set of new files. LinkedIn used Hadoop to build the files of [Voldemort](https://www.usenix.org/system/files/conference/fast12/sumbaly.pdf), the database behind its recommendations. Each server fetched its share into a new folder and pointed a symbolic link at it. If the data was wrong, the link went back to the old folder.
 
 <span id="what-the-join-left-out"></span>
 
 ## Rows dropped by the inner join
 
-The planes table spells one maker in two ways, `AIRBUS` and `AIRBUS INDUSTRIE`, and the shuffle treats them as two keys. If the map keeps only the first word, Airbus leads with 88,193 flights to Boeing's 82,912.
+The plane maker query puts Boeing first, with 82,912 flights. The planes table spells another maker in two ways, `AIRBUS` and `AIRBUS INDUSTRIE`, and the shuffle treats them as two keys. If the map keeps only the first word, Airbus leads with 88,193.
 
 The inner join also dropped flights. `join -v 1` lists them: it merges two sorted files and prints the lines of the first that have no match in the second.
 
@@ -192,31 +192,28 @@ In all, 52,606 flights matched no plane, ten times the 5,281 that separate the t
 
 Of American's 10,171 flights that did match, half used a Boeing and none an Airbus. With the same shares, about 11,500 of its missing flights used a Boeing. Boeing would then lead again, unless Envoy flew Airbuses, which these tables can't show.
 
-Some matches are also wrong, because a shuffle brings equal keys together whether or not they mean the same thing. The 1,000 Envoy flights that matched were joined with a Gulfstream, a fighter jet and two small Cessnas. JetBlue's N537JB, scheduled to leave New York 286 times that year, was joined with a Robinson R66, a helicopter with five seats.
+Some matches are also wrong, because a shuffle brings equal keys together whether or not they mean the same thing. The 1,000 Envoy flights that matched were joined with a Gulfstream, a fighter jet and two small Cessnas.
 
 <details>
 <summary>How this was measured</summary>
 
-**The flights** are the 336,776 scheduled departures of 2013 from the three New York airports in the PyPI package [nycflights13](https://github.com/machow/nycflights13) 0.0.3, originally from the US Bureau of Transportation Statistics, with its `planes` (3,322 rows) and `airlines` (16) tables. `flights.csv.zip` has SHA-256 `b6b5560e…a7ad5d`. The 8,255 flights without a departure time are counted too. Without them Atlanta would be the busiest destination, with 16,898 flights to Chicago's 16,642.
+**The flights** are the 336,776 scheduled departures of 2013 from the three New York airports in the PyPI package [nycflights13](https://github.com/machow/nycflights13) 0.0.3, originally from the US Bureau of Transportation Statistics, with its `planes` (3,322 rows) and `airlines` (16) tables. `flights.csv.zip` has SHA-256 `b6b5560e…a7ad5d`. The 8,255 flights without a departure time are counted. Without them Atlanta would lead, with 16,898 flights to Chicago's 16,642.
 
-**The counts** in the text come from `flights.py` (output in `counts.txt`), and `mapreduce.sh` and `unmatched.sh` were run on the same log. In all, 2,260 flights were joined with planes of fewer than ten seats. The estimate for American takes 5,208 Boeings in 10,171 flights as the share among its 22,558 missing ones, which brings Boeing to 94,463. Airbus gets at most 93,676 without Envoy, if every other flight that found no plane, or one with fewer than ten seats, was an Airbus.
+**The counts** in the text come from `flights.py` (output in `counts.txt`). The estimate for American takes 5,208 Boeings in 10,171 flights as the share among its 22,558 missing ones, which brings Boeing to 94,463. Airbus gets at most 93,676 without Envoy, if every other flight that found no plane, or one with fewer than ten seats, was an Airbus.
 
-**The figures.** The pipeline figure runs its own versions of the five commands, tested against the real ones. The reducer figure's loads match the recorded jobs, except that it splits an airline exactly in half. In the job, each map assigns its own flights in turn, which moves a record or two. The lost-machine figure is a model of 17 or 25 tasks on four machines. It assumes that a lost machine takes its local files with it and that a repeated task runs elsewhere.
+**The figures.** The pipeline figure runs its own versions of the five commands. The reducer figure splits an airline exactly in half, which differs from the recorded job by a record or two. The lost-machine figure is a model of 17 or 25 tasks on four machines.
 
-**The times** are medians of 7 runs of `mr.py`, a MapReduce of about 240 lines on Python's `multiprocessing`, recorded in December 2026 on a 4-vCPU virtual machine (Intel Xeon, 2.3 GHz, 15 GB, Linux 6.18.44, Python 3.13.18), pinned to 2 cores of a host shared with other jobs. Files go through a local disk. A broadcast table is counted as its rows times eight maps, and the timing starts when the two worker processes already have it.
+**The times** are medians of 7 runs of `mr.py`, a MapReduce of about 240 lines on Python's `multiprocessing`, recorded in December 2026 on a 4-vCPU virtual machine (Intel Xeon, 2.3 GHz, 15 GB, Linux 6.18.44, Python 3.13.18), pinned to 2 cores of a shared host. A broadcast table is counted as its rows times eight maps, and the timing starts when the two worker processes already have it.
 
 | Job | Seconds, median (range) | Slowest reduce task |
 | --- | --- | --- |
-| airlines, 4 reducers, hash | 0.52 (0.48 to 0.58) | 207 ms |
 | airlines, 8 reducers, hash | 0.46 (0.39 to 0.55) | 119 ms |
 | airlines, 8 reducers, Pig's rule | 0.43 (0.34 to 0.50) | 47 ms |
 | airlines, broadcast | 0.10 (0.09 to 0.12) | |
-| planes, 8 reducers, hash | 0.56 (0.44 to 0.61) | 51 ms |
-| planes, broadcast | 0.12 (0.10 to 0.16) | |
 
 With Pig's rule the reduce phase alone falls from 0.19 to 0.13 s. The maps take most of the job's time.
 
-`mr.py` splits an airline when a 1% sample puts it over an even share of the flights. Pig's own limit is a share of the reducer's memory.
+`mr.py` splits an airline when a 1% sample puts it over an even share of the flights.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/derived-data/ch10-batch-processing-experiments)
 
