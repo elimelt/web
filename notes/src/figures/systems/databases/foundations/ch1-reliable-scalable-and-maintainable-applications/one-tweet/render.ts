@@ -23,9 +23,9 @@ function draw(cls: string, width: number, cols: number): string {
   const parts = [
     `<circle cx="${n(mid)}" cy="${n(mid)}" r="${n(mid * 0.6)}"/>`,
     rect(mid - speck / 2, mid - speck / 2, speck, speck, "ot-soon ot-speck"),
-    words(side + 12, mid - 5, "An average tweet", "75 writes, the speck in the ring"),
+    words(side + 12, mid - 5, "An average tweet", "75 writes (the dot in the ring)"),
     rect(x2, y2, side, side, "ot-soon ot-second"),
-    words(x2 + side + 12, y2 + mid - 5, "Everybody’s tweets for one second", "345,000 writes"),
+    words(x2 + side + 12, y2 + mid - 5, "All tweets in one second", "345,000 writes"),
   ];
 
   const head = y2 + side + 42;

@@ -11,8 +11,8 @@ export function answerHtml(facts: Fact[], query: string): { html: string; used: 
   try {
     const a = ask(facts, query);
     const used = new Set(a.rows.flatMap((r) => r.used));
-    if (!a.rows.length) return { html: `<p>No answer. Nothing says whether that is because no fact fits or because a word is misspelled.</p>`, used };
-    if (!a.names.length) return { html: `<p>Yes, the facts in blue say so.</p>`, used };
+    if (!a.rows.length) return { html: `<p>No matches. A misspelled word gives the same result.</p>`, used };
+    if (!a.names.length) return { html: `<p>True. The facts in blue show it.</p>`, used };
     const head = a.names.map((n) => `<th scope="col">${esc(n)}</th>`).join("");
     const rows = a.rows.slice(0, SHOWN).map((r) => `<tr>${r.values.map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("");
     const rest = a.rows.length - SHOWN;
@@ -40,7 +40,7 @@ export function render(): string {
   const texts = new Set([...used].map((i) => FACTS[i].join(" ")));
   return `<div class="fa-top"><label class="fa-ask"><span>Query</span><textarea name="query" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" disabled>${esc(START)}</textarea></label>
 <div class="fa-answer" data-part="answer" aria-live="polite">${html}</div></div>
-<p class="fa-head">Facts, in blue where the answers rest on them. Press one to take it out or put it back.</p>
+<p class="fa-head">Facts used in the answers are blue. Press a fact to remove it or put it back.</p>
 <ul data-part="facts">${factsHtml(FACTS, new Set(), texts, false)}</ul>
 <form data-part="form"><label><span>Add a fact</span><input name="fact" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="120" value="martin manages priya" disabled></label><button type="submit" disabled>Add</button><span data-part="problem" role="status"></span></form>`;
 }
