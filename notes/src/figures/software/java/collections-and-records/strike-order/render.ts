@@ -55,7 +55,7 @@ export function results(s: State): string {
   const tree = treeSet(keys, hand);
   const row = (code: string, value: string) => `<dt><code>${esc(code)}</code></dt><dd>${value}</dd>`;
   const cards = (list: Card[]) => list.map((c) => chip(c)).join("") || "empty";
-  const away = tree.refused.map((r) => `<span class="so-away">${chip(r.card)} refused, ties with <span role="img" aria-label="${words(r.by)}">${glyph(r.by)}</span></span>`).join("");
+  const away = tree.refused.map((r) => `<span class="so-away">${chip(r.card)} not added, ties with <span role="img" aria-label="${words(r.by)}">${glyph(r.by)}</span></span>`).join("");
   return row("new HashSet<>(hand)", cards(hashSet(hand))) +
     row("tree", cards(tree.kept) + away) +
     row("hand.stream().sorted(order)", cards(sorted(keys, hand))) +
@@ -65,5 +65,5 @@ export function results(s: State): string {
 export function render(): string {
   return `<div class="so-program" data-part="program">${program(start(), true)}</div>
 <dl class="so-results" data-part="results" aria-live="polite">${results(start())}</dl>
-<p class="so-key">Press an underlined line to strike it out, and again to bring it back.</p>`;
+<p class="so-key">Press an underlined line to strike it out, and again to restore it.</p>`;
 }
