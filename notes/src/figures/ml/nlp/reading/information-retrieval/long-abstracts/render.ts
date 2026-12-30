@@ -32,7 +32,7 @@ export function resultHtml(k1: number, b: number): { place: string; rows: string
   const list = top(s, 6);
   if (rank > 6) list[5] = { doc: HERE, score: s[HERE], rank };
   return {
-    place: `<b>${ordinal(rank)}</b> of ${count(N)} is the right one`,
+    place: `<b>${ordinal(rank)}</b> of ${count(N)} is the rank of the cited abstract`,
     rows: list.map((h, i) => (i === 5 && rank > 6 ? '<li class="la-gap" aria-hidden="true">⋮</li>' : "") + row(h.doc, h.rank, h.score)).join(""),
   };
 }

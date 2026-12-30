@@ -7,7 +7,7 @@ import { after, before, formulas, S, say, toInput } from "./render.ts";
 define("nn-fold", (root) => {
   const left = part(root, "before");
   const copy = (s: string) => STATES[s].map((u) => ({ ...u })) as Units;
-  let us = copy("start");
+  let us = copy("book");
   let held: { grip: string; dx: number; dy: number } | null = null;
 
   const live = () => {

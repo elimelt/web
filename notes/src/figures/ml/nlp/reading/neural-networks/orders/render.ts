@@ -37,6 +37,6 @@ export function render(data: Orders): string {
         const said = next.filter(([c]) => c).map(([c, p]) => `${NAMES[c] ?? c} ${Math.round(p * 100)}%`).join(", ");
         return `<div class="no-row"><b>${order}</b><span class="no-bar" role="img" aria-label="${said}">${bits}</span></div>`;
       })
-      .join("\n") + `\n<p class="no-key">The next character, by how often it follows. Blank: all the others.</p>`
+      .join("\n") + `\n<p class="no-key">Share of each next character. Blank: all the others.</p>`
   );
 }

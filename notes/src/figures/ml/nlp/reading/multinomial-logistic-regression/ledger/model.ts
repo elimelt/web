@@ -12,13 +12,9 @@ export interface State {
   words: [number, number];
   truth: number;
   steps: number;
-  /** False while the reader is still guessing. */
-  shown: boolean;
-  /** The cells guessed, as "row,column". */
-  picks: string[];
 }
 
-export const start = (shown = true): State => ({ W: NINE.map((w) => [...w]), words: [2, 1], truth: 2, steps: 0, shown, picks: [] });
+export const start = (): State => ({ W: NINE.map((w) => [...w]), words: [2, 1], truth: 2, steps: 0 });
 
 export const features = (s: State): number[] => [...s.words, 1];
 
@@ -29,7 +25,7 @@ export function reading(s: State) {
   return { scores: sc, p: softmax(sc), D, sums: x.map((_, j) => D.reduce((t, d) => t + d[j], 0)), loss: loss(s.W, x, s.truth) };
 }
 
-export const step = (s: State): State => ({ ...s, W: add(s.W, corrections(s.W, features(s), s.truth), RATE), steps: s.steps + 1, shown: true });
+export const step = (s: State): State => ({ ...s, W: add(s.W, corrections(s.W, features(s), s.truth), RATE), steps: s.steps + 1 });
 
 const GOOD = ["great acting", "great music", "lovely photography"];
 const BAD = ["awful ending", "dull plot", "clumsy editing"];

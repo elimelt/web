@@ -1,4 +1,4 @@
-// Three ways for a claim and an abstract to meet. A still drawing.
+// Three ways to compare a claim with an abstract. A still drawing.
 
 const CLAIM = [24, 41, 58];
 const ABSTRACT = [104, 121, 138, 155, 172];
@@ -33,12 +33,12 @@ const together = `${texts}${drops(all, 32, 46)}<rect class="me-box" x="12" y="46
 const PANELS = [
   { svg: apart, name: "Two encoders", facts: ["one vector", "one encoder run, then 5,183 products", "the whole collection"] },
   { svg: tokenwise, name: "Token by token", facts: ["a vector for every token", "one encoder run, then the best match for each claim token", "a collection, with an index of its own"] },
-  { svg: together, name: "One encoder", facts: ["nothing", "one encoder run for every abstract it judges", "the top of another search’s list"] },
+  { svg: together, name: "One encoder", facts: ["nothing", "one encoder run for every abstract it scores", "the top of another search’s list"] },
 ];
 const ROWS = ["Stored per abstract", "Work per claim", "Searches"];
 
 export function render(): string {
   return `<div class="me-panels">` + PANELS.map(
     (p) => `<div class="me-panel"><h4>${p.name}</h4><div class="me-body"><svg viewBox="0 0 196 150" role="img" aria-label="${p.name}">${p.svg}</svg><dl>${p.facts.map((f, i) => `<div><dt>${ROWS[i]}</dt><dd>${f}</dd></div>`).join("")}</dl></div></div>`,
-  ).join("") + `</div><p class="me-key"><i></i>where the claim meets the abstract</p>`;
+  ).join("") + `</div><p class="me-key"><i></i>where the claim is compared with the abstract</p>`;
 }

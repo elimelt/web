@@ -53,7 +53,7 @@ test("no setting of k1 and b brings the Bcl2 abstract above 41st", () => {
   assert.equal(top(scores(q), 1).length, 1);
 });
 
-test("the bets use the ranks of the benchmark run", () => {
+test("the four claims use the ranks of the benchmark run", () => {
   for (const c of CLAIMS) {
     const run = results.per_query.find((r: { query: string }) => r.query === c.claim);
     assert.deepEqual([c.words, c.vectors], [run.bm25_rank, run.dense_rank]);
