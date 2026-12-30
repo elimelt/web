@@ -45,7 +45,7 @@ export function words(who: number, at: number): string {
   const r = readers[who];
   const s = search(r, at);
   const fill = s.returned.length - s.found + s.deeper;
-  return `For this reader it scores <b>${count(r.scored[at])}</b> books and finds <b class="rl-good">${s.found}</b> of the best 100${fill ? `. The other ${fill} places go to books from further down` : ""}.`;
+  return `For this reader it scores <b>${count(r.scored[at])}</b> books and finds <b class="rl-good">${s.found}</b> of the best 100${fill ? `. The other ${fill} places are filled from lower in the full scan's order` : ""}.`;
 }
 
 export const average = (at: number): string => {

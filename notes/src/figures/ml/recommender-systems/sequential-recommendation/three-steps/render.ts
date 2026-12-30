@@ -60,7 +60,7 @@ export function svg(s: State): string {
         ? `<text class="ts-small" x="${X}" y="${BASE - 4}">read</text>`
         : `<rect class="ts-bar" x="${X - 13}" y="${(BASE - h).toFixed(1)}" width="26" height="${h.toFixed(1)}"/><text class="ts-num" x="${X}" y="${(BASE - h - 5).toFixed(1)}">${x.score ? num(x.score) : "0"}</text>`;
       const has = g.likes[who][b];
-      return `<g class="ts-book${x === one ? " ts-one" : ""}${x === top ? " ts-top" : ""}${has ? " ts-has" : ""}" data-book="${b}" role="button" tabindex="0" aria-pressed="${has}" aria-label="${esc(g.books[b])}: ${has ? "take from" : "give to"} ${esc(g.readers[who])}. ${x.liked ? "You have read it." : `Score ${num(x.score)}.`}"><rect class="ts-hit" x="${X - 33}" y="0" width="66" height="${BOOK_Y + 14}"/>${bar}<text class="ts-name" x="${X}" y="${BOOK_Y}">${esc(g.books[b])}</text></g>`;
+      return `<g class="ts-book${x === one ? " ts-one" : ""}${x === top ? " ts-top" : ""}${has ? " ts-has" : ""}" data-book="${b}" role="button" tabindex="0" aria-pressed="${has}" aria-label="${esc(g.books[b])}: ${has ? "remove from" : "add to"} ${esc(g.readers[who])}. ${x.liked ? "You have read it." : `Score ${num(x.score)}.`}"><rect class="ts-hit" x="${X - 33}" y="0" width="66" height="${BOOK_Y + 14}"/>${bar}<text class="ts-name" x="${X}" y="${BOOK_Y}">${esc(g.books[b])}</text></g>`;
     })
     .join("");
   const readers = g.readers
@@ -85,7 +85,7 @@ export function sums(s: State): string {
   return `<ul>${lines}${rest}</ul>`;
 }
 
-export const hint = (s: State): string => (s.who ? `A click on a book gives it to ${esc(s.g.readers[s.who])}, or takes it back.` : "A click on a book gives it to you, or takes it back. Pick another reader to edit theirs.");
+export const hint = (s: State): string => (s.who ? `Click a book to add it to the books of ${esc(s.g.readers[s.who])}, or to remove it.` : "Click a book to add it to the books of You, or to remove it. Click another reader to edit theirs.");
 
 export function render(): string {
   return `<div class="ts-plot" data-part="plot">${svg(START)}</div>

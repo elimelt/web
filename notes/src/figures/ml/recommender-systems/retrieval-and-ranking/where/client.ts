@@ -1,5 +1,5 @@
 // Browser side: the radios pick a recorded setting, dots slide to the bin
-// where their reader's book now ends, and a click asks about one reader.
+// where their reader's book now ends, and a click selects one reader.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { START, bin, counts, parse } from "./model.ts";
