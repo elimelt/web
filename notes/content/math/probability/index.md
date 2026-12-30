@@ -7,7 +7,7 @@ date: 2026-12-30
 authors:
   - elimelt
 status: evergreen
-description: "Notes on probability for people who write programs: counting, evidence, waiting, noise, estimates, chains and privacy. They cover the ground of UW's CSE 312 and go on from there, with the proofs, real data and programs you can run."
+description: "Nineteen notes on probability for people who write programs: counting, evidence, waiting, noise, estimates, chains and privacy. They cover the ground of UW's CSE 312 and go on from there, with the proofs, real data and programs you can run."
 sources:
   - title: "UW CSE 312, Foundations of Computing II"
     url: https://courses.cs.washington.edu/courses/cse312/
@@ -16,7 +16,7 @@ sources:
 
 A shuffle that isn't fair, a test that fails for no reason, a hash that repeats, an experiment that was looked at too often: each of these goes wrong in a way that can be worked out on paper. These notes work them out. Each is built on one idea, starts from something a program does, and proves what it claims or says where the proof is.
 
-The order follows [CSE 312](https://courses.cs.washington.edu/courses/cse312/), the University of Washington's course on probability for computing. The examples and proofs are chosen for these notes, and most parts go well past the course. The later parts are being added as they are finished.
+The order follows [CSE 312](https://courses.cs.washington.edu/courses/cse312/), the University of Washington's course on probability for computing. The examples and proofs are chosen for these notes, and most parts go well past the course.
 
 ## What can happen
 
@@ -43,10 +43,19 @@ The order follows [CSE 312](https://courses.cs.washington.edu/courses/cse312/), 
 ## Learning from data
 
 14. [[math/probability/maximum-likelihood|Maximum likelihood]]. Two reviewers, two lists of bugs. How many did nobody find, how sure can you be, and when can't the data say?
+15. [[math/probability/bayesian-inference|Bayesian inference and Thompson sampling]]. Beliefs about a rate as curves, and a rule for choosing by drawing from them.
+16. [[math/probability/martingales|Martingales and stopping rules]]. Why an A/B test you keep looking at finds differences that aren't there, and tests that may be watched.
+
+## Chains and privacy
+
+17. [[math/probability/markov-chains|Markov chains and mixing]]. Run two copies until they meet, and you know how long a chain remembers its start. Card shuffles, caches and PageRank.
+18. [[math/probability/markov-chain-monte-carlo|Markov chain Monte Carlo]]. A random walk reads a secret message, and says which letters it is unsure of.
+19. [[math/probability/differential-privacy|Differential privacy]]. How much a published number can tell about one person, and how the noise that hides them is used up.
 
 ## To keep open beside them
 
 - [[math/probability/distributions|Distributions reference]]. Which distribution fits the question, its formulas, and how to draw from it.
+- [[math/probability/problems|Problems]]. By part, each with a worked solution.
 
 ## What you should know already
 
@@ -68,7 +77,11 @@ The topics are those of five quarters between winter 2024 and autumn 2026, whose
 | Normal distribution, central limit theorem, polling | [[math/probability/central-limit-theorem\|10]] |
 | Markov, Chebyshev, Chernoff, union bound | [[math/probability/probability-expectation-concentration\|11]] |
 | Maximum likelihood | [[math/probability/maximum-likelihood\|14]] |
+| Markov chains, PageRank | [[math/probability/markov-chains\|17]] |
+| Differential privacy | [[math/probability/differential-privacy\|19]] |
 | Bloom filters, distinct elements, MinHash | [[algorithms/probabilistic/index\|Probabilistic data structures]] |
 | Information theory | [[systems/networks/0-foundation/information-theory\|Information theory in networks]] |
+
+Parts 12, 13, 15, 16 and 18 are beyond all five schedules.
 
 </details>
