@@ -38,7 +38,7 @@ export function verdict(zones: Zone[]): string {
   }
   const parts = [...served].map(([name, os]) => `${ranges(os)} from ${esc(name)}`);
   const yes = parts.length ? `Served: ${parts.join(", ")}.` : "";
-  const no = refused.length ? ` <b class="tq-no">Nothing for ${ranges(refused)}.</b>` : "";
+  const no = refused.length ? ` <b class="tq-no">Refused: ${ranges(refused)}.</b>` : "";
   return `${yes}${no}`.trim();
 }
 
@@ -50,7 +50,7 @@ function zoneHtml(z: Zone): string {
     const says = `${size(o)}: ${SAYS[answer]}, ${Math.round(share * 100)}% of the free memory is in blocks this large`;
     return `<li class="tq-${answer}" aria-label="${says}" title="${says}"><div><i style="height:${(share * 100).toFixed(1)}%"></i></div><span>${short(o)}</span></li>`;
   }).join("");
-  return `<div class="tq-zone"><p><b>${esc(z.name)}</b><span>${mb(freePages(z))} free</span><span>${keep ? `${mb(keep)} must stay` : "no floor given"}</span></p><ol>${cells}</ol></div>`;
+  return `<div class="tq-zone"><p><b>${esc(z.name)}</b><span>${mb(freePages(z))} free</span><span>${keep ? `${mb(keep)} reserved` : "no reserve given"}</span></p><ol>${cells}</ol></div>`;
 }
 
 export const zonesHtml = (text: string): string => parse(text).toReversed().map(zoneHtml).join("");
@@ -60,6 +60,6 @@ export function render(): string {
   return `<div data-part="zones">${zonesHtml(text)}</div>
 <p class="tq-key"><span><i class="tq-k-yes"></i>free memory in blocks of at least this size</span><span><i class="tq-k-none"></i>no block</span><span><i class="tq-k-few"></i>too few pages</span></p>
 <p class="tq-verdict" data-part="verdict" aria-live="polite">${verdict(parse(text))}</p>
-<label class="tq-in"><span>From your machine: <code>cat /proc/buddyinfo; grep -Ew 'zone|min|protection' /proc/zoneinfo</code></span>
+<label class="tq-in"><span>Output of <code>cat /proc/buddyinfo; grep -Ew 'zone|min|protection' /proc/zoneinfo</code></span>
 <textarea name="text" rows="6" spellcheck="false" autocomplete="off" wrap="off" disabled>${esc(text)}</textarea></label>`;
 }

@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How x86-64 turns an address into a place in memory: the page table as a tree, what it costs in reads and bytes, protection bits, demand paging and copy-on-write. Every table entry shown was read out of a running Linux process."
+description: "How x86-64 translates addresses through four levels of page tables, what the tables cost, protection bits, demand paging and copy-on-write, with entries read from a running Linux process."
 sources:
   - title: Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 3A, chapter 5 (Paging)
     url: https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html
@@ -33,64 +33,69 @@ sources:
     type: lecture
 ---
 
-Write an x86-64 address in octal and you can read off its path through the page table. In one small Linux process, the code of `malloc` was at `0x7f6a742ad440`. In octal that is `376 651 641 255 2100`: four table slots, then a byte within a page.
+Memory is allocated in **frames** of 4 KiB, and a program's addresses are divided into **pages** of the same size. Any page can be in any frame, and the process's **page table** records which.
 
-The path is needed because the address itself doesn't say where in memory anything is. Memory is handed out in **frames** of 4 KiB, a program's addresses are divided into **pages** of the same size, and any page can be in any frame. The **page table** records which.
+The low 48 bits of an x86-64 address split into four 9-bit indexes and a 12-bit offset. Each index selects an entry at one of four levels of tables, and the offset selects a byte in the page that the last entry points to. In octal each index is three digits. In one Linux process, the code of `malloc` was at `0x7f6a742ad440`, or `376 651 641 255 2100` in octal.
+
+The figure follows an address through that process's tables, copied from the kernel. <Try on="path" do="random">A random address</Try> almost always faults at the first table. <Try on="path" do="0x7fff48e40a10">An address on the stack</Try> takes all four reads.
 
 <PagePath id="path" />
-
-These are the process's own tables, copied out of the kernel while the program waited. How far do you expect <Try on="path" do="random">a random address</Try> to get? Try a few, and then <Try on="path" do="0x7fff48e40a10">one on the stack</Try>.
 
 <span id="page-tables"></span>
 
 ## The page table is a tree
 
-A table is one frame, filled with 512 entries of 8 bytes. It takes nine bits to pick one of 512, and nine bits are three octal digits. Each entry gives the frame of the next table, and the last one gives the frame of the page. The remaining twelve bits, the **offset**, carry over unchanged, because a page and its frame are the same size.
+A table is one frame of 512 entries, 8 bytes each. An entry gives the frame of the next table, or in the last table the frame of the page. The **offset** carries over unchanged, because a page and its frame are the same size.
 
-The processor finds the top table through a register, which x86 calls CR3 and textbooks the page table base register. The kernel loads another value into it when it switches to another process. That keeps processes apart: a program has no address for a frame that its own tree doesn't reach.
+The register CR3 (in textbooks, the page table base register) points to the top table, and the kernel changes it when it switches to another process. This isolates processes, because a program has no address for a frame that its own tree doesn't reach.
 
-The processor does all four reads itself, each one waiting for the last. Doing that on every load and store would be far too slow, so it remembers recent translations in the [TLB](/systems/operating-systems/memory/tlb) and walks the tree only when the answer isn't there.<Side>It remembers entries of the upper tables too, so a walk often needs fewer than four reads. Inside a virtual machine each read needs a walk of [the host's tables](/systems/operating-systems/virtualization/memory) as well.</Side>
+The processor does the four reads itself, one after another, in a *page walk*. To avoid a walk on every load and store, it caches recent translations in the [TLB](/systems/operating-systems/memory/tlb) and walks the tree only on a miss.<Side>It caches entries of the upper tables too, so a walk often needs fewer than four reads. Inside a virtual machine each read needs a walk of [the host's tables](/systems/operating-systems/virtualization/memory) as well.</Side>
 
-### Most paths stop early
+<span id="most-paths-stop-early"></span>
 
-Of the 256 top slots a program can use, this process has something in three. So 99 random addresses in 100 end at the first read, with a **page fault**. Below an empty slot there is nothing: no table, and no memory spent on saying so. Eight zero bytes in the top table rule out 512 GiB of addresses, and twelve tables, 48 KiB, are enough for the whole 128 TiB.
+### Empty entries and large pages
 
-<Try on="path" do="0x0">Address 0</Try> ends there too. Unless told otherwise, Linux gives an ordinary program nothing in the lowest page. That is why following a null pointer faults and doesn't quietly read something.
+This process uses three of the 256 top entries available to a program, so 99 random addresses in 100 end at the first read with a **page fault**. An empty entry has no tables below it. In the top table, one entry covers 512 GiB, and this process needs only twelve tables, 48 KiB, for an address space of 128 TiB.
 
-A path can also stop early because it has arrived. For <Try on="path" do="0x7f6a73c12345">an address in the 2 MiB page</Try> the third entry has a bit set that says it points at memory, not at another table, and the 21 bits left over are the offset. That saves a read, and one remembered translation then [covers 512 times as much](/systems/operating-systems/memory/huge-pages). The same bit one level higher makes a 1 GiB page. The [TLB benchmarks](/systems/performance/microbenchmarks/tlb) measure what these are worth.
+<Try on="path" do="0x0">Address 0</Try> ends there too. By default Linux doesn't let an ordinary program map the lowest page, so following a null pointer faults.
 
-A program touches 4,096 pages, 16 MiB in all. How much memory do its tables take if the pages lie side by side? If there is one in every 2 MiB? One in every 1 GiB?
+A walk also ends early at a large page. For <Try on="path" do="0x7f6a73c12345">an address in the 2 MiB page</Try>, a bit in the third entry marks it as pointing to memory instead of a table, and the remaining 21 bits are the offset. This saves a read, and one TLB entry [covers 512 times as much](/systems/operating-systems/memory/huge-pages) ([benchmarks](/systems/performance/microbenchmarks/tlb)). The same bit one level higher makes a 1 GiB page.
 
-<details>
-<summary>The three answers</summary>
+The tables take more memory when the pages in use are spread out. A test program, [`pt_size.c`](page-fault-experiments/pt_size.c), touches 4,096 pages, 16 MiB in all, in three layouts:
 
-- **Side by side:** 4,096 entries fill 8 tables at the last level, 32 KiB.
-- **One per 2 MiB:** each page now needs a last-level table to itself. That is 16 MiB, as much as the data, and 8 tables above them.
-- **One per 1 GiB:** each page needs a table to itself at two levels, 32 MiB, and 8 tables above those.
-
-In a test the tables grew by 32, 16,416 and 32,800 KiB ([`pt_size.c`](page-fault-experiments/pt_size.c)).
-
-</details>
+| Layout | Tables needed | Measured growth |
+| --- | --- | ---: |
+| side by side | 8 at the last level | 32 KiB |
+| one per 2 MiB | 1 for each page, and 8 above them | 16,416 KiB |
+| one per 1 GiB | 2 for each page, and 8 above them | 32,800 KiB |
 
 ## Why four levels of nine bits
 
-The 36 bits above the offset could be cut into any groups. Every group adds a read to each walk, and every table has to have room for all the values its group can take. Here is the same process, its 2 MiB page counted as 512 small ones. Find a cut that you would build into a processor.
+The 36 bits above the offset could be divided into other groups. Every group adds a read to each walk, and every table needs an entry for each value of its group. The figure gives the total size of the tables for the same process, with its 2 MiB page counted as 512 small ones. Drag a cut to change the division.
 
 <AddressCuts id="cuts" />
 
-<Try on="cuts" do="36">A single flat table</Try> needs one read, and 512 GiB. Two levels bring that down to 8 MiB, which is still twice what the program itself has in memory. After that each extra read buys less. <Try on="cuts" do="12 12 12">Three groups of twelve</Try> take 288 KiB, <Try on="cuts" do="9 9 9 9">four of nine</Try> take 52, and <Try on="cuts" do="6 6 6 6 6 6">six of six</Try> take 18.5. Every walk would pay for those last two reads, and there is little left for them to save.
+| Groups | Reads | Tables |
+| --- | ---: | ---: |
+| <Try on="cuts" do="36">36</Try> | 1 | 512 GiB |
+| <Try on="cuts" do="18 18">18 18</Try> | 2 | 8 MiB |
+| <Try on="cuts" do="12 12 12">12 12 12</Try> | 3 | 288 KiB |
+| <Try on="cuts" do="9 9 9 9">9 9 9 9</Try> | 4 | 52 KiB |
+| <Try on="cuts" do="6 6 6 6 6 6">6 6 6 6 6 6</Try> | 6 | 18.5 KiB |
 
-You may have found a four-way cut that beats the real one by 2 KiB, <Try on="cuts" do="10 8 9 9">10 8 9 9</Try>. Its top table is two frames long, though. With nines, every table is exactly one frame, so the kernel can put a table wherever one frame is free and never has to look for two in a row.
+With two levels of 18 bits, the tables take twice as much memory as the program itself. Six levels instead of four add two reads to every walk and save only 33.5 KiB.
 
-Four nines and twelve make 48 bits. Bits 48 to 63 of an address must repeat bit 47, or the processor refuses it before the first read.<Side>A fifth group of nine, on newer processors, makes 57 bits. Linux still keeps a program below 2<sup>47</sup> unless it [asks for more](https://docs.kernel.org/arch/x86/x86_64/5level-paging.html), because some programs store data in the unused bits.</Side>
+The division <Try on="cuts" do="10 8 9 9">10 8 9 9</Try> is 2 KiB smaller than the real one, but its top table is two frames long. With groups of nine every table fills exactly one frame, so the kernel can use any free one.
 
-A bigger program changes the numbers but not the shape. When its memory is dense, nearly all of the cost is in the last level: 8 bytes for every 4 KiB page, or 0.2% of the memory.<Side>A tree isn't the only way. POWER processors can use one hash table for the whole machine, [sized by the memory installed](https://github.com/torvalds/linux/blob/v7.4/arch/powerpc/mm/book3s64/hash_utils.c).</Side>
+Four indexes and the offset use 48 bits. Bits 48 to 63 of an address must repeat bit 47, or the processor rejects the address before the first read.<Side>Newer processors support a fifth group of nine, for 57 bits. Linux still keeps a program below 2<sup>47</sup> unless it [asks for more](https://docs.kernel.org/arch/x86/x86_64/5level-paging.html), because some programs store data in the unused bits.</Side>
 
-<span id="protection-bits"></span><span id="protection"></span>
+For a larger program with dense memory, nearly all of the cost is in the last level: 8 bytes per 4 KiB page, or 0.2% of the memory.<Side>POWER processors can instead use one hash table for the whole machine, [sized by the memory installed](https://github.com/torvalds/linux/blob/v7.4/arch/powerpc/mm/book3s64/hash_utils.c).</Side>
 
-## Protection bits, read in hex
+<span id="protection-bits"></span><span id="protection"></span><span id="protection-bits-read-in-hex"></span>
 
-Octal suits an address. An entry is easier in hex, because the frame number starts at bit 12, on a digit's edge. This is the entry for a page of the stack:
+## Page table entries and protection bits
+
+In hex, the frame number and the flags of an entry fall on separate digits. This is the entry for a page of the stack:
 
 ```text
 0x  800  00003d27f4  067
@@ -99,67 +104,61 @@ Octal suits an address. An entry is easier in hex, because the frame number star
     └ more flags
 ```
 
-The digits of the flags add up from these:
+Each flag digit is a sum of these values:
 
 | Digit | When it is set | Set by |
 | --- | --- | --- |
 | `001` | the entry is **present**; without it any access faults | kernel |
 | `002` | the page may be written | kernel |
-| `004` | the program may use it, not only the kernel | kernel |
+| `004` | the program may use it; without it only the kernel may | kernel |
 | `020` | **accessed**: a walk has used the entry | processor |
 | `040` | **dirty**: the page has been written through this entry | processor |
 | `080` | in a table above the last: this is a large page | kernel |
 | `800` in front | code on the page may not run | kernel |
 
-Any other digit you meet is a mark that Linux keeps for itself, in a bit the processor ignores there.
+Any other value in the entries below is Linux's own mark, in a bit the processor ignores there.
 
-The process has 521 entries that end a path, and only seven kinds of them. Cover the right-hand column. What may the program do with each kind, and what would you guess it holds?
+In this process 521 entries end a walk, with seven combinations of flags:
 
-| Flags | Entries | What is there |
+| Flags | Entries | Contents |
 | --- | ---: | --- |
 | `000⁠…⁠025` | 360 | code |
 | `800⁠…⁠025` | 86 | constants |
 | `800⁠…⁠067` | 48 | variables, heap and stack |
-| `840⁠…⁠025` | 8 | written while the program started, then closed to writing |
-| `800⁠…⁠225` | 17 | asked for, read, never written: all 17 give one frame, full of zeros |
+| `840⁠…⁠025` | 8 | written while the program started, then made read-only |
+| `800⁠…⁠225` | 17 | allocated and read, never written; all 17 point to one frame of zeros |
 | `800⁠…⁠0e7` | 1 | the 2 MiB page |
 | `040⁠…⁠120` | 1 | a page whose permissions were all taken away |
 
-No entry both allows writing and allows running. An attacker who can write a program's memory therefore can't simply [write new code into it](/systems/security/memory-safety-mitigations).
+No entry allows both writing and running, so an attacker can't simply [write new code into memory](/systems/security/memory-safety-mitigations) and run it.
 
-A walk passes four entries, and all of them have a say. A write needs `002` in every one, and code runs only if none has the `800`. Linux sets the upper entries to `067`, which refuses nothing, and leaves the decision to the last ([`pgtable_types.h`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable_types.h)). The kernel's own memory hangs under the same top table, in the upper half, without the `004`.<Side>Some processors could be tricked into reading past a missing `004`, the flaw called Meltdown. On those, Linux gives a running program [a second top table](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) with almost none of the kernel in it.</Side>
+A walk passes four entries, and each can restrict the access. A write needs `002` in every one, and code runs only if none has the `800`. Linux sets the upper entries to `067`, which restricts nothing, so only the last entry decides ([`pgtable_types.h`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable_types.h)). The kernel's own memory is in the upper half of the same top table, without the `004`.<Side>On processors with the Meltdown flaw, a missing `004` doesn't stop every read, so Linux gives a running program [a second top table](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) with almost none of the kernel in it.</Side>
 
-An access that breaks a rule raises the same page fault as an empty slot. It is then up to the kernel to decide whether the program did something wrong or the entry is out of date. Demand paging and copy-on-write are both built on the second case.
+An access that the flags forbid raises a page fault, as an empty entry does. The kernel then determines whether the access is an error or the entry has to be updated, as in demand paging and copy-on-write.
 
-## Demand paging leaves slots empty
+<span id="demand-paging-leaves-slots-empty"></span>
 
-When a program asks for memory, Linux normally adds the range to a list and returns without making a single entry. The list says which addresses the program may use. The page table holds only what it has needed so far.
+## Demand paging
 
-Take <Try on="path" do="0x7f6a74510000">an address the program asked for and never touched</Try>. Its path is cut at the last table, so the first access faults.
+When a program allocates memory, Linux normally records the range and its permissions as a *virtual memory area* (VMA) and makes no page table entries. The first access to <Try on="path" do="0x7f6a74510000">an allocated but untouched address</Try> therefore [faults](/systems/operating-systems/memory/page-faults) at the last table.
 
-The kernel finds the address in its list and completes the path. New memory gets a free frame filled with zeros. A page of a file gets the frame that already holds it, if some program has read it before, and otherwise one that the kernel reads it into. Then the same instruction runs again, and the program can't tell.
+The kernel then finds the VMA that contains the address, fills in the entry and runs the same instruction again. New memory gets a frame filled with zeros. A page of a file gets the frame that already holds it, or a new one that the kernel reads it into.
 
-Here are 1,024 pages of new memory, 4 MiB, at three moments ([`pagemap_probe.c`](paging-experiments/pagemap_probe.c)):
+Until new memory is written, one frame of zeros serves every page of it, in every process. For 1,024 new pages, 4 MiB ([`pagemap_probe.c`](paging-experiments/pagemap_probe.c)):
 
 | After | Entries present | Frames used |
 | --- | ---: | ---: |
-| asking for them | 0 | 0 |
+| allocation | 0 | 0 |
 | reading every page | 1,024 | 1 |
 | writing every page | 1,024 | 1,024 |
 
-Reading new memory can only give zeros, so until something is written one frame of zeros serves every page of it, in every process.
+An absent entry isn't always empty. When `001` is clear, the processor ignores the other 63 bits and Linux can store information in them. For [a page moved out to disk](/systems/operating-systems/memory/swap#swap-entries-and-the-swap-cache), they give its location on the disk. <Try on="path" do="0x7f6a74534000">The page without permissions</Try> still has its frame number there.<Side>Its bits are flipped, so it starts with `ffff`. Processors with the [L1TF](https://docs.kernel.org/admin-guide/hw-vuln/l1tf.html) flaw read ahead through absent entries, and the flipped number [points to no real memory](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable-invert.h).</Side>
 
-An entry can be absent without being empty. When `001` is clear the processor ignores the other 63 bits, and Linux keeps notes in them. For [a page moved out to disk](/systems/operating-systems/memory/swap#one-page-out-and-back), they say where on the disk it is. <Try on="path" do="0x7f6a74534000">The page without permissions</Try> still has its frame number there.<Side>The bits of the number are flipped, which is why it starts with `ffff`. Some processors read ahead through an entry that isn't present, a flaw called [L1TF](https://docs.kernel.org/admin-guide/hw-vuln/l1tf.html), and the flipped number [leads them to no real memory](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable-invert.h).</Side>
+<span id="copy-on-write-one-address-two-frames"></span>
 
-[Page faults](/systems/operating-systems/memory/page-faults) has the other half of this: how many faults a piece of code takes, and what each kind costs.
+## Copy-on-write
 
-<span id="copy-on-write"></span>
-
-## Copy-on-write: one address, two frames
-
-Two paths can lead to the same frame. That is how programs share one copy of the C library's code, even though each has it at a different address.<Side>So the code can't contain addresses of its own. Libraries are compiled as position-independent code, which finds everything relative to where it is running.</Side>
-
-`fork` does the same with the memory it gives the child. This program prints the entry for `x` before the fork and around two writes. Which lines will show a new frame, and which flags will change?
+Entries in different page tables can point to the same frame. Programs share one copy of the C library's code this way, each at a different address. After `fork`, parent and child share the parent's frames, and a page is copied only when one of them writes to it. This program prints the entry for `x` before the fork and around two writes:
 
 <Listing id="same" file="paging-experiments/same.c" lines="4-28" name="same.c" />
 
@@ -171,31 +170,31 @@ parent     x=1  0x8400000428e22025  at 0x55653158f000
 parent     x=3  0x8000000428e22067  at 0x55653158f000
 ```
 
-The address never changes. <Try on="same" do="16">The fork</Try> copied the entry but not the page: both processes have frame `428e22`, and both have lost the `002`.<Side>The `040` went too. On x86, dirty without writable now marks [a shadow stack](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable.h), a protected copy of a program's return addresses. So Linux keeps the mark in a bit the processor ignores, and the `800` in front becomes `840`.</Side>
+After <Try on="same" do="16">the fork</Try>, both processes have `x` at the same address and in the same frame, `428e22`, and the `002` is cleared in both entries.<Side>The `040` is cleared too, because on x86 dirty without writable now marks [a shadow stack](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable.h), a protected copy of a program's return addresses. Linux moves the mark to a bit the processor ignores, and the `800` in front becomes `840`.</Side>
 
-<Try on="same" do="18">The child's assignment</Try> then faults on an entry that forbids it. But the kernel's list says that `x` may be written, so it is the entry that has to change. The kernel copies the page into a new frame, `1d60db`, and gives the child an entry that allows writing.
+<Try on="same" do="18">The child's assignment</Try> faults because its entry forbids writing. The VMA allows writing to `x`, so the kernel copies the page into a new frame, `1d60db`, and gives the child a writable entry.
 
-The last line has the first frame again. By <Try on="same" do="24">the parent's second write</Try> the child is gone and nobody else uses `428e22`, so the kernel gives the `002` back and copies nothing.
+When <Try on="same" do="24">the parent writes</Try>, the child has exited and no other process uses `428e22`. The kernel restores the `002` and copies nothing, so the last line has the first frame again.
 
-A process that forks only to start another program copies almost none of its memory this way, though [it still pays for the tables](/systems/operating-systems/kernels-and-processes/3-the-programming-interface). And taking the `002` away isn't finished when the entry changes, because other cores may still [remember the old one](/systems/operating-systems/memory/tlb).
+A process that forks only to start another program copies almost none of its memory, though [it still copies the tables](/systems/operating-systems/kernels-and-processes/3-the-programming-interface). Clearing the `002` also requires removing the old entry [from every TLB that may hold it](/systems/operating-systems/memory/tlb), on other cores too.
 
-<span id="page-replacement"></span>
+<span id="when-no-frame-is-free"></span>
 <span id="working-set-model"></span>
 
-## When no frame is free
+## Page replacement
 
-When memory runs short, the kernel has to cut a path itself to use the frame for something else. The two bits that the processor sets help it choose. It clears the `020` and looks again later to see whether the page is still in use. For a page that came from a file, the `040` tells it whether the page has to be written back first.
+When memory runs short, the kernel has to unmap a page to reuse its frame. To find pages no longer in use, it clears the accessed bit (`020`) and checks later whether the processor has set it again. For a page that came from a file, the dirty bit (`040`) shows whether it has to be written back first.
 
-[Choosing the page to give up](/systems/operating-systems/memory/page-faults) is a game you can play by hand, against the best possible player. How many pages a program needs before the choice stops hurting is its [working set](/systems/research/design-principles/locality-principle). Windows [takes pages away early and gives them back cheaply](/systems/operating-systems/memory/windows-memory-management), and a container meets the same limit [long before the machine is full](/systems/operating-systems/memory/limits-and-oom).
+[Replacement policies](/systems/operating-systems/memory/page-faults) can be compared with the optimal one. The memory a program needs is estimated by its [working set](/systems/research/design-principles/locality-principle), the set of pages it used within a recent window. Windows [removes pages early and can return them at low cost](/systems/operating-systems/memory/windows-memory-management). A container can reach its limit [long before the machine is full](/systems/operating-systems/memory/limits-and-oom).
 
 <details>
 <summary>How the tables were read</summary>
 
-Linux shows a process its frame numbers, in `/proc/self/pagemap`, but not its entries. [`walk.h`](paging-experiments/walk.h) copies whole tables out of the kernel with a small BPF program, and [`dump_tables.c`](paging-experiments/dump_tables.c) follows them from the top and writes [`tables.json`](paging-experiments/tables.json), which the figures use. The process is a test program, made to hold one of each kind of entry.
+Linux shows a process its frame numbers, in `/proc/self/pagemap`, but not its entries. [`walk.h`](paging-experiments/walk.h) copies whole tables out of the kernel with a small BPF program, and [`dump_tables.c`](paging-experiments/dump_tables.c) follows them from the top and writes [`tables.json`](paging-experiments/tables.json), used by the figures. The process is a test program with one of each kind of entry.
 
-The machine was a virtual one with an Intel Xeon (Granite Rapids) at 2.1 GHz and 15 GiB of memory, Linux 6.18.44, four-level tables, large pages only where a program asks. The frame numbers are the ones the guest sees.
+The machine was a virtual one with an Intel Xeon (Granite Rapids) at 2.1 GHz and 15 GiB of memory, Linux 6.18.44, four-level tables, large pages only on request. The frame numbers are the ones the guest sees.
 
-All 1,031 pages had the frame that `pagemap` gives. Linux counted 48 KiB of tables for the process (`VmPTE`), which is twelve. The record has twelve as well, but not the same ones: Linux leaves out the top one and adds a spare that it keeps for the day it has to [split the 2 MiB page](https://github.com/torvalds/linux/blob/v7.4/mm/huge_memory.c).
+All 1,031 pages had the frame that `pagemap` gives. Linux counted 48 KiB of tables for the process (`VmPTE`), and the recording has twelve tables, also 48 KiB. Linux leaves out the top table and counts a spare one, needed to [split the 2 MiB page](https://github.com/torvalds/linux/blob/v7.4/mm/huge_memory.c).
 
 `same.c` ran five times and the flags were the same in all five ([`same_results.txt`](paging-experiments/same_results.txt)).
 

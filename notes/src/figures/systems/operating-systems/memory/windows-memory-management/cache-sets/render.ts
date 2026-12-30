@@ -31,7 +31,7 @@ export function cells(p: Pass): string {
 
 export function reading(stride: number, pages: Pages, p: Pass): string {
   const time = ms(stride, pages);
-  const share = p.crowded === p.lines ? "None of them can stay." : p.crowded === 0 ? "All of them can stay." : `${Math.round((p.crowded / p.lines) * 100)}% are in a set with more than ${WAYS}.`;
+  const share = p.crowded === p.lines ? `All are in sets with more than ${WAYS}.` : p.crowded === 0 ? `No set holds more than ${WAYS}.` : `${Math.round((p.crowded / p.lines) * 100)}% are in sets with more than ${WAYS}.`;
   return `Stride <b>${count(stride)}</b>: ${count(p.lines)} lines in ${count(p.reached)} of 2,048 sets, up to ${count(p.fullest)} in one. ${share}${time ? ` Measured: <b>${Math.round(time)} ms</b>.` : ""}`;
 }
 
@@ -46,5 +46,5 @@ export function render(): string {
 <p class="cs-reading" data-part="reading" aria-live="polite">${reading(stride, "4k", p)}</p>
 <svg class="cs-map" data-part="cells" viewBox="0 0 ${LINES_PER_PAGE} ${COLOURS}" aria-hidden="true">${cells(p)}</svg>
 <p class="cs-below">Across: a line’s place in its page. Down: the frame the page is in.</p>
-<p class="cs-key"><i class="cs-fits"></i>${WAYS} lines or fewer, all stay <i class="cs-crowded"></i>more than ${WAYS}, they push each other out</p>`;
+<p class="cs-key"><i class="cs-fits"></i>${WAYS} lines or fewer, all fit <i class="cs-crowded"></i>more than ${WAYS}, they evict each other</p>`;
 }

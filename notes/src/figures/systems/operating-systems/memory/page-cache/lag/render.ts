@@ -34,7 +34,7 @@ export function barsHtml(kind: Kind, t: number): string {
   const m = at(runs[kind], t);
   const bar = (cls: string, name: string, mb: number) =>
     `<div class="bar ${cls}"><span class="name">${name}</span><span class="track"><i style="width:${((100 * mb) / TOTAL).toFixed(2)}%"></i></span><span class="pct">${percent(mb)}%</span></div>`;
-  return bar("said", "the program has written", m.said) + bar("disk", "the disk has", m.disk);
+  return bar("said", "written by the program", m.said) + bar("disk", "on the disk", m.disk);
 }
 
 export function sayHtml(kind: Kind, t: number): string {
@@ -55,7 +55,7 @@ export function render(): string {
 <div class="plot" data-part="plot" style="--at:${X(t)}">
 <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-part="lines">${plotHtml(kind)}</svg>
 <span class="cursor" aria-hidden="true"></span>
-<span class="label said">written by the program</span><span class="label disk">on the disk</span><span class="label ghost">Linux as it comes</span>
+<span class="label said">written by the program</span><span class="label disk">on the disk</span><span class="label ghost">default limits</span>
 <div class="ends" data-part="ends">${endsHtml(kind)}</div>
 </div>
 <input type="range" data-part="time" min="0" max="${END}" step="0.1" value="${t}" aria-label="Seconds since the copy began" disabled>

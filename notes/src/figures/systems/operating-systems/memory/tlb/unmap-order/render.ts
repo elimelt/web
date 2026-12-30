@@ -57,18 +57,15 @@ export function runHtml(v: Verdict): string {
   return head + row(START, "", "") + rows.join("");
 }
 
-export function statusHtml(v: Verdict, left: number): string {
-  if (v.safe) {
-    const rest = left ? `${left === 1 ? "One other order is" : "Two other orders are"} safe.` : "Those are all the safe orders.";
-    return `<b class="uo-ok">Safe</b> however the two cores are timed. ${rest}`;
-  }
+export function statusHtml(v: Verdict): string {
+  if (v.safe) return `<b class="uo-ok">Safe</b> for every timing of the two cores. This is one of the three safe orders out of 120.`;
   const core = v.run[v.run.length - 1].core;
   const why = {
-    "never told": "Nobody had told core 1 when the frame changed hands.",
-    "not answered": "Core 1 had been interrupted, but still held its copy when the frame changed hands.",
-    reloaded: `Core ${core} dropped its copy, then found the entry still in the table and copied it again.`,
-    "own copy": "Core 1 has nothing left, but core 0 still held its own copy when the frame changed hands.",
-    "entry left": "The table still leads to the frame, so a core without a copy finds it there.",
+    "never told": "Core 1 had not been interrupted when the frame got its new owner.",
+    "not answered": "Core 1 had been interrupted but had not answered, and still held its copy when the frame got its new owner.",
+    reloaded: `Core ${core} dropped its copy, then loaded it again from the entry still in the table.`,
+    "own copy": "Core 0 still held its own copy when the frame got its new owner.",
+    "entry left": "The entry was still in the table when the frame was freed, so a core without a copy can load it.",
   }[cause(v.run)];
   return `<b class="uo-no">Unsafe.</b> ${why}`;
 }
@@ -77,6 +74,6 @@ export function render(): string {
   const v = check(FIRST);
   return `<div class="uo-cols"><ol class="uo-steps" data-part="steps">${stepsHtml(FIRST, false)}</ol>
 <div class="uo-run" data-part="run">${runHtml(v)}</div></div>
-<p class="uo-status" data-part="status" aria-live="polite">${statusHtml(v, 0)}</p>
-<p class="uo-key">Time runs down. A blue bar lasts as long as that copy or entry still leads to the frame. The tinted rows come after the frame has a new owner. Every timing of the two cores is tried, and the shortest one that goes wrong is drawn.</p>`;
+<p class="uo-status" data-part="status" aria-live="polite">${statusHtml(v)}</p>
+<p class="uo-key">Time runs down. A blue bar lasts as long as that copy or entry still points to the frame. The tinted rows come after the frame has a new owner. Every timing of the two cores is checked. For an unsafe order, the shortest one that fails is drawn; for a safe order, one in which core 1 uses its copy until it answers.</p>`;
 }

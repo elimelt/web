@@ -37,29 +37,29 @@ export function sumHtml(free: boolean[]): string {
   const n = free.filter(Boolean).length;
   const top = largest(free);
   const run = longestRun(free);
-  const most = top < 0 ? "nothing to hand out" : `largest request it can serve <b>${size(top)}</b>`;
-  return `<b>${n * 4} KB</b> free, ${run * 4} KB of it in a row, ${most}.`;
+  const most = top < 0 ? "no request can be served" : `largest free block <b>${size(top)}</b>`;
+  return `<b>${n * 4} KB</b> free, ${run * 4} KB of it contiguous, ${most}.`;
 }
 
 const WHY = {
   used: "is in use",
   pieces: "is only partly free",
-  outside: "lies outside the picture and has a page in use",
+  outside: "is outside the figure and has a page in use",
 };
 
 /** The kernel's walk up the sizes after one frame came back. */
 export function trailHtml(frame: number, steps: Step[], opening = false): string {
   const items = steps.map((s) => {
-    const p = `partner <code>${hex(s.partner)}</code>`;
+    const p = `buddy <code>${hex(s.partner)}</code>`;
     return s.result === "merged" ? `<li>${p} is free: merge to ${size(s.order + 1)}</li>` : `<li class="fb-stop">${p} ${WHY[s.result]}: stop at ${size(s.order)}</li>`;
   });
   const page = `<code>${hex(frame)}</code>`;
-  return `<p>${opening ? `Say page ${page} was the last to come back:` : `Page ${page} comes back.`}</p><ol>${items.join("")}</ol>`;
+  return `<p>${opening ? `Example: page ${page} is freed last.` : `Page ${page} is freed.`}</p><ol>${items.join("")}</ol>`;
 }
 
-export const takenHtml = (frame: number, before: number): string => `<p>Page <code>${hex(frame)}</code> is in use again.${before ? ` The ${size(before)} block it lay in is split around it.` : ""}</p>`;
+export const takenHtml = (frame: number, before: number): string => `<p>Page <code>${hex(frame)}</code> is allocated.${before ? ` The ${size(before)} block that held it is split.` : ""}</p>`;
 
-/** The picture opens with an example: if this page came back last, it got as far as 32 KB. */
+/** The picture opens with an example: this page is freed last, and its block grows to 32 KB. */
 const LAST = 12;
 
 export function render(): string {

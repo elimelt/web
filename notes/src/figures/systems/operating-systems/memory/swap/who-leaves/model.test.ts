@@ -34,12 +34,12 @@ test("without swap nothing larger than 144 MB lives", () => {
   for (const s of states) if (s.place === "none") assert.equal(Boolean(run(s).killed), s.idle + s.busy > 120, label(s));
 });
 
-test("the note on what was taken out speaks of packed pages only where there are some", () => {
+test("the note on what was taken out speaks of compressed pages only where there are some", () => {
   for (const s of states) {
-    const note = /Taken out(?: <span>(.*?)<\/span>)?</.exec(barsHtml(s))?.[1];
+    const note = /Evicted(?: <span>(.*?)<\/span>)?</.exec(barsHtml(s))?.[1];
     const gone = s.busy + s.idle - run(s).busy - run(s).idle;
     if (run(s).killed || gone < 1 || s.place === "none") assert.equal(note, undefined, label(s));
-    else if (!/disk/.test(note!)) assert.equal(note, run(s).code === CODE ? "packed in memory" : "code dropped, the rest packed in memory");
+    else if (!/disk/.test(note!)) assert.equal(note, run(s).code === CODE ? "compressed in memory" : "code dropped, the rest compressed in memory");
     else assert.equal([...note!.matchAll(/(\d+) MB/g)].reduce((sum, m) => sum + Number(m[1]), 0), gone, label(s));
   }
 });

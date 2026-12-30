@@ -2,13 +2,11 @@
 // moved with the arrow keys; every change searches the interleavings again.
 
 import { define, part } from "#lib/figure.ts";
-import { FIRST, STEPS, check, move, permutations, type Step } from "./model.ts";
+import { FIRST, check, move, type Step } from "./model.ts";
 import { runHtml, statusHtml, stepLabel, stepsHtml } from "./render.ts";
 
 define("tlb-unmap-order", (root) => {
   const list = part(root, "steps");
-  const safeOrders = permutations(STEPS).filter((o) => check(o).safe).length;
-  const found = new Set<string>();
   let order: Step[] = [...FIRST];
   let held: Step | null = null;
 
@@ -23,9 +21,8 @@ define("tlb-unmap-order", (root) => {
     });
     if (focus) item(focus).focus({ preventScroll: true });
     const v = check(order);
-    if (v.safe) found.add(order.join(" "));
     part(root, "run").innerHTML = runHtml(v);
-    part(root, "status").innerHTML = statusHtml(v, safeOrders - found.size);
+    part(root, "status").innerHTML = statusHtml(v);
   };
 
   list.innerHTML = stepsHtml(order, true);

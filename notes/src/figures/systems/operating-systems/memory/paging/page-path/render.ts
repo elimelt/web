@@ -99,15 +99,15 @@ const NAMED: Record<string, string> = {
   "libc.so.6": "the C library",
   "ld-linux-x86-64.so.2": "the dynamic linker",
   dump_tables: "the program itself",
-  "": "memory the program or its libraries asked for",
+  "": "memory allocated by the program or its libraries",
   "[heap]": "the heap",
   "[stack]": "the stack",
-  "huge page": "memory asked for with huge pages on",
-  "only read": "memory that has been read and never written",
-  "never touched": "memory that was asked for and never touched",
-  "no access": "a page that has lost all its permissions",
+  "huge page": "memory in a 2 MiB page",
+  "only read": "allocated memory that has been read and never written",
+  "never touched": "memory that was allocated and never touched",
+  "no access": "a page whose permissions were all taken away",
 };
-const named = (m: Mapping): string => NAMED[m.name] ?? (m.name.startsWith("[v") ? "a page the kernel lends every program" : "another library");
+const named = (m: Mapping): string => NAMED[m.name] ?? (m.name.startsWith("[v") ? "a page the kernel maps into every program" : "another library");
 
 /** True just under the stack, where the kernel lets it grow. */
 const underStack = (va: bigint): boolean => {
@@ -117,16 +117,16 @@ const underStack = (va: bigint): boolean => {
 
 export function resultHtml(w: Walk): string {
   const m = w.mapping;
-  if (w.end === "malformed") return `<b>Refused before the first read.</b> Bits 48 to 63 must repeat bit 47, and here they don't.`;
-  if (w.end === "kernel") return `<b>The kernel's half.</b> A program may not use these entries, and they weren't recorded.`;
+  if (w.end === "malformed") return `<b>Rejected before the first read.</b> Bits 48 to 63 do not repeat bit 47.`;
+  if (w.end === "kernel") return `<b>This address is in the kernel's half.</b> A program may not use these entries, and they weren't recorded.`;
   if (w.end === "refused") return `<b>Page fault at the fourth read.</b> The slot isn't empty, but the lowest bit of its entry, <em>present</em>, is 0. This is ${named(m!)}, and the program gets a segmentation fault.`;
   if (w.end === "empty") {
-    const why = m?.name.startsWith("[vv") ? "The kernel lends every program a few pages here, and may have nothing to put in this one." : m ? `This address is in ${named(m)}, so the kernel would fill in the path and run the instruction again.` : underStack(w.va) ? "This address is just below the stack, so the kernel would let the stack grow down to it." : "The process never asked for this address, so it gets a segmentation fault.";
+    const why = m?.name.startsWith("[vv") ? "The kernel maps a few pages into every program here, and may have left this one empty." : m ? `This address is in ${named(m)}, so the kernel would fill in the missing entries and run the instruction again.` : underStack(w.va) ? "This address is just below the stack, so the kernel would let the stack grow down to it." : "The process has nothing mapped at this address, so it gets a segmentation fault.";
     return `<b>Page fault at the ${NTH[w.steps.length]} read.</b> ${why}`;
   }
-  const may = w.write ? "read and write it" : w.exec ? "read it and run it" : "read it, and nothing else";
-  // The entry forbids what the mapping allows: the kernel mends the entry on the first write.
-  if (!w.write && m!.perms[1] === "w") return `<b>Found in ${w.steps.length} reads,</b> at physical address <code>${hex(w.physical)}</code>. This is ${named(m!)}. The entry allows only reading. The program may write here too, so its first write would fault and get the page a frame of its own.`;
+  const may = w.write ? "read and write it" : w.exec ? "read it and run it" : "only read it";
+  // The entry forbids what the mapping allows: the kernel changes the entry on the first write.
+  if (!w.write && m!.perms[1] === "w") return `<b>Found in ${w.steps.length} reads,</b> at physical address <code>${hex(w.physical)}</code>. This is ${named(m!)}. The entry allows only reading. The program may write here too, so its first write would fault, and the kernel would give the page its own frame.`;
   return `<b>Found in ${w.steps.length} reads,</b> at physical address <code>${hex(w.physical)}</code>. This is ${named(m!)}. The program may ${may}.`;
 }
 

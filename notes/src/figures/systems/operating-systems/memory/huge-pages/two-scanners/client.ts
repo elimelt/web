@@ -1,4 +1,4 @@
-// Browser side: press a row to put one page in it that can't move, or take it out.
+// Browser side: press a row to put one immovable page in it, or take it out.
 
 import { define, part } from "#lib/figure.ts";
 import { USED } from "./model.ts";

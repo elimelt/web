@@ -1,10 +1,10 @@
-// Every fsync of a small program, while a neighbour copies 4 GB to the same disk. Recorded; the runs are those of ../lag.
+// Every fsync of a small program, while another program copies 4 GB to the same disk. Recorded; the runs are those of ../lag.
 import { runs } from "../lag/model.ts";
 
 const FROM = -4, TO = 34, LOW = 0.5, HIGH = 1000;
 export type Panel = "plain" | "limit" | "steady8" | "steady";
 export const PANELS: [Panel, string][] = [
-  ["plain", "Linux as it comes"],
+  ["plain", "default limits"],
   ["limit", "dirty limit of 256 MB"],
   ["steady8", "keep_up, 8 MB windows"],
   ["steady", "keep_up, 1 MB windows"],
@@ -32,10 +32,10 @@ function panel([kind, name]: [Panel, string]): string {
   return `<div class="panel"><p class="name">${name}</p>
 <div class="plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><rect x="${X(0).toFixed(1)}" y="0" width="${(X(r.safe) - X(0)).toFixed(1)}" height="100"/>${lines}<path class="dots" d="${dots}"/><path class="mid" d="M${X(0).toFixed(1)} ${Y(t.during).toFixed(1)}H${X(r.safe).toFixed(1)}"/></svg>
 <div class="scale" aria-hidden="true">${scale}</div></div>
-<p class="mid">typical ${Math.round(t.during)} ms, worst ${Math.round(t.worst)} ms</p></div>`;
+<p class="mid">median ${Math.round(t.during)} ms, worst ${Math.round(t.worst)} ms</p></div>`;
 }
 
 export function render(): string {
   return `<div class="panels">${PANELS.map(panel).join("")}</div>
-<p class="note">Each dot is one <code>fsync</code> of the small program. Grey: while the disk is busy with the copy. The line is the median.</p>`;
+<p class="note">Each dot is one <code>fsync</code> of the small program. The grey area is the time in which the disk was writing the copy. The line is the median.</p>`;
 }

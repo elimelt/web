@@ -1,5 +1,5 @@
 ---
-title: "Linux Memory Under Pressure, Part 7: Who Dies at the Limit"
+title: "Linux Memory Under Pressure, Part 7: Memory Limits and the OOM Killer"
 category: Operating Systems
 tags:
   - virtual-memory
@@ -10,7 +10,7 @@ date: 2026-12-29
 authors:
   - elimelt
 status: evergreen
-description: "Why a container at its memory limit can lose a process that did nothing, and why killing it may free nothing. Set three processes and see whom Linux 7.4 kills, then read limits, memory pressure and an OOM report with the same two counts."
+description: "What a cgroup memory limit counts, how the Linux 7.4 OOM killer scores processes, and why the two can disagree. Also memory.high, memory.low, memory.min, pressure stall information, and reading an OOM report."
 sources:
   - title: Linux 7.4 source, mm/oom_kill.c
     url: https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c
@@ -34,56 +34,52 @@ sources:
     type: experiment
 ---
 
-Three processes share a container with a memory limit of 256 MB. `job` writes files to `/dev/shm`, and the kernel kills `server`.
+A cgroup's memory limit covers every page that its processes bring into memory, including cached files and files in `/dev/shm`. At the limit, the kernel's *OOM killer* ("out of memory") compares processes by a different count: the pages that each has mapped. It may therefore kill a process that didn't fill the group, and the group may stay full afterwards.
 
-A moment later it kills `helper`, and at last `job`. Now every process is dead, and the container is still full. The machine had memory to spare all along.
+<span id="two-counts-of-the-same-memory"></span>
 
-This is Linux 7.4 working as designed. It keeps two counts of the same memory. One decides when somebody has to die, and the other decides who.
+## Charged memory and mapped memory
 
-## Two counts of the same memory
+A container's memory is limited through its *control group* (cgroup), which the kernel charges for each page. At the limit, the kernel first [reclaims](/systems/operating-systems/memory/reclaim) pages that it can read from a disk again. If that frees too little, the OOM killer by default kills the process whose [page tables](/systems/operating-systems/memory/paging) point to the most pages.
 
-As far as memory goes, a container is a *control group*, and the group is charged for every page that its processes bring in. When the charge reaches the limit, the kernel first [takes back](/systems/operating-systems/memory/reclaim) pages that it can read from a disk again. If that isn't enough, it calls its *OOM killer*, for "out of memory".
-
-The killer doesn't look at the charge. For each process of the group it counts the pages that are mapped, which means that the process's [page tables](/systems/operating-systems/memory/paging) point to them. The process with the highest count dies.
-
-Here are both counts at the moment when the limit is reached. Without touching a size, have `job` die first. Then find something it can ask for that gets nobody killed.
+In the figure, three processes share a group with a limit of 256 MB. `server` holds 100 MB of private memory, `helper` holds 40 MB, and `job` writes files to `/dev/shm`. When `job` has written 115 MB, the kernel kills `server`. As the writing continues it also kills `helper` and then `job`, and the group is still full afterwards.
 
 <TwoCounts id="counts" />
 
-`server` dies for being the largest, though it was `job` that filled the group. A file in `/dev/shm` lives in memory and belongs to no process. `job` has written 115 MB of them and has none of it mapped, so to the killer it is a process of half a megabyte.
+Files in `/dev/shm` are held in memory and belong to no process. `job` has none of them mapped, so its count is about 0.5 MB. With other settings, the result changes:
 
-An `oom_score_adj` of <Try on="counts" do="shm 100 0 40 0 400 0 0">400</Try> puts `job` on top. That helps less than it seems to. <Try on="counts" do="shm 100 0 40 0 400 0 1">The files outlive it</Try>, the group stays full, and when the next process asked for a page, the kernel killed `server` after all.
+- **`job` has an `oom_score_adj` of 400.** This adds to its score, and <Try on="counts" do="shm 100 0 40 0 400 0 0">`job` is killed first</Try>. <Try on="counts" do="shm 100 0 40 0 400 0 1">Its files remain charged</Try>, and in a test the kernel killed `server` as well at the next request for a page.
+- **`job` allocates private memory.** <Try on="counts" do="own 100 0 40 0 0 0 0">Both counts include it</Try>, and killing `job` frees it. A `server` with 120 MB is <Try on="counts" do="own 120 0 40 0 0 0 0">larger at the limit and killed first</Try>, because neither count records which process is growing.
+- **`job` reads files from a disk.** <Try on="counts" do="disk 100 0 40 0 0 0 0">No process is killed</Try>, because the kernel can drop those pages and read them again.
 
-<Try on="counts" do="own 100 0 40 0 0 0 0">Memory of its own</Try> is what the killer was made for: both counts see it, and a kill gives it back. Even then <Try on="counts" do="own 120 0 40 0 0 0 0">`server` dies first</Try> if it happens to be the larger one when the limit is reached. Neither count knows who has been growing.
+<span id="where-64-mb-show-up"></span>
 
-With <Try on="counts" do="disk 100 0 40 0 0 0 0">pages of files on disk</Try> nobody dies, because the kernel can drop such a page and read it again.
+## How each kind of memory is counted
 
-## Where 64 MB show up
-
-Two programs in different groups map the same file. Which group pays? For the table, a process alone in its group got 64 MB in ten ways, and was killed afterwards.
+In each row, a process alone in its group obtained 64 MB and was then killed.
 
 | 64 MB of | Charged to the group | Counted for the process | Still charged after the kill |
 | --- | ---: | ---: | ---: |
-| memory reserved and never touched | 0 | 0 | 0 |
-| its own memory | 64 | 64 | 0 |
+| memory allocated and never touched | 0 | 0 | 0 |
+| private memory | 64 | 64 | 0 |
 | the same after a `fork` | 64 | 64 for each of the two | 0 |
 | a file on disk, read | 64 | 0 | 64, can be dropped |
 | a file on disk, mapped | 64 | 64 | 64, can be dropped |
-| the same, but another group had read it | **0** | 64 | 0 |
+| the same, already read by another group | **0** | 64 | 0 |
 | a file in `/dev/shm`, written | 64 | **0** | **64** |
 | the same, mapped by two processes | 64 | 64 for each of the two | **64** |
 | data waiting in pipes | 64 | **0** | 0 |
 | page tables | 64 | 64 | 0 |
 
-A page is charged once, to the group whose process brought it in, and [stays there](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/cgroup-v2.rst) even when that process moves to another group. So the first reader of a shared file pays, and the second gets it for nothing.
+A page is charged once, to the group whose process brought it in, and [stays charged there](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/cgroup-v2.rst) even when that process moves to another group. If two groups use the same file, only the first to read it is charged. The OOM killer counts a shared page in full for every process that maps it.
 
-The killer counts a page in full for everyone who maps it. Ten database workers over one large shared buffer look ten times as big as they are.
+`memory.current` reports the charge. It includes file pages that can be dropped, so a group that reads many files is usually near its limit without being short of memory. In `memory.stat`, the memory that cannot be dropped is `anon` for private memory, `shmem` for files held in memory, and most of `kernel`.<Side>With swap, `anon` and `shmem` pages can be [moved out](/systems/operating-systems/memory/swap) as well.</Side>
 
-`memory.current` is the charge, and it includes files that can be dropped. A group that reads a lot is always near its limit, which is no sign of trouble. What can't be dropped is listed in `memory.stat`, as `anon` for the processes' own memory, `shmem` for files that live in memory, and most of `kernel`.<Side>With swap, `anon` and `shmem` can be [moved out](/systems/operating-systems/memory/swap) as well. None of the groups here had any.</Side>
+<span id="a-point-is-a-share-of-the-limit"></span>
 
-## A point is a share of the limit
+## The OOM score and `oom_score_adj`
 
-This is [the killer's count](https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c#L228), all of it:
+[A process's score](https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c#L228) is the sum of its resident pages, swapped pages and page tables, plus an adjustment:
 
 ```c
 points = get_mm_rss_sum(p->mm) +
@@ -94,116 +90,121 @@ adj *= totalpages / OOM_SCORE_ADJ_MAX;
 points += adj;
 ```
 
-Nothing in it asks how long a process has run or what it is worth. Your only say is `adj`, the `oom_score_adj` from −1000 to 1000, and `OOM_SCORE_ADJ_MAX` is 1000. If a group has run out, `totalpages` is its limit plus the swap it may use. If the machine has run out, it's all memory and swap.
+`adj` is `oom_score_adj`, which can be set from −1000 to 1000 (`OOM_SCORE_ADJ_MAX`). `totalpages` is the group's limit plus the swap it may use, or all memory and swap if the machine has run out.
 
-So one point of `oom_score_adj` is worth 0.25 MB in our group and 16 MB on a machine with 16 GB. Say `server` holds 100 MB, and `helper` holds 10 MB and has an `oom_score_adj` of 300. Who dies?
+One point of `oom_score_adj` therefore adds a thousandth of the limit: 0.25 MB in a group with 256 MB, and 16 MB on a machine with 16 GB. In one test, `server` held 100 MB, and `helper` held 10 MB with an `oom_score_adj` of 300. At the group's limit of 256 MB, the kernel killed `server`, with a score of 101 MB against 87. On a machine with 1.5 GB and no group limit, it killed `helper`, with a score of about 450 MB. `/proc/PID/oom_score` always refers to the whole machine, so it can rank a group's processes wrongly.
 
-In the group it's `server`, with 101 against 87. On a machine with 1.5 GB and no group limit it was `helper`, with about 450. `/proc/PID/oom_score` is always worked out for the machine, so inside a group it can point to the wrong process.
+A process at −1000 is never chosen. Kubernetes gives all processes of a container the same value, derived from its memory request, which affects the choice only when [the whole node runs out](/systems/kubernetes/resources-and-cgroups#two-judges-two-verdicts).
 
-A process at −1000 is never chosen. Kubernetes gives all processes of a container the same value, worked out from its memory request. Inside the container that changes nothing, and it matters when [the whole node runs out](/systems/kubernetes/resources-and-cgroups#two-judges-two-verdicts).
-
-A service that has lost one of its processes is often worse than one that is gone. With `memory.oom.group` set to 1, <Try on="counts" do="shm 100 0 40 0 0 1 0">one kill takes the whole group</Try>, and Kubernetes [sets it](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/kuberuntime_container_linux.go#L528) for every container unless it's told not to.
+If a service can't work after losing one process, `memory.oom.group` can be set to 1. <Try on="counts" do="shm 100 0 40 0 0 1 0">One kill then extends to the whole group</Try>. Kubernetes [sets it](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/kuberuntime_container_linux.go#L528) for every container by default.
 
 <details>
-<summary>When the kernel gives up on reclaim, and what follows the kill</summary>
+<summary>Reclaim retries before a kill, and how the memory is freed</summary>
 
-- A group's charge goes to the killer after [16 rounds of reclaim](https://github.com/torvalds/linux/blob/v7.4/mm/memcontrol.c#L2806) that freed nothing. For the whole machine it is 16 in a row, or fewer if freeing everything wouldn't be enough.
-- The kill is a `SIGKILL`, and the process gives up its memory by exiting. If it hasn't after [two seconds](https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c#L678), a kernel thread, the `oom_reaper`, takes away its private pages.
-- While a victim is exiting, nobody else is chosen. It stops counting as exiting [just before its last pages are given back](https://github.com/torvalds/linux/blob/v7.4/mm/mmap.c#L1318), so there is a gap. In 48 of 301 runs with more than one kill, most of them on 7.4, the next process died while up to 30 MB of the last one were still on their way back. Emulation probably makes the gap wider than it is on real hardware.
-- With nobody left who may be killed, a write fails, and a process that touches new memory [hangs in its page fault](/systems/operating-systems/memory/page-faults). If it's the whole machine that has run out, the kernel panics: `System is deadlocked on memory`.
+- A group's OOM kill follows [16 rounds of reclaim](https://github.com/torvalds/linux/blob/v7.4/mm/memcontrol.c#L2806) that freed nothing. For the whole machine the 16 have to be in a row, and there are fewer if freeing every reclaimable page wouldn't be enough.
+- The process receives `SIGKILL` and releases its memory by exiting. If it hasn't after [two seconds](https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c#L678), a kernel thread, the `oom_reaper`, frees its private pages.
+- The kernel chooses no other process while one is exiting. A process stops counting as exiting [just before its last pages are freed](https://github.com/torvalds/linux/blob/v7.4/mm/mmap.c#L1318). In 48 of 301 runs with more than one kill, most of them on 7.4, the next process was killed while up to 30 MB of the previous one were still being freed. Emulation probably lengthens this gap.
+- If no process may be killed, a write fails, and a process that touches new memory [hangs in its page fault](/systems/operating-systems/memory/page-faults). If the whole machine has run out, the kernel panics with `System is deadlocked on memory`.
 
 </details>
 
-## What each limit does
+<span id="what-each-limit-does"></span>
 
-`memory.max` is the limit that kills, and `memory.high` is one that slows down. Here is each set to 128 MB, for a program that wants 200 MB of its own:
+## `memory.max`, `memory.high`, `memory.low` and `memory.min`
+
+At `memory.max` the kernel kills a process if reclaim isn't enough. Above `memory.high` it only slows processes down, as with this program that allocates 200 MB of private memory:
 
 | Set to 128 MB | After 5 s | After a minute |
 | --- | --- | --- |
 | `memory.max` | killed at 127 MB | |
 | `memory.high` | has 136 MB | has 149 MB, still running |
 
-Above `memory.high` a program has to [sleep](https://github.com/torvalds/linux/blob/v7.4/mm/memcontrol.c#L2582) for every 256 KB it takes, longer the further it is over, up to two seconds. No one is ever killed for it. After that minute the group's `memory.pressure` said that 94% of the last ten seconds had been spent waiting:
+`memory.high` makes a process [sleep](https://github.com/torvalds/linux/blob/v7.4/mm/memcontrol.c#L2582) for every 256 KB that it allocates, for up to two seconds as the excess grows. No process is killed for exceeding it. After the minute, the group's `memory.pressure` showed that 94% of the last ten seconds had been spent waiting:
 
 ```text
 some avg10=93.99 avg60=59.72 avg300=17.70 total=60073506
 full avg10=93.99 avg60=59.72 avg300=17.70 total=60073506
 ```
 
-Two more files, `memory.low` and `memory.min`, protect a group from its neighbours. Two groups share a parent with a limit of 256 MB. The first holds 104 MB of files that it has read, and is idle. Then the second asks for 300 MB. How much does the first one keep?
+`memory.low` and `memory.min` protect a group's memory from being reclaimed for its neighbours. In a test, two groups shared a parent with a limit of 256 MB. The first was idle, with 104 MB of file pages in memory, when the second requested 300 MB. The first kept:
 
-| The second takes | No protection | `memory.low` = 100 MB | `memory.min` = 100 MB |
+| The second requests | No protection | `memory.low` = 100 MB | `memory.min` = 100 MB |
 | --- | --- | --- | --- |
-| files | 6 MB | 104 MB | 104 MB |
-| memory of its own | 0 MB, and the second is killed at 255 MB | 0 MB, and the second is killed at 255 MB | 99 MB, and the second is killed at 155 MB |
+| file pages | 6 MB | 104 MB | 104 MB |
+| private memory | 0 MB; the second is killed at 255 MB | 0 MB; the second is killed at 255 MB | 99 MB; the second is killed at 155 MB |
 
-What `memory.low` covers is taken last. What `memory.min` covers is never taken, and the kernel would rather kill.<Side>Set on the group alone, both work against its siblings, when their parent is at its limit. If memory runs short higher up, a group is protected [no better than its parent is](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/cgroup-v2.rst), and a parent without a value of its own has no protection to pass on.</Side>
+Memory covered by `memory.low` is reclaimed only when nothing else is left, and memory covered by `memory.min` never.<Side>Set on one group, both protect it from its siblings when their parent is at its limit. If memory runs short higher up, a group is protected [no better than its parent](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/cgroup-v2.rst), and a parent without a value of its own passes on no protection.</Side>
 
-## Memory stays flat, time doesn't
+<span id="memory-stays-flat-time-doesnt"></span>
 
-A graph of memory gives no warning of any of this. Here a program looks up random pages in a file, in a group with a limit of 128 MB. The part of the file that it uses grows from 60 to 180 MB in a minute.
+## Pressure stall information
+
+The charge doesn't show whether a group is short of memory. In the figure, a program looks up random pages of a file under a limit of 128 MB. The part of the file that it uses grows from 60 to 180 MB in a minute.
 
 <TimeLost />
 
-The group is at its limit from the start, since pages of the file that were read earlier fill all the room that is left. What changes at 128 MB is that the program begins to wait for pages it had a moment ago.
+The charge is at the limit from the start, because pages read earlier fill the remaining room. Once the part in use exceeds 128 MB, the program waits for recently dropped pages. The time lost rises from almost zero to about 40%, and lookups per second fall to about a third.
 
-That waiting is what *pressure stall information* adds up, in `memory.pressure` for each group and in `/proc/pressure/memory` for the machine.
+*Pressure stall information* (PSI) measures this waiting, in `memory.pressure` for each group and in `/proc/pressure/memory` for the machine. Time counts as lost while a task reclaims memory for its own request, sleeps above `memory.high`, or waits for a page that was [in active use](/systems/operating-systems/memory/reclaim#deactivation-and-refaults) when it was reclaimed.
 
-Time counts as lost while a task frees memory for its own request, sleeps above `memory.high`, or waits for a page that was [in active use](/systems/operating-systems/memory/reclaim#when-the-work-moves-on) when reclaim dropped it. Reading a page for the first time doesn't count, however slow the disk is. That goes to `io.pressure`.<Side>This is why the middle line comes down again on the right. More and more of the pages that the program waits for had been dropped before they were ever in active use, and those waits count as disk waits. `io.pressure` rose from 8% to about 45% over the same minute.</Side>
+Reading a page for the first time counts in `io.pressure` instead.<Side>The lost time falls again on the right of the figure because more of the pages were dropped before they were in active use. `io.pressure` rose from 8% to about 45% over the minute.</Side>
 
-`total` is in microseconds, and the averages are percentages of the last 10, 60 and 300 seconds. `some` says that a task was waiting, and `full` that nobody got on with anything. Here a program that only calculates runs beside the one that waits:
+`some` is the share of time in which at least one task was waiting, and `full` the share in which tasks waited and none ran. The averages cover the last 10, 60 and 300 seconds, and `total` is in microseconds. In the table, the program from the figure runs alone or beside one that only computes:
 
 | | `some` | `full` |
 | --- | ---: | ---: |
-| the waiting program alone | 36% | 36% |
-| with the calculating one on the same CPU | 41% | 5% |
-| with it on another CPU | 19% | 19% |
+| alone | 36% | 36% |
+| both programs on the same CPU | 41% | 5% |
+| each on its own CPU | 19% | 19% |
 
-On one CPU the two numbers part. Somebody is waiting two fifths of the time, and meanwhile the CPU nearly always has the other program to run.
+On one CPU, `full` is low because the second program can nearly always run while the first one waits. With a CPU each, both values are about halved, because the kernel [computes them for each CPU and averages](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/psi.c#L62).
 
-With a CPU each, both say 19%, about half of what they said for the first program alone. The kernel [works them out for each CPU and averages](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/psi.c#L62), so both numbers are the share of the group's working capacity that was lost.
+<span id="killing-before-the-kernel-does"></span>
 
-## Killing before the kernel does
+## Killing on memory pressure, before the limit
 
-The kernel chooses by size because it knows nothing better. You do know which of your programs can be started again, and the kernel can wake you when time is being lost:
+The OOM killer has no information about which programs are safe to restart. A user-space program can choose instead, when the kernel notifies it that PSI has crossed a threshold:
 
-<Listing id="guard" file="limits-and-oom-experiments/guard.c" lines="8-21" name="guard.c, as it ran" />
+<Listing id="guard" file="limits-and-oom-experiments/guard.c" lines="8-21" name="guard.c" />
 
-<Try on="guard" do="10">The string</Try> asks for a wake-up when tasks in the parent group have lost 100 ms within a second, and <Try on="guard" do="18-20">the last lines</Try> kill one child group, the one with `job` in it. In the other are `server` and its 100 MB. `job` writes 10 MB a second to `/dev/shm`. Five runs of each:
+<Try on="guard" do="10">The string</Try> requests a notification when tasks in the parent group lose 100 ms within one second. <Try on="guard" do="18-20">The last lines</Try> kill a child group. In the test, that group contains `job`, which writes 10 MB a second to `/dev/shm`. `server`, with 100 MB, is in another child group. Each configuration ran five times, with the same result:
 
-| The parent, limited to 256 MB | `job` got | Who died |
+| The parent, limited to 256 MB | `job` had written | Killed |
 | --- | ---: | --- |
-| only has the limit | 168 MB and still writing | `server`, by the kernel |
+| only has the limit | 168 MB, and continued | `server`, by the kernel |
 | also has `memory.high` = 224 MB | 127 MB | `job`, by the guard |
-| only the limit, but `server` also keeps rereading 40 MB of files | 118 MB | `job`, by the guard |
+| only has the limit, and `server` keeps rereading 40 MB of files | 118 MB | `job`, by the guard |
 
-In the first row the guard was running too, and slept through it. Memory that can't be dropped fills up without anyone waiting, and all that was lost before the kill was less than 20 ms. There has to be something that slows down first: file pages in use, swap, or `memory.high`. That is what `memory.high` is for.
+In the first configuration the guard was never notified, because less than 20 ms were lost before the kill. A PSI threshold works only if tasks have to wait before the limit is reached, because of file pages in active use, swap, or `memory.high`.
 
-`systemd-oomd` does the same job from the averages, for the groups it is told to watch. It [acts](https://github.com/systemd/systemd/blob/v258/man/oomd.conf.xml) when `full` has stayed above 60% for 30 seconds, and kills the group below with the most reclaim going on.
+`systemd-oomd` does the same for the groups that it is configured to watch. By default it [acts](https://github.com/systemd/systemd/blob/v258/man/oomd.conf.xml) when the `full` average has stayed above 60% for 30 seconds, and kills the descendant group with the most reclaim activity.
 
-## Read the report from the bottom
+<span id="read-the-report-from-the-bottom"></span>
 
-Here is the kernel's report on the first death at the top, shortened. Which lines show that killing `server` won't solve the problem?
+## Reading an OOM report
+
+This is the kernel's report, shortened, on the kill of `server` in the first figure:
 
 <Listing id="report" file="limits-and-oom-experiments/report.txt" name="report.txt" />
 
-The end says <Try on="report" do="23-25">who died</Try> and, above it, <Try on="report" do="21-22">whose limit it was</Try>. `CONSTRAINT_MEMCG` is a group, named by `oom_memcg`. If the machine had run out, it would say `CONSTRAINT_NONE` and `global_oom`, and in place of the group's counters there would be [the free lists of each zone](/systems/operating-systems/memory/page-frames).
+- <Try on="report" do="23-25">The last lines</Try> name the process that was killed.
+- <Try on="report" do="21-22">`CONSTRAINT_MEMCG`</Try> means that a group, `oom_memcg`, reached its limit. For the whole machine, the report says `CONSTRAINT_NONE` and `global_oom`, and lists [the free blocks of each zone](/systems/operating-systems/memory/page-frames) in place of the group's counters.
+- <Try on="report" do="16-20">The task table</Try> holds the OOM killer's counts, in pages of 4 KB. The `rss` column adds up to 36,180 pages, or 141 MB.
+- <Try on="report" do="4">The usage</Try> is the charge, 256 MB. The other 115 MB belong to no process, so no kill can free them. <Try on="report" do="11">`shmem`</Try> identifies them as files held in memory, and <Try on="report" do="13-14">no file pages</Try> were left to drop.
 
-The table is the killer's count, <Try on="report" do="16-20">in pages of 4 KB</Try>. Add up `rss`: 36,180 pages are 141 MB. The group is <Try on="report" do="4">charged for 256</Try>. The other 115 MB belong to no process, so no kill can bring them back, and <Try on="report" do="11">`shmem`</Try> says what they are. <Try on="report" do="13-14">No file pages</Try> were left to drop.
+If the sum of `rss` is close to the charge, the programs are too large for the limit, or one of them leaks. If it is far above the charge, they share memory.
 
-If the sum comes close to the charge, the programs themselves are too big for the limit, or one of them leaks. If it's far above, they share memory.
-
-The first line says least, though it's the one people search for. It names the process that asked for a page when none was left. This time that was the one that had filled the group, but it could have been any of them.
+The first line names the process that requested a page when none was left, which need not be the one that filled the group.
 
 <details>
 <summary>How this was recorded</summary>
 
-Kills were only ever provoked in virtual machines, Linux 7.4 and 6.18 under emulation with 2 CPUs, 1 to 1.5 GB of memory, version 2 groups and no swap. Their clocks are rough, so the page uses their megabytes, counts and orders, and times only where a sleep or a steady rate sets them. [Scripts and programs](limits-and-oom-experiments/README.txt) are all there.
+[Kills](limits-and-oom-experiments/README.txt) were only provoked in virtual machines: Linux 7.4 and 6.18 under emulation, with 2 CPUs, 1 to 1.5 GB of memory, version 2 groups and no swap. Their clocks are inaccurate, so times are used only where a sleep or a steady rate sets them.
 
-- **The first figure** computes [the kernel's rules](https://github.com/elimelt/web/blob/main/notes/src/figures/systems/operating-systems/memory/limits-and-oom/two-counts/model.ts). Random settings of its controls were also given to the real kernels, 658 runs, of which 209 on 6.18. The model names the same victims in the same order in [all but one](limits-and-oom-experiments/results/victims.tsv). There `server` and `helper` held the same amount, and a page more or less decides.
-- **64 MB in ten ways**: three runs each on both kernels. The table leaves out [up to 1.5 MB](limits-and-oom-experiments/results/kinds.txt) of the program itself, its page tables and the kernel's own records.
-- **The four limits** and **the guard**: three runs on 7.4 with one on 6.18, and five on 7.4, with [the same](limits-and-oom-experiments/results/levels.txt) [outcome](limits-and-oom-experiments/results/guard.txt) in each.
-- **Time lost** comes from a virtual machine without emulation, 4 vCPUs and Linux 6.18, on a fast disk, with nothing else heavy running. The figure shows three runs of a minute, and `some` and `full` are [medians of three](limits-and-oom-experiments/results/beside.txt). The limit came from a version 1 group, the only kind that machine has, and the pressure from a version 2 group with the same programs in it.
+- **The first figure** computes [the kernel's rules](https://github.com/elimelt/web/blob/main/notes/src/figures/systems/operating-systems/memory/limits-and-oom/two-counts/model.ts). Random settings of its controls were also given to the real kernels, 658 runs, of which 209 on 6.18. The model gives the same kills in the same order in [all but one](limits-and-oom-experiments/results/victims.tsv). There `server` and `helper` held the same amount, and a difference of about a page decided.
+- **64 MB in ten ways**: three runs each on both kernels, leaving out [up to 1.5 MB](limits-and-oom-experiments/results/kinds.txt) for the program itself, its page tables and the kernel's records.
+- **The four limits**: three runs on 7.4 and one on 6.18, all with [the same outcome](limits-and-oom-experiments/results/levels.txt). **The guard**: [five runs](limits-and-oom-experiments/results/guard.txt) on 7.4.
+- **Time lost**: a virtual machine without emulation, with 4 vCPUs, Linux 6.18, a fast disk and no other heavy load. The figure shows three runs of a minute, and `some` and `full` are [medians of three](limits-and-oom-experiments/results/beside.txt). The limit came from a version 1 group, the only kind that machine has, and the pressure from a version 2 group with the same programs in it.
 - **Not measured**: swap, more than one memory node, and a kill outside emulation.
 
 </details>
