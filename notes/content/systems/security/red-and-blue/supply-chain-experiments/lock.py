@@ -1,4 +1,4 @@
-"""A toy lock file: remember a package by the hash of its files."""
+"""A toy lock file: identify a package by the hash of its files."""
 import hashlib
 
 

@@ -1,4 +1,4 @@
-// Browser side: a radio, or a phrase in the text, chooses where the change is made.
+// Browser side: a radio button, or a link in the text, selects where the file is changed.
 import { define, enable, part } from "#lib/figure.ts";
 import { STORY, isPlace, type Place } from "./model.ts";
 import { rows } from "./render.ts";
