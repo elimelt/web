@@ -11,7 +11,7 @@ export const verdict = (seen: number, message: number, keys: number[]): string =
 
 export function summary(seen: number, keys: number[]): string {
   const left = WORDS.filter((_, m) => explains(m, seen, keys).length > 0).length;
-  return left === 4 ? `After ${WORDS[seen]} every message is as likely as before.` : `After ${WORDS[seen]} only ${left} of the 4 messages ${left === 1 ? "is" : "are"} possible.`;
+  return left === 4 ? `Given cipher ${WORDS[seen]}, every message is as likely as before.` : `Given cipher ${WORDS[seen]}, only ${left} of the 4 messages ${left === 1 ? "is" : "are"} possible.`;
 }
 
 export function render(): string {
