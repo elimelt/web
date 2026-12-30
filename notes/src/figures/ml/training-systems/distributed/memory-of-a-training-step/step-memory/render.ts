@@ -52,7 +52,7 @@ export function when(s: State): string {
   return p.x < 0.4 ? "as the backward pass begins" : "as the backward pass ends";
 }
 
-export const says = (s: State): string => `With batch ${s.batch} the step is fullest <b>${when(s)}</b>: ${mib(peak(s).total)} MiB.`;
+export const says = (s: State): string => `With batch ${s.batch} memory peaks <b>${when(s)}</b>, at ${mib(peak(s).total)} MiB.`;
 
 export function aliveHtml(s: State): string {
   const p = peak(s);
@@ -80,6 +80,6 @@ export function render(): string {
 ${[FORWARD_ENDS, UPDATE_STARTS].map((x) => `<span class="sm-edge" style="left:${pct(x)};bottom:${pct(FLOOR / TOP)}"></span>`).join("")}
 <div class="sm-marks" data-part="marks">${marksHtml(s, [s.batch])}</div><div class="sm-marks sm-all">${marksHtml(s, BATCHES)}</div></div>
 <div class="sm-bands">${bands.map(([name, from, to]) => `<span style="width:${pct(to - from)}">${name}</span>`).join("")}</div>
-<p class="sm-key">In memory at the fullest moment, in MiB</p>
+<p class="sm-key">In memory at the peak, in MiB</p>
 <ul class="sm-alive" data-part="alive">${aliveHtml(s)}</ul>`;
 }

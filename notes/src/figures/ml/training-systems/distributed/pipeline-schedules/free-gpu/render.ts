@@ -1,10 +1,10 @@
-// Markup for the free GPU puzzle: 1F1B above, the reader's rule below, on one
+// Markup for the free GPU figure: 1F1B above, a priority order below, on one
 // scale, with the earliest possible end as a line behind both. On a phone only
 // the first and the last microbatch keep their numbers, and weight gradients none.
 
 import { FLOOR, GPUS, MICROBATCHES, byRule, idle, oneForwardOneBackward, zbH1, type Job, type Run } from "./model.ts";
 
-export const START = { order: "IWF", limit: 8 };
+export const START = { order: "IFW", limit: 8 };
 export const LIMITS = [4, 5, 6, 7, 8];
 /** One scale for every state: 1F1B is the longest. */
 const SPAN = oneForwardOneBackward().end;
@@ -26,7 +26,7 @@ export function rowsHtml(run: Run): string {
 }
 
 export const scoreHtml = (run: Run): string =>
-  `<b>Done at ${run.end}.</b> Idle ${Math.round(idle(run) * 100)}%. GPUs 1 to 4 hold up to ${run.held.join(", ")} microbatches.`;
+  `<b>Ends at ${run.end}.</b> Idle ${Math.round(idle(run) * 100)}%. GPUs 1 to 4 hold at most ${run.held.join(", ")} microbatches.`;
 
 const select = (name: string, options: [string, string][], chosen: string, label: string): string =>
   `<select name="${name}" aria-label="${label}" disabled>${options.map(([v, text]) => `<option value="${v}"${v === chosen ? " selected" : ""}>${text}</option>`).join("")}</select>`;
@@ -45,8 +45,8 @@ export function render(): string {
   return `<p class="fg-key">${key}</p>
 <p class="fg-head"><strong>1F1B</strong> <span>${scoreHtml(base)}</span></p>
 <div class="fg-rows">${rowsHtml(base)}</div>
-<p class="fg-rule" data-part="rule">A free GPU prefers ${choice(0)}, then ${choice(1)}, then ${choice(2)}, and holds at most ${select("limit", LIMITS.map((n) => [String(n), String(n)]), String(START.limit), "most microbatches held")}.</p>
-<p class="fg-head"><strong data-part="name">Your rule</strong> <span data-part="score" aria-live="polite">${scoreHtml(run)}</span></p>
+<p class="fg-rule" data-part="rule">Priority of a free GPU: ${choice(0)}, then ${choice(1)}, then ${choice(2)}, holding at most ${select("limit", LIMITS.map((n) => [String(n), String(n)]), String(START.limit), "most microbatches held")} microbatches.</p>
+<p class="fg-head"><strong data-part="name">Split backward pass</strong> <span data-part="score" aria-live="polite">${scoreHtml(run)}</span></p>
 <div class="fg-rows" data-part="rows">${rowsHtml(run)}</div>
-<p class="fg-foot">The line at ${FLOOR}: with one stage on each GPU, no schedule is done sooner.</p>`;
+<p class="fg-foot">The line at ${FLOOR} marks the shortest possible step with one stage on each GPU.</p>`;
 }

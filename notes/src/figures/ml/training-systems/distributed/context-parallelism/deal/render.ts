@@ -1,7 +1,7 @@
 // Markup for the triangle of work: rows are tokens, each as long as the text
-// it looks back at, in the colour of the GPU that holds it.
+// it attends to, in the colour of the GPU that holds it.
 
-import { GPUS, QUARTERS, S, SLICE, dealt, outcome, ownersOf, type Deal, type Outcome } from "./model.ts";
+import { FAIR, GPUS, S, SLICE, dealt, outcome, ownersOf, type Deal, type Outcome } from "./model.ts";
 
 /** Bars are drawn against a fair share, on one scale in both figures: no deal reaches twice a share. */
 export const WIDEST = 2;
@@ -9,10 +9,10 @@ const pct = (x: number): string => `${+(x * 100).toFixed(2)}%`;
 
 export const START = 40;
 export const DEALS: [Deal, string][] = [
-  ["quarters", "quarters"],
-  ["ends", "first with last"],
-  ["docs", "first with last in each document"],
-  ["cards", "token by token, like cards"],
+  ["quarters", "contiguous quarters"],
+  ["ends", "zigzag"],
+  ["docs", "zigzag within each document"],
+  ["cards", "token by token"],
 ];
 
 export function triangle(o: Outcome, boundary = S): string {
@@ -34,7 +34,7 @@ export function rowLabels(o: Outcome): string {
 }
 
 export const sliceLabel = (slices: string, i: number, held: number | null): string =>
-  `Tokens ${i * SLICE + 1} to ${(i + 1) * SLICE}, on GPU ${slices[i]}. ${held === null ? "Choose, then choose another to trade." : held === i ? "Chosen." : `Trade with tokens ${held * SLICE + 1} to ${(held + 1) * SLICE}.`}`;
+  `Tokens ${i * SLICE + 1} to ${(i + 1) * SLICE}, on GPU ${slices[i]}. ${held === null ? "Select this slice and another to exchange their GPUs." : held === i ? "Selected." : `Exchange with tokens ${held * SLICE + 1} to ${(held + 1) * SLICE}.`}`;
 
 export function sliceButtons(slices: string): string {
   return [...slices]
@@ -53,25 +53,25 @@ export function bars(o: Outcome): string {
 }
 
 export function verdict(o: Outcome): string {
-  if (o.slowdown < 1.005) return `<b>1.00</b> Nobody waits.`;
-  return `<b>${o.slowdown.toFixed(2)}</b> times as long as a fair split. The others wait for ${GPUS[o.busiest]}.`;
+  if (o.slowdown < 1.005) return `<b>1.00</b> Equal work on all GPUs.`;
+  return `<b>${o.slowdown.toFixed(2)}</b> times as long as an equal split. GPU ${GPUS[o.busiest]} has the most work.`;
 }
 
 export const docsLabel = (b: number): string => (b === 0 || b === S ? `one document of ${S} tokens` : `documents of ${b} and ${S - b} tokens`);
 
 export function render(docs: boolean): string {
   const boundary = docs ? START : S;
-  const o = outcome(docs ? dealt("ends", boundary) : ownersOf(QUARTERS), boundary);
-  const labels = docs ? rowLabels(o) : sliceButtons(QUARTERS);
+  const o = outcome(docs ? dealt("ends", boundary) : ownersOf(FAIR), boundary);
+  const labels = docs ? rowLabels(o) : sliceButtons(FAIR);
   const slider = docs
     ? `<label class="cp-slide"><span data-part="where">${docsLabel(boundary)}</span><input type="range" name="boundary" min="0" max="${S}" step="${SLICE}" value="${boundary}" disabled aria-label="Where the second document begins" aria-valuetext="${docsLabel(boundary)}"></label>`
     : "";
   const choice = docs
-    ? `<fieldset class="cp-deals"><legend>Deal</legend>${DEALS.map(([k, words]) => `<label><input type="radio" name="deal" value="${k}"${k === "ends" ? " checked" : ""} disabled> ${words}</label>`).join("")}</fieldset>`
+    ? `<fieldset class="cp-deals"><legend>Assignment</legend>${DEALS.map(([k, words]) => `<label><input type="radio" name="deal" value="${k}"${k === "ends" ? " checked" : ""} disabled> ${words}</label>`).join("")}</fieldset>`
     : "";
-  return `<div class="cp-left"><p class="cp-axis">each token (down) and what it looks at (across)</p>
+  return `<div class="cp-left"><p class="cp-axis">each token (down) and the tokens it attends to (across)</p>
 <div class="cp-tri"><div class="cp-labels" data-part="labels">${labels}</div><div class="cp-draw" data-part="draw">${triangle(o, boundary)}</div>${slider}</div></div>
-<div class="cp-right">${choice}<p class="cp-axis">work of each GPU, 1 = a fair share</p><div data-part="bars">${bars(o)}</div>
+<div class="cp-right">${choice}<p class="cp-axis">work of each GPU, 1 = an equal share</p><div data-part="bars">${bars(o)}</div>
 <p class="cp-verdict" data-part="verdict" aria-live="polite">${verdict(o)}</p></div>`;
 }
 

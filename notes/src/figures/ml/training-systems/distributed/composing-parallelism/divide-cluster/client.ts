@@ -3,12 +3,12 @@
 
 import { count } from "#lib/format.ts";
 import { define, part } from "#lib/figure.ts";
-import { START, allowed, divide, type Division, type Factor, type Factors } from "./division.ts";
+import { LLAMA, SHORT, allowed, divide, type Division, type Factor, type Factors } from "./division.ts";
 import { ROWS, canGo, countHtml, memoryHtml, stepHtml, triesHtml } from "./render.ts";
 
 define("divide-cluster", (root) => {
-  let now: Division = divide(START);
-  let tries: Division[] = [];
+  let now: Division = divide(LLAMA);
+  let tries: Division[] = [divide(SHORT)];
   const same = (a: Factors, b: Factors) => a.t === b.t && a.c === b.c && a.p === b.p;
 
   const draw = () => {

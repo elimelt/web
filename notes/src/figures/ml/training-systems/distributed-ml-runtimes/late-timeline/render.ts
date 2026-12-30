@@ -35,7 +35,7 @@ export function lanesHtml(s: State, p: Picture, focus = "1:2", live = false): st
 
 export function scoreHtml(p: Picture): string {
   const waited = Math.round(p.waited * 100);
-  return `<b>${p.arrived}</b> gradients applied. Workers waited <b>${waited}%</b> of the time. ${p.latest ? `The latest gradient was <b>${p.latest}</b> updates late.` : "None was late."}`;
+  return `<b>${p.arrived}</b> gradients applied. Workers waited <b>${waited}%</b> of the time. ${p.latest ? `The largest delay was <b>${p.latest}</b> updates.` : "No gradient was late."}`;
 }
 
 const boundName = (b: number): string => (b === 0 ? "0" : Number.isFinite(b) ? `${b}` : "no limit");
@@ -48,5 +48,5 @@ export function render(s: State = START): string {
 <div class="lt-lanes" data-part="lanes">${lanesHtml(s, p)}</div>
 <div class="lt-axis" aria-hidden="true"><span>worker</span><span>time</span></div>
 <p class="lt-score" data-part="score" aria-live="polite">${scoreHtml(p)}</p>
-<p class="lt-key">A simulation with made-up step lengths. The number in a block is how many updates late its gradient arrived; blocks cut off at the end have none. Drag a block to stretch it, or press it to make it ${STALL} times as long. A thick lower edge marks a stretched block.</p>`;
+<p class="lt-key">A simulation with made-up step lengths. The number in a block is how many updates late its gradient arrived; blocks cut off at the end have none. Drag a block to stretch it, or press it to switch between its normal length and ${STALL} times that. A thick lower edge marks a stretched block.</p>`;
 }

@@ -13,7 +13,7 @@ define("free-gpu", (root) => {
     const byHand = state === "ZB-H1";
     part(root, "rows").innerHTML = rowsHtml(run);
     part(root, "score").innerHTML = scoreHtml(run);
-    part(root, "name").textContent = byHand ? "ZB-H1, planned in advance" : "Your rule";
+    part(root, "name").textContent = byHand ? "ZB-H1, planned in advance" : "Split backward pass";
     part(root, "rule").classList.toggle("fg-unused", byHand);
   };
   const byRule = () => {

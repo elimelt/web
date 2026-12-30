@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "At which moment a training step needs the most memory, why a smaller batch can fail to help, and what does. One step is recorded tensor by tensor at eight batch sizes, and the sizes are then used to fit Llama 3 8B onto 80 GB GPUs."
+description: "When the memory of a training step peaks, what autograd saves in each layer, and how fused Adam and activation checkpointing lower the peak. Includes memory totals for training Llama 3 8B on 80 GB GPUs."
 sources:
   - title: "Korthikanti et al. (2022), Reducing Activation Recomputation in Large Transformer Models"
     url: https://arxiv.org/abs/2205.05198
@@ -46,65 +46,75 @@ sources:
     type: documentation
 ---
 
-A training job dies out of memory. You halve the batch, and it dies again, asking for exactly as many bytes. At this size, the fullest moment of a step is the optimizer's update, long after the last intermediate result has been freed.
+Below a certain batch size, a smaller batch no longer lowers the peak memory of a training step. With PyTorch's default Adam, the peak is then in the optimizer's update, after the intermediate results that grow with the batch have been freed.
 
-Here is one step of a small Llama-style model with 22 million weights, recorded operation by operation. Halve its batch of 4, then raise it until the peak moves.
+The figure shows one recorded step of a small Llama-style model with 22 million weights. With a batch of 4 sequences, memory peaks at 420.1&nbsp;MiB during the update. With <Try on="step" do="16">a batch of 16</Try>, it peaks at 487.2&nbsp;MiB as the backward pass begins.
 
 <StepMemory id="step" />
 
-The axis counts operations, not seconds, and the update's few are spread out so that they can be seen. The drop at the start is the previous step's gradients being cleared.
+The axis counts operations, with the update widened. The drop at the start is the previous step's gradients being cleared.
 
-## The update doesn't depend on the batch
+<span id="the-update-doesnt-depend-on-the-batch"></span>
 
-The grey floor never changes. It holds the weights and Adam's *moments*, [[math/optimization/numerical-optimization#Divide by the curvature|two running averages]] that the optimizer keeps for every weight. Everything else is there for part of the step.
+## The two possible peaks
 
-The forward pass saves intermediate results, called *activations*, because the backward pass will need them to compute gradients. The backward pass then goes through the layers from last to first. In each one it frees what that layer saved and leaves the layer's gradients behind. By the time the optimizer runs, the activations are gone and all the gradients are there.
+The weights and Adam's *moments*, [[math/optimization/numerical-optimization#Feature scaling and Adam|two running averages]] for every weight, stay in memory for the whole step. The rest changes during it:
 
-So the two are at their fullest at different moments, and memory has to cover the worse of them. With $S$ for weights and moments, $A$ for activations, $G$ for gradients and $T$ for temporaries:
+1. The forward pass saves intermediate results, called *activations*.
+2. The backward pass goes through the layers from last to first, freeing each layer's activations and adding its gradients.
+3. The optimizer runs when all gradients are present and no activations are left.
+
+With $S$ for weights and moments, $A$ for activations, $G$ for gradients, and $T_\text{loss}$ and $T_\text{update}$ for the temporaries of the loss and the update:
 
 $$
 \text{peak} = S + \max(A + T_\text{loss},\; G + T_\text{update})
 $$
 
-Only the first of the two grows with the batch. Up to 8 sequences the second is larger, and the peak stays at 420.1&nbsp;MiB. From 12 sequences on the first is larger, and each one more adds 12.6&nbsp;MiB.
+Only the first term of the maximum grows with the batch. In the recorded model the second is larger up to 8 sequences of 64 tokens. From 12 on the first is larger, and each additional sequence adds 12.6&nbsp;MiB.
 
-If the update sets the peak, make the update smaller. By default PyTorch's Adam on a GPU handles all the weights at once, and its temporaries take as much room as the weights do. With `fused=True` it works <Try on="step" do="4 fused">in place</Try>, and the peak falls to 336.6&nbsp;MiB. At <Try on="step" do="16 fused">batch 16</Try> the same change saves nothing, because the update isn't where the step is fullest.
+The two are equal at 682 tokens in this model, and at about 4,630 in Llama 3 8B if the update works in place and the gradients are 32-bit and cleared after every step. One sequence of 8,192 tokens is above that, so its peak is set by the activations.
 
-Adam creates its moments during the first update, so a batch that fits in the first forward and backward pass can still fail one step later. If you add up the gradients of several *microbatches*, pieces of one batch, before a single update, activations come on top of gradients, and the batch matters at almost any size.
+## Memory used by the update
 
-The small model changes sides at 682 tokens. Llama 3 8B does so at about 4,630, if the update works in place and the gradients are 32-bit and cleared after every step. One sequence of 8,192 tokens is past that, so there the activations decide.
+By default, PyTorch's Adam on a GPU updates all weights at once, with temporaries as large as the weights. With `fused=True` it updates them <Try on="step" do="4 fused">in place</Try>, and the peak at batch 4 falls to 336.6&nbsp;MiB. At <Try on="step" do="16 fused">batch 16</Try> the peak is in the backward pass and stays the same.
 
-## What a layer leaves behind
+Adam allocates its moments during the first update. A batch that fits in the first forward and backward pass can still run out of memory one step later.
 
-An operation saves whatever its derivative reads. The derivative of $a \cdot b$ with respect to $a$ is $b$, so a product saves both factors. A matrix product with the weights saves its input. An addition saves nothing.
+If the gradients of several *microbatches*, pieces of one batch, are summed before a single update, the activations of one microbatch are in memory together with the gradients of the earlier ones. The peak then depends on the microbatch at almost any size.
 
-PyTorch can pass every tensor that autograd saves through a hook. This function adds up their sizes by operation; `model.LABEL` names the one that is running.
+<span id="what-a-layer-leaves-behind"></span>
+
+## Activations saved by one layer
+
+An operation saves the tensors that its derivative reads. The derivative of $a \cdot b$ with respect to $a$ is $b$, so a product saves both factors. A matrix product with the weights saves its input. An addition saves nothing.
+
+This function uses a PyTorch hook to add up their sizes by operation; `model.LABEL` names the one that is running.
 
 <Listing id="code" file="memory-of-a-training-step/what_is_saved.py" lines="9-24" name="what_is_saved.py" />
 
-Give it one Llama block in 16-bit numbers: attention, then an MLP 3.5 times as wide as the hidden state, each behind an RMSNorm that rescales its input. Sizes are in bytes per token and hidden unit, so the hidden state itself counts as 2. Which operation will save the most?
+The output is for one Llama block in 16-bit numbers: attention, then an MLP 3.5 times as wide as the hidden state, each after an RMSNorm that rescales its input. Sizes are in bytes per token and hidden unit, so the hidden state counts as 2.
 
 <Listing id="saved" file="memory-of-a-training-step/what_is_saved.txt" lang="text" name="Bytes saved per token and hidden unit" />
 
-The MLP keeps 28 of the 41 bytes. It computes two wide vectors, `gate` and `up`, passes the first through a smooth function called SiLU, and multiplies the two. <Try on="saved" do="7">That product</Try> needs both factors. The down projection saves the result, which is just as wide, and the SiLU saves what went into it.
+The MLP's wide vectors take 28 of the 41 bytes. The MLP computes two, `gate` and `up`, applies the function SiLU to the first, and multiplies them. The SiLU saves its input, <Try on="saved" do="7">the product</Try> saves both factors, and the down projection saves the equally wide result.
 
-Attention, listed as `SDPA` after PyTorch's function for it, saves only 5: the queries, keys and values (Q, K and V) and its output. Four query heads share one head of K and V, which keeps those small.
+Attention, listed as `SDPA` after PyTorch's function for it, saves 5 bytes: the queries, keys and values (Q, K and V) and its output. Four query heads share one head of K and V, which keeps those small.
 
-The attention scores are missing. There is one for every pair of tokens in every head, so at 8,192 tokens Llama 3 8B would save 128 bytes per token and unit for them, three times as much as for everything else. But [the attention kernel](/ml/serving-systems/attention-kernels) never writes them to memory. It works them out a tile at a time, and again in the backward pass, from Q, K and V.
+The attention scores, one for every pair of tokens in every head, are not saved. In Llama 3 8B at 8,192 tokens they would take 128 bytes per token and unit. [The attention kernel](/ml/serving-systems/attention-kernels) computes them from Q, K and V one tile at a time, and again in the backward pass.
 
-Activations therefore grow only in proportion to the tokens. A layer of Llama 3 8B saves 1.38&nbsp;GB for 8,192 tokens, and there are 32 layers.
+Without the scores, activations grow in proportion to the tokens. Each of the 32 layers of Llama 3 8B saves 1.38&nbsp;GB for 8,192 tokens.
 
-<a id="activation-checkpointing"></a>
+<span id="paying-twice-for-the-forward-pass"></span>
 
-## Paying twice for the forward pass
+## Activation checkpointing
 
-What the attention kernel does with its scores can be done with everything. *Activation checkpointing* keeps a layer's input, 2 of the 41 bytes, and drops the rest. The backward pass then runs the layer's forward pass again when it gets there.
+Activation checkpointing keeps a layer's input, 2 of the 41 bytes, and discards the rest. The backward pass repeats a layer's forward pass when it reaches that layer.
 
-The price is up to one more forward pass, about a third of a step's arithmetic. It can be more than a third of the time: [Korthikanti et al.](https://arxiv.org/abs/2205.05198) measured 39% on one layer of a 22-billion-weight GPT on A100s.
+This adds at most one forward pass, about a third of a step's arithmetic. The added time can be larger: [Korthikanti et al.](https://arxiv.org/abs/2205.05198) measured 39% on one layer of a 22-billion-weight GPT on A100s.
 
-Most of that work is in matrix products, whose results are small for what they cost. A cheaper version keeps those results and attention's, and recomputes only the rest. That leaves 25 of the 41 bytes.
+Selective recomputation keeps the results of matrix products and attention, 25 of the 41 bytes, and recomputes the rest. Matrix products are most of the arithmetic, and their results are small for their cost.
 
-Here are both on an 8-layer version of the model above, with 2 sequences of 1,024 tokens:
+Measured on an 8-layer version of the recorded model, with 2 sequences of 1,024 tokens:
 
 | | Activations | Peak |
 | --- | ---: | ---: |
@@ -112,15 +122,16 @@ Here are both on an 8-layer version of the model above, with 2 sequences of 1,02
 | Keep matrix products and attention | 287&nbsp;MiB | 855&nbsp;MiB |
 | Keep each layer's input | 102&nbsp;MiB | 670&nbsp;MiB |
 
-Of the 670&nbsp;MiB in the last row, 408 are weights and moments. Recomputation can't shrink those, nor the loss, the gradients or the update. If the update sets your peak, recomputation makes the step slower and the peak no lower.
+Of the 670&nbsp;MiB in the last row, 408 are weights and moments, which recomputation doesn't reduce. If the peak is in the update, it stays the same and the step takes longer.
 
-In a deep model the saved inputs add up too. It can then be better to save fewer of them and rebuild several layers at a time.<Side>[Chen et al.](https://arxiv.org/abs/1604.06174) proposed this for deep networks. With equal runs of layers, the best number of runs grows as the square root of the depth, and so does the memory.</Side> With 80 layers like Llama 3 8B's, rebuilding up to three at a time lowers the peak of the activations by a third, if the loss isn't counted. With 32 layers the gain is only a ninth, so one input per layer is a good default.
+A deep model can save fewer inputs and recompute several layers at a time.<Side>[Chen et al.](https://arxiv.org/abs/1604.06174) proposed this for deep networks. With equal runs of layers, the best number of runs grows as the square root of the depth, and so does the memory.</Side> For 80 layers like Llama 3 8B's, recomputing up to three at a time lowers the peak of the activations by a third, not counting the loss. For 32 layers the reduction is a ninth, so saving every layer's input is close to the best plan.
 
 <a id="an-8b-model-on-80-gb-cards"></a>
+<span id="an-8b-model-fits-once-its-state-is-divided"></span>
 
-## An 8B model fits once its state is divided
+## Fitting Llama 3 8B on 80 GB GPUs
 
-Can 8 GPUs of 80&nbsp;GB train Llama 3 8B on one sequence of 8,192 tokens each? Take 16-bit weights, 32-bit gradients, a 32-bit *master copy* of the weights that takes the updates, and Adam's moments, all kept for the whole step as in [Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/f6961651e0c3ffe3c3fdf6e3913fd4668bcc0576/docs/user-guide/features/dist_optimizer.md). That is 18 bytes for each of 8 billion weights, or 144.5&nbsp;GB before the first token.
+Suppose 8 GPUs train Llama 3 8B, each on one sequence of 8,192 tokens. Each keeps 16-bit weights, 32-bit gradients, a 32-bit *master copy* of the weights that receives the updates, and 32-bit moments, all for the whole step as in [Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/f6961651e0c3ffe3c3fdf6e3913fd4668bcc0576/docs/user-guide/features/dist_optimizer.md). That is 18 bytes per weight, or 144.5&nbsp;GB for 8 billion weights.
 
 The state can be [divided among the GPUs](/ml/training-systems/distributed/zero-and-fsdp), and the activations can be recomputed. In GB per GPU, with what fits in bold (“products” are the matrix products and attention):
 
@@ -130,23 +141,23 @@ The state can be [divided among the GPUs](/ml/training-systems/distributed/zero-
 | Master copy and moments divided | 60.2 | 117 | 100 | **75** |
 | All of it divided | 18.1 | **75** | **58** | **33** |
 
-Dividing the optimizer's part is enough if most layers are recomputed. Dividing everything makes recomputation optional. An 80&nbsp;GB card holds about 85 of the decimal GB used here, so at 75 about 10 remain for what the table doesn't count, such as the allocator's reserve. The 58&nbsp;GB in the last row leaves far more room, and only cheap operations run twice.
+An 80&nbsp;GB card holds about 85 of the decimal GB used here, so a total of 75 leaves about 10 for what the table doesn't count, such as the allocator's reserve. The option at 58&nbsp;GB leaves more room and recomputes no matrix products.
 
-The loss is a large part of this. For each of 8,192 tokens and 128,256 vocabulary entries it holds a log-probability and two gradients in 32 bits, 12.6&nbsp;GB in all, as much as nine layers save. Computing it for a slice of the sequence at a time removes most of that.
+The loss takes 12.6&nbsp;GB of each total. It holds a log-probability and two gradients in 32 bits for each of 8,192 tokens and 128,256 vocabulary entries. Computing it for a slice of the sequence at a time removes most of that.
 
-At 32,768 tokens the layers alone save 176&nbsp;GB, and dividing the state doesn't help with that. The activations have to be recomputed, moved to the CPU's memory, or divided too: by [splitting every layer](/ml/training-systems/distributed/tensor-and-sequence-parallelism), by [giving each GPU some of the layers](/ml/training-systems/distributed/pipeline-schedules), or by [cutting the sequence](/ml/training-systems/distributed/context-parallelism). Llama 3 405B did the first two and trained on 8,192 tokens [without checkpointing](https://arxiv.org/abs/2407.21783). For 131,072 tokens it did all three.
+At 32,768 tokens the layers alone save 176&nbsp;GB, which dividing the state doesn't reduce. The activations have to be recomputed, moved to the CPU's memory, or divided too: by [splitting every layer](/ml/training-systems/distributed/tensor-and-sequence-parallelism), by [giving each GPU some of the layers](/ml/training-systems/distributed/pipeline-schedules), or by [cutting the sequence](/ml/training-systems/distributed/context-parallelism). Llama 3 405B used the first two and trained on 8,192 tokens [without checkpointing](https://arxiv.org/abs/2407.21783). For 131,072 tokens it used all three.
 
 <details>
 <summary>What PyTorch's peak counter leaves out</summary>
 
-`torch.cuda.max_memory_allocated()` counts tensors, as this note does. A GPU also holds memory that belongs to no tensor. None of it was measured here.
+`torch.cuda.max_memory_allocated()` counts only tensors, and so do the sizes given here. A GPU also holds other memory:
 
-- **Memory the allocator holds.** PyTorch keeps freed memory for later instead of returning it to the driver, including pieces too small for the next request. `torch.cuda.max_memory_reserved()` counts it.
+- **Memory the allocator holds.** PyTorch keeps freed memory for reuse instead of returning it to the driver. `torch.cuda.max_memory_reserved()` counts it.
 - **Memory allocated outside PyTorch,** such as NCCL's communication buffers. `torch.cuda.device_memory_used()` includes it, and so does `nvidia-smi`.
 
 To see which line of code allocated what, call `torch.cuda.memory._record_memory_history()`, then `_dump_snapshot()`, and open the file in [the viewer](https://pytorch.org/memory_viz).
 
-An out-of-memory error with much memory reserved but not allocated points to fragmentation, for which [the documentation](https://github.com/pytorch/pytorch/blob/v2.16.0/docs/source/notes/cuda.md) suggests `expandable_segments:True`.
+An out-of-memory error while much memory is reserved but not allocated points to fragmentation, for which [the documentation](https://github.com/pytorch/pytorch/blob/v2.16.0/docs/source/notes/cuda.md) suggests `expandable_segments:True`.
 
 </details>
 
@@ -163,9 +174,9 @@ In order: the weights that the forward pass reads, the gradients, the master cop
 | [Megatron-LM](https://github.com/NVIDIA/Megatron-LM/blob/f6961651e0c3ffe3c3fdf6e3913fd4668bcc0576/docs/user-guide/features/dist_optimizer.md), BF16 weights and 32-bit gradients | 2 + 4 + 4 + 8 | 18, or $6 + 12/d$ with the last two divided over $d$ GPUs |
 | [DeepSeek-V3](https://arxiv.org/abs/2412.19437), BF16 moments | 4 + 4 + 4 | 12, and those weights, FP8 in most matrix products |
 
-[8-bit Adam](https://github.com/bitsandbytes-foundation/bitsandbytes/blob/main/docs/source/optimizers.mdx) stores the moments in a quarter of the space, about 2 bytes.
+[8-bit Adam](https://github.com/bitsandbytes-foundation/bitsandbytes/blob/main/docs/source/optimizers.mdx) stores the two moments in about 2 bytes.
 
-The 32-bit master copy is there because a BF16 number has only 8 significant bits. Near 0.02 its neighbours are $2^{-13}$ apart, so an update smaller than half of that, $6.1 \times 10^{-5}$, rounds away. Adding $6.0 \times 10^{-5}$ to a BF16 weight of 0.02 a hundred times leaves it at 0.02.
+The 32-bit master copy is needed because a number in BF16, the 16-bit format used here, has only 8 significant bits. Near 0.02, adjacent BF16 numbers are $2^{-13}$ apart, so an update smaller than half of that, $6.1 \times 10^{-5}$, is lost in rounding.
 
 </details>
 
@@ -193,7 +204,7 @@ This is the block behind the formula of [Korthikanti et al.](https://arxiv.org/a
 | dropout | 1 | mask |
 | **Total** | **74.016** | the paper's $34 + 5as/h = 74$, and the LayerNorm statistics it leaves out |
 
-The scores and their mask take 40 of the 74, so a kernel that never stores them leaves the paper's 34. Without dropout the masks go too, and 32.078 is recorded.
+The scores and their mask take 40 of the 74, so a kernel that never stores them leaves the paper's 34. Without dropout's masks, 32.078 is recorded.
 
 A Llama block with MLP width $f$ and $g$ key and value heads saves this many bytes, with $sb$ the number of tokens:
 
@@ -201,7 +212,7 @@ $$
 s b h \left(12 + \frac{4g}{a}\right) + 8 s b f + 4 a s b + 8 s b
 $$
 
-That is 41.08 per token and unit for the block in the text and 41.03 for Llama 3 8B. Variants of the block in the text, each recorded and equal to its own formula:
+That is 41.08 per token and unit for the block in the listing and 41.03 for Llama 3 8B. Variants of the block in the listing, each recorded and equal to its own formula:
 
 | Implementation | Saved | More | Because |
 | --- | ---: | ---: | --- |
@@ -215,19 +226,19 @@ transformers copies keys and values on a GPU [whenever it passes an attention ma
 </details>
 
 <details>
-<summary>How this was made</summary>
+<summary>How the sizes were measured</summary>
 
 No GPU was used. Every size is a count of live tensors on a CPU, or computed from such counts.
 
-**The recorded step.** A 4-layer model with hidden size 512, 8 query and 2 key and value heads, MLP width 1,792 and 8,192 vocabulary entries, trained with PyTorch 2.16.0, 32-bit weights, `torch.autocast` in BF16 and Adam. A dispatch mode notes every storage an operation returns, and a weak reference notes when it is freed. The second step is the one recorded. The plot draws the highest of every dozen or so operations.
+**The recorded step.** A 4-layer model with hidden size 512, 8 query and 2 key and value heads, MLP width 1,792 and 8,192 vocabulary entries, trained with PyTorch 2.16.0, 32-bit weights, `torch.autocast` in BF16 and Adam. A dispatch mode records every storage an operation returns, and a weak reference records when it is freed. The figure shows the second step and draws the highest of every dozen or so operations.
 
-**682 tokens.** At every batch size, activations and peak agree with a formula made from the model's sizes, and 682 tokens is where its two sides are equal. $A$ also holds 34&nbsp;MiB that doesn't grow with the batch: the 16-bit copies of the weights that autocast makes, which the backward pass reads.
+**682 tokens.** At every batch size, activations and peak match a formula made from the model's sizes, whose two terms are equal at 682 tokens. $A$ also holds 34&nbsp;MiB that doesn't grow with the batch: the 16-bit copies of the weights that autocast makes.
 
-**Several layers at a time.** This is arithmetic, with 41.03 bytes per token and unit for a layer and 2 for an input. The best plan keeps the last layer whole. At 80 layers it needs 135 bytes against 201 with every input saved, and at 32 layers 93 against 105. With all of Llama 3 8B's loss in memory, 80 layers need 398 against 540, and the best plan saves 9 inputs. The rule behind it was checked by running 40 plans for a 16-layer model with real tensors.
+**Several layers at a time.** These figures are computed from 41.03 bytes per token and unit for a layer and 2 for an input. The best plan keeps the last layer whole. At 80 layers it needs 135 bytes against 201 with every input saved, and at 32 layers 93 against 105. The calculation was checked by running 40 plans for a 16-layer model.
 
 **The 8B table** is computed, not run: activations of 32 layers, the loss, and 18 bytes per weight. It leaves out the weights that are gathered on every GPU when all of the state is divided: 0.44&nbsp;GB for a layer and, at the peak, 1.05&nbsp;GB for the output layer.
 
-**Time.** On one CPU thread, in December 2026 with PyTorch 2.15.0, keeping matrix products and attention made a step 3% slower (−1 to +12 over five runs), and keeping only inputs 9% (+6 to +15). PyTorch [stops rebuilding a layer](https://github.com/pytorch/pytorch/blob/v2.16.0/torch/utils/checkpoint.py) once it has every tensor that the layer had saved, so the last matrix product isn't repeated. This says little about a GPU.
+**Time.** On one CPU thread with PyTorch 2.15.0, keeping matrix products and attention made a step 3% slower (−1 to +12 over five runs), and keeping only inputs 9% (+6 to +15). PyTorch [stops recomputing a layer](https://github.com/pytorch/pytorch/blob/v2.16.0/torch/utils/checkpoint.py) once it has every tensor that the layer had saved, so the last matrix product isn't repeated. These times say little about a GPU.
 
 [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/training-systems/distributed/memory-of-a-training-step)
 

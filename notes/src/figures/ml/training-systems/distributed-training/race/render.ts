@@ -7,7 +7,7 @@ import { MOST, SECONDS, at, total, type Algo } from "./model.ts";
 export const END = total("ps", MOST);
 export const TICK = 0.05;
 export const FIRST = 5;
-const NAMES: Record<Algo, string> = { ps: "One server", ring: "A ring" };
+const NAMES: Record<Algo, string> = { ps: "Parameter server", ring: "Ring" };
 const pct = (x: number): string => `${(100 * x).toFixed(1)}%`;
 export const seconds = (t: number): string => `${(t * SECONDS).toFixed(2)} s`;
 
@@ -53,5 +53,5 @@ export function render(): string {
 <input class="tr-time" type="range" name="time" min="0" max="${END}" step="${TICK}" value="${t}" aria-label="Time since the gradients were ready" aria-valuetext="${spoken(FIRST, t)}" disabled>
 <div class="tr-ends" data-part="ends">${finishHtml(FIRST)}</div>
 <div class="tr-panels"><div data-part="ps">${panelHtml("ps", FIRST, t)}</div><div data-part="ring">${panelHtml("ring", FIRST, t)}</div></div>
-<p class="tr-note">Each box is a slice of one worker's gradient. It fills as the other workers' parts are added, and is solid at the full sum. Orange: bytes through the worker's port so far, in above out, all on one scale. Computed for 64 MiB and 1 Gb/s ports.</p>`;
+<p class="tr-note">Each box is a slice of one worker's gradient. It fills as the other workers' parts are added, and is solid at the full sum. Orange bars show the bytes through each worker's port so far, in above out. Computed for 64 MiB per worker and 1 Gb/s ports.</p>`;
 }

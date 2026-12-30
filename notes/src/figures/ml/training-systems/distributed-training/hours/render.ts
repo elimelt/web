@@ -6,7 +6,7 @@ import { EXAMPLE, estimate, llama, type Bill, type Estimate, type Run } from "./
 const PARTS: { key: keyof Bill; cls: string; words: string }[] = [
   { key: "arithmetic", cls: "th-sum", words: "the arithmetic, at data-sheet speed" },
   { key: "inside", cls: "th-in", words: "lost inside training steps" },
-  { key: "around", cls: "th-out", words: "lost between and around them" },
+  { key: "around", cls: "th-out", words: "lost to saves, crashes and repeated work" },
 ];
 
 const three = (x: number): string => x.toLocaleString("en-US", { maximumSignificantDigits: 3 });
@@ -31,7 +31,7 @@ export function renderLlama(): string {
 }
 
 export function answerHtml(e: Estimate | null): string {
-  if (!e) return `<p class="th-days">Every box needs a number, and the shares one from 1 to 100.</p>`;
+  if (!e) return `<p class="th-days">Enter a number in every field. MFU and goodput run from 1 to 100.</p>`;
   const days = e.days >= 1 ? `${three(e.days)} days` : `${three(e.days * 24)} hours`;
   return `<p class="th-days"><b>${days}</b>, ${hoursText(e.hours)} GPU-hours, ${three(e.rate)} tokens a second while it trains</p>${barHtml(e, hoursText)}`;
 }
