@@ -1,11 +1,11 @@
 // What the figure draws: for each note of the site its ten closest others,
-// under two kinds of vectors and two ways of comparing them. compare.py in
+// under three kinds of vectors and two ways of comparing them. compare.py in
 // the note's experiments folder computes the lists; model.test.ts recomputes
 // the hashed half from the similarities.
 
 import data from "./lists.json" with { type: "json" };
 
-export type Vectors = "hashed" | "encoder";
+export type Vectors = "hashed" | "words" | "encoder";
 export type Score = "cosine" | "csls";
 
 export interface Row {
@@ -56,5 +56,9 @@ export const FOLDERS: Folder[] = IDS.reduce<Folder[]>((out, id, i) => {
   else out.push({ name, from: i, size: 1 });
   return out;
 }, []);
+
+/** The mark nearest to a point along a strip (0 to 1), as a note. */
+export const nearest = (listedBy: number[], along: number): number =>
+  listedBy.reduce((best, i) => (Math.abs(i + 0.5 - along * N) < Math.abs(best + 0.5 - along * N) ? i : best));
 
 export const START = IDS.indexOf("hardware/digital-design/quartus-workflow");

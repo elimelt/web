@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { IDS, K, N, START, listedBy, rows } from "./model.ts";
+import { IDS, K, N, START, listedBy, nearest, rows } from "./model.ts";
 
 const folder = new URL("../../../../../../content/ml/nlp/missing-link-discovery-csls-hubs/", import.meta.url);
 const read = (name: string) => JSON.parse(readFileSync(new URL(name, folder), "utf8"));
@@ -48,7 +48,7 @@ test("the hashed lists are what the similarities give", () => {
 });
 
 test("a strip marks exactly the notes that list its row", () => {
-  for (const vectors of ["hashed", "encoder"] as const) {
+  for (const vectors of ["hashed", "words", "encoder"] as const) {
     for (const score of ["cosine", "csls"] as const) {
       const by = listedBy(vectors, score);
       assert.equal(by.reduce((s, l) => s + l.length, 0), K * N);
@@ -57,9 +57,15 @@ test("a strip marks exactly the notes that list its row", () => {
   }
 });
 
+test("pointing at a strip names its nearest mark", () => {
+  assert.equal(nearest([3, 40, 200], 40.5 / N), 40);
+  assert.equal(nearest([3, 40, 200], 0), 3);
+  assert.equal(nearest([3, 40, 200], 1), 200);
+});
+
 test("the busiest notes are results.json's", () => {
   const results = read("results.json");
-  for (const vectors of ["hashed", "encoder"] as const) {
+  for (const vectors of ["hashed", "words", "encoder"] as const) {
     for (const score of ["cosine", "csls"] as const) {
       const [id, count] = results[`${vectors} ${score}`].busiest[0];
       assert.equal(listedBy(vectors, score)[IDS.indexOf(id)].length, count);
@@ -79,8 +85,12 @@ test("what the text says about Quartus", () => {
   assert.deepEqual([after[0].note, after[1].note], [verilog, training]);
   assert.equal(after[1].listedBy.length, 43);
 
+  const byWords = rows(START, "words", "cosine");
+  assert.equal(byWords[0].note, at("reference/cheatsheets/java-spring-boot/running"));
+  assert.deepEqual(byWords.slice(1, 4).map((r) => r.linked), [true, true, true]);
+
   const encoded = rows(START, "encoder", "cosine");
   assert.equal(encoded[0].note, verilog);
   assert.deepEqual([encoded[2].note, encoded[2].linked], [at("hardware/gpu-architecture"), false]);
-  assert.ok(encoded.every((r) => r.note !== training));
+  assert.ok(encoded.every((r) => r.note !== training && r.note !== byWords[0].note));
 });
