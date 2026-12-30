@@ -4,7 +4,10 @@ import { COLUMNS, arrange, generate, type Column, type Outcome, type Table } fro
 
 export const ROWS = 240;
 const SHADES = 12;
-export const OPENING: Column[] = [...COLUMNS];
+/** The rows in the order of their order numbers, as they were loaded. */
+export const LOADED: Column[] = [...COLUMNS];
+/** An order that makes the table as small as it gets, by date first. */
+export const OPENING: Column[] = ["l_shipdate", "l_linestatus", "l_returnflag", "l_shipinstruct", "l_shipmode", "l_quantity", "l_orderkey"];
 
 const NAMES: Record<Column, [string, string]> = {
   l_orderkey: ["order", "order number"],

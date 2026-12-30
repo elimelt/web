@@ -2,16 +2,8 @@
 // disk now, as buttons as wide as the batches they hold.
 import { BATCHES, LIMITS, best, crowded, done, follow, start, total, type State } from "./model.ts";
 
-/** The best plan for three files, stopped where the fourth file has just arrived. */
-export function opening(): State {
-  const { plan } = best(3);
-  let at = start(3);
-  for (const step of plan) {
-    at = follow(at, [step]);
-    if (crowded(at) && at.times.length >= 7) break;
-  }
-  return at;
-}
+/** The best plan for three files, carried out. */
+export const opening = (): State => follow(start(3), best(3).plan);
 
 const words = ["no files", "one file", "two files", "three files", "four files", "five files", "six files", "seven files"];
 const upper = (s: string): string => s[0].toUpperCase() + s.slice(1);
@@ -46,7 +38,7 @@ export function statusHtml(s: State, least?: number): string {
   if (!done(s)) return `${s.times.length} of ${BATCHES} batches written.`;
   const t = total(s);
   if (least === undefined) return "";
-  return t === least ? `All 16 in, with ${t} writes. No plan needs fewer.` : `All 16 in, with ${t} writes. <button type="button" class="try" data-act="best">The best plan needs ${least}</button>.`;
+  return t === least ? `All 16 batches written, ${t} writes in all. No plan needs fewer.` : `All 16 batches written, ${t} writes in all. <button type="button" class="try" data-act="best">Show the best plan (${least} writes)</button>.`;
 }
 
 export const nextLabel = (s: State): string => (s.times.length < BATCHES ? "Write a batch" : "Start over");
@@ -58,5 +50,5 @@ export function render(): string {
 <div class="mg-area"><div class="mg-score" data-part="score">${scoreHtml(s)}</div><div class="mg-piles" data-part="piles" role="img" aria-label="How often each batch has been written">${pilesHtml(s)}</div></div>
 <div class="mg-files" data-part="files" role="group" aria-label="Files on disk, oldest first">${filesHtml(s)}</div>
 <div class="mg-ends">files on disk, the oldest first</div>
-<div class="mg-foot"><button type="button" class="mg-next" data-act="next" disabled>${nextLabel(s)}</button><span class="mg-status" data-part="status" aria-live="polite">${statusHtml(s)}</span></div>`;
+<div class="mg-foot"><button type="button" class="mg-next" data-act="next" disabled>${nextLabel(s)}</button><span class="mg-status" data-part="status" aria-live="polite">${statusHtml(s, best(s.limit).total)}</span></div>`;
 }

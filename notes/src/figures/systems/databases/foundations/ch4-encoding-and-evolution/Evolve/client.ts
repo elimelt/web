@@ -1,20 +1,18 @@
 import { define, enable, part } from "../../../../../../lib/figure.ts";
 import { type Field, type ReaderId } from "../model.ts";
-import { OPENING, STATES, added, bytesHtml, fooledBy, gridHtml, rowsHtml, tallyHtml, type Pick, type Way } from "./render.ts";
+import { OPENING, STATES, added, bytesHtml, gridHtml, rowsHtml, tallyHtml, type Pick, type Way } from "./render.ts";
 
 define("schema-evolve", (root) => {
   let v2: Field[] = STATES.drop();
   let pick: Pick = OPENING;
-  const fooled = new Set<string>(fooledBy(v2));
   const rows = part(root, "rows");
   const grid = part(root, "grid");
   const add = part<HTMLButtonElement>(root, "add");
 
   const draw = () => {
-    for (const r of fooledBy(v2)) fooled.add(r);
     grid.innerHTML = gridHtml(v2, pick);
     part(root, "bytes").innerHTML = bytesHtml(v2, pick);
-    const said = tallyHtml(fooled);
+    const said = tallyHtml(v2);
     const tally = part(root, "tally");
     if (tally.textContent !== said) tally.textContent = said;
   };

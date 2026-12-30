@@ -1,6 +1,6 @@
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { COLUMNS, arrange, generate, sortBy, type Column, type Table } from "./model.ts";
-import { OPENING, ROWS, aria, kb, readout, strip, ticks } from "./render.ts";
+import { LOADED, OPENING, ROWS, aria, kb, readout, strip, ticks } from "./render.ts";
 
 define("storage-columns", (root) => {
   let table: Table | undefined;
@@ -28,7 +28,7 @@ define("storage-columns", (root) => {
   enable(root);
   return {
     apply(state) {
-      order = state === "loaded" ? OPENING : (state.split(" ").reduceRight<Column[]>((o, c) => sortBy(o, `l_${c}` as Column), OPENING));
+      order = state === "loaded" ? LOADED : (state.split(" ").reduceRight<Column[]>((o, c) => sortBy(o, `l_${c}` as Column), OPENING));
       draw();
     },
   };
