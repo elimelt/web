@@ -31,6 +31,8 @@ def main(raw):
                     "mode": d["mode"],
                     "figure2_timer": d.get("keep_timer", False),
                     "equal_logs": d.get("equal_logs", False),
+                    # The upper end is never drawn, except when w is 0:
+                    # widths 0 and 1 are the same setting, no randomness.
                     "range_ms": [lo, lo + w],
                     "trials": len(t),
                     "censored": sum(1 for x in t if x.get("censored")),

@@ -6,28 +6,24 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Notes on GPU hardware and kernel programming for machine learning, from the GPU execution model and its programming interfaces to kernel optimization and the interconnects between GPUs."
+description: "Five notes on making GPUs fast, from ten machine instructions to a thousand GPUs: how many threads to run, who gets which element, what to ask of memory, which cost to shorten, and how GPUs add up their results."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-The forward and backward passes of a neural network reach a GPU as a sequence of kernels. A job spread across several GPUs also exchanges tensors through collective operations over the interconnect. The running time of a kernel depends largely on how its memory accesses map onto the GPU memory hierarchy, and that of a collective on how its traffic maps onto the topology of links between GPUs.
+A GPU can spend most of its time waiting for memory, for the next kernel or for another GPU. These five notes look for the wait, from a single loop to a thousand GPUs.
 
-[[ml/gpu-programming/gpu-basics|GPU architecture and programming]] is the prerequisite for the rest. [[ml/gpu-programming/triton|Triton and CUDA]] introduces the two programming models on one small kernel. [[ml/gpu-programming/how-to-write-a-fast-kernel|How to write a fast kernel]] takes one kernel through successive optimizations, and [[ml/gpu-programming/optimizing-gpu-kernels|optimizing GPU kernels]] applies the same optimizations to reduction and matrix multiplication. [[ml/gpu-programming/gpu-interconnects|GPU interconnects]] moves from one GPU to many.
+1. **One loop.** [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]] works out how many groups of threads are worth running at once. Start here, since the next three use its terms.
+2. **One block of threads.** [[ml/gpu-programming/triton|GPU Kernel Programming with Triton and CUDA]] writes the same addition in both languages and shows which thread gets which element. It also covers launching and timing.
+3. **One kernel's memory accesses.** In [[ml/gpu-programming/how-to-write-a-fast-kernel|How to write a fast kernel]] you edit a slow matrix transpose and see what 32 threads ask of memory.
+4. **Whole kernels, and several in a row.** [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]] counts four costs before anything runs, to tell which change will help. It comes back to the transpose, so read 3 first.
+5. **Many GPUs.** [[ml/gpu-programming/gpu-interconnects|GPU Interconnects and Collective Communication]] shows which order of GPUs makes a sum fast, and why a ring that suits 500 MB is slow for 8 KB. It can be read by itself.
 
-All of these except the interconnects page follow lectures from a course on LLM serving systems, and the transpose timings come from a course demo whose GPU was not recorded. [[hardware/gpu-architecture|GPU architecture]] gives the hardware view of SIMT execution.
+Beside this path:
 
-## Model and programming
+- [[ml/serving-systems/performance-modeling|Performance Modeling]] derives the least time a matrix product can take, and the [[ml/serving-systems/roofline-reference|Roofline Reference]] has the formulas alone.
+- [[ml/serving-systems/attention-kernels|Attention Kernels]] shows how attention can be computed in pieces and merged exactly, and why it still waits for memory.
+- [[hardware/gpu-architecture|GPU Architecture from First Principles]] builds a small GPU in Verilog and simulates it.
 
-- [[ml/gpu-programming/gpu-basics|GPU Architecture and Programming]]: the memory hierarchy, warps and latency hiding, execution units, numeric formats, Hopper and Blackwell differences, launch overhead and arithmetic intensity, with the PyTorch, Triton and CUDA interfaces.
-- [[ml/gpu-programming/triton|GPU Kernel Programming with Triton and CUDA]]: one vector addition kernel in each model, with launch, timing and synchronization mechanics and the tuning parameters.
-
-## Kernel optimization
-
-- [[ml/gpu-programming/how-to-write-a-fast-kernel|How to write a fast kernel]]: a CUDA matrix transpose from a PyTorch baseline through a naive kernel and coalesced reads to a shared-memory tiled kernel whose reads and writes both coalesce.
-- [[ml/gpu-programming/optimizing-gpu-kernels|Optimizing GPU Kernels]]: coalescing, shared-memory staging, bank-conflict avoidance and divergence control in transpose, reduction and tiled GEMM, then Tensor Core GEMM, Hopper TMA, fused versus separate kernels, Triton, CUDA and CUTLASS compared, and a benchmark protocol.
-
-## Communication between GPUs
-
-- [[ml/gpu-programming/gpu-interconnects|GPU Interconnects and Collective Communication]]: the path from HBM to a remote GPU over PCIe, NVLink and NVSwitch, and RDMA, NCCL collectives on that topology, ring AllReduce bandwidth, and the network demands of tensor-parallel AllReduce and MoE All-to-All.
+Notes 1 to 4 follow lectures of CSE 599K, a University of Washington course on LLM serving systems. The transpose timings come from its demo, on a GPU that wasn't recorded. No GPU was used for the rest: accesses and instructions are counted from compiled code, and H100 times are calculated or quoted.
