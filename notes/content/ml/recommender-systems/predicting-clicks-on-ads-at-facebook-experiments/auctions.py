@@ -44,15 +44,23 @@ def compete(d, rows, aff, items, rng):
     return out
 
 
-def outcome(p, spread, rng):
+def outcome(p, te, spread, rng):
     p = p.reshape(-1, ADS)
+    past, again = ((te[c].to_numpy() > 0).reshape(-1, ADS) for c in ("aff_total", "aff_item"))
     q, bid = recalibrate(p, KEEP), np.exp(rng.normal(0, spread, p.shape))
     seen, true = (bid * p).argmax(1), (bid * q).argmax(1)
     at = np.arange(len(p))
     got, best = (bid * q)[at, seen], (bid * q)[at, true]
-    wrong = seen != true
+    wrong, lost = seen != true, best - got
     return {"other_winner": wrong.mean(), "value_lost": 1 - got.sum() / best.sum(),
-            "typical_loss_when_wrong": np.median(1 - got[wrong] / best[wrong])}
+            "typical_loss_when_wrong": np.median(1 - got[wrong] / best[wrong]),
+            # Why the average mistake is dear: what its view was worth, against an average view,
+            # and the shares of views and of the loss where the user has a recorded click,
+            # or has one on the very item that should have won.
+            "worth_when_wrong": best[wrong].mean() / best.mean(),
+            "views_with_past_clicks": past[at, true].mean(),
+            "loss_with_past_clicks": lost[past[at, true]].sum() / lost.sum(),
+            "loss_clicked_before": lost[again[at, true]].sum() / lost.sum()}
 
 
 if __name__ == "__main__":
@@ -60,7 +68,7 @@ if __name__ == "__main__":
     items = d.drop_duplicates("item").set_index("item")
     y, (cats, nums), rows = d.click.to_numpy(), GROUPS["all"], []
     for seed in SEEDS:
-        preds = {"same": [], "strangers": []}
+        preds, shown = {"same": [], "strangers": []}, {"same": [], "strangers": []}
         for f, (tri, tei) in enumerate(folds(d, seed)):
             tr = downsample(d.iloc[tri], KEEP, np.random.default_rng(10_000 * seed + 100 * f + 7))
             rng = np.random.default_rng([seed, f])
@@ -68,11 +76,12 @@ if __name__ == "__main__":
                     "strangers": d.iloc[rng.choice(tei, PER_FOLD * ADS)]}
             for name, te in sets.items():
                 Xtr, Xte = raw_design(tr, te, cats, nums)
+                shown[name].append(te[["aff_total", "aff_item"]])
                 preds[name].append(fit_lr(Xtr, tr.click, C_LR).predict_proba(Xte)[:, 1])
         for name, p in preds.items():
-            p = np.concatenate(p)
+            p, te = np.concatenate(p), pd.concat(shown[name])
             for s in SPREADS:
-                r = {k: float(v) for k, v in outcome(p, s, np.random.default_rng([seed, 99])).items()}
+                r = {k: float(v) for k, v in outcome(p, te, s, np.random.default_rng([seed, 99])).items()}
                 rows.append({"seed": seed, "ads": name, "spread": s, **r})
                 print(rows[-1], flush=True)
     t = pd.DataFrame(rows)

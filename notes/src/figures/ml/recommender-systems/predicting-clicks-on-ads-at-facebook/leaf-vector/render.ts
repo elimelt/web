@@ -31,7 +31,10 @@ export function render(): string {
   // The edge into the second question stops above its words.
   const edges = EDGES.map(([x1, y1, x2, y2, on, word]) => {
     const side = x2 < x1 ? -1 : 1;
-    return `<line class="${on ? "lv-on" : "lv-off"}" x1="${x1}" y1="${y1 + 7}" x2="${x2}" y2="${y2 - (x2 === 148 ? 14 : 9)}"/><text class="lv-word" x="${(x1 + x2) / 2 + side * 8}" y="${(y1 + y2) / 2 + 2}" text-anchor="${side < 0 ? "end" : "start"}">${word}</text>`;
+    const [top, end, base] = [y1 + 7, y2 - (x2 === 148 ? 14 : 9), (y1 + y2) / 2 + 2];
+    // The word stands clear of the line at its own height.
+    const beside = x1 + ((x2 - x1) * (base - top)) / (end - top);
+    return `<line class="${on ? "lv-on" : "lv-off"}" x1="${x1}" y1="${top}" x2="${x2}" y2="${end}"/><text class="lv-word" x="${(beside + side * 8).toFixed(1)}" y="${base}" text-anchor="${side < 0 ? "end" : "start"}">${word}</text>`;
   }).join("");
   const questions = QUESTIONS.map(([x, y, q]) => `<text class="lv-q" x="${x}" y="${y}" text-anchor="middle">${q}</text>`).join("");
   const leaves = LEAVES.map(

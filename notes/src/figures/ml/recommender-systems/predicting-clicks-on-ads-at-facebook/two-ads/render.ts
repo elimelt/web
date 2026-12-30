@@ -61,7 +61,7 @@ export function metricsHtml(o: Outcome): string {
 }
 
 export const fixLabel = (fix: Fix, keep: number, o: Outcome): string =>
-  fix === "none" ? "use it as it is" : fix === "average" ? `divide both by ${factor(o.inflation)}` : `multiply the odds by 1/${count(keep)}`;
+  fix === "none" ? "use it as it is" : fix === "average" ? `divide both by ${Number(o.inflation.toFixed(1))}` : `multiply the odds by 1/${count(keep)}`;
 
 export function render(): string {
   const keep = KEEP[START];
@@ -75,6 +75,6 @@ export function render(): string {
 <p class="ta-key"><span><i class="ta-true"></i>true rate</span> <span><i class="ta-used"></i>given to the auction</span> <span data-part="was" hidden><i class="ta-model"></i>model’s own</span></p>
 <div data-part="lanes" aria-live="off">${lanesHtml(o, "none", keep)}</div>
 <div class="ta-axis" aria-hidden="true">${axisHtml()}</div>
-<p class="ta-scale">Click rate, spaced by its odds: clicks per non-click</p>
+<p class="ta-scale">Click rate, on a logarithmic scale of its odds (clicks per non-click)</p>
 <dl class="ta-metrics" data-part="metrics">${metricsHtml(o)}</dl>`;
 }

@@ -13,7 +13,6 @@ export interface Idea {
 const from = (worse: number, better: number): number => (worse / better - 1) * 100;
 
 export const IDEAS: Idea[] = [
-  { without: "The worst learning-rate schedule", rise: 5, shown: "about 5%", source: "section 3.3" },
   { without: "No features from past behaviour", rise: from(100, 95.65), shown: "4.5%", source: "table 4" },
   { without: "The trees alone, no linear model", rise: from(100, 96.58), shown: "3.5%", source: "table 1" },
   { without: "The linear model alone, no trees", rise: from(99.43, 96.58), shown: "3.0%", source: "table 1" },
