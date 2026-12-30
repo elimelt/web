@@ -230,7 +230,7 @@ function contour(field: Float32Array, cols: number, rows: number, level: number,
     }
     // Too small to be a place.
     if (ring.length < 9) continue;
-    path += round(ring.filter((_, i) => i % 3 === 0));
+    path += round(ring.filter((_, i) => i % (ring.length < 40 ? 1 : 3) === 0));
   }
   return path;
 }
