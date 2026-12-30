@@ -26,7 +26,7 @@ These notes cover greedy algorithms, divide and conquer, and dynamic programming
 - **[[algorithms/design-techniques/divide-and-conquer|Divide and conquer]]** needs parts whose results can be combined at low cost. Closest pair of points, Karatsuba multiplication and the master theorem.
 - **[[algorithms/design-techniques/dynamic-programming|Dynamic programming]]** needs different choices to leave the same smaller problems, so that each can be solved once and reused. Eleven worked problems, from knapsack to RNA folding.
 
-Read greedy algorithms before dynamic programming, which starts from the same scheduling problem with prices added. Divide and conquer can be read at any time.
+Read greedy algorithms before dynamic programming, which starts from the weighted version of the same scheduling problem. Divide and conquer can be read at any time.
 
 <span id="if-you-only-want-the-recipe"></span>
 

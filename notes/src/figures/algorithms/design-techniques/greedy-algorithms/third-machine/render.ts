@@ -29,5 +29,5 @@ export function render(): string {
     "end",
     "Sorted by finish: three machines",
     "C comes last. B is running when C starts, and D, which starts later, is already on machine 1.",
-  )}${panel("start", "Sorted by start: two machines", "C comes before D. Only jobs that start no later have been placed, and machine 1 is free again.")}</div>`;
+  )}${panel("start", "Sorted by start: two machines", "C comes before D, and machine 1 is free when C starts.")}</div>`;
 }

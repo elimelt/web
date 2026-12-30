@@ -29,5 +29,5 @@ export function render(cut = N / 2): string {
   return `<div class="ps-plot"><p class="ps-name" aria-hidden="true">Where every call splits</p><input type="range" name="cut" min="1" max="${N - 1}" value="${cut}" aria-label="Where every call splits" aria-valuetext="${cutText(cut)}" disabled>
 <svg viewBox="0 0 ${N} ${N}" role="img" aria-label="All pairs of ${N} items, in one rectangle for each split"><g data-part="square">${squareSvg(cut)}</g></svg>
 <div class="ps-tallies" data-part="tallies">${talliesHtml(cut)}</div></div>
-<p class="ps-key">Every pair of ${N} items, one cell each. A rectangle holds the pairs that one split separates, and the first split has the strongest color.</p>`;
+<p class="ps-key">A rectangle holds the pairs that one split separates. The first split has the strongest color.</p>`;
 }
