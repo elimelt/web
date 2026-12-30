@@ -56,6 +56,6 @@ test("the periodic table has one name per place", () => {
 });
 
 test("the line under the table", () => {
-  assert.match(scoreHtml(new Set()), /<b>0<\/b> names left.*<b>0<\/b>/);
-  assert.match(scoreHtml(new Set(WITNESSES)), /No shorter/);
+  assert.match(scoreHtml(new Set()), /<b>0<\/b> of 118 names added.*<b>0<\/b>/);
+  assert.match(scoreHtml(new Set(WITNESSES)), /<b>16<\/b> of 118 names added.*the minimum.*<b>107<\/b>/);
 });

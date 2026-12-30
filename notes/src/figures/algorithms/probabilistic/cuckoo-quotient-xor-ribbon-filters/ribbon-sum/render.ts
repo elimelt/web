@@ -11,7 +11,7 @@ function row(name: string, r: Row, dropped = false): string {
   }).join("");
   const want = r.bit ? "odd" : "even";
   const used = r.uses.flatMap((u, i) => (u ? [r.start + i + 1] : [])).join(", ");
-  return `<div class="fu-row${dropped ? " fu-sum" : ""}" role="img" aria-label="${name}: cells ${used}, wants ${want}"><b>${name}</b>${cells}<span>${want}</span></div>`;
+  return `<div class="fu-row${dropped ? " fu-sum" : ""}" role="img" aria-label="${name}: cells ${used}, sum must be ${want}"><b>${name}</b>${cells}<span>${want}</span></div>`;
 }
 
-export const render = (): string => row("earlier key", EARLIER) + row("new key", NEW) + row("added up", add(EARLIER, NEW)!, true);
+export const render = (): string => row("earlier key", EARLIER) + row("new key", NEW) + row("sum", add(EARLIER, NEW)!, true);

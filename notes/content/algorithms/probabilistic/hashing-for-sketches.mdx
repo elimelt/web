@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "Why the numbers 0 to n-1 times a constant can look like almost twice as many keys to HyperLogLog while Count-Min is safe with them, what a k-independent hash promises, and which hash function to pick for which sketch."
+description: "What the error analysis of a sketch assumes about its hash function: why HyperLogLog miscounts keys hashed by multiplication while Count-Min does not, what a k-independent family guarantees, and which hash function suits which sketch and which keys."
 sources:
   - title: Wegman and Carter (1981), New hash functions and their use in authentication and set equality
     url: https://doi.org/10.1016/0022-0000(81)90033-7
@@ -63,126 +63,142 @@ sources:
     type: dataset
 ---
 
-One of these strips shows 64 random points. The other shows the numbers 0 to 63, each multiplied by the same constant and wrapped around.
+The error analysis of a sketch assumes that its hash function behaves like a random one for some number of keys at once. For Count-Min that number is two. For [[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog]], which counts distinct keys, it is all of them.
+
+Multiplying the key by a random constant is enough for Count-Min but not for HyperLogLog. When the numbers 0 to 63 are multiplied by 0.618, for example, HyperLogLog with 64 registers estimates 105 keys instead of 64.
+
+<span id="counting-by-waiting"></span>
+
+## Multiplicative hashing
+
+The hash multiplies the key by a constant, here 0.618, and keeps the fractional part.<Side>In a program the constant is a 64-bit integer, overflow discards the whole part, and the product is read as a fraction of $2^{64}$.</Side> The upper strip shows 64 random points between 0 and 1. The lower one shows the numbers 0 to 63 hashed in this way.
 
 <TwoStrips />
 
-The upper one is random. Random points crowd together in some places and leave holes in others, and it takes a rule to keep points as far apart as the lower ones.
+The hashed keys are more evenly spaced than the random points. This suits a [[algorithms/foundations/hash-tables|hash table]], because such keys seldom collide.
 
-Here the rule is a very cheap hash function: multiply the key by a constant, in this case 0.618, and keep what follows the decimal point.<Side>In a program the constant is a 64-bit integer, overflow does the wrapping, and the product is read as a fraction of $2^{64}$.</Side> A [[algorithms/foundations/hash-tables|hash table]] likes the result, since keys that keep their distance seldom collide. But show the lower strip to [[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog]], a sketch that counts distinct keys, and with 64 registers it answers 105.
+## How HyperLogLog uses the gaps
 
-## Counting by waiting
+HyperLogLog estimates the count from the distance between a given place and the next hash value. Take $n$ random points on the strip, with its ends joined. From a random place, the distance to the next point on the right is about $1/n$ on average, so one divided by the average distance estimates $n$.
 
-Pick a place on the upper strip and walk right until you meet a key, starting again from the left if you run off the end. With $n$ random keys, the walk is about $1/n$ of the strip on average. That makes it a way to count: walk from many places, and divide one by the average walk.
+HyperLogLog measures this distance from many places. The first bits of a key's hash choose a register, which corresponds to one place on the strip. The remaining bits say how far past that place the key lies. The keys that choose a register are therefore those between its place and the next register's. The register stores the distance from its place to the nearest of them, rounded to a power of two, and stays empty if there are none.
 
-HyperLogLog does this in very little memory. The first bits of a key's hash choose a register, which stands at one place on the strip, and the remaining bits say how far past that place the key lies. The register sees only the keys that chose it, which are those before the next register's place. It remembers the distance to the nearest one, rounded to a power of two, and stays empty if there are none.
-
-Here are the numbers 0 to 63 again, with the walk averaged over every place on the strip. That makes 115, and HyperLogLog's 105 was an estimate of it from 64 registers. Look for a multiplier that makes the count come out at 64.
+The figure averages the distance over every place on the strip. For the numbers 0 to 63 times 0.618 the estimate is 115, which HyperLogLog's 105 approximates from 64 registers. The lower drawing shows the estimate for every multiplier.
 
 <Multiplier id="wait" />
 
-There are few. Only 7 multipliers in 100 come within 10% of the truth, and 70 give a count that is too high by more than that. Yet while <Try on="wait" do="0.618">0.618</Try> gives 115, its close neighbor <Try on="wait" do="0.625">0.625</Try> gives 16. The <Try on="wait" do="random">random strip</Try> gives 71, and nine out of ten other sets of random points fall between 53 and 77.
+Only 7 multipliers in 100 come within 10% of the true count, and 70 give an estimate that is too high by more than that. The multiplier <Try on="wait" do="0.618">0.618</Try> gives 115, and the nearby <Try on="wait" do="0.625">0.625</Try> gives 16. The <Try on="wait" do="random">random strip</Try> gives 71, and nine out of ten other sets of random points give between 53 and 77.
 
-## Buses that run on time
+<span id="buses-that-run-on-time"></span>
 
-If a bus comes every ten minutes sharp and you turn up at any moment, you wait five minutes on average. If buses come at random moments, ten minutes apart on average, you wait ten. You are more likely to arrive during a long gap than a short one.
+## The estimate depends on the variance of the gaps
 
-HyperLogLog's formula was derived for the second timetable. On the first, the registers wait half as long, and the sketch concludes that there must be twice as many buses. Most multipliers fall between the two.
+Across a gap of length $g$, the distance to the next key falls from $g$ to 0. This is a triangle of area $g^2/2$ in the figure. Since the strip has length 1, the average distance is the area of all $n$ triangles together.
 
-The triangles in the figure say exactly where. Across a gap of length $g$ the wait falls from $g$ to 0, which makes a triangle of area $g^2/2$, and the average wait is the area of all $n$ triangles together. The gaps have the average $1/n$. If $c$ is their standard deviation divided by that average, their squares have the average $(1 + c^2)/n^2$, and one over the total area is
+The average gap is $1/n$. If $c$ is the standard deviation of the gaps divided by that average, the squared gaps have the average $(1 + c^2)/n^2$. The estimate is one divided by the total area:
 
 $$
-\text{count} = \frac{2n}{1 + c^2}
+\text{estimate} = \frac{2n}{1 + c^2}
 $$
 
-Random points have $c$ close to 1, and the count is right. Equal gaps have $c = 0$ and double it, and no set of gaps gives more.<Side>The real sketch can go far higher if keys land right behind its registers. It takes a [multiplier made for that](hashing-experiments/few_keys.py).</Side>
+For random points $c$ is close to 1, and the estimate is close to $n$. Equal gaps have $c = 0$, which gives twice the true count, the most that any set of gaps can give.<Side>The real sketch can give far higher estimates if keys land right behind its registers. This takes a [multiplier made for that](hashing-experiments/few_keys.py).</Side> Most multipliers give an estimate between $n$ and $2n$.
 
-Downward there is far more room. The multiplier 0.625 is 5/8, so all 64 keys land on 8 evenly spaced places. Keys that share a place count once, so the answer is twice eight. Every dip in the lower drawing stands at such a fraction, and the simpler the fraction, the wider the dip.
+The estimate can also be far too low. The multiplier 0.625 is 5/8, so all 64 keys land on 8 evenly spaced places. Keys that share a place count once, so the estimate is twice eight. Every dip in the lower drawing is at such a fraction, and the simpler the fraction, the wider the dip.
 
-To test the formula on the real sketch, take the 61 million pages of [[algorithms/probabilistic/index#The shared benchmark|a day of Wikipedia traffic]], number them from 0 as a database numbers its rows, and let HyperLogLog count them in 16,384 registers under 200 random multipliers.
+## Measured on 61 million page numbers
+
+To compare the formula with HyperLogLog itself, the 61 million pages of [[algorithms/probabilistic/index#The shared benchmark|a day of Wikipedia traffic]] were numbered from 0. HyperLogLog then counted the numbers in 16,384 registers under 200 random multipliers.
 
 <GapsAndCounts />
 
-Each dot is one multiplier, and on the diagonal the formula is right. The typical multiplier counts 55% too many pages, and the worst misses more than 99% of them. A random hash would typically be off by 0.8%.
+Each dot is one multiplier, and the formula is exact on the diagonal. The typical multiplier counts 55% too many pages, and the worst misses more than 99% of them. A random hash would typically be off by 0.8%.
 
-The trouble starts at about one key per register. With one key to every 16 registers, HyperLogLog goes by how many registers are empty, and a typical multiplier is only 3% off.
+The error becomes large at about one key per register. With one key to every 16 registers, HyperLogLog estimates from the number of empty registers, and a typical multiplier is only 3% off.
 
-## What a promise about pairs covers
+<span id="what-a-promise-about-pairs-covers"></span>
 
-The textbook remedy is to draw the function at random from a family with a proven property. Take $h(x) = ax + b$, wrapped around, with $a$ and $b$ drawn uniformly from the strip, and look at any two keys. The shift $b$ puts the first one anywhere with equal chance, and $a$ puts the second one anywhere relative to the first, just as if both were random points.
+## 2-independent hash functions
 
-Such a family is called [*2-independent*](https://doi.org/10.1016/0022-0000(81)90033-7), and a *k-independent* one makes the same promise about any $k$ keys. [[math/probability/independence|Independent two at a time]] is much weaker than independent.
+A family of hash functions is [*2-independent*](https://doi.org/10.1016/0022-0000(81)90033-7) if, for any two different keys, a function drawn at random from it gives hash values distributed like two independent, uniformly random points. A *k-independent* family guarantees the same for any $k$ different keys. [[math/probability/independence|Pairwise independence]] is much weaker than full independence.
 
-Yet adding $b$ does nothing for the count. It slides all 64 keys along together, and no gap changes. The promise isn't broken, but a stretch of the strip is empty only if every one of the 64 keys misses it, and nothing was promised about 64.
+An example is $h(x) = ax + b$, wrapped around, with $a$ and $b$ drawn uniformly from the strip. For any two keys, the shift $b$ puts the first at a uniformly random place, and $a$ puts the second at a uniformly random place relative to the first.
 
-Now count the 64 keys another way: take those that land in the first quarter of the strip, and multiply by four. How would the same multipliers do at that?
+### Estimates that need all keys
+
+Adding $b$ does not correct the estimate from the gaps, because it shifts all 64 keys together and changes no gap. A stretch of the strip is empty only if every one of the 64 keys misses it, and the guarantee covers only two keys at a time.
+
+### Estimates that are sums over keys
+
+The 64 keys can also be counted by multiplying the number that land in the first quarter of the strip by four. The figure compares this estimate with the one from the gaps.
 
 <TwoCounts />
 
-They do well: 69 in 100 come within 10% of the truth, where it was 7 before. Of 100 sets of random points, 33 do.
+With this method 69 multipliers in 100 come within 10% of the true count, compared with 7. Of 100 sets of random points, 33 do.
 
-Each key is asked by itself whether it lies in the quarter, and the answers are added up. The average of such a sum depends on one key at a time. Its standard deviation depends on two, because squaring a sum multiplies its terms in pairs. With a promise about pairs, both come out as for random points.<Side>The standard deviation is 14 for both. Most multipliers stay well within that, and the ones near simple fractions make up for it.</Side>
+This estimate is a sum with one term per key. The average of such a sum depends on one key at a time, and its standard deviation on two, because squaring a sum multiplies its terms in pairs. Under a 2-independent family, both are therefore the same as for random points.<Side>The standard deviation is 14 for both. Most multipliers stay well within that, and the ones near simple fractions make up for it.</Side>
 
-Some sketches count distinct keys this way. They [keep the $t$ smallest hash values](https://doi.org/10.1007/3-540-45726-7_1) and see how far along the strip the last of them lies. That sounds like another wait. But the last of them lies beyond a given point exactly when fewer than $t$ keys fall before that point, and the keys before a point can be counted one by one.
+Some sketches count distinct keys by [keeping the $t$ smallest hash values](https://doi.org/10.1007/3-540-45726-7_1) and measuring how far along the strip the last of them lies. This too reduces to a sum over keys, because the last of them is beyond a given point exactly when fewer than $t$ keys fall before that point.
 
-The promise keeps the typical error in that number of keys below $\sqrt t$, which is little beside a large $t$. For $t = 1$, the single nearest key of a HyperLogLog register, that says almost nothing. A large $t$ costs memory: whole hash values, where a register takes 6 bits.
+Under 2-independence, the typical error in that number of keys is below $\sqrt t$, which is small relative to $t$ when $t$ is large. For $t = 1$, the single nearest key of a HyperLogLog register, the bound says almost nothing. A large $t$ costs more memory, because the sketch keeps whole hash values, while a register takes 6 bits.
 
-[Count-Min](/algorithms/probabilistic/hyperloglog-count-min#add-instead) needs pairs and nothing more. It adds each key's weight to a cell that the hash picks. The error in a cell is a sum over the other keys, whose terms depend only on whether two keys share it, and [the guarantee](https://doi.org/10.1016/j.jalgor.2003.12.001) uses just the average of that sum.<Side>From there it takes only [[math/probability/probability-expectation-concentration#Any curve above the step|Markov's inequality]]: an error of $e$ times the average has a chance of at most $1/e$ in any one row.</Side>
+[Count-Min](/algorithms/probabilistic/hyperloglog-count-min#count-min-adds-up-occurrences) needs only 2-independence. It adds each key's weight to a cell that the hash picks. The error in a cell is therefore a sum over the other keys, and each term depends only on whether two keys share the cell. [The guarantee](https://doi.org/10.1016/j.jalgor.2003.12.001) uses just the average of that sum.<Side>From there it takes only [[math/probability/probability-expectation-concentration#Any curve above the step|Markov's inequality]]: an error of $e$ times the average has a chance of at most $1/e$ in any one row.</Side>
 
-## How many keys each sketch looks at
+<span id="how-many-keys-each-sketch-looks-at"></span>
 
-So the question to put to a sketch is how many keys its guarantee has to look at together.
+## Independence needed by each sketch
 
-| What is computed | Keys at once | Why |
+| What is computed | Keys together | Reason |
 | --- | --- | --- |
 | Count-Min, average error | 2 | a key and one that may share its cell |
 | [Count Sketch](https://doi.org/10.1016/S0304-3975(03)00400-6), standard deviation | 2 | [[math/probability/high-dimensional-vectors\|products of two random signs average out]] to 0, if the signs have a hash function of their own |
 | [AMS](https://doi.org/10.1006/jcss.1997.1545), standard deviation | 4 | the estimate is the square of a sum, and squaring that again multiplies its terms by fours |
 | HyperLogLog, [MinHash](/algorithms/probabilistic/minhash-lsh) | all | a key is the nearest only if every other key is farther |
 
-In the first three rows, a promise about that many keys is enough, whatever the keys are. In the last, no fixed $k$ gives exactly what a random function would, though [a larger one comes closer](https://arxiv.org/abs/1302.5127).
+In the first three rows, independence of that many keys is enough for any set of keys. In the last, no fixed $k$ gives exactly what a random function would, though [a larger one comes closer](https://arxiv.org/abs/1302.5127).
 
-## Throwing the randomness away
+<span id="throwing-the-randomness-away"></span>
 
-These promises are about a function drawn at random, and the draw is easily lost. Suppose a row of 1,024 cells is addressed by the low bits of the product, `a * x & 1023`, instead of the high ones.
+## Low bits and fixed seeds
 
-The last digits of a product depend only on the last digits of its factors, in binary as in decimal. Two keys with the same low 10 bits therefore share a cell under every multiplier. Count-Min keeps several rows so that one can make good an unlucky draw in another, but built like this, every row makes the same mistakes.
+The guarantees hold for a function drawn at random, and an implementation can lose that randomness. Suppose a row of 1,024 cells is addressed by the low bits of the product, `a * x & 1023`, instead of the high ones.
 
-A fixed seed gives up the draw on purpose. [Redis](https://github.com/redis/redis/blob/8.4.0/src/hyperloglog.c#L479) hashes every key of every HyperLogLog with the seed `0xadc83b19`, so that any two of its sketches can be merged. No probability is left then, only the hope that the keys have no pattern that suits it badly, as the numbers 0 to 63 have for 0.618.
+The low bits of a product depend only on the low bits of its factors. Two keys with the same low 10 bits therefore share a cell under every multiplier. Count-Min keeps several rows to compensate for a bad draw in one of them, but these keys collide in every row.
 
-## Picking a function
+A fixed seed removes the random draw altogether. [Redis](https://github.com/redis/redis/blob/8.4.0/src/hyperloglog.c#L479) hashes every key of every HyperLogLog with the seed `0xadc83b19`, so that any two of its sketches can be merged. The guarantees then no longer apply, and the estimate is good only if the keys have no pattern that the function handles badly.
 
-Four common choices fit in a few lines each. A fifth, `cubic`, is a polynomial of degree 3 with random coefficients modulo $2^{61} - 1$, and its code is in the same file as theirs.<Side>It keeps its promise for keys below that prime.</Side>
+<span id="picking-a-function"></span>
+
+## Choosing a hash function
+
+The listing shows four common choices. A fifth, `cubic`, is a polynomial of degree 3 with random coefficients modulo $2^{61} - 1$, and its code is in the same file.<Side>It is 4-independent for keys below that prime.</Side>
 
 <Listing id="code" file="hashing-experiments/hashes.c" lines="4-26" name="hashes.c, tested against big-integer arithmetic" />
 
-Below, the five hash the 61 million page numbers for two sketches. Each line is one of 200 random draws, and the times are per key.
+The figure shows HyperLogLog and Count-Min on the 61 million page numbers under all five. Each line is one of 200 random draws, and the times are per key.
 
 <Functions />
 
-<Try on="code" do="6-12">The first two</Try> fail in HyperLogLog. In Count-Min nearly every draw does as well as a random hash, and the worst has 1.69 times its error.
+<Try on="code" do="6-12">`multiply` and `multiply_add`</Try> fail in HyperLogLog. In Count-Min nearly every draw does as well as a random hash, and the worst has 1.69 times its error.
 
-The other three can't be told from a random function here, but no promise about 4 keys or fewer explains that. Their good results are measurements, on one kind of key.
+The other three can't be distinguished from a random function here. Independence of at most 4 keys does not explain this result, which is only a measurement on one kind of key.
 
-What to pick depends on the sketch and on the keys:
+The choice depends on the sketch and on the keys:
 
-- **Row numbers, and other keys with a pattern.** Count-Min looks at two keys, so `multiply` is enough, and there is a proof.<Side>[Any two keys collide](https://doi.org/10.1006/jagm.1997.0873) with at most twice the chance they would have under a random function.</Side> Count Sketch needs `multiply_add` for its signs, because under `multiply` the keys 1 and 3 start with the same bit two times out of three. AMS, which estimates the sum of the squared counts, looks at four and needs `cubic`.
-- **The same keys in HyperLogLog.** `mix`, the last step of [MurmurHash3](https://github.com/aappleby/smhasher), is cheap, but it is a bet: it did well on row numbers, and nothing rules out a pattern that it handles badly. If you need a proof, there is one for mixed tabulation, which adds a second set of tables to `tabulate`. With large enough tables it [comes close to a random function](https://arxiv.org/abs/1411.7191) in sketches of this kind.
-- **Keys that someone else chooses.** They can be [picked to spoil the count](https://arxiv.org/abs/2011.10355), and a secret seed may not help: MurmurHash64A, the function in Redis, has keys that [collide under every seed](hashing-experiments/hashes_test.py). Use one designed to keep its secret, such as [SipHash](https://eprint.iacr.org/2012/351).
-- **Keys that are hashes already**, such as stored fingerprints. `multiply` will do for HyperLogLog and Count-Min alike, because the randomness that it lacks is [in the keys](https://doi.org/10.4086/toc.2013.v009a030). On hashes of the page titles, no draw was more than 3% off.
-- **Strings.** Hash the whole string to 64 bits with a function made for that. Java's `String.hashCode` isn't: with it, HyperLogLog found 4.1% too few of the day's titles. Scrambling its 32 bits afterwards turned that into 1.6% too many, though it leaves every collision in place. The fault was in the spacing. Titles that differ only in the last letter get neighboring values, and keys that crowd together count as fewer, as they did at 0.625.
-
-For a sketch that isn't listed, ask how many keys its guarantee has to look at together. If it is two or four, there is a proof to choose by. If it is all of them, measure on keys like your own.
+- **Row numbers and other keys with a pattern, in Count-Min, Count Sketch or AMS.** For Count-Min, `multiply` is provably enough.<Side>[Any two keys collide](https://doi.org/10.1006/jagm.1997.0873) with at most twice the chance they would have under a random function.</Side> Count Sketch needs `multiply_add` for its signs, because under `multiply` the keys 1 and 3 start with the same bit two times out of three. AMS, which estimates the sum of the squared counts, needs `cubic`.
+- **The same keys in HyperLogLog.** `mix`, the last step of [MurmurHash3](https://github.com/aappleby/smhasher), is fast and did well on row numbers. It has no guarantee, so it has to be measured on keys like those in use. Mixed tabulation, which adds a second set of tables to `tabulate`, is proven to [come close to a random function](https://arxiv.org/abs/1411.7191) in sketches of this kind if its tables are large enough.
+- **Keys that an adversary can choose.** They can be [picked to spoil the count](https://arxiv.org/abs/2011.10355), and a secret seed may not help: MurmurHash64A, the function in Redis, has keys that [collide under every seed](hashing-experiments/hashes_test.py). Such keys need a function designed for use with a secret key, such as [SipHash](https://eprint.iacr.org/2012/351).
+- **Keys that are hashes already**, such as stored fingerprints. `multiply` is enough for both HyperLogLog and Count-Min, because the randomness that it lacks is [in the keys](https://doi.org/10.4086/toc.2013.v009a030). On hashes of the page titles, no draw was more than 3% off.
+- **Strings.** The whole string has to be hashed to 64 bits with a string hash function. With Java's `String.hashCode`, HyperLogLog found 4.1% too few of the day's titles. Titles that differ only in the last letter get neighboring values, and keys that lie close together count as fewer, as at 0.625. Scrambling the 32 bits afterwards leaves every collision in place, but the estimate was then 1.6% too high. Collisions therefore did not cause the shortfall.
 
 <details>
-<summary>How this was made</summary>
+<summary>How the numbers were obtained</summary>
 
-**The small figures** use exact arithmetic on 64 keys. The random strip comes from SplitMix64 with seed 64 and wasn't picked for its looks. Shares are over 100,000 multipliers spread evenly between 0.5 and 1. At 0.618, HyperLogLog answers 112 with 32 registers, 105 with 64 and 66 with 1,024 ([program](hashing-experiments/few_keys.py), [results](hashing-experiments/few_keys.txt)).
+**The small figures** use exact arithmetic on 64 keys. The random strip comes from SplitMix64 with seed 64. Shares are over 100,000 multipliers spread evenly between 0.5 and 1. At 0.618, HyperLogLog estimates 112 with 32 registers, 105 with 64 and 66 with 1,024 ([program](hashing-experiments/few_keys.py), [results](hashing-experiments/few_keys.txt)).
 
-**The runs on 61 million keys** (60,974,808) are from November 2026: 200 draws for each function, HyperLogLog with [Ertl's estimator](https://arxiv.org/abs/1702.01284), and one Count-Min row of $2^{18}$ cells in which each page weighs its number of views ([program](hashing-experiments/fam.c), [results](hashing-experiments/fam.txt)). The predictions are [computed from the gaps](hashing-experiments/gaps.py) of the same 200 multipliers, and 95% of the answers lie within 6% of them. A few measured counts pass twice the truth because of the rounding in the registers.
+**The runs on 61 million keys** (60,974,808) are from November 2026: 200 draws for each function, HyperLogLog with [Ertl's estimator](https://arxiv.org/abs/1702.01284), and one Count-Min row of $2^{18}$ cells in which each page weighs its number of views ([program](hashing-experiments/fam.c), [results](hashing-experiments/fam.txt)). The predictions are [computed from the gaps](hashing-experiments/gaps.py) of the same 200 multipliers, and 95% of the estimates lie within 6% of them. A few measured counts exceed twice the true count because of the rounding in the registers.
 
 **Times** are per 64-bit key, on one core of a 4-core Intel Xeon at 2.10 GHz with gcc 13.3, `-O2 -march=native`, and include reading the key from memory ([program](hashing-experiments/speed.c), [results](hashing-experiments/speed.txt)). Repeated runs differed by up to 20%.
 
-**String.hashCode**, over single hours, came out 2.2% to 5.8% short. With MurmurHash3's 32-bit finalizer after it, the day came out 1.6% too high ([results](hashing-experiments/strq.txt)).
+**String.hashCode** gave estimates 2.2% to 5.8% too low over single hours. The scrambling step is MurmurHash3's 32-bit finalizer ([results](hashing-experiments/strq.txt)).
 
 </details>

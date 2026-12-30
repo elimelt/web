@@ -25,5 +25,5 @@ export function render(): string {
   return `<div class="sl-side"><div class="sl-pick"><label>Step <input type="number" name="step" min="0" max="${LINE - 1}" step="1" value="${START}" disabled></label><input type="range" name="pick" aria-label="Step" min="0" max="${LINE - 1}" step="1" value="${START}" disabled></div>
 <p>${PROBES} probes read <span data-part="says" aria-live="polite">${says(START)}</span></p></div>
 <svg viewBox="0 0 ${ACROSS} ${LINE / ACROSS}" data-part="cells" role="img" aria-label="The 512 bits of one line, with those that the probes read filled in">${cells(START)}</svg>
-<p class="sl-foot">The 512 bits of one line. Coloured: read by this key, first the outlined one, then fainter with every probe.</p>`;
+<p class="sl-foot">The 512 bits of one line. The first bit read is outlined, and bits read later are fainter.</p>`;
 }

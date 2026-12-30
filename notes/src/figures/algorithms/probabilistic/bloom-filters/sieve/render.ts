@@ -48,5 +48,5 @@ export function render(): string {
 <p class="bp-axis">Absent keys left, of a million</p>
 ${box(S, [0, 2, 4, 6, 8, 10, 12, 14, 16], "Absent keys left after each probe, on a log scale", curves(START, false))}
 <p class="bp-axis bp-below">Probes made</p>
-<p class="bp-axis">The line shows what each probe leaves, the faint dots where filters with fewer or more probes end. The memory is <span data-part="load">${load(false)}</span>.</p>`;
+<p class="bp-axis">The line shows the keys left after each probe. The faint dots show where other numbers of probes end. The memory is <span data-part="load">${load(false)}</span>.</p>`;
 }

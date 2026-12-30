@@ -57,8 +57,8 @@ test("presses", () => {
 });
 
 test("sentences", () => {
-  assert.equal(sentence(run(SETS, STATES.greedy)), "Three sets taken. The payments add up to 3 and no set gets more than 1.5, so every cover has at least 3\u00a0÷\u00a01.5\u00a0=\u00a02\u00a0sets.");
-  assert.equal(sentence(run(SETS, STATES.rows)), "Two sets taken. The payments add up to 2 and no set gets more than 1.14, so every cover has at least 2\u00a0÷\u00a01.14\u00a0=\u00a01.75\u00a0sets, which means 2.");
+  assert.equal(sentence(run(SETS, STATES.greedy)), "Three sets taken. The charges add up to 3, and to at most 1.5 in any one set, so every cover has at least 3\u00a0÷\u00a01.5\u00a0=\u00a02\u00a0sets.");
+  assert.equal(sentence(run(SETS, STATES.rows)), "Two sets taken. The charges add up to 2, and to at most 1.14 in any one set, so every cover has at least 2\u00a0÷\u00a01.14\u00a0=\u00a01.75\u00a0sets, which means 2.");
   assert.equal(sentence(run(SETS, [0])), "One set taken, and 7 elements are not covered yet.");
   assert.equal(sentence(run(SETS, [])), "No set is taken yet.");
 });

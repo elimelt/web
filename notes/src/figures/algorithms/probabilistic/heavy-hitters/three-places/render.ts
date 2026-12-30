@@ -4,11 +4,11 @@
 
 import { TWINS, floorOf, play, takeOver } from "../card-game/model.ts";
 
-export const TWO_DS = "The two Ds last";
-const times = (n: number): string => (n === 1 ? "1 throw" : `${n} throws`);
+export const TWO_DS = "Order with both Ds last";
+const times = (n: number): string => (n === 1 ? "1 decrement step" : `${n} decrement steps`);
 
 export function cardsHtml(order: string, upto: number): string {
-  return [...order].map((l, i) => `<button type="button" data-at="${i + 1}"${i >= upto ? ' class="tp-later"' : ""}${i + 1 === upto ? ' aria-current="step"' : ""} aria-label="After card ${i + 1}, ${l}">${l}</button>`).join("");
+  return [...order].map((l, i) => `<button type="button" data-at="${i + 1}"${i >= upto ? ' class="tp-later"' : ""}${i + 1 === upto ? ' aria-current="step"' : ""} aria-label="After letter ${i + 1}, ${l}">${l}</button>`).join("");
 }
 
 export function barsHtml(order: string): string {
@@ -27,11 +27,11 @@ export function barsHtml(order: string): string {
 export function sameHtml(order: string): string {
   const { places, thrown } = play(order);
   const held = places.filter((p) => p).map((p) => `<b>${p!.letter} ${p!.cards}</b>`);
-  return `With two places and ${times(thrown.length)}, the table holds ${held.join(" and ") || "nothing"}.`;
+  return `Misra–Gries with two counters, after ${times(thrown.length)}, holds ${held.join(" and ") || "nothing"}.`;
 }
 
 export function render(): string {
-  return `<p class="tp-order"><span data-part="whose">${TWO_DS}</span><button type="button" data-part="swap" hidden>Show my last game</button></p>
+  return `<p class="tp-order"><span data-part="whose">${TWO_DS}</span><button type="button" data-part="swap" hidden>Show your order</button></p>
 <div class="tp-cards" data-part="cards">${cardsHtml(TWINS, TWINS.length)}</div>
 <div class="tp-bars" data-part="bars">${barsHtml(TWINS)}</div>
 <p class="tp-key"><i class="tp-own"></i> counted under its own name <i class="tp-taken"></i> taken over</p>

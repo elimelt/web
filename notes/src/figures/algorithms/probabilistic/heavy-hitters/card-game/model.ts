@@ -13,8 +13,8 @@ export interface Game {
 export const LETTERS = ["A", "B", "C", "D"];
 /** Five As, three Bs, three Cs, two Ds. */
 export const HAND = "5332";
-/** The four cards already played when the page opens: they show one throw. */
-export const OPENING = "BBCA";
+/** The order shown when the page opens: four throws, the most 13 cards allow, and one A is left. */
+export const OPENING = "ABCABCABDACDA";
 /** A frequent and a rare letter end with the same number of cards. */
 export const TWINS = "ABCABCABCAADD";
 

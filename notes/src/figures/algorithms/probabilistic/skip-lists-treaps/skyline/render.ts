@@ -4,7 +4,7 @@
 import { MOST, N, PAINT, SEED, draw, list, treap, type How, type Side } from "../model.ts";
 
 export const draws = draw(SEED);
-export const START: { how: How; count: number } = { how: "random", count: 128 };
+export const START: { how: How; count: number } = { how: "highest", count: 128 };
 
 /** Pixels above the base line, and per comparison below it. */
 const UP = 70;
@@ -47,7 +47,7 @@ function panel(kind: "list" | "treap", side: Side, name: string, drawn: string):
 export function render(): string {
   const s = both(START.how, START.count);
   const option = (how: How, words: string) => `<label><input type="radio" name="how" value="${how}"${how === START.how ? " checked" : ""} disabled> ${words}</label>`;
-  return `<div class="sk-controls"><fieldset><legend>Delete</legend>${option("random", "any keys")}${option("highest", "the highest")}${option("staircase", "the highest, but leave a staircase")}</fieldset>
+  return `<div class="sk-controls"><fieldset><legend>Delete</legend>${option("random", "random keys")}${option("highest", "the highest")}${option("staircase", "the highest, except a staircase")}</fieldset>
 <label class="sk-count"><input type="range" name="count" min="0" max="${MOST}" step="4" value="${START.count}" aria-label="Number of keys deleted" disabled> <output data-part="count">${countText(START.count)}</output></label></div>
 ${panel("list", s.list, "Skip list", "height drawn")}
 ${panel("treap", s.treap, "Treap", "priority drawn")}`;

@@ -1,13 +1,13 @@
-// Markup for the puzzle: the periodic table to cross names out of, and under
-// it the 16 registers, with a dot for every name at the height of its rank.
+// Markup for the figure: the periodic table with the names that were added, and
+// under it the 16 registers, with a dot for every name at the height of its rank.
 
-import { ALL, ELEMENTS, FULL, PLACES, REGISTERS, cell, estimate, registers } from "./model.ts";
+import { ALL, ELEMENTS, FULL, PLACES, REGISTERS, WITNESSES, cell, estimate, registers } from "./model.ts";
 
-/** The ten lightest elements are out from the start. */
-export const START = ALL.slice(10);
+/** At first, one name for each register: the fewest that give the registers of all 118. */
+export const START = WITNESSES;
 const TOP = Math.max(...FULL);
 /** The one name with the highest rank. Its dot is labelled until another name is pointed at. */
-const LUCKY = PLACES.findIndex((p) => p.rank === TOP);
+const HIGHEST = PLACES.findIndex((p) => p.rank === TOP);
 
 /** True if a name left a mark that is gone now that it is crossed out. */
 const missed = (i: number, held: number[]): boolean => PLACES[i].rank > held[PLACES[i].register];
@@ -18,7 +18,7 @@ export function tableHtml(left: Set<number>, live: boolean): string {
     const { row, column } = cell(i);
     const state = left.has(i) ? "" : missed(i, held) ? " np-out np-missed" : " np-out";
     return `<span class="np-el${state}" data-i="${i}" role="checkbox" aria-checked="${left.has(i)}" aria-label="${name}"${live ? ` tabindex="${i ? -1 : 0}"` : ""} style="--row:${row};--column:${column}">${symbol}</span>`;
-  }).join("") + (live ? `<button type="button" class="np-reset" data-part="reset" aria-label="Bring back all but the ten lightest">Reset</button>` : "");
+  }).join("") + (live ? `<button type="button" class="np-reset" data-part="reset" aria-label="Keep one name for each register">Reset</button>` : "");
 }
 
 export function registersHtml(left: Set<number>, point?: number): string {
@@ -32,7 +32,7 @@ export function registersHtml(left: Set<number>, point?: number): string {
             .map((i) => `<i class="${left.has(i) ? "" : "np-gone"}${i === point ? " np-point" : ""}"></i>`)
             .join("");
           const edge = level === rank ? " np-top" : level === FULL[r] && rank < FULL[r] ? " np-was" : "";
-          const label = point === undefined && level === PLACES[LUCKY].rank && r === PLACES[LUCKY].register ? `<em>${ELEMENTS[LUCKY][0]}, ${ELEMENTS[LUCKY][1]}</em>` : "";
+          const label = point === undefined && level === PLACES[HIGHEST].rank && r === PLACES[HIGHEST].register ? `<em>${ELEMENTS[HIGHEST][0]}, ${ELEMENTS[HIGHEST][1]}</em>` : "";
           return `<span class="np-level${level <= rank ? " np-fill" : ""}${edge}">${dots}${label}</span>`;
         })
         .join("");
@@ -44,22 +44,22 @@ export function registersHtml(left: Set<number>, point?: number): string {
 export function scoreHtml(left: Set<number>): string {
   const held = registers(left);
   const dropped = held.filter((rank, r) => rank < FULL[r]).length;
-  const names = `<b>${left.size}</b> name${left.size === 1 ? "" : "s"} left`;
+  const names = `<b>${left.size}</b> of ${ELEMENTS.length} names added`;
   const said = Math.round(estimate(held));
   const says = `<b>${said}</b>`;
-  if (dropped) return `${names}. ${dropped === 1 ? "One register has" : `${dropped} registers have`} dropped, and the estimate is ${said === Math.round(estimate(FULL)) ? "still" : "now"} ${says}.`;
-  if (left.size === REGISTERS) return `${names}, and the estimate is still ${says}. <span class="np-done">No shorter list does it.</span>`;
-  if (left.size === ELEMENTS.length) return `${names}. The registers estimate ${says}.`;
-  return `${names}. No register has moved, and the estimate is still ${says}.`;
+  if (dropped) return `${names}. ${dropped === 1 ? "One register is" : `${dropped} registers are`} lower, and the estimate is ${said === Math.round(estimate(FULL)) ? "still" : "now"} ${says}.`;
+  if (left.size === REGISTERS) return `${names}, <span class="np-done">the minimum for these registers</span>. The estimate is ${says}.`;
+  if (left.size === ELEMENTS.length) return `${names}. The estimate is ${says}.`;
+  return `${names}. No register is lower, and the estimate is ${says}.`;
 }
 
-export const KEY = "Each dot is a name, in the register its hash picked and at the height of its rank. The top ones set their register. Hollow ones are crossed out.";
+export const KEY = "Each dot is a name, in the register that its hash picks, at the height of its rank. The highest filled dot sets the register. Hollow dots are names that are crossed out.";
 
 /** What happened to one name, in words. */
 export function nameHtml(i: number): string {
   const { register, rank } = PLACES[i];
   const equals = ALL.filter((k) => k !== i && PLACES[k].register === register && PLACES[k].rank === rank);
-  const why = rank < FULL[register] ? `Its register got ${FULL[register] === 8 ? "an" : "a"} ${FULL[register]} from another name.` : equals.length ? `So has ${equals.map((k) => ELEMENTS[k][1]).join(" and ")}, in the same register.` : "Nothing else in its register comes that high.";
+  const why = rank < FULL[register] ? `Another name in its register has rank ${FULL[register]}.` : equals.length ? `So has ${equals.map((k) => ELEMENTS[k][1]).join(" and ")}, in the same register.` : "No other name in its register has a rank that high.";
   return `${ELEMENTS[i][1]} has rank ${rank}. ${why}`;
 }
 

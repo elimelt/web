@@ -28,7 +28,7 @@ function row(word: string, v: View, at: Setting): string {
   const boxes = v.letters
     .map((c) => (word.includes(c) ? `<i data-letter="${c}" class="fl-box${at[c] ? " fl-one" : ""}${v.own[word] === c ? " fl-own" : ""}">${c}</i>` : `<i></i>`))
     .join("");
-  return `<div class="fl-row${ok ? " fl-ok" : ""}" role="img" aria-label="${word}: ${sum(word, at)} of its letters are 1, wants ${wish(word)}, ${ok ? "right" : "wrong"}"><b>${word}</b>${boxes}<span>${wish(word)}</span><em>${ok ? "✓" : "✗"}</em></div>`;
+  return `<div class="fl-row${ok ? " fl-ok" : ""}" role="img" aria-label="${word}: ${sum(word, at)} of its letters are 1, must be ${wish(word)}, ${ok ? "right" : "wrong"}"><b>${word}</b>${boxes}<span>${wish(word)}</span><em>${ok ? "✓" : "✗"}</em></div>`;
 }
 
 export function rowsHtml(v: View, at: Setting): string {
@@ -57,7 +57,7 @@ export function statusText(v: View, at: Setting): string {
   const ok = v.words.filter((w) => right(w, at)).length;
   if (ok < v.words.length) return `${NAMES[ok]} of ${NAMES[v.words.length].toLowerCase()} words ${ok === 1 ? "is" : "are"} right.`;
   const n = settings(v.words).length;
-  return `All ${NAMES[ok].toLowerCase()} are right. ${NAMES[n]} of the 256 settings ${n === 1 ? "does" : "do"} that.`;
+  return `All ${NAMES[ok].toLowerCase()} words are right. ${NAMES[n]} of the 256 settings ${n === 1 ? "does" : "do"} this.`;
 }
 
 export function render(kind: string, start = ""): string {

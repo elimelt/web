@@ -12,7 +12,7 @@ define("minhash-rewrap", (root) => {
     const r = Number(slider.value);
     part<HTMLOutputElement>(root, "r").value = String(r);
     part<HTMLOutputElement>(root, "b").value = String(bandsOf(r));
-    slider.setAttribute("aria-valuetext", `${r} coins, ${bandsOf(r)} bands`);
+    slider.setAttribute("aria-valuetext", `${r} hashes per band, ${bandsOf(r)} bands`);
     for (const [name, id] of [["high", START.high], ["low", low]] as const) {
       part<HTMLOutputElement>(root, `${name}-J`).value = two(pair(id).J);
       part<HTMLOutputElement>(root, `${name}-heads`).value = String(heads(id));
