@@ -1,4 +1,4 @@
-"""A toy login server for the note "What a system tells strangers".
+"""A toy login server for the note "Attack surface and information disclosure".
 
 It speaks a protocol of its own (one line in, one line out), listens on this
 machine only, and has three versions of the same check. Usage:
