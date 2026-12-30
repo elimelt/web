@@ -23,6 +23,6 @@ test("every letter has a column, and none is taller than the whole", () => {
 
 test("a column is filled to the top, and the list marks the right reading", () => {
   assert.match(column("m", 0), /<rect/);
-  assert.equal(inNumbers("k"), "y 83%, <b>k 16%</b>");
+  assert.equal(inNumbers("k"), "y 87%, <b>k 12%</b>");
   assert.equal((render().match(/<li>/g) ?? []).length, Object.keys(SHARES).length);
 });

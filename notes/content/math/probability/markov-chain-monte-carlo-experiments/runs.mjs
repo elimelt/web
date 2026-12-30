@@ -1,7 +1,7 @@
 // The long runs behind the note, with the same model.ts that the figure uses.
-//   node runs.mjs voyage-of-the-beagle.txt > runs.txt      about a minute and a half; also writes shares.json and spread.json
+//   node runs.mjs voyage-of-the-beagle.txt > runs.txt      about three minutes; also writes shares.json and spread.json
 import { writeFileSync } from "node:fs";
-import { RIGHT, beagle, mean, model, passage, pct, readRight, say } from "./common.mjs";
+import { RIGHT, beagle, mean, model, passage, pct, readRight, say, variance } from "./common.mjs";
 const { PASSAGE, LAST, begin, advance, change, SYMBOLS, clean, symbols, letters, apply, pairs, score, random, randomKey, start, step } = model;
 const book = beagle(process.argv[2]);
 const share = (list, test) => `${list.filter(test).length} of ${list.length}`;
@@ -36,8 +36,10 @@ const TOP = clean(book.slice(book.indexOf("seeing every height crowned"), book.i
     say(`   from its last key, ${up} swaps would be better, ${same} equal and ${down} worse`);
   }
   // The keys that the figure's buttons give: seeds 12, 13, 14 and on.
-  const ends = Array.from({ length: 1000 }, (_, i) => { const run = begin(PASSAGE, 12 + i, false); advance(run, LAST); return model.readRight(run); });
-  for (const n of [20, 1000]) say(`the figure's first ${n} random keys: ${share(ends.slice(0, n), (e) => e >= 0.9)} walks read at least 90% of the letters after ${LAST.toLocaleString("en-US")} tries`);
+  const all = (climb, first, n) => Array.from({ length: n }, (_, i) => { const run = begin(PASSAGE, first + i, climb); advance(run, LAST); return model.readRight(run); });
+  const ends = all(false, 12, 1000), read = (e) => e >= 0.9;
+  say(`the figure's first 1000 random keys, ${LAST.toLocaleString("en-US")} tries: ${share(ends, read)} walks and ${share(all(true, 12, 1000), read)} climbs read at least 90% of the letters`);
+  say(`the 20 keys after the first, which one press of its button tries: ${share(all(false, 13, 20), read)} walks`);
   const lost = ends.filter((e) => e < 0.9).sort((a, b) => a - b);
   say(`   of the ${lost.length} others, half read less than ${pct(lost[Math.floor(lost.length / 2)])} right, and ${lost.filter((e) => e >= 0.8).length} read 80% or more`);
 }
@@ -67,12 +69,14 @@ const text = symbols(SHORT), used = [...new Set(text)].filter((s) => s).sort((a,
 const goal = score(pairs(text), RIGHT);
 const N = 1_000_000, DROP = 200_000;
 {
-  const next = random(2), runs = [1, 2].map(() => tempered(text, 150000, next));
-  const shares = runs[0].shares.map((p, i) => (p + runs[1].shares[i]) / 2);
-  say(`${text.filter((s) => s).length} letters, ${used.length} different ones. Best key found: ${(runs[0].best - goal).toFixed(2)} above the right one.`);
+  const next = random(2), runs = Array.from({ length: 10 }, () => tempered(text, 300000, next));
+  const shares = runs[0].shares.map((_, i) => mean(runs.map((r) => r.shares[i])));
+  const asked = shares.map((_, i) => i).filter((i) => used.includes(Math.floor(i / SYMBOLS)));
+  say(`${text.filter((s) => s).length} letters, ${used.length} different ones. Best key found: ${(Math.max(...runs.map((r) => r.best)) - goal).toFixed(2)} above the right one.`);
   { const g = random(5), w = Object.assign(start(text, RIGHT, g), { power: 0.6 }); let high = w.score, key = RIGHT; while (w.tries < 2_000_000) { step(w); w.power = 0.6 + 0.4 * (w.tries % 1000 / 1000); if (w.score > high) { high = w.score; key = w.key.slice(); } }
     say(`  with it the message reads "${letters(apply(key, text))}" (${(high - goal).toFixed(2)}, ${Math.round(Math.exp(high - goal)).toLocaleString("en-US")} times as likely)`); }
-  say(`Largest difference between two tempered runs: ${Math.max(...shares.map((_, i) => used.includes(Math.floor(i / SYMBOLS)) ? Math.abs(runs[0].shares[i] - runs[1].shares[i]) : 0)).toFixed(3)}`);
+  const wide = (i) => runs.map((r) => r.shares[i]);
+  say(`The shares are the mean of ${runs.length} tempered runs of ${(300000 * 12).toLocaleString("en-US")} tries per power. Largest difference between two runs ${Math.max(...asked.map((i) => Math.max(...wide(i)) - Math.min(...wide(i)))).toFixed(3)}, largest standard error of a mean ${Math.max(...asked.map((i) => Math.sqrt(variance(wide(i)) / runs.length))).toFixed(4)}`);
   for (const s of used) say(`  ${letters([s])} is read as ${top(shares, s).map(([c, p]) => `${c} ${pct(p)}`).join(", ")}`);
   writeFileSync(new URL("shares.json", import.meta.url), JSON.stringify({ message: SHORT, shares: Object.fromEntries(used.map((s) => [letters([s]), Object.fromEntries(top(shares, s, 0.01).map(([c, p]) => [c, Number(p.toFixed(3))]))])) }, null, 1) + "\n");
 

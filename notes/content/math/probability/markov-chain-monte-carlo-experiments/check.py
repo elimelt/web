@@ -160,7 +160,7 @@ np.add.at(C, (code[:-1], code[1:]), 1)
 rows, cols = np.nonzero(C)
 times = C[rows, cols]
 powers = np.array([1, 0.8, 0.63, 0.5, 0.4, 0.3, 0.2])
-SETS, STEPS, DROP = 40, 60_000, 10_000
+SETS, STEPS, DROP = 40, 400_000, 100_000
 gen = np.random.default_rng(4)
 key = np.concatenate([np.zeros((SETS, 7, 1), int), gen.random((SETS, 7, 26)).argsort(2) + 1], 2)
 total = lambda k: (L[k[..., rows], k[..., cols]] * times).sum(-1)
