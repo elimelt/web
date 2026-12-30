@@ -55,13 +55,13 @@ Linux limits the number of dirty pages, since every allocation would wait for th
 | 15%, halfway | 2.0 GB | programs that write have to sleep between writes |
 | 20%, `dirty_ratio` | 2.7 GB | they sleep until the disk has caught up |
 
-In the recording, the disk starts to write <Try on="lag" do="plain 0.6">after half a second</Try>, and the program is first slowed <Try on="lag" do="plain 0.8">at 2 GB</Try>. After that it adds pages only as fast as the disk writes them.
+In the recording, the disk starts to write <Try on="lag" do="plain 0.6">after half a second</Try>, and the program is first slowed <Try on="lag" do="plain 0.8">at 2 GB</Try>. It then slows until it adds pages only as fast as the disk writes them.
 
 The program sleeps inside `write`. More than half of its calls still return in under a millisecond, and one in ten takes 15 ms or more. The kernel computes [the length of each sleep](https://github.com/torvalds/linux/blob/v7.4/mm/page-writeback.c#L1902) to keep the dirty pages between the second level and the third.<Side>The [documentation](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/sysctl/vm.rst) says that above `dirty_ratio` a program "will itself start writing out dirty data". In the code it only sleeps.</Side>
 
-Lowering the limits doesn't put the data on the disk sooner. With a limit of 256 MB the disk finishes <Try on="lag" do="limit 29">at the same time</Try>, to within a second, because it is busy from the start in both cases.
+Lowering the limits doesn't put this copy on the disk sooner. With a limit of 256 MB the disk finishes <Try on="lag" do="limit 29">at the same time</Try>, to within a second, because it is busy from the start in both cases.
 
-A power cut then loses less data, but programs wait longer. The copy takes nearly as long as the disk, and a program that writes 1 GB and stops needs six seconds instead of less than one.
+With the lower limit, a power cut loses less data, but programs wait longer. The copy takes nearly as long as the disk, and a program that writes 1 GB and stops needs six seconds instead of less than one.
 
 Below the first level, a dirty page is written about half a minute after it changed. Only `fsync` waits until the disk has the data, as described in [[systems/operating-systems/storage-and-file-systems/file-systems|file systems and power cuts]].
 
@@ -71,13 +71,13 @@ Below the first level, a dirty page is written about half a minute after it chan
 
 The kernel counts the dirty pages of the whole machine together, for all programs and all disks. A copy to a slow disk can therefore throttle a program that writes to a fast one.
 
-In a test, a program wrote 1 GB to a disk that takes 500 MB a second. Alone it finished in 0.27 seconds, because all of the data stayed below the limit. During a copy to a second disk that takes 25 MB a second, it needed 1.0 to 1.3 seconds, because pages waiting for the slow disk had used up the limit.
+In a test, a program wrote 1 GB to a disk that takes 500 MB a second. Alone it finished in 0.27 seconds, because 1 GB is below the 2 GB at which programs are throttled. During a copy to a second disk that takes 25 MB a second, it needed 1.0 to 1.3 seconds, because the pages waiting for the slow disk had already reached that level.
 
 With version 2 control groups, the same percentages also apply to [a container's memory](/systems/operating-systems/memory/limits-and-oom), and a program has to stay under both limits.
 
-A copy is therefore throttled earlier in a container than on the host. In an emulated machine with 1 GB, the limit was 186 MB for the machine and 25 MB for a container that was allowed 128 MB.<Side>Version 1 groups have no such limit. With version 2 a fast writer overshoots, because the kernel checks only from time to time. The container's copy had 33 to 123 MB dirty when it was first made to sleep.</Side>
+A copy can therefore be throttled earlier in a container than on the host. In an emulated machine with 1 GB, the limit was 186 MB for the machine and 25 MB for a container that was allowed 128 MB.<Side>Version 1 groups have no such limit. With version 2 a fast writer overshoots, because the kernel checks only from time to time. The container's copy had 33 to 123 MB dirty when it was first made to sleep.</Side>
 
-The limits also fall when programs allocate memory for themselves, because less memory is then free. With 400 MB of the 1 GB allocated, copies were throttled after about 90 MB, compared with 164 to 236 MB before.
+The limits also fall when programs allocate memory for themselves, because less memory is then free. With 400 MB of the 1 GB allocated, copies were throttled after about 90 MB, compared with 164 to 236 MB without that allocation.
 
 <span id="the-queue-is-the-neighbours-problem"></span>
 
@@ -97,13 +97,13 @@ The panels show every `fsync` of the small program, for four versions of the cop
 
 <PageCacheNeighbour />
 
-The lower limit in the second panel has no effect, because the kernel keeps the disk's queue equally full with 256 MB to write as with 2 GB. In the other two panels the copy keeps the queue short by calling this function after each write:
+The lower limit in the second panel has no effect, because the kernel keeps the disk's queue as full with 256 MB to write as with 2 GB. In the other two panels the copy keeps the queue short by calling this function after each write:
 
 <Listing id="keep" file="page-cache-experiments/keep_up.h" lines="1-16" name="keep_up.h, as it ran" />
 
 A window is a stretch of the file, here 8 MB or 1 MB. <Try on="keep" do="7-9">The first call</Try> starts writing the newest window and returns. <Try on="keep" do="10-13">The second</Try> waits for the window before it. The disk always has work, but another program's request queues behind at most two windows.
 
-On this disk two windows of 8 MB take about a tenth of a second, and two of 1 MB about a hundredth. An `fsync` queues several times, and its median with 1 MB windows was 31 ms. For a given maximum wait, the window is that wait times the speed of the disk, divided by two.
+On this disk two windows of 8 MB take about a tenth of a second, and two of 1 MB about a hundredth. An `fsync` queues several times, and its median with 1 MB windows was 31 ms. For a given maximum wait per request, the window is that wait times the speed of the disk, divided by two.
 
 The disk finishes the copy <Try on="lag" do="steady 10">as early as before</Try>. The program still has to call `fsync` at the end, because [`sync_file_range`](https://man7.org/linux/man-pages/man2/sync_file_range.2.html) doesn't write the file's metadata or [flush the disk's own cache](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage#a-write-that-answers-early).
 
@@ -127,7 +127,7 @@ Windows are usually described as doubling from 4 blocks to 8, 16 and 32, which i
 
 The sizes differ because Linux keeps files in larger pieces of memory, called folios, where it can. It [shortens a window](https://github.com/torvalds/linux/blob/v7.4/mm/readahead.c#L713) to end where a folio may end.<Side>The rule in the figure fetched the same blocks as Linux 7.4 on all of [2,700 programs](page-cache-experiments/programs.py) of reads. That includes a kernel bug: when the search for the end of the cached blocks starts inside a folio, it can miscount by a few blocks.</Side>
 
-The maximum of 128 KB depends on the disk. A disk that reports a preferred request size of more than 64 KB gets twice that size. A hard disk that reports none gets [twice its largest request](https://github.com/torvalds/linux/blob/v7.4/block/blk-settings.c#L78), which was 8 MB in the virtual machines used here. For a disk called `sda`, the value is in `/sys/block/sda/queue/read_ahead_kb`.
+The maximum window depends on the disk, and 128 KB is the default. A disk that reports a preferred request size of more than 64 KB gets twice that size. A hard disk that reports none gets [twice its largest request](https://github.com/torvalds/linux/blob/v7.4/block/blk-settings.c#L78). In the virtual machines used here, that gave a window of 8 MB. For a disk called `sda`, the value is in `/sys/block/sda/queue/read_ahead_kb`.
 
 <span id="the-kernel-believes-its-own-guesses"></span>
 
@@ -138,7 +138,7 @@ When a missing block doesn't follow the last read, the kernel counts the cached 
 Four reads of one block each fetch 12 blocks if they are in order. Reading the marked blocks, <Try on="ahead" do="0 1 4 12">0, 1, 4 and 12</Try>, fetches 24. The maximum is 72, with <Try on="ahead" do="0 4 13 12">0, 4, 13 and 12</Try>:
 
 - Block 0 brings in blocks 0 to 3.
-- Block 4 is missing, with four cached blocks before it. The kernel fetches 9 blocks: block 4 and twice the four, because the cached run reaches the start of the file.
+- Block 4 is missing, with four cached blocks before it. The kernel fetches 9 blocks: block 4 and 8 more. The 8 are twice the number of cached blocks, because these reach back to the start of the file.
 - Block 13 is one past the end of that fetch, with 13 cached blocks before it. By the same rule the kernel fetches 27 blocks.
 - Block 12 is marked, and 27 cached blocks follow it. The kernel fetches the largest window, 32 blocks, after them.
 
