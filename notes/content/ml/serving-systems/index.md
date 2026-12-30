@@ -9,28 +9,36 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Index of the notes on serving trained models, large language models in particular, on GPUs, from bottleneck analysis to batching, memory management and model compression.
-sources:
-  - title: "LoRA: Low-Rank Adaptation of Large Language Models"
-    url: https://arxiv.org/abs/2106.09685
-    type: paper
-  - title: "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism"
-    url: https://arxiv.org/abs/1909.08053
-    type: paper
-  - title: CUDA C++ Programming Guide
-    url: https://docs.nvidia.com/cuda/cuda-c-programming-guide/
-    type: docs
+description: "What happens to a prompt between its arrival at a language model server and the last word of the answer, in the order in which it happens, with a note for each place where time or memory is lost."
 ---
 
-Serving a trained model, a large language model in particular, means running fixed weights on GPU hardware under latency and throughput objectives. Each optimization moves execution time or memory from one place to another and can change which bottleneck binds. [[ml/gpu-programming/gpu-basics|GPU basics]] and [[ml/serving-systems/performance-modeling|performance modeling]] supply the hardware model and the bottleneck analysis that the later notes rely on.
+A language model server reads a prompt once and then writes the answer one token at a time. Most of these notes are about one of two shortages, the time to read numbers from memory and the room to keep them.
 
-[[ml/serving-systems/batching|Batching]] and [[ml/serving-systems/memory-management|memory management]] concern system design. [[ml/serving-systems/transformers|Transformers]], [[ml/serving-systems/speculative-decoding|speculative decoding]] and [[ml/serving-systems/mixture-of-experts|mixture of experts]] relate the systems work to model structure. [[ml/serving-systems/quantization|Quantization]] and [[ml/serving-systems/sparsity-and-pruning|sparsity and pruning]] shrink the model itself. GPU kernels and interconnects are in [[ml/gpu-programming/index|GPU programming]], and parallelism, distributed training and fine-tuning are in [[ml/training-systems/index|training systems]].
+**Start here.** [[ml/serving-systems/transformers|What a Llama-style model computes and what it costs]] reads a model's config line by line. [[ml/serving-systems/performance-modeling|Performance Modeling]] finds the least time a step can take. The [[ml/serving-systems/roofline-reference|Roofline Reference]] has the formulas alone.
 
-## Entry points
+## Many requests on one server
 
-- Foundations: [[ml/serving-systems/performance-modeling|performance modeling]], [[ml/serving-systems/roofline-reference|roofline reference]], [[ml/serving-systems/transformers|transformers]]
-- Scheduling and memory: [[ml/serving-systems/batching|batching]], [[ml/serving-systems/memory-management|memory management]], [[ml/serving-systems/attention-kernels|attention kernels]], [[ml/serving-systems/inf-llm|InfLLM]]
-- Decoding and model structure: [[ml/serving-systems/speculative-decoding|speculative decoding]], [[ml/serving-systems/structured-output|structured output]], [[ml/serving-systems/mixture-of-experts|mixture of experts]]
-- Model compression: [[ml/serving-systems/quantization|quantization]], [[ml/serving-systems/sparsity-and-pruning|sparsity and pruning]]
-- Research notes: [[ml/serving-systems/padded-encoder-decoder|padded encoder-decoder pruning]], [[ml/serving-systems/sparsity-notes|sparse attention reading notes]]
-- Related sections: [[ml/gpu-programming/index|GPU programming]], [[ml/training-systems/index|training systems]], [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|request scheduling for LLM serving]]
+1. [[ml/serving-systems/batching|Batching]]: why requests should come and go one by one, and how many to run at once.
+2. [[ml/serving-systems/memory-management|Memory Management]]: how much room to give an answer nobody has written yet.
+3. [[systems/scheduling/5-ml-and-serving/request-scheduling-for-llm-serving|Request Scheduling]]: who goes first when they can't all run, and why cutting long prompts helps more than a clever order.
+
+## Prompts the server has read before
+
+[[ml/serving-systems/prefix-caching|Prefix caching]] is the first of six. After it, take them in any order.
+
+- [[ml/serving-systems/cache-eviction|What to drop when the cache is full]]
+- [[ml/serving-systems/cache-tiers|Load it or compute it again]], when it was moved to slower memory
+- [[ml/serving-systems/cache-transfer|Moving a prompt's cache to another server]]
+- [[ml/serving-systems/cache-aware-routing|Which server gets the prompt]]
+- [[ml/serving-systems/hybrid-model-caches|Models that can't resume just anywhere]], with recurrent or sliding-window layers
+
+## Fewer bytes, fewer steps
+
+- **Smaller weights:** [[ml/serving-systems/quantization|Quantization]] first. [[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning]] shows why rounding usually beats removing.
+- **Several tokens per step:** [[ml/serving-systems/speculative-decoding|Speculative Decoding]] checks a small model's guesses.
+- **Only part of the model:** [[ml/serving-systems/mixture-of-experts|Mixture of experts]] waits for the expert picked most.
+- **Only valid tokens:** [[ml/serving-systems/structured-output|Structured Output]] holds the answer to a grammar.
+- **Attention over long texts:** [[ml/serving-systems/attention-kernels|Attention Kernels]] computes it exactly, in pieces. [[ml/serving-systems/sparsity-notes|Sparse causal attention]] skips most of it, and [[ml/serving-systems/inf-llm|InfLLM]] looks up old text when it's needed.
+- **Speech:** [[ml/serving-systems/padded-encoder-decoder|Accelerating Padded Encoder-Decoder Models]] stops Whisper from computing silence.
+
+How the model was made is in [[ml/training-systems/index|Training Systems]], and the hardware in [[ml/gpu-programming/index|GPU Programming]].
