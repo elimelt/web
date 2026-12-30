@@ -39,6 +39,9 @@ test("the text's numbers", () => {
   const one = solve([[6, 2]], 2).embeddings;
   assert.equal(one.wrong, 12); // the exception and eleven others
   near(one.scores[6][2], -0.7, 0.05);
+  const want = data([[6, 2]]);
+  const turned = one.scores.flatMap((row, r) => row.map((x, c) => one.off[r][c] > 0.1 && x * want[r][c] < 0));
+  assert.equal(turned.filter(Boolean).length, 1); // the other eleven keep their sign
   assert.equal(solve([[6, 2]], 3).embeddings.wrong, 0);
   assert.equal(solve([[6, 2], [1, 5]], 4).embeddings.wrong, 0);
   assert.ok(solve([[6, 2], [1, 5]], 3).embeddings.wrong > 12);

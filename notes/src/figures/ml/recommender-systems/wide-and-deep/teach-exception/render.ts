@@ -62,7 +62,7 @@ const KEY = [
   ['<i class="we-like" style="inset:8%"></i>', "tends to install"],
   ['<i class="we-dislike" style="inset:8%"></i>', "tends not to"],
   ['<i class="we-none"></i>', "neither"],
-  ['<i class="we-wrong" style="opacity:.45"></i>', "not what the data say"],
+  ['<i class="we-wrong" style="opacity:.45"></i>', "off by more than 0.1"],
   ['<i class="we-exception"></i>', "exception"],
   ['<i class="we-unseen"></i>', "never shown"],
 ]

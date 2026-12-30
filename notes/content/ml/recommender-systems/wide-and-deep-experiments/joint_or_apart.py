@@ -65,4 +65,8 @@ if __name__ == "__main__":
         wide, deep = Wide(), Deep()
         train(wide)
         train(deep)
-        print(f"apart: cross {at(wide):.2f}, embeddings {at(deep):.2f}, average {(at(wide) + at(deep)) / 2:.2f}")
+        print(f"apart: cross {at(wide):.2f}, embeddings {at(deep):.2f}, average {(at(wide) + at(deep)) / 2:.2f}", end="; ")
+        mean = ((wide() + deep()) / 2).detach()
+        wrong = lambda scores: int((shown * (scores - data).abs() > 0.1).sum())
+        print(f"Music x Music {deep()[MUSIC, MUSIC].item():.2f}, average {mean[MUSIC, MUSIC]:.2f};"
+              f" pairs wrong: embeddings {wrong(deep())}, average {wrong(mean)}")
