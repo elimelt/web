@@ -1,5 +1,5 @@
 ---
-title: File Systems
+title: File Systems and Power Cuts
 aliases:
   - operating-systems/lecture-notes/file-systems
   - systems/operating-systems/lecture-notes/file-systems
@@ -14,22 +14,25 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How a file system maps names and offsets to disk blocks and survives crashes, with ext4 measurements.
+description: How to save a file so that a power cut leaves the old text or the new, never something else. Every disk that a cut could leave during eighteen recorded saves on ext4 was built, mounted and read.
 sources:
-  - title: OSTEP ch. 40, File System Implementation
-    url: https://pages.cs.wisc.edu/~remzi/OSTEP/file-implementation.pdf
-    type: book
   - title: OSTEP ch. 42, Crash Consistency
     url: https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf
     type: book
-  - title: ext4 data structures (kernel docs)
-    url: https://docs.kernel.org/filesystems/ext4/index.html
+  - title: ext4 admin guide, Linux 7.4
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst
     type: docs
-  - title: ext4 admin guide (kernel docs)
-    url: https://docs.kernel.org/admin-guide/ext4.html
+  - title: ext4 journal format, Linux 7.4
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/journal.rst
     type: docs
   - title: fsync(2), Linux manual page
     url: https://man7.org/linux/man-pages/man2/fsync.2.html
+    type: docs
+  - title: fsync(2), Apple manual page
+    url: https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html
+    type: docs
+  - title: MoveFileExW (Win32 docs)
+    url: https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw
     type: docs
   - title: DeleteFileW (Win32 docs)
     url: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
@@ -38,130 +41,122 @@ sources:
     type: lecture
 ---
 
-Appending a block to a file changes three blocks on the disk, the data block, the free-block bitmap and the inode, and a crash between those writes leaves them disagreeing. A **file system** has to survive such a crash while it turns a disk's numbered blocks, typically 4 KiB each, into named files and directories.
+Your editor writes the new text to a second file, renames it over the first and says `saved`. Ten seconds later the power goes. With ext4's default options you'll find the new text. With one of them off, you find a file of 0 bytes: the old text is gone, and the new text never arrived.
 
-## The programming interface
+Here is the save that failed, recorded in a virtual machine: the calls the program made, and every write its disk received. Everything above the red line happened before the power went. Drag the line, or change the program, and see what `config` holds when the machine starts again.
 
-Files live in nested directories, and Windows and Unix provide matching calls for them:
+<PowerCut id="cut" />
+
+None of these answers is calculated. For each place the line can go, a disk was built from the recorded writes, mounted, recovered by the kernel and read.
+
+Leave the mount option off and look for a program that leaves you the old text or the new, whole, wherever the line is. One that empties the file first seems to manage it, as long as it calls `fsync`. Then <Try on="cut" do="truncate-fx-raw flush2">let another program call `fsync`</Try> at the wrong moment.
+
+## Any of these writes may be missing
+
+`write` returns as soon as the kernel has [copied the text into memory](/systems/operating-systems/memory/page-faults). The disk may not hear of it for half a minute. The disk then does much the same: it reports a write as done once the bytes are in the drive's own memory, and [stores them for good](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage) in whatever order suits it.
+
+What the kernel can insist on is a **flush**, a command that returns when everything the drive has accepted so far is permanent. Between two flushes nothing is promised, so after a power cut any of those writes may be there and any may be missing.
+
+That is enough to ruin a file. Adding 4 KiB to the end of one changes five blocks, and on an ext4 without a journal all five went out between two flushes. Before the test, every free block was filled with the letter S, to stand for what deleted files leave behind. Can you get a file with the wrong bytes in it that `e2fsck`, ext4's checking tool, calls clean?
+
+<AppendPieces id="append" />
+
+Lose <Try on="append" do="01111">only the text</Try>. The inode, the bitmap and the counts agree that block 15360 belongs to `config`, and that is all `e2fsck` compares. It can't know that the bytes in the block came from a file somebody deleted.
+
+Lose <Try on="append" do="11011">only the bitmap</Try> and the file is right, but its last block is still listed as free, so the next file that grows may be given the same one. Lose <Try on="append" do="10111">only the inode</Try> and the block is taken with no owner. `e2fsck` can repair both, after reading the records of the whole disk.
+
+## One block decides
+
+A **journal** turns the five writes into one that counts. ext4 writes the text to its final place, and copies of the other changed blocks to a reserved part of the disk. Then it flushes. Only then does it write one more block, the commit block, and flush again. The changed blocks go to their real places later.
+
+After a power cut the kernel looks for commit blocks. Where it finds one, it copies the blocks before it to their places. Where it doesn't, it ignores them. The flush in between is what makes this sound: by the time the commit block can be on the disk, everything that it vouches for is there.<Side>[OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) builds the same protocol up from the append above. What if the power fails halfway through the commit block? A disk writes 512-byte sectors whole, and the block uses only its [first 60 bytes](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/journal.rst#commit-block). In all 256 ways to lose some of its eight sectors, only the first one mattered, because recovery [accepts the header alone](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/recovery.c) if the rest of the block doesn't match.</Side>
+
+Go back to the recording and take the rename with ext4's defaults. <Try on="cut" do="rename before1">Just before the flush</Try>, four writes are in doubt. Untick any of them to lose it: all 16 combinations leave the old text. <Try on="cut" do="rename commit1">After the commit block</Try>, one write is in doubt, and it switches the whole file from old to new. In every program that doesn't write over the old bytes, `config` changes at a commit block and nowhere else.
+
+The text itself isn't in the journal. In ext4's default mode, `data=ordered`, a commit that gives a file new blocks first waits for the text in them to be written.<Side>`data=writeback` drops that order. `data=journal` puts the text in the journal too, and is [deprecated](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst), with removal planned for January 2028.</Side> That keeps the S's out: no cut of the same append with a journal ever showed one.
+
+That order does nothing for a program that <Try on="cut" do="overwrite-f text -1">writes over the old bytes</Try>, because those blocks belong to the file already. A cut can leave the start of one text and the end of the other.
+
+A database has to change bytes in the middle of a file all day, so it keeps [a log of its own](/systems/databases/write-ahead-logging-and-recovery), with commit records that work like this block.
+
+## The two fsyncs
+
+This is the function that was recorded. A run without one of the `fsync`s is the same code with that call left out.
+
+<Listing id="code" file="file-systems-experiments/save.c" lines="5-27" name="save.c, as recorded" />
+
+<Try on="code" do="18">The first `fsync`</Try> gets the text to the disk before the name points to it. Leave it out, and the rename can be committed while the text is still in memory, which is how you lose both versions. With the mount option off, calling <Try on="cut" do="rename-d-raw saved">only the second</Try> is worse than calling neither: the program waits for the disk to store an empty file.
+
+<Try on="code" do="22">The second</Try> makes `saved` true. The new name is an entry in the directory, and `fsync` on a file [doesn't promise](https://man7.org/linux/man-pages/man2/fsync.2.html) anything about that. With <Try on="cut" do="rename-f-raw saved">only the first</Try>, you find the old text for some seconds after the program has said it was saved. It is a complete file, though, and for a cache or a window position that may be all you need.
+
+Each `fsync` here is one commit, with a flush before the commit block and one after:
+
+| `fsync` called on | flushes | written | time per save |
+| --- | --- | --- | --- |
+| nothing | 0 | 8 KiB | 56 µs |
+| the file | 2 | 40 KiB | 306 µs |
+| the directory | 2 | 40 KiB | 242 µs |
+| both | 4 | 68 KiB | 563 µs |
+
+The times are medians on a virtual disk, where a flush is cheap. The number of flushes is what to take to another machine.<Side>Some drives accept a write that is permanent when it returns, called FUA. There the commit block [goes out that way](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/commit.c) and saves the second flush. This disk has no FUA, so the kernel flushes instead.</Side>
+
+A Mac needs a different call. Its `fsync` hands the data to the drive and stops there, and the drive may store it late and [out of order](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html). `fcntl(fd, F_FULLFSYNC)` asks for the flush as well.
+
+If the first `fsync` fails, don't try it again. Linux may have [dropped the text by then](/systems/databases/write-ahead-logging-and-recovery), and the next call can report success. Give up before the rename, as the function does, and the old file is still there.<Side>What `save` leaves is a new file under the old name. It has the owner and permissions of a new file, and any [other hard link](/systems/operating-systems/storage-and-file-systems/11-file-systems-overview) still leads to the old text.</Side>
+
+## What ext4 does for careless programs
+
+Why would a file system commit a file with nothing in it? ext4 waits to choose blocks for new text until it writes the text out, which gives it longer runs of neighbouring blocks. That can take 30 seconds. The directory and the inode are committed within about 5. In between, the disk correctly describes a file whose text has no place yet. Its size is 0, and ordered mode finds no blocks to wait for.
+
+So many programs saved this way that ext4 now looks for them. The option [`auto_da_alloc`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst), on by default and written for "broken applications", spots a rename over an existing file, and the closing of a file that was emptied and rewritten. It chooses the blocks at once and starts writing. <Try on="cut" do="rename text">The text goes out during the `rename`</Try>, about 5 seconds ahead of the commit, which now has blocks to wait for.
+
+Here is what `config` would hold if the power failed in the first 50 seconds after `saved`, with that option and without it:
+
+<AfterSaved />
+
+The option doesn't make `saved` true, because the commit that brings in the new text still comes about 5 seconds later. And a program that empties the file first can still lose both texts, if <Try on="cut" do="truncate-x gap1">another program calls `fsync`</Try> before the new one is written. Everyone's changes share one journal, so committing theirs commits yours.
+
+Don't count on such help elsewhere. In Linux 7.4, Btrfs [starts writing the text](https://github.com/torvalds/linux/blob/v7.4/fs/btrfs/inode.c) when a rename replaces a file. XFS does it only [when an emptied file is closed](https://github.com/torvalds/linux/blob/v7.4/fs/xfs/xfs_file.c), and a program that renames without `fsync` is on its own.
+
+## Never overwrite at all
+
+`save` leaves the old file alone until one small change replaces it. ZFS and Btrfs treat the whole disk that way. A changed block goes to a free place, so the block that points to it changes too and also goes to a free place, and so on up to a single root. Writing the new root is their commit block. Until it lands, the old root still leads to the old blocks, all of them untouched.
+
+They need no journal to stay consistent. The price is that a small change rewrites every block on the path to the root, and that neighbours in a file drift apart on the disk.<Side>Waiting for a new root on every `fsync` would be slow, so both also keep a small log for that. In Btrfs it is the [tree log](https://github.com/torvalds/linux/blob/v7.4/fs/btrfs/tree-log.c).</Side>
+
+## The calls on Windows
+
+<span id="the-programming-interface"></span>The steps of `save` carry over, but the obvious calls don't. `FlushFileBuffers` does the work of `fsync`. `MoveFile` looks like `rename` and [fails if the new name exists](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefile). Replacing a file takes [`MoveFileEx`](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw) with `MOVEFILE_REPLACE_EXISTING`, and `MOVEFILE_WRITE_THROUGH` makes it wait until the move is on the disk. Microsoft's page doesn't promise that a power cut leaves one text or the other, and it wasn't tested here.
+
+Two more differences surprise people who come from Unix. `MoveFile` can move a file to another volume, by copying it, where `rename` refuses. And `DeleteFile` [fails](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew) while another program has the file open, unless that program [allowed it](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts). `unlink` succeeds, and the file lives on until it is closed.
+
+<details>
+<summary>Windows and Unix file calls, side by side</summary>
 
 | Windows | Unix |
-|---------|------|
-| `CreateFile(…)` | `open(…)` |
-| `ReadFile(…)` | `read(…)` |
-| `WriteFile(…)` | `write(…)` |
-| `CloseHandle(…)` | `close(…)` |
-| `FlushFileBuffers(…)` | `fsync(…)` |
-| `SetFilePointerEx(…)` | `lseek(…)` |
-| `GetFileSizeEx(…)` | `fstat(…)` |
-| `DeleteFile(…)` | `unlink(…)` |
-| `MoveFile(…)` | `rename(…)` |
+| --- | --- |
+| `CreateFile` | `open` |
+| `ReadFile`, `WriteFile` | `read`, `write` |
+| `CloseHandle` | `close` |
+| `FlushFileBuffers` | `fsync` |
+| `SetFilePointerEx` | `lseek` |
+| `GetFileSizeEx` | `fstat` |
+| `DeleteFile` | `unlink` |
+| `MoveFileEx`, replacing | `rename` |
 
-Argument lists are elided. Windows' `CreateFile` alone takes seven.
+Every `open` makes its own file offset. Descriptors share one only after `dup` or `fork`, which [handle tables](/systems/operating-systems/kernels-and-processes/handle-tables) explains.
 
-A Unix file descriptor points to an **open file description**, which holds the current offset. Two descriptors [[systems/operating-systems/kernels-and-processes/handle-tables|share an offset]] only when they share a description, after `dup` or `fork`. Two separate `open` calls each get their own.
+</details>
 
-### Renaming and deleting
+<details>
+<summary>How the disks were recorded and rebuilt</summary>
 
-On Unix, [`rename`](https://man7.org/linux/man-pages/man2/rename.2.html) moves a name within one file system and atomically replaces any existing target. It fails with `EXDEV` across file systems. Windows' `MoveFile` moves a file (not a directory) across volumes by copying and deleting, which is not atomic.
+`record.py` boots Linux 6.18 in QEMU 8.2 with one small program, `guest.c`, as its first process. QEMU's `blklogwrites` driver logs every write and flush that the guest's ext4 sends to its 62 MiB disk, and the script notes the second each one arrived. The program marks its calls by writing to a spare block of the same disk, and the figure draws each call above the writes it caused. The old text is 6,000 letters O, the new text 6,000 letters N.
 
-Unix separates a file from its names. [`unlink`](https://man7.org/linux/man-pages/man2/unlink.2.html) removes one name, and the storage is freed only when no name and no open descriptor remains, so a process can keep using a deleted file.
+`replay.py` takes the log apart. Writes followed by a flush are on the disk. Of the later ones, it tries every combination, mounts each with the running kernel (6.18.44) and reads the files. The text is split into 4 KiB blocks. Requests to the journal count as one write in the figure. In two runs they were also split into blocks, and the commit block into 512-byte sectors, which changed no answer. A drive that lies about flushes isn't covered.
 
-Windows' `DeleteFile` fails while [[systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts|another handle is open]], unless every handle allowed `FILE_SHARE_DELETE`, which defers the delete to the last close. This is the source of "file in use" errors. Newer Windows also offers POSIX delete semantics.
+Each program was recorded once. The 5 and 30 seconds are timers in the kernel, for [commits](https://github.com/torvalds/linux/blob/v7.4/include/linux/jbd2.h) and for [old unwritten text](https://github.com/torvalds/linux/blob/v7.4/mm/page-writeback.c), so another run differs by a few seconds. The append was recorded eight times: in six, all five blocks went out before the flush, and in two the text was flushed first.
 
-Unix records a file's *kind* (regular, directory, link, device, pipe) in its metadata but not the format of its bytes, and Windows only picks a program by extension.
+`cost.py` timed five rounds of 400 saves on an ext4 with default options, on a loop device in a shared 4-CPU virtual machine. The fastest and slowest rounds for both `fsync`s were 501 and 685 µs. The files are in [file-systems-experiments](/systems/operating-systems/storage-and-file-systems/file-systems-experiments/save.c).
 
-## Inodes and directories
-
-An **inode** is the per-file record. It holds metadata and the location of the data, but not the name ([OSTEP ch. 40](https://pages.cs.wisc.edu/~remzi/OSTEP/file-implementation.pdf)). NTFS keeps the same information in a **Master File Table** record, and textbooks call either a *file control block*.
-
-A **directory** is a file of **directory entries**, each mapping a name to an inode number. A file can therefore have several names, **hard links**, and it is freed when its link count and open descriptors reach zero.
-
-Opening `/home/a.txt` with nothing cached reads the root inode (number 2 on ext4) and its directory block, then `home`'s inode and block, then `a.txt`'s inode: five reads before any data. A second `open` hits [[systems/operating-systems/storage-and-file-systems/13-files-and-directories|the kernel's caches]].
-
-## Finding a file's blocks
-
-The inode turns "byte $x$ of this file" into "block $b$ on the device".
-
-### The block map (ext2 and ext3)
-
-The simplest index stores a pointer to every block. The ext2 inode holds 15 four-byte block numbers ([kernel docs](https://docs.kernel.org/filesystems/ext4/blockmap.html)). Slots 0 to 11 point directly to data blocks, so small files need nothing more. Slots 12, 13 and 14 point to **single**, **double** and **triple indirect** blocks, trees of pointer blocks one, two and three levels deep.
-
-A 4 KiB pointer block holds 1,024 pointers, so each level multiplies the reach by 1,024. Direct pointers cover 48 KiB, single indirect about 4 MiB more, double about 4 GiB and triple about 4 TiB.
-
-**Worked example.** Byte 5,000,000 is in logical block $\lfloor 5{,}000{,}000 / 4096 \rfloor = 1220$. Blocks 0 to 1,035 are direct or single indirect, so we reach this one through the double indirect pointer, at position $1220 - 1036 = 184$. That means entry 0 of the double indirect block, then entry 184 of the indirect block below it, two pointer reads before the data.
-
-### Extents (ext4)
-
-An allocator that places a file's blocks in long contiguous runs lets the index record each run once, as in "logical blocks 0 to 32,767 start at physical block 98,304". Such a run is an **extent**, a 12-byte record of at most 32,768 blocks, or 128 MiB ([kernel docs](https://docs.kernel.org/filesystems/ext4/ifork.html)). The inode holds four extents, and more go into a tree of blocks holding 340 each.
-
-**Worked example.** A contiguous 1 GiB file is $262{,}144 / 32{,}768 = 8$ extents in one tree block, where the block map needs 257 pointer blocks. The cost grows with the number of runs rather than with the size. If every block were its own run, the extents would take 775 blocks, three times the block map's, because an extent is 12 bytes and a pointer 4.
-
-In the figure, both indexes are built for one file whose blocks are placed by hand on a strip of 48 disk blocks. Breaking the file into more runs adds extents but no block-map pointers.
-
-<InodeMap />
-
-### FAT: a linked list
-
-The **File Allocation Table** file system from MS-DOS still formats many USB drives and SD cards. FAT12 and FAT16 also put a fixed-size root directory before the data area.
-
-```text
-+-----------------+-----------------+-----------------+-----------------+
-| Boot, reserved  | FAT copy 1      | FAT copy 2      | Data area       |
-+-----------------+-----------------+-----------------+-----------------+
-```
-
-The table has one entry per **cluster** (FAT's block), holding the file's next cluster, so a file is a chain. A directory entry records the name, size and first cluster, and a zero entry in the table marks a free cluster.
-
-```mermaid
-flowchart LR
-    subgraph DIR[Directory entry]
-        DE[file.txt starts at cluster 4]
-    end
-    subgraph FAT[File allocation table]
-        E4[entry 4: next is 7]
-        E7[entry 7: next is 10]
-        E10[entry 10: end of file]
-    end
-    DE --> E4 --> E7 --> E10
-    style DIR fill:#e3f2fd,stroke:#1565c0
-    style E10 fill:#e8f5e9,stroke:#2e7d32
-```
-
-Random access is slow, because the end of a 1 GiB file is 262,143 links from its start. FAT has no inodes, so it has no hard links, owners or permissions.
-
-## Placing blocks
-
-On a hard disk, an inode far from its data [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage|costs a seek]]. The [[systems/research/os-and-virtualization/unix-timesharing-system|original Unix file system]] used 3 to 5% of the disk's bandwidth. The **Fast File System** of 4.2BSD reached 47% by splitting the disk into **cylinder groups** and keeping each file's inode and data in one group ([McKusick et al., 1984](https://docs-archive.freebsd.org/44doc/smm/05.fastfs/paper-4.html)). ext4 keeps the idea as **block groups**.
-
-## Crash consistency
-
-If a crash leaves only the bitmap of an append written, a block leaks. If the inode and bitmap are written but not the data, the file shows the block's old contents ([OSTEP ch. 42](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf)).
-
-**fsck** repairs such damage by scanning the whole disk. A **journal** avoids the scan. The file system first writes the changed blocks and a **commit block** to a reserved log, and only then writes them to their home locations. After a crash, it [[systems/databases/write-ahead-logging-and-recovery|replays committed transactions]] and discards the rest.
-
-ext4's default, `data=ordered`, journals only metadata but writes the data first, so metadata never points to stale data. `data=writeback` drops that ordering. `data=journal` also journals the data, writing it twice; it is deprecated, with removal planned for January 2028.
-
-On a shared cloud VM, appending 4 KiB and calling `fsync` took 223 µs on ext4 without a journal and 406 µs in `data=ordered`. The journaled run wrote 27 KiB instead of 8 KiB, because each append changes the inode and bitmap and so commits a transaction. Overwriting with `fdatasync` commits nothing and took about 160 µs.
-
-## The page cache and durability
-
-The kernel [[systems/operating-systems/memory/page-faults|keeps recently used file blocks]] in memory, in the **page cache**, and a `write` returns once the data is cached. A cached 4 KiB read took 0.64 µs, compared with 35.8 µs for a random read that missed. Uncached *sequential* reads took 2.24 µs, because the kernel **reads ahead** up to 128 KiB.
-
-`fsync(fd)` returns once the file's data and metadata are on the device and its write cache is flushed. `fdatasync` skips metadata such as the modification time ([fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html)). Neither makes the file's *name* durable, since the name lives in the directory.
-
-The safe sequence for replacing a file is:
-
-1. Write the new contents to a temporary file in the same directory.
-2. `fsync` it.
-3. `rename` it over the old name.
-4. `fsync` the directory.
-
-> [!note]- Deep dive: copy-on-write file systems
-> XFS and Btrfs keep extents in B+ trees, and NTFS calls them *runs*. ZFS and Btrfs are also **copy-on-write**: they never overwrite a block in place, but write the new version elsewhere and update pointers up to the root. That gives crash consistency without a journal, at the cost of rewriting the path of pointer blocks on every change.
-
-> [!note]- How this was measured
-> A shared 4-vCPU KVM guest (Linux 6.18.44), not a dedicated machine, so the numbers are noisy; each is the median of five runs. The VM's root ext4 has no journal, so the `fsync` runs used 512 MiB ext4 images on a loop device, one per data mode plus one without a journal, each doing 2,000 write-and-sync cycles. The loop layer inflates absolute times (the same append on the root file system took 129 µs) but not the comparison. `data=journal` took 499 µs per append and 436 µs per overwrite. Reads hit a 512 MiB file, with its cache dropped by `posix_fadvise` for cold runs.
->
-> The figure's model is tested against raw inode walks of real ext2 and ext4 images. The kernel's block-map table prints the triple indirect range's end as 1,074,791,436, but $12 + 1024 + 1024^2 + 1024^3$ blocks end at block 1,074,791,435.
->
-> The harness is in `file-system-experiments/`: [`fsyncbench.c`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/fsyncbench.c), [`readbench.c`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/readbench.c), their drivers, and the results in [`summary.json`](/systems/operating-systems/storage-and-file-systems/file-system-experiments/summary.json).
+</details>

@@ -11,6 +11,8 @@ Scripts
   connlat.c      connect() latency (lat, multi), endpoint counts (dist), one long connection (hold)
   bench.py       scale runs (sync time, rule counts, latency) and the endpoint distribution (dist)
   trace.sh       kernel traces (nft monitor trace) of real connections in both modes, plus rule dumps
+  held.py        one connection held while its pod leaves the Service, the Service is deleted, the pod dies
+                 (needs no Kubernetes: it loads the captured rules in raw/ into namespaces of its own)
   dns.sh         query counts of getaddrinfo() under a pod's resolv.conf; dnsstub.py is the logging DNS server
   summarize.py   the tables in the note, from results.jsonl and dist.jsonl
   figure_data.py the ServiceLookup figure's data module and its test fixture (with a Python reference walk)
@@ -22,6 +24,7 @@ Data
                  and 1 iptables run (its full sync took 6 min 40 s).
   dist.jsonl     endpoint counts of 20,000 connections per run and mode to a 5-endpoint Service, and the
                  rule counters and conntrack entries for one connection with 1,000 round trips
+  held-*.txt     output of held.py in each mode
   dns-queries.txt every query the stub DNS server received, per name and ndots setting
   cp0-cni.txt    the lab node's CNI configuration and one pod's interface, routes, IPAM file and nat rules
   raw/kp-*.txt   the sync lines of every kube-proxy log (-v 2)
