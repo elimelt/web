@@ -75,7 +75,7 @@ bash: /proc/sys/kernel/hostname: Permission denied
 
 ## Namespace ownership and capabilities
 
-Every namespace is owned by the user namespace it was created from, and changing an object takes the right capability over its owner.
+Every namespace is owned by the user namespace it was created from. A privileged change to what a namespace covers takes the right capability over that owner.
 
 `unshare -Ur` creates a user namespace in which the shell holds every capability, and the other letters create namespaces owned by it. Without a letter, the shell stays in the host's namespace of that kind, where its capabilities don't apply. The figure shows how twelve commands ended for the selected letters.<Side>`p` needs `--fork`, because only processes started afterwards are in the new PID namespace. `unshare` may be [refused](#kernel-attack-surface-opened-by-user-namespaces) inside a container or on a recent Ubuntu.</Side>
 
@@ -145,7 +145,7 @@ Container tools that run without root get a longer map from `newuidmap`, a [set-
 
 File ownership also explains the refused write in the first listing. `hostname box` makes a system call, for which [the kernel checks](https://github.com/torvalds/linux/blob/v7.4/kernel/sys.c#L1427) a capability over the owner of the host name's namespace. Writing to `/proc/sys/kernel/hostname` is a file access, for which [it compares user IDs](https://github.com/torvalds/linux/blob/v7.4/fs/proc/proc_sysctl.c#L425-L434). The file belongs to the host's uid 0, and the shell runs as uid 1000.
 
-Other files there, such as those for `ip_forward` and `shmmax`, take their owner from the namespace they configure.
+Other files in `/proc/sys`, such as those for `ip_forward` and `shmmax`, take their owner from the namespace they configure.
 
 <span id="dockers-root-is-usually-the-hosts"></span>
 
@@ -168,9 +168,9 @@ Root from `unshare` holds every capability, but only over its own namespaces. Do
 
 Docker's default root can't run `hostname box`, because it lacks `CAP_SYS_ADMIN`, but as uid 0 it owns the file for the host name in `/proc/sys`. Only the runtime prevents the write, by making `/proc/sys` read-only. In a container started without that protection, writes to that file and to `kernel.panic`, a setting of the whole machine, succeeded.
 
-With `--cap-add SYS_ADMIN`, root in either kind of Docker container can set its host name. If `--device` also adds a disk, the default root can mount it. The remapped one can't, because [mounting ext4](https://github.com/torvalds/linux/blob/v7.4/fs/super.c#L771-L777) takes the capability over the host.<Side>On a host with [AppArmor](/systems/security/lsm-and-landlock#the-name-or-the-thing), such as Ubuntu, [Docker's own profile](https://github.com/moby/profiles/blob/main/apparmor/template.go) refuses every mount, even with the flag. These results were recorded without a profile.</Side>
+With `--cap-add SYS_ADMIN`, root in either kind of Docker container can set its host name. If `--device` also adds a disk, the default root can mount it. The remapped one can't, because [mounting ext4](https://github.com/torvalds/linux/blob/v7.4/fs/super.c#L771-L777) takes the capability over the host.<Side>On a host with [AppArmor](/systems/security/lsm-and-landlock#the-name-or-the-thing), such as Ubuntu, [Docker's own profile](https://github.com/moby/profiles/blob/main/apparmor/template.go) refuses every mount, even with the flag, unless it is replaced. These results were recorded without a profile.</Side>
 
-Remapping has to be enabled explicitly, with [`userns-remap`](https://docs.docker.com/engine/security/userns-remap/) in Docker's daemon or `hostUsers: false` in a [Kubernetes pod](https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/).<Side>Kubernetes also translates IDs on the volumes it mounts, so files that such a pod creates there are owned by 0 on the host, unlike in the table.</Side>
+Remapping has to be enabled explicitly, with [`userns-remap`](https://docs.docker.com/engine/security/userns-remap/) in Docker's daemon or `hostUsers: false` in a [Kubernetes pod](https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/).<Side>Kubernetes also translates IDs on the volumes it mounts, so files that such a pod creates there are owned by 0 on the host, unlike in the table. The process still runs as an ordinary user of the host.</Side>
 
 <span id="kernel-code-that-only-root-used-to-reach"></span>
 
@@ -178,9 +178,9 @@ Remapping has to be enabled explicitly, with [`userns-remap`](https://docs.docke
 
 User namespaces restrict a container's root, but they give ordinary users access to more kernel code. In its own namespaces, uid 1000 passes the capability check for a mount or a firewall table, and the code behind the check runs on input that uid 1000 has chosen. Much of that code was written when only root could call it.
 
-CVE-2022-0185 was a [heap overflow](/systems/security/memory-safety-mitigations) in the kernel's handling of mount options. Reaching it took `CAP_SYS_ADMIN`, but only over the caller's own user namespace, which any user could create. Its finders [used it](https://www.willsroot.io/2022/01/cve-2022-0185.html) to escape from a container in kCTF, a hardened system that Google pays people to attack.
+CVE-2022-0185 was a [heap overflow](/systems/security/memory-safety-mitigations) in the kernel's handling of mount options. Reaching it took `CAP_SYS_ADMIN`, but only over the caller's own user namespace, which any user could create. Its finders [used it](https://www.willsroot.io/2022/01/cve-2022-0185.html) to escape from a container in kCTF, a hardened system that Google paid people to attack.
 
-By 2023, 44% of the exploits that Google had seen needed an unprivileged user namespace, [according to Ubuntu](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces). Several mechanisms restrict their creation:
+By 2023, 44% of the exploits that Google had seen needed an unprivileged user namespace, [according to Ubuntu](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces). Several mechanisms restrict such namespaces:
 
 | Where | Restriction |
 | --- | --- |
@@ -209,7 +209,7 @@ These risks are commonly accepted for trusted code. Untrusted code is better giv
 
 [commands.py](namespaces-and-containers-experiments/commands.py) ran 20 commands as uid 1000 on Linux 6.18 with every set of the five letters, with and without `-Ur`. Ten were refused with every set: the four in the figure, `chown 5` on one's own file, `mknod`, `dmesg`, a write to `kernel.panic`, `renice` to a higher priority and raising the hard limit on open files. The disk was an ext4 image behind a device that uid 1000 owned and the host's root could mount.
 
-[containers.py](namespaces-and-containers-experiments/containers.py) ran the same commands in containers started by runc 1.5.3 with Docker's default capabilities, read-only paths and devices, but without its seccomp filter and AppArmor profile.
+[containers.py](namespaces-and-containers-experiments/containers.py) ran the same commands in containers started by runc 1.5.3 with Docker's default capabilities, read-only paths and devices, but without its seccomp filter and AppArmor profile, which would refuse some of them earlier.
 
 The figure of nested user namespaces is checked against 18 `setns` calls recorded by [nscap.c](namespaces-and-containers-experiments/nscap.c). The ID map figure implements the kernel's rules for maps and files, and is checked against [107 maps](namespaces-and-containers-experiments/uidmap_record.py) written to a real kernel.
 

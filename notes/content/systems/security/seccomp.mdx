@@ -67,7 +67,7 @@ Two calls with the same record get the same answer from every filter. The figure
 
 <Try on="bytes" do="openat/notes/r>openat/shadow/r">Changing the file name</Try> changes none, because `args[1]` holds only the address of the name, and the program has written another name at the same address. The same holds for everything a call passes by pointer, such as <Try on="bytes" do="connect/a>connect/b">the address given to `connect`</Try>.
 
-The filter language deliberately has no instruction for reading the program's memory. After a filter had read and allowed a name, the kernel would read it again to open the file, and another thread could change it between the two reads. A monitor that logs file names from memory [has the same race](/systems/security/runtime-monitoring#the-name-is-read-twice).
+The filter language deliberately has no instruction for reading the program's memory. Even if a filter could read and allow a name, the kernel would read it again to open the file, and another thread could change it between the two reads. A monitor that logs file names from memory [has the same race](/systems/security/runtime-monitoring#the-name-is-read-twice).
 
 A filter can enforce only policies that depend on values in the record:
 
@@ -114,7 +114,7 @@ The filter below is meant to confine a program to files it already has open. It 
 
 A filter that lists the calls to refuse has to cover every variant of each. <Try on="bench" do="deny">This filter</Try> checks `arch`, then refuses `openat` and sockets of the family `AF_ALG`, which reach the kernel's crypto code. Both are still allowed in another form:
 
-- x32 calls, a third kind, have the same `arch` as ordinary 64-bit calls. Bit 30 of the number marks them, so the filter's comparison with 257, the number of `openat`, fails.<Side>Many kernels are built without x32 and answer `ENOSYS`, including the one used for these recordings.</Side>
+- x32 calls, a third kind, have the same `arch` as ordinary 64-bit calls. Bit 30 of the number marks them, so the filter's comparison with 257, the number of `openat`, fails.<Side>Many kernels are built without x32 and answer `ENOSYS`, including the one used for these recordings. A filter can't tell which kernel it runs on.</Side>
 - The family of a socket is an `int`, so the kernel ignores the upper half of its register. This filter compares both halves, so a 1 in the upper half prevents a match. Until 2019, snapd's filters [had this flaw](https://ubuntu.com/security/CVE-2019-7303) for an `ioctl` that puts characters into a terminal.
 
 The filter also misses `open` and `openat2`, and a later kernel may add further variants. A list of allowed calls that checks `arch` first refuses any variant it doesn't contain.
@@ -153,7 +153,7 @@ With Docker's profile, the bit is set for 298 calls. One is `openat`, which woul
 
 Even 311 instructions add less time than the call itself takes. Runs differ by 10% or more, so 107 and 109 ns are not distinguishable.
 
-A program inside a container may attach a second filter. The kernel then runs both and takes [the more severe answer](https://github.com/torvalds/linux/blob/v7.4/kernel/seccomp.c#L406-L434), and it skips a call only if both always allow it.
+A program inside a container may attach a second filter. The kernel then runs both and takes [the more severe answer](https://github.com/torvalds/linux/blob/v7.4/kernel/seccomp.c#L406-L434), so a call that the first refuses stays refused. It skips a call only if both always allow it.
 
 <details>
 <summary>The eight answers, most severe first</summary>
@@ -177,7 +177,7 @@ A program inside a container may attach a second filter. The kernel then runs bo
 
 If the filter answers `USER_NOTIF`, the call waits while another process, the supervisor, decides.<Side>There can be only one. A program that already has a supervisor gets `EBUSY` when it tries to [attach another](https://github.com/torvalds/linux/blob/v7.4/kernel/seccomp.c#L1928-L1951).</Side> It receives the same 64 bytes, but it can also follow the pointers by reading the thread's memory.
 
-A supervisor that checks the name and then tells the kernel to continue doesn't enforce “only files below `/srv`”, because the kernel reads the name again. The kernel's header warns that a supervisor used this way “[_cannot_ be used to implement a security policy](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/seccomp.h#L87-L111)”.
+A supervisor that checks the name and then tells the kernel to continue doesn't enforce “only files below `/srv`”, because the kernel reads the name again, and another thread may have changed it in between. The kernel's header warns that a supervisor used this way “[_cannot_ be used to implement a security policy](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/seccomp.h#L87-L111)”.
 
 The policy can be enforced if the original call never runs. Instead, the supervisor copies the name, opens the file itself, checks that it is below `/srv`, and [puts the descriptor](https://man7.org/linux/man-pages/man2/seccomp_unotify.2.html) into the waiting process.<Side>If the thread dies meanwhile, an unrelated process may get its process number. After opening the memory, the supervisor therefore has to ask the kernel whether the call [is still waiting](https://man7.org/linux/man-pages/man2/seccomp_unotify.2.html).</Side> A container manager can handle `mount` and `mknod` in this way.
 
@@ -188,7 +188,7 @@ An answer from a supervisor took 2 µs with both on one CPU, and 25 µs when it 
 
 [calls.c](seccomp-experiments/calls.c) makes every call shown here under a filter that hands it to a supervisor, which prints the 64 bytes and refuses the call. All buffers are at fixed addresses. The kernel was Linux 6.18 on x86-64.
 
-The page assembles and runs the filter in the editor. [check.py](seccomp-experiments/check.py) attached the four filters linked in the text and 80 random ones to a real process, tried each on eleven calls, and [kept what the kernel did](seccomp-experiments/verdicts.json). A test checks the page's instructions against the kernel's `bpf_asm`, and its answers against these. *Skipped* follows the kernel's source and was not observed directly.
+The page assembles and runs the filter in the editor. [check.py](seccomp-experiments/check.py) attached the four filters linked in the text and 80 random ones to a real process, tried each on eleven calls, and [kept what the kernel did](seccomp-experiments/verdicts.json). A test checks the page's instructions against the kernel's `bpf_asm`, and its answers against the recorded ones. *Skipped* follows the kernel's source and was not observed directly.
 
 The times are medians of 5 runs of up to 3 million calls on a virtual machine with a 2.1 GHz Xeon, from [bench.c](seccomp-experiments/bench.c) and [results.jsonl](seccomp-experiments/results.jsonl). The first two rows time `getpid`, the others `personality`, whose argument Docker's profile checks. The profile is that of [version 28.0.0](https://github.com/moby/moby/blob/v28.0.0/profiles/seccomp/default.json) compiled by libseccomp 2.5.5 for Docker's default capabilities and for 64-bit calls only. Docker itself also adds the 32-bit and x32 tables, which make the program longer.
 
