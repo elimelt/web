@@ -1,32 +1,7 @@
-"""Hobnail again. A handler gets the rows that the asker may touch
-and one narrow way out, never ROWS or NEARBY themselves."""
-from first import NEARBY, ROWS, SESSIONS
-
-LOGO_HOSTS = {"logos.example"}
-
-
-class Refused(Exception):
-    """Carries the status and the words of the answer."""
-
-
-class Mine:
-    """The rows of one person. Every other row is missing."""
-
-    def __init__(self, who):
-        self.who = who
-
-    def row(self, name):
-        row = ROWS.get(name)
-        if row is None or row["owner"] != self.who:
-            raise Refused(404, "nothing here")
-        return row
-
-
-def fetch_logo(address):
-    host = address.split("/")[0]
-    if host not in LOGO_HOSTS:
-        raise Refused(403, "logos don't come from there")
-    return NEARBY.get(address, "no picture")
+"""Hobnail again. Its handlers never see everybody's rows:
+they get one person's, and one narrow way out, from gate.py."""
+from first import SESSIONS
+from gate import Mine, Refused, fetch_logo
 
 
 def read(mine, name):

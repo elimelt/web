@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CASES, lanes, parse, recorded, VERSIONS, type Case, type Version } from "./model.ts";
+import { apart, CASES, lanes, parse, recorded, VERSIONS, type Case, type Version } from "./model.ts";
 import { paths, render } from "./render.ts";
 
 const cases = Object.keys(CASES) as Case[];
@@ -44,6 +44,27 @@ test("rows are reached with the service's right at first, and with the asker's o
   }
 });
 
+test("only another site's page starts without a right, and gets wren's from the browser", () => {
+  for (const c of cases) for (const v of versions) lanes(c, v).forEach((l, i) => {
+    const stranger = recorded(c, v)[i].from === "cross-site";
+    assert.equal(l.sender.right, stranger ? "none" : "visitor");
+    assert.equal(l.carried.right, "visitor");
+    assert.equal(l.carried.text.endsWith("the browser adds"), stranger);
+  });
+});
+
+test("the words that differ are marked, and nothing else", () => {
+  assert.deepEqual(apart("wren, on the page", "odile, on the page"), ["", "wren,", "on the page"]);
+  assert.deepEqual(apart("add-logo a", "add-logo b"), ["add-logo", "a", ""]);
+  assert.deepEqual(apart("same words", "same words"), ["same words", "", ""]);
+  assert.deepEqual(apart("a a", "a"), ["a", "a", ""]);
+  for (const c of cases) {
+    const [one, two] = lanes(c, "first");
+    assert.equal(one.sender.text !== two.sender.text || one.request !== two.request, true);
+    assert.equal(paths(`${c}/first`).match(/<mark>/g)?.length, c === "payout" ? 4 : 2);
+  }
+});
+
 test("every state draws two whole columns", () => {
   for (const c of cases) for (const v of versions) {
     const html = render(`${c}/${v}`, "x");
@@ -56,7 +77,7 @@ test("every state draws two whole columns", () => {
 
 test("what the text says about the runs", () => {
   const cross = saved("cross.txt");
-  for (const line of ["first.py: 38 wrong answers of 90", "mended.py: 0 wrong answers of 90", "without the owner check: 18", "without the page check: 10", "without the place check: 2"]) assert.ok(cross.includes(line), line);
+  for (const line of ["first.py: 38 wrong answers of 90", "mended.py: 0 wrong answers of 90", "without the owner check: 18", "without the page check: 10", "without the place check: 2", "stopped by two checks at once: 8", "with archive listed as a look: 6"]) assert.ok(cross.includes(line), line);
   assert.equal(cross.match(/^ {2}(wren|odile|nobody) /gm)?.length, 38);
   const trail = saved("trail.txt");
   assert.ok(trail.includes("p17: distinct owners 40, 0 refused") && trail.includes("p17: distinct owners 1, 58 refused"));
