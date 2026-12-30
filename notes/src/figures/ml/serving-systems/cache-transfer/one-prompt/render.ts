@@ -30,7 +30,7 @@ export function drawing(speed: number): string {
     const [, to] = span[Math.ceil(L * 0.11)];
     return `<span class="op-label ${cls}" style="left:calc(${pct(to)} + 0.45rem)">${what}</span>`;
   };
-  return `${stairs(layer.compute, "op-read")}${stairs(layer.send, "op-layer")}${stairs(whole.send, "op-whole")}<span class="op-label op-t-read">reading</span>${label(layer.send, "by layer", "op-t-layer")}${label(whole.send, "whole", "op-t-whole")}`;
+  return `${stairs(layer.compute, "op-read")}${stairs(layer.send, "op-layer")}${stairs(whole.send, "op-whole")}<span class="op-label op-t-read">prefill</span>${label(layer.send, "by layer", "op-t-layer")}${label(whole.send, "whole", "op-t-whole")}`;
 }
 
 const row = (what: string, cls: string, ms: number): string =>
@@ -46,13 +46,13 @@ export const spoken = (speed: number): string =>
 export function render(): string {
   const cards: [string, number][] = [["25 Gb/s", 3.125], ["100", 12.5], ["400", 50], ["8 × 200", 200]];
   const ticks = cards.map(([name, s]) => `<small style="left:${((stepOf(s) / MAX) * 100).toFixed(1)}%">${name}</small>`).join("");
-  const made = `<small style="left:${((12 * Math.log2(production(MEASURED) / SLOWEST)) / MAX * 100).toFixed(1)}%">↑ reading makes ${Math.round(gigabits(production(MEASURED)))} Gb/s of K,V</small>`;
+  const made = `<small style="left:${((12 * Math.log2(production(MEASURED) / SLOWEST)) / MAX * 100).toFixed(1)}%">↑ prefill produces ${Math.round(gigabits(production(MEASURED)))} Gb/s of K,V</small>`;
   const axis = [0, 500, 1000, 1500, 2000].map((ms) => `<small style="left:${pct(ms)}">${ms ? `${ms / 1000} s` : "0"}</small>`).join("");
-  return `<label class="op-slider"><span>Speed of the wire <output name="speed">${speedText(START)}</output></span><input type="range" name="step" min="0" max="${MAX}" step="1" value="${stepOf(START)}" aria-label="Speed of the wire" aria-valuetext="${spoken(START)}" disabled><span class="op-ticks" aria-hidden="true">${ticks}</span><span class="op-made" aria-hidden="true">${made}</span></label>
-<div class="op-plot"><span class="op-mark" style="left:0">layer 1</span><span class="op-mark op-mid" style="left:${pct(MEASURED.prefill)}">reading ends</span><div class="op-end" style="left:${pct(MEASURED.prefill)}"></div>
+  return `<label class="op-slider"><span>Link speed <output name="speed">${speedText(START)}</output></span><input type="range" name="step" min="0" max="${MAX}" step="1" value="${stepOf(START)}" aria-label="Link speed" aria-valuetext="${spoken(START)}" disabled><span class="op-ticks" aria-hidden="true">${ticks}</span><span class="op-made" aria-hidden="true">${made}</span></label>
+<div class="op-plot"><span class="op-mark" style="left:0">layer 1</span><span class="op-mark op-mid" style="left:${pct(MEASURED.prefill)}">prefill ends</span><div class="op-end" style="left:${pct(MEASURED.prefill)}"></div>
 <div class="op-stairs" data-part="stairs">${drawing(START)}</div><span class="op-mark op-last">layer 36</span>
-<p class="op-head">Wait after reading</p>
+<p class="op-head">Wait after prefill</p>
 <div data-part="waits">${waits(START)}</div>
 <div class="op-axis" aria-hidden="true">${axis}</div></div>
-<p class="op-foot">Time since reading began</p>`;
+<p class="op-foot">Time since prefill began</p>`;
 }

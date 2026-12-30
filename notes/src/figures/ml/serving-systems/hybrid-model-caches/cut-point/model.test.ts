@@ -41,6 +41,6 @@ test("the opening markup is the scene it says it is", () => {
   assert.match(verdict(scene(STORED)), /reuses all 6,144/);
   assert.doesNotMatch(render(), /NaN|undefined/);
   // Window and recurrent layers have no place for the second prompt; all rows have one for the third.
-  assert.equal(render().match(/no place to start/g)?.length, 2);
-  assert.equal(render().match(/can start here/g)?.length, 3);
+  assert.equal(render().match(/no resume point/g)?.length, 2);
+  assert.equal(render().match(/can resume here/g)?.length, 3);
 });

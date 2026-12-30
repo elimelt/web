@@ -1,4 +1,4 @@
-// Markup for the prompt order puzzle: the parts to drag into order, and the
+// Markup for the prompt order figure: the parts, which can be dragged, and the
 // six prompts that order produces, blue where an earlier prompt already has
 // the same prefix.
 
@@ -37,7 +37,7 @@ export function barsHtml(o: Outcome): string {
 export function scoreHtml(o: Outcome, best: number, trimmed = false): string {
   const n = (x: number) => x.toLocaleString("en-US");
   const done = o.computed === best;
-  return `<b>${n(o.computed)}</b> of ${n(o.total)} tokens computed.${done ? ` <span class="po-done">No order does better${trimmed ? ` with ${KEEP} turns` : ""}.</span>` : ""}`;
+  return `<b>${n(o.computed)}</b> of ${n(o.total)} tokens computed.${done ? ` <span class="po-done">No order computes fewer${trimmed ? ` with ${KEEP} turns` : ""}.</span>` : ""}`;
 }
 
 export function render(): string {
@@ -46,5 +46,5 @@ export function render(): string {
   return `<ol class="po-parts" data-part="parts">${partsHtml(order, false)}</ol>
 <div class="po-bars" data-part="bars">${barsHtml(o)}</div>
 <div class="po-foot"><span data-part="score" aria-live="polite">${scoreHtml(o, -1)}</span><label class="po-trim"><input type="checkbox" name="trim" disabled> keep only the last ${KEEP} turns</label></div>
-<p class="po-key">Reuse is in blocks of ${BLOCK} tokens, which leaves thin slivers of orange before a cut.</p>`;
+<p class="po-key">Reuse is in blocks of ${BLOCK} tokens, so up to ${BLOCK - 1} tokens before a difference are computed again.</p>`;
 }

@@ -23,7 +23,7 @@ define("cold-warm", (root) => {
         part<HTMLOutputElement>(root, k).value = ms(r[k]);
         part(root, `${k}-bar`).style.width = width(r[k], Math.max(r.cold, r.cached));
       }
-      note.textContent = `On this device, ${(r.cold / Math.max(r.cached, 0.1)).toFixed(0)} times sooner${r.same ? ", with identical output" : ""}. Median of ${RUNS} runs.`;
+      note.textContent = `On this device, ${(r.cold / Math.max(r.cached, 0.1)).toFixed(0)} times faster${r.same ? ", with identical output" : ""}. Median of ${RUNS} runs.`;
     } catch {
       note.textContent = "The model did not load.";
     }
