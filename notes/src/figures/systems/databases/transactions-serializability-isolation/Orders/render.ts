@@ -11,7 +11,7 @@ export interface State {
   order: number;
 }
 
-/** The recorded order that one swap from the safe one gives, on the level most people run. */
+/** The recorded order that one swap from the safe one gives, at PostgreSQL’s default level. */
 export const OPENING: State = { kind: "oncall", lock: false, level: 0, order: ORDERS.indexOf("AABABB") };
 
 const TITLE: Record<Kind, string> = { oncall: "doctors", counter: "counter", transfer: "transfer", booking: "booking" };

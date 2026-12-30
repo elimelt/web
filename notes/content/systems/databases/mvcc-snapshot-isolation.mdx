@@ -26,7 +26,7 @@ sources:
 
 An `UPDATE` in PostgreSQL writes a new version of the row and leaves the old one in the table's file. A query's snapshot determines which version it sees, so readers and writers of a row do not block each other. This is **multiversion concurrency control** (MVCC), and it requires the old versions to be removed later.
 
-The table below has three rows, and its file holds eight versions of them:
+This table has three rows, and its file holds eight versions of them:
 
 ```text
 name     balance  xmin xmax
@@ -40,7 +40,7 @@ travel         0   748    0
 checking      25   749    0
 ```
 
-`xmin` is the id of the transaction that wrote a version. `xmax` is the id of the one that replaced or deleted it, or 0. Transaction 748 was rolled back, 749 is still running, and the others have committed.
+`xmin` is the id of the transaction that wrote a version, and `xmax` the id of the one that replaced or deleted it, or 0. Transaction 748 was rolled back, 749 is still running, and the others have committed.
 
 ## What a snapshot records
 
@@ -51,19 +51,19 @@ A=> select pg_current_snapshot();
  745:747:745
 ```
 
-Every transaction below 745 had finished, and none from 747 up had. Those in between had finished, except the ids listed after the second colon, here only 745.<Side>A transaction gets an id when it first writes or locks a row, so one that only reads never appears. A distributed database usually compares [[systems/distributed-systems/foundations/clocks|timestamps]] instead.</Side>
+Every transaction below 745 had finished, and none from 747 up had. Of those in between, only the ids after the second colon, here 745, had not.<Side>A distributed database usually compares [[systems/distributed-systems/foundations/clocks|timestamps]] instead.</Side>
 
-A transaction is *done* for A if it had committed by then, as 743, 744 and 746 had. Transaction 745 has committed since, which does not change A's snapshot.
+A transaction is *done* for A if it had committed when A took its snapshot, as 743, 744 and 746 had. Transaction 745 has committed since, which does not change the snapshot.
 
-A query returns every version whose writer is done and whose replacer, if it has one, is not. For `checking`, A gets 80, which 744 wrote and 747 replaced too late for A.
+A query returns every version whose writer is done and whose replacer, if it has one, is not. For `checking`, A gets 80, because 744 wrote it and 747, which replaced it, is not done for A.
 
-The figure gives the result and the reasons for four sessions. B took its snapshot a little later than A, C is running transaction 749, and the others have written nothing. Each gets one version of every account, and no two get the same three.
+The figure shows which versions each of four sessions gets, and why. B took its snapshot after A did, and C is running transaction 749.
 
 <SeePage id="page" />
 
-B reads 500 from `savings`, although 745 has replaced that version and committed, and has a lower id than 747, whose work B does see. Ids are assigned when transactions first write, and 745 was still running when B took its snapshot. A snapshot needs its list because ids do not follow the order of commits.
+B reads 500 from `savings`, although 745 has since replaced that version and committed. Transaction 745 was still running when B took its snapshot, while 747, with a higher id, had committed. A snapshot needs its list because a transaction gets its id when it first writes or locks a row, and ids do not follow the order of commits.
 
-All four read 40 from `travel`. A rollback removes nothing from the table, so 748's version stays in the file, as does the 748 in `xmax` of the version worth 40. Both are ignored.
+All four read 40 from `travel`. After the rollback, 748's version stays in the file, and so does its id in the `xmax` of the version it replaced. Queries ignore both.
 
 <Try on="page" do="C">C</Try> has the same snapshot as <Try on="page" do="D">D</Try> but gets 25, because a transaction's own work counts as done.
 
@@ -71,19 +71,19 @@ All four read 40 from `travel`. A rollback removes nothing from the table, so 74
 
 ## The visibility rule
 
-Here `row.xmin` and `row.xmax` are the two columns. The snapshot's own two numbers have the same names, and `snap.xip` is its list.
+The snapshot's first two numbers are also called `xmin` and `xmax`, and its list is `xip`.
 
 <Listing id="rule" file="mvcc-experiments/visible.py" lines="7-24" name="visible.py, tested against PostgreSQL" />
 
-In 94,587 comparisons over 400 random histories, this function [always agreed with PostgreSQL 16](/systems/databases/mvcc-experiments/test_visible.txt).<Side>PostgreSQL's own [version](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/heap/heapam_visibility.c) also handles savepoints, row locks that borrow `xmax`, and a statement that must not see its own changes.</Side> It never waits for another transaction.
+In 94,587 comparisons over 400 random histories, this function [agreed with PostgreSQL 16 every time](/systems/databases/mvcc-experiments/test_visible.txt).<Side>PostgreSQL's own [version](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/heap/heapam_visibility.c) also handles savepoints, row locks that borrow `xmax`, and a statement that must not see its own changes.</Side>
 
-The isolation level determines how long a session keeps its snapshot. Read committed, the default, takes a new one for every statement. Repeatable read keeps the first until the transaction ends, and adds a rule for concurrent writes. The two together are **snapshot isolation**.
+The isolation level determines how long a session keeps its snapshot. Read committed, the default, takes a new one for every statement. Repeatable read keeps the first until the transaction ends, and fails some concurrent writes. This level is **snapshot isolation**.
 
 <span id="two-writers-one-row"></span>
 
 ## Concurrent writes to one row
 
-Suppose a table holds two accounts with 60 in each. Two sessions at repeatable read have read the 60 in `checking`, and each adds 10:
+Suppose `checking` holds 60. Two sessions at repeatable read have both read it, and each adds 10:
 
 ```text
 A=> update account
@@ -98,7 +98,7 @@ B   ERROR:  could not serialize access
     due to concurrent update
 ```
 
-B waits because A may still roll back, in which case B's update could proceed. Once A has committed, it fails. A version computed from 60 would erase A's 10, a **lost update**. One computed from 70 would use a balance that does not exist in B's snapshot. B has to start again with a new snapshot.
+B waits because A may still roll back, in which case B's update could proceed. Once A has committed, B's update fails. A version computed from 60 would erase A's 10, a **lost update**. One computed from 70 would use a balance that is not in B's snapshot.
 
 At read committed, B's update succeeds. PostgreSQL fetches the newest version, [checks the `WHERE` clause again](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED) and writes 80. An application that computes the sum itself and sends `balance = 70` still erases A's 10.
 
@@ -106,7 +106,7 @@ At read committed, B's update succeeds. PostgreSQL fetches the newest version, [
 
 ## Write skew
 
-Suppose a bank lets either account go below zero as long as the total does not. Both accounts hold 60 again, and two sessions at repeatable read check the total and then withdraw 100:
+Suppose two accounts hold 60 each, and either may go below zero as long as the total does not. Two sessions at repeatable read check the total and then withdraw 100:
 
 ```text
 A=> select sum(balance) from account;
@@ -123,17 +123,17 @@ A=> commit;
 B=> commit;
 ```
 
-Both commit, because they wrote different rows, and the accounts hold −80. In either serial order the second would have seen 20 and stopped, so the result is not [[systems/databases/transactions-serializability-isolation|serializable]]. This anomaly is called **write skew**.
+Both commit, because they wrote different rows, and the total is −80. In either serial order the second would have seen 20 and stopped, so the result is not [[systems/databases/transactions-serializability-isolation|serializable]]. This anomaly is called **write skew**.
 
-A read the version of `savings` that B then replaced, and never saw the replacement. This dependency is an **rw-antidependency**, labeled <Key c="red">missed</Key> in the figure below. A must precede B in any serial order, because it saw the accounts without B's withdrawal. B missed A's write too and must precede A, so the dependencies form a cycle.
+A read the version of `savings` that B then replaced. A must precede B in any serial order, because it saw the accounts without B's withdrawal. This dependency is an **rw-antidependency**, labeled <Key c="red">missed</Key> in the figure below. B missed A's write too and must precede A, so the dependencies form a cycle.
 
 ### A cycle through a read-only transaction
 
-One rw-antidependency alone is harmless, because the reader can come first. In the next example, a withdrawal reads the total and takes 100 from `checking`, plus a fee of 5 if less than 50 would be left in all. A deposit adds 40 to `savings`, and a report only prints the total.
+One rw-antidependency alone is harmless, because the reader can come first. In the next example, a withdrawal reads the total and takes 100 from `checking`, plus a fee of 5 if the remaining total would be below 50. A deposit adds 40 to `savings`, and a report only prints the total.
 
 <GoRound id="round" />
 
-With the report's first query <Try on="round" do="WDdRwr">between the two commits</Try>, the report sees the deposit and misses the withdrawal, so it comes after the one and before the other. The withdrawal missed the deposit and charged a fee, so it comes before the deposit. No serial order fits, although the report changes nothing. If the query comes <Try on="round" do="WDdwRr">after both commits</Try>, the order withdrawal, deposit, report does. Drag the ends of the bars for other arrangements.
+With its first query <Try on="round" do="WDdRwr">between the two commits</Try>, the report sees the deposit and misses the withdrawal, so it comes after the deposit and before the withdrawal. The withdrawal missed the deposit and charged a fee, so it comes before the deposit. No serial order fits. If the query comes <Try on="round" do="WDdwRr">after both commits</Try>, the order withdrawal, deposit, report fits. Drag the ends of the bars for other arrangements.
 
 <span id="the-first-to-commit"></span>
 
@@ -146,58 +146,55 @@ To prove it, let T3 be the first to commit in any cycle, and T2 the transaction 
 - T3 saw or replaced something that T2 wrote. Then T2 had committed before T3 took its snapshot. Otherwise T3 would not have seen the write, and would have failed to replace it, like the second writer above.
 - T2 missed something that T3 wrote.
 
-The first is impossible, because nothing in the cycle commits before T3. The edge is therefore an rw-antidependency.
+The first is impossible, because nothing in the cycle commits before T3. The edge is therefore the second, an rw-antidependency.
 
 Let T1 be the transaction with an edge into T2. To miss T3's write, T2 must have taken its snapshot before T3 committed, and so before any transaction in the cycle had. T2 cannot have seen or replaced T1's work either, so this edge is an rw-antidependency too. $\blacksquare$
 
-In the figure, T1 is the report, T2 the withdrawal and T3 the deposit. In the write skew, A commits first and is both T1 and T3, and B is T2.
+In the figure's cycle, T1 is the report, T2 the withdrawal and T3 the deposit. In the write skew, A commits first and is both T1 and T3, and B is T2.
 
 <span id="what-postgresql-checks"></span>
 
 ### Conflict detection in PostgreSQL
 
-[PostgreSQL's serializable level](https://arxiv.org/abs/1208.4179) uses the same snapshots as repeatable read and detects dangerous structures in which T3 commits first. It then fails T2, or another transaction if T2 has already committed. In the write skew, B's commit fails:
+[PostgreSQL's serializable level](https://arxiv.org/abs/1208.4179) uses the same snapshots as repeatable read and detects dangerous structures in which T3 commits first. It then fails T2, or another transaction if T2 has already committed. In the write skew, B's commit fails with `could not serialize access due to read/write dependencies among transactions`.
 
-```text
-B=> commit;
-B   ERROR:  could not serialize access
-    due to read/write dependencies
-    among transactions
-```
+Checking that the edges close a cycle would cost more, so PostgreSQL does not, and it also fails some harmless transactions. If the report's first query comes <Try on="round" do="WDRdwr">before the deposit's commit</Try>, the serial order report, withdrawal, deposit explains everything, and the withdrawal still fails.<Side>Of [the figure's 90 arrangements](/systems/databases/mvcc-experiments/circle.json), the server failed the 4 with a cycle and 6 without. If the report were [declared `read only`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/storage/lmgr/predicate.c#L4456-L4473), those 6 would commit.</Side>
 
-PostgreSQL does not check that the edges close a cycle, which would cost more, so it also fails some harmless transactions. If the report's first query comes <Try on="round" do="WDRdwr">before the deposit's commit</Try>, the serial order report, withdrawal, deposit explains everything, and the withdrawal still fails.<Side>Of [the figure's 90 arrangements](/systems/databases/mvcc-experiments/circle.json), the server failed the 4 with a cycle and 6 without. In all 6 the report is still open when the withdrawal commits. Had it been declared `read only`, or [committed by then](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/storage/lmgr/predicate.c#L4456-L4473), the server would have let them through.</Side>
+If the write came before the read, the visibility check finds the rw-antidependency. Whenever <Try on="rule" do="17-18">the test against the snapshot</Try> excludes a transaction, the reader has missed that transaction's write, unless that transaction has rolled back or later does.
 
-If the write came before the read, `visible` finds the rw-antidependency. Whenever <Try on="rule" do="17-18">its test against the snapshot</Try> excludes a transaction, the reader has missed that transaction's write, unless it rolled back or still will.
+If the read came first, as in the write skew, nothing in the file records it. A serializable transaction therefore marks what it reads with a SIREAD lock, which blocks nothing and is kept until every overlapping transaction has ended.
 
-If the read came first, as in the write skew, nothing in the file shows it. A serializable transaction therefore marks what it reads with a SIREAD lock, which blocks nothing and stays until every overlapping transaction has ended.
+An application has to handle error `40001` by [[systems/databases/transactions-serializability-isolation#When a weaker level is sufficient|running the whole transaction again]]. How often that happens depends on what gets marked. An index lookup marks the rows and index pages it used, but a sequential scan [marks the whole table](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-SERIALIZABLE), and [[systems/databases/query-planning-and-joins|the planner]] tends to scan small tables.
 
-An application has to handle error `40001` by [[systems/databases/transactions-serializability-isolation#When a weaker level is sufficient|running the whole transaction again]], reads included. How often that happens depends on what gets marked. An index lookup marks the rows and index pages it used, but a sequential scan [marks the whole table](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-SERIALIZABLE), and [[systems/databases/query-planning-and-joins|the planner]] tends to scan small tables. In a benchmark on fresh tables, 43% of the transactions were given up after ten tries, against 0.09% with sequential scans turned off.
+In a benchmark on fresh tables, 43% of the transactions failed ten times and were given up, against 0.09% with sequential scans turned off.
 
 <span id="what-one-idle-transaction-keeps"></span>
 
 ## Dead versions and idle transactions
 
-A version can be removed once no open or future snapshot can see it. PostgreSQL does not check every snapshot, but computes one number, the *horizon*: the oldest id that any open transaction may still count as unfinished.
+A version can be removed once no open or future snapshot can see it. PostgreSQL decides this from one number, the *horizon*: the oldest id that any open transaction may still count as unfinished.
 
-A version whose writer rolled back can be removed at once. A replaced version can be removed if the replacing transaction has committed and its id is below the horizon. While session A is open the horizon is 745, and `VACUUM` can take two versions from the first table: the `travel` of 0, which 748 wrote, and the `checking` of 100, which 744 replaced.<Side>The horizon also limits freezing, which lets the 32-bit ids be used again. If it is held back for long enough, PostgreSQL [stops assigning ids](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-WRAPAROUND), so nothing can be written.</Side>
+A version whose writer rolled back can be removed at once. A replaced version can be removed if the replacing transaction has committed and its id is below the horizon. While session A is open the horizon is 745, and `VACUUM` can take two versions from the first table: the `travel` of 0, which 748 wrote, and the `checking` of 100, which 744 replaced.<Side>The horizon also limits freezing, which lets the 32-bit ids be reused. If it is held back for long enough, PostgreSQL [stops assigning ids](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-WRAPAROUND), so nothing can be written.</Side>
 
-The figure shows the 23 versions of one row, each as a bar from the update that wrote it to the one that replaced it. The table received 217,072 updates while a repeatable read transaction was idle.
+The figure shows the 23 versions of one row, each as a bar from the update that wrote it to the one that replaced it. Its table received 217,072 updates while a repeatable read transaction was idle.
 
 <Stairs id="stairs" />
 
-A snapshot is a vertical line and sees the one version whose bar it crosses. The idle one, <Try on="stairs" do="0">taken before the first update</Try>, sees the first version, and a new query sees the last. The 21 in between are visible to neither, but PostgreSQL keeps them because they were replaced after the idle snapshot was taken. The slider moves that snapshot. Of the 217,072 versions replaced in the whole table, the idle transaction could see 10,000 and no transaction could see the rest.
+A snapshot is a vertical line and sees the one version whose bar it crosses. The idle one, <Try on="stairs" do="0">taken before the first update</Try>, sees the first version, and a new query sees the last. PostgreSQL also keeps the 21 in between, because they were replaced after the idle snapshot was taken. The slider moves that snapshot. Of the 217,072 versions replaced in the whole table, the idle transaction could see 10,000, and no transaction could see the rest.
 
 ### Effect on table size and lookups
 
-PostgreSQL calls replaced versions *dead*. While they cannot be cleared off a full page, nearly every update puts its version on another page and adds an index entry, and a lookup has to try them all. Here is the same table at 1,500 updates a second, with one transaction idle until second 150. Shortly before that, the file had grown to 31 MB and a lookup read 25 pages instead of 3.
+Replaced versions are called *dead*. While they cannot be cleared off a full page, nearly every update puts its version on another page and adds an index entry, and a lookup has to try every entry.
+
+The next figure shows the same table at 1,500 updates a second, with one transaction idle until second 150. At second 145, the file had grown to 31 MB and a lookup read 25 pages instead of 3.
 
 <IdleCommit id="idle" />
 
-After the idle transaction ends, lookups return to 3 pages at the next round of autovacuum, which runs `VACUUM` about once a minute. The file stays at 31.6 MB. `VACUUM` frees the space for this table's next versions and [gives none of it back](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-SPACE-RECOVERY) except empty pages at the very end. `VACUUM FULL` does, by rewriting the table while no other session may use it.<Side>All of this was measured on PostgreSQL 16. Version 19 can rewrite a table while others go on using it, with [`REPACK (CONCURRENTLY)`](https://github.com/postgres/postgres/blob/REL_19_STABLE/doc/src/sgml/ref/repack.sgml).</Side>
+After the idle transaction ends, lookups return to 3 pages at the next round of autovacuum, which runs `VACUUM` about once a minute. The file does not shrink. `VACUUM` frees the space for this table's next versions and [returns only empty pages at the end of the file](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-SPACE-RECOVERY) to the operating system. `VACUUM FULL` returns the rest by rewriting the table, which no other session can use meanwhile.<Side>PostgreSQL 19 adds [`REPACK (CONCURRENTLY)`](https://github.com/postgres/postgres/blob/REL_19_STABLE/doc/src/sgml/ref/repack.sgml), which rewrites a table while others use it.</Side>
 
-Without an idle transaction, 99.8% of the updates found space on their own page by clearing dead versions off it, and left the index alone. Such [HOT updates](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/heap/README.HOT) are possible as long as no indexed column changes.
+Without an idle transaction, 99.8% of the updates found space on their own page by clearing dead versions off it, and added no index entry. Such [HOT updates](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/heap/README.HOT) require that no indexed column changes.
 
-An open transaction holds the horizon back by its snapshot, which repeatable read keeps from the first query on, and by its id. Once it has written, every new snapshot lists it as unfinished, at any isolation level.<Side>InnoDB updates the row in place and keeps what it overwrote in an undo log, which grows while a reader sits idle. [Its manual](https://dev.mysql.com/doc/refman/8.4/en/innodb-multi-versioning.html) recommends committing regularly, even in transactions that only read.</Side>
+An open transaction holds the horizon back by its snapshot, which repeatable read keeps from the first query on, and by its id. Once it has written, every new snapshot lists it as unfinished, at any isolation level.<Side>InnoDB updates the row in place and keeps what it overwrote in [an undo log](https://dev.mysql.com/doc/refman/8.4/en/innodb-multi-versioning.html), which grows while a reader is idle.</Side>
 
 <details>
 <summary>Finding the sessions that hold the horizon back</summary>
@@ -212,9 +209,9 @@ Each of these was left open while a table collected 50,000 dead versions:
 | Read committed, has a cursor open | none |
 | Repeatable read in another database, has only read | all |
 
-Between statements a read committed transaction holds no snapshot, unless a cursor needs one. Snapshots in another database don't count, since they can't read this table. A writing transaction there does count, as soon as any session here holds a snapshot with its id in the list.
+Between statements a read committed transaction holds no snapshot, unless a cursor needs one. Snapshots in another database do not count, because they cannot read this table. A writing transaction there does count, once any session here holds a snapshot that lists its id.
 
-`backend_xmin` below is the oldest id that a session's snapshot may count as unfinished, and `backend_xid` is the session's own. The first row returned holds the horizon back most, and it may be a query that has been running for hours:
+`backend_xmin` below is the oldest id that a session's snapshot may count as unfinished, and `backend_xid` is the session's own. The first row returned holds the horizon back most:
 
 ```sql
 select datname, pid, state, xact_start,
@@ -227,14 +224,14 @@ order by greatest(age(backend_xmin),
          age(backend_xid)) desc;
 ```
 
-Setting `idle_in_transaction_session_timeout` ends sessions that stay idle in a transaction. Two other things can hold the horizon back. [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Prepared transactions]] whose coordinator never came back are listed in `pg_prepared_xacts`, and replication slots, whose servers may no longer exist, in `pg_replication_slots`.
+Setting `idle_in_transaction_session_timeout` ends sessions that stay idle in a transaction. Abandoned [[systems/distributed-systems/consensus-and-commit/two-phase-commit|prepared transactions]] (listed in `pg_prepared_xacts`) and replication slots (in `pg_replication_slots`) also hold the horizon back.
 
 </details>
 
 <details>
 <summary>The pgbench runs</summary>
 
-Each transaction updates one account, one teller and one of ten branches. Eight clients ran for 30 seconds and tried each transaction up to 10 times. The table gives means and standard deviations of three runs on fresh tables ([script](/systems/databases/mvcc-experiments/pgbench.sh), [output](/systems/databases/mvcc-experiments/pgbench.txt)).
+Each transaction updates one account, one teller and one of ten branches. Eight clients ran for 30 seconds on fresh tables and tried each transaction up to 10 times. The table gives means and standard deviations of three runs ([script](/systems/databases/mvcc-experiments/pgbench.sh), [output](/systems/databases/mvcc-experiments/pgbench.txt)).
 
 | | Transactions a second | Retried | Given up |
 | --- | --- | --- | --- |
@@ -243,21 +240,25 @@ Each transaction updates one account, one teller and one of ten branches. Eight 
 | Serializable | 1,364 ± 41 | 86.5% | 43.2% |
 | Serializable, sequential scans off | 5,614 ± 36 | 39.2% | 0.09% |
 
-On fresh tables serializable was this slow in all three runs. In [an earlier set](/systems/databases/mvcc-experiments/pgbench_first_pass.txt), which kept its tables from run to run, it reached 5,072 and 4,642 with 0.1% given up, and then 1,975 with 24%. Those runs recorded no query plans, so the cause of the third run's drop isn't known.
+[An earlier set](/systems/databases/mvcc-experiments/pgbench_first_pass.txt) kept its tables from run to run, and serializable varied from 1,975 to 5,072 transactions a second. The cause is not known, because no query plans were recorded.
 
 </details>
 
 <details>
 <summary>How this was made</summary>
 
-**The page** was read from a PostgreSQL 16 server with [pageinspect](https://www.postgresql.org/docs/16/pageinspect.html), and the results are what its four sessions returned ([script](/systems/databases/mvcc-experiments/page.py), [recording](/systems/databases/mvcc-experiments/page.json)). The session transcripts come from [psql](/systems/databases/mvcc-experiments/sessions.py), without their `begin` lines and with long messages broken up.
+**The page** was read from a PostgreSQL 16 server with [pageinspect](https://www.postgresql.org/docs/16/pageinspect.html) ([script](/systems/databases/mvcc-experiments/page.py), [recording](/systems/databases/mvcc-experiments/page.json)). The session transcripts come from [psql](/systems/databases/mvcc-experiments/sessions.py), without their `begin` lines.
 
-**The three transactions** ran in every order on the same server, at repeatable read and at serializable ([script](/systems/databases/mvcc-experiments/circle.py)). The figure's dependencies form a cycle in exactly the 4 orders whose result matches no serial run.
+**The three transactions** ran in every order on the same server, at repeatable read and at serializable ([script](/systems/databases/mvcc-experiments/circle.py)). The dependencies form a cycle in exactly the 4 orders whose result matches no serial run.
 
-**The rule** was compared with `SELECT` and with `VACUUM`: a second function, for what may be removed, named exactly the 4,016 of 7,140 versions that `VACUUM` took ([test](/systems/databases/mvcc-experiments/test_visible.py)).
+**The rule** was compared with `SELECT`. A second function, for what may be removed, named exactly the 4,016 of 7,140 versions that `VACUUM` took ([test](/systems/databases/mvcc-experiments/test_visible.py)).
 
-**The versions of one row** are those of row 3 of a 10,000-row table with random updates, counted and not timed ([script](/systems/databases/mvcc-experiments/needed.py), [counts](/systems/databases/mvcc-experiments/needed.json)).
+**The versions of one row** are those of row 3 of a 10,000-row table with random updates ([script](/systems/databases/mvcc-experiments/needed.py), [counts](/systems/databases/mvcc-experiments/needed.json)).
 
-**The curves** are means of three runs of 210 seconds, with the idle transaction ending at 150 ([script](/systems/databases/mvcc-experiments/bloat.py), [output](/systems/databases/mvcc-experiments/bloat.txt)). They and the pgbench runs used a virtual machine with 4 CPUs and 15 GB of memory, PostgreSQL 16.15 with `shared_buffers` at 1 GB and other settings at their defaults, and clients on the same machine. Which sessions hold back cleanup was measured in a separate run ([script](/systems/databases/mvcc-experiments/horizon.py), [counts](/systems/databases/mvcc-experiments/horizon.json)).
+**The curves** are means of three runs ([script](/systems/databases/mvcc-experiments/bloat.py), [output](/systems/databases/mvcc-experiments/bloat.txt)).
+
+**The machine** for the curves and the pgbench runs had 4 virtual CPUs and 15 GB of memory. It ran the clients and PostgreSQL 16.15 with `shared_buffers` at 1 GB and other settings at their defaults.
+
+**The sessions that hold the horizon back** were measured separately ([script](/systems/databases/mvcc-experiments/horizon.py), [counts](/systems/databases/mvcc-experiments/horizon.json)).
 
 </details>
