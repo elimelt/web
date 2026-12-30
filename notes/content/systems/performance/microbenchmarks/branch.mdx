@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: "A branch costs time only when it is guessed wrong, a mask costs a little on every element. Three timings give the share of wrong guesses at which they tie: 14.7% here, so even shuffled data can favour the branch. Then a check that the compiler left a branch in at all."
+description: "How to compute the cost of a branch misprediction from three timings, and the misprediction rate above which branchless code is faster (14.7% in this benchmark). Also when compilers remove the branch, branchless filtering, and binary search."
 sources:
   - title: The microarchitecture of Intel, AMD and VIA CPUs (Agner Fog)
     url: https://www.agner.org/optimize/microarchitecture.pdf
@@ -30,15 +30,17 @@ sources:
     type: blog
 ---
 
-An `if` costs next to nothing when the processor guesses its outcome, and a lot when the guess is wrong. Arithmetic that does the same job costs a little every time. How many guesses have to go wrong before the arithmetic is cheaper?
+A correctly predicted branch costs almost nothing, a mispredicted one costs several nanoseconds, and branchless arithmetic adds a small cost to every element. The faster choice depends on the misprediction rate. In the benchmark below, a misprediction costs 3.8 ns and the branchless loop adds 0.56 ns per element, so the branch is faster while fewer than 14.7% of its predictions are wrong.
 
-## Three timings of one loop
+<span id="three-timings-of-one-loop"></span>
 
-This loop adds up the elements of a 64 MB array that lie below a threshold:
+## Benchmark: a conditional sum
+
+The loop adds up the elements of a 64 MB array that lie below a threshold:
 
 <Listing file="branch-experiments/loops.c" lines="11-14" />
 
-The other version has no `if`. It turns the comparison into a mask of 64 ones or 64 zeros, and adds something every time:
+The branchless version turns the comparison into a mask of 64 ones or 64 zeros and performs the addition for every element:
 
 <Listing file="branch-experiments/loops.c" lines="21-26" />
 
@@ -48,77 +50,83 @@ The other version has no `if`. It turns the comparison into a mask of 64 ones or
 | `if` | half pass, in random order | 2.75 |
 | mask | any order | 1.41 |
 
-In the first row the outcome changes only once in the whole array, so nearly every guess is right. In the second there is nothing to go by, and half the guesses are wrong. Loading the element, waiting for memory and counting to the end are in all three.
+In the first row the outcome changes once in the whole array, so nearly every prediction is correct. In the second the outcomes are random, and half the predictions are wrong.
 
-The processor, compiler, flags and clock speed weren't recorded, and neither was the spread between runs. The method below carries over to your machine. The numbers may not, and [a small program](#your-own-three-numbers) gives you yours.
+The processor, compiler, flags, clock speed and spread between runs weren't recorded. The method applies to any machine, but the numbers may not. [A small program](#measuring-the-three-times) measures them.
 
-## What one wrong guess costs
+<span id="what-one-wrong-guess-costs"></span>
 
-Random order adds 2.75 − 0.85 = 1.9 ns to every element. Whatever the two runs share, memory included, cancels out in that subtraction. So is 1.9 ns the price of a wrong guess?
+## The misprediction penalty
 
-No, because it is an average over all elements, and half of them were guessed right. No [[pipelining-hazards-branch-prediction|branch predictor]] can do better on coin flips. The whole difference comes from the other half, which makes 1.9 / 0.5 = 3.8 ns for each wrong guess.
+Random order adds 2.75 − 0.85 = 1.9 ns per element. Costs that both runs share, such as memory access and the loop itself, cancel in the subtraction.
 
-That time goes into work that is thrown away. The core runs on past the branch before the comparison is done. If the result disagrees with the guess, it [[rtl-reading-lab#Putting the names back|cancels what it started]] and has to fetch the other side from the beginning, while instructions from before the branch [[out-of-order-execution|carry on]].
+Only half of the elements were mispredicted. No [[pipelining-hazards-branch-prediction|branch predictor]] can do better on random outcomes with equal odds. The penalty is therefore 1.9 / 0.5 = 3.8 ns per misprediction.
 
-Manuals give this penalty in cycles. Agner Fog measured [15 to 20](https://www.agner.org/optimize/microarchitecture.pdf) on Intel's Haswell to Skylake.<Side>Section 3.8 of his manual. Older cores: 15 on Core 2, at least 17 on Nehalem.</Side> Do our 3.8 ns agree? They are 11 cycles at 3 GHz and 19 at 5 GHz, so without the clock speed there's no telling. To compare with the mask, nanoseconds will do.
+The core executes instructions past the branch before the comparison is done. If the prediction was wrong, it [[rtl-reading-lab#Putting the names back|cancels those instructions]] and fetches the other path, while instructions from before the branch [[out-of-order-execution|continue]].
 
-## Where the mask starts to win
+Agner Fog measured penalties of [15 to 20 cycles](https://www.agner.org/optimize/microarchitecture.pdf) on Intel's Haswell to Skylake.<Side>Section 3.8 of the manual. Older cores: 15 on Core 2, at least 17 on Nehalem.</Side> A penalty of 3.8 ns is 11 cycles at 3 GHz and 19 at 5 GHz, so the comparison needs the clock speed.
 
-The mask takes 1.41 − 0.85 = 0.56 ns longer than a branch that was guessed right, on every element. A wrong guess costs 3.8 ns. The two versions tie when 0.56 / 3.8 = 14.7% of the guesses are wrong, about one in seven.
+<span id="where-the-mask-starts-to-win"></span>
 
-Now take an array in random order of which 90% passes the test. Branch or mask?
+## The break-even misprediction rate
+
+On every element, the mask takes 1.41 − 0.85 = 0.56 ns longer than a correctly predicted branch. The two versions take the same time when 0.56 / 3.8 = 14.7% of the predictions are wrong, about one in seven.
+
+Random order alone does not make the mask faster. If 90% of the elements pass, a predictor that always answers "pass" is wrong for only 10%, and the branch is faster.<Side>A simple 2-bit counter is wrong slightly more often: 11% of the time when 10% pass.</Side> The figure plots the time per element against the share that passes. The mask is faster when that share is between 14.7% and 85.3%.
 
 <BreakEven id="tie" />
 
-The branch. There's no pattern to learn, but the predictor can say "passes" every time and be wrong for one element in ten. Random order hurts a branch only if the outcomes are also fairly evenly mixed.
+The authors of [MonetDB/X100](https://ir.cwi.nl/pub/16497/16497B.pdf) measured the same shape for a similar loop on an AthlonMP. Their branch was slowest when around 50% passed, and their branchless version took the same time at every share.
 
-The authors of [MonetDB/X100](https://ir.cwi.nl/pub/16497/16497B.pdf) measured this shape on an AthlonMP, with a similar loop. Their branch was slowest when around 50% passed, and their version without one was flat.<Side>The dashed line assumes independent outcomes and a predictor that always picks the likelier one. A simple 2-bit counter is wrong a little more often: 11% of the time when 10% pass.</Side>
+If the compiler [[hardware/computer-architecture/simd-vectors-gpus-accelerators|vectorizes the mask loop]] and its time <Try on="tie" do="0.85 2.75 0.35">falls to 0.35 ns</Try>, a quarter, the mask is faster at every share. Even a correctly predicted branch processes one element at a time.<Side>GCC 13.3 vectorizes the loop with `-O3 -march=x86-64-v3`, four elements a step. At 0.35 ns per element the memory has to deliver 23 GB/s, so the gain may be smaller for an array this big.</Side>
 
-Now suppose the compiler [[hardware/computer-architecture/simd-vectors-gpus-accelerators|vectorizes the mask loop]], and it takes a quarter of the time. Where will the tie go? <Try on="tie" do="0.85 2.75 0.35">Set the mask to 0.35</Try>.
+If the `if` guards more work than an addition, such as a function call, the branch skips that work for elements that fail, and the mask version does it for all of them. With half the elements passing, the branch is faster when the call takes more than about 2.7 ns.<Side>With a call of $w$ ns, the mask takes 1.41 + $w$ and the branch 2.75 + $w$/2. They are equal at $w$ = 2.68.</Side>
 
-There's no tie left. The mask beats even a branch that is always right, because that one still takes the elements one at a time.<Side>GCC 13.3 does this with `-O3 -march=x86-64-v3`, four elements a step. At 0.35 ns each the memory has to deliver 23 GB/s, so with an array this big the gain may be smaller.</Side>
+<span id="your-own-three-numbers"></span>
 
-What if the `if` guards more than an addition, say a slow function? The branch skips the call for every element that fails, and the mask version makes it for all of them. With half passing, a call of more than about 2.7 ns costs the mask more than the wrong guesses cost the branch.<Side>With a call of $w$ ns, the mask takes 1.41 + $w$ and the branch 2.75 + $w$/2. They are equal at $w$ = 2.68.</Side>
+## Measuring the three times
 
-## Your own three numbers
-
-[branch_bench.c](branch-experiments/branch_bench.c) times the three rows of the table on your machine. Type what it prints into [the figure](#tie).<Side>It is newer than the timings on this page. An empty `asm` statement under its `if` makes sure that the compiler leaves a branch there.</Side>
+[branch_bench.c](branch-experiments/branch_bench.c) times the three rows of the table on your machine. Enter its output in [the figure](#tie).<Side>The program is newer than the timings above. An empty `asm` statement under its `if` makes the compiler keep a branch there.</Side>
 
 ```sh
 cc -O2 branch_bench.c -o branch_bench
 ./branch_bench 64
 ```
 
-Then ask how often your own data will be guessed wrong. Sorted input: hardly ever, so keep the branch. Hashed keys with an even split: half the time, so use the mask. For anything in between, count them: in a program that does little else, `perf stat -e branch-misses` divided by the number of elements is the share to compare with the tie.
+Then compare the break-even rate with the misprediction rate on the real data. Sorted input is almost always predicted correctly, which favours the branch. Hashed keys with an even split are mispredicted half the time, which favours the mask. For other data, measure the rate. In a program that does little else, it is the count from `perf stat -e branch-misses` divided by the number of elements.
 
-## Is there a branch in your binary?
+<span id="is-there-a-branch-in-your-binary"></span>
 
-Compile the first loop for an array of `uint64_t`. Then change the type to `double`, and nothing else. Which of the two will be slower in random order?
+## When the compiler removes the branch
+
+For an array of `uint64_t`, GCC 13.3 at `-O2` compiles the first loop to `cmovb`, which selects one of two sums without a jump, so the order of the data doesn't matter. `cmovb` works only on integer registers. For `double`, GCC keeps the jump, and random order is slower.<Side>With `-O3 -fno-trapping-math` GCC removes that jump too, because the flag allows floating-point work that the source would have skipped. Clang 18 needs no flag: from `-O1` up it adds −0.0 for the elements that fail.</Side>
 
 <TwoTypes />
 
-Only the `double` one. For integers the compiler has removed the branch itself: `cmovb` picks one of two sums, and there's no path to guess. That instruction works on integer registers only, and for `double` GCC keeps the jump.<Side>Until you add `-O3 -fno-trapping-math`, which allows it floating-point work that the source would have skipped. Clang 18 needs no flag: from `-O1` up it adds −0.0 for the elements that fail.</Side>
+The binary behind the timings above did contain a branch. Its array held integers, since the mask doesn't compile for other types, and sorted and random order took different times. GCC 13.3 and Clang 18 keep a branch in the integer loop only at `-O0`, so it was built with that, or with a compiler or flags not tried here.
 
-That makes the table at the top odd. Its array held integers, since the mask wouldn't compile for anything else, and yet the two orders took different times. So that binary did have a branch. GCC 13.3 and Clang 18 leave one in the integer loop only at `-O0`, so it was built with that, or with a compiler or flags not tried here.
+If sorted and random order take the same time, run `objdump -d` and look in the loop for a jump that skips the add. Another possible cause is a short array timed repeatedly, because the predictor learns its outcomes. [Daniel Lemire](https://www.infoq.com/articles/making-code-faster-taming-branches) decoded the same 1,000 random hex digits repeatedly on an AMD Rome. After eight passes about one digit in 200 was mispredicted.
 
-If your own two orders tie, look here first. Run `objdump -d` and search the loop for a jump that skips the add. The next suspect is a short array timed again and again, because the predictor can learn it by heart. [Daniel Lemire](https://www.infoq.com/articles/making-code-faster-taming-branches) decoded the same 1,000 random hex digits again and again on an AMD Rome. After eight passes it guessed wrong about once in 200 digits.
+<span id="write-first-then-decide"></span>
 
-## Write first, then decide
+## Branchless filtering
 
-Often the `if` guards a store, as in a filter, or the partition step of quicksort:
+In a filter, or in the partition step of quicksort, the `if` guards a store:
 
 <Listing file="branch-experiments/loops.c" lines="33-36" />
 
-Here both compilers keep the branch at every level from `-O0` to `-O3`.<Side>[compile.py](branch-experiments/compile.py) steps through each loop one instruction at a time, on arrays where all, none and some elements pass, and checks whether the path changes.</Side> They may not add a store that the program wouldn't have made: the place could lie past the end of `out`, or another thread could be using it. You know whether that can happen. How would you write it without the `if`?
+Both compilers keep this branch at every level from `-O0` to `-O3`.<Side>[compile.py](branch-experiments/compile.py) steps through each loop one instruction at a time, on arrays where all, none and some elements pass, and checks whether the path changes.</Side> They may not add a store that the program wouldn't have made, because the location could lie past the end of `out` or be in use by another thread. If neither can happen, the loop can be written without the `if`:
 
 <Listing file="branch-experiments/loops.c" lines="43-46" />
 
-Every element goes to the next free place, and `k` moves on only if the element passes. One that fails is overwritten by the next. The price is a store for each element, and room in `out` for one more than you keep. Whether that pays is the same calculation, with this loop's own three timings.
+`k` advances only if the element passes, so an element that fails is overwritten by the next. This version stores every element and needs room in `out` for one more than it keeps. Its break-even rate follows from the same calculation, with timings of this loop.
 
-## When a guess fetches early
+<span id="when-a-guess-fetches-early"></span>
 
-In a binary search the comparison chooses the next address to load. Without a branch, each load has to wait for the one before it. With one, the core guesses an address and starts loading at once. Half the guesses are wrong, as in our random array. Can the branch still win?
+## Binary search: predictions that start loads early
 
-It can, when a load takes much longer than a wrong guess costs. [Khuong and Morin](https://arxiv.org/abs/1509.05053) searched sorted arrays of 4-byte numbers. At 2¹⁶ elements, which still fit in the L2 cache, the search without branches was about twice as fast. From about 2²² on, twice what the L3 cache could hold, the one with branches won, and its lead kept growing.
+In a binary search, each comparison determines the next address to load. Without a branch, each load waits for the one before it. With a branch, the core predicts the address and starts loading at once. Half the predictions are wrong, but the branch is still faster when a load takes much longer than a misprediction costs.
 
-On arrays that large, the fastest was the search without branches plus [[systems/performance/microbenchmarks/prefetch|software prefetches]], which start the loads early without a guess.
+[Khuong and Morin](https://arxiv.org/abs/1509.05053) searched sorted arrays of 4-byte numbers. At 2¹⁶ elements, which still fit in the L2 cache, the branchless search was about twice as fast. From about 2²² elements, twice what the L3 cache could hold, the search with branches was faster, and the difference grew with size.
+
+On arrays that large, the fastest was the branchless search with [[systems/performance/microbenchmarks/prefetch|software prefetches]], which start the loads early without a prediction.
