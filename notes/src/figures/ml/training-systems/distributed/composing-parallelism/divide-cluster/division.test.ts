@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GPUS, LLAMA, MOST, SEQUENCES, START, allowed, divide, type Factors } from "./division.ts";
+import { GPUS, LLAMA, MOST, SEQUENCES, SHORT, allowed, divide, type Factors } from "./division.ts";
 
 const near = (a: number, b: number, by: number) => assert.ok(Math.abs(a - b) <= by, `${a} is not within ${by} of ${b}`);
 const every: Factors[] = [];
@@ -30,7 +30,7 @@ test("no more teams can compute than there are sequences", () => {
 test("what the text says about the figure's states", () => {
   const pct = (f: Factors) => Math.round(100 * divide(f).ofPeak);
   const gb = (f: Factors) => Math.round(divide(f).memory);
-  assert.deepEqual([pct(START), gb(START), divide(START).teams], [3, 67, 2048]);
+  assert.deepEqual([pct(SHORT), gb(SHORT), divide(SHORT).teams], [3, 67, 2048]);
   assert.deepEqual([pct(LLAMA), gb(LLAMA), divide(LLAMA).teams], [40, 73, 128]);
   assert.deepEqual([4, 8, 32].map((p) => gb({ ...LLAMA, p })), [132, 94, 65]);
   assert.deepEqual([4, 8, 32].map((p) => pct({ ...LLAMA, p })), [42, 41, 38]);

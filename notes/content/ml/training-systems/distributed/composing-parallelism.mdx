@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How Llama 3's 16,384 GPUs were divided among tensor, context, pipeline and data parallelism, and why. Divide them differently in a model of the run, then see where such a model goes wrong.
+description: "How to divide a GPU cluster among tensor, context, pipeline and data parallelism, using Llama 3's 16,384 GPUs and DeepSeek-V3's 2,048 as examples. A model of memory and step time compares the divisions, and is checked against the published throughput."
 sources:
   - title: "Dubey et al. (2024), The Llama 3 Herd of Models, Section 3.3 and Table 4"
     url: https://arxiv.org/abs/2407.21783
@@ -42,45 +42,53 @@ sources:
     type: documentation
 ---
 
-16,384 = 8 × 16 × 16 × 8. That is how Llama 3 405B's GPUs were divided for its longest sequences: 8 share each layer, 16 share each sequence, 16 share the stack of layers, and there are 8 copies of the whole arrangement.<Side>Table 4 of [the Llama 3 report](https://arxiv.org/abs/2407.21783). In its terms: tensor, context, pipeline and data parallelism.</Side>
+Llama 3 405B was trained on 16,384 GPUs, divided among four kinds of parallelism according to the length of the sequences:<Side>Table 4 of [the Llama 3 report](https://arxiv.org/abs/2407.21783).</Side>
 
-For sequences of 8,192 tokens, the same report divides as many GPUs differently: 8 × 1 × 16 × 128. Why would longer sequences need another division?
+| Tokens per sequence | Tensor: GPUs that share each layer | Context: share each sequence | Pipeline: share the stack of layers | Data: copies of the whole |
+| ---: | ---: | ---: | ---: | ---: |
+| 8,192 | 8 | 1 | 16 | 128 |
+| 131,072 | 8 | 16 | 16 | 8 |
 
-## Divide 16,384
+In the model below, the second division reaches 40% of the GPUs' peak speed on the long sequences. The first would reach 3.4%, because most of its GPUs would have no sequence to work on.
 
-Suppose Meta had kept that short-sequence division for sequences of 131,072 tokens, still with 16 million tokens in a step. It would fit in memory, but the GPUs would reach only 3.4% of their peak, the speed on their data sheet.
+<span id="divide-16384"></span>
 
-Double or halve the factors until the GPUs work. The number of copies follows, since the product stays 16,384.
+## Comparing divisions of 16,384 GPUs
+
+The figure applies the model to sequences of 131,072 tokens, with 16 million tokens in a step. It starts at <Try on="divide" do="8 16 16">8 × 16 × 16 × 8</Try> and also lists <Try on="divide" do="8 1 16">8 × 1 × 16 × 128</Try>. Both fit in memory. The buttons double or halve a factor; the number of copies adjusts to keep the product at 16,384.
 
 <DivideCluster id="divide" />
 
-What helps is more GPUs on each sequence. <Try on="divide" do="8 16 16">Meta's division for long sequences</Try> reaches 40% of peak in this model, <Try on="divide" do="8 1 16">the one for short sequences</Try> 3.4%. Both fit in memory.
+<span id="a-sequence-for-every-team"></span>
 
-## A sequence for every team
+## GPUs per sequence
 
-Call the GPUs that work on the same sequence at the same moment a team. Two kinds of parallelism make teams larger. With [[ml/training-systems/distributed/tensor-and-sequence-parallelism|tensor parallelism]], $t$ GPUs each hold a slice of every matrix. With [[ml/training-systems/distributed/context-parallelism|context parallelism]], $c$ GPUs each take a stretch of the tokens.
+Let a **team** be the GPUs that work on the same sequence at the same moment. Two kinds of parallelism make teams larger. With [[ml/training-systems/distributed/tensor-and-sequence-parallelism|tensor parallelism]], $t$ GPUs each hold a slice of every matrix. With [[ml/training-systems/distributed/context-parallelism|context parallelism]], $c$ GPUs each take a stretch of the tokens.
 
-The other two kinds make more teams. Each of the $p$ stages of a [[ml/training-systems/distributed/pipeline-schedules|pipeline]] needs a sequence of its own to work on while the others are busy with theirs, and so does each of the $d$ [[ml/training-systems/distributed/data-parallelism|copies]].
+The other two make more teams. Each of the $p$ stages of a [[ml/training-systems/distributed/pipeline-schedules|pipeline]] needs its own sequence while the other stages work on theirs, and so does each of the $d$ [[ml/training-systems/distributed/data-parallelism|copies]].
 
-At 131,072 tokens apiece, 16 million tokens are only 128 sequences. The division 8 × 1 × 16 × 128 makes 2,048 teams of 8, so 15 of every 16 have nothing to do. All 16,384 GPUs are busy only if at least 128 work on each sequence.
+At 131,072 tokens each, 16 million tokens are only 128 sequences. The division 8 × 1 × 16 × 128 makes 2,048 teams of 8, so 15 of every 16 are idle. All GPUs are busy only if at least 128 work on each sequence, as with 8 × 16.
 
-Cutting each sequence in 16 makes teams of that size. The report gives another reason for the cut, which is memory. Without it, giving all 2,048 teams work would take 2,048 whole sequences in a step. The fullest GPU would then hold the activations of 16 of them, the results that its backward pass will use, and need 751 GB instead of 73.
+The report gives memory as another reason for context parallelism. Without it, 2,048 busy teams would need 2,048 sequences in a step. The fullest GPU would hold the activations (the results saved for the backward pass) of 16 of them, and need 751 GB instead of 73.
 
-Even with a sequence for every team, a pipeline waits while it fills and drains. Each copy works through $m$ microbatches in a step, here of one sequence each. The wait is shorter if a stage holds $v$ small chunks of layers from different depths instead of one block, because the last stages then get work sooner. As a share of the computing, it is
+## Idle time in the pipeline
+
+A pipeline also idles while it fills and drains. Each copy works through $m$ microbatches in a step, here of one sequence each. The idle time is shorter if a stage holds $v$ small chunks of layers from different depths instead of one block, because the last stages then get work sooner. As a share of the computing time, it is
 
 $$
 \frac{p-1}{v\,m} = \Bigl(1 - \frac{1}{p}\Bigr)\,\frac{\text{teams}}{v \cdot \text{sequences}}
 $$
 
-The depth hardly matters here, since $1 - 1/p$ is 0.88 for 8 stages and 0.94 for 16. <Try on="divide" do="8 16 8">8 stages with 16 copies</Try> wait about as long as 16 stages with 8. What counts is how many sequences there are for each team.<Side>This holds when a copy gets at least as many microbatches as it has stages. With fewer, some stages are always empty, as in the figure's opening state.</Side>
+The number of sequences per team matters most. The number of stages has little effect, since $1 - 1/p$ is 0.88 for 8 stages and 0.94 for 16: <Try on="divide" do="8 16 8">8 stages with 16 copies</Try> idle about as long as 16 stages with 8.<Side>The formula holds when a copy gets at least as many microbatches as it has stages. With fewer, as in 8 × 1 × 16 × 128, some stages are always empty.</Side>
 
-This also explains a loss that the report puts down to the smaller batch per copy. At 8,192 tokens, going from 8,192 to 16,384 GPUs left 2,048 sequences for 2,048 teams instead of 1,024, and each GPU got less done: 41% of peak instead of 43%. A larger batch would have helped, but past some size it [[ml/training-systems/distributed/data-parallelism#When a bigger batch stops helping|no longer shortens training]].
+The formula also explains a loss that the report attributes to the smaller batch per copy. At 8,192 tokens, going from 8,192 to 16,384 GPUs left 2,048 sequences for 2,048 teams instead of 1,024, and throughput fell from 43% of peak to 41%. A larger batch would have helped, but past some size it [[ml/training-systems/distributed/data-parallelism#When a bigger batch stops helping|no longer shortens training]].
 
+<span id="the-heaviest-messages-stay-inside-a-machine"></span>
 <a id="eight-for-the-matrices-sixteen-for-the-tokens"></a>
 
-## The heaviest messages stay inside a machine
+## Tensor parallelism inside one machine
 
-A team of 128 could be 8 × 16, 1 × 128 or 128 × 1. GPUs in a team stop and wait for each other's messages, and the two kinds send very different amounts. For one GPU in one step of Meta's division, the model counts:
+A team of 128 could be 8 × 16, 1 × 128 or 128 × 1. The GPUs of a team wait for each other's messages, and the two kinds send very different amounts. For one GPU in one step of 8 × 16 × 16 × 8, the model counts:
 
 | Kind | What it sends | GB | Seconds |
 | --- | --- | ---: | ---: |
@@ -89,46 +97,54 @@ A team of 128 could be 8 × 16, 1 × 128 or 128 × 1. GPUs in a team stop and wa
 | Pipeline, 16 | each token's vector at a stage's edge | 4 | 0.09 |
 | Copies, 8 | a stage's weights and gradients | 19 | 0.41 |
 
-The whole step takes 14.5 seconds: 10.8 of computing, 2.5 while the pipeline fills and drains, and 1.2 of waiting for messages. The copies' traffic runs under the computing, so nobody waits for it.
+The whole step takes 14.5 seconds: 10.8 of computing, 2.5 while the pipeline fills and drains, and 1.2 of waiting for messages. The copies' traffic overlaps with computing and adds no waiting.
 
-Tensor parallelism sends 19 times as much as context parallelism in less than twice the time, because its eight GPUs share a machine. [NVLink](/ml/gpu-programming/gpu-interconnects) carries 450 GB/s out of each GPU, a network adapter 50. With context parallelism inside the machine instead, the eight GPUs that share a layer would be in eight machines, each behind a single adapter. The 301 GB would take 6.1 seconds, and the run would fall from 40% of peak to 30%.
+Tensor parallelism sends 19 times as much as context parallelism in less than twice the time, because its eight GPUs share a machine. [NVLink](/ml/gpu-programming/gpu-interconnects) carries 450 GB/s out of each GPU, a network adapter 50. If the machines held context-parallel groups instead, the eight GPUs that share a layer would be in eight machines, each behind a single adapter. The 301 GB would take 6.1 seconds, and throughput would fall from 40% of peak to 30%.
 
-That is why Meta, Megatron-LM and torchtitan all give a tensor-parallel group consecutive ranks, the numbers of its GPUs, so that eight of them are one machine. A wrong order raises no error, so a slow run is the only sign.
+Meta, Megatron-LM and torchtitan therefore all give a tensor-parallel group consecutive ranks (GPU numbers), so that eight of them are one machine. A wrong order raises no error and shows only in the speed.
 
-Why not <Try on="divide" do="16 8 16">16 GPUs to a layer</Try>? That leaves 8 to divide the sequence, so each GPU handles twice as many tokens, sends about twice the bytes and waits 1.7 seconds instead of 0.7. Crossing to a second machine adds little this time. Each machine holds eight GPUs of the group, which bring its data in over eight adapters, 400 GB/s together, and pass it on over NVLink. [Narayanan et al.](https://arxiv.org/abs/2104.04473) tried 2 to 32 GPUs per layer on 64 GPUs in machines of eight, and measured the best throughput at 8.
+### Larger and smaller tensor-parallel groups
 
-Fewer than 8 costs memory, because context parallelism doesn't split the weights and gradients. Nor does it split all of the activations: every GPU gathers the keys and values of the whole sequence and keeps them until the backward pass. <Try on="divide" do="4 32 16">4 × 32 × 16</Try> is about as fast as Meta's division in the model, but needs 101 GB of a GPU's 80, and <Try on="divide" do="1 128 16">1 × 128 × 16</Try> needs 267.
+With <Try on="divide" do="16 8 16">16 GPUs to a layer</Try> and 8 to a sequence, each GPU handles twice as many tokens, sends about twice the bytes and waits 1.7 seconds instead of 0.7. Crossing to a second machine adds little, because each machine receives the data over eight adapters, 400 GB/s together, and passes it on over NVLink. [Narayanan et al.](https://arxiv.org/abs/2104.04473) tried 2 to 32 GPUs per layer on 64 GPUs in machines of eight, and measured the best throughput at 8.
 
-## What the pipeline is for
+Fewer than 8 takes more memory, because context parallelism doesn't split the weights and gradients. It doesn't split all activations either: every GPU gathers the keys and values of the whole sequence and keeps them until the backward pass. In the model, <Try on="divide" do="4 32 16">4 × 32 × 16</Try> is about as fast as Meta's division but needs 101 GB on GPUs that have 80, and <Try on="divide" do="1 128 16">1 × 128 × 16</Try> needs 267.
 
-The number of stages hardly changes the waiting, but it decides the memory: <Try on="divide" do="8 16 4">4 stages</Try> need 132 GB, 8 need 94, and 16 need 73. Of these, only 16 fits.
+<span id="what-the-pipeline-is-for"></span>
 
-[[ml/training-systems/distributed/zero-and-fsdp|ZeRO-3]] is the other way to hold fewer weights: spread them over GPUs that use the same ones, and gather each layer just before it runs. <Try on="divide" do="8 16 1">Without a pipeline</Try>, in groups of 64, that would fit too, and the model even promises 50% of peak.
+## Number of pipeline stages
 
-But every GPU would send 406 GB of weights and gradients a step instead of 19. That stays hidden under the computing only while the network runs near full speed. With adapters at half their rated speed, this plan falls to 32%, and Meta's only to 39%.
+The number of stages mainly affects memory: <Try on="divide" do="8 16 4">4 stages</Try> need 132 GB, 8 need 94, and 16 need 73. Of these, only 16 fits.
 
-Inside a pipeline, ZeRO-3 can't shrink the weights. A stage alternates between forward and backward passes of different microbatches for the whole step, so its weights are never out of use for long. Meta kept them gathered, and PyTorch's pipeline code also [holds on to them after each backward pass](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/pipelining/stage.py#L1131-L1132). What still shrinks is the optimizer's state.
+[[ml/training-systems/distributed/zero-and-fsdp|ZeRO-3]] also reduces the weights per GPU, by spreading them over GPUs that use the same ones and gathering each layer just before it runs. <Try on="divide" do="8 16 1">Without a pipeline</Try>, in groups of 64, that would fit too, and the model predicts 50% of peak. This requires a network that runs near full speed, because every GPU would send 406 GB of weights and gradients a step instead of 19. With adapters at half their rated speed, the traffic no longer fits under the computing: this division falls to 32%, and Meta's only to 39%.
 
-## The same count for DeepSeek-V3
+Inside a pipeline, ZeRO-3 can't shrink the weights. A stage alternates between forward and backward passes of different microbatches for the whole step, so its weights are needed again soon after each pass. Meta kept them gathered, and PyTorch's pipeline code also [holds on to them after each backward pass](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/pipelining/stage.py#L1131-L1132). The optimizer's state can still be split.
 
-DeepSeek-V3 was trained on 2,048 GPUs with 15,360 sequences in a step. That is 7.5 for every single GPU, so nobody has to share one. [The report](https://arxiv.org/abs/2412.19437) says it did without "costly Tensor Parallelism". Its H800s have a slower NVLink, 160 GB/s, and with 8 of them to a layer the model counts 7 seconds of waiting for every 10 of computing at about the speed the run reached.
+<span id="the-same-count-for-deepseek-v3"></span>
 
-What it needs many GPUs for is memory. In most layers a token uses only 8 of 256 [[ml/serving-systems/mixture-of-experts|experts]], separate blocks of weights, but all 256 have to be somewhere. A 16-stage pipeline divides the layers, and each layer's experts are spread over 64 GPUs. On 8, the fullest GPU would need 137 GB instead of 78.
+## DeepSeek-V3's division
 
-The price is that every token's vector travels to its experts and back. The report puts computing and these messages at "approximately 1:1", so its pipeline schedule, [[ml/training-systems/distributed/pipeline-schedules#Schedules side by side|DualPipe]], computes one microbatch while another's vectors are under way.
+DeepSeek-V3 was trained on 2,048 GPUs with 15,360 sequences in a step, or 7.5 per GPU, so no sequence has to be shared. [The report](https://arxiv.org/abs/2412.19437) says it did without "costly Tensor Parallelism". Its H800s have a slower NVLink, 160 GB/s. With 8 of them to a layer, the model counts 7 seconds of waiting for every 10 of computing at about the speed the run reached.
 
-## In what order to decide
+It needs many GPUs for memory. In most layers a token uses only 8 of 256 [[ml/serving-systems/mixture-of-experts|experts]], separate blocks of weights, but all 256 have to be stored. A 16-stage pipeline divides the layers, and each layer's experts are spread over 64 GPUs. Spread over 8, they would bring the fullest GPU to 137 GB instead of 78.
 
-| Question | Rule |
+Every token's vector then has to travel to its experts and back. The report puts computing and these messages at "approximately 1:1", so its pipeline schedule, [[ml/training-systems/distributed/pipeline-schedules#V placement and DualPipe|DualPipe]], computes one microbatch while another's vectors are under way.
+
+<span id="in-what-order-to-decide"></span>
+
+## Rules for choosing a division
+
+| In this order | Rule |
 | --- | --- |
-| How large must a team be? | At least GPUs ÷ sequences in a step. Twice that halves the pipeline's wait |
-| Of which kinds? | Tensor parallelism up to one machine, on neighbouring ranks. Context parallelism for the rest |
-| How many stages? | Enough to fit in memory with room to spare |
-| Copies? | Whatever is left |
+| Team size | At least GPUs ÷ sequences in a step. Twice that halves the pipeline's idle time |
+| Tensor and context | Tensor parallelism up to one machine, on neighbouring ranks. Context parallelism for the rest |
+| Stages | Enough to fit in memory with room to spare |
+| Copies | The remaining factor |
 
-## How wrong is the model?
+<span id="how-wrong-is-the-model"></span>
 
-The model counts operations and bytes, and assumes that a GPU computes at 55% of its peak. Against the reports:
+## Accuracy of the model
+
+The model counts operations and bytes, and assumes that a GPU computes at 55% of its peak. Compared with the reports:
 
 | Run | Sequences per team | Reported, % of peak | Model |
 | --- | ---: | ---: | ---: |
@@ -137,13 +153,13 @@ The model counts operations and bytes, and assumes that a GPU computes at 55% of
 | Llama 3, 16,384 GPUs, 131,072 tokens | 1 | 38 | 40 |
 | DeepSeek-V3, 2,048 GPUs, 4,096 tokens | 7.5 | 44, derived | 81 |
 
-Each Llama row is close, but the order is wrong. On 16,384 GPUs, Meta's long sequences ran slower than its short ones, and the model says faster.
+Each Llama row is within 2 points, but the order is wrong. On 16,384 GPUs, the long sequences ran slower than the short ones, and the model predicts the opposite.
 
-The number of chunks per stage, which Meta doesn't give, can't explain it: with 1, 2, 4 or 8 of them, the third row stays ahead of the second. The speed of attention might. Attention is 57% of the arithmetic on the long sequences and 8% on the short ones, and if it ran at 48% of peak instead of 55%, the order would come out right. The report doesn't say how fast it ran.
+The number of chunks per stage, which Meta doesn't give, can't explain this: with 1, 2, 4 or 8 of them, the third row stays ahead of the second. The speed of attention might, since attention is 57% of the arithmetic on the long sequences and 8% on the short ones. If it ran at 48% of peak instead of 55%, the order would come out right, but the report doesn't say how fast it ran.
 
-DeepSeek's 44% is derived from the report's 180,000 GPU-hours for a trillion tokens, and the model's 81% is a plain miss. The model lets 8-bit arithmetic double the speed of every matrix product, and it hides all messages to the experts under the computing. Drop either assumption alone and it says 49%.
+For DeepSeek-V3 the model is off by nearly a factor of two. The 44% is derived from the report's 180,000 GPU-hours for a trillion tokens. The model lets 8-bit arithmetic double the speed of every matrix product, and it hides all messages to the experts under the computing. Without either one of these assumptions it gives 49%.
 
-Use such a model to throw out plans that are wrong by a factor, like the one at the top of this page. It can't choose between plans a few points apart, as Meta's two runs show. Those have to be tried.
+Such a model can rule out a division that is slower by a large factor, such as 8 × 1 × 16 × 128 for the long sequences. Divisions a few points apart have to be measured, as Meta's two runs show.
 
 <details>
 <summary>Which ranks are neighbours, in three frameworks</summary>
@@ -165,11 +181,15 @@ PyTorch's `init_device_mesh` lets the last dimension vary fastest, and Megatron-
 <details>
 <summary>The model: memory and time</summary>
 
-[`planner.py`](composing-parallelism/planner.py) holds every formula, and [`divisions.py`](composing-parallelism/divisions.py) prints every modelled number on this page.
+[`planner.py`](composing-parallelism/planner.py) holds every formula, and [`divisions.py`](composing-parallelism/divisions.py) prints every modelled number given here.
 
-**Memory**, on the fullest GPU: 2 bytes of weights, 4 of gradients and 12 of optimizer state for each parameter of the stage, divided by $t$. The gradients take 4 because Meta adds them up over microbatches in 32 bits. The optimizer's 12 are also divided by $c \cdot d$. Activations are the inputs of the matrix products and what FlashAttention keeps, 43,584 bytes per token and layer at $t = 8$, times the microbatches held at once. Over the 8 GPUs that is 21 bytes per hidden unit, against the 38 that PyTorch saves by default ([[ml/training-systems/distributed/memory-of-a-training-step|how to count those]]). Context parallelism adds the keys and values gathered from the other GPUs, 60 MiB per layer and sequence in Meta's division. In Megatron-LM's interleaved order, stage $i$ of $p$, counted from 0, holds $((v-1)p + 2(p-1-i) + 1)/v$ of them, and never more than $m$.
+**Memory**, on the fullest GPU: 2 bytes of weights, 4 of gradients and 12 of optimizer state for each parameter of the stage, divided by $t$. The gradients take 4 because Meta adds them up over microbatches in 32 bits. The optimizer's 12 are also divided by $c \cdot d$.
 
-The report says that Meta trained on 8,192 tokens without activation checkpointing, after freeing tensors it wouldn't need again. The model comes to 75 GB there. If it kept everything PyTorch saves by default, it would need 119 GB. An 80 GB card holds about 85 of these GB, but the figure draws the line at 80, because the model leaves out what the allocator and the libraries take.
+Activations are the inputs of the matrix products and what FlashAttention keeps, 43,584 bytes per token and layer at $t = 8$, times the microbatches held at once. Over the 8 GPUs that is 21 bytes per hidden unit, against the 38 that PyTorch saves by default ([[ml/training-systems/distributed/memory-of-a-training-step|how to count those]]).
+
+Context parallelism adds the keys and values gathered from the other GPUs, 60 MiB per layer and sequence in Meta's division. In Megatron-LM's interleaved order, stage $i$ of $p$, counted from 0, holds $((v-1)p + 2(p-1-i) + 1)/v$ of them, and never more than $m$.
+
+The report says that Meta trained on 8,192 tokens without activation checkpointing, after freeing tensors that weren't needed again. The model comes to 75 GB there. If it kept everything PyTorch saves by default, it would need 119 GB. An 80 GB card holds about 85 of these GB, but the figure draws the line at 80, because the model leaves out what the allocator and the libraries take.
 
 **Computing**: 6 operations per parameter of a matrix product and token, plus attention as in [PaLM's Appendix B](https://arxiv.org/abs/2204.02311), at 0.55 × 989 TFLOP/s. PaLM's formula counts the full square of attention scores, though only half of it is used.
 
@@ -191,7 +211,7 @@ Messages of tensor, context and pipeline parallelism are charged in full. Traffi
 </details>
 
 <details>
-<summary>Checked on four processes, and by simulation</summary>
+<summary>Checks on four processes and by simulation</summary>
 
 In December 2026 a 4-layer Llama-style model with 2.6 million parameters was trained on four CPU processes (PyTorch 2.15.0, gloo), and every shard, saved tensor and collective was recorded.
 
