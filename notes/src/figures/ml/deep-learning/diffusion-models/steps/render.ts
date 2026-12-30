@@ -34,7 +34,7 @@ const BOTTOM = Math.log(SIGMAS[0]);
 export const along = (sigma: number): number => ((TOP - Math.log(sigma)) / (TOP - BOTTOM)) * 100;
 export const levelAt = (percent: number): number => nearest(Math.exp(TOP - (percent / 100) * (TOP - BOTTOM)));
 export const sigmaText = (s: number): string => (s >= 9.95 ? s.toFixed(0) : s >= 0.995 ? s.toFixed(1) : s.toFixed(2));
-export const title = (at: Plan): string => `${at.length} step${at.length === 1 ? "" : "s"}${at.length > LABELLED ? "" : ", asking at σ ="}`;
+export const title = (at: Plan): string => `${at.length} step${at.length === 1 ? "" : "s"}${at.length > LABELLED ? "" : ", at σ ="}`;
 
 export const handles = (at: Plan): string =>
   at
@@ -70,7 +70,7 @@ function curve(): string {
 
 export function render(): string {
   const panels = ends(START)
-    .map((end, i) => `<div><p class="dst-name"><span>${WHO[i][0]}</span> <output data-part="tally${i}">${tally(end)}</output></p>${plane(`${cloud(EIGHT_ALL.slice(0, 600), "dst-data", LIM)}<g data-part="end${i}">${samples(end)}</g>`, `${WHO[i][0]}: the clusters, and where 300 walks end`)}</div>`)
+    .map((end, i) => `<div><p class="dst-name"><span>${WHO[i][0]}</span> <output data-part="tally${i}">${tally(end)}</output></p>${plane(`${cloud(EIGHT_ALL.slice(0, 600), "dst-data", LIM)}<g data-part="end${i}">${samples(end)}</g>`, `${WHO[i][0]}: the clusters, and where 300 sampling runs end`)}</div>`)
     .join("");
   return `<p class="dst-title"><span data-part="title">${title(START)}</span> <button type="button" name="again" disabled hidden>Start again</button></p>
 <div class="dst-axis" data-part="axis">${curve()}<span class="dst-low">best guess in the middle</span><span class="dst-high">at a cluster</span><div data-part="handles">${handles(START)}</div></div>
