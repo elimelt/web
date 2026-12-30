@@ -37,6 +37,14 @@ export function quantile(chances: number[], eps: number, at: number): number {
   return eps * (2 * Math.min(k, Math.max(0, x)) - k);
 }
 
+/** The least evidence that at least half of all sets of answers stay at or below. */
+export function median(k: number, eps: number): number {
+  const c = binomial(k, belief(eps));
+  let b = 0;
+  for (let sum = c[0]; sum < 0.5; sum += c[b]) b++;
+  return eps * (2 * b - k);
+}
+
 /** Right guesses from even odds by majority, a tie settled by a fair coin. */
 export function rightGuess(k: number, eps: number): number {
   const c = binomial(k, belief(eps));

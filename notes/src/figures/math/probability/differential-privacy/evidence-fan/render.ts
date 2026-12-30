@@ -2,7 +2,7 @@
 // of "she earns over 100,000"; the height is the logarithm of the odds.
 
 import { count } from "#lib/format.ts";
-import { belief, binomial, millionBound, quantile, rightGuess } from "../model.ts";
+import { belief, binomial, median, millionBound, quantile, rightGuess } from "../model.ts";
 
 export const LAST = 120;
 export const TALL = 15;
@@ -62,10 +62,10 @@ export function view(eps: number, k: number): View {
     sum: both((n) => n * eps),
     million: both((n) => millionBound(n, eps)),
     at: x(k),
-    halfFactor: factor(at(k, 0.5)),
+    halfFactor: factor(median(k, eps)),
     mostFactor: factor(millionBound(k, eps)),
     allFactor: factor(k * eps),
-    half: percent(belief(at(k, 0.5))),
+    half: percent(belief(median(k, eps))),
     most: percent(belief(millionBound(k, eps))),
     all: percent(belief(k * eps)),
     guess: percent(rightGuess(k, eps)),
@@ -97,7 +97,7 @@ export function render(): string {
 <path class="ef-no-mid" data-part="noMiddle" d="${v.noMiddle}"/><path class="ef-yes-mid" data-part="yesMiddle" d="${v.yesMiddle}"/>
 <path class="ef-sum" data-part="sum" d="${v.sum}"/><path class="ef-million" data-part="million" d="${v.million}"/></svg><i class="ef-at" data-part="at" style="left:${v.at}%"></i></div></div>
 <div class="ef-counts" aria-hidden="true">${counts}</div>
-<p class="ef-key"><span><i class="ef-yes"></i>nine in ten sets of answers, if she does</span> <span><i class="ef-no"></i>the same, if she doesn't</span></p>
-<table class="ef-result" aria-live="polite"><thead><tr><th scope="col">If she does, <output name="kAgain">${START.k}</output> answers reach at most</th><th scope="col">odds times</th><th scope="col">belief</th></tr></thead><tbody>${row("yes-mid", "in half of all sets", "half")}${row("million", "in all but one in a million", "most")}${row("sum", "always", "all")}</tbody></table>
+<p class="ef-key"><span><i class="ef-yes"></i>nine in ten sets of answers, if she does</span> <span><i class="ef-no"></i>the same, if she doesn't</span> <span>(smoothed between the steps)</span></p>
+<table class="ef-result" aria-live="polite"><thead><tr><th scope="col">If she does, <output name="kAgain">${START.k}</output> answers reach at most</th><th scope="col">odds<br>multiplied by</th><th scope="col">belief</th></tr></thead><tbody>${row("yes-mid", "in at least half", "half")}${row("million", "in all but one in a million", "most")}${row("sum", "always", "all")}</tbody></table>
 <p class="ef-guess">Someone who guesses by the answers is right <output name="guess">${v.guess}</output> of the time.</p>`;
 }

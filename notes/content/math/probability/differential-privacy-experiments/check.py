@@ -115,7 +115,7 @@ for z in range(-8, 9):
 print(f"200,000 draws at eps 1/2: mean {draws.mean():.3f}, average error {abs(draws).mean():.3f} (exact {g['mean_abs']:.3f}), chi-square over 17 values {chi:.1f}")
 
 # ------------------------------------------------------------------ what an observer concludes
-head("Any observer: the likelihood ratio stays within e^eps, or e^2eps of what it is without her")
+head("Any observer: the likelihood ratio stays within e^eps, and within e^eps of what it is with a no in place of her record")
 rnd = np.random.default_rng(2)
 worst1 = worst2 = 0
 eps = 0.5
@@ -131,7 +131,7 @@ for _ in range(4000):
         with_her = (w1 * pm(s, counts + 1)).sum() / (w0 * pm(s, counts)).sum()
         without = (w1 * pm(s, counts)).sum() / (w0 * pm(s, counts)).sum()
         worst2 = max(worst2, abs(ln(with_her / without)))
-print(f"eps {eps}: largest |ln ratio| {worst1:.4f}; largest shift against the count without her {worst2:.4f} (limit {2 * eps})")
+print(f"eps {eps}: largest |ln ratio| {worst1:.4f}; largest shift against the count without her {worst2:.4f} (limit {eps})")
 
 head("A report of 117 when she is one of 120, and the observer doesn't know what share earns over")
 # "without": her record is replaced by a no whatever she earns, so the printed number is the others' total and noise
@@ -226,6 +226,10 @@ for k, eps in ((100, 0.1), (1000, 0.1), (100, 0.5), (1000, 0.01)):
     print(f"k={k} eps={eps}: sum {k * eps:.2f}, mean {mean:.3f} (k eps^2/2 = {k * eps * eps / 2:.3f}), sd {sd:.3f}, Hoeffding {h:.2f}, exact tail {x:.2f}, exact (eps, delta) {d:.2f}; "
           f"factors e^sum {exp(k * eps):.3g}, e^mean {exp(mean):.2f}, e^H {exp(h):.0f}; beliefs from even: {belief(k * eps):.6f} {belief(h):.4f} {belief(mean):.3f}; right {right(k, eps):.3f}")
 print(f"k=100 eps=0.1: chance that L is at most 0.4: {binom.cdf(52, 100, belief(0.1)):.4f}, at most 0.6: {binom.cdf(53, 100, belief(0.1)):.4f}, above the bound 5.76: {binom.sf(math.floor((hoeffding(100, 0.1, 1e-6) / 0.1 + 100) / 2), 100, belief(0.1)):.1e}")
+for k, eps in ((1, 0.1), (10, 1.0), (100, 0.1)):
+    b = next(b for b in range(k + 1) if binom.cdf(b, k, belief(eps)) >= 0.5)
+    L = eps * (2 * b - k)
+    print(f"k={k} eps={eps}: the least L that at least half stay at or below: {L:.1f}, factor {exp(L):.3g}, belief {belief(L):.3f}, chance {binom.cdf(b, k, belief(eps)):.4f}")
 print(f"the first term is the larger while k eps^2 < 8 ln(1/delta) = {8 * ln(1e6):.1f}")
 assert all((e * sqrt(2 * k * ln(1e6)) > k * e * e / 2) == (k * e * e < 8 * ln(1e6)) for k in (10, 1000, 10**5, 10**7) for e in (.01, .1, .5, 1))
 print("eps 0.1, delta 1e-6: Hoeffding is below the sum from k =", next(k for k in range(1, 1000) if hoeffding(k, 0.1, 1e-6) < k * 0.1))
