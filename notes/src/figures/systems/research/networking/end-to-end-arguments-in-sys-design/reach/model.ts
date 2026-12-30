@@ -48,10 +48,8 @@ export interface Verdict extends Span {
 }
 
 export interface Trip {
-  /** The line as it first left each place. */
-  seen: string[];
-  /** How often each place was passed. */
-  passes: number[];
+  /** The line as it left each place, once for every time it passed. */
+  seen: string[][];
   verdicts: Verdict[];
   /** The check that noticed. */
   caught: Verdict | null;
@@ -62,8 +60,7 @@ export interface Trip {
 export function carry(damage: Place, kinds: Kind[]): Trip {
   const at = PLACES.indexOf(damage);
   const spans = SPANS.filter((s) => kinds.includes(s.kind));
-  const seen: string[] = [];
-  const passes = PLACES.map(() => 0);
+  const seen: string[][] = PLACES.map(() => []);
   const verdicts: Verdict[] = [];
   let caught: Verdict | null = null;
   let broken = false;
@@ -78,8 +75,7 @@ export function carry(damage: Place, kinds: Kind[]): Trip {
           broken = true;
           data = swapped(data);
         }
-        passes[p]++;
-        seen[p] ??= data;
+        seen[p].push(data);
       }
       return data;
     }
@@ -100,5 +96,5 @@ export function carry(damage: Place, kinds: Kind[]): Trip {
     return over(s.to + 1, to, data, k + 1);
   };
   const stored = over(0, PLACES.length - 1, LINE, 0);
-  return { seen, passes, verdicts, caught, stored };
+  return { seen, verdicts, caught, stored };
 }

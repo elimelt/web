@@ -19,7 +19,7 @@ const KIND: Record<Kind, string> = { cable: "each cable", host: "host to host", 
 /** Height of a place, in rem. */
 const ROW = 2.9;
 
-const short = (sum: string): string => sum.slice(-4);
+const short = (sum: string): string => sum.slice(0, 4);
 
 export function lineHtml(text: string): string {
   if (text === LINE) return esc(text);
@@ -27,7 +27,10 @@ export function lineHtml(text: string): string {
 }
 
 export function pathHtml(t: Trip): string {
-  const lines = t.seen.map((l) => `<code>${lineHtml(l)}</code>`).join("");
+  // A stretch that is carried twice has both lines, the first above the second.
+  const lines = t.seen
+    .map((l) => `<code>${l.map((x, i) => `<span${l.length > 1 && !i ? ' class="er-first"' : ""}>${lineHtml(x)}${i ? "<i> again</i>" : ""}</span>`).join("")}</code>`)
+    .join("");
   const column = (kind: Kind) =>
     t.verdicts
       .filter((v) => v.kind === kind)
@@ -47,14 +50,14 @@ export function outcomeHtml(t: Trip, place: Place, kinds: Kind[]): string {
   if (t.caught) {
     const again =
       t.caught.kind === "disk"
-        ? "The sums from disk to disk differ, and A sends the whole file again."
+        ? "The sums from disk to disk differ, and A sends the whole file again (lower lines)."
         : t.caught.kind === "host"
-          ? "Host B finds that the sums differ, and A sends the packet again over both cables."
-          : `${t.caught.from === 2 ? "The gateway" : "Host B"} finds that the sums differ, and only ${NAME[PLACES[t.caught.from]].toLowerCase()} carries the packet again.`;
+          ? "Host B finds that the sums differ, and A sends the packet again over both cables (lower lines)."
+          : `${t.caught.from === 2 ? "The gateway" : "Host B"} finds that the sums differ, and only ${NAME[PLACES[t.caught.from]].toLowerCase()} carries the packet again (lower line).`;
     return `${again} Disk B ends up with ${holds}.`;
   }
   if (!kinds.length) return `Disk B holds ${holds}, and nobody checked.`;
-  const why = place === "diskA" && kinds.includes("disk") ? " The damage is older than the first sum." : "";
+  const why = place === "diskA" && kinds.includes("disk") ? " Disk A was wrong before any sum was taken." : "";
   return `Disk B holds <b>${holds}</b>, and every check found its two sums equal.${why}`;
 }
 
@@ -63,7 +66,7 @@ export function render(): string {
   const t = carry(place, kinds);
   const checks = KINDS.map((k) => `<label class="er-column"><input type="checkbox" name="${k}"${kinds.includes(k) ? " checked" : ""} disabled><span>${KIND[k]}</span></label>`).join("");
   const places = PLACES.map((p) => `<label><input type="radio" name="place" value="${p}"${p === place ? " checked" : ""} disabled><span>${NAME[p]}</span></label>`).join("");
-  return `<div class="er-head"><p>Swap two bytes in</p><div class="er-checks" role="group" aria-label="Checks">${checks}</div></div>
+  return `<div class="er-head"><p>Swap two bytes in</p><div class="er-checks" role="group" aria-label="Compare sums over"><p>Compare sums over</p>${checks}</div></div>
 <div class="er-path"><div class="er-places" role="radiogroup" aria-label="Swap two bytes in">${places}</div><div class="er-drawn" data-part="path">${pathHtml(t)}</div></div>
 <p class="er-out" data-part="out" aria-live="polite">${outcomeHtml(t, place, kinds)}</p>`;
 }

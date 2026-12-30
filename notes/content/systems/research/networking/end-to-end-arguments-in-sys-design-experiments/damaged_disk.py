@@ -4,6 +4,7 @@ Needs root: it mounts a 16 MB ext4 image. Writes damaged_disk.json.
 """
 
 import json
+import mmap
 import os
 import platform
 import subprocess
@@ -58,8 +59,13 @@ with tempfile.TemporaryDirectory() as tmp:
         target = f"{disk}/target"
         cc.copy(source, target)
         swap(image, target)
+        # While another reader has the file mapped, the kernel keeps its copy and says nothing.
+        with open(target, "rb") as f, mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ) as held:
+            sum(held[::4096])
+            mapped = cc.digest(target) == cc.digest(source)
         out = {"kernel": platform.release(), "source": cc.digest(source)}
         out["read back"] = {"line": first_line(target), "same": plain(target) == out["source"]}
+        out["asked to forget, but mapped"] = {"line": first_line(target), "same": mapped}
         same = cc.digest(target) == out["source"]
         out["read back from the disk"] = {"line": first_line(target), "same": same}
 
