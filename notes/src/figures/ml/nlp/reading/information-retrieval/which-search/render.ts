@@ -1,4 +1,4 @@
-// Six real claims. The reader bets on words or vectors, then sees where each
+// Four real claims. The reader bets on words or vectors, then sees where each
 // search put the right abstract (recorded by which_search.py).
 
 import { count, esc } from "#lib/format.ts";
@@ -10,12 +10,10 @@ export const CLAIMS = claims.map((c) => ({ ...c, winner: (c.words < c.vectors ? 
 
 /** Why, in the order of claims.json. */
 const WHY = [
-  "For <i>co-IR blockade</i> and <i>adverse events</i> the abstract has <i>immunotherapy</i> and <i>immunotoxicity</i>.",
-  "Only one abstract has the word <i>onchocerciasis</i>, and none has <i>ivermectin</i>.",
   "The abstract never says <i>doubles</i> or <i>years</i>. It says <i>nucleotide sequence database</i>.",
+  "Only one abstract has the word <i>onchocerciasis</i>, and none has <i>ivermectin</i>.",
   "<i>vCJD</i> comes near the end, and the encoder had stopped reading by then.",
-  "Five abstracts name <i>CCL19</i>. This one is mostly about its relative, CCL21.",
-  "<i>Blood pressure</i> and <i>glucose tolerance</i> are the claim’s two subjects in other words.",
+  "For <i>co-IR blockade</i> and <i>adverse events</i> the abstract has <i>immunotherapy</i> and <i>immunotoxicity</i>.",
 ];
 
 const DECADES = [1, 10, 100, 1000];

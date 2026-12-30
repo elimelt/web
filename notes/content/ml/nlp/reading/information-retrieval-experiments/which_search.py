@@ -14,7 +14,7 @@ import numpy as np
 sys.path.insert(0, ".")
 from ir_bench import BM25, MiniLM, analyze, load, rank, rrf  # noqa: E402
 
-FIGURE = ["1278", "660", "1191", "48", "198", "535"]
+FIGURE = ["1191", "660", "48", "1278"]
 
 data, model, *figures = sys.argv[1:]
 docs, titles, queries, qrels = load(data)

@@ -2,7 +2,7 @@
 
   python weights.py DATA_DIR
 
-The first three ignore length; BM25 (k1 = 0.9, b = 0.4) doesn't, so its b = 0 row is there too.
+All use the same rarity, Lucene's. Only the last row, b = 0.4, corrects for length.
 """
 import math
 import sys
@@ -21,7 +21,7 @@ def summed(weight):
         s = np.zeros(bm.N)
         for t in analyze(query):
             for i, tf in bm.postings.get(t, ()):
-                s[i] += weight(tf) * math.log10(bm.N / len(bm.postings[t]))
+                s[i] += weight(tf) * bm.idf(t, "lucene")
         return s
     return scores
 
