@@ -29,7 +29,7 @@ export default (): AstroIntegration => ({
       const out = fileURLToPath(dir);
       const { files } = corpus();
       // Astro writes the page of folder a as a.html; its address is /a/.
-      for (const folder of [...folders(), "tags/"]) {
+      for (const folder of [...folders(), "tags/", "graph/"]) {
         const from = path.join(out, `${folder.slice(0, -1)}.html`);
         if (existsSync(from)) {
           mkdirSync(path.join(out, folder), { recursive: true });
