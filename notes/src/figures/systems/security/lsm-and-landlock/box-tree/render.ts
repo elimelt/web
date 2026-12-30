@@ -1,4 +1,4 @@
-// Markup: the tree with a rule beside each folder, and what the boxed program did under those rules.
+// Markup: the tree with a rule beside each folder, and what the sandboxed program did under those rules.
 import { esc } from "#lib/format.ts";
 import { choices, folders, grants, may, run, type Right } from "./model.ts";
 
@@ -39,8 +39,8 @@ export function render(p: string, off = false): string {
   return `<ul class="tree">${ROWS.map(row(p, off)).join("")}</ul>
 <div class="came" aria-live="polite">
 <pre class="term"><b>$ box ${args} <span>python3 report.py</span></b>${says.length ? `${says.map(esc).join("\n")}\n` : ""}<b>$ cat out/report.txt</b>${r.report ? esc(r.report) : "cat: out/report.txt: No such file or directory"}</pre>
-<dl><div><dt>the key</dt><dd data-bad="${r.key}">${r.key ? "the script could read it" : "out of the script’s reach"}</dd></div>
-<div><dt>the script and its data</dt><dd data-bad="${r.data}">${r.data ? "the script could change them" : "safe from changes"}</dd></div></dl>
+<dl><div><dt>the key</dt><dd data-bad="${r.key}">${r.key ? "the script could read it" : "the script could not read it"}</dd></div>
+<div><dt>the script and its data</dt><dd data-bad="${r.data}">${r.data ? "the script could change them" : "the script could not change them"}</dd></div></dl>
 </div>`;
 }
 

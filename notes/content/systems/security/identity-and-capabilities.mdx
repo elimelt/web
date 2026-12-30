@@ -7,7 +7,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "One server is given the right to bind port 80, in several ways, with a record of who else ends up holding it. Permission bits, capabilities, the rule execve applies, set-user-ID programs and no_new_privs."
+description: "File permission bits, Linux capabilities, the rule by which execve computes them, set-user-ID programs and no_new_privs. The example is a server that needs one capability to bind port 80, with a record of which other processes receive it under each method."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -50,11 +50,13 @@ sources:
     type: article
 ---
 
-A web server has to listen on port 80, and Linux keeps the ports below 1024 for privileged processes. If the server runs as root it may do that, and it may also do everything else, as may anyone who finds a hole in it. It should have this one right, and no other process should get it along the way.
+Linux divides root's power into [41 capabilities](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/capability.h), each of which lets a process past one kind of check. A web server that listens on port 80 needs one of them, `CAP_NET_BIND_SERVICE`, because the ports below 1024 are reserved for privileged processes. If the server runs as root instead, an attacker who exploits a flaw in it has all of root's power. The methods of granting a capability differ in which other processes also receive it.
 
-## A user of its own
+<span id="a-user-of-its-own"></span>
 
-The first step is to run it as a user made for it, `web`. Which files it can use is then decided by nine permission bits on each file: read, write and execute for the file's owner, for its group, and for everyone else.
+## File permission bits
+
+A server should run as a user made for it, here `web`. Nine permission bits on each file then decide what it can use: read, write and execute for the file's owner, for its group, and for all other users.
 
 ```text
 $ id
@@ -65,61 +67,64 @@ $ ls -l
 ----rw-rw-  web   certs  old.log
 ```
 
-Which of the three can the server read?
+Of these three files the server can read only `key.pem`. The kernel [uses one class](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L438-L496) and ignores the others: the owner's bits if the process runs as the owner, otherwise the group's if it is in the group, otherwise those for other users.<Side>An access control list names further users and groups. It is consulted after the owner and in place of the group's bits.</Side>
 
-Only `key.pem`. The kernel [picks one class](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L438-L496) and never looks at the others: the owner's bits if the process runs as the owner, otherwise the group's if it is in the group, otherwise everyone else's.<Side>An access control list names further users and groups. It is consulted after the owner and in place of the group's bits.</Side> For `list.txt` that is the group's class, which is empty, so `web` is refused a file that any stranger can read. For `old.log` it is the owner's, and that is empty too.
+For `list.txt` that is the group's class, which is empty, so `web` can't read a file that users outside the group can. For `old.log` it is the owner's class, also empty, but the owner can change the bits.
 
-The owner of `old.log` can at least change its bits. Port 80 has no owner and no bits, so it needs another kind of rule.
+A port has no owner and no permission bits, so capabilities control access to port 80 instead.
 
-## Who else has it now?
+<span id="who-else-has-it-now"></span>
 
-For ports, as for everything else, the rule used to be one question: does the process run as user 0, root? Linux has since divided root's power into [41 capabilities](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/capability.h), each of which lets a process past one kind of check. `CAP_NET_BIND_SERVICE` is the one for low ports, `CAP_NET_RAW` allows raw sockets, and `CAP_DAC_OVERRIDE` ignores the permission bits above. An ordinary user's process can hold any of them.
+## Granting one capability to a program
 
-Now follow the right through a few processes. A launcher, which begins as root, starts the server. The server runs a helper, an ordinary program. The helper runs a tool like `sudo`, whose file is marked *set-user-ID root*: whoever starts it, it runs as the file's owner, root. And Noor, another user of the machine, can run the server's file too.
+Privileged operations used to require that the process runs as user 0, root. Linux now checks for a capability instead, which a process of an ordinary user can hold too. `CAP_NET_RAW`, for example, allows raw sockets, and `CAP_DAC_OVERRIDE` bypasses the permission bits above.
 
-Before capabilities, a program that needed one privilege was often marked set-user-ID root as well. The figure starts with the server's file marked that way.
+The figure shows which of these processes can bind port 80:
 
-Two other marks, `=ep` and `=ei`, are put on a file with the `setcap` command, and `no_new_privs` is a flag that a process sets on itself and all its children. Find settings that give the server port 80 and leave its helper, the tool and Noor with nothing.
+- A launcher, which begins as root, starts the server.
+- The server runs a helper, an ordinary program.
+- The helper runs a tool like `sudo`, whose file is marked *set-user-ID root*: it runs as the file's owner, root, no matter who starts it.
+- Another user of the machine runs the server's file.
 
-<Handover id="who" start="holds/suid/0" />
+The server's file can be marked set-user-ID root too, or get the mark `=ep` or `=ei` from the `setcap` command. `no_new_privs` is a flag that a process sets on itself and all its children.
 
-The launcher that <Try on="who" do="holds/plain/0">keeps only this right</Try> looks as if it should work. It holds the right, it starts the server, and the server has nothing. A new program is started with [`execve`](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), and an ordinary user's rights are dropped there unless somebody vouches for them.
+<Handover id="who" start="inherit/ei/1" />
 
-- <Try on="who" do="holds/ep/0">The file can.</Try> `=ep` gives the right to whoever runs the file, and that includes Noor.
-- <Try on="who" do="ambient/plain/0">The launcher can.</Try> A right that it raises to *ambient* goes to every program started from there on whose file has no mark, so the helper gets it too.
-- <Try on="who" do="inherit/ei/0">They can do it together.</Try> `=ei` gives the right only to a caller that has marked it *inheritable*. The helper has the right caller but no mark on its file. Noor has the marked file but nothing to offer.
+The figure starts with settings under which the server can bind port 80, and its helper, the tool and the other user can't. A <Try on="who" do="holds/suid/0">set-user-ID root file</Try> gives all of root's capabilities to the server, its helper, the tool and the other user.
 
-The tool is a separate matter, because its own file vouches for all of root's rights. Of the settings here, only `no_new_privs` stops that, and with it <Try on="who" do="inherit/ei/1">the server is the only one left</Try>.
+A launcher that <Try on="who" do="holds/plain/0">only keeps the capability</Try> doesn't pass it on. [`execve`](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), the call that starts a new program, drops an ordinary user's capabilities unless the file or the launcher grants them:
 
-| Who should have the right | How to give it |
-| --- | --- |
-| everyone who runs this program | `=ep` on its file |
-| the server and all that it starts | ambient, raised by the launcher |
-| this program, from this launcher only | inheritable in the launcher, `=ei` on the file |
+- <Try on="who" do="holds/ep/0">The file grants it.</Try> `=ep` gives the capability to whoever runs the file, including the other user.
+- <Try on="who" do="ambient/plain/0">The launcher grants it.</Try> A capability that the launcher raises to *ambient* passes to the server and to each further program whose file has no mark, so the helper gets it too.
+- <Try on="who" do="inherit/ei/0">Both are needed.</Try> `=ei` gives the capability only to a caller that has marked it *inheritable*. The helper's file has no mark, and the other user's shell has no inheritable capability.
 
-A mark belongs to the file, so it is gone when an update puts a new file in its place. On a script it does nothing: the kernel [goes by the interpreter's file](https://github.com/torvalds/linux/blob/v7.4/fs/exec.c#L1696-L1703), and marking `python3` would vouch for every script on the machine.
+The set-user-ID tool gets all of root's capabilities from its own file unless `no_new_privs` is set. With the flag added, the last of the three methods gives the capability to <Try on="who" do="inherit/ei/1">the server alone</Try>.
 
-Look at the right itself, too. Port 80 is harmless, but some capabilities are root under another name. `CAP_SYS_MODULE` loads code into the kernel, `CAP_DAC_OVERRIDE` can rewrite any program that root will run, and `CAP_SYS_ADMIN` covers mounting and dozens of unrelated things. Treat a process that holds one of these as root.
+A mark is lost when an update replaces the file. On a script it has no effect, because the kernel [uses the interpreter's file](https://github.com/torvalds/linux/blob/v7.4/fs/exec.c#L1696-L1703). Marking `python3` would grant the capability to every script on the machine.
 
-## Three terms, and what is missing from them
+Some capabilities are equivalent to root: `CAP_SYS_MODULE` allows loading code into the kernel, `CAP_DAC_OVERRIDE` rewriting any program that root will run, and `CAP_SYS_ADMIN` covers mounting and dozens of unrelated operations.
 
-For an ordinary user, `execve` [works out](https://github.com/torvalds/linux/blob/v7.4/security/commoncap.c#L919-L1009) what the new program may use, its *permitted* set, like this:
+<span id="three-terms-and-what-is-missing-from-them"></span>
+
+## How `execve` computes the new capabilities
+
+For an ordinary user, `execve` [computes](https://github.com/torvalds/linux/blob/v7.4/security/commoncap.c#L919-L1009) the set of capabilities that the new program may use, its *permitted* set:
 
 $$
 pP' = (fP \wedge pB) \;\vee\; (fI \wedge pI) \;\vee\; pA'
 $$
 
-The letters $f$ and $p$ stand for the file and the process, and a prime for the process after `execve`. Each term is one way to vouch.
+The letters $f$ and $p$ stand for the file and the process, and a prime for the process after `execve`.
 
-- $fP$ is the file's `p`. The *bounding set* $pB$ is a ceiling on what files can give, and a process can only lower it.
-- $fI$ is the file's `i`, and it counts only where the caller's inheritable set $pI$ has the same right.
-- $pA'$ is the ambient set. It is emptied first if the file has a mark of any kind, whatever that mark gives. That is why <Try on="who" do="ambient/ep/0">ambient and `=ep` together</Try> reach the server and stop there.
+- $fP$ is the file's `p`. The *bounding set* $pB$ limits what files can give, and a process can only shrink it.
+- $fI$ is the file's `i`, and it counts only where the caller's inheritable set $pI$ has the same capability.
+- $pA'$ is the ambient set. It is emptied first if the file has a mark of any kind. With <Try on="who" do="ambient/ep/0">ambient and `=ep` together</Try>, the server therefore gets the capability and the helper doesn't.
 
-Missing on the right is $pP$, what the process could use before. That is why holding a right isn't enough to pass it on.
+The process's own permitted set $pP$ isn't in the formula, so holding a capability isn't enough to pass it on.
 
-Root goes through the same rule. If the new program will run as user 0, the kernel takes $fP$ and $fI$ to be full, so everything under the ceiling comes out. A set-user-ID root file is the same case.
+If the new program will run as user 0, because the caller is root or the file is set-user-ID root, the kernel treats $fP$ and $fI$ as full, so the result includes the whole bounding set.
 
-`no_new_privs` changes two things. The set-user-ID bit is ignored, and the new program gets nothing that wasn't in the caller's $pP$. So the flag <Try on="who" do="holds/ep/1">doesn't take the server's `=ep` away</Try> as long as the launcher held the right when it called `execve`. If the launcher had given up everything first, the server would get nothing.
+With `no_new_privs`, the set-user-ID bit is ignored, and the new program gets nothing that wasn't in the caller's $pP$. The server's `=ep` therefore <Try on="who" do="holds/ep/1">still works</Try> if the launcher holds the capability when it calls `execve`, and has no effect if the launcher gave it up first.
 
 <details>
 <summary>The five sets, and what the e in =ep does</summary>
@@ -127,26 +132,30 @@ Root goes through the same rule. If the new program will run as user 0, the kern
 | Set | What it holds |
 | --- | --- |
 | effective | what the kernel's checks look at |
-| permitted | what the process may switch on in the effective set. A right dropped from here comes back only through `execve` |
+| permitted | what the process may switch on in the effective set. A capability dropped from here comes back only through `execve` |
 | inheritable | what a file marked `i` may give to the next program |
 | bounding | the most that a file's `p`, or being root, can give |
 | ambient | what the next program gets without a mark. Always part of permitted and inheritable |
 
-A process can hold a right without using it, and switch it on around the one call that needs it. Older programs know nothing of this, so the file's `e` puts the whole result into the effective set at the start. Such a program couldn't notice if it had received less than its file's `p` promised, for instance under a lowered ceiling, and `execve` then fails with `EPERM` instead.
+A process can hold a capability in its permitted set and make it effective only around the one call that needs it. For older programs that don't, the file's `e` puts the whole result into the effective set at the start.
 
-The special treatment of user 0 can be switched off for a process and its children with the *securebits*. User 0 is then a user like any other, one who happens to own most of the system's files.
+Such a program couldn't detect that it had received less than its file's `p` promised, for instance under a reduced bounding set. In that case `execve` fails with `EPERM`.
+
+The *securebits* switch off the special treatment of user 0 for a process and its children. User 0 still owns most of the system's files.
 
 </details>
 
-## A launcher in seven calls
+<span id="a-launcher-in-seven-calls"></span>
 
-This is the ambient way, with `no_new_privs`, in C. Every call returns 0 if it worked, so the chain stops at the first that didn't. A launcher that ignores a failed `setresuid` goes on to start its server as root.
+## A launcher in C with an ambient capability and `no_new_privs`
+
+Each call returns 0 on success, so the chain stops at the first failure. A launcher that ignored a failed `setresuid` would start its server as root.
 
 <Listing id="launch" file="identity-and-capabilities-experiments/launch80.c" lines="11-26" name="launch80.c" />
 
-The order matters. Changing from user 0 to another user empties the permitted, effective and ambient sets. The permitted one survives if <Try on="launch" do="18">`KEEPCAPS`</Try> was set before. The ambient one never does, so <Try on="launch" do="23-24">raising it</Try> comes after, once <Try on="launch" do="22">`capset`</Try> has made the right effective again, and inheritable.
+Changing from user 0 to another user empties the permitted, effective and ambient sets. The permitted set is kept if <Try on="launch" do="18">`KEEPCAPS`</Try> was set before, but the ambient set never is. After the change, <Try on="launch" do="22">`capset`</Try> makes the capability effective again and also inheritable. A capability must be permitted and inheritable before it can be <Try on="launch" do="23-24">raised to ambient</Try>.
 
-The <Try on="launch" do="19-20">groups</Try> go before the user, because the new user isn't allowed to change them. This launcher drops every extra group, `certs` included, so a server that has to read `key.pem` needs that group passed to `setgroups`.
+The <Try on="launch" do="19-20">groups</Try> are changed before the user, because the new user isn't allowed to change them. This launcher drops every extra group. A server that has to read `key.pem` needs `certs` passed to `setgroups`.
 
 [systemd](https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml) does the same for a service:
 
@@ -158,15 +167,15 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ```
 
-The helper gets the right here. If it shouldn't, add `=ei` to the server's file: any mark empties the ambient set, and the `i` hands the right <Try on="who" do="ambient/ei/1">to the server alone</Try>.
+The helper gets the capability here too. Adding `=ei` to the server's file prevents that: any mark empties the ambient set, and the `i` grants the capability <Try on="who" do="ambient/ei/1">to the server alone</Try>.
 
-## A program that must distrust its caller
+<span id="a-program-that-must-distrust-its-caller"></span>
 
-Without the flag, the tool came out of every setting with all of root's rights, although a server that may have been broken into had started it. That is its purpose: it does something for people who lack the right to do it.
+## Set-user-ID programs and untrusted callers
 
-`passwd` has to change one line in a file that holds everyone's password hash, and permission bits can't say “only your own line”. So it runs as root and enforces that rule itself. The kernel tells it who is asking: the caller stays its *real* user ID, while checks go by the *effective* one, the owner of its file.
+`passwd` has to change one line in a file that holds the password hashes of all users, and permission bits can't restrict a user to one line. It is set-user-ID root and enforces that rule itself. Its *real* user ID is still the caller's, but the kernel's checks use its *effective* user ID, that of the file's owner.
 
-Such a program is a [deputy that can be confused](/systems/security/overview#a-right-you-hold-a-list-youre-on). Its power comes from the owner of its file, while its instructions come from the caller, and the caller sets up much more than the arguments:
+Such a program can become a [confused deputy](/systems/security/overview#access-control-lists-capabilities-and-the-confused-deputy). Its rights come from the owner of its file, and the caller controls much of its input besides the arguments:
 
 | The caller chooses | What it could cause | Who prevents it |
 | --- | --- | --- |
@@ -176,35 +185,39 @@ Such a program is a [deputy that can be confused](/systems/security/overview#a-r
 | directory, `umask`, limits | wrong files, permissions too wide, writes cut short | the tool |
 | timing | a file is swapped between check and use | the tool |
 
-[PwnKit](https://blog.qualys.com/vulnerabilities-threat-research/2022/01/25/pwnkit-local-privilege-escalation-vulnerability-discovered-in-polkits-pkexec-cve-2021-4034), published in January 2022, joined the first row to the third. `pkexec` is a set-user-ID root program that most distributions installed. Called with an empty argument list, it still read its first argument, and what lies there in memory is the first environment variable.
+[PwnKit](https://blog.qualys.com/vulnerabilities-threat-research/2022/01/25/pwnkit-local-privilege-escalation-vulnerability-discovered-in-polkits-pkexec-cve-2021-4034), published in January 2022, combined the first and third rows of the table. `pkexec` is a set-user-ID root program that most distributions installed. Called with an empty argument list, it still read its first argument, and got the first environment variable, which is at that place in memory.
 
-It then wrote a path back to the same place. That could restore a variable which the linker had just dropped, and any user could become root. The mistake had been there since 2009.
+It then wrote a path back to the same place. That could restore a variable that the dynamic linker had just dropped, and let any user become root. The bug dated from 2009.
 
-A file marked `=ep` is in the same position, since Noor decides how it is started, though it has less to lose. With an ambient right there is nobody to distrust: whoever started the program held the right already, and gains nothing by confusing it.
+A program marked `=ep` is exposed in the same way, since any user can start it, but has fewer rights. With an ambient capability, the caller already holds the capability and gains nothing by misusing the program.
 
-## What the flag leaves open
+<span id="what-the-flag-leaves-open"></span>
 
-Any process may set `no_new_privs`. It can't be unset, and every child inherits it. That is what lets an ordinary user [install a seccomp filter](/systems/security/seccomp), which would otherwise be a way to confuse set-user-ID programs. But the flag only covers what `execve` would add:
+## Limits of `no_new_privs`
 
-- An ambient right is not new, so <Try on="who" do="ambient/plain/1">the tool still has it</Try>, though it runs as `web` and not as root.
+Any process may set `no_new_privs`, and it can't be unset. A process without `CAP_SYS_ADMIN` must set it before it can [install a seccomp filter](/systems/security/seccomp), because a filter could otherwise be used to confuse set-user-ID programs. The flag covers only what `execve` would add:
+
+- An ambient capability is not new, so <Try on="who" do="ambient/plain/1">the tool still has it</Try>, though it runs as `web` and not as root.
 - A process can ask another one that doesn't have the flag. [systemd's manual](https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml) names `at`, `crontab` and `systemd-run`, whose jobs aren't children of the process that asked.
-- Every file that user `web` may read is still in reach, the key included. Keeping a process from its own user's files takes [Landlock](/systems/security/lsm-and-landlock).
+- Every file that user `web` may read is still accessible, including the key. [Landlock](/systems/security/lsm-and-landlock) can keep a process from its own user's files.
 
-Lowering the ceiling to the one right looks like another way to stop the tool. Tried on Linux 6.18, it leaves the tool with one capability instead of 40, but still running as user 0.
+Reducing the bounding set to the one capability doesn't replace the flag. On Linux 6.18 the tool then had one capability instead of 40, but still ran as user 0. It could open a file of root's with mode 0600, because the file's owner needs no capability.
 
-The tool could open a file with mode 0600 that belongs to root, since user 0 is that file's owner and the permission bits let the owner in. A process is judged by its rights and by its identity, and taking away one leaves the other.
+<span id="hand-over-the-socket-instead"></span>
 
-## Hand over the socket instead
+## Passing an open socket instead
 
-The server needs its right for a single call, `bind`. The launcher can make that call itself, give up everything, and start the server with [the open socket](/systems/operating-systems/kernels-and-processes/handle-tables) already in place. No check for port 80 is made on a socket that is already bound.
+Only `bind` needs the capability. The launcher can call it, then give up all capabilities and start the server with [the open socket](/systems/operating-systems/kernels-and-processes/handle-tables) already in place. The kernel doesn't check for port 80 again on a bound socket, and the server has no capability to pass on.
 
-A test server started that way, as user 1000 with no rights and `no_new_privs` on, answered on port 80. There is no right for the helper to inherit or for Noor to pick up. The server only has to be written to use a socket it is given: from a systemd `.socket` unit it arrives as [descriptor 3](https://github.com/systemd/systemd/blob/main/man/sd_listen_fds.xml).<Side>In a [container](/systems/security/namespaces-and-containers) the question may not come up. Docker lowers the limit from 1024 to 0 [in the container's own network](https://github.com/moby/moby/blob/v28.0.0/daemon/oci_linux.go#L765-L768), where port 80 needs no right at all.</Side>
+A test server started that way, as user 1000 with no capabilities and `no_new_privs` on, answered on port 80.
+
+The server has to support being given a socket. From a systemd `.socket` unit it arrives as [descriptor 3](https://github.com/systemd/systemd/blob/main/man/sd_listen_fds.xml).<Side>In a [container](/systems/security/namespaces-and-containers) the capability may not be needed: Docker lowers the limit from 1024 to 0 [in the container's own network](https://github.com/moby/moby/blob/v28.0.0/daemon/oci_linux.go#L765-L768).</Side>
 
 <details>
 <summary>How this was recorded</summary>
 
-[record.py](identity-and-capabilities-experiments/record.py) ran every combination of launcher, file and flag on Linux 6.18: the 32 in the figure, and 8 with a launcher that has given up every right. [start.c](identity-and-capabilities-experiments/start.c) takes on the launcher's state, and [node.c](identity-and-capabilities-experiments/node.c) stands in for the server, the helper and the tool: it prints its credentials and tries to bind port 80. The results are in [trees.json](identity-and-capabilities-experiments/trees.json), with the lowered ceiling and the handed-over socket. The file listing is from [modes.sh](identity-and-capabilities-experiments/modes.sh).
+[record.py](identity-and-capabilities-experiments/record.py) ran every combination of launcher, file and flag on Linux 6.18: the 32 in the figure, and 8 with a launcher that has given up every capability. [start.c](identity-and-capabilities-experiments/start.c) takes on the launcher's state, and [node.c](identity-and-capabilities-experiments/node.c) stands in for the server, the helper and the tool: it prints its credentials and tries to bind port 80. The results, with those for the reduced bounding set and the passed socket, are in [trees.json](identity-and-capabilities-experiments/trees.json). The file listing is from [modes.sh](identity-and-capabilities-experiments/modes.sh).
 
-The figure computes its answers. A test compares them with these 40 runs and with [26 single calls](identity-and-capabilities-experiments/execve-matrix.json) of `execve`, recorded earlier with [matrix.py](identity-and-capabilities-experiments/matrix.py), which also cover a lowered ceiling, the securebits and the two ways to get `EPERM`. The machine's own ceiling lacked capability 24, `CAP_SYS_RESOURCE`, so “all” means 40 here. The rule in 7.4 is the same as in 6.18. The systemd unit was not run.
+A test compares the figure's rules with these 40 runs and with [26 single calls](identity-and-capabilities-experiments/execve-matrix.json) of `execve`, recorded earlier with [matrix.py](identity-and-capabilities-experiments/matrix.py), which also cover a reduced bounding set, the securebits and the two ways to get `EPERM`. The machine's own bounding set lacked capability 24, `CAP_SYS_RESOURCE`, so "all" means 40 here. 7.4 has the same rule as 6.18. The systemd unit was not run.
 
 </details>

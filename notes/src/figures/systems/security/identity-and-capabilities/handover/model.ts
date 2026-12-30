@@ -1,9 +1,9 @@
 // What execve does to a process's capabilities (security/commoncap.c, cap_bprm_creds_from_file), and the
-// little family of processes that one server's right to port 80 is handed down.
+// little family of processes that one server's capability is passed down.
 export interface Proc { ruid: number; euid: number; inh: bigint; perm: bigint; eff: bigint; bset: bigint; amb: bigint; nnp: boolean; noroot?: boolean }
 /** An executable: its set-user-ID owner, if that bit is set, and its file capabilities. */
 export interface File { suid: number | null; fP: bigint; fI: bigint; fE: boolean }
-/** Who vouched for the right: root's own rule, the file, the file and its caller, the caller, or nobody. */
+/** Who granted the capability: root's own rule, the file, the file and its caller, the caller, or nobody. */
 export type Voucher = "root" | "file" | "both" | "caller" | "none";
 
 /** The process after execve, or null where execve fails with EPERM. */
@@ -71,20 +71,20 @@ export function family(s: State): Row[] {
     if (s.launcher === "root") return "started by root";
     if (s.file === "suid" && !s.nnp) return "root owns the file";
     const note = s.file === "suid" ? ignored : "";
-    if (server.by === "file") return s.nnp ? "the file gives it, the launcher had it" : "the file gives it";
-    if (server.by === "both") return "file and launcher agree";
-    if (server.by === "caller") return also(note, "the launcher passes it on");
-    if (s.file === "ei") return "the file agrees, the launcher doesn’t offer";
-    return also(note, s.launcher === "inherit" ? "offered, but the file doesn’t agree" : "nobody vouches for it");
+    if (server.by === "file") return s.nnp ? "from the file, and the launcher had it" : "from the file";
+    if (server.by === "both") return "inheritable, and the file has =ei";
+    if (server.by === "caller") return also(note, "ambient, from the launcher");
+    if (s.file === "ei") return "=ei, but not inheritable in the launcher";
+    return also(note, s.launcher === "inherit" ? "inheritable, but the file has no =ei" : "not granted");
   };
-  const forTool = (): string => (s.launcher === "root" ? "started by root" : !s.nnp ? "root owns the file" : also(ignored, tool.by === "caller" ? "passed on" : "nothing passed on"));
+  const forTool = (): string => (s.launcher === "root" ? "started by root" : !s.nnp ? "root owns the file" : also(ignored, tool.by === "caller" ? "ambient, from the helper" : "not granted"));
   return [
     { name: "launcher", depth: 0, mask: from.perm, why: s.launcher === "root" ? "is root" : "was root, now user 1000" },
     { name: "server", depth: 1, mask: server.perm, why: forServer() },
-    { name: "its helper", depth: 2, mask: helper.perm, why: helper.by === "root" ? "started by root" : helper.by === "caller" ? "the server passes it on" : "nobody vouches for it" },
+    { name: "helper", depth: 2, mask: helper.perm, why: helper.by === "root" ? "started by root" : helper.by === "caller" ? "ambient, from the server" : "not granted" },
     { name: "set-user-ID tool", depth: 3, mask: tool.perm, why: forTool() },
-    { name: "Noor’s shell", depth: 0, mask: 0n, why: "another user" },
-    { name: "server", depth: 1, mask: hers.perm, why: { file: "the file gives it", root: "root owns the file", none: s.file === "ei" ? "the file agrees, the shell doesn’t offer" : "nobody vouches for it", both: "", caller: "" }[hers.by] },
+    { name: "other user’s shell", depth: 0, mask: 0n, why: "user 1001" },
+    { name: "server", depth: 1, mask: hers.perm, why: { file: "from the file", root: "root owns the file", none: s.file === "ei" ? "=ei, but not inheritable in the shell" : "not granted", both: "", caller: "" }[hers.by] },
   ];
 }
 
@@ -94,10 +94,10 @@ export const count = (mask: bigint): number => mask.toString(2).replaceAll("0", 
 export function verdict(s: State): string {
   const rows = family(s);
   const can = (i: number) => (rows[i].mask & PORT80) !== 0n;
-  const others = [can(2) && "its helper", can(3) && "the tool", can(5) && "Noor"].filter((x): x is string => !!x);
+  const others = [can(2) && "its helper", can(3) && "the tool", can(5) && "the other user"].filter((x): x is string => !!x);
   const list = others.length > 2 ? `${others[0]}, ${others[1]} and ${others[2]}` : others.join(" and ");
-  if (!can(1)) return `The server can’t bind port 80.${list ? ` But ${list} can.` : ""}`;
-  return list ? `The server can bind port 80. So can ${list}.` : "The server can bind port 80. Its helper, the tool and Noor can’t.";
+  if (!can(1)) return `The server can’t bind port 80.${list ? ` ${list[0].toUpperCase()}${list.slice(1)} can.` : ""}`;
+  return list ? `The server can bind port 80. So can ${list}.` : "The server can bind port 80. Its helper, the tool and the other user can’t.";
 }
 
 export const key = (s: State): string => `${s.launcher}/${s.file}/${s.nnp ? 1 : 0}`;

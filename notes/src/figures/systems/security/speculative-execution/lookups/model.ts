@@ -1,5 +1,5 @@
 // Four lookups, one after another: fetch a table's size from memory, compare, read an entry. Time is in trips to memory.
-// Each step starts as soon as what it waits for is there. With no fix, an entry is read without waiting for its check.
+// Each step starts as soon as what it waits for is there. With no mitigation, an entry is read without waiting for its check.
 
 export type Fix = "none" | "mask" | "fence";
 export interface Lookup {
