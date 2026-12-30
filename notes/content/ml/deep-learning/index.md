@@ -12,7 +12,7 @@ status: evergreen
 description: "Notes on neural networks: backpropagation, the choice of model size and architecture, convolutional, recurrent, transformer and graph networks, and diffusion models."
 ---
 
-These notes cover how neural networks are trained, the main architectures and what each assumes about its data, and diffusion models. Most include a small trained network that runs in the page.
+These notes cover training, the main architectures and what each assumes about its data, and diffusion models. Most include a small trained network that runs in the page.
 
 ## Training and model choice
 
@@ -29,11 +29,11 @@ These notes cover how neural networks are trained, the main architectures and wh
 | Text to turn into other text | Each output token may depend on the whole source | [Encoder-Decoder Transformers](/ml/deep-learning/encoder-decoder-transformers): cross-attention in a model that rewrites dates |
 | Graphs | Neighbouring nodes are alike | [Graph Neural Networks](/ml/deep-learning/graph-neural-networks): classifying papers from their citation links, and when the links help |
 
-The encoder-decoder note is easier after the recurrent one, because attention was introduced to improve a recurrent translator. Each transformer note can be read alone. [[ml/serving-systems/transformers|What a Llama-style model computes and what it costs]] gives the sizes of a current large model.
+The encoder-decoder note is easier after the recurrent one, because attention was introduced to improve a recurrent translator. [[ml/serving-systems/transformers|What a Llama-style model computes and what it costs]] gives the sizes of a current large model.
 
 ## Generative models
 
-- [[ml/deep-learning/diffusion-models|Diffusion Models]]: generating samples by removing noise step by step, training the denoiser, and guidance. The method works with most of the architectures above.
+- [[ml/deep-learning/diffusion-models|Diffusion Models]]: generating samples by removing noise step by step, training the denoiser, and guidance.
 
 ## Notebooks
 
