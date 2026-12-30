@@ -17,7 +17,7 @@ test("the bars are the averages of the exact density over each ring", () => {
   }
 });
 
-test("power 1 crowds the centre 19 times, one half is even", () => {
+test("power 1 crowds the center 19 times, one half is even", () => {
   near(crowding(1), 19, 1e-9);
   near(crowding(0.5), 1, 1e-9);
   assert.equal(view(1).ratio, "19 : 1");

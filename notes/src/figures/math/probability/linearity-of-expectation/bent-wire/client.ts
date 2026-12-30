@@ -2,7 +2,7 @@
 // into any shape, and the button throws it again.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
-import { bent, centred, pull, random, reuleaux, tally, throwsFrom, type Point, type Wire } from "./model.ts";
+import { bent, centered, pull, random, reuleaux, tally, throwsFrom, type Point, type Wire } from "./model.ts";
 import { BENCH, SEED, START, above, averages, columns, onBench, onFloor, percent, rest, said, sum, turned } from "./render.ts";
 
 define("pb-bent-wire", (root) => {
@@ -89,7 +89,7 @@ define("pb-bent-wire", (root) => {
     /** A number of turns, or "reuleaux". */
     apply(state) {
       if (state === "reuleaux") {
-        wire = centred(reuleaux());
+        wire = centered(reuleaux());
         shape = "three arcs";
         even = false;
         soon();

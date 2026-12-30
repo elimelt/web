@@ -6,7 +6,7 @@ import { uniform } from "../uniform.ts";
 export const CHORDS = 60;
 export interface Way {
   name: string;
-  /** Distance of the chord's midpoint from the centre, from a number between 0 and 1. */
+  /** Distance of the chord's midpoint from the center, from a number between 0 and 1. */
   distance: (u: number) => number;
   /** Density of that distance. */
   density: (d: number) => number;
@@ -17,7 +17,7 @@ export const WAYS: Way[] = [
   { name: "Midpoint at a random distance", distance: (u) => u, density: () => 1, chance: "1/2" },
   { name: "Midpoint anywhere in the disc", distance: (u) => Math.sqrt(u), density: (d) => 2 * d, chance: "1/4" },
 ];
-/** The side of the triangle is half a radius from the centre. */
+/** The side of the triangle is half a radius from the center. */
 export const isLong = (d: number): boolean => d < 0.5;
 
 export const chords = (way: Way, seed: number): { d: number; angle: number }[] => {
@@ -47,5 +47,5 @@ function panel(way: Way, index: number): string {
 
 export function render(): string {
   return `<div class="ch-row" role="img" aria-label="Three circles with 60 random chords each. Joining two random points makes a third of them long, a random distance for the midpoint makes half long, and a midpoint anywhere in the disc makes a quarter long.">${WAYS.map(panel).join("")}</div>
-<p class="ch-note">Dots are midpoints. Below each: density of the midpoint’s distance from the centre, from 0 to 1. <span>Blue</span> is nearer than one half.</p>`;
+<p class="ch-note">Dots are midpoints. Below each: density of the midpoint’s distance from the center, from 0 to 1. <span>Blue</span> is nearer than one half.</p>`;
 }

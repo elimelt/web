@@ -11,7 +11,7 @@ const n = (x: number) => (x * R).toFixed(1);
 export function render(): string {
   const rim = `${n(cos)} ${n(-sin)}`;
   const label = (x: number, y: number, text: string, anchor = "middle") => `<text x="${n(x)}" y="${n(y)}" text-anchor="${anchor}">${text}</text>`;
-  return `<svg viewBox="-156 -156 368 312" role="img" aria-label="A ball of radius 1 with the cone of all points within the angle theta of an arrow. A smaller ball of radius sine theta, centred on the arrow at cosine theta, contains the whole cone.">
+  return `<svg viewBox="-156 -156 368 312" role="img" aria-label="A ball of radius 1 with the cone of all points within the angle theta of an arrow. A smaller ball of radius sine theta, centered on the arrow at cosine theta, contains the whole cone.">
 <circle class="cb-ball" fill="none" stroke="currentColor" r="${R}"/>
 <path class="cb-cone" fill="currentColor" fill-opacity="0.2" stroke="currentColor" d="M0 0L${rim}A${R} ${R} 0 0 1 ${n(cos)} ${n(sin)}Z"/>
 <circle class="cb-small" fill="none" stroke="currentColor" stroke-dasharray="6 5" cx="${n(cos)}" r="${n(sin)}"/>

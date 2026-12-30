@@ -12,7 +12,7 @@ const WIDTH = RIGHT - LEFT;
 
 const pct = (total: number): number => ((total - LEFT) / WIDTH) * 100;
 
-/** Columns of one unit, centred on each total from a to b. */
+/** Columns of one unit, centered on each total from a to b. */
 function columns(both: number, a: number, b: number): string {
   if (a > b) return "";
   let d = `M${a - 0.5 - LEFT} 100`;
@@ -54,7 +54,7 @@ export function view(both: number): View {
     range: e.high === Infinity ? `${e.low} and up` : `${e.low} to ${count(e.high)}`,
     peak: pct(middle),
     peakTop: (1 - likelihood(last ?? RIGHT, both)) * 100,
-    peakText: last === undefined ? "rises towards 1" : e.best.join(", "),
+    peakText: last === undefined ? "rises toward 1" : e.best.join(", "),
     found: `${seen}`,
     best: last === undefined ? "none" : list(e.best),
     unseen: last === undefined ? `${e.low - seen} or more` : `${missing.join(" or ")} (${e.low - seen} to ${count(e.high - seen)})`,

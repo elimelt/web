@@ -46,7 +46,7 @@ export function view(power: number): View {
   return {
     code: power.toFixed(2),
     ratio: ratio > 1.04 ? `${about(ratio)} : 1` : ratio < 0.96 ? `1 : ${about(1 / ratio)}` : "1 : 1",
-    say: `power ${power.toFixed(2)}, ${ratio > 1.04 ? `centre ${about(ratio)} times as crowded as the edge` : ratio < 0.96 ? `edge ${about(1 / ratio)} times as crowded as the centre` : "evenly crowded"}`,
+    say: `power ${power.toFixed(2)}, ${ratio > 1.04 ? `center ${about(ratio)} times as crowded as the edge` : ratio < 0.96 ? `edge ${about(1 / ratio)} times as crowded as the center` : "evenly crowded"}`,
     paths,
   };
 }
@@ -59,11 +59,11 @@ export function render(): string {
   return `<label class="dr-code"><code>radius = random() ** <output data-part="code">${v.code}</output></code><input type="range" name="power" min="${POWER.min}" max="${POWER.max}" step="${POWER.step}" value="${POWER.start}" aria-label="Power" aria-valuetext="${v.say}" disabled></label>
 <div class="dr-pair"><div>
 <svg viewBox="-103 -103 206 206" role="img" aria-label="A disc with 1,000 points and ten rings, each of which holds about 100 of them">${path("rings")}${path("dots")}${path("dotsin")}${path("dotsout")}</svg>
-<p>Points per area, <b class="dr-tin">centre</b> to <b class="dr-tout">edge</b>: <output data-part="ratio">${v.ratio}</output></p>
+<p>Points per area, <b class="dr-tin">center</b> to <b class="dr-tout">edge</b>: <output data-part="ratio">${v.ratio}</output></p>
 </div><div>
 <svg viewBox="0 0 320 276" role="img" aria-label="Ten equal slices of the random number, the part of the radius that each one lands on, and above it a bar whose area is a tenth">
 ${KINDS.map((k) => path(k)).join("")}${path("curve")}
 <path class="dr-axis" d="M${LEFT} ${BASE}H${LEFT + WIDE}M${LEFT} ${BASE - UNIT}h-5M${LEFT} ${BASE - 2 * UNIT}h-5M${LEFT} ${BASE - 3 * UNIT}h-5"/>
-<g class="dr-text">${[1, 2, 3].map((d) => `<text x="${LEFT - 8}" y="${BASE - d * UNIT + 4}" text-anchor="end">${d}</text>`).join("")}<text x="${LEFT + 8}" y="12">density of the distance</text>${ends(BASE + 14, "distance from the centre")}${ends(FROM + 26, "random()")}</g></svg>
+<g class="dr-text">${[1, 2, 3].map((d) => `<text x="${LEFT - 8}" y="${BASE - d * UNIT + 4}" text-anchor="end">${d}</text>`).join("")}<text x="${LEFT + 8}" y="12">density of the distance</text>${ends(BASE + 14, "distance from the center")}${ends(FROM + 26, "random()")}</g></svg>
 </div></div>`;
 }
