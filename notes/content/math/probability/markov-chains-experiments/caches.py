@@ -66,6 +66,20 @@ def unsettled(states, laws, start, room, goal):
     return [float(np.abs(np.bincount(at, law, len(want)) - want).sum() / 2) for law in laws]
 
 
+def when_full(p, room):
+    """The law of the contents, newest first, at the request that fills an empty cache."""
+    law, full = {(): 1.0}, {}
+    while sum(law.values()) > 1e-15:
+        new = {}
+        for s, w in law.items():
+            for k, q in enumerate(p):
+                d = (k,) + tuple(x for x in s if x != k)
+                into = full if len(d) == room else new
+                into[d] = into.get(d, 0) + w * q
+        law = new
+    return full
+
+
 def lru(contents, key, room):
     return ([key] + [c for c in contents if c != key])[:room]
 
@@ -111,6 +125,16 @@ if __name__ == "__main__":
             for k in range(N):
                 new[at[(k,) + tuple(x for x in s if x != k)]] += p[k] * q[i]
         print(f"{name}: change of the formula in one request: {np.abs(new - q).max():.1e}")
+
+    # the moment of filling isn't a fair moment to look
+    for name, p in POPULAR.items():
+        goal, now = settled(p, 4), when_full(p, 4)
+        newest = lambda law, k: sum(w for s, w in law.items() if s[0] == k)
+        sets = lambda law: {c: sum(law.get(s, 0) for s in itertools.permutations(c)) for c in itertools.combinations(range(N), 4)}
+        x, y = sets(goal), sets(now)
+        print(f"{name}, room 4, when it is just full against settled: A newest {newest(now, 0):.3f} {newest(goal, 0):.3f}, "
+              f"H newest {newest(now, N - 1):.3f} {newest(goal, N - 1):.3f}, distance {sum(abs(now.get(s, 0) - w) for s, w in goal.items()) / 2:.3f}, "
+              f"which keys, whatever the order: {sum(abs(x[c] - y[c]) for c in x) / 2:.1e}")
 
     # any stream at all: after `room` different keys two LRU caches are equal
     rnd = random.Random(1)

@@ -1,7 +1,7 @@
 // Browser side: the reader's requests, or random ones, go to both caches.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { START, begin, chances, opening, pick, request, uniform, type Pair, type Setup } from "./model.ts";
+import { START, begin, chances, opening, pick, request, some, uniform, type Pair, type Setup } from "./model.ts";
 import { view } from "./render.ts";
 
 define("pb-two-caches", (root) => {
@@ -59,13 +59,14 @@ define("pb-two-caches", (root) => {
   skewed.checked = START.skewed;
   draw();
   return {
-    /** "4", "7 skewed", or "4 asks CFCF": room, popularity, and requests made by hand. */
+    /** "4", "7 skewed random 19", or "4 asks CFCF": room, popularity, and requests by chance or by hand. */
     apply(state) {
       stop();
       const words = state.split(" ");
       room.value = words[0];
       skewed.checked = words.includes("skewed");
       pair = begin(setup().room);
+      if (words.includes("random")) pair = some(setup(), Number(words[words.indexOf("random") + 1]));
       const asks = words.includes("asks") ? words[words.indexOf("asks") + 1] : "";
       for (const letter of asks) pair = request(pair, letter.charCodeAt(0) - 65, setup().room);
       draw();

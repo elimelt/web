@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { DISTANCE } from "./distance.ts";
-import { KEYS, LAST, ROOM, apart, begin, chances, opening, pick, request, uniform, START, type Pair } from "./model.ts";
+import { KEYS, LAST, ROOM, apart, begin, chances, opening, pick, request, some, uniform, START, type Pair } from "./model.ts";
 import { render, view } from "./render.ts";
 
 const reference = JSON.parse(readFileSync(new URL("../../../../../../content/math/probability/markov-chains-experiments/caches.json", import.meta.url), "utf8"));
@@ -54,6 +54,9 @@ test("how long simulated pairs take fits the curve", () => {
 
 test("the page opens on a pair that isn't equal yet, and every state draws", () => {
   assert.equal(opening().met, undefined);
+  const late = some({ room: 7, skewed: true }, 19);
+  assert.equal(late.met, undefined);
+  assert.match(view({ room: 7, skewed: true }, late).read, /After 19 random requests, 51% of such pairs still differ/);
   assert.match(render(), /3 different keys so far, room for 4/);
   for (const room of rooms) for (const skewed of [false, true]) {
     let pair = begin(room);

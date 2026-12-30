@@ -52,7 +52,7 @@ export function view(setup: Setup, pair: Pair): View {
     apart: bars(still),
     distance: bars(distance),
     now: t <= LAST ? `${(((t + 0.5) / (LAST + 1)) * 100).toFixed(2)}%` : "-10%",
-    read: t <= LAST ? `After ${t} request${t === 1 ? "" : "s"}: ${percent(still[t])} of such pairs still differ, and the first cache is ${(distance[t] ?? 0).toFixed(2)} from settled.` : `After ${t} requests: beyond the chart.`,
+    read: t <= LAST ? `After ${t} random request${t === 1 ? "" : "s"}, ${percent(still[t])} of such pairs still differ, and cache 1 is at distance ${(distance[t] ?? 0).toFixed(2)} from settled.` : `After ${t} requests: beyond the chart.`,
     chances: chances(setup.skewed).map((p) => `${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%`),
   };
 }
@@ -68,7 +68,7 @@ export function render(): string {
 <span class="tc-name"></span><div class="tc-row tc-signs" data-part="signs" aria-hidden="true">${v.signs}</div>
 <span class="tc-name">Cache 2</span><div class="tc-row" data-part="second">${v.second}</div></div>
 <p class="tc-story" aria-live="polite" data-part="story">${v.story}</p>
-<p class="tc-legend"><span class="tc-apart">chance that two such caches still differ</span> <span class="tc-distance">distance of cache 1 from a settled one</span></p>
+<p class="tc-legend"><span class="tc-apart">chance that two such caches still differ after so many random requests</span> <span class="tc-distance">distance of cache 1 from settled</span></p>
 <div class="tc-plot"><svg viewBox="0 0 ${(LAST + 1) * W} 100" preserveAspectRatio="none" aria-hidden="true"><path class="tc-apart" data-part="apart" d="${v.apart}"/><path class="tc-distance" data-part="distance" d="${v.distance}"/></svg><i data-part="now" style="left:${v.now}"></i><span class="tc-top">1</span></div>
 <div class="tc-axis" aria-hidden="true">${[0, 10, 20, 30, 40].map((t) => `<span style="left:${(((t + 0.5) / (LAST + 1)) * 100).toFixed(2)}%">${t}</span>`).join("")}</div>
 <p class="tc-read" data-part="read">${v.read}</p>`;

@@ -84,6 +84,14 @@ export function uniform(seed: number): () => number {
   };
 }
 
+/** A pair after some random requests, always the same ones. */
+export function some({ room, skewed }: Setup, requests: number): Pair {
+  const next = uniform(3);
+  let pair = begin(room);
+  for (let i = 0; i < requests; i++) pair = request(pair, pick(chances(skewed), next()), room);
+  return pair;
+}
+
 /** The pair the page opens with: a few requests in, not equal yet. */
 export function opening(): Pair {
   return [2, 5, 2, 0].reduce((pair, k) => request(pair, k, START.room), begin(START.room));

@@ -28,6 +28,9 @@ for c in set(comp):
         if len(m) < 5:
             print("   linked to from outside:", int(A[:, m].sum() - A[np.ix_(m, m)].sum()))
 
+closed = [k for k in range(n) if A[comp == comp[k]].sum() == A[np.ix_(comp == comp[k], comp == comp[k])].sum()]
+print("notes that can be left but not returned to:", n - len(closed))
+
 # ---- with jumps
 J = 0.15
 P = (1 - J) * Q + J / n
@@ -56,6 +59,7 @@ for t in range(1, 41):
     far = abs(D - pi).sum(1) / 2
     if t in (1, 2, 5, 10, 15, 20, 29, 30, 40):
         print(f"{t:3d} {far[pair].max():.5f} {far[rest].max():.5f} {0.85 ** t:.5f}")
+print(f"0.85^52 = {0.85 ** 52:.5f}; the average share 1/{n} = {1 / n:.5f}")
 print("mean steps until a jump:", round(1 / J, 2))
 
 # ---- the same notes, links taken both ways, no jumps: shares go with the number of links
@@ -78,6 +82,6 @@ print("\nwhere the visits to two notes come from: share of all steps, from which
 for word in ("Little's Law", "Transmission Control Protocol"):
     j = next(i for i, t in enumerate(names) if t.startswith(word))
     flow = (1 - J) * pi * Q[:, j]
-    print(names[j], f"{100 * pi[j]:.2f}%, average links on the notes that link to it: {out[A[:, j] > 0].mean():.1f}")
+    print(names[j], f"{100 * pi[j]:.2f}%, the notes that link to it have {out[A[:, j] > 0].mean():.1f} links and {100 * pi[A[:, j] > 0].mean():.2f}% of the visits on average")
     for i in np.argsort(-flow)[:6]:
         print(f"   {100 * flow[i]:.3f}%  {names[i]} ({int(out[i])} links)")

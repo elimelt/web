@@ -23,4 +23,7 @@ test("every order is counted once", () => {
   assert.equal(byBreaks(10).reduce((a, b) => a + b), 3628800n);
 });
 
-test("draws", () => assert.doesNotMatch(render(), /NaN|undefined/));
+test("draws, with a plain 1 only for bounds that are exactly 1", () => {
+  assert.doesNotMatch(render(), /NaN|undefined/);
+  assert.equal(render().match(/>1<\/span>/g)?.length, [1, 2, 3, 4, 5].filter((t) => 2 ** t < CARDS).length);
+});

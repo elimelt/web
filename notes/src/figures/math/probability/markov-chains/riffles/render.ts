@@ -3,7 +3,7 @@
 import { CARDS, RIFFLES, clash, distance } from "./model.ts";
 
 /** Two decimals, without a rounded 1.00 for something below 1. */
-const two = (v: number): string => (v > 0.99999 ? "1" : v >= 0.995 ? ".99+" : v.toFixed(v < 0.005 ? 3 : 2).replace(/^0/, ""));
+const two = (v: number): string => (v >= 1 ? "1" : v >= 0.995 ? ".99+" : v.toFixed(v < 0.005 ? 3 : 2).replace(/^0/, ""));
 
 export function render(): string {
   const columns = Array.from({ length: RIFFLES }, (_, i) => {
