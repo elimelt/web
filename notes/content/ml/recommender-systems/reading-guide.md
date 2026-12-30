@@ -58,6 +58,6 @@ In [Facebook's](https://quinonero.net/Publications/predicting-clicks-facebook.pd
 
 ## Code, data and a textbook
 
-Each note links its scripts and results. Most use [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k), six million public book ratings. The smallest model to run is in the [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb), and the two-tower note ends with a change to try in it.
+Each note links its scripts and results. Most use [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k), six million public book ratings. The smallest model to run is in the [MovieLens notebook](/ml/recommender-systems/movielens-100k-two-tower-retrieval.ipynb), which the two-tower note introduces.
 
 For exercises, take [chapter 9](/ml/recommender-systems/Chapter-9-Recommendation-Systems.pdf) of *Mining of Massive Datasets*. Its 35 pages treat recommendation mostly as predicting missing ratings, which the first note argues against.
