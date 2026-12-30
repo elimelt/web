@@ -23,14 +23,14 @@ const NAMES: Record<Show, Record<Loss, string>> = {
 };
 const SAYS: Record<Show, Record<Loss, string>> = {
   bills: {
-    squared: "Charged for: each document’s distance from its grade.",
-    pairs: "Charged for: every pair, less the further apart it is.",
-    ndcg: "Charged for: pairs in the wrong order. Thicker lines lose more.",
+    squared: "The bars show each document’s distance from its grade.",
+    pairs: "A line joins every pair with different grades, thicker for a larger loss.",
+    ndcg: "A line joins each pair in the wrong order, thicker for a larger effect on NDCG.",
   },
   pushes: {
-    squared: "Longer arrow, harder push: towards the grade, wherever the others are.",
-    pairs: "Longer arrow, harder push: every pair counts, wherever in the list it is.",
-    ndcg: "Longer arrow, harder push: every pair counts by what swapping it would change NDCG.",
+    squared: "Each arrow points to the document’s grade and does not depend on the other scores.",
+    pairs: "Each arrow is a sum over the document’s pairs and does not depend on position in the list.",
+    ndcg: "Each arrow is a sum over the document’s pairs, weighted by the change in NDCG if the two were swapped.",
   },
 };
 
@@ -78,7 +78,7 @@ function pushes(b: Bill, scores: number[], loss: Loss): string {
 export const marks = (scores: number[], loss: Loss, show: Show): string => (show === "bills" ? charges : pushes)(bill(scores), scores, loss);
 
 export const said = (b: Bill, loss: Loss, show: Show): string => {
-  const order = b.wrong === 0 ? "The order is perfect." : `${b.wrong} of ${b.pairs.length} pairs ${b.wrong === 1 ? "is" : "are"} the wrong way round.`;
+  const order = b.wrong === 0 ? "All pairs are in the right order." : `${b.wrong} of ${b.pairs.length} pairs ${b.wrong === 1 ? "is" : "are"} in the wrong order.`;
   return `${order} <span class="rb-says">${SAYS[show][loss]}</span>`;
 };
 
