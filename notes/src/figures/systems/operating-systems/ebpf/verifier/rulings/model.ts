@@ -117,9 +117,9 @@ export function indexes(id: string): [bigint, bigint] {
 
 export const isSafe = (id: string): boolean => miss(id) === null;
 
-// ---- Reading the kernel's notes
+// ---- Reading the verifier's states
 
-/** A register's note from the log, as words: "0 to 15", "any number". */
+/** A register's state from the log, as words: "0 to 15", "any number". */
 export function words(note: string): string {
   if (/^-?\d+$/.test(note)) return note;
   const get = (k: string): string | undefined => note.match(new RegExp(`(?:^scalar\\(|[,=])${k}=(?:[a-z0-9]+=)*(-?(?:0x)?[0-9a-f]+)`))?.[1];
@@ -131,19 +131,15 @@ export function words(note: string): string {
   return `${big(lo)} to ${big(hi!)}`;
 }
 
-/** The program to look at next: the telling ones first, then the rest of the sheet. */
-const TOUR = ["1:mod10", "8:shr4", "1:gt16", "8:sgt15", "1:test_double", "8:test_double", "1:sub_self", "8:div16"];
-export const next = (done: Set<string>): string | undefined => [...TOUR, ...keys].find((id) => !done.has(id));
-
 export interface Line {
   code: string;
-  /** What a note says after this instruction; two when the kernels differ. */
+  /** The state after this instruction; two when the kernels differ. */
   notes: string[];
   slot?: "width" | "limit";
   dim?: boolean;
 }
 
-/** The program's lines with the notes that matter beside them. */
+/** The program's lines with the states that matter beside them. */
 export function listing(id: string): Line[] {
   const [width, limit] = split(id);
   const p = programs[id];
@@ -175,22 +171,5 @@ export function listing(id: string): Line[] {
   return lines;
 }
 
-export interface Tally {
-  ruled: number;
-  right: number;
-  refusedSafe: { [K in Kernel]: number };
-}
-
-/** guesses holds what the reader said ("safe" or not), or null where the answer was only shown. */
-export function tally(guesses: Map<string, boolean | null>): Tally {
-  const t: Tally = { ruled: 0, right: 0, refusedSafe: { "6.18": 0, "7.4": 0 } };
-  for (const [id, said] of guesses) {
-    const safe = isSafe(id);
-    if (said !== null) {
-      t.ruled++;
-      if (said === safe) t.right++;
-    }
-    for (const k of KERNELS) if (safe && !programs[id][k].loads) t.refusedSafe[k]++;
-  }
-  return t;
-}
+/** How many safe programs a kernel rejected. */
+export const refusedSafe = (kernel: Kernel): number => keys.filter((id) => isSafe(id) && !programs[id][kernel].loads).length;

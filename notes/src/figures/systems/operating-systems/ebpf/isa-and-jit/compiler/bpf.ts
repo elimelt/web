@@ -83,11 +83,11 @@ export function parse(line: string): Insn {
     const writes = p.op !== "if" && p.op !== "goto" && p.op !== "exit" && p.op !== "store";
     if (writes && p.d === 10) throw new Error("r10 is the frame pointer, and only the kernel sets it");
     if ((p.op.endsWith("<=") || p.op.endsWith(">>=") || p.op === "<<=") && p.op !== "if") {
-      if (p.s !== undefined) throw new Error("x86 has an opinion about this one: the next figure shows why");
+      if (p.s !== undefined) throw new Error("shifts by a register are left out: the next figure shows their code");
       if (p.k! < 0 || p.k! > (p.w ? 63 : 31)) throw new Error(`shifts by 0 to ${p.w ? 63 : 31}`);
     }
     return p;
   }
-  if (/[*/%]=/.test(text)) throw new Error("not in this compiler: the next figure shows why");
-  throw new Error("not an instruction this compiler knows");
+  if (/[*/%]=/.test(text)) throw new Error("multiplication and division are left out: the next figure shows their code");
+  throw new Error("not an instruction this compiler supports");
 }

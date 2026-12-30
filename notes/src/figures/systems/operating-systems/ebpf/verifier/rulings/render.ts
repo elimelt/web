@@ -1,21 +1,15 @@
-// Markup for the rulings: one program with the kernels' notes beside its
-// lines, the question about it, and the sheet of all of them.
+// Markup for the rulings: one program with the verifier's states beside its
+// lines, what the kernels answered, and the table of all of them.
 
 import { esc } from "#lib/format.ts";
-import { KERNELS, LIMITS, WIDTHS, indexes, isSafe, key, keys, listing, miss, programs, tally, type Miss } from "./model.ts";
+import { KERNELS, LIMITS, WIDTHS, indexes, isSafe, key, listing, miss, programs, refusedSafe, type Miss } from "./model.ts";
 
-/** What the reader said about a program ("safe" is true), or null where the answer was only shown. */
-export type Guesses = Map<string, boolean | null>;
 export const FIRST = "1:mod16";
-/** The opening of the page has already answered these two. */
-export const OPENING: Guesses = new Map([[FIRST, null], ["1:and15", null]]);
 
-export function linesHtml(id: string, open: boolean): string {
-  let hidden = false;
+export function linesHtml(id: string): string {
   return listing(id)
     .map((l) => {
-      if (l.slot === "limit") hidden = !open;
-      const notes = hidden ? "" : l.notes.map((n) => `<span>${esc(n)}</span>`).join("");
+      const notes = l.notes.map((n) => `<span>${esc(n)}</span>`).join("");
       return `<div class="vr-line${l.slot ? " vr-slot" : ""}${l.dim ? " vr-dim" : ""}"><code>${esc(l.code)}</code><span class="vr-note">${notes}</span></div>`;
     })
     .join("");
@@ -34,52 +28,45 @@ function range(id: string): string {
   return lo === hi ? `the index is always ${lo}` : `the index is always from ${lo} to ${hi}`;
 }
 
-export function verdictHtml(id: string, said: boolean | null): string {
+export function verdictHtml(id: string): string {
   const bad = miss(id);
-  const can = bad ? "it can" : "it can’t";
-  const lead = said === null ? (bad ? "It can read outside the table" : "It never reads outside the table") : said === !bad ? `Right, ${can}` : `No, ${can}`;
+  const lead = bad ? "Not safe" : "Safe";
   const leaves = /gt15|double/.test(id) ? ", or the program has left" : "";
   const truth = bad ? `${lead}: ${where(id, bad)}` : `${lead}: ${range(id)}${leaves}.`;
   const p = programs[id];
   const no = KERNELS.filter((k) => !p[k].loads);
   const mark = (s: string) => (bad ? s : `<b class="vr-false">${s}</b>`);
   const says = no.length ? ` <q>${esc(p[no[0]].says!)}</q>` : "";
-  const kernels = !no.length ? "Both kernels load it." : no.length === 2 ? `${mark("Both kernels refuse it.")} 6.18 says:${says}` : `Linux 7.4 loads it. ${mark("Linux 6.18 refuses it:")}${says}`;
+  const kernels = !no.length ? "Both kernels load it." : no.length === 2 ? `${mark("Both kernels reject it.")} 6.18 says:${says}` : `Linux 7.4 loads it. ${mark("Linux 6.18 rejects it:")}${says}`;
   return `<p>${truth}</p><p>${kernels}</p>`;
 }
 
 const glyph = (yes: boolean): string => (yes ? "✓" : "✗");
 
-export function cellHtml(id: string, open: boolean, chosen: boolean): string {
+export function cellHtml(id: string, chosen: boolean): string {
   const l = LIMITS.find((x) => id.endsWith(`:${x.id}`))!.label;
   const width = id.startsWith("1") ? "one byte" : "eight bytes";
   const safe = isSafe(id);
   const loads = KERNELS.map((k) => programs[id][k].loads);
-  const words = open ? `${safe ? "safe" : "not safe"}, ${KERNELS.map((k, i) => `${k} ${loads[i] ? "loads" : "refuses"} it`).join(", ")}` : "not ruled on yet";
-  const inner = open ? `<i>${glyph(safe)}</i>${loads.map((y) => `<i${safe && !y ? ' class="vr-false"' : ""}>${glyph(y)}</i>`).join("")}` : "<i></i><i>?</i><i></i>";
+  const words = `${safe ? "safe" : "not safe"}, ${KERNELS.map((k, i) => `${k} ${loads[i] ? "loads" : "rejects"} it`).join(", ")}`;
+  const inner = `<i>${glyph(safe)}</i>${loads.map((y) => `<i${safe && !y ? ' class="vr-false"' : ""}>${glyph(y)}</i>`).join("")}`;
   return `<button type="button" data-id="${id}" aria-pressed="${chosen}" aria-label="${esc(`${l}, ${width}: ${words}`)}">${inner}</button>`;
 }
 
-export function sheetHtml(guesses: Guesses, chosen: string): string {
+export function sheetHtml(chosen: string): string {
   const heads = WIDTHS.map(() => `<th scope="col">safe</th>${KERNELS.map((k) => `<th scope="col">${k}</th>`).join("")}`).join("");
-  const rows = LIMITS.map((l) => `<tr><th scope="row"><code>${esc(l.label)}</code></th>${WIDTHS.map((w) => `<td colspan="3" data-cell="${key(w, l.id)}">${cellHtml(key(w, l.id), guesses.has(key(w, l.id)), key(w, l.id) === chosen)}</td>`).join("")}</tr>`).join("");
+  const rows = LIMITS.map((l) => `<tr><th scope="row"><code>${esc(l.label)}</code></th>${WIDTHS.map((w) => `<td colspan="3" data-cell="${key(w, l.id)}">${cellHtml(key(w, l.id), key(w, l.id) === chosen)}</td>`).join("")}</tr>`).join("");
   return `<table><thead><tr><td></td><th colspan="3" scope="colgroup">r1 is one byte</th><th colspan="3" scope="colgroup">eight bytes</th></tr><tr class="vr-sub"><td></td>${heads}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-export function scoreHtml(guesses: Guesses): string {
-  const t = tally(guesses);
-  const mine = t.ruled ? `You were right on ${t.right} of ${t.ruled}. ` : "";
-  return `${mine}Safe but refused: <b class="vr-false">${t.refusedSafe["6.18"]}</b> by 6.18, <b class="vr-false">${t.refusedSafe["7.4"]}</b> by 7.4.`;
-}
+export const scoreHtml = (): string =>
+  `Safe but rejected: <b class="vr-false">${refusedSafe("6.18")}</b> by 6.18, <b class="vr-false">${refusedSafe("7.4")}</b> by 7.4.`;
 
 export function render(): string {
-  const all: Guesses = new Map(keys.map((id) => [id, null]));
   return `<div class="vr-program">
-<div class="vr-lines" data-part="lines">${linesHtml(FIRST, true)}</div>
-<div class="vr-ask" data-part="ask" hidden><span>Can it ever read outside the table?</span> <button type="button" name="can" disabled>It can</button> <button type="button" name="cannot" disabled>It can’t</button></div>
-<div class="vr-verdict" data-part="verdict" aria-live="polite">${verdictHtml(FIRST, null)}</div>
-<button type="button" class="vr-next" name="next" hidden disabled>Next program</button>
+<div class="vr-lines" data-part="lines">${linesHtml(FIRST)}</div>
+<div class="vr-verdict" data-part="verdict" aria-live="polite">${verdictHtml(FIRST)}</div>
 </div>
-<div class="vr-sheet"><div data-part="sheet">${sheetHtml(all, FIRST)}</div>
-<p class="vr-score"><span data-part="score" aria-live="polite">${scoreHtml(all)}</span> <button type="button" name="all" hidden disabled>Show every answer</button></p></div>`;
+<div class="vr-sheet"><div data-part="sheet">${sheetHtml(FIRST)}</div>
+<p class="vr-score">${scoreHtml()}</p></div>`;
 }

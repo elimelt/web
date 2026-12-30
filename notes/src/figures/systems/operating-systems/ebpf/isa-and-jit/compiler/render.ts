@@ -26,5 +26,5 @@ export function render(): string {
 <textarea name="program" rows="${rows}" cols="24" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="A BPF program, one instruction to a line" disabled>${esc(START)}</textarea>
 <ol class="bc-out" data-part="out" aria-label="Its x86-64 code, line by line">${rowsHtml(r)}</ol>
 </div>
-<p class="bc-foot"><span><i class="bc-op">what to do</i> <i class="bc-reg">to which registers</i> <i class="bc-num">a number</i></span> <span data-part="foot" aria-live="polite">${footHtml(r, rows)}</span></p>`;
+<p class="bc-foot"><span><i class="bc-op">operation</i> <i class="bc-reg">registers</i> <i class="bc-num">constant or offset</i></span> <span data-part="foot" aria-live="polite">${footHtml(r, rows)}</span></p>`;
 }

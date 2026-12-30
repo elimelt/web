@@ -1,5 +1,5 @@
 // Markup for the walks: the same program twice, differing in its last use of
-// r5. One dot is one instruction processed; each row is one walk.
+// r5. One dot is one instruction processed; each row is one path.
 
 import { LENGTH, SIZES, bytePlace, processed, walks, type Last } from "./model.ts";
 
@@ -36,7 +36,7 @@ export function drawing(k: number, last: Last): string {
     .join("");
   const dots = all.map((w) => w.dots.map((d) => `<circle cx="${x(d)}" cy="${y(w.row)}" r="2.7"/>`).join("") + (w.ring === null ? "" : `<circle class="vw-ring" fill="none" stroke="currentColor" stroke-width="2" cx="${x(w.ring)}" cy="${y(w.row)}" r="3.6"/>`)).join("");
   const ends = all.map((w) => (w.r5 === null && w.from !== TOO_SHORT ? "" : `<text class="vw-r5" font-size="11" x="${x(w.ring ?? w.dots.at(-1)!) + 9}" y="${y(w.row) + 4}">${w.r5 === null ? "too short" : `r5 = ${w.r5}`}</text>`)).join("");
-  const words = `${all.length} walks, ${processed(k, last)} instructions processed`;
+  const words = `${all.length} paths, ${processed(k, last)} instructions processed`;
   return `<svg viewBox="0 0 ${WIDTH} ${height}" role="img" aria-label="${CODE[last]} with ${k} byte${k > 1 ? "s" : ""}: ${words}">${labels}<g class="vw-lines" fill="none" stroke="currentColor">${lines}</g>${dots}${ends}</svg>`;
 }
 
@@ -47,5 +47,5 @@ export const sizeWords = (k: number): string => `${k} byte${k > 1 ? "s" : ""}`;
 export function render(): string {
   return `<div class="vw-pair">${panel(START, "store")}${panel(START, "index")}</div>
 <div class="vw-foot"><label class="vw-size">Bytes tested <input type="range" name="k" min="1" max="${SIZES.at(-1)}" value="${START}" disabled> <output data-part="size">${sizeWords(START)}</output></label>
-<span class="vw-key"><svg width="26" height="10" aria-hidden="true"><circle cx="5" cy="5" r="2.7"/></svg>an instruction processed</span><span class="vw-key"><svg width="26" height="10" aria-hidden="true"><circle class="vw-ring" fill="none" stroke="currentColor" stroke-width="2" cx="5" cy="5" r="3.6"/></svg>stopped: an earlier walk covers this</span></div>`;
+<span class="vw-key"><svg width="26" height="10" aria-hidden="true"><circle cx="5" cy="5" r="2.7"/></svg>instruction processed</span><span class="vw-key"><svg width="26" height="10" aria-hidden="true"><circle class="vw-ring" fill="none" stroke="currentColor" stroke-width="2" cx="5" cy="5" r="3.6"/></svg>pruned: an earlier path covers this</span></div>`;
 }
