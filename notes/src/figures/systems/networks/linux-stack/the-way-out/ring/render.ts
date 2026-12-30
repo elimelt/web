@@ -124,5 +124,5 @@ export function render(s: State = START): string {
 </div></div>
 <div class="wr-wire"><p class="wr-flag"><span data-part="flag" style="${flagStyle(r)}"${r.wait > WINDOW ? ' class="wr-off"' : ""}>${markHtml(r)}</span></p>
 <svg viewBox="0 0 ${W} 36" preserveAspectRatio="none" role="img" aria-label="The wire in the 500 microseconds after your packet asks: frames, and gaps where it is idle" data-part="wire">${wireSvg(r)}</svg>
-<p class="wr-axis" aria-hidden="true">${ticks}</p><p class="wr-key">The wire after your packet asks: <span><i class="wr-b"></i> the backup’s frames</span> <span><i class="wr-i"></i> idle</span></p><p class="wr-key">Your packet: <span><i class="wr-a"></i> in the scheduler</span> <span><i class="wr-r"></i> in the ring</span></p></div>`;
+<p class="wr-axis" aria-hidden="true">${ticks}</p><p class="wr-key"><span class="wr-name">The wire after your packet asks:</span> <span><i class="wr-b"></i> the backup’s frames</span> <span><i class="wr-i"></i> idle</span></p><p class="wr-key"><span>Your packet:</span> <span><i class="wr-a"></i> in the scheduler</span> <span><i class="wr-r"></i> in the ring</span></p></div>`;
 }
