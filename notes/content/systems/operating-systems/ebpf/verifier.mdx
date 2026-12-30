@@ -49,9 +49,9 @@ The programs in the figure use a value from a packet as an index into a 16-byte 
 
 Neither kernel loaded an unsafe program.<Side>Two are close to safe: <Try on="rulings" do="1:gt16">`r1 > 16`</Try> is off by one, and <Try on="rulings" do="8:sgt15">`r1 s> 15`</Try> lets through every value with its top bit set, because that counts as negative.</Side> Of the 14 safe programs, 6.18 rejected eight and 7.4 rejected three.
 
-The verifier computes each state from the previous one and the instruction, and before the table is read it checks that the bounds on `r1` lie within 0 to 15. Up to Linux 6.19, `%` and `/` discarded everything known about the value, so 6.18 reaches the read with <Try on="rulings" do="1:mod16">“any number” for `r1 % 16`</Try>. Linux 7.0 [computes a range](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/verifier.c#L16905) when the divisor is a constant.
+The verifier computes each state from the previous one and the instruction, and before the table is read it checks that the bounds on `r1` lie within 0 to 15. Up to Linux 6.19, `%` and `/` discarded everything known about the value, so in 6.18 the state after <Try on="rulings" do="1:mod16">`r1 %= 16`</Try> is “any number”, and the program is rejected. Linux 7.0 [computes a range](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/verifier.c#L16905) when the divisor is a constant.
 
-The programs that 7.4 still rejects also have bounds that are too wide:
+The safe programs that 7.4 still rejects also have bounds that are too wide:
 
 - <Try on="rulings" do="1:sub_self">Subtracting a copy</Try> always gives 0, but the result's bounds are computed from two ranges, and 0 to 255 minus 0 to 255 is -255 to 255.
 - A <Try on="rulings" do="1:test_double">test on `2 * r1`</Try> narrows the bounds on the doubled copy and leaves those on `r1` unchanged.
@@ -94,7 +94,7 @@ The verifier also tracks resources that have to be released. A reserved [ring bu
 
 ## Path exploration and state pruning
 
-At a branch whose outcome the state doesn't determine, the verifier explores both sides, so 20 such tests in a row can give a million paths. Most paths are pruned, because when one reaches an instruction that an [earlier path passed with a state at least as general](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/states.c#L527), the rest of the program has already been checked for its values.
+At a branch whose outcome the state doesn't determine, the verifier explores both sides, so 20 such tests in a row can give a million paths. Most paths can be pruned, because when one reaches an instruction that an [earlier path passed with a state at least as general](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/states.c#L527), the rest of the program has already been checked for its values.
 
 This program records which of a packet's first bytes are above 127:
 
@@ -111,7 +111,7 @@ The figure shows two versions with different last lines. The first stores `r5`, 
 
 In the first version no check depends on `r5`, because any number can be stored. A later path with a different `r5` can therefore be pruned. (Some continue for a few dots, because the kernel saves states only at some instructions.)
 
-An index is within bounds only for some values. When the verifier reaches the lookup, it goes back along the path and marks every state that `r5` was computed from as *precise*, shown in the log as a P: `R5=P5`. A later path can then be pruned before the lookup only if its `r5` is within the earlier bounds. No two paths have the same `r5`, so all of them run through the lookup and are pruned at the exit, where `r5` is no longer used.
+An index is within bounds only for some values. When the verifier reaches the lookup, it goes back along the path and marks every state that `r5` was computed from as *precise*, shown in the log as a P: `R5=P5`. A later path can then be pruned before the lookup only if its `r5` is within the earlier bounds. No two paths have the same `r5`, so all of them run through the lookup. Later paths are pruned only at the exit, where `r5` is no longer used.
 
 | Bytes tested | `r5` is stored | `r5` is an index | `r5` is reloaded from a map, then an index |
 | ---: | ---: | ---: | ---: |
@@ -132,7 +132,7 @@ r5 &= 0x3ffff
 r6 += r5
 ```
 
-Another CPU could write to the map at any moment, so the verifier treats the value read back as “any number”. Every path then has the same state for `r5` and can be pruned, and the mask bounds the index.<Side>If another CPU does change the value, the access stays in bounds but the index may be wrong. A program can prevent that, for example with a [per-CPU map](/systems/operating-systems/ebpf/maps#two-cpus-one-value).</Side>
+Another CPU could write to the map at any moment, so the verifier treats the value read back as “any number”. Every path then has the same state for `r5`, so later paths can be pruned, and the mask bounds the index.<Side>If another CPU does change the value, the access stays in bounds but the index may be wrong. A program can prevent that, for example with a [per-CPU map](/systems/operating-systems/ebpf/maps#two-cpus-one-value).</Side>
 
 <details>
 <summary>Joining paths instead of following them</summary>
@@ -148,7 +148,7 @@ Following paths keeps those facts, and the log can name one path and one instruc
 
 ## Loop verification
 
-Linux has [accepted loops](https://lwn.net/Articles/794934/) since version 5.3. Until 7.4, the verifier walked every iteration until the exit was certain, and each one counted against the million instructions. Linux 7.4 can often check the body once for all iterations. Of these two functions, which add up ten million bytes, 7.4 loads only the second, after processing 17 instructions:
+Linux has [accepted loops](https://lwn.net/Articles/794934/) since version 5.3. Until 7.4, the verifier walked every iteration until the exit was certain, and each one counted against the million instructions. Linux 7.4 can check the body of some loops once for all iterations. Of these two functions, which add up ten million bytes, 7.4 loads only the second, after processing 17 instructions:
 
 <Listing id="sum" file="verifier-experiments/sum.c" lines="9-23" name="sum.c, clang 18 -O2, N = 10,000,000" />
 
@@ -198,7 +198,7 @@ Because of this risk, the kernel's default configuration [doesn't let unprivileg
 
 The verifier's state covers the paths that the program can take, but a processor that has mispredicted a branch temporarily executes another. A correct bounds check can therefore [still leak the data behind it](/systems/security/speculative-execution#spectre-variant-1-bounds-check-bypass).
 
-For loaders without `CAP_PERFMON`, unless mitigations are switched off, the verifier adds masks to pointer arithmetic that force an out-of-range offset to 0. It adds them when it [rewrites the program](/systems/operating-systems/ebpf/isa-and-jit#rewriting-before-compilation). It also explores the side of a branch that its bounds rule out, since the processor may execute it speculatively.
+For loaders without `CAP_PERFMON`, unless mitigations are switched off, the verifier adds masks to pointer arithmetic that force an out-of-range offset to 0. It adds them when it [rewrites the program](/systems/operating-systems/ebpf/isa-and-jit#rewriting-before-compilation). For these loaders it also explores the side of a branch that its bounds rule out, since the processor may execute it speculatively.
 
 </details>
 
