@@ -43,12 +43,13 @@ export function render(s: State, off = false): string {
     const unheard = on && x.kind === "rings" && o.ignored;
     const tag = unheard ? "nobody acts" : FATE[f];
     return `<li class="step ${f}${unheard ? " unheard" : ""}"><div class="what"><b>${x.name}</b><small>${x.when}</small>${tag ? `<em>${tag}</em>` : ""}</div>
-<div class="facts"><div class="pair"><p><small>needed</small>${esc(x.needed)}</p><p><small>left</small>${esc(x.left)}</p></div>${on ? `<p class="basis">${esc(x.basis)}</p>` : ""}</div>
-<div class="own"><button type="button" class="sw" data-id="${x.id}" aria-pressed="${on}"${dis}><small>${on ? "put back" : "missing"}</small>${esc(x.defence)}</button></div></li>`;
+<div class="facts"><div class="pair"><p><small>needed</small>${esc(x.needed)}</p><p><small>left behind</small>${esc(x.left)}</p></div>${on ? `<p class="basis">${esc(x.basis)}</p>` : ""}</div>
+<div class="own"><button type="button" class="sw" data-id="${x.id}" aria-pressed="${on}"${dis}><small>${on ? "in place" : "missing"}</small>${esc(x.defence)}</button></div></li>`;
   }).join("");
+  const heard = STEPS.some((x) => x.kind === "rings" && s.on.includes(x.id));
   const delays = DELAYS.map((d, i) => `<button type="button" class="opt" data-delay="${i}" aria-pressed="${d === s.delay}"${dis}>${DELAY[i]}</button>`).join("");
   return `<div class="top">${strip(s)}<p class="says" role="status">${w.head}</p></div>
 <p class="more">${w.tail}</p>
-<div class="act" role="group" aria-label="How soon somebody acts on an alarm or a finding"><span>Somebody acts on an alarm or a finding</span>${delays}</div>
+<div class="act" role="group" aria-label="How soon somebody acts on an alarm or a finding"><span>${heard ? "Somebody acts on what was found" : "Once an alarm or the scan is in place, somebody acts"}</span>${delays}</div>
 <ol class="steps">${rows}</ol>`;
 }

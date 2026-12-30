@@ -1,10 +1,10 @@
 // The Equifax intrusion of 2017 as a chain of seven steps, and a small rule model
-// of what putting back one missing defence would have changed. The dates and counts
-// come from the public reports. What follows from a defence is a reading of them,
+// of what one missing defence would have changed. The dates and counts
+// come from the public reports; those marked "alleged" from a US indictment published in 2020. What follows from a defence is a reading of them,
 // and `basis` says which part of it is theirs.
 
 const day = (iso: string): number => Date.parse(iso) / 86_400_000;
-export const DATES = { flaw: "2017-03-07", found: "2017-03-10", scan: "2017-03-15", entry: "2017-05-13", noticed: "2017-07-29", told: "2017-09-07" } as const;
+export const DATES = { flaw: "2017-03-07", found: "2017-03-10", scan: "2017-03-15", entry: "2017-05-13", noticed: "2017-07-29", told: "2017-09-07", password: "2017-07-05" } as const;
 /** Days from the published flaw. */
 export const at = (key: keyof typeof DATES): number => day(DATES[key]) - day(DATES.flaw);
 
@@ -48,7 +48,7 @@ export const STEPS: Step[] = [
   },
   {
     name: "Stay",
-    when: "after entry",
+    when: "from 13 May",
     needed: "A web server that lets a program add pages to the site",
     left: "About 30 new files on the servers",
     id: "files",
@@ -58,7 +58,7 @@ export const STEPS: Step[] = [
   },
   {
     name: "Look around",
-    when: "no date given",
+    when: "from 13 May, alleged",
     needed: "A file share that the portal’s servers could read",
     left: "Reads of files that the portal had no use for",
     id: "share",
@@ -68,7 +68,7 @@ export const STEPS: Step[] = [
   },
   {
     name: "Move",
-    when: "no date given",
+    when: "by 5 July, alleged",
     needed: "Passwords that worked, and a network that let the portal reach databases it had no business with",
     left: "Sign-ins from the portal to 48 databases that were not its own",
     id: "wall",
@@ -78,13 +78,13 @@ export const STEPS: Step[] = [
   },
   {
     name: "Collect",
-    when: "no date given",
+    when: "13 May to 24 July, alleged",
     needed: "Databases that answer any number of questions",
     left: "About 9,000 queries, of which 265 returned personal data",
     id: "limit",
     kind: "narrows",
     defence: "A limit on the number of queries",
-    basis: "GAO says that 9,000 was “many more than would be needed for normal operations”. The reports don’t say how many a limit would have let through.",
+    basis: "GAO says that 9,000 was “many more than would be needed for normal operations”. That a limit would have been set low enough to matter is this note’s assumption.",
   },
   {
     name: "Take out",
@@ -156,19 +156,19 @@ const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1)
 /** One or two sentences on what the state amounts to. */
 export function says(s: State): { head: string; tail: string } {
   const o = run(s);
-  if (!s.on.length) return { head: "As it happened: 77 days inside, 51 databases in reach.", tail: "Below is what each step used, what it left behind, and one defence that was missing. Put any of them back." };
-  if (!o.entered) return { head: "Nobody comes in on 13 May, at least not this way.", tail: `The hole is shut ${o.shut! - at("flaw")} days after the flaw was published and ${at("entry") - o.shut!} days before it was used.` };
+  if (!s.on.length) return { head: "As it happened: 77 days inside, 51 databases in reach.", tail: "Below is what each step used, what it left behind, and one defence that was missing. Switch any of them on." };
+  if (!o.entered) return { head: "Nobody comes in on 13 May, at least not this way.", tail: `The hole is shut ${o.shut! - at("flaw")} days after the flaw was published and ${at("entry") - o.shut!} days before it was used. A patch puts nobody out, so whoever had come in earlier would still have to be looked for.` };
   const real = run(start).inside;
   const days = o.inside === real ? "Still 77 days inside" : o.inside === 0 ? "Out on the first day" : `${o.inside} days inside instead of 77`;
-  const head = `${days}, ${o.databases === OWN ? "with 3 databases in reach instead of 51" : "with 51 databases in reach"}.`;
+  const head = `${days}, ${o.databases === OWN ? "with 3 databases in reach instead of 51" : "with 51 databases in reach"}${o.limited ? " and fewer answers from them" : ""}.`;
   const tails: string[] = [];
   if (o.ignored) {
     const rang = [s.on.includes("scan") ? "the scan’s finding" : "", s.on.includes("files") ? "the alarm on changed files" : "", s.on.includes("traffic") ? "the alarm on the traffic" : ""].filter(Boolean);
     const said = list(rang);
     tails.push(`${said[0].toUpperCase()}${said.slice(1)} changed nothing, because nobody acted.`);
   }
-  if (o.inside < real) tails.push(o.inside === 0 ? "What they could still do in those hours isn’t known." : "The reports don’t date the steps inside, so how far they would have got isn’t known.");
+  if (o.inside < real) tails.push(o.inside === 0 ? "The indictment has them reading records from a database on that same day." : "They are out before 5 July, the first use of a stolen password that the indictment dates. There may have been earlier ones.");
   if (o.databases === OWN) tails.push("The portal’s own three were still open to them.");
-  if (o.limited) tails.push("They get fewer answers, and nobody can say how many fewer.");
+  if (o.limited) tails.push("How many answers a limit would have let through isn’t known.");
   return { head, tail: tails.join(" ") };
 }

@@ -20,7 +20,7 @@ test("days between the reported dates, counted on a calendar", () => {
   assert.deepEqual([at("entry"), at("noticed") - at("entry"), at("told") - at("noticed"), at("told")], [67, 77, 40, 184]);
 });
 
-test("with nothing put back, it is what happened", () => {
+test("with nothing switched on, it is what happened", () => {
   const o = run(start);
   assert.deepEqual([o.entered, o.inside, o.databases], [true, 77, 51]);
   assert.ok(o.fates.every((f) => f === "as"));
@@ -35,7 +35,7 @@ test("an alarm that nobody acts on changes nothing", () => {
   }
 });
 
-test("putting one more thing back, or acting sooner, never helps the intruder", () => {
+test("one more defence, or acting sooner, never helps the intruder", () => {
   for (const s of every) {
     const o = run(s);
     for (const id of ids) {
@@ -60,6 +60,11 @@ test("each state has words, seven rows and no broken value", () => {
     assert.equal(html.match(/<li class="step/g)?.length, 7);
     assert.doesNotMatch(html, /undefined|NaN|Infinity/);
   }
+});
+
+test("an answer within a month comes before the first dated use of a stolen password", () => {
+  assert.ok(at("entry") + 30 < at("password") && at("password") < at("noticed"));
+  assert.match(says({ on: ["files"], delay: 30 }).tail, /before 5 July/);
 });
 
 test("states named in the text", () => {
