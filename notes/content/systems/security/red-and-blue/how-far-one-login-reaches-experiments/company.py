@@ -6,12 +6,13 @@ the secrets are strings made up in this file.
 """
 from itertools import combinations
 
-CHANGES = ["own", "peers", "visits", "gate", "out"]
-SERVERS = ["signin", "updates", "backup", "files",
+CHANGES = ["own", "refuse", "visits", "gate", "out"]
+SERVERS = ["directory", "updates", "backup", "files",
            "payroll", "shop", "database", "log"]
 ADMINS = {"oda": "m-oda", "thijs": "m-thijs"}
 LAPTOPS = [f"l{i}" for i in range(1, 21)]
-# Laptops on which an administrator helped last month.
+# Laptops on which an administrator helped last month, with a session
+# that is still open.
 VISITS = {"l4": "oda", "l13": "oda", "l11": "thijs", "l18": "thijs"}
 
 
@@ -47,21 +48,27 @@ def build(changes=()):
     if "visits" not in changes:
         for laptop, a in VISITS.items():
             m[laptop].kept.add(f"account:{a}")
-    for giver in ("signin", "updates"):
+    for giver in ("directory", "updates"):
         m[giver].runs = [x for x in m if x != giver]
     return m
 
 
+# With "refuse", these take no connection from a laptop.
+REFUSE_LAPTOPS = ["laptop", "admin"]
+
+
 def lets_in(src, dst, secret, changes):
-    """Does dst give control to this secret when it comes from src?"""
-    if "peers" in changes and src.kind == "laptop" and dst.kind != "server":
-        return False
-    backup = src.name == "backup" and secret == "account:backup"
-    if "out" in changes and src.kind == "server":
-        if not (backup and dst.kind == "server"):
+    """Does dst give control to this secret, used from src?"""
+    if "refuse" in changes and src.kind == "laptop":
+        if dst.kind in REFUSE_LAPTOPS:
             return False
+    backup = (src.name == "backup" and dst.kind == "server"
+              and secret == "account:backup")
     if "gate" in changes and dst.kind == "server":
         if src.kind != "admin" and not backup:
+            return False
+    if "out" in changes and src.kind == "server":
+        if not backup:
             return False
     return secret in dst.accepts
 

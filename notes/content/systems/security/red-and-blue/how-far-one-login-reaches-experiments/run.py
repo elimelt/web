@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+import company
 from company import LAPTOPS, build, lets_in, reach, subsets
 
 names = list(build())
@@ -42,6 +43,15 @@ for c in subsets():
 print(f"\nstarts x sets where a secret had to be carried elsewhere to be of use: {less}")
 Path(__file__).with_name("reach.json").write_text(json.dumps({"names": names, "reach": {
     k: {n: "".join("1" if x in v[n] else "0" for x in names) for n in names} for k, v in out.items()}}, indent=0))
+
+# The same pair if only the laptops refused laptops, and Oda's and Thijs's
+# machines went on taking connections from them.
+company.REFUSE_LAPTOPS = ["laptop"]
+half = {n: len(reach(n, ("refuse", "gate"))) for n in LAPTOPS}
+company.REFUSE_LAPTOPS = ["laptop", "admin"]
+lost = [n for n in LAPTOPS if half[n] == 30]
+print(f"\nrefuse+gate, but the administrators' machines still take laptops:"
+      f" worst {max(half.values())}, from {' '.join(lost)}")
 
 # How many laptops hold a working administrator's login at a random moment, on
 # average: visits per hour x hours that the login stays good (Little's law).

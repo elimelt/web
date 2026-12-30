@@ -5,7 +5,7 @@
 // every start under every set of changes.
 
 export type Kind = "laptop" | "admin" | "server";
-export type Change = "own" | "peers" | "visits" | "gate" | "out";
+export type Change = "own" | "refuse" | "visits" | "gate" | "out";
 
 export interface Machine {
   id: string;
@@ -20,7 +20,7 @@ export const MACHINES: Machine[] = [
   ...Array.from({ length: 20 }, (_, i): Machine => ({ id: `l${i + 1}`, name: `Laptop ${i + 1}`, short: `Laptop ${i + 1}`, kind: "laptop" })),
   { id: "m-oda", name: "Oda’s machine", short: "Oda", kind: "admin" },
   { id: "m-thijs", name: "Thijs’s machine", short: "Thijs", kind: "admin" },
-  server("signin", "Sign-in"),
+  server("directory", "Directory"),
   server("updates", "Updates"),
   server("backup", "Backup"),
   server("files", "Files"),
@@ -31,14 +31,14 @@ export const MACHINES: Machine[] = [
 ];
 export const byId = new Map(MACHINES.map((m) => [m.id, m]));
 
-/** Laptops on which an administrator signed in to help last month. */
+/** Laptops on which an administrator helped last month, with a session that is still open. */
 export const VISITS: Record<string, "oda" | "thijs"> = { l4: "oda", l13: "oda", l11: "thijs", l18: "thijs" };
 
 export const CHANGES: { id: Change; says: string }[] = [
   { id: "own", says: "Every machine gets a local administrator password of its own" },
-  { id: "peers", says: "Laptops take no connections from other laptops" },
-  { id: "visits", says: "Administrators no longer sign in on staff laptops" },
-  { id: "gate", says: "Servers take administrators only from their own two machines" },
+  { id: "refuse", says: "Laptops and the administrators’ machines refuse connections from laptops" },
+  { id: "visits", says: "Administrators no longer use their own accounts on staff laptops" },
+  { id: "gate", says: "Servers can be administered only from Oda’s and Thijs’s machines, and by Backup" },
   { id: "out", says: "Servers open only connections on a list, such as Backup’s to the servers" },
 ];
 
@@ -60,9 +60,12 @@ function opens(a: Account, to: Machine, on: Change[]): boolean {
   return true;
 }
 
+/** With "refuse", these take no connection from a laptop. */
+const REFUSE_LAPTOPS: Kind[] = ["laptop", "admin"];
+
 function lets(from: Machine, to: Machine, a: Account, on: Change[]): boolean {
   const backing = from.id === "backup" && a === "backup";
-  if (on.includes("peers") && from.kind === "laptop" && to.kind !== "server") return false;
+  if (on.includes("refuse") && from.kind === "laptop" && REFUSE_LAPTOPS.includes(to.kind)) return false;
   if (on.includes("out") && from.kind === "server" && !backing) return false;
   if (on.includes("gate") && to.kind === "server" && from.kind !== "admin" && !backing) return false;
   return true;
@@ -72,7 +75,7 @@ function lets(from: Machine, to: Machine, a: Account, on: Change[]): boolean {
 export function arrow(from: Machine, to: Machine, on: Change[]): Way | null {
   if (from === to) return null;
   for (const a of kept(from, on)) if (opens(a, to, on) && lets(from, to, a, on)) return a;
-  return from.id === "signin" || from.id === "updates" ? "runs" : null;
+  return from.id === "directory" || from.id === "updates" ? "runs" : null;
 }
 
 export interface Found { step: number; from: Machine; way: Way }
@@ -148,7 +151,7 @@ export function story(s: State): { step: number; says: string }[] {
     const says =
       f.way === "local" ? `The local password that the laptops share opens ${list(to)}.`
       : f.way === "backup" ? `The backup account, ${f.from.id === "backup" ? "used" : "left"} on ${f.from.name}, opens ${list(to)}.`
-      : f.way === "runs" ? (f.from.id === "updates" ? `Updates hands out software, and ${list(to)} install it.` : `Sign-in decides who controls ${list(to)}.`)
+      : f.way === "runs" ? (f.from.id === "updates" ? `Updates hands out software, and ${list(to)} install it.` : `Directory decides who controls ${list(to)}.`)
       : `${owner(f.way)}, ${at}, opens ${list(to)}.`;
     return { step: f.step, says };
   });

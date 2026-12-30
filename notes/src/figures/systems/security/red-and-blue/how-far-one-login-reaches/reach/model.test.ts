@@ -33,15 +33,25 @@ test("each machine is reached over an arrow that is there, one step after the la
 test("what the note says about pairs", () => {
   for (const c of CHANGES) assert.equal(worst(c.id), 30);
   const good = sets.filter((s) => s.length === 2 && worst(...s) === 1).map((s) => s.join("+"));
-  assert.deepEqual(good, ["own+visits", "peers+gate"]);
+  assert.deepEqual(good, ["own+visits", "refuse+gate"]);
   assert.equal(worst("visits", "gate"), 20);
-  assert.equal(worst("own", "peers"), 30);
+  assert.equal(worst("own", "refuse"), 30);
   assert.equal(worst("own", "gate"), 30);
-  assert.equal(worst("peers", "visits"), 30);
+  assert.equal(worst("refuse", "visits"), 30);
+});
+
+test("who refuses laptops: the laptops and the administrators' machines, and no server", () => {
+  const { says } = CHANGES.find((c) => c.id === "refuse")!;
+  assert.match(says, /^Laptops and the administrators’ machines refuse connections from laptops$/);
+  // Oda's account lies on Laptop 4 and would open every one of them.
+  const l4 = byId.get("l4")!;
+  for (const m of MACHINES) if (m !== l4) assert.equal(arrow(l4, m, ["refuse"]) === null, m.kind !== "server", m.id);
+  const results = readFileSync("content/systems/security/red-and-blue/how-far-one-login-reaches-experiments/results.txt", "utf8");
+  assert.match(results, /administrators' machines still take laptops: worst 30, from l4 l11 l13 l18\n/);
 });
 
 test("one habit against three changes", () => {
-  const on: Change[] = ["own", "peers", "out"];
+  const on: Change[] = ["own", "refuse", "out"];
   const bad = MACHINES.filter((m) => m.kind === "laptop" && reach(m.id, on).size > 1);
   assert.deepEqual(bad.map((m) => m.id), ["l4", "l11", "l13", "l18"]);
   for (const m of bad) assert.equal(reach(m.id, on).size, 30);
@@ -51,7 +61,7 @@ test("with all five, any one may lapse and laptops still reach nothing; five mac
   const all = CHANGES.map((c) => c.id);
   for (const c of all) assert.equal(worst(...all.filter((x) => x !== c)), 1);
   const { each, average } = counts(all);
-  assert.deepEqual([...each].filter(([, n]) => n === 30).map(([id]) => id), ["m-oda", "m-thijs", "signin", "updates", "backup"]);
+  assert.deepEqual([...each].filter(([, n]) => n === 30).map(([id]) => id), ["m-oda", "m-thijs", "directory", "updates", "backup"]);
   assert.equal([...each.values()].filter((n) => n === 1).length, 25);
   assert.equal(average.toFixed(1), "5.8");
 });
