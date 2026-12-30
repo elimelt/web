@@ -21,7 +21,7 @@ export interface Curve {
 export const RANGE: Record<Family, { min: number; max: number; step: number; start: number }> = {
   line: { min: 0, max: 1, step: 0.01, start: 1 },
   parabola: { min: 0, max: 95, step: 1, start: 50 },
-  exponential: { min: 0, max: 1.5, step: 0.01, start: 0.3 },
+  exponential: { min: 0, max: 1.5, step: 0.01, start: 0.75 },
 };
 
 const logP: number[] = [];
