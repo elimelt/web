@@ -1,5 +1,5 @@
 // Five estimators judge the better and the worse model on the same recorded
-// logs: what each says on a blind log, and how often its advice is right over
+// logs: its mean estimate on logs with no informative row, and how often its advice is right over
 // all logs. data.json is made from gain.py's results by figure_data.py.
 
 import { count } from "#lib/format.ts";
@@ -29,10 +29,10 @@ export const find = (eps: number, n: number): Setting => settings.find((s) => s.
 
 const ROWS: [string, string, string][] = [
   ["ips", "IPS", "missing rows count as 0"],
-  ["snips", "SNIPS", "missing rows are like the rest"],
-  ["dm", "Direct method", "a model predicts every row"],
-  ["dr", "Doubly robust", "a model predicts, the log corrects"],
-  ["differ", "SNIPS, differing rows", "missing rows mean no answer"],
+  ["snips", "SNIPS", "missing rows resemble the rest"],
+  ["dm", "Direct method", "rewards are predicted"],
+  ["dr", "Doubly robust", "predictions corrected by the log"],
+  ["differ", "SNIPS, differing rows", "no estimate if rows are missing"],
 ];
 
 /** Logs in 100 with the right advice, the wrong one and none; they add up to 100. */
@@ -48,7 +48,7 @@ const signed = (x: number): string => {
   return Number(s) === 0 ? "0" : `${x < 0 ? "−" : "+"}${s.replace(/\.0$/, "")}`;
 };
 
-const SAY: Record<string, string> = { right: "right", wrong: "wrong", none: "no answer" };
+const SAY: Record<string, string> = { right: "right", wrong: "wrong", none: "no estimate" };
 
 /** One line of 100 logs. A part too narrow for its number goes without; the label for readers has them all. */
 export function barHtml(c: Cell, m: Model): string {
@@ -65,10 +65,10 @@ export function gridHtml(s: Setting): string {
     const [a, b] = [s.better[key], s.worse[key]];
     const silent = a.blind === null && b.blind === null;
     return `<div class="wb-row"><p class="wb-name"><b>${name}</b><span>${how}</span></p>
-<p class="wb-says"><span class="wb-small">On a blind log: </span>${silent ? `<span class="wb-nothing">${s.better.blind || s.worse.blind ? "no answer" : "no such log"}</span>` : `${blind(a)}<span class="wb-or"> or </span>${blind(b)}`}</p>
+<p class="wb-says"><span class="wb-small">Uninformative log: </span>${silent ? `<span class="wb-nothing">${s.better.blind || s.worse.blind ? "no estimate" : "no such log"}</span>` : `${blind(a)}<span class="wb-or"> or </span>${blind(b)}`}</p>
 <div class="wb-cell"><span class="wb-small">Better</span>${barHtml(a, "better")}</div><div class="wb-cell"><span class="wb-small">Worse</span>${barHtml(b, "worse")}</div></div>`;
   });
-  return `<div class="wb-row wb-top"><span></span><p class="wb-head">On a blind log<span>better or worse model</span></p>${head("better")}${head("worse")}</div>${rows.join("")}`;
+  return `<div class="wb-row wb-top"><span></span><p class="wb-head">Uninformative log<span>better or worse model</span></p>${head("better")}${head("worse")}</div>${rows.join("")}`;
 }
 
 const pick = (name: string, values: number[], chosen: number, show: (v: number) => string, says: string) =>

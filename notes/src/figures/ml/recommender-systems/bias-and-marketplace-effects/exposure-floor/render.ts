@@ -1,4 +1,4 @@
-// 100 books and how many of 200 readers are shown each, under a promised
+// 100 books and how many of 200 readers are shown each, under a guaranteed
 // minimum. The assignments were solved by floor.py.
 
 import { count } from "#lib/format.ts";
@@ -22,16 +22,15 @@ export function chartSvg(k: number): string {
 
 export function costHtml(k: number): string {
   const [a, b] = [plans[0], plans[k]];
-  if (!k) return `No promise. The ten best books for each reader hold <b>${count(a.hits)}</b> they really did like.`;
+  if (!k) return `With no minimum, the ten best books for each reader include <b>${count(a.hits)}</b> held-out likes.`;
   const lost = (100 * (a.hits - b.hits)) / a.hits;
-  return `Every book gets at least ${b.floor} readers. The lists hold <b>${count(b.hits)}</b> liked books, ${lost <= 0 ? "no fewer" : `${lost.toFixed(1)}% fewer`} than with no promise.`;
+  return `Every book gets at least ${b.floor} readers. The lists include <b>${count(b.hits)}</b> held-out likes, ${lost <= 0 ? "no fewer" : `${lost.toFixed(1)}% fewer`} than with no minimum.`;
 }
 
 export function render(): string {
-  const start = 0;
-  const few = plans[0].exposure.filter((e) => e < EVEN).length;
-  return `<label class="ef-slider"><span>Promise each book at least <output name="promise">${plans[start].floor}</output> readers</span><input type="range" name="floor" min="0" max="${plans.length - 1}" value="${start}" step="1" aria-valuetext="${plans[start].floor} readers" disabled></label>
-<div class="ef-chart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Readers per book, most to least; with no promise ${few} of ${plans[0].exposure.length} books get fewer than ${EVEN}" data-part="chart">${chartSvg(start)}</svg><span class="ef-even">an even split, ${EVEN} readers each</span><span class="ef-top">top of the scale: ${TOP}</span></div>
+  const start = plans.findIndex((p) => p.floor === 10);
+  return `<label class="ef-slider"><span>Minimum for each book: <output name="promise">${plans[start].floor}</output> readers</span><input type="range" name="floor" min="0" max="${plans.length - 1}" value="${start}" step="1" aria-valuetext="${plans[start].floor} readers" disabled></label>
+<div class="ef-chart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Readers per book, most to least, with the chosen minimum" data-part="chart">${chartSvg(start)}</svg><span class="ef-even">an even split, ${EVEN} readers each</span><span class="ef-top">top of the scale: ${TOP}</span></div>
 <p class="ef-axis" aria-hidden="true"><span>most shown</span><span>${plans[0].exposure.length} books</span><span>least shown</span></p>
 <p class="ef-cost" data-part="cost" aria-live="polite">${costHtml(start)}</p>`;
 }
