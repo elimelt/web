@@ -5,7 +5,7 @@ export const BLOCK = 256; // tokens
 export const STORED = 24; // blocks of the first prompt
 export const OWN = 4; // blocks that the second and the third add after the shared part
 export const WINDOW = 4; // blocks a layer with a 1,024-token window needs
-export const START = 20;
+export const START = 22;
 
 export interface Cache {
   kv: Set<string>;
@@ -77,7 +77,7 @@ export interface Scene {
   at: number;
   second: Visit;
   third: Visit;
-  /** Did the second prompt save something at the cut? */
+  /** Did the second prompt save something at the branch? */
   savedAtCut: boolean;
 }
 

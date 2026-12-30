@@ -38,6 +38,11 @@ def answer(c):
     return got
 
 
+# The example in the note: 14 blocks shared, states after 10 and 5, the window's K,V before 10 dropped.
+example = SimpleNamespace(kv=set(range(14)), tails={1, 2, 3, 4, 10, 11, 12, 13}, states={9, 4})
+assert from_right(example.tails, list(range(14)), 4) == 14
+assert resume(example, list(range(14)), 4) == 5
+
 rng = random.Random(6)
 cases = [random_case(rng) for _ in range(200_000)]
 answers = [answer(c) for c in cases]
