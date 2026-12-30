@@ -46,7 +46,7 @@ export function pageHtml(page: Uint8Array, packed: Packed | null): string {
 const n = (v: number): string => Math.round(v).toLocaleString("en-US");
 
 export function keptHtml(packed: Packed | null): string {
-  if (!packed) return `<div class="pp-scale" aria-hidden="true"></div><p><b>Nothing to store.</b> The page is one word repeated, and the kernel records only the word.</p>`;
+  if (!packed) return `<div class="pp-scale" aria-hidden="true"></div><p><b>Nothing to store.</b> The page is one word repeated. zram records only the word, and for a page of zeros the kernel only sets a bit in the swap table.</p>`;
   const takes = taken(packed.size);
   const slot = slotFor(packed.size);
   const whole = takes === PAGE;
