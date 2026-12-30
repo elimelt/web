@@ -25,5 +25,5 @@ function row(v: number[], title: string): string {
 <span class="aw-on" style="left:0">${pct(s.sound)} on the sound</span><span class="aw-mid">${pct(s.between)} on about ${between().toLocaleString("en-US")} positions of padding</span><span class="aw-end">${pct(s.end)} on the last 30</span></div>`;
 }
 
-export const render = (): string => `${row(data.writing, "While it writes the sentence")}
-${row(data.end, "When the sentence is written, and the next token should be the end")}`;
+export const render = (): string => `${row(data.writing, "While writing the sentence")}
+${row(data.end, "After the sentence, when the next token should be the end")}`;

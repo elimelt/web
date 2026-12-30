@@ -12,7 +12,7 @@ updated: 2026-12-22
 authors:
   - elimelt
   - claude-opus-5-5
-description: Whisper encodes thirty seconds however short the recording is. How to cut the padding out, why cutting all of it makes the model repeat itself, which few positions have to stay, and what the cut saves.
+description: "Cutting the silence that pads short recordings out of Whisper's 30-second encoder window: why cutting all of it makes the model repeat the sentence, how much padding to keep and where, and the speedup measured on a CPU, alone and in batches."
 sources:
   - title: Robust Speech Recognition via Large-Scale Weak Supervision (Radford et al., 2022)
     url: https://arxiv.org/abs/2212.04356
@@ -43,19 +43,21 @@ sources:
     type: dataset
 ---
 
-Whisper listens for thirty seconds, whatever you say to it. A shorter recording is [filled up with silence](https://github.com/openai/whisper/blob/v20250625/whisper/audio.py), and for a three-second command that padding is nine tenths of what the encoder reads. Of the encoder-decoder models that pad their input, this page tests only Whisper.
+For a three-second recording, nine tenths of what Whisper's encoder processes is padding. The model takes windows of exactly 30 seconds and [fills shorter recordings with silence](https://github.com/openai/whisper/blob/v20250625/whisper/audio.py). With all of the padding cut, it often repeats the sentence instead of stopping. Keeping a second of padding after the sound and the last second of the window nearly always prevents this, and transcription is still about three times faster on a CPU.
 
-Here is a three-second recording in Whisper's window, 1,500 positions of 20 ms each, with all the padding cut. The model, tiny.en, gets every word right and no longer knows that the sentence is over. Put back as little as you can until it is written once.
+The figure shows the window, 1,500 positions of 20 ms each, and what the model tiny.en writes for each cut. With no padding, every word is right, but the sentence repeats until the token limit.
 
 <CutWindow id="cut" />
 
-For this sentence, a hundred positions <Try on="cut" do="100,0,0">right after the sound</Try> don't stop it. Ten <Try on="cut" do="0,10,0">at the far end of the window</Try> do, though they are silence as well.
+Here, keeping a hundred positions <Try on="cut" do="100,0,0">right after the sound</Try> does not stop the repetition. Keeping ten <Try on="cut" do="0,10,0">at the end of the window</Try> does, although both are silent.
 
-## The same silence, somewhere else
+<span id="the-same-silence-somewhere-else"></span>
 
-A [[ml/deep-learning/convolutional-neural-networks|convolutional]] stem turns the spectrogram into the 1,500 positions, and to each one Whisper adds [a vector that says where in the window it stands](/ml/deep-learning/encoder-decoder-transformers#positional-encoding). Before that vector is added, the rows of padding are identical, bit for bit, except for the first two, which still hear the end of the sound, and the very last, at the window's edge.
+## Position embeddings of the padding
 
-Once it is added, all the others differ only in where they stand. To see whether that matters, keep the same rows and change the vectors. Three sizes of Whisper heard 160 sentences, and a transcript runs on if it has more than twice as many words as were said.
+A [[ml/deep-learning/convolutional-neural-networks|convolutional]] stem converts the spectrogram into the 1,500 positions, and Whisper then adds [a position embedding](/ml/deep-learning/encoder-decoder-transformers#positional-encoding) to each. Before that step the rows of padding are bit-for-bit identical, except the first two, which still cover the end of the sound, and the last, at the window's edge. After it, the identical rows differ only in their embeddings.
+
+To test the embeddings' effect, the same rows were given other embeddings. Three sizes of Whisper transcribed 160 sentences. The table counts the transcripts that *run on*, with more than twice as many words as were said.
 
 | Padding kept | tiny.en | base.en | small.en |
 | --- | ---: | ---: | ---: |
@@ -64,25 +66,27 @@ Once it is added, all the others differ only in where they stand. To see whether
 | the 100 after the sound | 59 | 15 | 10 |
 | the last 100 of the window | 10 | 15 | 17 |
 | the 50 after the sound and the last 50 | **0** | **1** | **0** |
-| those 50 and 50, numbered as if they followed the sound | 70 | 24 | 14 |
+| the same 50 and 50, renumbered to follow the sound | 70 | 24 | 14 |
 
-The last two lines differ only in the vectors of 50 positions, and with the wrong ones 14 to 70 sentences run on.
+The last two lines differ only in the embeddings of 50 positions.
 
-For all three models, half from each side beats a hundred from either. Which single side does better depends on the model and on the padding. The far end wins clearly only for tiny.en, and only with silent audio as the padding, as here. openai/whisper's own [`transcribe()`](https://github.com/openai/whisper/blob/v20250625/whisper/transcribe.py) fills the spectrogram with zeros instead. Then tiny.en runs on 27 times with the 100 after the sound, 30 times with the last 100, and never with 50 and 50.
+For all three models, 50 positions from each side work better than 100 from either. Between the single sides, the window's end is clearly better only for tiny.en, and only with silent audio as the padding, as here. openai/whisper's [`transcribe()`](https://github.com/openai/whisper/blob/v20250625/whisper/transcribe.py) fills the spectrogram with zeros instead. With that padding, tiny.en runs on 27 times with the 100 after the sound, 30 times with the last 100, and never with 50 and 50.
 
-Tiny.en can even stop with no silence at all. Give it the sound alone, but with the vectors of the window's last positions, and none of the 160 sentences runs on. It hears worse, though: 16.5% of the words are wrong, against 8.2% with the whole window. [Moonshine's authors](https://arxiv.org/abs/2410.15608) had found the same on other recordings: 107% wrong with vectors from the start of the window, 18% with those from its end, and 5% with the whole window.
+Given only the sound, but with the embeddings of the window's last positions, tiny.en runs on for none of the 160 sentences. Its word error rate rises to 16.5%, against 8.2% with the whole window. [Moonshine's authors](https://arxiv.org/abs/2410.15608) reported the same on other recordings: an error rate of 107% with embeddings from the start of the window, 18% with those from its end, and 5% with the whole window.
 
-## Where it looks for the end
+<span id="where-it-looks-for-the-end"></span>
 
-Whisper was [trained on 30-second pieces](https://arxiv.org/abs/2212.04356). Whatever was said, the window ended at position 1,499. The decoder reads the encoder's output through [cross-attention](/ml/deep-learning/encoder-decoder-transformers#cross-attention) before each word it writes, and this is where tiny.en looks, for the sentence above in its uncut window:
+## Attention to the end of the window
+
+Whisper was [trained on 30-second pieces](https://arxiv.org/abs/2212.04356), so every training window ended at position 1,499. The decoder reads the encoder's output through [cross-attention](/ml/deep-learning/encoder-decoder-transformers#cross-attention) before each token it writes. The figure shows tiny.en's attention over the uncut window, for the sentence above.
 
 <AttentionWindow />
 
-While it writes, a third of its attention goes to the last 30 positions, 2% of the window. Once the sentence is written, the padding between the sound and those 30 gets another third, half of it in the first three seconds after the sound.
+During the sentence, a third of the attention goes to the last 30 positions, 2% of the window. After it, the padding between the sound and those 30 receives another third, half of it in the first three seconds after the sound.
 
-The idea of keeping the window's end came from maps like this one, since lost. In them, part of the attention fell on the last positions wherever the sound ended.
+Similar maps, since lost, were the original reason for keeping the window's end: part of the attention fell on the last positions wherever the sound ended.
 
-Attention shows where a model looks, not what it needs. To learn that, cut the window before the encoder runs, or encode all of it and hide the rest from the decoder only. These are tiny.en's sentences that ran on:
+Attention weights don't show which positions the model needs. To find out, the window was either cut before the encoder, or encoded whole and then partly hidden from the decoder. These are tiny.en's sentences that ran on:
 
 | Positions left | Cut before the encoder | Hidden from the decoder |
 | --- | ---: | ---: |
@@ -91,28 +95,30 @@ Attention shows where a model looks, not what it needs. To learn that, cut the w
 | the sound and the 100 after it | 59 | **0** |
 | the sound and the last 50 | 12 | **0** |
 
-So the decoder can nearly always do without the window's end: hide only the last 50, and one sentence of the 160 runs on. A hundred positions of ordinary padding tell it that the recording is over, provided they were encoded with the whole window in view. Cut first, and the encoder has seen neither a long silence nor the window's end, and the same hundred no longer say enough.
+The decoder rarely needs the window's end: with only the last 50 hidden, one sentence of the 160 runs on. A hundred positions of padding after the sound are enough if they were encoded with the whole window in view. If the window is cut first, the encoder receives neither a long silence nor the window's end, and the same hundred are not enough.
 
-Others have met the same failure and gone round it another way:
+Other projects handle this failure differently:
 
-- [WhisperFlow](https://arxiv.org/abs/2412.11272) trains half a second of sound, a "hush word", and appends it to every recording to say that it is over.
+- [WhisperFlow](https://arxiv.org/abs/2412.11272) trains half a second of sound, a "hush word", and appends it to every recording to mark the end.
 - [NPUsper](https://arxiv.org/abs/2607.01108) lets the model run on, and drops the words for which its attention jumps backwards.
-- whisper.cpp can cut the window too, but [keeps only the start of it](https://github.com/ggml-org/whisper.cpp/issues/1855). It has the model write timestamps, and [stops at one that marks the recording's end](https://github.com/ggml-org/whisper.cpp/blob/v1.9.0/src/whisper.cpp#L7390). In our test with 128 positions kept after the sound, timestamps alone brought tiny.en from 56 sentences that ran on to 20, and the stop to 7.
+- whisper.cpp can cut the window too, but [keeps only the start of it](https://github.com/ggml-org/whisper.cpp/issues/1855). It has the model write timestamps, and [stops at one that marks the recording's end](https://github.com/ggml-org/whisper.cpp/blob/v1.9.0/src/whisper.cpp#L7390). In a test with 128 positions kept after the sound, timestamps alone reduced tiny.en's run-on sentences from 56 to 20, and the stop to 7.
 
-Keeping a little padding from both sides needs neither training nor a new way to stop.<Side>Longer recordings are more forgiving. With three sentences joined, 9 seconds on average, keeping only the 100 after the sound failed once in 48. The whisper.cpp user who proposed the 128 saw no loss at about 6 seconds.</Side>
+Keeping padding from both sides needs neither training nor a new stopping rule.<Side>Longer recordings run on less. With three sentences joined, 9 seconds on average, keeping only the 100 after the sound failed once in 48. The whisper.cpp user who proposed the 128 saw no loss at about 6 seconds.</Side>
 
-## How much to keep
+<span id="how-much-to-keep"></span>
 
-Ten positions on each side do more for tiny.en than two hundred on either. They are too few for the other two, which each ran on 14 times with ten and ten.
+## Choosing the margins
+
+For tiny.en, ten positions on each side work better than two hundred on either. They are too few for the other two models, which each ran on 14 times with ten and ten.
 
 <MarginGrid />
 
-Two rules keep some padding on each side of the cut:
+Two rules set both margins:
 
 - **Fixed margin**: keep $k$ positions after the sound and the last $k$ of the window. For three seconds of sound and $k = 50$, that is 150 + 50 + 50 = 250 positions.
 - **Percent kept**: keep a share $p$ of the padding, half on each side. A short recording has more padding, so it keeps more.
 
-These are the positions kept, on average, and the sentences of 160 that ran on:
+These are the average positions kept, and the sentences of 160 that ran on:
 
 | Setting | Kept | tiny.en | base.en | small.en |
 | --- | ---: | ---: | ---: | ---: |
@@ -123,25 +129,27 @@ These are the positions kept, on average, and the sentences of 160 that ran on:
 | ${p = 10\%}$ | 288 | 0 | 0 | 0 |
 | ${p = 20\%}$ | 423 | 0 | 0 | 0 |
 
-With no padding at all small.en did best of the three, and at $k = 25$ it does worst. The rest of this page uses $k = 50$.
+Without padding small.en ran on least of the three, but at $k = 25$ it runs on most. The measurements below use $k = 50$.
 
-Either way the cut comes after the stem, and each position that stays keeps the vector it had:
+Both rules cut after the stem, and each position that stays keeps its original embedding:
 
 <Listing file="padded-encoder-decoder-experiments/pruner.py" lines="23-30" name="pruner.py" />
 
-Both rules leave the window whole when fewer than 100 positions would go. The decoder needs no change, because cross-attention takes any number of positions.
+Both leave the window whole when fewer than 100 positions would be cut. The decoder is unchanged, because cross-attention takes any number of positions.
 
-The words hardly suffer. With $k = 50$ the share of wrong ones goes from 8.2% to 9.1% for tiny.en and from 4.4% to 4.6% for small.en, and on 160 sentences neither step can be told from chance. With zeros as the padding, tiny.en goes from 9.1% to 9.0%. For base.en the share goes from 6.2% to 6.9%, or to 17.9% if you count the one sentence that ran on.
+The cut raises the word error rate from 8.2% to 9.1% for tiny.en and from 4.4% to 4.6% for small.en. On 160 sentences neither step can be distinguished from chance. With zeros as the padding, tiny.en's falls from 9.1% to 9.0%. For base.en it rises from 6.2% to 6.9%, or to 17.9% with the one sentence that ran on.
 
-## What the cut saves
+<span id="what-the-cut-saves"></span>
 
-In each block of the encoder, attention compares every position with every other, and the rest handles each position once. At width $d$, $T$ positions take
+## Speedup
+
+In each encoder block, attention compares every position with every other, and the rest of the block handles each position once. At width $d$, $T$ positions take
 
 $$
 12\,T d^2 + 2\,T^2 d
 $$
 
-multiplications per block. Cut from 1,500 positions to 250, a sixth, the second term makes the multiplications fall by more than six. The times are from two CPU cores.
+multiplications per block. Cutting $T$ to a sixth, from 1,500 to 250, reduces them by more than a factor of six because of the second term. The times were measured on two CPU cores.
 
 | Whisper | Arithmetic | Encoder blocks, ms | Sound to text, ms |
 | --- | ---: | ---: | ---: |
@@ -149,44 +157,50 @@ multiplications per block. Cut from 1,500 positions to 250, a sixth, the second 
 | base.en | 8.3× less | 357&nbsp;to&nbsp;46<br />7.7× | 510&nbsp;to&nbsp;166<br />3.1× |
 | small.en | 7.5× less | 1,315&nbsp;to&nbsp;193<br />6.8× | 1,781&nbsp;to&nbsp;529<br />3.4× |
 
-That is with torch's own attention routine. Write attention out by hand, first the scores and then their softmax, and the same cut makes base.en's encoder *12* times faster, more than the multiplications explain. Uncut, each handwritten layer asks the operating system for 72 MB of new memory for its scores, and [[systems/operating-systems/memory/page-faults#What was put off, and its price|getting it is more than half of the time that version loses]].<Side>One such layer takes 63 ms, 40 if the memory is reused, and 22 with torch's routine.</Side> Torch's routine [works through the scores in pieces](/ml/serving-systems/attention-kernels) and never stores them all.
+These times use torch's attention routine, which [computes the scores in pieces](/ml/serving-systems/attention-kernels) and never stores them all. With attention written out by hand, the same cut makes base.en's encoder 12 times faster, more than the multiplications explain. Uncut, each such layer requests 72 MB of new memory for its scores. [[systems/operating-systems/memory/page-faults#What was put off, and its price|Obtaining that memory]] accounts for more than half of the time that this version loses.<Side>One such layer takes 63 ms, 40 if the memory is reused, and 22 with torch's routine.</Side>
 
-From sound to text the gain is only threefold, since the decoder hardly profits. Timed stage by stage, base.en spends 67% of the whole window's time in the encoder blocks and 24% in the decoder's passes, one for each token it writes. After the cut, the blocks are down to 25% and the passes up to 63%. A pass gets about a fifth faster, because most of it is the same whatever the window: attention to the tokens so far, the feed-forward layers, a score for each of 51,864 tokens. The more words in a recording, the less the cut can save.
+From sound to text the speedup is threefold, because the decoder gains little. For base.en, the encoder blocks take 67% of the time without the cut, and the decoder's passes, one per token, take 24%. With it, the shares are 25% and 63%.
 
-## A batch waits for its longest clip
+A decoder pass gets about a fifth faster. Most of its work doesn't depend on the window: attention to the tokens so far, the feed-forward layers, and a score for each of 51,864 tokens. The more words a recording has, the smaller the speedup.
 
-A batch is one array, and its recordings must come out equally long. One cut can serve them all: make it where the longest recording allows, and the shorter ones keep more of their own padding. To test that, we cut each of the 160 sentences as if it shared a batch with 10 or with 20 seconds of sound. No transcript of tiny.en ran on.
+<span id="a-batch-waits-for-its-longest-clip"></span>
 
-Twelve recordings, their lengths made up, arrive below and are encoded four at a time with $k = 50$. Press two to swap them, and see how few positions you can get away with.
+## Batching recordings of different lengths
+
+A batch is one array, so its recordings must be equally long. The longest one determines the cut, and the shorter ones keep more of their own padding. With each of the 160 sentences cut as if it shared a batch with 10 or with 20 seconds of sound, no transcript of tiny.en ran on.
+
+The figure shows twelve recordings of made-up lengths, encoded four at a time with $k = 50$. Pressing two recordings swaps them.
 
 <PadBatches id="batch" />
 
-In the order they came, cutting saves 6%: two of the three batches hold a recording too long to cut, and the third holds one of 22 seconds. <Try on="batch" do="sorted">Sorted by length</Try>, the same twelve need half. The price is that a short recording may have to wait until three others like it have come, which is the subject of [[ml/serving-systems/batching|Batching for LLM serving]].
+In order of arrival, cutting saves 6%, because two batches hold a recording too long to cut, and the third holds one of 22 seconds. <Try on="batch" do="sorted">Sorted by length</Try>, the same twelve need half of the uncut total. Sorting can delay a short recording until three others like it have arrived, a trade-off covered in [[ml/serving-systems/batching|Batching for LLM serving]].
 
-## Where there is nothing to cut
+<span id="where-there-is-nothing-to-cut"></span>
 
-With $k = 50$ the rule keeps 100 positions of padding and wants at least 100 more to cut. That is 4 seconds, so a recording longer than 26 seconds is left whole. Most of a very long one is too: Whisper takes it [thirty seconds at a time](https://github.com/openai/whisper/blob/v20250625/whisper/transcribe.py), and only the last stretch has padding. The method is for voice commands, single sentences and live captions that are sent a few seconds at a time. A quiet room before the speaker begins counts as sound.
+## Limits
 
-All of this was measured on clearly read English sentences of 1.4 to 5.5 seconds. Noise, other languages, the large models and a GPU were not tried, and the threefold gain is for one sentence of 12 tokens. Run some of your own recordings through your own model, with and without the cut, and count the transcripts that come out twice as long.
+With $k = 50$ the rule keeps 100 positions of padding and needs at least 100 more to cut. That is 4 seconds, so a recording longer than 26 seconds is left whole. Very long ones are processed [thirty seconds at a time](https://github.com/openai/whisper/blob/v20250625/whisper/transcribe.py), and only the last window has padding. The method suits voice commands, single sentences and live captions sent a few seconds at a time. Silence before the speaker begins counts as sound.
+
+All measurements use clearly read English sentences of 1.4 to 5.5 seconds, and the threefold speedup is for one sentence of 12 tokens. Noise, other languages, the large models, a GPU and other models that pad their input were not tested. Before using the cut, transcribe some of your own recordings with and without it, and count those that come out twice as long.
 
 <details>
-<summary>Two ideas, neither tried here</summary>
+<summary>Untested ideas</summary>
 
-- **Train with cut windows.** A whisper.cpp user [fine-tuned tiny.en](https://github.com/ggml-org/whisper.cpp/issues/1951) to put up with shorter windows. Cut to the first 500 positions, on the one recording shown, it stopped where the original looped, though a word too early. Whether that holds over many recordings, and for larger models, is open.
-- **Let the model choose the cut.** The first blocks could show which positions the sound attends to, and set the margins for each recording. At $k = 50$ the margins are 100 of the 254 positions left: those are the most it could win, before the cost of looking.
+- **Train with cut windows.** A whisper.cpp user [fine-tuned tiny.en](https://github.com/ggml-org/whisper.cpp/issues/1951) for shorter windows. Cut to the first 500 positions, on the one recording shown, it stopped where the original looped, though a word too early. Whether that holds over many recordings, and for larger models, is open.
+- **Set the margins from attention.** The first blocks could show which positions the sound attends to, and set the margins for each recording. At $k = 50$ the margins are 100 of the 254 positions left, which bounds the saving, before the cost of reading the attention.
 
 </details>
 
 <details>
 <summary>How this was measured</summary>
 
-**The recordings** are the 160 sentences of the [TIMIT sample in NLTK](https://github.com/nltk/nltk_data/blob/gh-pages/packages/corpora/timit.xml), 1,394 words read by 16 people. The sample is licensed CC BY-NC-SA, so this page has a few transcripts and no sound. Those in the figure were picked to differ in length and in how they fail.
+**The recordings** are the 160 sentences of the [TIMIT sample in NLTK](https://github.com/nltk/nltk_data/blob/gh-pages/packages/corpora/timit.xml), 1,394 words read by 16 people. The sample is licensed CC BY-NC-SA, so only a few transcripts are reproduced here, and no sound. Those in the figure were picked to differ in length and in how they fail.
 
-**The models** are Whisper tiny.en, base.en and small.en with OpenAI's weights, from [k2-fsa's export](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), rebuilt in torch and equal to the export to four decimals. They write the likeliest token each time, without timestamps, and stop at the end token or after 224 tokens, openai/whisper's limit. One long loop adds hundreds of wrong words, which is why the tables count sentences.
+**The models** are Whisper tiny.en, base.en and small.en with OpenAI's weights, from [k2-fsa's export](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), rebuilt in torch and equal to the export to four decimals. They pick the most probable token each time, without timestamps, and stop at the end token or after 224 tokens, openai/whisper's limit. One long loop adds hundreds of wrong words, which is why the tables count sentences.
 
 **The error rates** at $k = 50$, against the whole window, have these 95% intervals: 0.2 points better to 2.2 worse (tiny.en), 1.1 better to 0.8 worse (tiny.en with zeros), 0.6 better to 0.9 worse (small.en), and 0.1 to 35.2 worse (base.en, with its looping sentence).
 
-**A retry** at rising temperatures is openai/whisper's answer to a bad transcript. On 80 of the sentences, cut 128 positions after the sound, 24 ran on without it and 15 with it.
+**A retry** at rising temperatures is how openai/whisper handles a bad transcript. On 80 of the sentences, cut 128 positions after the sound, 24 ran on without it and 15 with it.
 
 **The attention** in the figure is the mean over all 24 cross-attention heads of tiny.en. Over all 160 sentences the last 50 positions get 31% while the model writes, and 38% at the end.
 

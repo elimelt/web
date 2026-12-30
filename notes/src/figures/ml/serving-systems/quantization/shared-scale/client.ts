@@ -52,7 +52,7 @@ define("ql-shared-scale", (root) => {
         enable(root);
         draw();
       },
-      () => part(root, "readout").append(" The numbers did not load, so the grid can’t be cut."),
+      () => part(root, "readout").append(" The data did not load, so the controls are disabled."),
     );
   return {
     /** "words channels format taken-out", the last two optional. */

@@ -33,7 +33,7 @@ test("what the text says of the first state: one number is left in 22 tokens", (
   let left = 0;
   v.rounded.forEach((q, i) => (left += q !== 0 && !LOUD.includes(Math.floor(i / layer.N)) ? 1 : 0));
   assert.equal(left, 1);
-  assert.equal(readout(v).replace(/<[^>]+>/g, ""), "1 scale, 8 bits a number. The 22 other tokens are 99% wrong on average, “the” 41% and the comma 30%.");
+  assert.equal(readout(v).replace(/<[^>]+>/g, ""), "1 scale, 8 bits a number. Output error: 99% on average over the 22 other tokens, 41% for “the” and 30% for the comma.");
 });
 
 test("the fewest scales that bring every word under 10%, in INT8 with every number in the grid", () => {
