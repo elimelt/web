@@ -34,10 +34,11 @@ test("what the text says about the arrows", () => {
   near(side({ angle: 180, x: 3 }, 1), 1);
   assert.equal(side({ angle: 112, x: 3 }, 1).toFixed(1), "4.0");
   assert.ok(side({ angle: 111, x: 3 }, 1) > 4 && side({ angle: 113, x: 3 }, 1) < 4);
-  assert.equal(side({ angle: 60, x: 3 }, -1).toFixed(1), "3.6");
-  assert.equal(side({ angle: 60, x: 2 }, -1).toFixed(1), "3.5");
-  for (let x = 0; x <= LONGEST; x += 0.1) assert.ok(side({ angle: 60, x }, -1) >= side({ angle: 60, x: 2 }, -1) - 1e-12);
-  assert.ok(square({ angle: 60, x: 2 }) && !square({ angle: 60, x: 3 }) && !square({ angle: 90, x: 3 }));
+  assert.equal(side({ angle: 140, x: 3 }, 1).toFixed(1), "2.6");
+  assert.equal(side({ angle: 75, x: 3 }, -1).toFixed(1), "4.3");
+  assert.equal(side({ angle: 75, x: 1 }, -1).toFixed(1), "3.9");
+  for (let k = 0; k <= 10 * LONGEST; k++) assert.ok(side({ angle: 75, x: k / 10 }, -1) >= side({ angle: 75, x: 1 }, -1) - 1e-12);
+  assert.ok(square({ angle: 75, x: 1 }) && !square({ angle: 75, x: 3 }) && !square({ angle: 90, x: 3 }));
 });
 
 test("nothing leaves the drawing, and no state breaks it", () => {

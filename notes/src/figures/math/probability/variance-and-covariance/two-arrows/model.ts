@@ -12,8 +12,8 @@ export const correlation = ({ angle }: State): number => (angle === 90 ? 0 : Mat
 export const tip = (s: State): [number, number] => [Y * correlation(s), Y * Math.sin((s.angle * Math.PI) / 180)];
 /** Standard deviation of Y + kX: the third side of a triangle. */
 export const side = (s: State, k: number): number => Math.sqrt(Math.max(0, Y * Y + k * k * s.x * s.x + 2 * k * s.x * Y * correlation(s)));
-/** Y - X stands at a right angle to X: nothing of X is left in it. */
-export const square = (s: State): boolean => s.x > 0 && Math.abs(s.x - Y * correlation(s)) < 0.03;
+/** Y - X stands at a right angle to X, as nearly as the slider can set it. */
+export const square = (s: State): boolean => s.x > 0 && Math.abs(s.x - Y * correlation(s)) < 0.05;
 
 export function clamp(s: State): State {
   const within = (v: number, most: number) => Math.min(most, Math.max(0, Number.isFinite(v) ? v : 0));
@@ -42,8 +42,8 @@ const standard = (a: number[]) => {
 
 /**
  * Two columns of 150 numbers with mean 0, standard deviation 1 and correlation 0,
- * exactly. The drawn runs therefore have the lengths and the angle of the arrows,
- * and not only about.
+ * exactly. The runs stand for all there are, equally likely, and not for a sample,
+ * so they have the lengths and the angle of the arrows.
  */
 const [U, V] = (() => {
   const next = random(61);

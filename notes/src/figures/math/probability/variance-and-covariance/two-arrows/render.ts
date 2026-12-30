@@ -69,7 +69,7 @@ export function render(): string {
   return `<svg class="ta-arrows" data-part="arrows" viewBox="0 0 ${VIEW.width} ${VIEW.height}" role="img" aria-label="${described(s)}"><g data-part="drawing">${arrows(s)}</g><circle class="ta-grip" data-part="gripx" cx="${h.x[0]}" cy="${h.x[1]}" r="17"/><circle class="ta-grip" data-part="gripy" cx="${h.y[0]}" cy="${h.y[1]}" r="17"/></svg>
 <div class="ta-under"><div class="ta-left"><div class="ta-controls"><label><span>Angle</span><input type="range" name="angle" min="0" max="180" step="1" value="${s.angle}" aria-valuetext="${w.angle}" disabled><output data-part="saysangle">${w.angle}</output></label>
 <label><span>Length of X</span><input type="range" name="length" min="0" max="${LONGEST}" step="0.1" value="${s.x}" aria-valuetext="${w.x}" disabled><output data-part="sayslength">${w.x}</output></label></div>
-<p>The errors of 150 runs. The band reaches one standard deviation to either side, and the dashed lines mark that of Y alone.</p>
+<p>The errors of 150 equally likely runs. The band reaches one standard deviation to either side, and the dashed lines mark that of Y alone.</p>
 <div class="ta-rows">${strips}</div></div>
 <div class="ta-cloud"><svg viewBox="${-C} ${-C} ${2 * C} ${2 * C}" aria-hidden="true"><path class="ta-axes" d="M${-C} 0H${C}M0 ${-C}V${C}"/><path class="ta-dots" data-part="cloud" d="${cloud(s)}"/><text class="ta-x" x="${C - 4}" y="-6" text-anchor="end">error X</text><text class="ta-y" x="6" y="${-C + 12}">error Y</text></svg><p>A dot for each run,<br/>correlation <output data-part="correlation">${w.correlation}</output></p></div></div>`;
 }
