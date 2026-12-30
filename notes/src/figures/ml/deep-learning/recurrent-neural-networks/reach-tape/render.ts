@@ -43,7 +43,7 @@ export function chart(v: View): string {
 }
 
 export function readout(v: View): string {
-  if (v.vanilla.length < 2) return "Type a few letters more.";
+  if (v.vanilla.length < 2) return "The networks need more than one letter.";
   const k = Math.min(BACK, v.vanilla.length - 1);
   const at = (s: number[]) => share(s[s.length - 1 - k]);
   return `Left ${k === 1 ? "1 letter" : `${k} letters`} back: <b class="rt-tanh">${at(v.vanilla)}</b> in the <span class="rt-tanh">tanh network</span>, <b class="rt-lstm">${at(v.lstm)}</b> in the <span class="rt-lstm">LSTM</span>.`;

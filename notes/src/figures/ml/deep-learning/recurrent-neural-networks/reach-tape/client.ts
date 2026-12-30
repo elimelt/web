@@ -27,7 +27,7 @@ define("reach-tape", (root) => {
     const of = (net: "vanilla" | "lstm") => (end < 0 ? [] : sensitivity(nets![net], ids, end).ratio);
     const view = { text: kept, vanilla: of("vanilla"), lstm: of("lstm") };
     part(root, "chart").innerHTML = chart(view);
-    note.innerHTML = readout(view) + (dropped ? " Letters that the networks never saw in training are left out." : "");
+    note.innerHTML = readout(view) + (dropped ? " Characters that are not in the training text are left out." : "");
   });
   const wake = () => {
     if (nets) return draw();

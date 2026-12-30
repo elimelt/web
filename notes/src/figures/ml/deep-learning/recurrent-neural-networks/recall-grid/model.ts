@@ -23,10 +23,3 @@ export function percent(v: number): string {
   if (v >= 0.00095) return `${(v * 100).toFixed(1)}%`;
   return `10⁻${[...String(Math.round(-Math.log10(v)))].map((c) => SUP[Number(c)]).join("")}`;
 }
-
-/** How many cells the reader called right. */
-export function score(runs: Runs, marked: Set<string>): number {
-  let right = 0;
-  for (const b of BIASES) for (const n of DISTANCES) right += Number(learned(runs[b][n]) === marked.has(`${b}-${n}`));
-  return right;
-}
