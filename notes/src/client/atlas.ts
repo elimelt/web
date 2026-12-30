@@ -57,7 +57,7 @@ export function atlas(map: NotesMap, Path: typeof Path2D = Path2D): Atlas {
   };
   const centre = regions.map((_, r) => {
     const own = places.filter((p) => p.region === r);
-    return { x: own.reduce((s, p) => s + p.x, 0) / own.length, y: own.reduce((s, p) => s + p.y, 0) / own.length };
+    return { x: own.reduce((s, p) => s + p.x, 0) / own.length, y: own.reduce((s, p) => s + p.y, 0) / own.length, foot: Math.max(...own.map((p) => p.y)) };
   });
   const within = regions.map(() => new Path());
   const between = new Path();
@@ -201,11 +201,8 @@ export function atlas(map: NotesMap, Path: typeof Path2D = Path2D): Atlas {
       regions.map((r, i) => ({ r, i })).sort((a, b) => b.r.size - a.r.size).forEach(({ r, i }) => {
         const px = Math.max(11, Math.round((10.5 + Math.sqrt(r.size) * 1.45) * Math.min(1.35, Math.max(0.7, 0.5 + 0.62 * k)) * 2) / 2);
         const font = `italic 400 ${px}px ${t.serif}`;
-        // On the border above the region, where it breaks the line.
-        ctx.font = font;
-        const half = ctx.measureText(r.name).width / 2 + 6, cx = r.x * k + x;
-        const seen = cx > 0 && cx < s.width;
-        write([r.name], seen ? Math.min(s.width - half, Math.max(half, cx)) : cx, (r.y - 33) * k + y - px * 0.6, px, font, t.ink, far * live[i], 5.5);
+        // On the border above the region, where it breaks the line, or else on the one below.
+        for (const edge of [r.y - 33, centre[i].foot + 33]) if (write([r.name], seen ? Math.min(s.width - half, Math.max(half, cx)) : cx, edge * k + y - px * 0.6, px, font, t.ink, far * live[i], 5.5)) break;
       });
     }
     const close = Math.max(0, Math.min(1, (k - 1.25) / 0.35));
