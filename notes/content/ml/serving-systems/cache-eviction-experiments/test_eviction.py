@@ -5,13 +5,13 @@
 (1) LRU by replay equals LRU by stack distance, on a whole trace. (2) The best
 possible rule equals an exhaustive search on small made-up traces. (3) The
 cache the note prints reuses exactly what the replay does, rule by rule, on
-random prompts.
+random prompts. (4) Fading counts equal a cache that keeps every use's time.
 """
 import itertools, os, sys
 from functools import lru_cache
 import numpy as np
-from replay import GIVEN, HELD, LFU, PROTECT, Trace, blocks_in, next_use, replay
-from evicting_cache import EvictingCache, asked, counted, protected, recent
+from replay import FADE, GIVEN, HELD, LFU, Trace, blocks_in, next_use, replay
+from evicting_cache import EvictingCache, asked, counted, recent
 from measure_traces import hit_blocks, lru_distances
 
 
@@ -70,7 +70,7 @@ def check_listing():
     """Prompts are blocks of two tokens; the model only has to return something per token."""
     model = lambda tokens, past: (None, [0] * len(tokens))
     rng = np.random.default_rng(1)
-    for name, score, rule in (("recent", recent, GIVEN), ("counted", counted, LFU), ("protected", protected, PROTECT), ("asked", asked, HELD)):
+    for name, score, rule in (("recent", recent, GIVEN), ("counted", counted, LFU), ("asked", asked, HELD)):
         total = 0
         for _ in range(60):
             prompts, flat, start, n = small(rng, 60, 3, 5)
@@ -83,6 +83,29 @@ def check_listing():
             assert got == want.tolist(), (name, got, want)
             total += sum(got)
         print(f"listing, {name}: 60 traces, {total} blocks reused, same as the replay")
+
+
+def check_fade():
+    """Adds up 0.5 ** (age / half) over the uses of a block since it came in."""
+    rng, half, total = np.random.default_rng(2), 7.0, 0
+    for _ in range(200):
+        _, flat, start, n = small(rng, 60, 3, 5)
+        cap, req = int(rng.integers(3, 12)), clock(flat, start)[0]
+        t = np.cumsum(rng.exponential(3, 60))
+        cache, clk, got = {}, 0, []
+        for r in range(60):
+            mine = flat[start[r]:start[r + 1]].tolist()
+            got.append(next((i for i, x in enumerate(mine) if x not in cache), len(mine)))
+            for x in reversed(mine):
+                clk += 1
+                cache[x] = (cache.get(x, ([],))[0] + [t[r]], clk)
+            weight = lambda x: (round(sum(0.5 ** ((t[r] - u) / half) for u in cache[x][0]), 9), cache[x][1])
+            while len(cache) > cap:
+                del cache[min(cache, key=weight)]
+        want = replay(flat, start, np.diff(start) + 1, 1, n, cap, FADE, t[req], -1, half)[0]
+        assert got == want.tolist()
+        total += sum(got)
+    print(f"fading counts: 200 traces, {total} blocks reused, same as adding up every use")
 
 
 def check_lru():
@@ -98,5 +121,6 @@ def check_lru():
 if __name__ == "__main__":
     check_best()
     check_listing()
+    check_fade()
     if "quick" not in sys.argv:
         check_lru()

@@ -3,7 +3,7 @@
 
 import data from "./data.json" with { type: "json" };
 
-/** What a yes does: rank above all unmarked text, or count as a use five minutes from now. */
+/** What a yes does: rank above all text marked no, or make the text count as five minutes younger. */
 export type Kind = "ranks" | "lapses";
 export const SIZES = data.gib;
 export const LRU = data.lru;
@@ -18,6 +18,15 @@ export const told = (kind: Kind, i: number): number[] => TABLE[kind][String(LEVE
 /** Points gained over LRU, rounded as the page prints them. */
 export const gain = (kind: Kind, i: number): number[] => told(kind, i).map((x, k) => Math.round(100 * (x - LRU[k])));
 
+/** The error rate, in percent, from which plain LRU reuses as much: linear between the replayed levels. */
+export function breakEven(kind: Kind, k: number): number | null {
+  for (let i = 1; i < LEVELS.length; i++) {
+    const [a, b] = [told(kind, i - 1)[k] - LRU[k], told(kind, i)[k] - LRU[k]];
+    if (a > 0 && b <= 0) return LEVELS[i - 1] + ((LEVELS[i] - LEVELS[i - 1]) * a) / (a - b);
+  }
+  return null;
+}
+
 export interface State {
   kind: Kind;
   step: number;
@@ -29,4 +38,4 @@ export function parse(state: string): State {
   if (step < 0 || !(kind in TABLE)) throw new Error(`no such hint: ${state}`);
   return { kind, step };
 }
-export const START: State = parse("ranks 20");
+export const START: State = parse("ranks 0");

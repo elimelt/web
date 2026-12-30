@@ -36,7 +36,7 @@ export function chartSvg({ kind, step }: State): string {
 
 export function gainsHtml({ kind, step }: State): string {
   return gain(kind, step)
-    .map((g, k) => `<span class="${g > 0 ? "hd-up" : g < 0 ? "hd-down" : ""}">${g > 0 ? "+" : g < 0 ? "−" : ""}${Math.abs(g)}</span>`)
+    .map((g) => `<span class="${g > 0 ? "hd-up" : g < 0 ? "hd-down" : ""}">${g > 0 ? "+" : g < 0 ? "−" : ""}${Math.abs(g)}</span>`)
     .join("");
 }
 
@@ -46,12 +46,12 @@ export function render(): string {
   const { kind, step } = START;
   const radio = (k: Kind, words: string) => `<label><input type="radio" name="hint-kind" value="${k}"${k === kind ? " checked" : ""} disabled> ${words}</label>`;
   return `<fieldset class="hd-controls"><legend>Text marked “yes”</legend>
-<div class="hd-kinds">${radio("ranks", "stays until nothing else is left")}${radio("lapses", "counts as used five minutes later")}</div>
+<div class="hd-kinds">${radio("ranks", "stays until nothing else is left")}${radio("lapses", "counts as five minutes younger")}</div>
 <label class="hd-slider"><span>The mark is <output name="level">${say(step)}</output></span><input type="range" name="step" min="0" max="${LEVELS.length - 1}" step="1" value="${step}" aria-label="How often the mark is wrong" aria-valuetext="${say(step)}" disabled></label></fieldset>
 <div class="hd-plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-part="chart" role="img" aria-label="Share of prompt tokens reused against memory, for LRU, for LRU with marks and for the best possible rule">${chartSvg(START)}</svg>
 ${[0.2, 0.4, 0.6].map((s) => `<small class="hd-tick" style="top:${labelTop(s)}">${s * 100}%${s === 0.6 ? " of tokens reused" : ""}</small>`).join("")}
-<span class="hd-name hd-name-best" style="left:${((x(2) / W) * 100).toFixed(1)}%;top:${labelTop(BEST[2])}">best possible</span><span class="hd-name hd-name-lru" style="left:${((x(3) / W) * 100).toFixed(1)}%;top:${labelTop(LRU[3])}">LRU</span></div>
-<div class="hd-axis" aria-hidden="true">${SIZES.map((g) => `<small>${memory(g)}</small>`).join("")}</div>
+<p class="hd-key"><span class="hd-key-best">best possible</span><span class="hd-key-told">LRU with marks</span><span class="hd-key-lru">LRU alone</span></p></div>
+<div class="hd-axis" aria-hidden="true">${SIZES.map((g) => `<span>${memory(g).replace(" ", " <i>")}</i></span>`).join("")}</div>
 <div class="hd-gains" data-part="gains" role="img" aria-label="Points gained over LRU at each size">${gainsHtml(START)}</div>
-<p class="hd-foot">Points gained or lost against <span class="hd-key-lru">LRU</span> by <span class="hd-key-told">LRU with marks</span>. Chat trace, second hour.</p>`;
+<p class="hd-foot">Points that the marks gain or lose against LRU alone, by size of the memory. Chat trace.</p>`;
 }

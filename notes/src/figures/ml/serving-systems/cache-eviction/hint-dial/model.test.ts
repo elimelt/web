@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BEST, LEVELS, LRU, SIZES, gain, parse, told } from "./model.ts";
+import { BEST, LEVELS, LRU, SIZES, breakEven, gain, parse, told } from "./model.ts";
 import { areas, render } from "./render.ts";
 
 const KINDS = ["ranks", "lapses"] as const;
@@ -33,4 +33,10 @@ test("a state the text can name", () => {
 
 test("a mark that lapses never costs a point when one request in five is marked wrong", () => {
   gain("lapses", LEVELS.indexOf(20)).forEach((g, k) => assert.ok(g >= 0, `${SIZES[k]} GiB: ${g}`));
+});
+
+test("where the marks stop paying, as the text rounds it", () => {
+  const near = (kind: "ranks" | "lapses", gib: number) => Math.round(breakEven(kind, SIZES.indexOf(gib))! / 5) * 5;
+  assert.deepEqual([64, 256, 512].map((g) => near("ranks", g)), [30, 20, 15]);
+  assert.deepEqual([64, 256, 512].map((g) => near("lapses", g)), [30, 35, 40]);
 });

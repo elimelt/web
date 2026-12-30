@@ -7,13 +7,14 @@ half has filled the cache.
 """
 import json, os, sys, time
 import numpy as np
-from replay import FIFO, GIVEN, HELD, HERE, LFU, LFU_KEPT, NEVER, PROTECT, Trace
+from replay import FADE, FIFO, GIVEN, HELD, HERE, LFU, LFU_KEPT, NEVER, PROTECT, Trace
 
 FIGURE = os.path.join(HERE, "../../../../src/figures/ml/serving-systems/cache-eviction/hint-dial/data.json")
 SIZES = [32, 64, 128, 256, 512, 1024, 2048, 4096]  # GiB
 WRONG = [0, 5, 10, 15, 20, 25, 30, 40, 50]  # percent of requests
 FACTOR = [1, 2, 3, 10]
 LAPSE = 300  # seconds
+HALF = 300.0  # seconds in which a fading count halves
 LIFT = 1e13  # puts a class of blocks above every clock value
 
 
@@ -24,6 +25,10 @@ def rules():
         res = out[name] = {"gib": sizes}
         for label, rule, given in (("lru", GIVEN, None), ("lfu", LFU, None), ("lfu, counts kept", LFU_KEPT, None), ("protect", PROTECT, None), ("fifo", FIFO, None), ("best", GIVEN, t.best)):
             res[label] = [round(t.share(g, rule, given), 4) for g in sizes]
+            print(name, label, res[label], flush=True)
+        for half in (60.0, HALF, 1200.0):
+            label = f"count, halved every {half:.0f} s"
+            res[label] = [round(t.share(g, FADE, half=half), 4) for g in sizes]
             print(name, label, res[label], flush=True)
         # The order inside a prompt: beginning dropped first, or any order.
         rng = np.random.default_rng(0)
@@ -104,11 +109,22 @@ def why():
         upto = t.st[at + 1]
         last[t.b[:upto]] = np.arange(upto)
         for gib in (64, 256):
-            for label, rule in (("lru", GIVEN), ("lfu", LFU), ("protect", PROTECT)):
+            for label, rule in (("lru", GIVEN), ("lfu", LFU)):
                 snap = t.run(gib, rule, watch=at)[2].astype(bool)
                 i = last[snap]
                 idle = t.t[at] - t.t[t.req[i]]
                 res[f"{label} {gib}"] = dict(never_again=float((~t.back[i]).mean()), idle_over_10_min=float((idle > 600).mean()), median_idle_s=float(np.median(idle)))
+        # What counting does to a cache as time goes by, and how long LRU keeps text in each size.
+        held = {}
+        for minutes in (10, 20, 30, 45, 60, 90, 120):
+            r = min(int(np.searchsorted(t.t, 60 * minutes)), len(t.t) - 1)
+            n = t.run(256, LFU, watch=r)[2]
+            n = n[n > 0]
+            held[minutes] = dict(blocks=len(n), used_once=float((n == 1).mean()), used_twice=float((n == 2).mean()), median_uses=float(np.median(n)))
+        res["counting, 256 GiB: held after m minutes"] = held
+        res["lru keeps text for, seconds"] = {g: float((t.t[at] - t.t[t.req[last[t.run(g, watch=at)[2] > 0]]]).max()) for g in SIZES}
+        res["prompts per second"] = float(len(t.t) / end)
+        res["tokens per second"] = float(t.inp.sum() / end)
         # How LRU's memory is spent: until a hit, until a drop that comes too soon, or on text that never returns.
         for gib in (64, 256, 512):
             gone = t.run(gib)[1]
@@ -143,6 +159,8 @@ def why():
             res["median gap s"] = float(np.median(gap[np.isfinite(gap)]))
             res["silent for m minutes: writes in the next 5"] = {m: float(((g > 60 * m) & (g <= 60 * m + 300)).sum() / (g > 60 * m).sum()) for m in (0, 1, 2, 5, 10, 20, 30)}
             turn = t.tr["turn"][early]
+            first = np.array([t.b[a + 44] if b - a >= 45 else -1 for a, b in zip(t.st[:-1], t.st[1:])])[t.tr["turn"] == 1]
+            res["first prompts that share their first 720 tokens"] = float(np.bincount(first[first >= 0]).max() / len(first))
             res["by turn: continued within an hour"] = {str(k): [int(m.sum()), float((g[m] <= 3600).mean())] for k, m in ((1, turn == 1), (2, turn == 2), (3, turn == 3), ("4+", turn >= 4), ("10+", turn >= 10))}
         print(name, json.dumps(res, indent=1), flush=True)
     return out

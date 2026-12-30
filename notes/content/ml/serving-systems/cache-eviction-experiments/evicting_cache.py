@@ -7,7 +7,8 @@ class EvictingCache(PrefixCache):
     def __init__(self, size, room, score):
         super().__init__(size)
         self.room, self.score = room, score
-        self.facts = {}  # name -> what we know
+        # What is known about each block, by name.
+        self.facts = {}
 
     def prefill(self, model, tokens, now, hold=0):
         result = super().prefill(model, tokens)
@@ -18,6 +19,7 @@ class EvictingCache(PrefixCache):
             b.last = now
             b.held = max(b.held, now + hold)
         while len(self.kv) > self.room:
+            # A server keeps a queue instead of scanning.
             low = min(self.kv, key=self.rank)
             del self.kv[low], self.facts[low]
         return result
@@ -29,5 +31,4 @@ class EvictingCache(PrefixCache):
 # The block with the lowest score goes first.
 recent = lambda b: (b.last, -b.depth)
 counted = lambda b: (b.uses, b.last, -b.depth)
-protected = lambda b: (b.uses > 2, b.last, -b.depth)
 asked = lambda b: (b.held, -b.depth)

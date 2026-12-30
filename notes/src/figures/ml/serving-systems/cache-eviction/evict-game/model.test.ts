@@ -38,4 +38,5 @@ test("a drop that isn't on offer changes nothing", () => assert.deepEqual(board(
 test("the first board offers a choice", () => {
   assert.ok(board([]).choices.length > 1);
   assert.match(render(), /Drop one/);
+  assert.match(render(), /11 more prompts to come/);
 });

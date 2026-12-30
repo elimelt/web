@@ -34,80 +34,83 @@ sources:
     type: docs
 ---
 
-The cache is full and a new prompt needs room. One of the conversations in memory has to go, and all you know about each is when it last said something, how long it is and how often it has come back. Pick one.
+The cache is full and a new prompt needs room. One of the conversations in memory has to go. You know how long each one is and when it last wrote. Pick one.
 
 <EvictGame id="game" />
 
-These are real requests to a chat service, sent within fifteen minutes. When a conversation's next message arrives and the rest is still in memory, only the new part [has to be read](/ml/serving-systems/prefix-caching). If it was dropped, all of it is read again.
+These are real requests to a chat service, sent within fifteen minutes. The memory holds the [keys and values](/ml/serving-systems/prefix-caching) that the model computed while reading each prompt. When a conversation writes again and they are still there, only the new part has to be read. If they were dropped, all of it is read again.<Side>A server can also move them to slower memory or a disk.</Side>
 
-Most servers drop <Try on="game" do="silent">whichever has been silent longest</Try>. The rule is called LRU, for least recently used, and here it drops B's 5 thousand tokens eight seconds before B writes again. It reuses 2 thousand tokens where <Try on="game" do="best">someone who knew the future</Try> could have reused 8.
+Most servers drop <Try on="game" do="silent">whichever has been silent longest</Try>. The rule is called LRU, for least recently used. Here it drops A and then B, whose 5 thousand tokens were wanted again eight seconds later. It reuses 2 thousand tokens, where <Try on="game" do="best">someone who knew the future</Try> could have had 8.
 
-I picked this quarter of an hour for that gap. Over 169 random ones LRU averages 7.3 thousand and the best possible game 8.2, and in more than half of them nobody could have beaten LRU.
+I picked this quarter of an hour because LRU does badly in it. In more than half of the random ones I tried, nobody could have beaten it.
 
 ## What you'd have needed to know
 
-The best rule there is drops the text whose next use is [furthest in the future](/systems/operating-systems/memory/page-faults). No server can run it, but on a recorded trace it shows what is left to gain. On two hours of this chat traffic and 64 GiB of memory it reuses 44% of all prompt tokens, and LRU 17%. With four times the memory LRU still only gets to 40%.
+The best rule there is drops the text whose next use is [furthest in the future](/systems/operating-systems/memory/page-faults). No server can run it, but on a recorded trace it shows what is left to gain. With all of the service's traffic in one cache of 64 GiB, it reuses 44% of the prompt tokens, and LRU 17%. In 256 GiB LRU still only gets to 40%.
 
-Now suppose the server is told one thing about the future. Every piece of text in a prompt comes marked “yes” or “no”: will it be used again? Text marked “no” is dropped first, and LRU decides the rest. How often may the marks be wrong before you'd do better to ignore them?
+How far a size goes depends on the traffic. At six prompts a second, LRU keeps text for 43 seconds after its last use in 64 GiB, three minutes in 256 GiB and 44 minutes in 2 TiB.
+
+Suppose the server is told one thing about the future. Every piece of text in a prompt comes marked “yes” or “no”: will it be used again? Text marked “no” is dropped first, and LRU decides the rest. Make the marks less reliable until they do harm.
 
 <HintDial id="hint" />
 
-<Try on="hint" do="ranks 0">Marks that are always right</Try> lift 17% to 27% in 64 GiB, and from 512 GiB they are as good as knowing everything. <Try on="hint" do="ranks 20">Wrong for one request in five</Try>, they gain 3 points in 64 GiB, nothing in 256, and lose 5 in 512. By 2 TiB no rule matters, because almost nothing has to be dropped before its next use.
+<Try on="hint" do="ranks 0">Marks that are always right</Try> lift 17% to 27% in 64 GiB, and from 512 GiB they are as good as knowing everything. In 64 GiB they may be wrong for 30% of requests before plain LRU does better. In 256 GiB the limit is 20%, and in 512 it is 15%. In 2 TiB LRU alone comes within a point of the best rule.
 
-The loss comes from two mistakes that feed each other. Text wrongly marked “yes” is never used again, and it stays as long as anything marked “no” is there to be dropped instead. As it piles up, there is no room left where text wrongly marked “no” could wait until its next use. In 512 GiB either mistake alone costs 2 or 3 points. Together they cost 15.
+The harm comes from two mistakes that feed each other. Text wrongly marked “yes” is never used again, and it stays as long as anything marked “no” is there to be dropped instead. As it piles up, there is no room left where text wrongly marked “no” could wait until its next use. In 512 GiB, marks that are <Try on="hint" do="ranks 20">wrong for one request in five</Try> reuse 46% instead of 61%. With only one of these mistakes they would reuse 58 or 59%.
 
-So let the “yes” wear off. If it <Try on="hint" do="lapses 20">only counts as a use five minutes from now</Try>, text that nobody comes back for grows old like any other. The same faulty marks now gain 5 points in 256 GiB and 2 in 512. The price is paid <Try on="hint" do="lapses 0">when the marks are right</Try>: 51% in 256 GiB, instead of 56%.
+A “yes” that wears off does less harm. Let it make the text <Try on="hint" do="lapses 20">five minutes younger</Try> than it is: LRU then keeps it five minutes longer than it would have, and no more. The same faulty marks now gain 5 points in 256 GiB and 2 in 512. The price is paid <Try on="hint" do="lapses 0">when the marks are right</Try>, with 51% in 256 GiB instead of 56%.
 
-In little memory, whether matters less than when. There isn't room for everyone who will write again, and a “yes” doesn't say who will be first. Knowing the time of the next use, off by a factor of three or more for a third of the requests, reuses 37% in 64 GiB. Perfect marks reuse 27%.
+Even a correct “yes” doesn't say who will be back first, and 64 GiB can't hold everyone who will. Give each of these correct marks a rough time too, off by a factor of three or more for a third of the requests, and the share rises from 27% to 37%.
 
-## Counting works for templates
+## What the past can tell
 
-A server that is told nothing has to judge by the past, and LRU looks at one fact of it. Other rules look at more. One counts how often each block of tokens was used and drops the least used. Another protects every block that was used three times, until nothing else is left. SGLang offers both.
-
-Before you read on: would they do better on chat, or on calls that programs make to an API?
+Without marks, a server has to judge by the past, and LRU looks at one fact of it. Another rule counts how often each block of 16 tokens was used and drops the least used.<Side>SGLang offers this as `lfu`. Its `slru`, which protects every block used at least twice, gave the same shares here to a tenth of a point.</Side> Would you use it for chat, or for calls that programs make to an API?
 
 | Share reused | Chat, 64 GiB | Chat, 256 GiB | API, 64 GiB | API, 256 GiB |
 | --- | --- | --- | --- | --- |
 | LRU | 17% | 40% | 44% | 50% |
 | Count uses | 14% | 15% | 47% | 52% |
-| Count, and remember after a drop | 18% | 24% | 51% | 53% |
-| Protect after three uses | 15% | 18% | 49% | 52% |
+| Count, halved every five minutes | 19% | 38% | 49% | 51% |
 | Best possible | 44% | 59% | 53% | 54% |
 
 Programs fill in templates. In the API trace, a block that was used once has a 3% chance of being used again within half an hour, and one that was used twice has 51%. The second use shows that it belongs to a template, and a template will be back.
 
-In chat the same step goes from 46% to 51%. Each conversation is new text, and a count mostly says how long it has gone on. When the person leaves, the count stays. An hour and a half into the trace, the counting rule has 256 GiB full of conversations that were once busy: 93% of it hasn't been used for ten minutes, and 96% never is again.
+In chat the same step goes from 46% to 51%, because a second use only means that one person answered once. Yet the counting rule drops every block used once before it touches any that was used twice. Those pile up: after half an hour they leave 15% of 256 GiB to newcomers, and after an hour and a half 6%. By then 93% of the memory hasn't been touched for ten minutes, and most new conversations are dropped before their second message.
 
-What does change when a person leaves is the silence. Just after a prompt, the chance that the conversation continues in the next five minutes is 34%. After five minutes without a word it is 8%, and after ten it is 3%. LRU ranks by exactly that.
+A count can wear off too. Halved every five minutes, it lets a finished conversation sink below a new one. Chat is then back to about what LRU reuses, and the API still gains.
 
-This is why cleverer rules gain so little. [Liu and others](https://arxiv.org/abs/2609.28870) replayed 14 of them on production traces and found LRU hard to beat, and the best possible rule still well ahead. [The authors of these traces](https://arxiv.org/abs/2506.02634) fitted a curve to how soon each kind of request comes back, for a hit rate 1.5 to 3.9% higher than the best rule they compared it with.
+Counting gets no further on chat, because how often somebody has written says less than how long they have been silent. Just after a prompt, the chance that the conversation continues in the next five minutes is 34%. After five minutes without a word it is 8%, and after ten it is 3%. LRU ranks by exactly that.
+
+[Liu and others](https://arxiv.org/abs/2609.28870) replayed 14 rules on other production traces and also found LRU hard to beat. On this API trace, in 24 GiB, the rules quickest to drop newcomers reused 49% and it 40%.
 
 ## Telling the server
 
-If the past of a chat says so little, somebody has to speak about its future. Often a program can: it knows that a conversation was deleted, that a job has sent its last prompt, or that an agent is waiting for a tool and will be back. For coding agents, [CacheWise](https://arxiv.org/abs/2606.16824) guesses the return from the tool that was called.
+A program often knows what no count can show: that a job has sent its last prompt, or that an agent is waiting for a tool and will be back. For coding agents, [CacheWise](https://arxiv.org/abs/2606.16824) guesses the return from the tool that was called.
 
-Here is a cache that listens. Each rule is one line, the score of a block, and the lowest goes first. With the last rule, the sender may ask for <Try on="code" do="19">some seconds on top</Try>.
+Here is a cache that listens. Each rule is one line that scores a block. With the last rule, the sender of a prompt may <Try on="code" do="20">ask for some seconds on top</Try>: 300 for the agent that waits, none for the job that is done.
 
 <Listing id="code" file="cache-eviction-experiments/evicting_cache.py" name="evicting_cache.py, on top of the cache of the prefix caching note" />
 
-<Try on="code" do="19">The `max`</Try> is there because conversations share text. A third of these chats open with the same 720 tokens, and without it one person's “no” would undo another's “yes”. A program that speaks only for its own conversation, and is right, then gets 25% in 64 GiB. That is close to the 27% of marks on every piece of text, and without the `max` it is 19%.<Side>Every score ends with the depth, so that the end of a prompt goes before its beginning, which it can't be used without. For LRU it hardly matters. Dropping beginnings first costs it 0.1 points in 100 at most, because a prompt's blocks are all equally old and soon all gone.</Side>
+<Try on="code" do="20">The `max`</Try> is there because conversations share text. A third of these chats open with the same 720 tokens, and without it a prompt that asks for nothing would take back the seconds that another asked for. If every conversation that will go on asks for five minutes, 64 GiB reuse 25%, close to the 27% of perfect marks on every piece. Without the `max` it is 19%. In 256 GiB it no longer helps: 49% with it, 50% without.<Side>Every score ends with the depth, so that the end of a prompt goes before its beginning, which it can't be used without. LRU loses at most 0.1 points here when beginnings go first.</Side>
 
-Real servers go part of the way. vLLM has no field for it. SGLang can rank by [a priority sent with the request](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/evict_policy.py), and shared text keeps the highest it was given, but for good. TensorRT-LLM takes [a priority and a duration](https://developer.nvidia.com/blog/introducing-new-kv-cache-reuse-optimizations-in-nvidia-tensorrt-llm/), after which it lapses.
+vLLM 0.35 takes no such request: it has only LRU. SGLang can rank by [a priority sent with the request](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/evict_policy.py), which shared text then keeps for good. TensorRT-LLM takes [a priority and a duration](https://developer.nvidia.com/blog/introducing-new-kv-cache-reuse-optimizations-in-nvidia-tensorrt-llm/), after which the priority lapses.
 
-A company that sells an API has another problem: every customer would ask to be kept. So the request has a price. With [Anthropic's](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), text stays for five minutes after its last use, or for an hour if you pay 2 times the input price to store it instead of 1.25. Reading it back costs a tenth or less, the same for both.
+Customers of an API would all ask to be kept, so asking has a price. With [Anthropic's](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), text stays for five minutes after its last use, or for an hour if you pay 2 times the input price to store it instead of 1.25. Reading it back costs a tenth or less either way.
 
-For chat, the hour sounds right. On this trace it reuses 61% of the tokens and five minutes reuse 47%. The hour still costs more: 83, against 70, where the same prompts without a cache cost 100.<Side>The hour costs 0.75 more for each block stored. It saves a second write, 1.25 less a read at 0.1, each time text comes back after more than five minutes. That pays from 65 returns for every 100 blocks stored, and here there are 36. This stores every full block and ignores the API's minimum length.</Side> Most of what it stores isn't wanted again after a long pause. It pays for the prompts whose sender knows that they'll be back late.
+On the chat trace the hour reuses 61% of the tokens and five minutes reuse 47%, yet its bill is higher: 83 against 70, where the same prompts without a cache cost 100. Most of what is stored isn't wanted again after a long pause. The hour is for text whose sender knows that they'll be back late, and one prompt can use both.
 
 <details>
 <summary>How this was measured</summary>
 
-**The traffic** is the chat and API traces of [Qwen-Bailian](https://github.com/alibaba-edu/qwen-bailian-usagetraces-anon), read as in the [prefix caching note](/ml/serving-systems/prefix-caching): two hours each, blocks of 16 tokens, 128 KiB of K,V per token as in Llama-3-8B. Shares are of prompt tokens in the second hour. One cache serves all requests, answers aren't stored, and a block may be dropped while a request is using it.
+**The traffic** is the chat and API traces of [Qwen-Bailian](https://github.com/alibaba-edu/qwen-bailian-usagetraces-anon): two hours each, 128 KiB of K,V per token as in Llama-3-8B. Shares and prices are for the second hour. One cache serves all requests, answers aren't stored, and a block may be dropped while a request is using it.
 
-**The marks** in the figure are true for each block and wrong for whole requests, picked at random. The curves are averages of two draws. Five minutes did best of the times tried. In 256 GiB, with 20% wrong, it gains 4.7 points, against 1.5 for one minute, 2.0 for ten and 0.4 for twenty.
+**The marks** are true for each block and wrong for whole requests, picked at random. Each curve is the average of two draws, and the limits in the text are read off between the curves. With 20% wrong, the best time for a “yes” to last was one minute in 64 GiB, five in 128 and 256, ten in 512 and twenty in 1 TiB.
 
-**The game** rounds sizes to thousands of tokens and keeps or drops a conversation whole. The best score comes from trying every sequence of drops.
+**The fading count** in 256 GiB reuses 40% on chat and 50% on the API if it halves every minute, 27% and 52% if every twenty.
 
-**Not measured.** Nothing ran on a GPU, and the aim here is tokens reused. A server may want something else. Tokens deep in a prompt take longer to compute than early ones, and [a rule made for the slowest answers](https://arxiv.org/abs/2510.15152) first drops what the latency target can spare.
+**The game** rounds sizes to thousands of tokens and keeps or drops a conversation whole. The best score comes from trying every sequence of drops. 169 random ones were compared.
+
+**Not measured.** Nothing ran on a GPU. A server may care less about tokens reused than about computing time, or about [its slowest answers](https://arxiv.org/abs/2510.15152).
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/cache-eviction-experiments)
 

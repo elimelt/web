@@ -9,7 +9,7 @@ Replays of public request traces through a cache of fixed size, under different 
 | `measure.py` | `why`, `rules`, `hints` and `conversation`: every share in the note, into `results/`, and the data of the hint figure. |
 | `slices.py` | The game: random quarter hours, LRU against an exhaustive search. `write 1272` makes the figure's data. |
 | `lifetimes.py` | What a five minute and a one hour lifetime would cost at an API's prices. |
-| `test_eviction.py` | LRU against stack distances, the best rule against exhaustive search, the printed cache against the replay. |
+| `test_eviction.py` | LRU against stack distances, the best rule against exhaustive search, the printed cache and the fading counts against slow references. |
 
 ```sh
 pip install numpy numba
@@ -23,4 +23,4 @@ python3 lifetimes.py
 
 The traces are read by `../prefix-caching-experiments/traces.py`, which checks their SHA-256. Everything together takes about ten minutes on one core and 1.5 GB of memory.
 
-Run on 29 December 2026 on a cloud VM with 4 CPUs, Python 3.13.18, NumPy 2.5.5, Numba 0.68.1.
+Run on 29 and 30 December 2026 on a cloud VM with 4 CPUs, Python 3.13.18, NumPy 2.5.5, Numba 0.68.1.

@@ -5,7 +5,7 @@ full, the block with the lowest score goes. A request's blocks are scored from
 its last to its first, so on a tie the end of a prompt goes before its
 beginning. A hit is the leading run of a prompt's blocks that are present.
 """
-import json, os, pickle, sys
+import json, math, os, pickle, sys
 import numpy as np
 from numba import njit
 
@@ -15,7 +15,7 @@ from traces import TRACES, load, path  # noqa: E402
 
 KIB_PER_TOKEN = 128  # Llama-3-8B, BF16, as in the prefix caching note
 NEVER = 1 << 60
-GIVEN, LFU, LFU_KEPT, PROTECT, FIFO, HELD = range(6)
+GIVEN, LFU, LFU_KEPT, PROTECT, FIFO, HELD, FADE = range(7)
 
 
 def blocks_in(gib, size):
@@ -93,16 +93,19 @@ def pop(hs, hb, n):
 
 
 @njit(cache=True)
-def replay(blocks, start, inp, size, distinct, cap, rule, given, watch):
+def replay(blocks, start, inp, size, distinct, cap, rule, given, watch, half=0.0):
     """Blocks reused by each request, when each access's stay ended by eviction
-    (request number, NEVER if it didn't), and the blocks present after request `watch`."""
+    (request number, NEVER if it didn't), and how often each
+    block had been used in its stay after request `watch` (0 if not present).
+    FADE takes the time of each access as `given` and halves a count every `half` seconds."""
     n = len(blocks)
     score = np.full(distinct, np.nan)
     present = np.zeros(distinct, np.uint8)
     uses = np.zeros(distinct, np.int64)
+    heat = np.zeros(distinct)  # log2 of the faded count, as if faded since time 0
     where = np.full(distinct, -1, np.int64)
     gone = np.full(n, NEVER, np.int64)
-    snap = np.zeros(distinct, np.uint8)
+    snap = np.zeros(distinct, np.int64)
     hs, hb, hn, live = np.empty(n + 1), np.empty(n + 1, np.int64), 0, 0
     clock = 0
     out = np.zeros(len(start) - 1, np.int64)
@@ -129,8 +132,12 @@ def replay(blocks, start, inp, size, distinct, cap, rule, given, watch):
                 s = given[i] if new else max(score[x], given[i])
             elif rule == LFU or rule == LFU_KEPT:
                 s = uses[x] * 1e12 + clock
-            elif rule == PROTECT:  # used three times: two hits, SGLang's default for slru
-                s = (1e14 if uses[x] >= 3 else 0.0) + clock
+            elif rule == PROTECT:  # SGLang's slru: its default of two counts the first use
+                s = (1e14 if uses[x] >= 2 else 0.0) + clock
+            elif rule == FADE:
+                now = given[i] / half
+                heat[x] = now if new else now + math.log2(1 + 2 ** (heat[x] - now))
+                s = heat[x] + clock * 1e-9
             else:
                 s = float(clock) if new else score[x]
             if new or s != score[x]:
@@ -143,7 +150,7 @@ def replay(blocks, start, inp, size, distinct, cap, rule, given, watch):
                 live -= 1
                 gone[where[x]] = r
         if r == watch:
-            snap[:] = present
+            snap[:] = present * uses
     return out, gone, snap
 
 
@@ -168,12 +175,12 @@ class Trace:
         self.gap = np.where(self.back, self.t[np.minimum(self.nx, len(self.t) - 1)] - now, np.inf)
         self.best = np.where(self.back, -self.nx * 8192.0 - self.off, -1e18 + self.clock)
 
-    def run(self, gib, rule=GIVEN, given=None, watch=-1):
-        given = self.clock if given is None else given
-        return replay(self.b, self.st, self.inp, self.size, self.distinct, blocks_in(gib, self.size), rule, given.astype(np.float64), watch)
+    def run(self, gib, rule=GIVEN, given=None, watch=-1, half=0.0):
+        given = self.t[self.req] if rule == FADE else self.clock if given is None else given
+        return replay(self.b, self.st, self.inp, self.size, self.distinct, blocks_in(gib, self.size), rule, given.astype(np.float64), watch, half)
 
-    def share(self, gib, rule=GIVEN, given=None):
-        return float(self.run(gib, rule, given)[0][self.warm].sum() * self.size / self.tokens)
+    def share(self, gib, rule=GIVEN, given=None, half=0.0):
+        return float(self.run(gib, rule, given, half=half)[0][self.warm].sum() * self.size / self.tokens)
 
     def continued(self):
         """Per request: does a later request name it as its parent, and how many seconds later?"""
