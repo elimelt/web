@@ -17,15 +17,20 @@ export const WIDTH = 346;
 export const HEIGHT = TOP + H + 34;
 const f = (v: number) => v.toFixed(1).replace(/\.0$/, "");
 
+/** Words where the line that one drags can run, `wide` units long, on paper so that it doesn't show between them. */
+const over = (x: number, y: number, wide: number, words: string): { back: string; text: string } => ({
+  back: `<rect class="cp-back" x="${f(x - 3)}" y="${f(y - 11)}" width="${wide + 6}" height="15"/>`,
+  text: `<text class="cp-ms" x="${f(x)}" y="${f(y)}">${words}</text>`,
+});
+
 export function plotHtml(rtt: number, proto: Proto, wait: number): string {
   const all = delays(rtt, proto).slice(FIRST, FIRST + SHOWN);
   const right = LEFT + SHOWN * STEP;
   const x = (i: number) => LEFT + (i + 0.5) * STEP;
   const ticks = [0, 100, 200, 300].map((ms) => `<path class="cp-tick" d="M${LEFT} ${f(y(ms))}H${f(right)}"/><text class="cp-ms" x="${LEFT - 5}" y="${f(y(ms) + 4)}" text-anchor="end">${ms}</text>`).join("");
-  const gone = all.map((d, i) => {
-    if (d !== null) return "";
-    return `<path class="cp-gone" d="M${f(x(i) - 4)} ${TOP + 2}l8 8m0 -8l-8 8"/><text class="cp-ms cp-over" x="${f(x(i) + 9)}" y="${TOP + 10}">never came</text>`;
-  }).join("");
+  const lost = all.flatMap((d, i) => (d === null ? [i] : []));
+  const gone = lost.map((i) => `<path class="cp-gone" d="M${f(x(i) - 4)} ${TOP + 2}l8 8m0 -8l-8 8"/>`).join("");
+  const words = lost.map((i) => over(x(i) + 9, TOP + 10, 63, "never came"));
   const marks = all.map((d, i) => {
     if (d === null) return "";
     return `<circle class="${heard(d, wait) ? "cp-heard" : "cp-late"}" cx="${f(x(i))}" cy="${f(y(d))}" r="3.4"/>`;
@@ -34,14 +39,14 @@ export function plotHtml(rtt: number, proto: Proto, wait: number): string {
   const held = all.flatMap((d, i) => (heldBack(rtt, proto, FIRST + i) ? [{ i, read: d!, came: arrivals(rtt, proto)[FIRST + i]! }] : []));
   const waits = held.map(({ i, read, came }) => `<path class="cp-held" d="M${f(x(i))} ${f(y(came))}V${f(y(read) + 3.4)}"/><circle class="cp-came" cx="${f(x(i))}" cy="${f(y(came))}" r="2"/>`).join("");
   // Beside the slope, two thirds of the way up, clear of every mark.
-  const label = held.length ? (() => {
+  if (held.length) {
     const [first, last] = [held[0], held.at(-1)!];
     const ms = last.read + (first.read - last.read) * 0.65;
     const at = first.i + (first.read - ms) / EVERY;
-    return `<text class="cp-ms cp-over" x="${f(x(at) + 10)}" y="${f(y(ms) + 1)}">arrived, but held back</text>`;
-  })() : "";
+    words.push(over(x(at) + 10, y(ms) + 1, 117, "arrived, but held back"));
+  }
   const strip = all.map((d, i) => `<rect class="${heard(d, wait) ? "cp-heard" : "cp-hole"}" x="${f(LEFT + i * STEP)}" y="${TOP + H + 18}" width="${f(STEP - 1)}" height="13"/>`).join("");
-  return `<svg class="cp-plot" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${aria(rtt, proto, wait)}">${ticks}<text class="cp-ms" x="${LEFT}" y="${TOP + H + 13}">what is heard</text>${waits}${marks}${strip}<path class="cp-wait" d="M${LEFT} ${f(y(wait))}H${f(right)}"/>${label}${gone}<path class="cp-grip" d="M${f(right)} ${f(y(wait))}l9 -6v12z"/></svg>`;
+  return `<svg class="cp-plot" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${aria(rtt, proto, wait)}">${ticks}<text class="cp-ms" x="${LEFT}" y="${TOP + H + 13}">what is heard</text>${waits}<path class="cp-wait" d="M${LEFT} ${f(y(wait))}H${f(right)}"/>${words.map((w) => w.back).join("")}${marks}${strip}${gone}${words.map((w) => w.text).join("")}<path class="cp-grip" d="M${f(right)} ${f(y(wait))}l9 -6v12z"/></svg>`;
 }
 
 function aria(rtt: number, proto: Proto, wait: number): string {
