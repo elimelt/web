@@ -11,7 +11,7 @@ const NAMES: Record<string, string> = {
   ml: "Machine learning", nlp: "NLP", math: "Mathematics", ebpf: "eBPF", java: "Java", software: "Software engineering",
   "os-and-virtualization": "OS and virtualization", "java-spring-boot": "Java Spring Boot",
 };
-const words = (seg: string): string => NAMES[seg] ?? seg.replace(/^\d+-/, "").replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
+const words = (seg: string): string => NAMES[seg] ?? seg.replace(/^\d+-/, "").replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()).replace(/\b(ml|gpu|cpu|llm|rtl|drf)\b/gi, (w) => w.toUpperCase());
 
 const at = (slug: string): Note | undefined => corpus().notes.find((n) => n.slug === slug);
 const path = (n: Note): string => n.slug.replace(/\/$/, "");

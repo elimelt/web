@@ -22,6 +22,12 @@ Files
                   timelines.json (the figure's data, one recorded step per
                   schedule). Also corrects torch 2.15's Schedule1F1B action
                   list, which numbers the last rank's forwards from 1.
+  rule.py         the pipeline as a rule (which job a free GPU prefers, how
+                  many microbatches it may hold): no torch, no timing.
+                  Writes rule.json, the reference for the figure's model.
+  split_linear.py a linear layer whose backward pass gives the input gradient
+                  at once and the weight gradient later; tested by
+                  test_split_linear.py (PyTorch 2.16.0).
   run_all.sh      reproduces everything; timed runs hold /tmp/dt-bench.lock.
   raw/            run-<schedule>-m<m>[-head<layout>].json, check-*.json,
                   split-cost.json and the logs.
