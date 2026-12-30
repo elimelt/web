@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: "A puzzle with eight letters and six words turns out to be an xor filter. Solving it shows how xor, binary fuse and ribbon filters are built, what cuckoo and quotient filters pay for being able to delete, and when each is smaller than a Bloom filter."
+description: "Xor, binary fuse, ribbon, cuckoo and quotient filters: how each is built, how many bits per key it needs at a given false positive rate, and which support insertion, deletion and merging."
 sources:
   - title: "Graf and Lemire (2020), Xor filters: faster and smaller than Bloom and cuckoo filters"
     url: https://doi.org/10.1145/3376122
@@ -45,128 +45,154 @@ sources:
     type: code
 ---
 
-Eight bits are enough to recognize the six words below, if some other words may pass for one of them. Each letter is a cell that holds 0 or 1, and each word uses the three cells it is spelled with. Press letters until every word has an odd or an even number of ones, whichever it asks for.
+A filter with false positive rate $\varepsilon$ and no false negatives needs at least $\log_2(1/\varepsilon)$ bits per key, if the keys come from a large universe ([Carter et al. 1978](https://doi.org/10.1145/800133.804332)). Each halving of the rate raises this minimum by one bit per key. A [[algorithms/probabilistic/bloom-filters|Bloom filter]] uses 1.44 times this minimum.
+
+For a large set, xor, binary fuse and ribbon filters use 1.23, 1.125 and 1.07 times the minimum. They are built from the complete set of keys and cannot take another key later. Cuckoo and quotient filters support insertion and deletion. At 95% and 90% full, they need 1.05 and 1.11 times the minimum, plus about 3 bits per key.
+
+A database uses such a filter to check whether a [[systems/databases/foundations/ch3-storage-and-retrieval|table file]] can hold a key before reading it. A negative answer is always right and saves the read. A false positive costs an unnecessary one.
+
+<span id="you-have-built-a-filter"></span>
+
+## Xor filters
+
+An [xor filter](https://doi.org/10.1145/3376122) is an array of cells. Hash functions give each key three cells and a *fingerprint* of a few bits. The cells are set so that the xor (⊕) of a key's three cells equals its fingerprint. A lookup checks whether this holds.
+
+In the example below, the keys are six words and the cells are eight letters, each holding one bit. A word's cells are its three letters, and its fingerprint is one bit of its hash. If that bit is 1, the word needs an odd number of ones among its letters, otherwise an even number.
+
+The setting shown satisfies all six words, as do three others of the 256. Press a letter to change it.
 
 <Letters id="puzzle" />
 
-Fixing one word often breaks another, because they share letters. Yet there is an order in which you never touch a finished word again.
+A word from the list always passes this test, and any other word passes about half the time. Each further fingerprint bit halves the error rate again and takes another layer of eight cells.
 
-## You have built a filter
-
-Each word asks for one bit of its own hash: odd if the bit is 1, even if it is 0. Once the letters are set, you can look a word up without having kept the list. Hash it, add up its letters, and compare.
-
-A word from the list always agrees. Any other word agrees by luck, about half the time. Even that would serve a database, which asks a filter whether a [[systems/databases/foundations/ch3-storage-and-retrieval|table file]] can hold a key before it reads the file. A no is certain and saves the read. A wrong yes costs one.
-
-To be wrong less often, solve the puzzle again with eight new cells and another bit of the hash. Here twenty words that were never on the list face four such layers, the first with the letters as you last solved them, or a solution of mine.
+The next figure tests twenty words that are not on the list against four layers. The first layer is the example above, with its last setting that satisfied all six words.
 
 <Strangers id="strangers" />
 
-Every layer lets through about half of what reaches it, and adds eight cells for six words, or 1.33 bits per word. No filter can halve its errors for less than one bit per key.<Side>For keys from a large universe, and at any error rate: [Carter et al. 1978](https://doi.org/10.1145/800133.804332).</Side> A design can only save on the third of a bit on top, the spare cells that made the puzzle solvable.
+Each layer uses eight cells for six keys, or 1.33 bits per key, where the minimum is 1. Other designs can save only on the spare cells.
 
-Adding up and keeping only odd or even is the operation xor, written ⊕, and this is an [xor filter](https://doi.org/10.1145/3376122). A real one picks a key's three cells by a hash instead of a spelling, one from each third of the array. It has eight or sixteen layers, so that each cell is a byte or two, and a key asks for that many bits at once. Those bits are the key's *fingerprint*.
+In a real xor filter, a hash picks one cell from each third of the array, and fingerprints and cells have eight or sixteen bits.
 
-## Start from the end
+<span id="start-from-the-end"></span>
 
-Only *oat* has an o. Whatever the other letters turn out to be, the o can put *oat* right afterwards, and no other word will notice. So cross *oat* out. Now *rut* is the only word with a t. Cross it out as well, and *rug* is alone with its r.
+## Construction by peeling
 
-Go on until every word is gone, then settle them in the opposite order. Here is the puzzle with its rows and columns in that order, to be set from left to right.
+Only *oat* contains an o. That letter can therefore be set last, to correct *oat* without affecting any other word, and *oat* can be removed from the list. With *oat* gone, *rut* is the only word with a t, and after its removal *rug* is the only one with an r.
+
+This removal is called **peeling**. When no word is left, the letters are set word by word in the opposite order, which is the order of the rows below.
 
 <Letters id="stairs" kind="stairs" />
 
-Each word brings one letter that no word above it uses, ringed here, and the rings run down like a staircase. Set b and n as you like, and every ringed letter then puts its own word right.
+The ringed letter in each row occurs in no row above it, so it can correct its own word. The letters b and n can have any value.
 
-A program does the same. It <Try on="code" do="10-19">crosses out any key that has a cell to itself</Try>, which may leave another key alone with one of its cells, and then <Try on="code" do="23-28">settles the keys in reverse</Try>.
+The program <Try on="code" do="10-19">removes any key that has a cell to itself</Try>, which may leave another key alone in one of its cells. It then <Try on="code" do="23-28">sets the cells key by key in reverse order</Try>.
 
 <Listing id="code" file="filter-experiments/xor_filter.py" name="xor_filter.py, tested on these words and on 10,000 keys" />
 
-An xor filter for a large set has 1.23 cells per key. With only a few fewer, crossing out nearly always ends at a knot of keys in which every cell is shared, and the program <Try on="code" do="20-21">gives up</Try>.
+An xor filter for a large set has 1.23 cells per key. With only slightly fewer, peeling nearly always stops at a group of keys in which every cell is shared, and the program <Try on="code" do="20-21">returns the keys that are left</Try>.
 
-## One word too many
+<span id="one-word-too-many"></span>
 
-Add *not* to the list, and there is nowhere to start.
+## Construction by Gaussian elimination
+
+If *not* is added to the list, every letter is in two words or more, and peeling cannot start. A setting still exists.
 
 <Letters id="knot" kind="not" />
 
-Every letter is now in two words or more. But add up *not* and *oat*: the o and the t occur twice, so they drop out, and n and a are left. Two odd words make an even sum, so n and a must hold the same value. And *ban*, which is b, n and a, is even, so b has to be 0.
+Adding the conditions of *not* and *oat* cancels o and t, which occur twice, and leaves n and a. Both words are odd, so their sum is even, and n and a must be equal. *Ban* is even, so b must be 0.
 
-That undoes the knot. Give a and n the same value, either one, and each word in turn, starting with *bag*, has a single letter left to settle it.
+With a and n set to the same value, each word in turn, starting with *bag*, has a single letter left to set.
 
-Not every knot comes undone. Put <Try on="knot" do="oar">*oar* in the place of *not*</Try>, and none of the 256 settings works. Add up *bag*, *gun*, *oat*, *rut* and *ban*, and the letters that don't drop out are o, a and r. Those five words have already decided that *oar* is even, and its hash says odd. A builder that meets such a key picks a new hash function and starts over.
+With <Try on="knot" do="oar">*oar* in place of *not*</Try>, none of the 256 settings works. Adding *bag*, *gun*, *oat*, *rut* and *ban* leaves o, a and r, and requires their sum to be even, but the hash of *oar* requires an odd sum. After such a contradiction, construction starts over with a new hash function.
 
-Adding words up like this is [[math/linear-algebra/elementry-linear-algebra|Gaussian elimination]], with odd and even for numbers. For a large set it gets by with 1.09 cells per key. Above that, contradictions like *oar* are rare, and below it they are nearly certain.<Side>1.09 is also the room needed to give every key [one of its three cells for itself](https://arxiv.org/abs/0912.0287).</Side>
+This is [[math/linear-algebra/elementry-linear-algebra|Gaussian elimination]] modulo 2. For a large set it needs 1.09 cells per key. With more cells contradictions are rare, and with fewer they are nearly certain.<Side>The same 1.09 is needed to give every key [one of its three cells for itself](https://arxiv.org/abs/0912.0287).</Side>
 
-But sums grow. *Bag* and *rut* have no letter in common, so together they make a row of six, and with millions of keys such rows take far too long to add up. The way out is to restrict where a key's cells may lie.
+When the three cells can be anywhere in the array, however, the sums grow. *Bag* and *rut* have no letter in common, so their sum has six letters. With millions of keys, such rows take too long to add.
+
+## Binary fuse and ribbon filters
+
+Both designs restrict where a key's cells may lie.
 
 <Patterns id="patterns" />
 
-A [binary fuse filter](https://arxiv.org/abs/2201.01174) still crosses out. Few keys reach the first and last segments, so cells with a single key turn up there even when the middle is a knot. Crossing those keys out thins the next segment, which becomes the new end. With a million keys or more, 1.125 cells per key are enough.
+A [binary fuse filter](https://arxiv.org/abs/2201.01174) is built by peeling. Few keys use the first and last segments, so cells with a single key occur there even when the middle cannot be peeled. Removing those keys leaves fewer in the next segment, where peeling continues. With a million keys or more, 1.125 cells per key are enough.
 
-A [ribbon filter](https://arxiv.org/abs/2103.02515) adds up instead. A key uses the first cell of its run and about half of the others. When a new key begins at the same cell as an earlier one, add the two:
+A [ribbon filter](https://arxiv.org/abs/2103.02515) is built by elimination. A key uses the first cell of its run and about half of the others. When a new key begins at the same cell as an earlier one, the two rows are added:
 
 <RibbonSum id="sum" />
 
-The first cell drops out, as the o and the t did, and the sum begins further right without reaching past the end of the run. If an earlier row already begins there, add that one too. So rows never get longer, and with runs of 128 cells, which fit in two machine words, adding takes two xors.
+The first cell cancels, so the sum begins further right and still ends within the run. Rows therefore never get longer. If an earlier row already begins at the new first cell, that row is added too. With runs of 128 cells, which fit in two machine words, an addition takes two xors.
 
-In the end every row begins at a cell where no other row begins. That is the staircase again, now solved from right to left: when you come to a row, its other cells are settled, and its first cell puts it right.
+At the end, every row begins at a different cell. The cells are then set from right to left. A row's first cell is set after its other cells, to the value that corrects the row.
 
-Where many keys begin close together, sums are pushed along until one has no cells left. That is *oar* again. Spare cells and longer runs both make it rare: with runs of 128, 7% spare was enough each of the 15 times we built a filter from 5.8 million keys, the names of Wikimedia pages viewed in one hour.<Side>The 1.09 above is the limit for three cells per key. A key here uses about 64.</Side>
+Where many keys begin close together, repeated additions can leave a row with no cells. If the fingerprint has not cancelled as well, this is a contradiction, as with *oar*. Spare cells and longer runs both make it rare. With runs of 128 and 7% spare cells, all 15 test builds from 5.8 million keys succeeded.<Side>The 1.09 above is the limit for three cells per key. A key here uses about 64.</Side>
 
 <span id="how-full-the-table-gets"></span>
 
-## Fingerprints you can move
+<span id="fingerprints-you-can-move"></span>
 
-None of these filters can take one more key. When *not* came in, every letter it could change was already holding other words right, and a filter hasn't kept those words to settle them again.
+## Cuckoo filters
 
-If keys are to come and go, each needs a slot of its own to put its fingerprint in. A [cuckoo filter](https://www.pdl.cmu.edu/ftp/FS/cuckoo-conext2014.pdf) offers every key two buckets of four slots. When both are full, the newcomer [[algorithms/foundations/hash-tables#Cuckoo hashing|evicts]] a resident, which has to move to its other bucket.
+The three filters above cannot take another key, because its cells may all be needed by earlier keys, and those are not kept to set their cells again.
 
-The filter has only the resident's fingerprint, not the key, so the other bucket has to follow from what is there:
+A [cuckoo filter](https://www.pdl.cmu.edu/ftp/FS/cuckoo-conext2014.pdf) stores each key's fingerprint in a slot of its own. Every key has two possible buckets of four slots. When both are full, the new fingerprint [[algorithms/foundations/hash-tables#Cuckoo hashing|evicts]] a stored one, which moves to its other bucket.
+
+The filter doesn't store the key, so the other bucket is computed from the fingerprint and the current bucket:
 
 $$
 \text{other} = \text{this} \oplus \text{hash}(\text{fingerprint})
 $$
 
-If the hash is 3, bucket 5 leads to 5 ⊕ 3 = 6. The same line leads from 6 back to 5, so a fingerprint can be moved any number of times without its key, and the table fills to 95% before an insertion fails.
+If the hash is 3, bucket 5 leads to 5 ⊕ 3 = 6, and bucket 6 leads back to 5. A fingerprint can therefore be moved any number of times without its key, and the table fills to 95% before an insertion fails.
 
-Deleting a key removes its fingerprint from either bucket. Do that only for keys that were added: a stranger with the same fingerprint and bucket would take out a key's, and the filter would then deny a key it holds.
+Deleting a key removes its fingerprint from either bucket. This is safe only for keys that were added. An absent key can have the same fingerprint and bucket as a stored one, and deleting it would cause a false negative for the stored key.
 
-The slots have a price. A lookup compares its fingerprint with all eight, and each is another chance to match by luck. Undoing eight times the errors takes three more halvings, so a fingerprint has to be 3 bits longer.<Side>At low error rates, any filter that lets keys come and go [has to pay 1.44 bits](https://arxiv.org/abs/2510.18129) beyond one per halving.</Side>
+A lookup compares its fingerprint with all eight slots, and each comparison can be a false match. To offset eight times the errors, a fingerprint has to be 3 bits longer.<Side>At low error rates, any filter that supports insertion and deletion [needs 1.44 bits per key](https://arxiv.org/abs/2510.18129) beyond the minimum.</Side>
 
-A [quotient filter](https://doi.org/10.14778/2350229.2350275) also pays 3 bits, but for marks. It keeps the hashes in order, in a table where the first bits of a hash say in which slot it belongs, its *home*. Only the other bits are stored.
+## Quotient filters
 
-A hash whose home is taken is pushed to the right, and three marks per slot keep track of that. Here are our six words. Slots 1 and 5 hold the same four bits: whose are they?
+A [quotient filter](https://doi.org/10.14778/2350229.2350275) keeps the hashes themselves, in sorted order. The first bits of a hash number the slot it belongs in, its *home*, and only the other bits are stored. A hash whose home is taken is shifted to the right. Three marks per slot, of one bit each, record this.
+
+The figure shows the six words in a table of eight slots.
 
 <QuotientSlots id="quotient" />
 
-By the second mark, slots 1 to 3 share a home, and slots 4, 5 and 6 each have another. That makes four groups for the four homes in use: 1, 2, 3 and 5. Both are in order, so slot 5, the third group, has the third home. Its hash is 011 0001, which is *bag*, and slot 1 holds *rug*.
+Slots 1 and 5 hold the same four bits, but the marks give them different homes. By the second mark, slots 1 to 3 share a home, and slots 4, 5 and 6 each have another. These four groups belong, in the same order, to the four homes in use: 1, 2, 3 and 5. Slot 5 is the third group, so its hash is 011 0001, which is *bag*. Slot 1 holds *rug*.
 
-So a quotient filter can read its hashes back whole and in order, which no other filter here can. Two of them merge in one pass. A full one can double without the keys, by counting one more bit of each hash as its home, which leaves one bit less to compare.
+None of the other filters here can read its hashes back whole and in order. Two quotient filters can therefore be merged in one pass. A full one can double without the keys by using one more bit of each hash for the home, which leaves one bit less to compare.
 
-But a lookup has to start where a stretch of pushed hashes begins, and as the table fills, the stretches join up. Finding a key takes 7 slots on average at 75% full, and 47 at 90%. An absent key takes 28 at 90%, because four times in ten its home is nobody's, and the first mark ends the search.
+A lookup has to start where a stretch of shifted hashes begins, and these stretches join up as the table fills. Finding a key reads 7 slots on average at 75% full, and 47 at 90%. An absent key takes 28 at 90%, because in four cases out of ten no hash has its home, and the first mark ends the search.
 
-## Paid once, or at every halving
+<span id="paid-once-or-at-every-halving"></span>
 
-Suppose that 1% errors are fine. Is a cuckoo filter smaller than a [[algorithms/probabilistic/bloom-filters|Bloom filter]]?
+## Space at a given false positive rate
+
+The figure shows how many bits per key each filter uses above the minimum.
 
 <Price id="price" />
 
-No: at 1% it takes 10.1 bits per key by its line, or 10.5 once the fingerprint is rounded up to 10 whole bits, and a Bloom filter takes 9.6. The cuckoo filter pays its 3 bits once, however low the error rate, and then little more than one per halving. A Bloom filter pays nothing at the start, but 0.44 extra at every halving. Each one takes another probe, and that needs 1.44 bits of room per key if half of the array is to stay 0.
+At a false positive rate of 1%, a Bloom filter takes 9.6 bits per key. A cuckoo filter takes 10.1, or 10.5 with the fingerprint rounded up to 10 whole bits.
 
-The lines cross at 0.42%, or one stranger in 240. Above that rate, take a cuckoo filter not for its size but because you can delete from it, and because it finds a key it holds in two cache lines, where a Bloom filter at 1% reads seven. A Bloom filter that allows deleting keeps a counter in place of each bit, usually of 4 bits, and is four times as large.
+The cuckoo filter's 3 extra bits do not depend on the error rate, and each halving adds only 0.05 bits per key to its overhead. A Bloom filter's overhead grows by 0.44 bits per key with every halving, because the extra probe needs 1.44 bits if half of the array is to stay 0.
 
-All this supposes a table that is nearly full. The two tables with slots come in powers of two: otherwise ⊕ could lead to a bucket that doesn't exist, and a quotient filter numbers its slots with whole bits. One key too many, and the next size up is half empty and takes almost twice the space. A Bloom filter can have any size.
+The lines cross at 0.42%, or one absent key in 240. Above that rate a cuckoo filter is larger, but it supports deletion, and it finds a stored key in two cache lines, where a Bloom filter at 1% reads seven. A Bloom filter that allows deletion keeps a counter, usually of 4 bits, in place of each bit.
 
-## The filters side by side
+The sizes of cuckoo and quotient filters assume a nearly full table, and these tables come in powers of two. With another number of buckets, ⊕ could lead to one that doesn't exist, and a quotient filter numbers its slots with whole bits. If one key too many forces the next size, the table is half empty and takes almost twice the space. A Bloom filter can have any size.
+
+<span id="the-filters-side-by-side"></span>
+
+## Comparison
 
 <SideBySide id="table" />
 
 <details>
 <summary>Measured sizes, error rates and times</summary>
 
-The keys are names of Wikimedia pages. Each filter holds between 5.8 and 8.0 million of them and was asked about others that it doesn't hold. The error rates are within a hundredth of their predicted values. The first three filters use 8-bit fingerprints, cuckoo uses 12, and quotient stores 8 bits.
+The keys are names of Wikimedia pages. Each filter holds between 5.8 and 8.0 million of them and was queried for others. The false positive rates are within a hundredth of their predicted values. The first three filters use 8-bit fingerprints, cuckoo uses 12, and quotient stores 8 bits.
 
 <div class="filter-fold">
 
-| Filter | Bits per key | Let through | Build, ns | Lookup, ns |
+| Filter | Bits per key | False positives | Build, ns | Lookup, ns |
 | --- | --- | --- | --- | --- |
 | Ribbon, runs of 128 | 8.6 | 0.39% | 341 | 32 |
 | Binary fuse | 9.0 | 0.39% | 172 | 18 |
@@ -178,16 +204,14 @@ The keys are names of Wikimedia pages. Each filter holds between 5.8 and 8.0 mil
 
 </div>
 
-Times are per key, for keys that are there, on one core of a 2.1 GHz Xeon in November 2026. Everything fitted in the shared cache, and [[systems/performance/microbenchmarks/mlp|lookups overlapped]]. Only ribbon and Bloom were packed as tightly as the sizes say: xor and fuse kept 8 bits in 32, and cuckoo and quotient kept their slots in 16. The Bloom filter hashes more often than a good one does.
+Times are per key, for keys that are in the filter, on one core of a 2.1 GHz Xeon in November 2026. Everything fitted in the shared cache, and [[systems/performance/microbenchmarks/mlp|lookups overlapped]]. Only ribbon and Bloom were packed to the sizes given: xor and fuse kept 8 bits in 32, and cuckoo and quotient kept their slots in 16. The Bloom filter hashes more often than a well-optimized one does.
 
 [Programs and results](https://github.com/elimelt/web/tree/main/notes/content/algorithms/probabilistic/filter-experiments)
 
 </details>
 
-If keys are only ever added, stay with Bloom, unless fewer than one stranger in 240 may pass. Then cuckoo is smaller, as long as its table is nearly full.
+- **Keys are only added.** A Bloom filter fits, or a cuckoo filter for false positive rates below 0.42% if its table is nearly full.
+- **Keys are added and deleted.** A cuckoo filter fits, or a quotient filter if filters have to be merged or grow.
+- **A large set that never changes.** Ribbon is the smallest, and binary fuse has faster lookups. Fuse needs 5% more space than ribbon, and a lookup took 18 ns instead of 32 in the test above, with fuse's cells not packed. Xor is larger than fuse and was no faster.
 
-If keys come and go, take cuckoo, or quotient if you have to merge filters or let them grow.
-
-For a large set that never changes, take ribbon for size or binary fuse for speed. Fuse needs 5% more space and in our test answered in about half the time, 18 ns against 32. Everything fitted in the processor's shared cache there, and fuse's cells weren't packed: each byte took up four. Xor is larger than fuse and was no faster.
-
-A database can want two kinds at once. RocksDB's table files never change once they are written, so a ribbon filter suits them. It is about 30% smaller than RocksDB's own Bloom filter and answers about as fast, but takes [three to four times as long to build](https://github.com/facebook/rocksdb/blob/main/HISTORY.md). That pays off in the large files that stay. Files just written from memory are soon merged into others, so even with ribbon turned on, they [get a Bloom filter by default](https://github.com/facebook/rocksdb/blob/main/include/rocksdb/filter_policy.h).
+RocksDB's table files never change once they are written, so they can use a ribbon filter. It is about 30% smaller than RocksDB's own Bloom filter and answers about as fast, but takes [three to four times as long to build](https://github.com/facebook/rocksdb/blob/main/HISTORY.md). The longer build is justified for large files that are kept. Files just written from memory are soon merged into others, so they [get a Bloom filter by default](https://github.com/facebook/rocksdb/blob/main/include/rocksdb/filter_policy.h) even with ribbon turned on.

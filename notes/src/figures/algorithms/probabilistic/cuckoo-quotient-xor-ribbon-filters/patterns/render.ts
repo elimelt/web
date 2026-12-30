@@ -8,7 +8,7 @@ const PANELS: { design: Design; name: string; says: string }[] = [
   { design: "fuse", name: "Binary fuse", says: "three cells in neighboring segments" },
   { design: "ribbon", name: "Ribbon", says: "about half the cells of a short run" },
 ];
-/** Only the two that cross out need their cells counted. */
+/** Only the two that are peeled need their cells counted. */
 const COUNTED: Design[] = ["xor", "fuse"];
 const most = Math.max(...COUNTED.flatMap(load));
 

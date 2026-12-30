@@ -24,7 +24,7 @@ define("hash-waiting", (root) => {
     part(root, "here").style.setProperty("--x", `${x(a) * 100}%`);
     // the marker stays with the multiplier, dimmed, while random points are shown
     part(root, "dot").style.top = `${y(random ? countBy(multiplied(a)) : count) * 100}%`;
-    slider.setAttribute("aria-valuetext", random ? `64 random points, the count says ${count}` : `${a.toFixed(3)}, the count says ${count}`);
+    slider.setAttribute("aria-valuetext", random ? `64 random points, the estimate is ${count}` : `${a.toFixed(3)}, the estimate is ${count}`);
   });
   const set = (value: number) => {
     random = false;
