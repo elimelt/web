@@ -16,7 +16,7 @@ function arrow(s: State, n: Name): string {
   const { from, to, label, hit } = ARROWS[n];
   const [a, b] = s[n] ? [from, to] : [to, from];
   const value = mA(amps(s, n));
-  return `<g class="ta-arrow" data-turn="${n}" role="button" tabindex="0" aria-label="Turn arrow I${n} round. It reads ${value}."><rect x="${hit[0]}" y="${hit[1]}" width="${hit[2]}" height="${hit[3]}" rx="7" stroke="none"/>${current(a, b)}${text(label, `I_${n} = ${value}`, { role: "amps", anchor: n === "3" ? "start" : "middle" })}</g>`;
+  return `<g class="ta-arrow" data-turn="${n}" role="button" tabindex="0" aria-label="Reverse arrow I${n}. It reads ${value}."><rect x="${hit[0]}" y="${hit[1]}" width="${hit[2]}" height="${hit[3]}" rx="7" stroke="none"/>${current(a, b)}${text(label, `I_${n} = ${value}`, { role: "amps", anchor: n === "3" ? "start" : "middle" })}</g>`;
 }
 
 export function sketch(s: State): string {
@@ -66,4 +66,4 @@ export function ledger(s: State): string {
 }
 
 export const render = (): string =>
-  `<div><div data-part="sketch">${sketch(START)}</div><p class="ta-hint">Tap an arrow to draw it the other way.</p></div><div data-part="ledger" aria-live="polite">${ledger(START)}</div>`;
+  `<div><div data-part="sketch">${sketch(START)}</div><p class="ta-hint">Select an arrow to reverse it.</p></div><div data-part="ledger" aria-live="polite">${ledger(START)}</div>`;

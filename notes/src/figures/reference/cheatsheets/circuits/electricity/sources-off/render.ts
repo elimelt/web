@@ -41,9 +41,9 @@ function circuit(nine: boolean, five: boolean, load: boolean): string {
 
 export const render = (): string =>
   [
-    [circuit(true, false, true), "9 V on, 5 V off", "Superposition, first share"],
-    [circuit(false, true, true), "5 V on, 9 V off", "Second share: 4.5 + 1.25 = 5.75 V"],
-    [circuit(true, true, false), "Resistor out, both on", `Thevenin's voltage. With both off, the gap sees 1 kΩ beside 2 kΩ: ${si(seen(), "Ω")}.`],
+    [circuit(true, false, true), "9 V on, 5 V off", "Superposition, first term"],
+    [circuit(false, true, true), "5 V on, 9 V off", "Second term: 4.5 + 1.25 = 5.75 V"],
+    [circuit(true, true, false), "Resistor out, both on", `Thevenin voltage. With both off, the resistance is 1 kΩ in parallel with 2 kΩ: ${si(seen(), "Ω")}.`],
   ]
     .map(([svg, what, use]) => `<div>${svg}<p><b>${what}</b>${use}</p></div>`)
     .join("");
