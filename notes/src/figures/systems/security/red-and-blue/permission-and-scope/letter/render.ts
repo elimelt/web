@@ -17,6 +17,8 @@ const OFFER: Record<EditId, [string, string]> = {
   data: ["Strike this clause out", "Put this clause back"],
 };
 
+const DATA = "Prove a flaw with the two test accounts, and never open a real customer's data on purpose. If some comes into view, stop there, copy nothing and ring us.";
+
 const ins = (on: boolean, text: string) => (on ? ` <ins>${text}</ins>` : "");
 const swap = (on: boolean, from: string, to: string) => (on ? `<del>${from}</del> <ins>${to}</ins>` : from);
 
@@ -30,6 +32,7 @@ export interface View {
 function effect(v: View): string {
   const n = moved(v.before!, v.state);
   if (n.length === 0) return "No step moved.";
+  if (v.last === "signer" && v.state.has("signer")) return "Nothing is allowed now.";
   if (n.length > 1) return `${n.length} steps moved, now: ${[...new Set(n.map((m) => WORD[m.to]))].join(" or ")}.`;
   return `Step ${STEPS.indexOf(n[0].step) + 1} moved from <b>${WORD[n[0].from]}</b> to <b>${WORD[n[0].to]}</b>.`;
 }
@@ -42,19 +45,20 @@ export function render(v: View, off = false): string {
     }</div>`;
 
   const clauses: [string, string, EditId[]][] = [
-    ["Who", "Kettles Ltd owns the systems in clause 2 and asks Plumb Testing Ltd to test them.", []],
-    ["Systems", `Only <code>shop.kettles.example</code>${s.has("staging") ? ", <ins><code>staging.kettles.example</code></ins>" : ""}${s.has("payhost") ? ", <ins><code>pay.larch.example</code></ins>" : ""}.`, ["staging", "payhost"]],
+    ["Who", "We, Kettles Ltd, own the web shop and ask Plumb Testing Ltd for a penetration test of it. The testers are Tansy Oake and Corin Vell. Their tests come from the addresses <code>203.0.113.16</code> to <code>203.0.113.19</code>.", []],
+    ["Systems", `Only <code>shop.kettles.example</code>${s.has("staging") ? ", <ins><code>staging.kettles.example</code></ins>" : ""}${s.has("payhost") ? ", <ins><code>pay.larch.example</code></ins>" : ""}${s.has("helpdesk") ? ", <ins>and our help desk, by telephone</ins>" : ""}. No other machines, buildings or people.`, ["staging", "payhost"]],
     ["Other owners", `Nothing that belongs to anybody else, unless their written consent is attached.${ins(s.has("consent"), "Attached: consent of Larch Payments, 29 December.")}`, ["consent"]],
-    ["When", `4 to 15 January 2027, Monday to Friday, 9:00 to 18:00.${ins(s.has("order"), "Attached: order form, \u201cday or evening\u201d.")}`, ["order"]],
-    ["How", `Testing the web pages, by hand and with tools, and logging in with test accounts. No overloading. ${swap(s.has("helpdesk"), "No deceiving of staff.", "Calls to the help desk are allowed.")} Anything else: ask first.`, ["helpdesk"]],
-    ["Data", s.has("data") ? "<del>If a real customer's data comes into view, stop there, copy nothing and tell us.</del>" : "If a real customer's data comes into view, stop there, copy nothing and tell us.", ["data"]],
-    ["Stop and call", "If something breaks, or somebody else has broken in, stop and ring the duty manager, day or night. The director and the duty manager know about this test.", []],
+    ["When", `4 to 15 January 2027, Monday to Friday, 9:00 to 18:00 UK time.${ins(s.has("order"), "Attached: order form, \u201cday or evening\u201d.")}`, ["order"]],
+    ["How", `Testing the web pages, by hand and with tools, and guessing the passwords of the two test accounts we give you. No overloading. ${swap(s.has("helpdesk"), "No deceiving of staff.", "Callers to the help desk may pose as colleagues.")} Anything else: ask first.`, ["helpdesk"]],
+    ["Customers' data", s.has("data") ? `<del>${DATA}</del>` : DATA, ["data"]],
+    ["Findings", "Ring us the same day about a flaw that can't wait. Keep notes and findings encrypted, send them to the director only, and destroy your copies 30 days after the report.", []],
+    ["Stop and call", "If something breaks, or somebody else has broken in, stop and ring the duty manager, day or night: 01632&nbsp;960118. If nobody answers, ring the director: 01632&nbsp;960142. Both know about this test, and so do the people who run the shop. We may stop it at any time.", []],
   ];
 
   const letter = `<div class="sheet"><p class="head"><b>Kettles Ltd</b><span>30 December 2026</span></p>
 <p class="subject">Permission to test our web shop</p>
 <ol>${clauses.map(([name, text, edits]) => `<li><b>${name}.</b> ${text}${edits.map(button).join("")}</li>`).join("")}</ol>
-<p class="signed">Signed: ${swap(s.has("signer"), "the managing director of Kettles Ltd", "the agency that built the web shop")}</p>${button("signer")}</div>`;
+<p class="signed">Signed: ${swap(s.has("signer"), "the managing director of Kettles Ltd", "the agency that built the web shop")}, and the director of Plumb Testing Ltd</p>${button("signer")}</div>`;
 
   const rows = STEPS.map((step) => {
     const now = judge(step, s);
@@ -67,6 +71,6 @@ export function render(v: View, off = false): string {
   const n = (say: Say) => STEPS.filter((x) => judge(x, s).say === say).length;
   return `<div class="cols"><section aria-label="The letter">${letter}</section>
 <section aria-label="What the testers plan"><p class="plan"><b>Ten steps the testers have in mind</b><span>${n("yes")} allowed, ${n("ask")} to ask about, ${n("no")} not allowed</span></p><ol class="steps">${rows}</ol></section></div>
-<p class="made">The companies, hosts and letter are made up. Steps without a time fall in working hours.</p>`;
+<p class="made">The companies, people, addresses and numbers are made up. Steps without a time fall in working hours.</p>`;
 }
 

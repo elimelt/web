@@ -51,6 +51,22 @@ test("nothing is allowed when the wrong person signs", () => {
   for (const s of every) if (s.has("signer")) for (const step of STEPS) assert.deepEqual([judge(step, s).say, judge(step, s).clause], ["no", 1]);
 });
 
+test("no step is allowed at a place that the printed clause 2 leaves out", () => {
+  const name: Record<string, RegExp> = { shop: /shop\.kettles/, staging: /staging\.kettles/, pay: /pay\.larch/, helpdesk: /help desk, by telephone/ };
+  for (const s of every) {
+    const systems = render({ state: s }).match(/<b>Systems\.<\/b>(.*?)<div/s)![1];
+    for (const step of STEPS) {
+      if (judge(step, s).say !== "no") assert.match(systems, name[step.place], `${step.id} with ${[...s]}`);
+    }
+  }
+});
+
+test("the numbers beside the steps are the numbers of the printed clauses", () => {
+  const names = [...render({ state: new Set() }).matchAll(/<li><b>([^<]+)\.<\/b>/g)].map((m) => m[1]);
+  assert.deepEqual(names, ["Who", "Systems", "Other owners", "When", "How", "Customers' data", "Findings", "Stop and call"]);
+  assert.deepEqual(["helpdesk", "evening", "upload", "record", "intruder"].map((id) => names[say(id).clause - 1]), ["Systems", "When", "How", "Customers' data", "Stop and call"]);
+});
+
 test("one clause that refuses is enough", () => {
   for (const s of every) for (const step of STEPS) if (judge(step, s).say === "yes") assert.equal(judge(step, s).clause, 0);
 });
@@ -59,7 +75,7 @@ test("the figure says what the last edit did", () => {
   const with_ = (last: EditId, before: State = new Set()) => render({ state: flip(before, last), before, last });
   assert.match(with_("payhost"), /No step moved\./);
   assert.match(with_("staging"), /Step 4 moved from <b>not allowed<\/b> to <b>allowed<\/b>/);
-  assert.match(with_("signer"), /3 steps moved, now: not allowed\./);
+  assert.match(with_("signer"), /Nothing is allowed now\./);
   assert.match(render({ state: new Set() }), /2 allowed, 1 to ask about, 7 not allowed/);
   assert.ok(render({ state: new Set() }, true).includes(" disabled"));
 });

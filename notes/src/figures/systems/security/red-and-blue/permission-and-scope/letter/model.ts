@@ -21,10 +21,10 @@ export interface Step {
 
 const SHOP = "<code>shop.kettles.example</code>";
 export const STEPS: Step[] = [
-  { id: "login", what: `Type ten wrong passwords for a test account at ${SHOP}, at 10:00`, place: "shop", at: 10, deed: "login" },
+  { id: "login", what: `Type ten wrong passwords for one of the test accounts at ${SHOP}, at 10:00`, place: "shop", at: 10, deed: "login" },
   { id: "browse", what: `Look for pages of ${SHOP} that open without a login`, place: "shop", at: 11, deed: "browse" },
   { id: "evening", what: "The ten passwords again, at 20:30", place: "shop", at: 20.5, deed: "login" },
-  { id: "staging", what: "The ten passwords at <code>staging.kettles.example</code>", place: "staging", at: 14, deed: "login" },
+  { id: "staging", what: "The ten passwords at <code>staging.kettles.example</code>, the copy where changes to the shop are tried first", place: "staging", at: 14, deed: "login" },
   { id: "pay", what: "The ten passwords at <code>pay.larch.example</code>, where customers of the shop pay", place: "pay", at: 14, deed: "login" },
   { id: "helpdesk", what: "Ring the help desk and pose as a colleague who is locked out", place: "helpdesk", at: 15, deed: "pretend" },
   { id: "flood", what: "Send the shop so many requests that it stops answering", place: "shop", at: 15, deed: "flood" },
@@ -45,9 +45,10 @@ type Clause = (step: Step, s: State) => [Say, string];
 /** What each numbered clause of the letter says about a step. */
 export const CLAUSES: Record<number, Clause> = {
   // Who allows it.
-  1: (_, s) => (s.has("signer") ? ["no", "the signer doesn't own the shop"] : ["yes", ""]),
-  // Which systems.
+  1: (_, s) => (s.has("signer") ? ["no", "no paper shows that the shop's owner agreed"] : ["yes", ""]),
+  // Which systems, and which people: the letter names the help desk or it is out.
   2: ({ place }, s) => {
+    if (place === "helpdesk" && !s.has("helpdesk")) return ["no", "the help desk isn't named"];
     if (place === "staging" && !s.has("staging")) return ["no", "this host isn't named"];
     if (place === "pay" && !s.has("payhost")) return ["no", "this host isn't named"];
     return ["yes", ""];
@@ -69,10 +70,12 @@ export const CLAUSES: Record<number, Clause> = {
   // Data.
   6: ({ deed }, s) => {
     if (deed !== "record") return ["yes", ""];
-    return s.has("data") ? ["ask", "nothing is said about customers' data"] : ["no", "stop at the first real record"];
+    return s.has("data") ? ["ask", "it is struck out, so nothing is said"] : ["no", "never open one on purpose"];
   },
+  // Findings: how they are kept and told. It refuses no step.
+  7: () => ["yes", ""],
   // Stop and call.
-  7: ({ deed }) => (deed === "follow" ? ["no", "stop and ring the contact"] : ["yes", ""]),
+  8: ({ deed }) => (deed === "follow" ? ["no", "stop and ring the duty manager"] : ["yes", ""]),
 };
 
 const STRICT: Say[] = ["no", "ask", "yes"];
