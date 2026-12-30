@@ -1,6 +1,6 @@
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { CORES, moveEntry, named, opening, parseEnd } from "./model.ts";
-import { coresHtml, flowsHtml, moveHtml, sumHtml, tableHtml } from "./render.ts";
+import { coresHtml, flowsHtml, headHtml, moveHtml, sumHtml, tableHtml } from "./render.ts";
 
 define("cores-table", (root) => {
   let s = opening();
@@ -16,10 +16,12 @@ define("cores-table", (root) => {
     part(root, "cores").innerHTML = coresHtml(s);
     part(root, "sum").innerHTML = sumHtml(s);
     const bad = document.activeElement === from && !parseEnd(from.value);
-    part(root, "move").textContent = bad ? `Write an address and a port, like ${f.from}.` : moveHtml(s.last);
+    part(root, "head").innerHTML = headHtml(bad ? f.from : null);
+    part(root, "move").textContent = moveHtml(s.last);
     part(root, "name").textContent = f.name;
     if (document.activeElement !== from) from.value = f.from;
-    from.toggleAttribute("aria-invalid", !parseEnd(from.value));
+    if (parseEnd(from.value)) from.removeAttribute("aria-invalid");
+    else from.setAttribute("aria-invalid", "true");
     load.value = String(f.load);
     part(root, "size").textContent = `${f.load}%`;
     enable(root);
@@ -47,5 +49,6 @@ define("cores-table", (root) => {
     from.value = s.flows[s.picked].from;
     draw();
   };
-  return { apply, target: () => part(root, "table") };
+  // From the address box down, where the whole figure doesn't fit
+  return { apply, target: () => (root.offsetHeight < innerHeight ? root : part(root, "edit")) };
 });

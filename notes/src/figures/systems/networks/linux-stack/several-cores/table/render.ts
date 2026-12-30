@@ -37,7 +37,7 @@ export function coresHtml(s: State): string {
           const left = at;
           at += f.load;
           const wide = Math.min(f.load, SCALE - left);
-          return wide > 0 ? `<span class="${i === s.picked ? "co-picked" : ""}" style="left:${(left / SCALE) * 100}%;width:${(wide / SCALE) * 100}%">${f.name}</span>` : "";
+          return wide > 0 ? `<span class="${i === s.picked ? "co-picked" : ""}" style="left:${(left / SCALE) * 100}%;width:${(wide / SCALE) * 100}%"><b class="co-letter">${f.name}</b></span>` : "";
         })
         .join("");
       const over = l > 100 ? `<em style="width:${(Math.min(l, SCALE) - 100) / SCALE * 100}%"></em>` : "";
@@ -66,13 +66,17 @@ export function moveHtml(m: Move | null): string {
   return `Entry ${hex(m.entry)} now names core ${m.to} instead of ${m.from}, ${along}.`;
 }
 
+/** The line below the address box, which says so when what stands there is no address. */
+export const headHtml = (example: string | null): string =>
+  example === null ? "Table: last digit of the hash, core" : `<span class="co-bad">Write it like ${esc(example)}.</span>`;
+
 export function render(): string {
   const s = opening();
   const f = s.flows[s.picked];
   return `<p class="co-head">Flow to ${SERVER.ip.join(".")}:${SERVER.port} <span>hash, size</span></p>
 <div class="co-flows" data-part="flows">${flowsHtml(s)}</div>
-<div class="co-edit"><label>Flow <b data-part="name">${f.name}</b> comes from <input type="text" name="from" value="${esc(f.from)}" size="21" maxlength="21" spellcheck="false" autocomplete="off" inputmode="text" disabled></label><label>and needs <input type="range" name="load" min="5" max="150" step="5" value="${f.load}" disabled> <output data-part="size">${f.load}%</output> of a core</label></div>
-<p class="co-head">Table: last digit of the hash, core</p>
+<div class="co-edit" data-part="edit"><label>Flow <b data-part="name">${f.name}</b> comes from <input type="text" name="from" value="${esc(f.from)}" size="21" maxlength="21" spellcheck="false" autocomplete="off" inputmode="text" disabled></label><label>and needs <input type="range" name="load" min="5" max="150" step="5" value="${f.load}" disabled> <output data-part="size">${f.load}%</output> of a core</label></div>
+<p class="co-head" data-part="head" aria-live="polite">${headHtml(null)}</p>
 <div class="co-table" data-part="table">${tableHtml(s)}</div>
 <ol class="co-cores" data-part="cores">${coresHtml(s)}</ol>
 <p class="co-axis" aria-hidden="true"><span>0</span><span>all of a core</span><span>200%</span></p>
