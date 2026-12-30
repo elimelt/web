@@ -32,27 +32,27 @@ export function bill(rule: Rule, k: number): string {
   const [use, wait, lost] = steps(rule)[k];
   const row = (cls: string, n: number, what: string, cost: string) =>
     `<li><i class="lb-${cls}"></i><b>${count(n)}</b><span>${what}</span><span class="lb-cost">${cost}</span></li>`;
-  return row("use", use, "never taken away", "no fault") + row("wait", wait, "taken away, still in memory", "soft fault") + row("lost", lost, "frame reused by xz", "disk read");
+  return row("use", use, "in the working set", "no fault") + row("wait", wait, "on the standby or modified list", "soft fault") + row("lost", lost, "frame reused by xz", "disk read");
 }
 
-export const when = (k: number): string => (k === 0 ? "back before xz starts" : `back after ${k} million`);
+export const when = (k: number): string => (k === 0 ? "before xz starts" : `after ${k} million accesses by xz`);
 
 export const reads = (rule: Rule): string => {
   const waits = jobWaits(rule);
-  return `${waits ? `Up to ${count(waits)} of xz’s own pages wait at a time.` : "None of xz’s own pages is waiting after any step."} Left to finish, it reads ${count(jobReads(rule))} back from disk.`;
+  return `${waits ? `Up to ${count(waits)} of xz’s own pages are on the lists at a time.` : "None of xz’s own pages is on the lists after any step."} Over its whole run, xz reads ${count(jobReads(rule))} pages back from disk.`;
 };
 
 export function render(): string {
   const rule = RULES[0].id;
   const radios = RULES.map((r, i) => `<label><input type="radio" name="lb-rule" value="${r.id}"${i ? "" : " checked"} disabled> ${r.label}</label>`).join("");
-  return `<fieldset class="lb-rules"><legend>Whose pages go first?</legend>${radios}</fieldset>
+  return `<fieldset class="lb-rules"><legend>Trimming and reuse order</legend>${radios}</fieldset>
 <div class="lb-plot" data-part="plot" style="--floor:${FLOOR.toFixed(2)}%">
 <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><g data-part="areas">${areas(rule)}</g></svg>
-<span class="lb-name lb-at-gcc">gcc</span><span class="lb-name lb-at-xz">xz</span><span class="lb-name lb-at-disk">gcc’s, only on disk</span>
+<span class="lb-name lb-at-gcc">gcc</span><span class="lb-name lb-at-xz">xz</span><span class="lb-name lb-at-disk">gcc’s pages, only on disk</span>
 <span class="lb-line" data-part="line" style="left:100%"></span>
 </div>
-<label class="lb-when"><input type="range" name="when" min="0" max="${LAST}" value="${LAST}" aria-label="When you come back" aria-valuetext="${when(LAST)}" disabled></label>
-<div class="lb-axis"><span>0</span><span>memory accesses made by xz while you are away, in millions</span><span>${LAST}</span></div>
+<label class="lb-when"><input type="range" name="when" min="0" max="${LAST}" value="${LAST}" aria-label="How long gcc is idle" aria-valuetext="${when(LAST)}" disabled></label>
+<div class="lb-axis"><span>0</span><span>memory accesses by xz while gcc is idle, in millions</span><span>${LAST}</span></div>
 <p class="lb-head" data-part="head">gcc’s 3,640 pages, <b>${when(LAST)}</b></p>
 <ul class="lb-bill" data-part="bill" aria-live="polite">${bill(rule, LAST)}</ul>
 <p class="lb-foot"><span data-part="reads">${reads(rule)}</span> Simulated: 16 MiB, page traces of the two Linux programs.</p>`;

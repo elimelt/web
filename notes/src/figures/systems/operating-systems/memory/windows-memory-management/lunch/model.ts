@@ -7,10 +7,10 @@ import data from "./data.json" with { type: "json" };
 
 export type Rule = "oldest" | "reuse" | "trim" | "lists";
 export const RULES: { id: Rule; label: string }[] = [
-  { id: "oldest", label: "the oldest, whoever owns them" },
-  { id: "reuse", label: "xz’s are reused first" },
-  { id: "trim", label: "xz’s are taken away first" },
-  { id: "lists", label: "xz’s are taken away first and reused first" },
+  { id: "oldest", label: "oldest pages first, from either program" },
+  { id: "reuse", label: "xz’s pages reused first" },
+  { id: "trim", label: "xz’s pages trimmed first" },
+  { id: "lists", label: "xz’s pages trimmed and reused first" },
 ];
 
 export const FRAMES = data.frames;
