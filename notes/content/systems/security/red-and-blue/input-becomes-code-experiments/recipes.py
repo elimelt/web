@@ -6,7 +6,7 @@
             | "year" ("is" | ">" | "<") number
     text    = "[" anything up to the next "]"
 
-In a prepared query a "?" may stand where a text or a number goes.
+In a prepared query a "?", the placeholder, may stand where a text or a number goes.
 The language exists only in this note. Run the file to see the searches from the text."""
 import re
 
@@ -16,7 +16,7 @@ RECIPES = [
     ("mira", "Plum cake", 2023),
     ("tove", "Fish soup", 2022),
     ("tove", "Rye bread", 2018),
-    ("odile", "Onion tart", 2024),
+    ("runa", "Onion tart", 2024),
 ]
 
 
@@ -56,11 +56,11 @@ def tokens(query):
     return found + [("end", "", len(query))]
 
 
-def parse(query, holes=False):
+def parse(query, placeholders=False):
     """The tree of a query: ("or", ...), ("and", ...) or (field, op, value).
-    With holes, a "?" may stand for a value, and its place holds None."""
+    With placeholders, a "?" may stand for a value, and the tree has None there."""
     line = tokens(query)
-    hole = ("sign", "?") if holes else None
+    blank = ("sign", "?") if placeholders else None
     i = 0
 
     def take(fits, wanted):
@@ -89,10 +89,10 @@ def parse(query, holes=False):
         field = take(lambda k, v: v in ("owner", "title", "year") and k == "word", "owner, title or year")
         if field == "year":
             op = take(lambda k, v: (k, v) in (("word", "is"), ("sign", ">"), ("sign", "<")), "is, > or <")
-            value = take(lambda k, v: k == "number" or (k, v) == hole, "a number")
+            value = take(lambda k, v: k == "number" or (k, v) == blank, "a number")
         else:
             op = take(lambda k, v: k == "word" and v in ("is", "has"), "is or has")
-            value = take(lambda k, v: k == "text" or (k, v) == hole, "text in [ ]")
+            value = take(lambda k, v: k == "text" or (k, v) == blank, "text in [ ]")
         return field, op, value
 
     tree = either()
@@ -123,13 +123,18 @@ def run(tree, value=None):
 
 # ---- the same two searches, with the value passed separately
 
-BY_TITLE = parse("owner is [mira] and title has ?", holes=True)
+BY_TITLE = parse(
+    "owner is [mira] and title has ?",
+    placeholders=True)
+
 
 def search(word):
     return run(BY_TITLE, word)
 
 
-BY_YEAR = parse("owner is [mira] and year > ?", holes=True)
+BY_YEAR = parse(
+    "owner is [mira] and year > ?",
+    placeholders=True)
 
 
 def newer(year):

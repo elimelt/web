@@ -18,7 +18,7 @@ export const RECIPES: [owner: string, title: string, year: number][] = [
   ["mira", "Plum cake", 2023],
   ["tove", "Fish soup", 2022],
   ["tove", "Rye bread", 2018],
-  ["odile", "Onion tart", 2024],
+  ["runa", "Onion tart", 2024],
 ];
 
 /** `at` is where a token starts, `from` where its own characters do: one later inside brackets. */
@@ -51,15 +51,15 @@ function lex(query: string): Token[] | Stop {
 }
 
 type State = "field" | "text op" | "year op" | "text" | "number" | "join";
-function step(state: State, t: Token, holes: boolean): State | null {
+function step(state: State, t: Token, placeholders: boolean): State | null {
   const word = t.kind === "word" ? t.text : "";
   const sign = t.kind === "sign" ? t.text : "";
   switch (state) {
     case "field": return word === "year" ? "year op" : word === "owner" || word === "title" ? "text op" : null;
     case "text op": return word === "is" || word === "has" ? "text" : null;
     case "year op": return word === "is" || sign === ">" || sign === "<" ? "number" : null;
-    case "text": return t.kind === "text" || (holes && sign === "?") ? "join" : null;
-    case "number": return t.kind === "number" || (holes && sign === "?") ? "join" : null;
+    case "text": return t.kind === "text" || (placeholders && sign === "?") ? "join" : null;
+    case "number": return t.kind === "number" || (placeholders && sign === "?") ? "join" : null;
     case "join": return word === "or" || word === "and" ? "field" : null;
   }
 }
@@ -80,12 +80,12 @@ function build(tokens: Token[], by: "or" | "and"): Node {
   return nodes.length === 1 ? nodes[0] : { by, joins, parts: nodes };
 }
 
-export function parse(query: string, holes = false): Parsed {
+export function parse(query: string, placeholders = false): Parsed {
   const tokens = lex(query);
   if (!Array.isArray(tokens)) return tokens;
   let state: State = "field";
   for (const t of tokens) {
-    const next = step(state, t, holes);
+    const next = step(state, t, placeholders);
     if (!next) return { at: t.at };
     state = next;
   }
@@ -124,6 +124,8 @@ export interface Joined {
   /** The reader's characters are those from `from` up to `to`. */
   from: number;
   to: number;
+  /** How many characters the filter took out. */
+  taken: number;
   parsed: Parsed;
   /** Whether the tree is the one the programmer had in mind. */
   planned: boolean;
@@ -137,7 +139,7 @@ export function joined({ place, clean, typed }: Ask): Joined {
   const from = START.length + before.length;
   const parsed = parse(query);
   const tree = "tree" in parsed ? parsed.tree : null;
-  return { query, from, to: from + word.length, parsed, planned: !!tree && outline(tree) === outline(plan(place)), found: tree ? run(tree) : [] };
+  return { query, from, to: from + word.length, taken: typed.length - word.length, parsed, planned: !!tree && outline(tree) === outline(plan(place)), found: tree ? run(tree) : [] };
 }
 
 export function plan(place: Place): Node {

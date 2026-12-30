@@ -10,11 +10,12 @@ WORDS = ["soup", "tove", "owner", "title", "is", "has", "or", "and", "[", "]"]
 
 rows = []
 for n in range(1, 7):
-    count = {"typed": 0, "value": 0, "error": 0, "changed": 0}
+    count = {"typed": 0, "value": 0, "closing": 0, "error": 0, "changed": 0}
     first = None
     for pick in itertools.product(WORDS, repeat=n):
         word = " ".join(pick)
         count["typed"] += 1
+        count["closing"] += "]" in pick
         try:
             tree = parse("owner is [mira] and title has [" + word + "]")
         except QueryError:
@@ -27,6 +28,8 @@ for n in range(1, 7):
     rows.append({"words": n, **count, "first_changed": first})
     print(rows[-1])
 
-total = {k: sum(r[k] for r in rows) for k in ("typed", "value", "error", "changed")}
-print(total, "errors for each change:", round(total["error"] / max(1, total["changed"])))
+total = {k: sum(r[k] for r in rows) for k in ("typed", "value", "closing", "error", "changed")}
+# Without a "]" the input stays a value; with one, it never does.
+assert total["closing"] == total["error"] + total["changed"]
+print(total)
 json.dump({"by_length": rows, "total": total}, open("tally.json", "w"), indent=1)

@@ -85,8 +85,9 @@ function finds(found: number[]): string {
 
 export function said(s: Ask): string {
   const l = joined(s);
-  if (!("tree" in l.parsed)) return `No tree. The parser stops at character ${l.parsed.at + 1}, and nothing runs.`;
-  return l.planned ? "The planned tree." : "Not the planned tree: the visitor wrote part of it.";
+  const filter = !s.clean ? "" : l.taken ? `The filter took out ${l.taken} character${l.taken > 1 ? "s" : ""}. ` : "The filter had nothing to take out. ";
+  if (!("tree" in l.parsed)) return `${filter}No tree. The parser stops at character ${l.parsed.at + 1}, and nothing runs.`;
+  return filter + (l.planned ? "The planned tree." : "Not the planned tree: the visitor wrote part of it.");
 }
 
 export function trees(s: Ask): string {
@@ -108,7 +109,7 @@ ${finds(l.found)}</section>
 <section class="passed"><h4>Passed as a value</h4>
 <p class="query"><code>${esc(PLANS[s.place])}</code><br><code>? = <mark>${esc(r.value)}</mark></code></p>
 <div class="tree">${tree(r.tree, () => false, r.value)}</div>
-<p class="said">The planned tree.${r.refused ? " The value is not a number, so it is refused before anything runs." : ""}</p>
+<p class="said">The planned tree.${r.refused ? " But the input isn’t a number, so it can’t fill this placeholder, and nothing runs." : ""}</p>
 ${finds(r.found)}</section>`;
 }
 
@@ -119,7 +120,7 @@ export function render(s: Ask, off = false): string {
   return `<div class="ask">
 <div class="tabs" role="group" aria-label="Which search box">${(Object.keys(TABS) as Place[]).map((p) => `<button type="button" data-place="${p}" aria-pressed="${p === s.place}"${dis}>${TABS[p]}</button>`).join("")}</div>
 <input type="text" name="typed" value="${esc(s.typed)}" maxlength="60" aria-label="What the visitor types" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"${dis}>
-<label><input type="checkbox" name="clean"${s.clean ? " checked" : ""}${dis}> Take <code>[</code> and <code>]</code> out before joining</label>
+<label><input type="checkbox" name="clean"${s.clean ? " checked" : ""}${dis}> Filter the joined one: take out <code>[</code> and <code>]</code></label>
 </div>
 <div class="pair" data-part="pair">${trees(s)}</div>
 <p class="live" data-part="live" aria-live="polite"></p>`;

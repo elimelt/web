@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import cases from "../../../../../../../content/systems/security/red-and-blue/input-becomes-code-experiments/cases.json" with { type: "json" };
 import { bound, isJoin, joined, outline, parse, plan, read, RECIPES, type Node } from "./model.ts";
-import { render } from "./render.ts";
+import { render, said } from "./render.ts";
 
 const list = (n: Node): unknown => (isJoin(n) ? [n.by, ...n.parts.map(list)] : [n.field.text, n.op.text, n.value.text]);
 const see = (s: string) => { const st = read(s)!; return { st, left: joined(st), right: bound(st) }; };
@@ -49,9 +49,12 @@ test("what the text says", () => {
   assert.equal(year.left.planned, false);
   assert.equal(year.left.found.length, RECIPES.length);
   assert.equal(year.right.refused, true);
+  assert.match(said(year.st), /^The filter had nothing to take out\. Not the planned tree/);
+  assert.match(said(see("title cleaned soup [old]").st), /^The filter took out 2 characters\. The planned tree/);
+  assert.doesNotMatch(said(honest.st), /filter/);
 });
 
-test("a joined query has no holes, a prepared one may", () => {
+test("a joined query has no placeholders, a prepared one may", () => {
   assert.ok("at" in parse("title has ?"));
   assert.ok("tree" in parse("title has ?", true));
   assert.equal(outline(plan("title")), "(owner is and title has)");
