@@ -21,5 +21,5 @@ export const pieces: Piece[] = rounds.flatMap((r) =>
   ),
 );
 
-/** The last line of the prompt, which the first piece continues. */
-export const before = run.prompt.map(word).join("").split("\n").pop()!;
+/** The last three lines of the prompt. The first piece continues the third. */
+export const before = run.prompt.map(word).join("").split("\n").slice(-3).join("\n");

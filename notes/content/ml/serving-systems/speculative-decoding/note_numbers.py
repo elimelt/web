@@ -32,6 +32,8 @@ for name, t in trace.items():
           "all kept", kept.count(4), "none kept", kept.count(0))
     if name == "code":
         x = r[4]["positions"][0]
+        a = [p["alpha"] for y in r for p in y["positions"]]
+        print("  overlap at the", len(a), "checked guesses:", round(sum(a) / len(a), 3))
         print("  round 5:", t["pieces"][str(x["x"])], "draft", x["px"], "target", x["qx"], "kept with", x["qx"] / x["px"], "drew", x["u"])
 
 res = json.loads((HERE / "results.json").read_text())
@@ -42,6 +44,11 @@ for k, v in res["runs"].items():
     print("best speedup", k, max((round(g["speedup"], 3), n) for n, g in v["gamma"].items()), "at 8:", round(v["gamma"]["8"]["speedup"], 2))
 costs = res["costs"]["1"]
 print("one draft step / one target pass:", costs["draft"][0] / costs["target"][0], " 5 tokens / 1:", costs["target"][4] / costs["target"][0])
+for key, g in (("code_T1", 4), ("code_T0", 2)):
+    run = res["runs"][key]["gamma"][str(g)]
+    passes = g * costs["draft"][0] + costs["target"][g]
+    print(key, g, "guesses: measured", round(run["speedup"], 2),
+          " from the passes alone", round(run["tokens_per_round"] * costs["target"][0] / passes, 2))
 d = res["distribution"]
 for k in ("spec_vs_plain", "plain2_vs_plain", "buggy_vs_plain"):
     p = np.array(d[k])

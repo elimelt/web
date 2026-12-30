@@ -1,7 +1,7 @@
 // Markup for the draft the reader bends: six rows, the draft's chances on the
 // left, the words that come out on the right, the target as a mark on both.
 
-import { DRAWS, RULES, START, TARGET, WORDS, overlap, sum, write, type Rule } from "./model.ts";
+import { DRAWS, RULES, START, TARGET, WORDS, sum, write, type Rule } from "./model.ts";
 
 const pc = (x: number): string => `${(x * 100).toFixed(2)}%`;
 const whole = (x: number): string => `${Math.round(x * 100)}%`;
@@ -50,13 +50,13 @@ export function render(): string {
     return `<div class="sb-row" data-row="${i}"><span class="sb-word">${w}</span>
 <div class="sb-bar sb-draft" role="slider" aria-label="Draft’s chance of ${w}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(draft[i] * 100)}" aria-valuetext="${said(draft, i)}"><i class="sb-kept" style="width:${x.under}"></i><i class="sb-over" style="width:${x.over}"></i><i class="sb-grip"></i>${mark}</div>
 <div class="sb-bar sb-out"><i class="sb-kept" style="width:${x.kept}"></i><i class="sb-filled" style="width:${x.filled}"></i>${mark}</div>
-<span class="sb-share${x.off ? " sb-off" : ""}">${x.share}</span></div>`;
+<span class="sb-share${x.off ? " sb-off" : ""}">${x.share}</span><span class="sb-goal">${whole(TARGET[i])}</span></div>`;
   }).join("\n");
   const choices = RULES.map((c) => `<label><input type="radio" name="sb-rule" value="${c.id}"${c.id === rule ? " checked" : ""} disabled> ${c.label}</label>`).join("\n");
   return `<p class="sb-say">She opened the …</p>
-<div class="sb-row sb-head"><span></span><span>The draft guesses</span><span>What comes out</span><span></span></div>
+<div class="sb-row sb-head"><span></span><span>The draft guesses</span><span>What comes out</span><span class="sb-share">share</span><span class="sb-goal">target</span></div>
 <div data-part="rows">${body}</div>
-<div class="sb-key"><span><i class="sb-mark"></i> the target alone</span><span><i class="sb-kept"></i> guess, kept</span><span><i class="sb-over"></i> guess, rejected</span><span><i class="sb-filled"></i> the target’s replacement</span></div>
+<div class="sb-key"><span><i class="sb-mark"></i> the target’s mark</span><span><i class="sb-kept"></i> guess, kept</span><span><i class="sb-over"></i> guess, rejected</span><span><i class="sb-filled"></i> the target’s replacement</span></div>
 <fieldset><legend>When it rejects a guess, the target</legend>
 ${choices}
 </fieldset>

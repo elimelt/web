@@ -8,9 +8,12 @@ test("the text's counts", () => {
   assert.equal(pieces.filter((p) => p.by === "draft").length, 68);
   assert.equal(rounds.length, 32);
   assert.equal(pieces.filter((p) => p.by === "target").length, 32);
-  const digits = pieces.filter((p) => /^([0-9A-F]|[0-9a-f])$/.test(p.text));
-  assert.equal(digits.length, 23);
-  assert.equal(digits.filter((p) => p.by === "draft").length, 6);
+  // Every pass ends with the target's own token, and the first is the 8 of 0x8A.
+  for (const r of rounds) assert.equal(r.emitted.length, r.accepted + 1);
+  assert.equal(pieces.slice(0, 6).map((p) => p.text).join(""), " #  0x8A");
+  assert.equal(pieces[4].by, "target");
+  const overlaps = rounds.flatMap((r) => r.positions.map((p) => p.alpha));
+  assert.equal((overlaps.reduce((a, b) => a + b, 0) / overlaps.length).toFixed(2), "0.80");
 });
 
 test("the recorded decisions follow from the recorded chances", () => {
@@ -20,6 +23,6 @@ test("the recorded decisions follow from the recorded chances", () => {
 });
 
 test("the drawing holds the whole text, in order", () => {
-  const drawn = render().replace(/\n<p.*$/s, "").replace(/<s>.*?<\/s>/gs, "").replace(/<b class="st-nl">.*?<\/b>/g, "").replace(/<[^>]*>/g, "").replace(/&gt;/g, ">");
+  const drawn = render().replace(/\n<p.*$/s, "").replace(/<s>.*?<\/s>/gs, "").replace(/<\/div><div class="st-line">/g, "\n").replace(/<b class="st-nl">.*?<\/b>/g, "").replace(/<[^>]*>/g, "").replace(/&gt;/g, ">");
   assert.equal(drawn, before + pieces.map((p) => p.text).join(""));
 });
