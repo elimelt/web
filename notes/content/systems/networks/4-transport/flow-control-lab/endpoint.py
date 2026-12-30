@@ -50,6 +50,9 @@ def receiver(args):
     srv.listen(1)
     print(json.dumps({"ready": True}), flush=True)
     conn, _ = srv.accept()
+    if args.rcvbuf_late:
+        conn.recv(1)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, args.rcvbuf_late)
     effective = conn.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
     total = 0
     start = time.monotonic()
@@ -129,6 +132,7 @@ def main():
     p.add_argument("--host", default="10.9.0.2")
     p.add_argument("--port", type=int, default=5001)
     p.add_argument("--rcvbuf", type=int, default=0, help="SO_RCVBUF request in bytes; 0 = autotuning")
+    p.add_argument("--rcvbuf-late", type=int, default=0, help="SO_RCVBUF set after the first byte is read")
     p.add_argument("--mode", default="drain", choices=["drain", "stall", "trickle"])
     p.add_argument("--stall", type=float, default=0.0)
     p.add_argument("--chunk", type=int, default=200)

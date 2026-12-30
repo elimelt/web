@@ -79,6 +79,8 @@ CABLES = {
     # short: a few metres of cable; colliding stations still send at least the
     # preamble and the 32-bit jam before stopping.
     "short": {"a": 0.005, "c": (PREAMBLE_BITS + JAM_BITS + IFG_BITS) / SLOT_BITS},
+    # figure: the costs of the note's second figure, one slot for a collision.
+    "figure": {"a": 0.5, "c": 1.0},
 }
 
 

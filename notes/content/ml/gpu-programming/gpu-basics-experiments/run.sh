@@ -9,4 +9,5 @@ cuobjdump -sass kernels.cubin > kernels.sass
 python3 extract.py kernels.sass > programs.json
 python3 sim.py sweep > results/sweep.txt
 python3 sim.py jitter > results/jitter.txt
-python3 sim.py fixture > ../../../../quartz-site/plugins/mdx/test/warp-issue.fixture.json
+python3 sim.py other > results/other.txt
+python3 sim.py fixture > ../../../../src/figures/ml/gpu-programming/gpu-basics/warps/reference.json
