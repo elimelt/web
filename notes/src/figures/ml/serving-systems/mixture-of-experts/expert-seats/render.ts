@@ -11,7 +11,7 @@ export const px = (us: number): string => `${(us * PX).toFixed(1)}px`;
 export const floor = (tallest: number): string => px(Math.max(ROOM, tallest));
 
 /** A tile carries its number when there is room for it. */
-export const NAMED = 56;
+export const NAMED = 40;
 export const shareText = (e: number, batch: Batch): string => {
   const x = share(e, batch) * 64;
   return x < 0.05 ? "almost no tokens" : `${x.toFixed(1)} times an even share`;
