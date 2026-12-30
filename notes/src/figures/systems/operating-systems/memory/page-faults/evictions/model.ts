@@ -1,5 +1,5 @@
-// Twenty-four page references of bzip2 and three frames. A game is the list of
-// victims chosen so far; replay() turns it into what happened at every reference.
+// Twenty-four page references of bzip2 and three frames. play() applies a
+// replacement policy to them and records what happens at every reference.
 
 /** References 310,787 to 310,810 of the recorded window (traces/bzip2.u16.gz), pages lettered in order of first use. */
 export const REFS = "ABCBDADEDBDADEDBDADEDBDA";
@@ -10,14 +10,12 @@ export interface State {
   marks: Mark[];
   frames: string[];
   faults: number;
-  /** The reference that waits for a victim, or REFS.length once all are done. */
-  at: number;
 }
 
 export type Choose = (frames: string[], at: number, order: { used: string[]; loaded: string[] }) => string;
 
-/** Plays until `choose` has no answer or the references run out. Frames keep their places. */
-export function play(choose: (...a: Parameters<Choose>) => string | null, refs = REFS, size = FRAMES): State {
+/** Frames keep their places. */
+export function play(choose: Choose, refs = REFS, size = FRAMES): State {
   const frames: string[] = [];
   const marks: Mark[] = [];
   let used: string[] = []; // least recently used first
@@ -30,7 +28,6 @@ export function play(choose: (...a: Parameters<Choose>) => string | null, refs =
     if (!hit) {
       if (frames.length === size) {
         victim = choose(frames, at, { used, loaded });
-        if (!victim) return { marks, frames, faults, at };
         frames[frames.indexOf(victim)] = page;
         used = used.filter((p) => p !== victim);
         loaded = loaded.filter((p) => p !== victim);
@@ -41,13 +38,8 @@ export function play(choose: (...a: Parameters<Choose>) => string | null, refs =
     used = [...used.filter((p) => p !== page), page];
     marks.push({ fault: !hit, victim });
   }
-  return { marks, frames, faults, at: refs.length };
+  return { marks, frames, faults };
 }
-
-export const replay = (victims: string[], refs = REFS, size = FRAMES): State => {
-  let n = 0;
-  return play(() => victims[n++] ?? null, refs, size);
-};
 
 export const lru: Choose = (_, __, { used }) => used[0];
 export const fifo: Choose = (_, __, { loaded }) => loaded[0];

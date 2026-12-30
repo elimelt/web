@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { FRAMES, REFS, fifo, lru, opt, play, replay } from "./model.ts";
+import { FRAMES, REFS, fifo, lru, opt, play } from "./model.ts";
 
 /** Fewest faults of any choice of victims, by trying them all. */
 function fewest(refs: string, size: number): number {
@@ -66,10 +66,4 @@ test("OPT is the fewest on random strings", () => {
     const size = 2 + rnd(3);
     assert.equal(play(opt(refs), refs, size).faults, fewest(refs, size), refs);
   }
-});
-
-test("a game replays to the same end as the policy that chose it", () => {
-  const { marks } = play(lru);
-  assert.deepEqual(replay(marks.flatMap((m) => m.victim ?? [])), play(lru));
-  assert.equal(replay([]).at, 4);
 });
