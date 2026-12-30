@@ -56,9 +56,9 @@ $S$ is the bytes per number, 2 for BF16 (16-bit) and 4 for FP32. Each operand is
 | $M$ rows, short form for $K$ and $N$ much larger than $M$ | ${2M / S}$ | $M$ |
 | Decode attention, one new token per request, $g$ query heads per key head | ${2g / S}$ | $g$ |
 
-- On a CPU with ordinary stores, elementwise is ${1/(4S)}$, because [[systems/performance/microbenchmarks/bandwidth#The read nobody wrote|the line that is written gets read first]].
+- On a CPU with ordinary stores, elementwise is ${1/(4S)}$, because [[systems/performance/microbenchmarks/bandwidth#Write-allocate and streaming stores|the line that is written gets read first]].
 - For a square matrix the short form is 25% too high at ${M = K/8}$.
-- Decode attention doesn't gain from a batch, because each request reads its own keys and values. The exception is a shared prefix that the [kernel reads once for all](/ml/serving-systems/attention-kernels#hydragen-where-the-prompts-part-ways).
+- Decode attention doesn't gain from a batch, because each request reads its own keys and values. The exception is a shared prefix that the [kernel reads once for all](/ml/serving-systems/attention-kernels#hydragen-a-shared-prefix-read-once).
 
 ## Ridge points
 
