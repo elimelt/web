@@ -46,6 +46,7 @@ test("every state draws", () => {
       }
   const v = view(START);
   assert.deepEqual([v.commits, v.pairs, v.average, v.found, v.chance], ["20 commits", "190 pairs", "0.74", "1", "53%"]);
+  assert.deepEqual([view({ n: 16, digits: 1, batch: 0 }).chance, view({ n: 17, digits: 1, batch: 0 }).chance], ["over 99.9%", "100%"]);
   assert.match(v.first, /commits 5 and 18, .*19/);
   assert.deepEqual([view({ ...START, n: 1 }).pairs, view({ ...START, n: 2 }).pairs], ["0 pairs", "1 pair"]);
 });

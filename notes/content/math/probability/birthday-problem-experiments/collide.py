@@ -22,7 +22,8 @@ while slow != fast:
 
 # Again from the start, in step.
 slow = START
-while name(slow) != name(fast):
+while slow != fast:
+    files = slow, fast
     slow, fast = name(slow), name(fast)
 
-print(slow, fast, name(slow))
+print(*files, slow)

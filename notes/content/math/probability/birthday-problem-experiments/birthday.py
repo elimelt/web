@@ -1,8 +1,8 @@
-"""Every number on the page about the birthday problem.
+"""Every number on the page about the birthday problem, except those of the chain (chain.py).
 
 git clone --bare --filter=tree:0 --single-branch --branch v2.56.1 https://github.com/git/git git.git
 curl -O https://raw.githubusercontent.com/fivethirtyeight/data/master/births/US_births_2000-2014_SSA.csv
-python3 birthday.py git.git US_births_2000-2014_SSA.csv > birthday.txt      (about ten seconds)
+python3 birthday.py git.git US_births_2000-2014_SSA.csv > birthday.txt      (under a minute)
 
 The clone holds only the commits (40 MB). The births are the Social Security
 Administration's, published by FiveThirtyEight under CC BY 4.0.
@@ -11,6 +11,7 @@ import csv
 import json
 import math
 import random
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -81,16 +82,29 @@ print("both bounds hold for every n up to N+1 for N = 2, 3, 10, 365 and up to 40
 names = subprocess.run(["git", "-C", REPO, "rev-list", "v2.56.1"], capture_output=True, text=True, check=True).stdout.split()[::-1]
 n = len(names)
 head(f"Git's own history up to v2.56.1: {n:,} commits, {pairs(n):,} pairs, git_digits = {git_digits(n)}")
-print("digits   mu = pairs/16^d   sd = sqrt(mu(1-1/N))   found   commits that share their short name")
+print("digits   mu = pairs/16^d   sd = sqrt(mu(1-1/N))   found   (found-mu)/sd   commits that share their short name")
 for d in range(3, 11):
     N = 16**d
     mu = pairs(n) / N
     short = [x[:d] for x in names]
     c = Counter(short)
-    print(f"{d:>2}  {mu:>14,.3f}  {sqrt(mu * (1 - 1 / N)):>10,.3f}  {matching_pairs(short):>9,}  {sum(v for v in c.values() if v > 1):>7,}")
+    sd = sqrt(mu * (1 - 1 / N))
+    print(f"{d:>2}  {mu:>14,.3f}  {sd:>10,.3f}  {matching_pairs(short):>9,}  {(matching_pairs(short) - mu) / sd:>6.2f}  {sum(v for v in c.values() if v > 1):>7,}")
+N = 16**8
+none = none_equal_float(n, N)
+one = pairs(n) / N * none_equal_float(n - 1, N)  # choose the equal pair; then n-1 different names
+print(f"8 digits: chance of two or more equal pairs {1 - none - one:.4f}")
 c = Counter(x[:7] for x in names)
 twins = sorted(k for k, v in c.items() if v > 1)
 print("7-digit names that two commits share:", " ".join(twins))
+messages = subprocess.run(["git", "-C", REPO, "log", "v2.56.1", "--format=%x00%H %cs %B"], capture_output=True, check=True).stdout.decode("utf8", "replace")
+for entry in messages.split("\0")[1:]:
+    commit, day, text = entry.split(" ", 2)
+    for t in twins:
+        if re.search(rf"(?<![0-9a-f]){t}(?![0-9a-f])", text):
+            print(f"{t} is quoted in the message of {commit} ({day}); commits with that name:")
+            for y in (x for x in names if x[:7] == t):
+                print("   ", subprocess.run(["git", "-C", REPO, "log", "-1", "--format=%H %cs %s", y], capture_output=True, text=True, check=True).stdout.strip())
 first = {}
 for i, x in enumerate(names):
     if x[:7] in first:
@@ -145,7 +159,6 @@ print("1 - x >= e^(-x-x^2) checked for 0 < x <= 0.68")
 head("Any two, or this one")
 print("2^48 tries in 6 hours is", f"{2**48 / 6 / 3600:.3g}", "a second; 1.25 * 2^24 =", f"{sqrt(pi / 2) * 2**24:,.0f}")
 print("2^48 =", f"{2**48:,}", " 2^24 =", f"{2**24:,}")
-print("2^80 / 2^63.1 =", f"{2**(80 - 63.1):,.0f}")
 
 # --------------------------------------------------------------------- lengths
 head("How many random IDs until the chance of a repeat is p")
@@ -223,6 +236,24 @@ q = np.concatenate([[0.5], np.full(10**5, 0.5 / 10**5)])
 m = 10
 print(f"half the weight on one value, the rest on 100,000, n = {m}: sum of squares {np.sum(q * q):.4f}, mu {pairs(m) * np.sum(q * q):.3f}, 1-e^-mu {1 - exp(-pairs(m) * np.sum(q * q)):.6f}, exact {1 - none_equal_unequal(m, q):.6f}")
 
+
+# ------------------------------------------------- spread of the count of equal pairs
+def spread(m, p):
+    """Standard deviation of the number of equal pairs among m draws. Pairs that share a draw add the second term."""
+    q, r = np.sum(p * p), np.sum(p**3)
+    return sqrt(pairs(m) * q * (1 - q) + m * (m - 1) * (m - 2) * max(r - q * q, 0))
+
+
+head("Number of equal pairs when chances are uneven")
+for what, p_, m, times in (
+    ("65,536 equal values", np.full(65536, 1 / 65536), 3621, 1000),
+    ("one value at 1%, a million share the rest", np.concatenate([[0.01], np.full(10**6, 0.99 / 10**6)]), 1414, 1000),
+):
+    q = np.sum(p_ * p_)
+    edges = np.cumsum(p_)
+    got = np.array([matching_pairs(np.searchsorted(edges, rng.random(m)).tolist()) for _ in range(times)])
+    print(f"{what}: effective number {1 / q:,.0f}; {m:,} draws, mu {pairs(m) * q:.1f}, sd by the formula {spread(m, p_):.1f}, sqrt mu {sqrt(pairs(m) * q):.1f}; {times:,} simulations: mean {got.mean():.1f}, sd {got.std(ddof=1):.1f}")
+
 # ------------------------------------------------------- pairwise, not mutually
 head("Pairs of pairs, three items, N = 365")
 N = 365
@@ -240,28 +271,6 @@ print("one repeat among 10 million IDs: pairs = 2^", log2(pairs(10**7)), "; with
 for k in (10**6,):
     print(f"one repeat among {k:,}: 2^{log2(pairs(k)):.2f}")
 print("shared primes: 576 devices, 9 primes: pairs of different primes", comb(9, 2))
-
-# --------------------------------------------------------------- three of a kind
-head("Three alike")
-
-
-def no_three(n, N):
-    """Exact chance that no value comes three times: sum over the number of doubled values."""
-    total = Fraction(0)
-    for j in range(n // 2 + 1):
-        singles = n - 2 * j
-        if j + singles > N:
-            continue
-        ways = Fraction(math.factorial(N), math.factorial(j) * math.factorial(singles) * math.factorial(N - j - singles))
-        total += ways * Fraction(math.factorial(n), 2**j)
-    return total / Fraction(N) ** n
-
-
-for m in (74, 75, 87, 88):
-    print(f"{m} people: average number of triples {comb(m, 3) / 365**2:.4f}, exact chance of three alike {float(1 - no_three(m, 365)):.4f}")
-for bits in (64,):
-    N = 2.0**bits
-    print(f"{bits} bits: C(n,3)/N^2 = 1/2 at n = {(3 * N * N) ** (1 / 3):.3g}; pairs/N = 1/2 at {sqrt(N):.3g}")
 
 # --------------------------------------------------------- data for the figure
 SIZE, BATCHES = 96, 24
@@ -286,6 +295,9 @@ for d in (1, 2, 3):
     }
 with open("figure.json", "w") as f:
     json.dump(reference, f)
+head("The states of the figure that the text names")
+for k, d in ((20, 2), (40, 2), (80, 3)):
+    print(f"{k} commits, {d} digits: {pairs(k):,} pairs, mu {pairs(k) / 16**d:.3f}, chance {float(1 - none_equal(k, 16**d)):.4f}")
 head(f"The figure: {BATCHES} batches of {SIZE} commits, from the first commit on")
 for d, r in reference.items():
     got = [b[1] for b in r["first"] if b]
