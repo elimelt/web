@@ -62,12 +62,13 @@ export function render(s: State, off = false): string {
 <p class="count" role="status">${found.length} of ${LINES.length} lines</p></div>
 <div class="lanes">${SOURCES.map((src) => lane(src, s, found)).join("")}<div class="hours" aria-hidden="true">${HOURS.map((h) => `<span style="left:${(Number(x(h * 3600)) / 10).toFixed(2)}%">${h}:00</span>`).join("")}</div></div>
 <p class="scale">${at === undefined ? "One tick is one line." : "One tick is one line, grey if it doesn't hold the value."} In the proxy's row, taller ticks sent more.</p>
-<label class="clock"><input type="checkbox" name="right"${s.right ? " checked" : ""}${dis}><span>Set the file server's clock by the ${shared.length} requests that the web log has too: ${Math.floor(BEHIND / 60)} min ${BEHIND % 60} s later</span></label>
+<label class="clock"><input type="checkbox" name="right"${s.right ? " checked" : ""}${dis}><span>Put the file server's lines on the web server's clock, by the ${shared.length} requests both logs have${s.right ? `: ${Math.floor(BEHIND / 60)} min ${BEHIND % 60} s added` : ""}</span></label>
+<p class="how">Press a value to follow it, or the ring before a line to keep that line at the bottom.</p>
 <ol class="rows">${cut.map((g) => group(g, s, dis)).join("")}</ol>
 ${hidden > 0 ? `<button type="button" class="more" data-more${dis}>Show ${hidden} more</button>` : ""}
 <div class="kept"><h4>Kept${kept.length ? `, in order of time` : ""}</h4>${
     kept.length
       ? `<ol class="rows">${kept.map((l) => `<li>${row(l, s, dis)}</li>`).join("")}</ol>`
-      : `<p>Press the ring before a line to keep it here while you follow another value.</p>`
+      : `<p>No line yet.</p>`
   }</div>`;
 }

@@ -47,7 +47,8 @@ uploads = sorted(((int(f["up"]), f["to"], f["client"]) for t, f in logs["proxy"]
 facts = {
     "lines": {s: len(logs[s]) for s in SOURCES}, "all": sum(map(len, logs.values())),
     "shared_requests": len(drift), "files_behind_s": statistics.median(drift), "files_behind_range_s": [min(drift), max(drift)],
-    "login_against_web_s": [min(login_drift), max(login_drift)],
+    "shared_from_to": [clock(min(web_at[f["req"]] for _, f in logs["files"] if "req" in f)), clock(max(web_at[f["req"]] for _, f in logs["files"] if "req" in f))],
+    "login_shared": len(login_drift), "login_against_web_s": [min(login_drift), max(login_drift)],
     "machines_calling_it": sorted({f["client"] for _, f in calls}), "small_calls": len(small), "first_call": clock(small[0][0]), "last_call": clock(small[-1][0]),
     "gap_s": [min(gaps), max(gaps)], "small_up": [min(int(f["up"]) for _, f in small), max(int(f["up"]) for _, f in small)],
     "big_call": clock(big[0]), "big_up": int(big[1]["up"]), "largest_uploads": uploads, "desk": desk, "desk_calls": others,
