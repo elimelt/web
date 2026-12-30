@@ -29,8 +29,8 @@ export const named = (which: string, tokens: number): string => {
 export const say = (tokens: number): string => {
   const us = 1e6 * floor(tokens, LLAMA_N, 2, H100);
   const i = intensity(tokens, LLAMA_N, 2);
-  const by = i < H100.peak / H100.bandwidth ? "fetching the matrix" : "the arithmetic";
-  return `<b>${us.toFixed(us < 100 ? 1 : 0)} µs</b> at least, set by ${by}. That is ${i < 100 ? i.toFixed(1) : whole(i)} FLOP for each byte moved.`;
+  const by = i < H100.peak / H100.bandwidth ? "memory bandwidth" : "arithmetic";
+  return `At least <b>${us.toFixed(us < 100 ? 1 : 0)} µs</b>, limited by ${by}. The intensity is ${i < 100 ? i.toFixed(1) : whole(i)} FLOP per byte.`;
 };
 
 const roof = (l: Layout, m: Machine, turn: string): string => {
@@ -52,8 +52,8 @@ const draw = (l: Layout): string => {
   const small = l.name === "phone";
   return svg(
     l,
-    "Two pairs of limits. The CPU's turn at 17 FLOP per byte, the H100's at 295. All recorded CPU runs lie below the CPU's limits.",
-    `${axes(l, sx, sy, [[1, "1"], [4, "4"], [16, "16"], [64, "64"], [256, "256"], [1024, "1,024"]], [[1e10, "10 G"], [1e11, "100 G"], [1e12, "1 T"], [1e13, "10 T"], [1e14, "100 T"], [1e15, "1,000 T"]], "FLOP for each byte moved")}
+    "The rooflines of the CPU and the H100. The CPU's ridge is at 17 FLOP per byte, the H100's at 295. All recorded CPU runs lie below the CPU's limits.",
+    `${axes(l, sx, sy, [[1, "1"], [4, "4"], [16, "16"], [64, "64"], [256, "256"], [1024, "1,024"]], [[1e10, "10 G"], [1e11, "100 G"], [1e12, "1 T"], [1e13, "10 T"], [1e14, "100 T"], [1e15, "1,000 T"]], "intensity: FLOP per byte moved")}
 ${text(0, 10, "FLOP per second", "axis-name")}
 ${roof(l, XEON, `${whole(ridgeRows(XEON_N, 4, XEON))} rows`)}${roof(l, H100, `${whole(ridgeRows(LLAMA_N, 2, H100))} tokens`)}
 ${text(sx(1900), sy(989e12) - 8, small ? "989 T" : "arithmetic: 989 T", "compute", "end")}
