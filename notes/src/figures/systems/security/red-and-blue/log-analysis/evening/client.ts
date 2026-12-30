@@ -1,10 +1,11 @@
-// Browser side: follow a value, set the clock, keep a line.
+// Browser side: filter by a value, correct the clock, keep a line.
 import { define } from "#lib/figure.ts";
 import { follow, named, start, toggle, type State } from "./model.ts";
 import { render } from "./render.ts";
 
 define("rb-evening", (root) => {
   let state: State = start;
+  let phrase = "";
   const show = (next: State, focus?: string) => {
     state = next;
     root.innerHTML = render(next);
@@ -30,9 +31,10 @@ define("rb-evening", (root) => {
   return {
     apply: (text) => {
       const next = named(text);
+      phrase = text;
       if (next) show(next);
     },
-    // The phrase that keeps the whole account wants that in view.
-    target: () => root.querySelector(state.kept.length ? ".kept" : ".top"),
+    // The phrases about the timeline bring the kept lines into view.
+    target: () => root.querySelector(phrase.startsWith("story") ? ".kept" : ".top"),
   };
 });

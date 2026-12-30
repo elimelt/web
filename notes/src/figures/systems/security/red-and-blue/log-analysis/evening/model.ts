@@ -1,5 +1,5 @@
-// The recorded logs of one toy evening, and the three things a reader does with them:
-// keep the lines that hold a value, put one clock right, and keep a line for the account.
+// The recorded logs of the toy network, and three operations on them:
+// filter by a value, correct one clock, and keep a line for the timeline.
 import * as data from "./data.ts";
 
 export const SOURCES = ["login", "web", "files", "proxy"] as const;
@@ -49,15 +49,13 @@ export interface State {
   trail: string[];
   /** Whether the file server's lines are moved by BEHIND. */
   right: boolean;
-  /** Lines kept for the account. */
+  /** Lines kept for the timeline. */
   kept: number[];
   /** Groups that are shown line by line, by the id of their first line. */
   open: number[];
   /** Whether the list is shown beyond its first rows. */
   more: boolean;
 }
-
-export const start: State = { trail: ["tallow.example"], right: false, kept: [], open: [], more: false };
 
 export const time = (l: Line, right: boolean): number => l.at + (right && l.source === "files" ? BEHIND : 0);
 const inOrder = (lines: Line[], right: boolean): Line[] => [...lines].sort((a, b) => time(a, right) - time(b, right) || a.id - b.id);
@@ -98,7 +96,7 @@ export function groups(lines: Line[], right: boolean): Group[] {
 
 export const ROWS = 14;
 
-/** The lines that carry the account given in the text, one for each step. */
+/** The lines behind the timeline in the text, one for each step. */
 export const STORY: number[] = (() => {
   const find = (source: Source, ok: (l: Line) => boolean) => LINES.find((l) => l.source === source && ok(l))!.id;
   const has = (l: Line, k: string, v: string) => field(l, k) === v;
@@ -113,13 +111,16 @@ export const STORY: number[] = (() => {
   ];
 })();
 
+/** First shown: the connections to the unknown destination, and the whole timeline on one clock. */
+export const start: State = { trail: ["tallow.example"], right: true, kept: STORY, open: [], more: false };
+
 /** "10.20.0.17", "10.20.0.17 right", "all", "story right": a state named by a phrase in the text. */
 export function named(text: string): State | null {
   const [what, clocks] = text.split(" ");
   const right = clocks === "right";
   if (clocks && !right) return null;
   if (what === "all") return { ...start, trail: [], right };
-  if (what === "story") return { ...start, right, kept: STORY };
+  if (what === "story") return { ...start, right };
   return LINES.some((l) => holds(l, what)) ? { ...start, trail: [what], right } : null;
 }
 

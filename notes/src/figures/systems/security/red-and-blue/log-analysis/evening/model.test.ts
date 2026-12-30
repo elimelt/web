@@ -41,6 +41,7 @@ test("the wrong clock puts the reads before the sign-in, the right one after", (
   const step = (right: boolean) => account({ ...start, right, kept: STORY }).map((l) => l.source);
   assert.deepEqual(step(false), ["web", "files", "login", "web", "web", "proxy", "proxy"]);
   assert.deepEqual(step(true).slice(-4), ["web", "files", "proxy", "proxy"]);
+  assert.deepEqual(account(start).map((l) => l.source), step(true), "the default state shows the corrected timeline");
   const reads = shown(named("10.20.0.17")!).filter((l) => l.source === "files" && l.at > 20 * 3600);
   assert.equal(reads.length, facts.reads);
   assert.equal(clock(time(reads[0], false)), facts.first_read_as_written);

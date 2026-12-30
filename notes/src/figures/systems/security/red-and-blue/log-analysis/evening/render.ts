@@ -38,7 +38,7 @@ function row(l: Line, s: State, dis: string): string {
         : `<span class="f">${k}=${esc(v)}</span>`,
     )
     .join(" ");
-  return `<button type="button" class="keep" data-keep="${l.id}" aria-pressed="${kept}" aria-label="Keep the ${l.source} line of ${t}"${dis}></button><span class="when${s.right && l.source === "files" ? " moved" : ""}">${t}</span> <b>${l.source}</b> <span class="line">${text}</span>`;
+  return `<button type="button" class="keep" data-keep="${l.id}" aria-pressed="${kept}" aria-label="Keep the ${l.source} line at ${t}"${dis}></button><span class="when${s.right && l.source === "files" ? " moved" : ""}">${t}</span> <b>${l.source}</b> <span class="line">${text}</span>`;
 }
 
 function group(g: Group, s: State, dis: string): string {
@@ -46,7 +46,7 @@ function group(g: Group, s: State, dis: string): string {
   if (rest.length < 2) return g.lines.map((l) => `<li>${row(l, s, dis)}</li>`).join("");
   const open = s.open.includes(first.id);
   const last = clock(time(rest[rest.length - 1], s.right));
-  return `<li>${row(first, s, dis)}<button type="button" class="alike" data-open="${first.id}" aria-expanded="${open}"${dis}>${open ? "hide" : "and"} ${rest.length} more like it, until ${last}</button></li>${open ? rest.map((l) => `<li class="in">${row(l, s, dis)}</li>`).join("") : ""}`;
+  return `<li>${row(first, s, dis)}<button type="button" class="alike" data-open="${first.id}" aria-expanded="${open}"${dis}>${open ? "hide" : "and"} ${rest.length} similar lines, until ${last}</button></li>${open ? rest.map((l) => `<li class="in">${row(l, s, dis)}</li>`).join("") : ""}`;
 }
 
 export function render(s: State, off = false): string {
@@ -61,14 +61,14 @@ export function render(s: State, off = false): string {
   return `<div class="top"><p class="trail"><button type="button" data-all${at === undefined ? ' aria-current="true"' : ""}${dis}>all lines</button>${steps.map((b) => `<span class="step"><span aria-hidden="true">›</span>${b}</span>`).join("")}</p>
 <p class="count" role="status">${found.length} of ${LINES.length} lines</p></div>
 <div class="lanes">${SOURCES.map((src) => lane(src, s, found)).join("")}<div class="hours" aria-hidden="true">${HOURS.map((h) => `<span style="left:${(Number(x(h * 3600)) / 10).toFixed(2)}%">${h}:00</span>`).join("")}</div></div>
-<p class="scale">${at === undefined ? "One tick is one line." : "One tick is one line, grey if it doesn't hold the value."} In the proxy's row, taller ticks sent more.</p>
-<label class="clock"><input type="checkbox" name="right"${s.right ? " checked" : ""}${dis}><span>Put the file server's lines on the web server's clock, by the ${shared.length} requests both logs have${s.right ? `: ${Math.floor(BEHIND / 60)} min ${BEHIND % 60} s added` : ""}</span></label>
-<p class="how">Press a value to follow it, or the ring before a line to keep that line at the bottom.</p>
+<p class="scale">${at === undefined ? "Each tick is one line." : "Each tick is one line, gray if it doesn't contain the value."} In the proxy's row, height shows the bytes sent (log scale).${kept.length ? " Dots mark the kept lines." : ""}</p>
+<label class="clock"><input type="checkbox" name="right"${s.right ? " checked" : ""}${dis}><span>Correct the file server's clock by ${Math.floor(BEHIND / 60)} min ${BEHIND % 60} s, the offset in ${shared.length} requests shared with the web log</span></label>
+<p class="how">Press a value to show every line that contains it, or the ring before a line to add it to the kept lines.</p>
 <ol class="rows">${cut.map((g) => group(g, s, dis)).join("")}</ol>
 ${hidden > 0 ? `<button type="button" class="more" data-more${dis}>Show ${hidden} more</button>` : ""}
-<div class="kept"><h4>Kept${kept.length ? `, in order of time` : ""}</h4>${
+<div class="kept"><h4>Kept lines${kept.length ? `, in time order` : ""}</h4>${
     kept.length
       ? `<ol class="rows">${kept.map((l) => `<li>${row(l, s, dis)}</li>`).join("")}</ol>`
-      : `<p>No line yet.</p>`
+      : `<p>None.</p>`
   }</div>`;
 }
