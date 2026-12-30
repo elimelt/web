@@ -49,13 +49,13 @@ sources:
 
 More running sums, wider registers and more threads speed up an array sum at different sizes. In the L1 cache, four sums in 512-bit registers were 3.2 times as fast as the loop that GCC generates with `-O3`; in memory they were 1.4 times as fast. Four threads were 4 times as fast in memory, but creating them for each call made a 32 KiB sum take about 190 times as long.
 
-A change helps only if it relieves what the sum is waiting for. In the L1 cache that is the additions or the loads, in memory it is the arrival of cache lines, and with threads it can be the time to start them.
+The gain depends on what limits the sum. In the L1 cache the additions or the loads do, and in memory the arrival of cache lines. With threads it can be the time to start them.
 
 <span id="what-each-change-gained-by-size"></span>
 
 ## Speedup by array size
 
-The sums here are of 64-bit integers, on a cloud machine with four virtual CPUs of an Intel server chip, Emerald Rapids. Each array is summed repeatedly, so data that fits in a cache is already there. The table gives the speed relative to GCC's loop, which keeps one sum in a 256-bit `ymm` register. A `zmm` register holds 512 bits.
+The sums here are of 64-bit integers, on a cloud machine with four virtual CPUs of an Intel server chip, Emerald Rapids. Each array is summed repeatedly, so data that fits in a cache is already there. The table gives the speed relative to GCC's loop, which keeps one sum in a 256-bit `ymm` register. A `zmm` register holds 512 bits. Each thread runs the loop with four `ymm` sums.
 
 | Array | Clang's four `ymm` | four `zmm` | four threads, pool spinning | four threads, created per call |
 | --- | ---: | ---: | ---: | ---: |
@@ -65,7 +65,7 @@ The sums here are of 64-bit integers, on a cloud machine with four virtual CPUs 
 | 64 MiB, in L3 | 0.9 | 1.0 | 3.3 | 2.9 |
 | 2 GiB, in memory | 1.2 | 1.4 | 4.0 | 4.1 |
 
-At 64 MiB one core reads from L3 at about the same speed with any of these loops, and only more cores help.
+At 64 MiB one core reads L3 at about the same speed with any of these loops, and only more cores help.
 
 <span id="every-add-waits-for-the-one-before"></span>
 
@@ -77,7 +77,7 @@ Each iteration needs the `s` of the previous one, so the additions form [[hardwa
 
 Integers can be added in any order, so the chain can be split. Eight running sums, joined at the end, form eight chains that are each an eighth as long. [[hardware/computer-architecture/simd-vectors-gpus-accelerators|A wider register]] has the same effect: a `ymm` register holds four running sums, and one instruction adds to all of them.
 
-The figure shows the fastest possible schedule for 32 elements in four versions. The core can start three loads per cycle, and every add needs one. Eight scalar sums and four `ymm` sums start three adds in nearly every cycle and are limited by loads. The other two take as long as their one chain.
+The figure shows the fastest possible schedule for 32 elements in four versions. The core can start three loads per cycle, and every add needs one. Eight scalar sums and four `ymm` sums are limited by loads, and the other two by their single chain.
 
 <AddGrid id="grid" />
 
@@ -87,7 +87,7 @@ $$
 \text{elements per cycle} \le \min\left(\frac{k\,w}{L},\ P\,w\right).
 $$
 
-The two bounds are equal at $k = LP$. Here that is three sums, and more don't raise the limit. The measured loops, in elements per cycle on arrays that fit in the L1 cache:
+The two bounds are equal at $k = LP$. Here that is three sums, and more don't raise the limit. In elements per cycle, on arrays that fit in the L1 cache:
 
 | Loop | Limited by | Limit | Measured |
 | --- | --- | ---: | ---: |
@@ -95,9 +95,9 @@ The two bounds are equal at $k = LP$. Here that is three sums, and more don't ra
 | eight scalar sums | loads | 3 | 2.61 |
 | one `ymm` sum | adds | 4 | 3.62 |
 | four `ymm` sums | loads | 12 | 6.2 |
-| four `zmm` sums, 512 bits | loads | 16 | 8.8 to 11.3 |
+| four `zmm` sums, 512 bits | loads | 16 | 8.8 (16 KiB), 11.3 (32 KiB) |
 
-A `zmm` register holds eight elements, but only [two such loads](https://chipsandcheese.com/p/popping-the-hood-on-golden-cove) start in a cycle.<Side>It reached 8.8 on 16 KiB and 11.3 on 32. The other loops did about the same on both.</Side> The loops with four wide sums stay well below their limits, for a reason that wasn't found.
+A `zmm` register holds eight elements, but only [two such loads](https://chipsandcheese.com/p/popping-the-hood-on-golden-cove) start in a cycle. The measurements don't show why the loops with four wide sums stay well below their limits.
 
 <span id="what-your-compiler-has-already-done"></span>
 
@@ -109,19 +109,19 @@ With `-O3`, GCC and Clang both split the chain themselves. GCC keeps one `ymm` s
 
 <Listing id="clang" file="reductions-experiments/clang_loop.s" lang="asm" name="Clang 18.1, -O3 -march=native" />
 
-Writing GCC's loop by hand with AVX2 intrinsics gains nothing. Clang's loop is twice as fast on a 32 KiB array. GCC produces four sums if [the C code has four](reductions-experiments/four_sums.c).
+Writing GCC's loop by hand with AVX2 intrinsics gains nothing. GCC produces four sums if [the C code has four](reductions-experiments/four_sums.c).
 
-For `double` elements both compilers generate one scalar chain, because rounding makes the order matter: (0.1 + 0.2) + 0.3 and 0.1 + (0.2 + 0.3) differ in the last digit. If that is acceptable, [`#pragma omp simd reduction(+:s)`](reductions-experiments/double_sum.c) above the loop and the flag `-fopenmp-simd` allow the reordering. GCC then generates one `ymm` sum again and Clang four.
+For `double` elements both compilers generate one scalar chain, because rounding makes the order matter: (0.1 + 0.2) + 0.3 and 0.1 + (0.2 + 0.3) differ in the last digit. If that is acceptable, [`#pragma omp simd reduction(+:s)`](reductions-experiments/double_sum.c) above the loop and the flag `-fopenmp-simd` allow the reordering.
 
-Four sums are the right number for `double`. An add [takes two cycles](https://uops.info/html-instr/VADDPD_YMM_YMM_YMM.html) and this core can start two in a cycle, so four must be in flight to keep the adders busy.
+For `double`, four sums keep the adders busy, because an add [takes two cycles](https://uops.info/html-instr/VADDPD_YMM_YMM_YMM.html) and this core can start two in a cycle.
 
 <span id="skip-seven-elements-in-eight"></span>
 
 ## Cache lines in flight limit a sum in memory
 
-The scalar loop's 0.91 elements per cycle are 23 GB/s. It keeps that speed from 16 KiB to 64 MiB, because every cache supplies data faster than one chain can add it. In memory it drops to 6.7 GB/s. The additions are not the limit there, since eight scalar sums reach only 7.2.
+The loop with one scalar sum runs at 23 GB/s from 16 KiB to 64 MiB, because every cache supplies data faster than one chain can add it. In memory it drops to 6.7 GB/s. The additions are not the limit there, since eight scalar sums reach only 7.2.
 
-The next test goes through 2 GiB but loads only some of the eight elements in each cache line, so it still needs every line. The rates count the skipped elements too. All runs use one core and one sum.
+The next test goes through 2 GiB on one core with one sum. It loads only some of the eight elements in each cache line, so it still needs every line. The rates count the skipped elements too.
 
 | Loads per line | 8 | 4 | 2 | 1 |
 | --- | ---: | ---: | ---: | ---: |
@@ -129,33 +129,33 @@ The next test goes through 2 GiB but loads only some of the eight elements in ea
 | `ymm` or `zmm` loads, GB/s | – | – | 12.5 | 16.3 |
 | lines in flight, scalar | 12 | 15 | 21 | 28 |
 
-With one load per line the scalar loop is 2.3 times as fast as with eight, so the memory was not at its limit. In the last column the `zmm` loop adds all eight elements of a line and the scalar loop adds one, at nearly the same speed. **In memory, a wide register helps mainly because it takes a line in fewer loads**, and hardly because it adds more at once.
+With one load per line the scalar loop is 2.3 times as fast as with eight, so the memory was not at its limit. In the last column the `zmm` loop adds all eight elements of a line and the scalar loop adds one, at nearly the same speed. **In memory, a wide register helps mainly because it takes a line in fewer loads.**
 
-A line takes about 118 ns to arrive, so a core's speed depends on [[systems/performance/microbenchmarks/mlp|how many lines are in flight]]. The last row gives that number: the bytes that arrive in 118 ns, divided by 64.<Side>This is [Little's law](https://doi.org/10.1287/opre.9.3.383). The numbers are lower bounds, because a line takes longer when the memory is busy. The core itself can wait for [16 lines](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) at a time. The rest are probably fetched ahead by the prefetcher of the L2 cache.</Side>
+A line takes about 118 ns to arrive, so a core's speed depends on [[systems/performance/microbenchmarks/mlp|how many lines are in flight]]. The last row gives that number: the bytes that arrive in 118 ns, divided by 64.<Side>This is [Little's law](https://doi.org/10.1287/opre.9.3.383). The numbers are lower bounds, because a line takes longer when the memory is busy. The core can wait for [16 lines](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) at a time. The L2 cache's prefetcher probably fetches the rest.</Side>
 
-Fewer loads per line probably leave room for more lines. A load occupies an entry in a queue inside the core until its data arrives, so the same queue then covers more lines. That wasn't tested.
+Fewer loads per line probably allow more lines in flight. Each load occupies an entry in a queue inside the core until its data arrives, so the queue then covers more lines. The benchmark didn't measure the queue.
 
-Each core has its own queue. Four cores read 2 GiB 3.6 times as fast as one, and [[systems/performance/microbenchmarks/bandwidth|the memory]] showed no sign of saturation.
+Each core has its own queue. Four cores read 2 GiB 3.6 times as fast as one core with the same loop, and [[systems/performance/microbenchmarks/bandwidth|the memory]] showed no sign of saturation.
 
 <span id="a-thread-has-to-start-first"></span>
 
 ## The cost of starting threads
 
-Creating four threads and joining them again takes 66 µs. In that time one core can sum 2 MiB four times. Threads created per call are therefore faster only from 4 MiB, as the figure shows. The slider changes the cost of starting them.
+Creating four threads and joining them again takes 66 µs. Threads created per call are therefore faster only from 4 MiB, as the figure shows.
 
 <StartCost id="start" />
 
-At <Try on="start" do="33">half that cost</Try> the threshold is still 4 MiB. Threads are faster at 2 MiB only when starting them costs less than about 9 µs. The threshold moves so little because one core's time jumps from 14 to 87 µs between 2 and 4 MiB, where the array outgrows the core's own L2 cache.<Side>Only powers of two were timed, so the crossing is somewhere between 2 and 4 MiB.</Side>
+At <Try on="start" do="33">half that cost</Try> the threshold is still 4 MiB. Threads are faster at 2 MiB only when starting them costs less than about 9 µs. The threshold moves so little because one core's time jumps from 14 to 87 µs between 2 and 4 MiB, where the array outgrows the core's L2 cache.<Side>Only powers of two were timed, so the exact threshold is unknown.</Side>
 
 A thread pool creates its threads once. Between calls they spin, checking a counter, and an empty call costs 0.69 µs. <Try on="start" do="pool">With a spinning pool</Try> threads are faster from 256 KiB.
 
-Spinning occupies three cores without doing work. After about a millisecond without a call, the pool timed here lets its threads sleep.<Side>How long a pool spins is its own choice. GNU's OpenMP spins for [300,000 iterations](https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html) by default.</Side> Waking them took 88 µs, no less than creating them, and <Try on="start" do="asleep">threads are then faster only from 8 MiB</Try>. Probably both costs are mostly that of an idle CPU: in a virtual machine it [[systems/operating-systems/virtualization/cpu|halts and leaves the guest]], and the host has to run it again.
+Spinning occupies three cores. After about a millisecond without a call, the threads of this pool go to sleep.<Side>GNU's OpenMP spins for [300,000 iterations](https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html) by default.</Side> Waking them took 88 µs, no less than creating them, and <Try on="start" do="asleep">threads are then faster only from 8 MiB</Try>. Both costs probably come mostly from an idle CPU. In a virtual machine it [[systems/operating-systems/virtualization/cpu|halts and leaves the guest]], and the host has to run it again.
 
-Threads can't help a loop whose whole run on one core is shorter than an empty parallel call, because [[systems/performance/amdahl-gustafson-scalability|no number of threads]] shortens the start. A sum that takes one core 30 µs is too small for threads created per call, but may gain from a spinning pool. A timing test needs the program's own gaps between calls, or it never measures a sleeping pool.
+Threads can't help a loop that one core finishes in less time than an empty parallel call takes, because [[systems/performance/amdahl-gustafson-scalability|no number of threads]] shortens the start. A benchmark needs the same gaps between calls as the program, or it never measures a sleeping pool.
 
 ### Superlinear speedup at 4 MiB
 
-At 4 MiB, four threads from a spinning pool are 9.8 times as fast as GCC's loop and 7.4 times as fast as the best loop on one core. Each thread's quarter is 1 MiB and fits in its core's L2, while one core alone has to fetch the array from L3 again for every sum.<Side>Runs at this size spread widely. The slowest with the pool was 5.5 times as fast as the fastest on one core.</Side>
+At 4 MiB, four threads from a spinning pool are 9.8 times as fast as GCC's loop and 7.4 times as fast as the best loop on one core. Each thread's quarter is 1 MiB and fits in its core's L2, while one core alone has to fetch the array from L3 for every sum.<Side>The runs varied widely. The slowest with the pool was 5.5 times as fast as the fastest on one core.</Side>
 
 <details>
 <summary>All twelve variants, by region</summary>
@@ -195,21 +195,20 @@ These were measured with eight threads created for each call, on an x86-64 CPU w
 | 256 | 0.40 | 0.31 | 0.33 | 0.17 | 0.32 | 0.14 |
 | 1024 | 0.39 | 0.31 | 0.32 | 0.15 | 0.32 | 0.13 |
 
-At 1 MB a call with threads took about 220 µs, most of it probably starting them, and threads were faster from 16 MB. In memory eight threads were only 2.4 times as fast as one core at its best.
+At 1 MB a call with threads took about 220 µs, most of it probably starting them.
 
 </details>
 
 <details>
 <summary>How it was measured</summary>
 
-- **Machine:** a KVM guest with 4 virtual CPUs, family 6 model 207, 2.1 GHz nominal. It ran at 3.24 GHz, going by a chain of dependent register adds. 48 KiB of L1 and 2 MiB of L2 per core, 260 MiB of L3, 16 GB of memory. Linux 6.18.44, 18 November 2026 ([record](reductions_bench-machine.txt)).
+- **Machine:** a KVM guest with 4 virtual CPUs, family 6 model 207, 2.1 GHz nominal. A chain of dependent register adds showed a clock of 3.24 GHz. 48 KiB of L1 and 2 MiB of L2 per core, 260 MiB of L3, 16 GB of memory. Linux 6.18.44, 18 November 2026 ([record](reductions_bench-machine.txt)).
 - **Compilers:** gcc 13.3.0 and clang 18.1.3, `-O3 -march=native`. The scalar loops add `-fno-tree-vectorize`. [`check_loops.py`](reductions-experiments/check_loops.py) compiles the loops again and compares them with the page. Neither compiler uses `zmm` registers here without `-mprefer-vector-width=512`.
 - **Sweep:** prefixes of one array of random numbers in 2 MiB pages, 16 KiB to 4 GiB. All twelve variants ran at each size in a new random order, and every sum matched the scalar one. Each number is the median of 5 runs, and each run the median of 5 or 9 samples of at least 2 ms.
-- **Lines in flight:** seven loops over 2 GiB, 5 runs. The 118 ns are from 20 million dependent loads of random lines. At one load per line, scalar runs gave 14.4 to 15.9 GB/s and vector runs 15.7 to 16.9.
+- **Lines in flight:** seven loops over 2 GiB, 5 runs. The 118 ns are from 20 million dependent loads of random lines.
 - **Starting:** 1,000 empty calls of each kind with four threads. Before each call to a sleeping pool, the caller itself slept for 5 ms. Median and middle 80%: created 65.7 µs (60.7 to 88.3), spinning 0.69 (0.56 to 0.83), sleeping 88.3 (57.3 to 136.5).
 - **The orange line:** the pool's time less 0.69 µs, plus the slider. Set to 65.7 it is within 17% of the runs that did create threads, at every size shown. Threads count as faster where they lead by at least 5%.
-- **CPU affinity:** a new thread [inherits the CPU mask](https://man7.org/linux/man-pages/man3/pthread_create.3.html) of the one that creates it. In the first version of the benchmark the main thread was pinned to CPU 0, so all four threads started there and shared it until each had moved itself. A 64 MiB call took 1.33 ms instead of 0.6. Set the mask in the attributes you pass to `pthread_create`.
+- **CPU affinity:** a new thread [inherits the CPU mask](https://man7.org/linux/man-pages/man3/pthread_create.3.html) of the one that creates it. In the first version of the benchmark the main thread was pinned to CPU 0, so all four threads started there. A 64 MiB call took 1.33 ms instead of 0.6. The benchmark now sets the mask in the attributes passed to `pthread_create`.
 - **To run it:** [`run_reductions_bench.sh`](run_reductions_bench.sh) takes about 7 minutes and 4.5 GB, and [`analyze_reductions_bench.py`](analyze_reductions_bench.py) makes the tables and the figure's data. The loops are in [`reductions_kernels.c`](reductions_kernels.c), the pool in [`reductions_bench.c`](reductions_bench.c).
-- **Not done yet:** the queue's occupancy, and the wide loops in L1, on a machine whose performance counters can be read (a guest here can't), the sweep for `float`, and the spin time against the gap between calls.
 
 </details>

@@ -35,11 +35,11 @@ sources:
     type: source
 ---
 
-Cache coherence works on whole cache lines, which are 64 bytes long on x86-64. Before a core writes any byte of a line, it has to [[hardware/computer-architecture/multiprocessors-cache-coherence|take the whole line]] away from every other core. When threads write different variables in the same line, the line moves between their cores although the threads share no data. This is called **false sharing**.
+Cache coherence works on whole cache lines, which are 64 bytes long on x86-64. Before a core writes any byte of a line, it has to [[hardware/computer-architecture/multiprocessors-cache-coherence|invalidate every other core's copy]] of the whole line. When threads write different variables in the same line, the line moves between their cores although the threads share no data. This is **false sharing**.
 
-In the benchmark below, four threads atomically increment four 8-byte counters in one array, one counter per thread. An increment takes 136 ns when the counters are 8 bytes apart, because all four are in one line. It takes 6.3 ns when they are 64 bytes apart and each has a line of its own.
+In the benchmark below, four threads atomically increment four 8-byte counters in one array, one counter per thread. An increment takes 136 ns when the counters are 8 bytes apart and share one line. It takes 6.3 ns when they are 64 bytes apart.
 
-Each row of the figure is one line, and T0 to T3 are the counters. The controls set the distance between counters and the byte at which the array starts.
+Each row of the figure is one cache line, and T0 to T3 are the counters.
 
 <CounterLines id="lines" />
 
@@ -47,9 +47,9 @@ Each row of the figure is one line, and T0 to T3 are the counters. The controls 
 
 ## The cost depends on the writers per line
 
-At <Try on="lines" do="32">32 bytes apart</Try>, T0 and T1 share one line, and T2 and T3 share another. An increment takes 57 ns, close to the 50 ns measured with only two threads and adjacent counters.
+At <Try on="lines" do="32">32 bytes apart</Try>, T0 and T1 share one line, and T2 and T3 share another.
 
-| ns per increment | 8 apart | 16 | 32 | 64 | 128 | 256 |
+| ns per increment | 8 bytes apart | 16 | 32 | 64 | 128 | 256 |
 | --- | --- | --- | --- | --- | --- | --- |
 | two threads | 49.8 | 49.4 | 44.2 | 5.9 | 5.8 | 6.1 |
 | four threads | 135.7 | 129.8 | 57.3 | 6.3 | 6.0 | 6.6 |
@@ -62,61 +62,61 @@ The layout also depends on where the array starts. A `uint64_t` array is only gu
 
 ### Increments per line transfer
 
-Passing a line back and forth between two cores took 91 to 118 ns each way, depending on the pair. Together, the four threads with adjacent counters completed an increment every 34 ns, a quarter of the 136 that one thread needed. A core therefore completes three or four increments before it loses the line.<Side>An estimate: a visit costs one move of about 100 ns plus *k* increments of 6.3, and *k* times 33.9 is the same time, which gives *k* = 3.6. A program that logged the order of all increments [[hardware/computer-architecture/multiprocessors-cache-coherence|counted 4.0]] with two threads on another Xeon.</Side>
+Passing a line between two cores took 91 to 118 ns each way, depending on the pair. With adjacent counters, the four threads together completed an increment every 34 ns. A core therefore completes three or four increments each time it holds the line.<Side>An estimate: each turn takes one transfer of about 100 ns plus *k* increments of 6.3 ns. The same time is *k* times 33.9 ns, which gives *k* = 3.6. A program that logged every increment [[hardware/computer-architecture/multiprocessors-cache-coherence|counted 4.0]] with two threads on another Xeon.</Side>
 
 <span id="the-same-loop-without-the-lock"></span>
 
 ## Atomic, volatile and plain increments
 
-The increments above are [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#The lock has the same gap|atomic]]. Declared differently, the counter behaves differently:
+The increments above are [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#The lock has the same gap|atomic]]. The same loop can be written with a `volatile` or a plain counter:
 
 <Listing file="false_sharing-experiments/loops.c" lines="3-11" />
 
 With four threads, only the atomic increment has a higher median when the counters are adjacent:
 
-| Counter | What GCC 13 `-O2` makes of `(*c)++` | 8 apart | 64 apart |
+| Counter | GCC 13 `-O2` code for `(*c)++` | 8 bytes apart | 64 |
 | --- | --- | --- | --- |
 | `_Atomic` | `lock addq $1, (%rdi)` | 135.7 ns | 6.3 ns |
 | `volatile` | a load, an add and a store | 0.46 ns | 0.46 ns |
-| plain | no loop: one `addq %rsi, (%rdi)` | under 0.001 ns | under 0.001 ns |
+| plain | one `addq %rsi, (%rdi)` | under 0.001 ns | under 0.001 ns |
 
-GCC replaces the plain loop with a single addition of *n*, which leaves no repeated writes to the line.
+GCC replaces the plain loop with a single addition of *n*, so each thread writes the line only once.
 
-The `volatile` loop does store to the contested line on every iteration. The likely reason that it isn't slower is the store buffer, which holds stores that haven't reached the cache yet. The next load can [[systems/performance/microbenchmarks/store_fwd|take its value from the buffer]], so the core keeps counting while another core has the line. When the line returns, the buffered stores are written together.
+The `volatile` loop stores on every iteration. Its transfers are probably hidden by the store buffer, which holds stores that haven't reached the cache yet. The next load can [[systems/performance/microbenchmarks/store_fwd|take its value from the buffer]], so the core keeps counting while another core has the line. When the line returns, the buffered stores are written together.
 
 An atomic add on x86 has to hold the line before the thread can continue, so each transfer delays the thread.
 
-Even `volatile` counters should be padded: in the slowest of five runs an increment took 2.1 ns when they were adjacent, against 0.6 at 64 bytes apart.<Side>An older machine showed a much larger effect. In [Drepper's test](https://lwn.net/Articles/256433/) from 2007, threads on four Pentium 4 processors only incremented memory. Using one line added 390% to 1,147% to the time. The article doesn't say whether the increments were atomic.</Side>
+Even `volatile` counters should be padded: in the slowest of five runs an increment took 2.1 ns when they were adjacent, against 0.6 at 64 bytes apart.<Side>In [Drepper's test](https://lwn.net/Articles/256433/) from 2007 on four Pentium 4 processors, incrementing within one line added 390% to 1,147% to the time. The article doesn't say whether the increments were atomic.</Side>
 
 <span id="a-thread-that-only-reads"></span>
 
 ## Readers in a writer's line
 
-A write also slows threads that only read from the same line, because it invalidates their copies. In this test one thread runs the `volatile` loop, and three others repeatedly load their own number and add it to a sum.
+A write also slows threads that only read from the same line, because it invalidates their copies. In the next test one thread runs the `volatile` loop, and three others repeatedly load their own number and add it to a sum.
 
-| ns per load | 8 apart | 32 apart | 64 apart |
+| ns per load | 8 bytes apart | 32 | 64 |
 | --- | --- | --- | --- |
 | average of the three readers | 0.72 | 0.48 | 0.31 |
 
-Readers in the writer's line took more than twice as long per load. The writer has to invalidate their copies and was slower too, at 0.44 ns per increment against 0.27 at 64 bytes apart.
+With all four counters in one line, a load took more than twice as long as at 64 bytes apart. The writer was slower too, at 0.44 ns per increment against 0.27.
 
-At 32 bytes apart, only T1 is in the line of the writer, T0. T2 and T3 share a line that no thread writes, which any number of cores can read at once. A single reader in the writer's line took 0.81 ns in a separate run, and averaging that with two readers at 0.31 gives the measured 0.48.
+At 32 bytes apart, only T1 is in the line of the writer, T0. T2 and T3 share a line that no thread writes, so their loads are not slowed and the average is lower.
 
-These times understate the cost of a transfer. The loads in this loop don't depend on each other, so the core [[systems/performance/microbenchmarks/mlp|has many in flight at once]], and one transfer serves all of them. A thread waits for the whole transfer if it needs the value before it can continue, such as a pointer that it is about to follow.
+These times understate the cost of a transfer. The loads don't depend on each other, so the core [[systems/performance/microbenchmarks/mlp|has many in flight at once]], and one transfer serves all of them. A thread that needs the value before it can continue, such as a pointer to follow, waits for the whole transfer.
 
 <span id="take-this-struct-apart"></span>
 
 ## Grouping struct fields by use
 
-The struct below is used by a receiving and a sending thread. Each adds to its own atomic counters, and both follow the two pointers for every packet. <Try on="conn" do="001212">Three lines</Try> avoid false sharing: one for the pointers that both threads only read, one for the receiver's counters and one for the sender's. Pressing a field moves it to the next line.
+The struct below is used by a receiving and a sending thread. Each adds to its own atomic counters, and both follow the two pointers for every packet. <Try on="conn" do="001212">Three lines</Try> avoid false sharing: one for the pointers, one for the receiver's counters and one for the sender's. Pressing a field moves it to the next line.
 
 <SplitStruct id="conn" />
 
-A separate line for each counter would waste memory, since `rx_bytes` and `rx_pkts` belong to the same thread.
+`rx_bytes` and `rx_pkts` can share a line because only the receiver uses them.
 
 The pointers need their own line although no thread writes them. If they are <Try on="conn" do="000101">in the line of the receiver's counters</Try>, each update by the receiver makes the sender fetch the line again before it can read a pointer.
 
-`alignas(64)` starts a field on a new line. It also aligns the whole struct to a line and pads its size to whole lines, so neighbouring structs in an array don't share one.<Side>`malloc` ignores this alignment. For a struct on the heap, use `aligned_alloc(64, size)`, or `new` from C++17 on.</Side>
+`alignas(64)` starts a field on a new line. It also aligns the struct to a line and pads its size to whole lines, so neighbouring structs in an array don't share one.<Side>`malloc` ignores this alignment. For a struct on the heap, use `aligned_alloc(64, size)`, or `new` from C++17 on.</Side>
 
 <span id="count-in-a-register-instead"></span>
 
@@ -126,17 +126,17 @@ Padding removes the sharing but keeps every store. If no other thread reads the 
 
 <Listing file="false_sharing-experiments/count_lines.c" lines="4-12" />
 
-Each thread writes its line once, however long the buffer is. This is the first step of any [[systems/performance/microbenchmarks/reductions|parallel sum]], and the transformation that GCC applied to the plain loop.
+This is the first step of any [[systems/performance/microbenchmarks/reductions|parallel sum]], and the transformation that GCC applied to the plain loop.
 
 A counter that has to outlive the function can be `_Thread_local`, which gives each thread its own copy in memory. If other threads need the current count, it can be published at intervals. Linux's [`percpu_counter`](https://github.com/torvalds/linux/blob/master/lib/percpu_counter.c) keeps a difference per CPU and adds it to the shared count when it reaches a batch size.
 
-All of these make the total slower to read, because the reading thread fetches one line per counter, where four adjacent counters need only one.
+Padded and per-thread counters make the total slower to read, because the reading thread fetches one line per counter.
 
 <span id="64-bytes-or-128"></span>
 
 ## Padding to 64 or 128 bytes
 
-On this machine 64 bytes are enough: an atomic increment took 6.3 ns at 64 bytes apart and 6.0 at 128. On an Apple M1 a line is 128 bytes, so counters 64 bytes apart still share lines in pairs. Projects that need one constant for many machines have chosen different values:
+On this machine 64 bytes are enough. On an Apple M1 a line is 128 bytes, so counters 64 bytes apart still share lines in pairs. Projects that need one constant for many machines have chosen different values:
 
 | Bytes | x86-64 | Arm64 | Why |
 | --- | --- | --- | --- |
@@ -146,35 +146,35 @@ On this machine 64 bytes are enough: an atomic increment took 6.3 ns at 64 bytes
 | [HotSpot](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/globals.hpp) | 128 | 128 | a default that a flag changes |
 | [GCC](https://gcc.gnu.org/pipermail/libstdc++/2021-July/052890.html) | 64 | 256 | the 256-byte line of Fujitsu's A64FX |
 
-If the target machine is unknown, 128 costs some memory and covers everything in the table except the A64FX.
+If the target machine is unknown, 128 covers everything in the table except the A64FX.
 
 HotSpot pads fields marked [`@Contended`](https://openjdk.org/jeps/142). Outside the JDK's own classes this requires `-XX:-RestrictContended`.
 
-GCC's number is `std::hardware_destructive_interference_size`. It can change with the compiler's version or `-mtune`, and two files that include the same header may then disagree about a struct's layout. A constant defined in the project avoids this.
+GCC exposes its number as `std::hardware_destructive_interference_size`. The value can change with the compiler's version or `-mtune`, and two files that include the same header may then disagree about a struct's layout. A constant defined in the project avoids this.
 
 <span id="finding-it-in-a-program"></span>
 
 ## Detecting false sharing with `perf c2c`
 
-An ordinary profile shows only that a simple add takes unexpectedly long. [`perf c2c`](https://man7.org/linux/man-pages/man1/perf-c2c.1.html) reports the contested lines:
+An ordinary profile shows only that a simple add is slow. [`perf c2c`](https://man7.org/linux/man-pages/man1/perf-c2c.1.html) reports the contested lines:
 
 ```bash
 perf c2c record -- ./your_program
 perf c2c report --stdio -c tid,iaddr
 ```
 
-The report starts with the lines that were most often fetched from another core that had modified them. It calls such a fetch a HITM. For each line it lists the offsets and code addresses involved, and with `-c tid` the threads.
+The report calls a fetch from another core that had modified the line a HITM, and starts with the lines that had the most. For each line it lists the offsets and code addresses involved, and with `-c tid` the threads.
 
-Different threads at different offsets indicate false sharing. At the same offset they share a variable, and padding doesn't help.
+Different threads at different offsets indicate false sharing. Threads at the same offset share a variable, and padding doesn't help.
 
 <details>
 <summary>How this was measured</summary>
 
 A KVM guest with 4 vCPUs on an Intel Xeon at 2.10 GHz, model 207 (Emerald Rapids), Linux 6.18.44, GCC 13.3.0 with `-O2 -pthread`, in 2026. The guest doesn't show which physical cores its vCPUs run on. It has no access to the counters that `perf` needs, so `perf c2c` was not run.
 
-Each thread is pinned to a vCPU and waits for a common start. Counter *t* lies at *t* × stride in a buffer aligned to 4,096 bytes. The time is wall time divided by increments per thread: 20 million for the atomic loop, 200 million for the others. For the readers it is each thread's own time. All settings ran in shuffled order in each of five passes, and the numbers above are medians.
+Each thread is pinned to a vCPU and waits for a common start. Counter *t* lies at *t* × stride in a buffer aligned to 4,096 bytes. The time is wall time divided by increments per thread: 20 million for the atomic loop, 200 million for the others. For the readers it is each thread's own time. All settings ran in shuffled order in each of five passes. Results are medians.
 
-| Median [least, most] | 8 apart | 32 | 64 |
+| Median ns [least, most] | 8 bytes apart | 32 | 64 |
 | --- | --- | --- | --- |
 | atomic, 2 threads | 49.8 [47.6, 65.0] | 44.2 [41.7, 53.1] | 5.9 [5.8, 7.0] |
 | atomic, 4 threads | 135.7 [124.3, 146.4] | 57.3 [47.3, 61.0] | 6.3 [6.1, 6.8] |
@@ -184,11 +184,11 @@ Each thread is pinned to a vCPU and waits for a common start. Counter *t* lies a
 | 3 readers, average | 0.72 [0.67, 0.79] | 0.48 [0.46, 0.49] | 0.31 [0.30, 0.35] |
 | the writer beside 3 readers | 0.44 [0.38, 0.57] | 0.56 [0.48, 0.58] | 0.27 [0.23, 0.39] |
 
-The plain loop's whole run divided by 200 million is under a thousandth of a nanosecond, and that is the time to start the threads. An earlier version of the benchmark, on a machine that wasn't recorded, gave 0.04 to 0.34 ns for it.
+For the plain loop, this measures only the time to start the threads.
 
-The handoff is a ping-pong: two threads take turns writing one word and waiting for the other's value, a million rounds, for each of the six pairs of vCPUs. A handoff fetches the line and also takes the other copy away, so it is an upper bound for one move.
+The transfer time comes from a ping-pong test: two threads take turns writing one word and waiting for the other's value, a million rounds, for each of the six pairs of vCPUs. Each turn fetches the line and also invalidates the other copy, so the time is an upper bound for one transfer.
 
-[`false_sharing_bench.c`](false_sharing_bench.c), [`run_false_sharing_bench.py`](run_false_sharing_bench.py) and [all runs](false_sharing_results.json). [`check.py`](false_sharing-experiments/check.py) compares the listings with the program that was timed and [repeats the arithmetic](false_sharing-experiments/check.txt).
+[`false_sharing_bench.c`](false_sharing_bench.c), [`run_false_sharing_bench.py`](run_false_sharing_bench.py) and [all runs](false_sharing_results.json). [`check.py`](false_sharing-experiments/check.py) compares the listings with the timed program and [repeats the arithmetic](false_sharing-experiments/check.txt).
 
 ```bash
 gcc -O2 -pthread -o false_sharing_bench \
