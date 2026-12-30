@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { column, render } from "./render.ts";
+import { column, inNumbers, render } from "./render.ts";
 import { MESSAGE, SHARES } from "./shares.ts";
 
 const root = new URL("../../../../../../", import.meta.url);
@@ -19,4 +19,10 @@ test("every letter has a column, and none is taller than the whole", () => {
   }
   assert.equal((render().match(/<svg/g) ?? []).length, MESSAGE.split(" ").length);
   assert.doesNotMatch(render(), /NaN|undefined/);
+});
+
+test("a column is filled to the top, and the list marks the right reading", () => {
+  assert.match(column("m", 0), /<rect/);
+  assert.equal(inNumbers("k"), "y 83%, <b>k 16%</b>");
+  assert.equal((render().match(/<li>/g) ?? []).length, Object.keys(SHARES).length);
 });

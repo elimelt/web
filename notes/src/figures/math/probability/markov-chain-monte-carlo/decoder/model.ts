@@ -147,6 +147,8 @@ export interface Run {
   goal: number;
   walk: Walk;
   better: number;
+  /** Swaps of two letters that don't occur in the text. They change nothing and are always taken by a walk. */
+  same: number;
   worse: number;
   last: Try | null;
   /** Score per symbol, every ten tries. */
@@ -160,15 +162,33 @@ export function begin(plain: string, seed: number, climb: boolean): Run {
   const right = invert(enciphering);
   const next = random(seed);
   const walk = start(cipher, randomKey(next), next, climb);
-  return { cipher, right, goal: score(walk.counts, right), walk, better: 0, worse: 0, last: null, curve: [walk.score / (cipher.length + 1)] };
+  return { cipher, right, goal: score(walk.counts, right), walk, better: 0, same: 0, worse: 0, last: null, curve: [walk.score / (cipher.length + 1)] };
 }
 
-export function advance(run: Run, tries: number): void {
+/** The share of the text's letters that the current key reads right. */
+export function readRight(run: Run): number {
+  let all = 0;
+  let good = 0;
+  for (const s of run.cipher) {
+    if (s === 0) continue;
+    all++;
+    if (run.walk.key[s] === run.right[s]) good++;
+  }
+  return good / all;
+}
+
+/** Makes that many more tries, or fewer if the run ends or `until` says so. */
+export function advance(run: Run, tries: number, until?: (run: Run) => boolean): void {
   const { walk } = run;
   for (let i = 0; i < tries && walk.tries < LAST; i++) {
+    if (until?.(run)) return;
     const t = step(walk);
     run.last = t;
-    if (t.taken) t.change < 0 ? run.worse++ : run.better++;
+    if (t.taken) {
+      if (t.change < 0) run.worse++;
+      else if (t.change > 0) run.better++;
+      else run.same++;
+    }
     if (walk.tries % EVERY === 0) run.curve.push(walk.score / (run.cipher.length + 1));
   }
 }

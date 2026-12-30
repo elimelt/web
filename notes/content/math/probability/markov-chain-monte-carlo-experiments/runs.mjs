@@ -1,36 +1,10 @@
-// The long runs behind the note, with the same model.ts that the figure uses. check.py tests that model.
-//   node runs.mjs voyage-of-the-beagle.txt > runs.txt      about two minutes; also writes shares.json
-// The text is Project Gutenberg eBook 944, Darwin's Voyage of the Beagle. The pair counts are from another book.
-
-import { readFileSync, writeFileSync } from "node:fs";
-const { PASSAGE, begin, advance, SYMBOLS, clean, symbols, letters, apply, pairs, score, random, randomKey, start, step } = await import(
-  new URL("../../../../src/figures/math/probability/markov-chain-monte-carlo/decoder/model.ts", import.meta.url)
-);
-
-const raw = readFileSync(process.argv[2], "latin1");
-const from = raw.indexOf("\n", raw.indexOf("*** START OF THIS"));
-const book = clean(raw.slice(from, raw.indexOf("*** END OF THIS")));
-const RIGHT = Uint8Array.from({ length: SYMBOLS }, (_, i) => i);
-const say = (...line) => console.log(...line);
-const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
-const variance = (list) => { const m = mean(list); return list.reduce((s, x) => s + (x - m) ** 2, 0) / (list.length - 1); };
+// The long runs behind the note, with the same model.ts that the figure uses.
+//   node runs.mjs voyage-of-the-beagle.txt > runs.txt      about a minute and a half; also writes shares.json and spread.json
+import { writeFileSync } from "node:fs";
+import { RIGHT, beagle, mean, model, passage, pct, readRight, say } from "./common.mjs";
+const { PASSAGE, LAST, begin, advance, change, SYMBOLS, clean, symbols, letters, apply, pairs, score, random, randomKey, start, step } = model;
+const book = beagle(process.argv[2]);
 const share = (list, test) => `${list.filter(test).length} of ${list.length}`;
-const pct = (x) => `${(100 * x).toFixed(1)}%`;
-
-/** Whole words from a random place, with at least this many letters. */
-function passage(count, next) {
-  let i = book.indexOf(" ", Math.floor(next() * (book.length - 3 * count))) + 1;
-  const first = i;
-  for (let seen = 0; seen < count || book[i] !== " "; i++) if (book[i] !== " ") seen++;
-  return book.slice(first, i);
-}
-/** Share of the text's letters that a key reads right. */
-function readRight(text, key) {
-  let all = 0, good = 0;
-  for (const s of text) if (s) { all++; good += key[s] === s; }
-  return good / all;
-}
-// Every text is left unenciphered: from a random key, a walk does the same whichever cipher was used.
 
 say("== The passage at the top of the note");
 const TOP = clean(book.slice(book.indexOf("seeing every height crowned"), book.indexOf("new beings on this earth") + 24));
@@ -55,35 +29,17 @@ const TOP = clean(book.slice(book.indexOf("seeing every height crowned"), book.i
   if (PASSAGE !== TOP) throw new Error("the figure shows another text");
   for (const climb of [false, true]) {
     const run = begin(PASSAGE, 12, climb);
-    while (run.walk.tries < 10000 && run.walk.score < run.goal - 1e-6) advance(run, 1);
-    say(`the figure's first key, ${climb ? "climb" : "walk"}: ${run.walk.tries} tries, ${run.better} better and ${run.worse} worse keys taken, ${pct(readRight(run.cipher.map((s) => run.right[s]), run.walk.key.map((_, s) => run.walk.key[run.right.indexOf(s)])))} of the letters right`);
+    advance(run, LAST, (r) => r.walk.score >= r.goal - 1e-6);
+    say(`the figure's first key, ${climb ? "climb" : "walk"}: ${run.walk.tries} tries, ${run.better} better, ${run.same} equal and ${run.worse} worse keys taken, ${pct(model.readRight(run))} of the letters right`);
+    let up = 0, same = 0, down = 0;
+    for (let a = 1; a < SYMBOLS; a++) for (let b = a + 1; b < SYMBOLS; b++) { const d = change(run.walk.counts, run.walk.key, a, b); d > 1e-9 ? up++ : d < -1e-9 ? down++ : same++; }
+    say(`   from its last key, ${up} swaps would be better, ${same} equal and ${down} worse`);
   }
-}
-
-say("\n== Finding the key: 200 passages of each length, 10,000 tries for each method");
-say("read right = at least 90% of the letters. climb x N = a new random key after 1,500 tries without a better one, best key kept.");
-say("heated = odds to the power 0.02 + 0.98 u^2, where u is the share of the tries done");
-for (const count of [100, 200, 400, 800, 1600]) {
-  const next = random(count), solved = { climb: 0, "climb x N": 0, walk: 0, heated: 0 };
-  const above = { climb: 0, "climb x N": 0, walk: 0, heated: 0 };
-  let sweeps = 0, better = 0;
-  for (let i = 0; i < 200; i++) {
-    const text = symbols(passage(count, next)), goal = score(pairs(text), RIGHT);
-    for (const method of Object.keys(solved)) {
-      const w = start(text, randomKey(next), next, method.startsWith("climb"));
-      let best = w.score, key = w.key.slice(), idle = 0;
-      while (w.tries < 10000) {
-        if (method === "heated") w.power = 0.02 + 0.98 * (w.tries / 10000) ** 2;
-        idle = step(w).taken ? 0 : idle + 1;
-        if (w.score > best + 1e-9) { best = w.score; key = w.key.slice(); }
-        if (method === "climb x N" && idle === 1500) { w.key = randomKey(next); w.score = score(w.counts, w.key); idle = 0; sweeps++; }
-      }
-      solved[method] += readRight(text, w.climb ? key : w.key) >= 0.9;
-      above[method] += best >= goal - 1e-6;
-      if (method === "heated") better += best > goal + 1e-6;
-    }
-  }
-  say(`${String(count).padStart(5)} letters: ${Object.entries(solved).map(([m, n]) => `${m} ${n / 2}% (${above[m] / 2}% as good as the right key)`).join(", ")}; restarts per text ${(sweeps / 200).toFixed(1)}; heated found a key better than the right one ${better / 2}%`);
+  // The keys that the figure's buttons give: seeds 12, 13, 14 and on.
+  const ends = Array.from({ length: 1000 }, (_, i) => { const run = begin(PASSAGE, 12 + i, false); advance(run, LAST); return model.readRight(run); });
+  for (const n of [20, 1000]) say(`the figure's first ${n} random keys: ${share(ends.slice(0, n), (e) => e >= 0.9)} walks read at least 90% of the letters after ${LAST.toLocaleString("en-US")} tries`);
+  const lost = ends.filter((e) => e < 0.9).sort((a, b) => a - b);
+  say(`   of the ${lost.length} others, half read less than ${pct(lost[Math.floor(lost.length / 2)])} right, and ${lost.filter((e) => e >= 0.8).length} read 80% or more`);
 }
 
 /** Tempered walks: the coldest is the posterior, neighbours trade keys. A second method that crosses gaps. */
@@ -121,94 +77,43 @@ const N = 1_000_000, DROP = 200_000;
   writeFileSync(new URL("shares.json", import.meta.url), JSON.stringify({ message: SHORT, shares: Object.fromEntries(used.map((s) => [letters([s]), Object.fromEntries(top(shares, s, 0.01).map(([c, p]) => [c, Number(p.toFixed(3))]))])) }, null, 1) + "\n");
 
   say(`Plain walks: 20 from random keys, ${N.toLocaleString("en-US")} tries each, the first ${DROP.toLocaleString("en-US")} dropped`);
-  const walks = [], rates = [], crossings = [];
+  const walks = [], rates = [], idles = [], crossings = [];
   const [K, Y] = symbols("ky");
   for (let c = 0; c < 20; c++) {
     const g = random(100 + c), w = start(text, randomKey(g), g), seen = new Float64Array(SYMBOLS * SYMBOLS);
-    let taken = 0, side = 0, crossed = 0;
+    let taken = 0, idle = 0, side = 0, crossed = 0;
     while (w.tries < N) {
       const t = step(w);
       if (w.tries <= DROP) continue;
-      taken += t.taken;
+      if (t.taken) used.includes(t.a) || used.includes(t.b) ? taken++ : idle++;
       for (const s of used) seen[s * SYMBOLS + w.key[s]]++;
       const now = w.key[K];
       if ((now === K || now === Y) && now !== side) { crossed += side > 0; side = now; }
     }
-    walks.push(seen.map((n) => n / (N - DROP))); rates.push(taken / (N - DROP)); crossings.push(crossed);
+    walks.push(seen.map((n) => n / (N - DROP))); rates.push(taken / (N - DROP)); idles.push(idle / (N - DROP)); crossings.push(crossed);
   }
-  say(`share of tries that changed the key: ${pct(Math.min(...rates))} to ${pct(Math.max(...rates))}`);
+  say(`share of tries that changed the reading: ${pct(Math.min(...rates))} to ${pct(Math.max(...rates))}; that swapped two letters the message does not have: ${pct(Math.min(...idles))} to ${pct(Math.max(...idles))}`);
+  say(`walks that never changed between k read as y and k read as k: ${crossings.filter((n) => n === 0).length} of 20`);
+  const spread = [];
   say(`changes between k read as y and k read as k, per walk: ${crossings.join(" ")}`);
   for (const [c, p] of [["k", "y"], ["k", "k"], ["f", "o"], ["b", "c"], ["l", "l"], ["i", "i"], ["r", "r"], ["n", "n"]]) {
     const at = symbols(c)[0] * SYMBOLS + symbols(p)[0], list = walks.map((w) => w[at]), true_ = shares[at];
     const off = mean(list.map((x) => (x - true_) ** 2));
     say(`  ${c} read as ${p}: ${pct(true_)} by the tempered runs; the walks say ${list.map((x) => Math.round(100 * x)).join(" ")}; typical error ${Math.sqrt(off).toFixed(3)}, as good as ${(true_ * (1 - true_) / off).toFixed(0)} independent draws`);
+    spread.push({ letter: c, read: p, share: Number(true_.toFixed(3)), worth: Math.round(true_ * (1 - true_) / off), walks: list.map((x) => Number(x.toFixed(3))) });
   }
+  writeFileSync(new URL("spread.json", import.meta.url), JSON.stringify(spread, null, 1).replace(/\n\s+(?=[\d\]])/g, " ") + "\n");
 }
 
 say("\n== Are the shares honest? 200 passages of about 100 letters, tempered runs");
 {
   const next = random(3), bins = Array.from({ length: 10 }, () => [0, 0, 0]);
   for (let i = 0; i < 200; i++) {
-    const t = symbols(passage(100, next)), { shares } = tempered(t, 6000, next);
+    const t = symbols(passage(book, 100, next)), { shares } = tempered(t, 6000, next);
     for (const s of new Set(t)) if (s) for (let p = 1; p < SYMBOLS; p++) {
       const v = shares[s * SYMBOLS + p], bin = bins[Math.min(9, Math.floor(v * 10))];
       if (v > 0) { bin[0]++; bin[1] += v; bin[2] += p === s; }
     }
   }
   bins.forEach(([n, said, right], i) => say(`  share ${i * 10} to ${i * 10 + 10}%: ${n} readings, average share ${pct(said / n)}, right ${pct(right / n)} (standard error ${pct(Math.sqrt((right / n) * (1 - right / n) / n))})`));
-}
-
-say("\n== Four walks that agree on a wrong answer");
-{
-  const LONG = clean(book.slice(book.indexOf("the natural history of these islands is eminently"), book.indexOf("new beings on this earth") + 24));
-  const t = symbols(LONG), right = score(pairs(t), RIGHT), next = random(4);
-  say(`the same passage from further back: ${LONG.length} characters, ${t.filter((s) => s).length} letters`);
-  const TRIES = 250000, SKIP = 50000, EVERY = 20;
-  /** Effective number of draws, from the autocorrelations summed until a pair of them is negative (Geyer). */
-  const effective = (x) => {
-    const m = mean(x), v = variance(x);
-    const r = (lag) => { let sum = 0; for (let i = 0; i + lag < x.length; i++) sum += (x[i] - m) * (x[i + lag] - m); return sum / x.length / v; };
-    let sum = 0;
-    for (let lag = 1; lag < 3000; lag += 2) { const two = r(lag) + r(lag + 1); if (two < 0) break; sum += two; }
-    return x.length / (1 + 2 * sum);
-  };
-  const four = (keys) => {
-    const walks = keys.map((key) => {
-      const w = start(t, key, next), trace = [], held = new Float64Array(SYMBOLS * SYMBOLS);
-      let taken = 0;
-      while (w.tries < TRIES) {
-        const r = step(w);
-        if (w.tries <= SKIP) continue;
-        taken += r.taken;
-        for (let s = 1; s < SYMBOLS; s++) held[s * SYMBOLS + w.key[s]]++;
-        if (w.tries % EVERY === 0) trace.push(w.score);
-      }
-      return { key: w.key, trace, shares: held.map((n) => n / (TRIES - SKIP)), rate: taken / (TRIES - SKIP), score: mean(trace) - right };
-    });
-    const halves = walks.flatMap(({ trace: x }) => [x.slice(0, x.length / 2), x.slice(x.length / 2)]);
-    const n = halves[0].length, within = mean(halves.map(variance)), between = n * variance(halves.map(mean));
-    const apart = Math.max(...walks[0].shares.map((_, i) => Math.max(...walks.map((w) => w.shares[i])) - Math.min(...walks.map((w) => w.shares[i]))));
-    return { walks, apart, rhat: Math.sqrt((((n - 1) / n) * within + between / n) / within) };
-  };
-  const report = (name, { walks, rhat, apart }) => {
-    say(`${name}\n   split R-hat of the score ${rhat.toFixed(4)}; effective draws ${walks.map((w) => Math.round(effective(w.trace))).join(" ")}; tries that changed the key ${walks.map((w) => pct(w.rate)).join(" ")}`);
-    say(`   average score ${walks.map((w) => w.score.toFixed(1)).join(" ")} from the right key; shares differ by at most ${apart.toFixed(3)}; letters read right ${walks.map((w) => pct(readRight(t, w.key))).join(" ")}`);
-    say(`   reads: ${letters(apply(walks[0].key, t)).slice(0, 150)}`);
-  };
-
-  const climb = () => { const w = start(t, randomKey(next), next, true); for (let idle = 0; idle < 5000; ) idle = step(w).taken ? 0 : idle + 1; return w; };
-  const climbs = Array.from({ length: 200 }, climb), low = climbs.filter((w) => w.score < right - 20);
-  say(`200 climbs on it: ${low.length} end more than 20 below the right key`);
-  const fours = low.slice(0, 40).map((c) => ({ from: c.key, ...four([c.key, c.key, c.key, c.key]) }));
-  const wrong = fours.filter(({ walks }) => walks.every((w) => w.score < -20));
-  const passes = ({ rhat, walks }) => rhat < 1.01 && walks.reduce((sum, w) => sum + effective(w.trace), 0) > 400;
-  const fooled = wrong.filter(passes);
-  say(`from where each of the first ${fours.length} of those ended, four walks of ${TRIES.toLocaleString("en-US")} tries, the first ${SKIP.toLocaleString("en-US")} dropped:`);
-  say(`all four stay more than 20 below in ${wrong.length} cases, and in ${fooled.length} of these split R-hat is below 1.01 and there are over 400 effective draws`);
-  if (fooled.length) report("The first of these:", fooled[0]);
-  report("Four walks from the right key:", four([RIGHT, RIGHT, RIGHT, RIGHT]));
-  const loose = Array.from({ length: 20 }, () => four([1, 2, 3, 4].map(() => randomKey(next))));
-  const good = loose.filter(passes);
-  say(`20 times four walks from random keys: ${good.length} pass both tests, and in ${good.filter(({ walks }) => walks.every((w) => w.score > -20)).length} of those all four are at the right key`);
-  say(`of the 80 walks, ${loose.flatMap(({ walks }) => walks).filter((w) => w.score < -20).length} are stuck`);
 }

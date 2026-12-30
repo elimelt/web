@@ -1,11 +1,11 @@
 // Browser side: runs the walk, keeps the curves of earlier runs, and takes a text from the reader.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { LAST, PASSAGE, advance, begin, clean, letters } from "./model.ts";
-import { START, count, goal, key, path, taken, tried, words } from "./render.ts";
+import { LAST, PASSAGE, advance, begin, clean, letters, readRight } from "./model.ts";
+import { BATCH, START, count, goal, key, path, taken, tally, tried, words } from "./render.ts";
 
 /** Curves of earlier runs that stay on the chart. */
-const KEEP = 12;
+const KEEP = 24;
 const SPEED = 10;
 
 define("pb-cipher-walk", (root) => {
@@ -18,6 +18,8 @@ define("pb-cipher-walk", (root) => {
   let seed = START.seed;
   let run = begin(plain, seed, false);
   let timer = 0;
+  /** For each rule, the seeds that ran to the end, and whether the walk read the text. */
+  const ended = { walk: new Map<number, boolean>(), climb: new Map<number, boolean>() };
   let marked: Element[] = [];
 
   /** Everything that depends on the text. */
@@ -46,7 +48,7 @@ define("pb-cipher-walk", (root) => {
     for (const cell of marked) cell.removeAttribute("data-on");
     marked = single && last ? [last.a, last.b].map((s) => get("key").children[s - 1]) : [];
     for (const cell of marked) cell.setAttribute("data-on", last!.taken ? "taken" : "refused");
-    get("last").innerHTML = single ? tried(last, walk.climb) : "Running.";
+    get("last").innerHTML = single ? tried(last, walk.climb, new Set(run.cipher)) : "Running.";
     get("curve").setAttribute("d", path(run));
     get("curve").setAttribute("class", walk.climb ? "cw-climb" : "cw-walk");
     get("count").textContent = count(run);
@@ -54,6 +56,11 @@ define("pb-cipher-walk", (root) => {
     button.textContent = timer ? "Pause" : "Run";
     button.disabled = !timer && walk.tries >= LAST;
     part<HTMLButtonElement>(root, "one").disabled = walk.tries >= LAST;
+  };
+  const record = () => {
+    if (run.walk.tries < LAST) return;
+    ended[run.walk.climb ? "climb" : "walk"].set(seed, readRight(run) >= 0.9);
+    get("tally").textContent = tally([...ended.walk.values()], [...ended.climb.values()]);
   };
   const stop = () => {
     clearTimeout(timer);
@@ -63,6 +70,7 @@ define("pb-cipher-walk", (root) => {
     advance(run, calm ? 250 : SPEED);
     if (run.walk.tries >= LAST) {
       stop();
+      record();
       say();
       draw(true);
       return;
@@ -82,10 +90,15 @@ define("pb-cipher-walk", (root) => {
     run = begin(plain, seed, climb);
     lay();
   };
-  const finish = () => {
+  /** A whole run from each of the next random keys, one after another so that the page stays alive. */
+  const batch = (left: number) => {
+    seed++;
+    again(box.checked);
     advance(run, LAST);
-    say();
+    record();
     draw(true);
+    if (left > 1) timer = window.setTimeout(() => batch(left - 1), 0);
+    else say();
   };
 
   enable(root);
@@ -104,7 +117,12 @@ define("pb-cipher-walk", (root) => {
   part(root, "one").addEventListener("click", () => {
     stop();
     advance(run, 1);
+    record();
     draw(true);
+  });
+  part(root, "many").addEventListener("click", () => {
+    stop();
+    batch(BATCH);
   });
   part(root, "fresh").addEventListener("click", () => {
     seed++;
@@ -123,17 +141,36 @@ define("pb-cipher-walk", (root) => {
     if (!text || text === plain) return;
     stop();
     plain = text;
+    ended.walk.clear();
+    ended.climb.clear();
     get("old").innerHTML = "";
+    get("tally").textContent = tally([], []);
     run = begin(plain, seed, box.checked);
     lay();
   });
 
   return {
-    /** walk or climb: that rule from the figure's first key, all tries at once. */
+    /** walk or climb: that rule from the figure's first key, until the text is read or the tries are used up. many: the walk from the next keys. */
     apply(state) {
+      if (plain !== PASSAGE) {
+        own.value = plain = PASSAGE;
+        ended.walk.clear();
+        ended.climb.clear();
+        run = begin(plain, START.seed, false);
+        get("old").innerHTML = "";
+      }
       seed = START.seed;
+      if (state === "many") {
+        stop();
+        box.checked = false;
+        batch(BATCH);
+        return;
+      }
       again(state === "climb");
-      finish();
+      advance(run, LAST, (r) => r.walk.score >= r.goal - 1e-6);
+      record();
+      say();
+      draw(true);
     },
   };
 });

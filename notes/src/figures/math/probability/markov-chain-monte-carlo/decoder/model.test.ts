@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { LAST, LOG, PASSAGE, SYMBOLS, advance, apply, begin, change, clean, invert, letters, pairs, random, randomKey, score, start, step, symbols } from "./model.ts";
+import { LAST, LOG, PASSAGE, SYMBOLS, advance, apply, begin, change, clean, invert, letters, pairs, random, randomKey, readRight, score, start, step, symbols } from "./model.ts";
 import { PAIRS } from "./pairs.ts";
-import { START, path, render, times, tried } from "./render.ts";
+import { BATCH, START, path, render, tally, times, tried } from "./render.ts";
 
 const root = new URL("../../../../../../", import.meta.url);
 const table = JSON.parse(readFileSync(new URL("content/math/probability/markov-chain-monte-carlo-experiments/pairs.json", root), "utf8"));
@@ -91,5 +91,18 @@ test("factors are written as people would", () => {
   assert.equal(times(Math.log(2.5)), "2.5");
   assert.equal(times(-Math.log(1234)), "1,234");
   assert.equal(times(-Math.log(3.2e8)), "3.2 × 10<sup>8</sup>");
-  assert.match(tried({ a: 1, b: 2, change: -Math.log(30), taken: true }, false), /30 times less likely, so a chance of 1 in 30. Taken/);
+  assert.match(tried({ a: 1, b: 2, change: -Math.log(30), taken: true }, false, new Set([1])), /30 times less likely, so a chance of 1 in 30. Taken/);
+});
+
+test("the numbers beside the figure: 68 better and 9 worse keys, and 8 of the next 20 walks read the text", () => {
+  const run = begin(PASSAGE, START.seed, false);
+  advance(run, LAST, (r) => r.walk.score >= r.goal - 1e-6);
+  assert.deepEqual([run.walk.tries, run.better, run.same, run.worse, readRight(run)], [2435, 68, 42, 9, 1]);
+  const read = Array.from({ length: BATCH }, (_, i) => {
+    const other = begin(PASSAGE, START.seed + 1 + i, false);
+    advance(other, LAST);
+    return readRight(other) >= 0.9;
+  });
+  assert.equal(tally(read, []), "Runs to the end that read the text: walk 8 of 20.");
+  assert.match(tried({ a: 1, b: 2, change: 0, taken: true }, false, new Set([3])), /neither occurs/);
 });
