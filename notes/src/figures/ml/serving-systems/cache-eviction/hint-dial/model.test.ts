@@ -35,7 +35,14 @@ test("a mark that lapses never costs a point when one request in five is marked 
   gain("lapses", LEVELS.indexOf(20)).forEach((g, k) => assert.ok(g >= 0, `${SIZES[k]} GiB: ${g}`));
 });
 
-test("where the marks stop paying, as the text rounds it", () => {
+test("what the text says of 256 and 512 GiB", () => {
+  const [at256, at512] = [SIZES.indexOf(256), SIZES.indexOf(512)];
+  const wrong = LEVELS.indexOf(20);
+  assert.deepEqual([gain("ranks", 0)[at256], gain("ranks", wrong)[at256], gain("ranks", wrong)[at512], gain("lapses", wrong)[at256]], [16, 0, -5, 5]);
+  assert.deepEqual(LEVELS.map((_, i) => told("ranks", i)[SIZES.indexOf(64)]), LEVELS.map((_, i) => told("lapses", i)[SIZES.indexOf(64)]));
+});
+
+test("where the marks stop paying", () => {
   const near = (kind: "ranks" | "lapses", gib: number) => Math.round(breakEven(kind, SIZES.indexOf(gib))! / 5) * 5;
   assert.deepEqual([64, 256, 512].map((g) => near("ranks", g)), [30, 20, 15]);
   assert.deepEqual([64, 256, 512].map((g) => near("lapses", g)), [30, 35, 40]);
