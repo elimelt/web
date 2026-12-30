@@ -3,7 +3,7 @@
 import { count } from "#lib/format.ts";
 import { BYTES, FIRST, L2, LAST, MEASURED, bytes, callTime, calls, modelTime, place, time } from "./model.ts";
 
-export const START = { step: 12 };
+export const START = { step: 14 };
 const TOP = 400;
 const SPAN = LAST - FIRST;
 
@@ -24,7 +24,7 @@ export function say(step: number) {
     calls: count(calls(size)),
     time: t ? `${count(Math.round(t.ms))} ms` : "not measured",
     from: t ? (t.from === "measured" ? "measured" : "estimated") : "",
-    text: `${bytes(size)} a piece`,
+    text: `${bytes(size)} per read`,
   };
 }
 
@@ -67,13 +67,13 @@ ${points()}
 <span class="ps-label" style="left:0.4rem;bottom:12%">copying and adding up the bytes</span>
 <span class="ps-label ps-on-extra" style="left:${left(2 ** 23.7)};bottom:${up(MEASURED[6].ms - 12)}">${Math.round(MEASURED[6].ms - lost)} ms more</span>
 </div>
-<input type="range" name="size" min="${FIRST}" max="${LAST}" step="1" value="${START.step}" disabled aria-label="Size of a piece" aria-valuetext="${s.text}">
-<div class="ps-ruler" aria-hidden="true"><b>size of one piece</b>${ticks(every(10, 30))}</div>
+<input type="range" name="size" min="${FIRST}" max="${LAST}" step="1" value="${START.step}" disabled aria-label="Chunk size" aria-valuetext="${s.text}">
+<div class="ps-ruler" aria-hidden="true"><b>chunk size</b>${ticks(every(10, 30))}</div>
 <div class="ps-marks" aria-hidden="true"><span style="left:${left(119)}">CSV row</span><span style="left:${left(128e6)}">Parquet row group</span></div>
 <i class="ps-mark" aria-hidden="true"></i>
 </div>
 <dl class="ps-say" aria-live="polite">
-<div><dt>one piece</dt><dd data-part="piece">${s.piece}</dd></div>
+<div><dt>chunk size</dt><dd data-part="piece">${s.piece}</dd></div>
 <div><dt>reads for 1 GiB</dt><dd data-part="calls">${s.calls}</dd></div>
 <div><dt>time<span data-part="from">, ${s.from}</span></dt><dd data-part="time">${s.time}</dd></div>
 </dl>`;

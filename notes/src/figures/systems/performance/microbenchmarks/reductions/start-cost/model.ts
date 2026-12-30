@@ -1,4 +1,4 @@
-// When do four threads beat one core, if starting them costs `start` µs?
+// From what size are four threads faster than one core, if starting them costs `start` µs?
 // Every time is a recorded median. The four threads' time is what a spinning
 // pool took, less the cost of its own empty call, plus `start`.
 

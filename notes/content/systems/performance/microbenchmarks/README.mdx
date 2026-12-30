@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: Three loops over the same 4 GB took 1.35, 7.90 and 97.40 ns per access. When such a number is a latency, what a DRAM chip does with a load, and what else is inside the 97 ns.
+description: "DRAM latency measured with a pointer chase, why loops with independent loads understate it, how a DRAM chip reads a row, and the components of a 97 ns access."
 sources:
   - title: What Every Programmer Should Know About Memory (Ulrich Drepper)
     url: https://www.akkadia.org/drepper/cpumemory.pdf
@@ -38,13 +38,23 @@ sources:
     type: documentation
 ---
 
-Ask memory for one value, then for a second whose address is the first, and the program stands still twice. Ask for ten values that have nothing to do with each other, divide the time by ten, and memory looks ten times faster than it is.
+Timing DRAM latency from software requires loads that depend on each other. A core overlaps loads whose addresses are already known, and the time per load is then much shorter than the latency.
 
-On my laptop, three loops over the same 4 GB array took 1.35, 7.90 and 97.40 ns per access. Only one of those numbers is a latency.
+On my laptop, three loops over the same 4 GB array took:
 
-## 13 ns from a loop that misses
+| Loop | ns per access |
+|---|---:|
+| Sequential | 1.35 |
+| Random, addresses known in advance | 7.90 |
+| Random, each address from the previous load | 97.40 |
 
-My first try was a pair of loops over 64 MB, more than twice what the laptop's L3 cache holds.<Side>An Intel [i9-13900HK](https://www.intel.com/content/www/us/en/products/sku/232144/intel-core-i913900hk-processor-24m-cache-up-to-5-40-ghz/specifications.html) with a 24 MB L3 and 96 GB of memory. I [[hardware/computer-architecture/experiments-and-benchmarking|didn't write down]] the compiler, its flags, the kind of memory or which core ran the loops.</Side>
+Only the last is a latency, because only there does each load wait for the one before.
+
+<span id="13-ns-from-a-loop-that-misses"></span>
+
+## Independent loads overlap
+
+My first benchmark ran two loops over 64 MB, more than twice what the laptop's L3 cache holds.<Side>An Intel [i9-13900HK](https://www.intel.com/content/www/us/en/products/sku/232144/intel-core-i913900hk-processor-24m-cache-up-to-5-40-ghz/specifications.html) with a 24 MB L3 and 96 GB of memory. I [[hardware/computer-architecture/experiments-and-benchmarking|didn't write down]] the compiler, its flags, the kind of memory or which core ran the loops.</Side>
 
 ```c
 // 1.50 ns per access
@@ -56,106 +66,105 @@ for (size_t i = 0; i < n; i += 1024)
   sum += array[i];
 ```
 
-The second loop jumps to a new place every time, and 13 ns is still far too quick for memory. Perhaps its loads never got that far? `perf` said they did: of the loads that reached the L3, 80.52% missed there.
+The second loop loads a different cache line every time. Its 13 ns is too short for a DRAM access, although `perf` reported that 80.52% of the loads that reached the L3 missed there.
 
-The counter and the clock are both right. The address of `array[i + 1024]` doesn't depend on `array[i]`, so the core sends for the next line, and the next, while [[hardware/computer-architecture/out-of-order-execution|the first is still on its way]]. The loads wait together. Divide the time by the number of loads and you get the gap between two answers, which can be much shorter than the wait for either.
+The address of `array[i + 1024]` doesn't depend on the value of `array[i]`, so the core issues later loads while [[hardware/computer-architecture/out-of-order-execution|the first is still outstanding]]. The time divided by the number of loads is therefore the average interval between results.
 
-Here are the two slower loops from the top of this page, drawn as if a load waited equally long in both.
+The figure shows the two random loops, assuming that a load waits 97.4 ns in both.
 
 <Waits id="waits" />
 
-## Make each load need the last one
+<span id="make-each-load-need-the-last-one"></span>
 
-To see one whole wait, leave the core nothing to do in the meantime: let the answer be the next address. That is the first loop here, a **pointer chase**. The second makes the same loads in the same order, but reads the addresses off a list.
+## Pointer chasing
+
+In a **pointer chase**, each load returns the address of the next, so no two loads overlap and the time per access is the latency. The first function below is a pointer chase. The second makes the same loads in the same order but takes the positions from a list.
 
 <Listing id="loops" file="README-experiments/chase.c" lines="39-54" name="chase.c" />
 
-The array has to be linked up first, in an order that no prefetcher will guess and that comes past every entry before it repeats.
+The array is linked beforehand, in an order that prefetchers can't predict and that visits every entry before it repeats.
 
 <Listing id="link" file="README-experiments/chase.c" lines="27-37" name="chase.c" />
 
-<Try on="link" do="32">The random `j`</Try> is always below `i`, never `i` itself. That makes this Sattolo's shuffle, which [[math/probability/counting-and-shuffles#A shuffle that moves every card|always gives one cycle]] through the whole array. An ordinary shuffle of 4 GB would leave about 20 separate cycles, and a chase that starts in a short one is soon reading from the cache.
+<Try on="link" do="32">The random `j`</Try> is always less than `i`, which makes this Sattolo's shuffle. It [[math/probability/counting-and-shuffles#A shuffle that moves every card|always gives one cycle]] through the whole array. An ordinary shuffle of 4 GB would leave about 20 separate cycles, and a chase that started in a short one would soon read only from the cache.
 
-Here are the three loops over 4 GB:
+The sequential loop has a low time per access because it [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|uses all eight values]] of each 64-byte line. It receives a line every 8 × 1.35 = 10.8 ns, while the random loop with known addresses receives one every 7.9 ns.<Side>[[systems/performance/microbenchmarks/prefetch|Prefetchers]] load lines ahead of a sequential loop, so less than 10.8 ns would be expected. Without the compiler and its flags, the reason can't be determined.</Side>
 
-| Loop | ns per access |
-|---|---:|
-| In order | 1.35 |
-| Random, addresses known beforehand | 7.90 |
-| Random, each address in the last answer | 97.40 |
+Both random loops use one value per line, so their times can be compared directly. If a load waits equally long in both, the faster loop had about 97.4 / 7.9 = 12 loads outstanding at any moment. The [[systems/performance/microbenchmarks/mlp|maximum for a core]] can be measured too.
 
-Going in order is 72 times as fast as the chase. But which of the three got its cache lines out of memory fastest?
+### Which loops have dependent loads
 
-It was the second. A line is 64 bytes, and the loop that goes in order uses all eight of its values, which makes 8 × 1.35 = 10.8 ns per line. The random loop finds one useful value in each line and gets a line every 7.9 ns. What makes going in order cheap is [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|using the whole line]].<Side>[[systems/performance/microbenchmarks/prefetch|Prefetchers]] fetch ahead for a loop like that, so better than 10.8 ns would be expected. Without the compiler and its flags we can't say what held it back.</Side>
-
-The two random loops use one value per line, so they can be compared directly. If a load waited as long in one as in the other, 97.4 / 7.9 says that about twelve were under way at any moment. How many a core can manage is [[systems/performance/microbenchmarks/mlp|a measurement of its own]].
-
-Before you believe a figure in ns per access, look for the place where the loop gets its next address. Which of these three would show you a latency, on data far too big for any cache?
+On data far larger than any cache, the time per access of these functions is a latency only where a load needs the result of the one before:
 
 <Listing id="quiz" file="README-experiments/loops.c" lines="4-31" name="loops.c" />
 
-<details>
-<summary>Which of the three wait?</summary>
+- **`depth` waits for every load.** The next address is stored in the node that is being loaded.
+- **`find` depends on the compiler.** The next address follows from a comparison. GCC 13 turns the `if` into a conditional move, which waits for the value. Clang 18 [makes it a branch](README-experiments/find-asm.txt), so the core [[hardware/computer-architecture/pipelining-hazards-branch-prediction|predicts the outcome]] and loads the next entry before the current one has arrived. On large arrays the branch was [the faster version](https://arxiv.org/pdf/1509.05053), despite mispredictions.
+- **`tally` doesn't wait.** Every key is known in advance, so the misses overlap.
 
-**The tree does.** The next address is stored in the node that is still on its way, and there is nowhere else to get it.
+<span id="reading-a-row-empties-it"></span>
 
-**The sorted array depends on your compiler.** Here the next address follows from a comparison, and the outcome of a comparison can be guessed. GCC 13 turns the `if` into a conditional move, which waits for the value. Clang 18 [makes it a branch](README-experiments/find-asm.txt), so the core [[hardware/computer-architecture/pipelining-hazards-branch-prediction|picks a side]] and loads the next entry before the last one has arrived. On large arrays that made the branch [the faster version](https://arxiv.org/pdf/1509.05053), wrong guesses included.
+## How a DRAM cell is read
 
-**The table of counters doesn't.** Every key is known in advance, so the misses overlap.
+Caches are built from SRAM, which stores each bit in [[hardware/digital-design/sequential-logic|a ring of two inverters]] and uses six transistors per bit. The ring drives its bit lines for as long as it is connected to them, and a cache close to the core [[hardware/computer-architecture/caches-virtual-memory|answers in a few nanoseconds]].
 
-</details>
-
-## Reading a row empties it
-
-Where do 97 ns go? Part of the answer is how memory keeps a bit. In a cache, which [[hardware/computer-architecture/caches-virtual-memory|answers in a few nanoseconds]] when it is close to the core, each bit sits in [[hardware/digital-design/sequential-logic|a ring of two inverters]]. The ring holds its value and keeps pulling on its wires for as long as it is connected to them.
-
-That is SRAM, and it takes six transistors a bit. DRAM makes do with one transistor and a capacitor, and a capacitor can only give away the charge it has.
+DRAM uses one transistor and one capacitor per bit. A read can use only the charge stored in the capacitor.
 
 <CellReads id="cells" />
 
-The wire is long and the capacitor small, so a nudge is all the cell can manage. The wire is therefore set to half the supply voltage beforehand, where a nudge up means 1 and a nudge down means 0. An amplifier at its end then drives it the rest of the way.
+The bit line is long and the capacitor small, so the cell shifts the line's voltage only slightly. The line is therefore set to half the supply voltage before the read. A shift up means 1 and a shift down means 0, and a sense amplifier at the end of the line then drives it to the full supply voltage or to zero.
 
-By then the cell has [lost its bit](https://arxiv.org/pdf/1712.08304), because its charge has spread along the wire. But the transistor is still open, so the amplifier fills the cell again along with the wire. Every read of a DRAM cell is also a write.<Side>The charge leaks away as well. Every row has to be opened and closed again [within 64 ms in DDR4 and 32 ms in DDR5](https://arxiv.org/pdf/2209.10198), which is the *dynamic* in dynamic RAM. Drepper's [What Every Programmer Should Know About Memory](https://www.akkadia.org/drepper/cpumemory.pdf) has more on both cells.</Side>
+The read [destroys the stored bit](https://arxiv.org/pdf/1712.08304), because the cell's charge spreads along the line. The transistor still conducts while the amplifier drives the line, so the amplifier recharges the cell as well.<Side>Capacitors also leak. Every row has to be refreshed, by opening and closing it, [within 64 ms in DDR4 and 32 ms in DDR5](https://arxiv.org/pdf/2209.10198), which is why the memory is called *dynamic*. Drepper's [What Every Programmer Should Know About Memory](https://www.akkadia.org/drepper/cpumemory.pdf) has more on both cells.</Side>
 
-One word line opens a whole **row** of cells, 4 KB in the memory drawn below. The row is then **open**: its amplifiers, together called the row buffer, hold a copy, and a load from the same row can read that without touching the cells.
+## Row buffers and access time
 
-A chip has many **banks**, each with its own rows and amplifiers. The bank below was idle until two loads came for its row 2. How long will the next one take if it wants row 4? Make a guess, then tap a cell there.
+One word line opens a whole **row** of cells, 4 KB in the memory drawn below. While the row is **open**, its amplifiers, together called the row buffer, hold a copy. Loads from the same row read that copy without accessing the cells.
+
+A chip has many **banks**, each with its own rows and amplifiers. A load takes up to three steps, depending on the state of its bank. In the DDR5-5600 part drawn here, each step takes at least 16 ns:
+
+| State of the bank | Steps | Time |
+|---|---|---:|
+| The row is open | read | 16 ns |
+| Idle | open the row, read | 32 ns |
+| Another row is open | close that row, open the new one, read | 48 ns |
+
+Data sheets call closing a row *precharge* and opening one *activate*. Closing disconnects the old row and returns the bit lines from full voltage or zero to half.
+
+The figure starts with <Try on="bank" do="2 3, 2 6, 4 5">three loads</Try>: from row 2 of an idle bank, from the same row, and from row 4. Press a cell to load from it.
 
 <OpenRow id="bank" />
 
-<Try on="bank" do="2 3, 2 6, 4 5">It takes 48 ns</Try>, longer even than the first load, which came to an idle bank and took 32. The wires now stand at full and at zero, wherever the bits of row 2 left them. Before another row can nudge them, row 2 has to be shut off and the wires brought back to half.
+<span id="how-often-the-row-is-already-open"></span>
 
-Data sheets call closing a row *precharge* and opening one *activate*. With this part, each of the three steps takes at least 16 ns.
+## Row hits in a random chase
 
-## How often the row is already open
+Almost every load of the chase has to open a row, so row hits hardly lower its average of 97 ns.
 
-A load that finds its row open skips two of the three steps. Is 97 ns an average, then, of loads that had this luck and loads that didn't?
-
-Think of the 4 GB as spread over 256 banks, with rows of 4 KB. Each bank then has 4,096 rows of the array and keeps one of them open. After every load, that is the row the load came for.
+Suppose the 4 GB are spread over 256 banks with rows of 4 KB. Each bank then has 4,096 rows of the array and keeps open the row of its last load. A random load finds its row open with probability 1 in 4,096, or 1 in 2,048 with rows of 8 KB. The figure sends random loads to one bank, for an array size set by the slider.
 
 <RowsInArray id="rows" />
 
-It almost never happens. The chance is one open row out of all the array's rows in the bank, and with rows of 8 KB it would be 1 in 2,048. So 97 ns isn't a mix: practically every load of the chase had to open a row.
+Row hits stay rare for every array that is too large for the cache. <Try on="rows" do="5">At 32 MB</Try> the probability is 1 in 32. At <Try on="rows" do="4">16 MB</Try> the L3 holds the whole array, and no load reaches the bank.
 
-How small must the array get before open rows are common? Move the slider down to find out. <Try on="rows" do="5">At 32 MB</Try> the chance is still only 1 in 32, and at <Try on="rows" do="4">16 MB</Try> the L3 holds the whole array, so no load gets as far as the bank.
+Sequential access benefits from open rows, because the other 63 lines of the row are needed soon. For random access an open row only adds the time to close it. Some controllers [close a row](https://arxiv.org/pdf/1509.03740) that hasn't been used within a set time, and the next load then finds the bank idle.
 
-Open rows pay off when a program goes in order, because the other 63 lines of the row are wanted soon. For the chase, an open row is only in the way. Some controllers [close a row](https://arxiv.org/pdf/1509.03740) that nobody has asked for again within a set time, and the next load then finds the wires already at half.
+<span id="what-else-is-inside-97-ns"></span>
 
-## What else is inside 97 ns
+## Components of the 97 ns
 
-At DDR5-5600 speeds the chip would account for 32 to 48 of the 97 ns. The laptop's kind of memory wasn't written down, and Intel rates its processor for DDR5 only up to 5200, so for that run even this share is a guess. The rest goes to other parts of the trip, which one chase alone can't tell apart:
+At DDR5-5600 speeds, the DRAM chip would account for 32 to 48 of the 97 ns. This is an estimate, because the laptop's kind of memory wasn't recorded and Intel rates its processor only up to DDR5-5200. Separating the parts takes further measurements:
 
-| On the way | What it may cost | How to find out on your machine |
+| Component | Cost | Measurement |
 |---|---|---|
-| Finding the page | 4 GB is a million pages of 4 KB, and the TLB remembers about two thousand. On a cloud machine this added [110 ns](/systems/performance/microbenchmarks/tlb); without a virtual machine it should be less | chase with 2 MB pages and compare |
-| Looking in three caches first | not measured on the laptop | chase over 16 MB, which stays in the L3 |
-| The core that asks | the i9 has 6 fast cores and 8 small ones | `taskset -c`, on one of each |
+| Address translation | 4 GB is a million pages of 4 KB, and the TLB holds about two thousand. This added [110 ns](/systems/performance/microbenchmarks/tlb) in a cloud VM, and should add less without one | chase with 2 MB pages and compare |
+| Lookups in three caches | not measured on the laptop | chase over 16 MB, which stays in the L3 |
+| The core that issues the load | the i9 has 6 fast cores and 8 small ones | `taskset -c`, on one of each |
 | Opening the row and reading | 32 to 48 ns at DDR5-5600 | `dmidecode -t memory`, then the data sheet |
-| Sending 64 bytes over the wires | 3 ns at DDR5-5600, and about 1 ns for 20 cm there and back | the data sheet and a ruler |
+| Transferring 64 bytes | 3 ns at DDR5-5600 | the data sheet |
 
-What is left over belongs to the controller: queues, refresh, and the way there and back across the processor.
+The rest is spent in the memory controller (queues and refresh) and in crossing the processor in both directions.
 
-The first two rows need nothing but [`chase.c`](README-experiments/chase.c), which prints the time of both loops from the listing. At 4,096 MB it needs 8 GB free and takes a few minutes:
+[`chase.c`](README-experiments/chase.c) covers the first two rows and prints the time of both random loops. At 4,096 MB it needs 8 GB free and takes a few minutes:
 
 ```sh
 gcc -O2 chase.c -o chase
@@ -164,34 +173,32 @@ taskset -c 0 ./chase 4096 2m
 taskset -c 0 ./chase 16 2m
 ```
 
-The program also prints how much of its memory really got 2 MB pages, since the kernel [[systems/operating-systems/memory/huge-pages#512 free neighbours|may refuse]]. If that is all of it, the first line minus the second is mostly page walks. The second minus the third is roughly what memory adds once the L3 has missed.
-
-So 97.4 ns is a good answer to "what does it cost my program to jump somewhere new in 4 GB?" It is a poor one to "how fast is this memory?", because a different page size or core would change it with the same memory in the machine.
+The first result minus the second is mostly page walks, if all the memory was on 2 MB pages. The program prints how much was, since the kernel [[systems/operating-systems/memory/huge-pages#512 free neighbours|doesn't always provide them]]. The second minus the third is roughly what memory adds after an L3 miss.
 
 <details>
-<summary>What the counters said, and one thing they leave open</summary>
+<summary>Counters from the three loops</summary>
 
 `perf` also counted the loads that reached the L3, for 537 million accesses each:
 
 | Loop | L3 loads | of which missed |
 |---|---:|---:|
-| In order | 1.3 million | 98% |
-| Random, addresses known | 1.07 billion | 99% |
+| Sequential | 1.3 million | 98% |
+| Random, addresses known in advance | 1.07 billion | 99% |
 | Chase | not recorded | 99% |
 
-The first count is small because this event leaves out what the prefetchers bring in. The array has 67 million lines, and the loop had to ask the L3 for only 2% of them itself.
+The first count is small because this event leaves out lines that the prefetchers load. The array has 67 million lines, and the loop's own loads requested only 2% of them from the L3.
 
-The second is two L3 loads per access, where one would be expected. The other may be the shuffle that built the order, because `perf stat` counts the whole process. It is probably not the page tables: for 4 GB their last level takes 8 MB, which mostly stays in the L3, so those loads would hit and pull the 99% down. The program is lost, so this stays open.
+The second count is two L3 loads per access, where one would be expected. The extra loads may come from the shuffle that built the order, because `perf stat` counts the whole process.
 
 </details>
 
 <details>
 <summary>Where the numbers come from</summary>
 
-**The laptop's times and counters** are as this page first gave them, in December 2025. That program is lost. `chase.c` is a new one that makes the same kinds of loads. It has been [checked for correctness](README-experiments/check.txt), and no timing from it is quoted here.
+**The laptop's times and counters** date from December 2025. The program that produced them is lost. `chase.c` makes the same kinds of loads. It has been [checked for correctness](README-experiments/check.txt), but none of the timings come from it.
 
 **The bank's times** are the shortest that Micron lists for speed grade -56B (CL 46, tRCD, tRP). The 4 KB row is 1 KB in each of the four chips that serve one 32-bit half of a module.
 
-**256 banks** would be two channels of two halves, with two ranks of 32 banks on each. A real controller spreads addresses by a function it doesn't publish. That changes which bank a load goes to, but not the odds for a random chase. [`open_row.py`](README-experiments/open_row.py) counts them over 4 million loads for [three layouts](README-experiments/open_row.txt).
+**256 banks** would be two channels of two halves, with two ranks of 32 banks on each. A real controller spreads addresses by a function that isn't published. The function changes which bank a load goes to but not the probability of a row hit in a random chase. [`open_row.py`](README-experiments/open_row.py) counts row hits over 4 million loads for [three layouts](README-experiments/open_row.txt).
 
 </details>

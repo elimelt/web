@@ -1,4 +1,4 @@
-// A still drawing: how long each load waits, and when its answer lands.
+// A still drawing: how long each load waits, and when its result arrives.
 import { GAP, SPAN, WAIT, answers, loads, type Load } from "./model.ts";
 
 const W = 360;
@@ -22,15 +22,15 @@ export function render(): string {
   const bottom = top + lanes * 6;
   const second = bottom + 40;
   const axis = second + 27;
-  return `<svg viewBox="0 0 ${W} ${axis + 13}" role="img" aria-label="Over ${SPAN} ns, ${lanes} overlapping loads give an answer every ${GAP} ns. Loads that wait for each other give two answers.">
-<text x="0" y="11">Addresses known beforehand: <tspan class="dw-strong">an answer every 7.9 ns</tspan></text>
+  return `<svg viewBox="0 0 ${W} ${axis + 13}" role="img" aria-label="Over ${SPAN} ns, ${lanes} overlapping loads give a result every ${GAP} ns. Loads that each need the previous result give two results.">
+<text x="0" y="11">Addresses known in advance: <tspan class="dw-strong">a result every 7.9 ns</tspan></text>
 ${list.map((l) => lane(l, top + l.lane * 6, 4.4)).join("")}
 ${landings(list, bottom + 7)}
-<text x="0" y="${second - 7}">Each address in the last answer: <tspan class="dw-strong">one every 97.4 ns</tspan></text>
+<text x="0" y="${second - 7}">Each address from the last load: <tspan class="dw-strong">one every 97.4 ns</tspan></text>
 ${chase.map((l) => lane(l, second, 4.4)).join("")}
 ${landings(chase, second + 13)}
 <path class="dw-axis" d="M0 ${axis}H${W}${[0, 50, 100, 150, 200].map((t) => `M${n(X(t))} ${axis}v3`).join("")}"/>
 ${[0, 50, 100, 150, 200].map((t) => `<text class="dw-tick" x="${n(X(t))}" y="${axis + 12}" text-anchor="${t === 0 ? "start" : t === 200 ? "end" : "middle"}">${t}${t === 200 ? " ns" : ""}</text>`).join("")}
 </svg>
-<p class="dw-key"><span><i></i> one load waiting</span> <span><b></b> its answer</span></p>`;
+<p class="dw-key"><span><i></i> one load outstanding</span> <span><b></b> its result</span></p>`;
 }

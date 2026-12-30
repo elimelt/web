@@ -41,5 +41,5 @@ export function render(): string {
   const ticks = [0, 8, 16, 24, 32].map((c) => `<span style="left:${(100 * c) / ELEMENTS}%">${c}</span>`).join("");
   return `<ol>${SHAPES.map(drawing).join("\n")}</ol>
 <div class="ag-axis" aria-hidden="true">${ticks}<b>cycles</b></div>
-<p class="ag-key"><span><i class="ag-add"></i> an element is added to a running sum</span> <span><i class="ag-fold"></i> two running sums are joined</span> <span class="ag-note">A computed schedule, not a recorded run.</span></p>`;
+<p class="ag-key"><span><i class="ag-add"></i> an element is added to a running sum</span> <span><i class="ag-fold"></i> two running sums are joined</span> <span class="ag-note">This schedule is computed; no run was recorded.</span></p>`;
 }

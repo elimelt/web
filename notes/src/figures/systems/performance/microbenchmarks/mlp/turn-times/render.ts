@@ -7,8 +7,8 @@ export interface State { pages: Pages; slots: number; basis: Basis }
 
 export const FEWEST = 2;
 export const START: Record<Pages, State> = {
-  "2m": { pages: "2m", slots: 8, basis: "few" },
-  "4k": { pages: "4k", slots: 14, basis: "one" },
+  "2m": { pages: "2m", slots: 15, basis: "few" },
+  "4k": { pages: "4k", slots: 11, basis: "few" },
 };
 
 const TOP: Record<Pages, { ns: number; every: number }> = { "2m": { ns: 400, every: 100 }, "4k": { ns: 700, every: 100 } };
@@ -73,7 +73,7 @@ const cell = (s: State, lists: number): string => {
 
 /** The same comparison in numbers, at one count from each side of the bend. */
 export const readings = (s: State): string =>
-  `<table class="tt-read"><thead><tr><th scope="col">One turn of</th><th scope="col" class="tt-l">the line</th><th scope="col">measured</th></tr></thead><tbody>${cell(s, 8)}${cell(s, 24)}</tbody></table>`;
+  `<table class="tt-read"><thead><tr><th scope="col">One turn of</th><th scope="col" class="tt-l">model</th><th scope="col">measured</th></tr></thead><tbody>${cell(s, 8)}${cell(s, 24)}</tbody></table>`;
 
 export const slotWords = (n: number): string => `<b>${n}</b> slots`;
 
@@ -88,7 +88,7 @@ export function render(pages: Pages): string {
     `<label><input type="radio" name="tt-basis-${pages}" value="${value}"${s.basis === value ? " checked" : ""} disabled> ${words}</label>`;
   return `${box(false)}${box(true)}
 <div class="tt-rail" style="--left:${wide.left};--width:${wide.width};--phone-left:${phone.left};--phone-width:${phone.width}"><input type="range" name="slots" min="${FEWEST}" max="${MOST}" value="${s.slots}" aria-label="Slots in the table" disabled></div>
-<div class="tt-foot"><div class="tt-set"><p class="tt-slots"><span data-part="words">${slotWords(s.slots)}</span> in the table</p><p class="tt-axis">Dots are medians of 12 timings. The thin lines reach from the lowest to the highest.</p>${
+<div class="tt-foot"><div class="tt-set"><p class="tt-slots"><span data-part="words">${slotWords(s.slots)}</span> in the table</p><p class="tt-axis">Orange: model. Dots: medians of 12 timings, with thin lines from the lowest to the highest.</p>${
     pages === "4k" ? `<fieldset><legend>Length of a miss</legend>${basis("one", `one list alone, ${Math.round(miss(pages, "one"))} ns`)}${basis("few", `2 to 8 lists, ${Math.round(miss(pages, "few"))} ns`)}</fieldset>` : ""
   }</div><div data-part="readings">${readings(s)}</div></div>`;
 }

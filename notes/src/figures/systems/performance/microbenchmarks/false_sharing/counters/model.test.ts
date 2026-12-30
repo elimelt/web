@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { STRIDES, THREADS, layout, timing } from "./model.ts";
-import { answer } from "./render.ts";
+import { answer, render } from "./render.ts";
 
 test("two threads are drawn in one line exactly when their bytes share one", () => {
   for (const stride of STRIDES) for (let start = 0; start < 64; start += 8) {
@@ -37,8 +37,10 @@ test("times are the recorded ones, and only for a start of 0", () => {
   }
 });
 
-test("a time isn't told before it is asked for", () => {
-  assert.equal(answer(32, 0, false, 75).mark, null);
-  assert.ok(!answer(32, 0, false, 75).text.includes("57"));
-  assert.match(answer(32, 0, true, 75).text, /57 ns.*You said 75/);
+test("the figure states the recorded time, and none for a layout that wasn't timed", () => {
+  assert.match(answer(8, 0).text, /136 ns/);
+  assert.match(answer(32, 0).text, /57 ns/);
+  assert.match(answer(64, 0).text, /6\.3 ns/);
+  assert.equal(answer(8, 48).mark, null);
+  assert.match(render(), /136 ns/);
 });
