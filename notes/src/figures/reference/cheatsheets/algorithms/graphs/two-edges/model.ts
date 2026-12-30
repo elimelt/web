@@ -1,5 +1,4 @@
-// One graph with costs, and the question the tree asks of an edge: do cheaper
-// edges already join its ends?
+// One graph with costs. An edge is in the tree unless cheaper edges join its ends.
 export type Edge = readonly [cost: number, u: string, v: string];
 
 export const SPOTS: Record<string, readonly [number, number]> = {
