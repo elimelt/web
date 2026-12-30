@@ -14,14 +14,8 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Why two-phase commit blocks when its coordinator fails, and how three-phase commit, Paxos Commit and Spanner's 2PC over Paxos groups avoid it. Three-phase commit depends on accurate timeouts. A simulation and an exhaustive state-space search run the protocols under crashes and partitions, and each one's commit latency is measured.
+description: What the surviving machines may decide when a commit is interrupted. Three-phase commit gets past crashes but can give two answers when the network is cut, and Paxos Commit leaves the waiting to the smaller side.
 sources:
-  - title: Skeen (1981), Nonblocking Commit Protocols, SIGMOD
-    url: https://www.cs.purdue.edu/homes/bb/cs542-06Spr-bb/Nonblock-Skeen-81.pdf
-    type: paper
-  - title: Skeen and Stonebraker (1983), A Formal Model of Crash Recovery in a Distributed System
-    url: https://www.cs.purdue.edu/homes/bb/cs542-16Spr/TSE83_SS.pdf
-    type: paper
   - title: Bernstein, Hadzilacos, and Goodman (1987), Concurrency Control and Recovery in Database Systems, chapter 7
     url: https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf
     type: book
@@ -33,188 +27,148 @@ sources:
     type: paper
 ---
 
-In [[systems/distributed-systems/consensus-and-commit/two-phase-commit|two-phase commit (2PC)]], a participant that has voted yes may neither commit nor abort on its own. If the coordinator crashes after collecting the votes and before any participant learns the decision, every participant keeps its locks until the coordinator recovers. [Skeen (1981)](https://www.cs.purdue.edu/homes/bb/cs542-06Spr-bb/Nonblock-Skeen-81.pdf) calls a commit protocol **non-blocking** if it never requires an operational participant to wait for a failed site to recover before it can decide whether a transaction commits. By that definition 2PC is blocking.
+Databases B and C have both voted yes to a transaction and are holding its locks. The coordinator K, which collects the votes and announces the result, has stopped answering. So has A, the third database.
 
-Three-phase commit (3PC), Paxos Commit and Spanner's 2PC over [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] groups each avoid blocking under a stated failure model. No protocol avoids blocking under every failure. [Skeen and Stonebraker (1983)](https://www.cs.purdue.edu/homes/bb/cs542-16Spr/TSE83_SS.pdf) prove that none is resilient to a network partition when messages can be lost, so "non-blocking" is always relative to a failure model.
+B and C could commit, abort, or wait for K to come back. They can't go by what is likely, because K may have decided before it went silent, and may have told A and the customer.
 
-## Why 2PC blocks
+They can list every past that fits what they remember. Each box below is one of them, with what it asks of B and C: a <Key c="blue">commit</Key> if K or A has already committed, an <Key c="orange">abort</Key> if one of them has aborted or A never voted, and either if nothing is settled yet.
 
-Skeen characterizes non-blocking protocols under site failures. A protocol is non-blocking if and only if no local state can coexist with both a commit and an abort state elsewhere, and no state that is not yet committable can coexist with a commit state.
+<Pasts id="pasts" />
 
-In 2PC the prepared, or uncertain, state violates both conditions. While one participant is uncertain, another may have committed, or the coordinator may have aborted. [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Cooperative termination]] helps only if some survivor has heard the decision or has not voted.
+Survivors may choose only what no possible past contradicts. In [[systems/distributed-systems/consensus-and-commit/two-phase-commit|two-phase commit]] a yes vote leaves pasts of both kinds open, so B and C keep their locks until they reach a machine that knows the result. Every other transaction that needs those rows waits with them. A protocol that can leave working machines in this position is called *blocking*.
 
-## Three-phase commit
+If A comes back, that helps only if A has heard the result or never voted yes. With <Try on="pasts" do="2pc:yes,yes,yes">three yes votes</Try> every database is up and every vote is known, and still they are stuck: K may have committed, or it may have given up on a slow vote and aborted. If <Try on="pasts" do="2pc:silent,yes,new">C hadn't voted</Try>, on the other hand, it could set everyone free. K can't have committed without its vote, and C can now refuse to give it.
 
-Skeen's canonical non-blocking protocol inserts a buffer state, *prepared to commit*, before commit. After every vote is yes, the coordinator sends PRE-COMMIT. A participant that receives it becomes *committable* and acknowledges. Only after every acknowledgement does the coordinator force a commit record and send COMMIT. No participant commits until every participant is committable, so an uncertain participant never coexists with a committed one.
+<details>
+<summary>The same rule as a program</summary>
 
-When a participant times out, the survivors elect a new coordinator. It collects their states and commits if any survivor is committable or committed and none aborted. Otherwise it aborts. BHG prove that "in the absence of total failures, 3PC and its termination protocol never cause processes to block" (Theorem 7.4). 3PC needs two more message rounds than 2PC, five rounds and $5n$ messages for $n$ participants. Its forced log records are those of 2PC.
+`pasts` finds every state the four machines can reach while the survivors stay up, and `may_decide` lets each past that fits take away the choices it contradicts.
 
-The theorem assumes that "communication failures do not happen". It also assumes that a process that times out waiting for another knows that the other is down. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors]] built from timeouts cannot guarantee that.
+<Listing file="non-blocking-two-phase-commit-experiments/survivors.py" lines="11-64" name="survivors.py, checked against a version that sends every message" />
 
-> [!note]- Deep dive: the 3PC termination protocol
-> Following [Bernstein, Hadzilacos and Goodman (§7.5)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf), a participant that times out waiting for PREPARE aborts on its own. One that times out waiting for PRE-COMMIT or COMMIT starts an election, in which "the smallest of the operational processes will become the new coordinator". The new coordinator asks every operational participant for its state and applies these rules.
->
-> - **TR1.** If some process is aborted, decide abort.
-> - **TR2.** If some process is committed, decide commit.
-> - **TR3.** If every process that reported is uncertain, decide abort.
-> - **TR4.** Otherwise some process is committable and none committed: send PRE-COMMIT to the uncertain ones, wait for their acknowledgements, then decide commit.
->
-> TR3 is safe because a committed process implies that every process was committable, so an uncertain survivor proves that no one committed. TR4 relies on a committable survivor, which proves that every process voted yes.
->
-> The original coordinator has one more rule. If it times out waiting for acknowledgements of PRE-COMMIT, "it ignores the failures and proceeds to send COMMIT to the operational participants", treating the silent ones as crashed. A recovering process cannot decide alone and asks the others. After a total failure the processes must wait for the last one to have failed. BHG identify that process by keeping each process's view of which processes were up on stable storage.
+</details>
 
-## Paxos Commit
+## A record that fits only one ending
 
-[Gray and Lamport (2006)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-2003-96.pdf) observe that only each participant's vote needs fault-tolerant agreement. Paxos Commit runs one instance of [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos]] per participant, choosing *Prepared* or *Aborted*, with $2F + 1$ acceptors shared by all instances. Each participant proposes its own vote in ballot 0, which needs no phase 1 because only that participant uses it. Acceptors report to the leader, and the transaction commits if and only if every instance chose Prepared.
+If survivors are never to wait, every record a working machine can hold has to pass two tests:
 
-A new leader runs phase 1 with a higher ballot in each undecided instance and proposes Aborted wherever no value can have been chosen. Thus "a leader can make an abort decision only for an RM that does not decide for itself." Progress needs $F + 1$ working acceptors. With $F = 0$ the single acceptor is the coordinator, and 2PC "is thus the degenerate case of the Paxos Commit algorithm with a single acceptor."
+1. If some machine may already have committed, the record proves that every vote was yes. Survivors who can't rule out a commit must be free to join it, and one missing yes would forbid that.
+2. The record never fits both a past in which some machine has committed and one in which some machine has aborted.
 
-Gray and Lamport give these failure-free costs for $N$ participants, without co-located processes.
+The yes of two-phase commit fails both. Three-phase commit, [devised by Dale Skeen](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf), repairs it with one more round: once K has every vote it tells the databases to get ready, and it commits only when <Try on="three" do="74">all of them have answered</Try>, not counting those that crashed.
 
-| | 2PC | Paxos Commit | Faster Paxos Commit |
+<Listing id="three" file="non-blocking-two-phase-commit-experiments/survivors.py" lines="67-81" name="survivors.py, three-phase commit" />
+
+Now <Try on="pasts" do="3pc:silent,yes,yes">two databases that have only voted yes</Try> can abort at once. K can't have committed, since it would have needed their answers first. And if <Try on="pasts" do="3pc:silent,ready,ready">both had been told to get ready</Try>, they can commit, because every vote was yes and nobody can have aborted.
+
+When <Try on="pasts" do="3pc:silent,ready,yes">only B was told</Try>, either choice is safe, provided both make the same one. The protocol goes on to commit, as K was about to, but [B has to get C ready](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf) first. If B committed at once and crashed, C would be left with only its yes, and would abort.
+
+## A cut looks like a crash
+
+"Not counting those that crashed" is where the trouble is. K can't see a crash, only that [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|no answer has come]], and none comes through a cut network either.
+
+So let nobody crash. Every vote is yes, and the network is cut once, into K's side and the rest. Messages within a side still arrive, and each side takes the other for dead and finishes by the rules. In the map, a column is the moment of the cut, a pair of rows is one way to split the four machines, and a box holds what each side goes on to do.
+
+<Cuts id="cuts" />
+
+In the boxes outlined in red, one side commits and the other aborts. K has every vote and stops waiting for the databases it takes for dead. They have only voted yes, so by their reasoning K can't have committed. Every machine kept to the protocol.
+
+<Try on="cuts" do="2pc 5 KA">Two-phase commit</Try> never splits like that. Its databases wait instead, from their vote until the result reaches them.
+
+## Why no protocol gets through every cut
+
+Under any of the three protocols, take a row with a database on both sides and read it from left to right. In the first column neither side commits, since it hasn't heard how the other votes, and an unheard vote could be a no. In the last column every message has arrived, and both sides commit.
+
+They can't both have changed over at the same column, because only one more message arrived there. A message within a side changes nothing, since it would have arrived after the cut as well, and one that crosses tells only the side that receives it. So in some column one side commits and the other doesn't yet, and that other side either aborts, which gives two answers, or waits.
+
+None of this depends on which messages a protocol sends: [every commit protocol can block](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/05/chapter7.pdf) once messages can be lost. What a protocol can do is wait instead of disagreeing, and choose which side has to.
+
+## Let the larger side finish
+
+In two-phase commit the side without K waits, even if K is alone on the other side. Paxos Commit, by [Gray and Lamport (2006)](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-2003-96.pdf), leaves the waiting to whichever side is smaller.
+
+A database sends its vote to three *acceptors* instead of to K. Here one runs beside each database. An acceptor stores the vote on disk and tells K, and K counts a vote once two of the three have stored it.
+
+Suppose K and A go silent while votes are still on their way, and B takes over. K may only be slow, so B and C first promise to store nothing more that belongs to K's attempt. A vote that neither of them holds is then one that K never counted and never will, because that takes two acceptors and only A's is left.
+
+Then B reads what the two of them have stored. If neither holds A's vote, B may propose an abort in its place. But suppose B finds this:
+
+| | A's acceptor | B's acceptor | C's acceptor |
 | --- | --- | --- | --- |
-| Message delays | 4 | 5 | 4 |
-| Messages | ${3N - 1}$ | ${(N + 1)(F + 3) - 4}$ | ${N(2F + 3) - 1}$ |
-| Forced writes | ${N + 1}$ | ${N + F + 1}$ | ${N + F + 1}$ |
-| Write delays | 2 | 2 | 2 |
+| A's vote | silent | yes | nothing |
+| B's vote | silent | yes | yes |
+| C's vote | silent | yes | yes |
 
-Faster Paxos Commit has acceptors send phase 2b messages directly to every participant. The counts assume that the first participant to prepare starts the protocol and that phase 2a messages go to only $F + 1$ acceptors. They also assume that each acceptor bundles its phase 2b messages for all instances into one, and that Paxos Commit's initial leader is an acceptor.
+Every vote was a yes. May B tell the customer that the transaction has committed?
 
-In the figure's 2PC row, one crash point blocks, right after the last PREPARE. At that point 3PC elects a participant and aborts. Paxos Commit's backup leader finds each Prepared vote at a surviving acceptor and commits.
+Not yet. If B did, and then crashed, A could come back with nothing on its own acceptor. A and C would find no stored copy of A's vote and abort. Database A does have the yes in its own log, but a takeover asks only the acceptors, because it has to work when the database that voted is down.
 
-<NonblockingCommit failure="crash" />
+So B proposes every vote once more, the ones it found included, and counts on nothing until two acceptors have stored the new proposal. This is [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]], run once for each vote.
 
-## Partitions
+In the <Try on="cuts" do="paxos 8 KA">map of Paxos Commit</Try> no box is red, and at most one database is ever left waiting. The side with two or three always finishes, provided that no second machine keeps interrupting the one that took over. <Try on="cuts" do="paxos 9 K">With K cut off from all three</Try>, only K waits, and it holds no locks.
 
-3PC's termination rules assume that an unreachable process has crashed. Suppose the coordinator has sent PRE-COMMIT to P1 when the network separates \{C, P1\} from \{P2, P3\}. C times out on the missing acknowledgements, treats P2 and P3 as crashed and commits. P2 and P3 elect P2, find both uncertain and abort by TR3.
+Three acceptors get past the loss of any one of them, and $2F+1$ get past the loss of any $F$. With more gone, the databases that have voted wait.
 
-BHG's fix lets a coordinator decide only if it reaches a majority, so the minority side blocks, which they call "unavoidable in view of Proposition 7.1." In 2PC the side without the coordinator blocks, and in Paxos Commit the side without a majority of acceptors.
+## Two more messages and one more write
 
-<NonblockingCommit failure="partition" />
+Here is what one commit costs when nothing fails, with K by itself and an acceptor beside each of three databases. Delays count messages that have to follow one another, from K's request until every database has heard the result. The formulas are for $N$ databases and $F$ failures.<Side>Gray and Lamport's own table (figure 4) puts the acceptors on machines of their own and lets a database start, which gives two-phase commit 4 delays and 8 messages, and Paxos Commit 5 and 12. [`costs.py`](non-blocking-two-phase-commit-experiments/costs.py) counts both layouts.</Side>
 
-## Exhaustive search
-
-Every interleaving of deliveries, crashes and timeouts was enumerated with [`modelcheck.py`](non-blocking-two-phase-commit-experiments/modelcheck.py), a model checker written separately from the figure's model. Under the *crash* failure model, a timeout fires only once a process waited on has crashed and all its messages have arrived, which is the synchronous model 3PC assumes. Under *detect*, messages may still be in flight. Under *suspect*, nothing crashes but any timeout may fire, as under a partition.
-
-A *blocked end* has no pending event and a live participant undecided. *Both decisions* counts states in which one process committed and another aborted.
-
-| Protocol, n, failures | States | Blocked ends | Both decisions |
+| | Delays | Messages | Forced writes |
 | --- | --- | --- | --- |
-| 2PC, 3, 2 crashes | 878,770 | 175 | 0 |
-| 3PC, 3, 2 crashes | 65,120 | 0 | 0 |
-| 3PC, 3, *detect* 2 | 1,503,767 | 232 | 1,920 |
-| 3PC, 2, *suspect* | 63,902 | 0 | 5,585 |
-| Paxos, 2, 1 crash | 4,007,392 | 0 | 0 |
-| Paxos, 1, 2 crashes | 13,538 | 775 | 0 |
-| Paxos, 1, *suspect* | 5,791,484 | 0 | 0 |
+| Two-phase | 3 | 9 <br/> ${3N}$ | 4 <br/> ${N+1}$ |
+| Three-phase | 5 | 15 <br/> ${5N}$ | 4 <br/> ${N+1}$ |
+| Paxos Commit, as above | 4 | 15 <br/> ${N(2F+3)}$ | 6 <br/> ${N+2F+1}$ |
+| Paxos Commit, shorter | 3 | 11 <br/> ${N+{}}$ ${2(N-1)(F+1)}$ | 5 <br/> ${N+F+1}$ |
 
-3PC matches Theorem 7.4 under *crash*. It disagrees under *suspect*, as in the partition above, and also under *detect*. In the *detect* case, the coordinator times out on a crashed P1's acknowledgement, commits and crashes, and P2 times out with its PRE-COMMIT still in flight and aborts by TR3. 3PC therefore needs a bound on message delay as well as accurate crash detection.
+The shorter version uses the third acceptor only when another falls silent, since two copies of a vote are enough. The other two tell the databases directly, and each database works out the result itself. That is as early as in two-phase commit, for two more messages and one more write.
 
-Its blocked end states under *detect* vanish when each process may time out six times instead of three, while the disagreements remain. Paxos Commit blocks only with two of its three acceptor hosts down, more than $F = 1$, and never disagrees ([full output](non-blocking-two-phase-commit-experiments/modelcheck-results.txt)).
+The writes are those a decision rests on: each database forces its yes to disk, and then K forces the result, or each acceptor forces all three votes at once. On separate machines the acceptors write side by side, which adds no step to wait for. On one machine with one disk, Paxos Commit was slower: 963 microseconds to decide among eight databases, against 736 for two-phase commit. The last fold has the details.
 
-## 2PC over Paxos groups
+## Replicating the machines instead
 
-Spanner runs 2PC with the coordinator and each participant implemented as a Paxos group that manages its own shard ([Spanner, §4.2.1](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf)). Every record that 2PC would force to a local disk is instead appended to the group's replicated log. A group therefore progresses while a majority of its replicas are up, and a new leader reads the log to learn which transactions are prepared or decided.
+Two-phase commit itself stops blocking if no machine in it stays silent. K, A, B and C each become a group of replicas that share a log through Paxos or [[systems/distributed-systems/consensus-and-commit/raft|Raft]]. What was a forced write is now an entry stored by a majority, and when a leader dies, the next one reads in the log what the group has promised.
 
-In the first diagram, plain 2PC runs each role on one machine, so a crashed coordinator leaves both participants holding their locks. With each role a group of three replicas, the two surviving coordinator replicas elect a new leader. The new leader reads the log and continues the protocol.
+A yes therefore has to be logged with the new data and the locks. Locks taken before the vote can live in the leader's memory, because losing them only forces an abort, which a group is free to choose until it votes.
 
-```mermaid
-flowchart TB
-    subgraph Plain["Plain 2PC"]
-        direction TB
-        C1["Coordinator<br/>crashed"] -. blocked .-> A1["Participant A<br/>holds locks"]
-        C1 -. blocked .-> B1["Participant B<br/>holds locks"]
-    end
-    subgraph Paxos["2PC on Paxos"]
-        direction TB
-        CG["Coordinator group<br/>leader crashed,<br/>2 of 3 up"] -->|new leader| PA["Group A<br/>3 replicas"]
-        CG --> PB["Group B<br/>3 replicas"]
-    end
-    Plain ~~~ Paxos
-```
+The votes and then the result now each take a round trip to a majority, where Paxos Commit needs one in all. But a [[systems/distributed-systems/scaling/sharding|sharded]] store has its data in replicated groups already, so a transfer between accounts on two shards needs nothing new: one of the two groups acts as coordinator. Spanner commits this way.
 
-In the second, every log record is a write to the group's Paxos log.
+The groups still have to notice that a leader is gone. In a [test in the Spanner paper](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf), every server in the zone that held the leaders of 1,250 groups was killed without warning. Each group had to let the dead leader's ten-second lease run out before it could elect another, so the last was back after about ten seconds.
 
-```mermaid
-sequenceDiagram
-    participant CL as Client
-    participant CG as Coordinator group
-    participant PA as Participant group A
-    participant PB as Participant group B
+## What B and C do now
 
-    CL->>CG: commit request
-    CG->>PA: prepare
-    CG->>PB: prepare
-    Note over PA: log prepare
-    Note over PB: log prepare
-    PA-->>CG: yes
-    PB-->>CG: yes
-    Note over CG: log decision
-    CG-->>CL: committed
-    CG->>PA: commit
-    CG->>PB: commit
-    Note over PA: log commit,<br/>unlock
-    Note over PB: log commit,<br/>unlock
-```
+| | B and C, with K and A silent | Choose it when |
+| --- | --- | --- |
+| Two-phase | wait until they reach a machine that knows the result | K is soon restarted with its log, and held locks can wait that long |
+| Three-phase | abort at once, though K and A may have committed if they were only cut off | silence always means a crash, which a network can't promise |
+| Paxos Commit | finish after two round trips between them | the databases have no replicas of their own |
+| Two-phase between groups | wait for new leaders, about ten seconds in Spanner's test | the data is replicated anyway |
 
-A prepare record must hold the transaction's writes and locks, so that a new leader can keep the promise. Locks taken before `prepare` can stay in the leader's memory, since losing them only forces an abort. Spanner's coordinator group skips the prepare phase, since its commit record already records its vote.
+<details>
+<summary>How the maps were checked</summary>
 
-The commit path has two consensus writes in sequence, the prepare records and then the decision. In Paxos Commit, by contrast, the accepted votes fix the outcome and the decision is never written.
+[`test_survivors.py`](non-blocking-two-phase-commit-experiments/test_survivors.py) finds the pasts of the first map again by sending every message in every order and crashing machines at every point. The second map was compared box by box with [`cuts.py`](non-blocking-two-phase-commit-experiments/cuts.py), which also tries every order of delivery: some cuts of three-phase commit end in two answers, and none of Paxos Commit does.
 
-No minority failure blocks a transaction, though a failover still stalls prepared participants until a new leader takes over. Spanner's leader leases default to 10 seconds, and after the leaders of one zone were killed, throughput recovered about 10 seconds later ([Spanner, §§2.1, 5.2](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf)).
+[`test_takeover.py`](non-blocking-two-phase-commit-experiments/test_takeover.py) tries every order of steps in which two machines take over one vote from K. If a vote found on one disk counts at once, it finds the two answers described above. If the vote has to be stored on two disks first, it finds none.
 
-A group that loses its majority blocks as before. A prepared but uncommitted transaction also holds back snapshot reads above its prepare timestamp on that group (§4.2.4 and [[systems/distributed-systems/foundations/clocks|clocks]]).
+[`modelcheck.py`](non-blocking-two-phase-commit-experiments/modelcheck.py) is an older and larger search, with three databases, two crashes and every crash reported correctly. Two-phase commit can leave a live database stuck, and three-phase commit can't. Paxos Commit was searched with one and two databases. It never gave two answers, and got stuck only with two of its three acceptors down. [Full output](non-blocking-two-phase-commit-experiments/modelcheck-results.txt).
 
-> [!quote]- Spanner paper, section 2.3
-> "The lack of cross-row transactions in Bigtable led to frequent complaints; Percolator was in part built to address this failing." Against papers arguing that general 2PC is too expensive to support, the authors answer that "we believe it is better to have application programmers deal with performance problems due to overuse of transactions as bottlenecks arise, rather than always coding around the lack of transactions," and that "running two-phase commit over Paxos mitigates the availability problems."
->
-> Source: [Spanner: Google's Globally-Distributed Database (OSDI 2012)](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf)
+</details>
 
-## Multi-key transactions
+<details>
+<summary>Commit times measured on one machine</summary>
 
-In a [[systems/distributed-systems/scaling/sharding|sharded]] key-value store, each key is read and written through the leader of its group, which takes the locks. At commit a coordinator runs [[#2PC over Paxos groups|2PC over the groups]]. If the client fails before committing, each shard can abort. Once a shard has prepared, only the decision releases its locks.
+Eight databases, with every process on the same machine and talking over TCP, and $F=1$. Each run of 1,000 transactions gives a median time from start to commit at the coordinator. The table has the mean of five such medians, in microseconds, and their standard deviation.
 
-Locks on several shards can form a waits-for cycle that no shard sees, such as two transfers in opposite directions that each lock their source first. Distributed stores prevent such cycles instead of detecting them. They abort any transaction that would wait, or, as Spanner does, use wound-wait ([[systems/distributed-systems/consensus-and-commit/two-phase-commit|deadlocks across participants]]).
+| Protocol | Log on disk | Log in memory |
+| --- | --- | --- |
+| Two-phase | 736 ± 60 | 118 ± 9 |
+| Three-phase | 835 ± 39 | 227 ± 16 |
+| Paxos Commit | 963 ± 47 | 192 ± 24 |
 
-## Commit latency on one machine
+With the log in memory, the order is that of the message delays before the decision: two, four and three. On disk Paxos Commit is slowest, and all its writes going to one device may be the reason. Between machines that are far apart, the messages would dominate again. That wasn't measured.
 
-Each protocol ran as processes on one machine over localhost TCP, with Paxos Commit at $F = 1$ ([`commit_cost.py`](non-blocking-two-phase-commit-experiments/commit_cost.py)). Latency is the time from the start of a transaction to its commit point at the coordinator. Each cell is the mean ± standard deviation, over five runs of 1,000 transactions, of the per-run median in microseconds.
+Two-phase and three-phase commit forced 17 writes for each transaction. Nine are the $N+1$ of the cost table, and the other eight are a record that each database forces after the decision, when it commits. Paxos Commit forced 21: the same 16 at the databases, and about five at its two acceptors, which wrote more than once because the votes didn't all arrive together.
 
-| Protocol | Participants | Disk | tmpfs |
-| --- | --- | --- | --- |
-| 2PC | 1 | 354 ± 42 | 38 ± 2 |
-| 3PC | 1 | 362 ± 39 | 77 ± 4 |
-| Paxos Commit | 1 | 446 ± 22 | 60 ± 2 |
-| 2PC | 8 | 736 ± 60 | 118 ± 9 |
-| 3PC | 8 | 835 ± 39 | 227 ± 16 |
-| Paxos Commit | 8 | 963 ± 47 | 192 ± 24 |
+Intel Xeon at 2.30 GHz, 4 virtual CPUs under KVM, 15 GB of memory, Linux 6.18.44, ext4 on a virtio disk, Python 3.13.18, pinned to two CPUs. A forced write is `pwrite` and `fdatasync`. [Code](non-blocking-two-phase-commit-experiments/commit_cost.py), [other sizes, tail latencies and lock times](non-blocking-two-phase-commit-experiments/cost.txt).
 
-With the log on tmpfs, where `fdatasync` took under 1 µs, latency is ordered by the number of message hops before the commit point: two in 2PC, three in Paxos Commit and four in 3PC. The exception is two participants, not in the table, where 3PC (65 ± 10 µs) was faster than Paxos Commit (71 ± 4 µs).
-
-On disk, the median `fdatasync` ranged from 82 to 127 µs across runs, and each protocol waits for two forced writes in sequence. 3PC's extra round adds 2% at one participant and 13% at eight. Paxos Commit cost 26% more than 2PC at one participant and 31% more at eight. A likely cause, not isolated, is that its leader waits for the slower of two acceptors writing to the same device.
-
-> [!info]- How this was measured
-> Hardware: `lscpu` reports an Intel Xeon Processor @ 2.30GHz, 4 vCPUs under KVM, 15 GB of memory; Linux 6.18.44; the disk logs are on ext4 on a virtio block device; Python 3.13.18. Timing runs were pinned to two dedicated cores and serialized with other benchmarks on the machine.
->
-> ```
-> flock /tmp/locks/bench.lock taskset -c 2,3 python3 commit_cost.py --txns 1000 --warmup 100 --reps 5 --out cost.json
-> flock /tmp/locks/bench.lock taskset -c 2,3 python3 commit_cost.py --txns 1000 --warmup 100 --reps 5 --logdir /dev/shm --out cost-shm.json
-> python3 summarize.py cost.json
-> python3 modelcheck.py --n 2 --protocols 2pc,3pc --modes crash:1,crash:2,detect:2,suspect:0
-> python3 modelcheck.py --n 3 --protocols 2pc --modes crash:1,crash:2
-> python3 modelcheck.py --n 3 --protocols 3pc --modes crash:1,crash:2,detect:2
-> python3 modelcheck.py --n 3 --retries 6 --protocols 3pc --modes detect:2
-> python3 modelcheck.py --n 1 --retries 1 --protocols paxos --modes crash:1,crash:2,suspect:0
-> python3 modelcheck.py --n 2 --retries 1 --protocols paxos --modes crash:1
-> ```
->
-> Paxos Commit's leader shares a process with acceptor A1, A2 runs alone, and A3 is not started. A forced write is `pwrite` plus `fdatasync` on a preallocated file. The commit point is the forced commit record in 2PC and 3PC, and the arrival of every phase 2b message in Paxos Commit. Configurations run in a random order within each repetition, after 100 warm-up transactions. Every participant votes yes and transactions run one at a time. The harness sent $3N$ messages per transaction in 2PC, $5N$ in 3PC and $5N$ in Paxos Commit ($N$ PREPARE, $2N$ phase 2a, $N$ phase 2b from A2 and $N$ COMMIT; A1's phase 2b stays inside the leader's process). These exceed Gray and Lamport's counts above because the coordinator is a separate process that sends PREPARE to all $N$ participants, and because A2 sends one phase 2b message per participant instead of a bundle. 2PC and 3PC forced $2N + 1$ writes per transaction, since each participant also forces its commit record, which Gray and Lamport's $N + 1$ does not include. The p99 latencies vary more between runs, with a standard deviation of up to 52% of the mean; they, the lock hold times measured at each participant, and the sizes 2 and 4 are in [`cost.txt`](non-blocking-two-phase-commit-experiments/cost.txt). In the model checker each process times out at most three times, and each Paxos Commit process once, which bounds the search.
-
-## Related notes
-
-- [[systems/distributed-systems/consensus-and-commit/two-phase-commit|Two-phase commit]], for the log records, recovery and lower-cost variants
-- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] and [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Paxos Made Simple]]
-- [[systems/distributed-systems/consensus-and-commit/raft|Raft]], an alternative to Multi-Paxos for the replicated groups
-- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing critical state]], for the latency of a consensus write
-- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
-- [[systems/distributed-systems/scaling/sharding|Sharding]]
+</details>

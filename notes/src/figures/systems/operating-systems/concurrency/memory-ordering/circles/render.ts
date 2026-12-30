@@ -2,7 +2,7 @@
 // with an arrow wherever one has to run before the next.
 
 import { esc } from "#lib/format.ts";
-import { MACHINES, PAIRS, TESTS, holds, links, opText, order, strange, test, threads, type Link, type Pair, type State, type Test } from "./model.ts";
+import { MACHINES, PAIRS, TESTS, holds, links, opText, order, parse, strange, test, threads, type Link, type Pair, type State, type Test } from "./model.ts";
 
 const WORD = { W: "store", R: "load" } as const;
 export const pairText = (p: Pair): string => `${WORD[p[0] as "W" | "R"]} → ${WORD[p[1] as "W" | "R"]}`;
@@ -106,14 +106,16 @@ export const machinesHtml = (s: State): string => MACHINES.map((m) => `<button t
 
 export const START: State = { test: "SB", kept: new Set(PAIRS), fences: new Set() };
 
-export function render(): string {
-  const boxes = PAIRS.map((p) => `<label><input type="checkbox" name="${p}" checked disabled><span>${pairText(p)}</span></label>`).join("");
-  return `<div class="mc-tabs" data-part="tabs" role="group" aria-label="Litmus test">${tabsHtml(START)}</div>
+/** `start` is what the words that set the figure use, such as "R:x86". */
+export function render(start = ""): string {
+  const s = start ? parse(start, START) : START;
+  const boxes = PAIRS.map((p) => `<label><input type="checkbox" name="${p}" ${s.kept.has(p) ? "checked " : ""}disabled><span>${pairText(p)}</span></label>`).join("");
+  return `<div class="mc-tabs" data-part="tabs" role="group" aria-label="Litmus test">${tabsHtml(s)}</div>
 <div class="mc-side">
-<div data-part="program">${programHtml(START)}</div>
+<div data-part="program">${programHtml(s)}</div>
 <fieldset class="mc-promises"><legend>Pairs that stay in order</legend>${boxes}</fieldset>
-<div class="mc-machines" data-part="machines" role="group" aria-label="Machine">${machinesHtml(START)}</div>
+<div class="mc-machines" data-part="machines" role="group" aria-label="Machine">${machinesHtml(s)}</div>
 </div>
-<div class="mc-ring"><div data-part="ring">${ringSvg(START)}</div>
-<p class="mc-verdict" data-part="verdict" aria-live="polite">${verdictText(START)}</p></div>`;
+<div class="mc-ring"><div data-part="ring">${ringSvg(s)}</div>
+<p class="mc-verdict" data-part="verdict" aria-live="polite">${verdictText(s)}</p></div>`;
 }

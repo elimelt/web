@@ -1,0 +1,473 @@
+---
+title: What Is an Operating System?
+aliases:
+  - operating-systems/v1-kernels-and-processes/1-introductions
+  - systems/operating-systems/v1-kernels-and-processes/1-introductions
+category: Operating Systems
+tags:
+  - kernel-design
+  - system-design
+date: 2023-12-22
+updated: 2026-12-22
+authors:
+  - elimelt
+  - claude-opus-5-5
+status: needs-review
+description: Which parts of an operating system would be left if every program were correct and every user honest, and my 2023 answers to the exercises of chapter 1 of Operating Systems, Principles and Practice, with later remarks.
+sources:
+  - title: "Operating Systems: Principles and Practice, volume 1, Anderson and Dahlin, chapter 1"
+    url: https://www.kea.nu/files/textbooks/ospp/osppv1.pdf
+    type: textbook
+  - title: "Klein et al. (2009), seL4: Formal Verification of an OS Kernel, SOSP"
+    url: https://trustworthy.systems/publications/papers/Klein_EHACDEEKNSTW_09.pdf
+    type: paper
+  - title: "Linux v7.4, init/Kconfig"
+    url: https://github.com/torvalds/linux/blob/v7.4/init/Kconfig
+    type: source
+  - title: "Linux v7.4 documentation, No-MMU memory mapping support"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/mm/nommu-mmap.rst
+    type: documentation
+---
+
+Suppose every program were free of bugs and everyone who used a computer were honest. How much of the operating system could you delete?<Side>The question is adapted from an exercise in chapter 1 of [*Operating Systems: Principles and Practice*](https://www.kea.nu/files/textbooks/ospp/osppv1.pdf) by Anderson and Dahlin. My answers to that chapter are in the second half.</Side>
+
+Make a list before you read on. Passwords and file permissions can surely go. What about the scheduler, the file system, the network drivers?
+
+## If nobody misbehaved
+
+You can delete whatever exists to say no: the login prompt, the permissions on files, the walls that keep one program out of another's memory. Each of them refuses certain requests, and in this world nobody makes those requests.
+
+Most of the system survives. Ten programs still want one processor. Something still has to remember which disk blocks are taken, and the author of a text editor still doesn't want to learn how each brand of disk is driven. The machine has to be shared, and it is awkward to use. Honesty changes neither.
+
+Linux can be built for something close to that world. Turn off its `MULTIUSER` option and [every process runs as the superuser](https://github.com/torvalds/linux/blob/v7.4/init/Kconfig#L1573-L1585), because there are no other users left to be.
+
+The table compares two builds of one small kernel. The first has the protection that Linux turns on by default for 64-bit PCs. The second has the optional parts of that switched off, from user accounts to the workarounds for processor flaws.
+
+| | Protected | For honest users |
+| --- | --- | --- |
+| A program asks to become an ordinary user | it does | there is no such call |
+| It then opens a file private to the superuser | permission denied | opened |
+| A program writes into the kernel's memory | killed | killed |
+| A program shares one processor with an endless loop | gets its turns | gets its turns |
+| Machine code in the kernel | 5.9 MB | 5.0 MB |
+
+About a sixth of the code is gone. A kernel written for honest users could lose more. The third row is a refusal that stayed, because on a 64-bit PC Linux has no option to remove the [wall between programs and the kernel](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction).
+
+The fourth row shows why so much is left. A program that computes for an hour does nothing wrong, and its neighbours still need their turns.
+
+<details>
+<summary>How the two kernels were built</summary>
+
+Both are Linux 7.4 for x86-64, compiled with gcc 13, with support for several processors, processes, TCP/IP, ext4 and a serial console. [`configs.sh`](/systems/operating-systems/kernels-and-processes/1-introductions-experiments/configs.sh) writes the two configurations. Left out of the second are users and capabilities, SELinux, seccomp, auditing, kernel keys, access lists, address randomization, stack checks, zeroed stack variables and the mitigations for processor flaws. Linux then drops namespaces too, because they depend on `MULTIUSER`. [`config-diff.txt`](/systems/operating-systems/kernels-and-processes/1-introductions-experiments/config-diff.txt) lists every option that differs.
+
+[`probe.c`](/systems/operating-systems/kernels-and-processes/1-introductions-experiments/probe.c) is the only program on each machine and makes the four attempts. [`run.sh`](/systems/operating-systems/kernels-and-processes/1-introductions-experiments/run.sh) boots both kernels in QEMU, and [`result.txt`](/systems/operating-systems/kernels-and-processes/1-introductions-experiments/result.txt) has what they printed. The code size is the sum over all functions, counted by [`codesize.py`](/systems/operating-systems/kernels-and-processes/1-introductions-experiments/codesize.py). The size of the kernel's code section would mislead, because one mitigation leaves about 2 MB of empty space in it. This kernel has almost no drivers. The share in a full-size kernel was not measured.
+
+</details>
+
+## Three jobs, one processor
+
+So the scheduler stays, and it has a decision to make. Three honest jobs, A, B and C, are ready at the same moment. Below, A needs ten units of time and the others one each. Taking turns, one unit at a time, gets B and C out early and costs A only two units.
+
+Now guess what taking turns does when the jobs are equally long, and then <Try on="jobs" do="10,10,10">make all three last ten units</Try>.
+
+<JobSheet id="jobs" />
+
+With three equal jobs, taking turns is the worst of the three rules. The average finish goes from 20 to 29: A and B hand time to the others and end much later, and C, which was last anyway, still ends at 30.
+
+Shortest first has the lowest average for any lengths you set. Putting a short job ahead of a long one delays the long one by less than it spares the short one. The rule needs to know the lengths beforehand, though, and a system seldom does.<Side>If short jobs keep arriving, it can also leave a long one waiting forever.</Side>
+
+Turns are the safe choice when you don't know. Take any two jobs. Under turns, each holds up the other by at most the length of the shorter one. In the best order the shorter job goes first, and only the longer one is held up, by that same length. Turns can double the waiting but not the work, so their average stays below twice the best.
+
+Arrival order promises nothing of the kind: put one long job in front of a hundred short ones, and all hundred wait for the whole of it.
+
+All three strips end at the same moment. The rules differ in **response time**, how long a job takes from being ready to being done, and not in **throughput**, the work finished per unit of time.
+
+On a real machine turns cost some throughput as well. Every switch is **overhead**, time spent on the system instead of on a job, and this limits how short [Linux makes a turn](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals).
+
+## Referee, illusionist, glue
+
+The chapter gives an operating system three roles. A world without mistrust takes away half of one of them.
+
+| Role | What it does | In the honest world |
+| --- | --- | --- |
+| Referee | divides the processor, memory and disk among programs | stays |
+| | keeps programs out of [each other's memory and the kernel's](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction) | goes |
+| Illusionist | shows each program a simpler machine than the real one, for example [memory that seems to be all its own](/systems/operating-systems/memory/paging) | stays |
+| Glue | gives programs common ways to reach devices and one another: files, [pipes](/systems/operating-systems/kernels-and-processes/3-the-programming-interface), sockets, the clipboard | stays |
+
+One feature often plays several roles. A file system hands out disk blocks as a referee. As an illusionist it makes scattered blocks look like one file that can grow. And it is glue when an editor opens what a compiler wrote.
+
+Which roles do these play: the timer interrupt, a page table, a pipe, a virtual machine?
+
+<details>
+<summary>One way to place them</summary>
+
+- **Timer interrupt**: referee, in both halves. It ends an honest program's turn, and it takes the processor back from a program that would never return it.
+- **Page table**: illusionist, since it lets every program use the same addresses for different memory. It is also referee, since memory that isn't in a program's table is out of its reach.
+- **Pipe**: glue. When the pipe is full it also makes the writer wait, which is a small piece of refereeing.
+- **Virtual machine**: illusionist on the largest scale, showing a whole computer that isn't there. The system underneath still divides the real one.
+
+</details>
+
+## Up 99.86% of the time
+
+Even perfect programs run on hardware that breaks and power that fails. Two numbers describe how a system copes: the mean time to failure, MTTF, and the mean time to repair, MTTR. **Availability** is the fraction of time that the system is usable:
+
+$$
+\text{availability} = \frac{\text{MTTF}}{\text{MTTF} + \text{MTTR}}
+$$
+
+Which of these three systems has the highest?
+
+| Runs for | Then is down for |
+| --- | --- |
+| 1 minute | 83 milliseconds |
+| 30 days | 1 hour |
+| 10 years | 5 days |
+
+All three are up 99.86% of the time. Each runs for a little over 700 times as long as it is down, and only that ratio counts. You would still never swap one for another. A search engine could run on the first and few people would notice. A file copy that takes two minutes and starts over after each failure would never finish there.
+
+**Reliability** asks something else: whether the system does what it was designed to do. A disk that quietly spoils one file a day is always up, and nobody should trust it.
+
+Repairing in half the time raises availability as much as failing half as often. The book asks what would make a machine restart faster, and whether each trick still works right after a crash. I haven't answered that one. Try it on a saved copy of memory that is read back at startup: what if the crash came from something wrong in that memory?
+
+## The chapter's exercises, with my answers
+
+I wrote these answers in December 2023, having just read the chapter. Apart from spelling they are as I wrote them. Corrections and what I left out are in boxes marked "Added later". The line under each question is something to try before you open the answer.
+
+### 1. What is an example of an operating system as referee, illusionist and glue?
+
+Try to find three examples that the table above doesn't use.
+
+<Answer>
+
+- **Referee?** The OS manages the running processes and their access to resources.
+- **Illusionist?** The OS creates the illusion of dedicated resources through abstraction, like with malloc.
+- **Glue?** The OS provides services like the file system and network.
+
+<Added>
+
+`malloc` itself is ordinary code inside the program. The illusion lies one level down, where the kernel gives each process [a range of addresses](/systems/operating-systems/memory/paging) that looks like a memory of its own. `malloc` only divides that range up.
+
+</Added>
+
+</Answer>
+
+### 2. What is the difference, if any, between the following terms?
+
+For each pair, look for a system that has one and lacks the other.
+
+<Answer>
+
+**Reliability vs. availability?** Reliability is the ability to do what is expected without crashing. Availability is the percentage of time a system is available. More reliable systems have higher availability.
+
+<Added>
+
+Not always, since availability also depends on the time to repair. A machine that fails every ten years and is down for a month each time is less available than one that fails daily and is back in a minute: 99.2% against 99.9%.
+
+</Added>
+
+**Security vs. privacy?** Security is the ability to prevent compromise from malicious users. Privacy is the ability to prevent unauthorized users from accessing data.
+
+**Security enforcement vs. security policy?** Security enforcement is the mechanism that prevents compromise. Security policy is the rules that define what is allowed and what is not.
+
+<Added>
+
+A file mode such as `0644`, which lets everyone read, is policy. The check that the kernel makes when a program opens the file is enforcement. If the file holds your diary, flawless enforcement of that policy will show it to everyone.
+
+</Added>
+
+**Throughput vs. response time?** Throughput is the number of requests per unit time. Response time is the time between a request and a response.
+
+**Efficiency vs. overhead?** Efficiency is the ability to minimize overhead. Overhead is the cost of abstraction.
+
+**Application programming interface (API) vs. abstract virtual machine (AVM)?** API is the interface between client applications and the software they're consuming. AVM is the interface between the OS and the applications running on it.
+
+**Abstract virtual machine (AVM) vs. hardware abstraction layer (HAL)?** AVM is the interface between the OS and the applications running on it. HAL is the interface between the OS and the hardware.
+
+<Added>
+
+The three lie on top of one another. Every library has an API of its own, while an operating system has one AVM: the system calls, the way memory behaves, and the rules for using both.
+
+```text
+ program
+ ------- API: fopen(), printf()
+ C library
+ ------- AVM: open(), write(), memory
+ kernel code, same everywhere
+ ------- HAL: start a timer, switch
+         page tables
+ kernel code for one processor
+ processor and devices
+```
+
+Moving to a new processor means rewriting what is below the HAL. Programs above the AVM have to be compiled again, but their source can stay as it is.
+
+</Added>
+
+**Proprietary vs. open operating system?** Proprietary operating systems are owned by a company and are not open source. Open operating systems are open source and free to use.
+
+<Added>
+
+"Open" is a promise about the source code: anyone may read, change and pass it on under its license. It says little about price. Companies sell Linux with support, and some proprietary systems cost nothing.
+
+</Added>
+
+**Batch vs. interactive operating system?** Batch operating systems read from a queue of jobs, loading, running, and unloading each job. Interactive operating systems allow users to interact with the system while it is running.
+
+**Host vs. guest operating system?** Host operating systems run on the hardware and typically manage guest operating systems. Guest operating systems run on top of the host operating system.
+
+**Multiprogramming vs. multiprocessing?** Multiprogramming allows the CPU to switch to another process while waiting for I/O. Multiprocessing allows multiple processes to run concurrently.
+
+<Added>
+
+Multiprogramming already lets several processes make progress over the same second. What multiprocessing adds is more than one processor, and with it two processes running at the same instant. The two are independent: a laptop does both, and an early multiprogrammed mainframe did the first on one processor.
+
+</Added>
+
+</Answer>
+
+### 3. Define the term direct memory access (DMA).
+
+A disk has 4 KB ready for your program. Who carries the bytes into memory?
+
+<Answer>
+
+DMA allows the OS to set up IO devices for another process in the background while the CPU is running another process. Through interrupts, the OS can then switch to the new process when it is ready.
+
+<Added>
+
+This is what DMA is good for. The mechanism itself is that the device writes to memory, or reads from it, without the processor copying each word. The kernel tells the device which addresses to use, and an interrupt says when it's done. Without DMA the processor can still do other work while the disk is seeking, but then it has to [carry the data over itself](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage).
+
+</Added>
+
+</Answer>
+
+### 4. Before there were operating systems, someone needed to develop solutions without being able to look them up! How would you have designed the first operating system?
+
+Decide first what you would leave out.
+
+<Answer>
+
+Albeit relying on what I just read...
+
+Users need to be able to execute arbitrary code on hardware. Although security is important, I won't focus on it for now.
+
+First, I would need a way to load and run code. Assuming I can use a preexisting compiler (GCC?), I would first create a set of "kernel" modules that interact directly with the hardware. These modules would be written in C and assembly, and would cover the very basics of interacting with IO devices and any other hardware I need to control. In particular:
+
+- CPU
+- Disk Storage
+- Memory Management
+- Network
+- Monitoring
+
+Next, I would write a few services that users can interact with, as an interface to the above hardware drivers. In fact, users should NOT be able to interact with the preceding drivers directly, instead using the services I provide. These services would be written in C and assembly, and would cover the following:
+
+- File System and Disk IO (read, write, open, close, seek, etc.)
+- Memory Allocator (malloc, free, etc. to access heap memory)
+- Network Communication (read, write, bind, connect, etc.)
+- Process Management (fork, exec, wait, etc.)
+- Terminal/Shell (stdin, stdout, stderr, etc.)
+- GUI (windows, cut and paste, etc.)
+
+My file system would be a simple tree structure, with directories and files. Similar to the UNIX filesystem, I would use file descriptors to refer to all IO devices, including files, directories, and network sockets. Currently open file descriptors would be stored in a table, and would be passed to the kernel modules to perform IO operations. Disk IO would be buffered in memory for writes to make logging efficient. Reading can be done directly from disk with our storage device drivers.
+
+<Added>
+
+If writes wait in memory, a read that goes straight to the disk can return the old contents. Reads have to look in the buffer first, which turns it into a cache for both.
+
+</Added>
+
+My memory allocator would be a basic implementation of malloc using a linked list. Simple compaction running periodically would be used, with heap sweeping on process termination. No virtual memory yet...
+
+<Added>
+
+Compaction moves blocks, and a C program holds their plain addresses. Either programs hold handles that the allocator can update, or the hardware translates addresses, and that is virtual memory after all.
+
+</Added>
+
+Network communication would be done entirely through reads/writes over sockets. TCP/IP would be used for communication, assuming a modern network stack is available. If not, then machines would need to be connected directly to each other and would read/write directly to each other's open sockets using whatever protocol is available (or a new one I would design).
+
+Process management would be done through fork/exec/wait. I would need to implement a way to handle interrupts, so that processes can be interrupted and switched to when IO is ready. Callbacks would be used to handle this, where processes register a callback with the OS when blocked on IO. When the IO is ready, the OS would call the callback and the process would resume (or be added to the ready queue if it is not the highest priority process). An event driven model would be used for all IO, so that processes can be interrupted when IO is ready. Each event should contain the necessary information to stop and resume work, and then I can just use a producer/consumer model to handle events off of an event queue. I would use a simple round robin scheduler to switch between processes, and would keep both a log of events, and streaming statistics to try and schedule events fairly. Although limited, this would allow for some concurrency since processes can be interrupted while waiting for IO.
+
+<Added>
+
+Round robin needs one more piece of hardware, a [timer that interrupts](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction). If only finished I/O can interrupt, a program that computes without doing any may keep the processor for as long as it likes.
+
+</Added>
+
+</Answer>
+
+### 5. Suppose a computer system and all of its applications were completely bug-free and everyone in the world were completely honest and trustworthy. In other words, we need not consider fault isolation.
+
+How should the operating system allocate the CPU, physical memory and disk space to applications? The book presses harder than that: what if the programs don't all fit in memory, and should the first one to ask for the whole disk get it?
+
+<Answer>
+
+**How should the operating system allocate the CPU to applications?** Round robin
+
+<Added>
+
+A good default when job lengths are unknown, and not always the quickest: for <Try on="jobs" do="10,10,10">three equal jobs</Try> it is the slowest of the three rules above.
+
+</Added>
+
+**How should the operating system allocate physical memory to applications?** Ideally, each application would have its own memory space. This requires implementing some sort of virtual memory abstraction.
+
+<Added>
+
+With correct programs it is enough to load each at a different address, because none of them strays. Linux runs this way on processors that can't translate addresses, though it has to [do without `fork()`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/mm/nommu-mmap.rst). Virtual memory still earns its place in an honest world: it lets programs run whose memory doesn't all fit, and it lets free memory be used wherever it lies.
+
+</Added>
+
+**How should the operating system allocate its disk space?** Applications should access disk through the file system, which has an interface for creating, deleting, reading, and writing files. The OS keeps a table of open files, and uses this table to perform IO operations on files in a consistent/safe way. Simply blocking access to files while they are being written to would be sufficient, although more complex buffering and locking could be used to improve performance.
+
+<Added>
+
+This settles how programs share a file, and leaves open how they share the space. An honest program that asks for the whole disk isn't greedy. It can't see who else needs room. The system sees every request and can keep some space back for the next one, so limits per program make sense even among friends.
+
+</Added>
+
+</Answer>
+
+### 6. Now suppose the computer system needs to support fault isolation. What hardware and/or operating support do you think would be needed to do the following?
+
+- Protect an application's data structures in memory from being corrupted by other applications.
+- Protect one user's disk files from being accessed or corrupted by another user.
+- Protect the network from a virus trying to use your computer to send spam.
+
+For the third, ask yourself whose permissions the virus has.
+
+<Answer>
+
+Permissions ^^^ and virtualization. Each process has its own memory space, and each user has its own file system. The OS can then use permissions to control access to resources for individual users. Network access should be mutually consensual, and the OS should prevent unauthorized access to the network.
+
+<Added>
+
+Separate memory needs two things from the processor: address translation, and [a mode in which programs can't change it](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction). Files need nothing more, as long as programs can reach the disk only through the kernel. One file system can then serve everyone, if each file has an owner and the kernel checks it on opening.
+
+The virus is the hard case, because you started it. It runs with all of your permissions, so rules about users can't tell it from your mail program. Limits have to be set on the program instead, which is what [Landlock](/systems/security/lsm-and-landlock) and [seccomp](/systems/security/seccomp) do on Linux.
+
+</Added>
+
+</Answer>
+
+### 7. How should an operating system support communication between applications?
+
+Through the file system, through messages, or through shared memory? For each, say who makes sure that a reader never sees half a message.
+
+<Answer>
+
+**Through the file system?** Each application can independently request access to a file, getting an entry on the currently open file table. If two processes want to read from the same file this is fine, but writing to the same file should be prevented from being interleaved. There should be multiple levels of locking, so that processes can lock a file to keep it for themselves, to prevent writes but allow reads, to prevent reads but allow writes, to only allow atomic reads/writes, but allow concurrent ownership, etc.
+
+**Through messages passed between applications?** Similar to network communication and file IO, should be able to read/write to sockets. Pipes could be used to pass messages between processes, and IO streams could be used to compose programs together.
+
+**Through regions of memory shared between the applications?** Reentrant locking service that thinly wraps a piece of shared memory owned in the kernel.
+
+Essentially all of the above, but programmers need to understand the tradeoffs and correctness of each approach.
+
+<Added>
+
+Shared memory is usually the same physical pages placed in both programs' address spaces. After that the kernel isn't involved in a read or a write, and this is where the speed comes from. The [lock](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects) can live in the shared pages too, and the kernel is needed only when someone has to sleep. A reentrant lock covers a holder that takes it twice. Between programs there is a harder case: a holder that dies with the lock taken.
+
+</Added>
+
+</Answer>
+
+### 8. How would you design combined hardware and software support to provide the illusion of a nearly infinite virtual memory on a limited amount of physical memory?
+
+Can your design run one program that needs more memory than the machine has?
+
+<Answer>
+
+Analogy of cache to memory, we would use main memory as a temporary space to hold the data of running processes. Then, when another process needs time on the CPU, the context of main memory is switched to another process, and the previously occupying memory is loaded to disk.
+
+The process management service would handle this "paging" of memory by keeping a table of processes and the location and metadata for their memory. As tasks are pulled from the job queue, they are loaded into memory and added to the ready queue. When a process is blocked on IO, the OS can switch to another process and load the blocked process's memory to disk. When the process is ready again, the OS can load the process's memory from disk and resume execution.
+
+<Added>
+
+Moving whole processes like this is called swapping, and it has two limits. One program can't be larger than memory. And if a device is writing straight into a waiting process's pages, those pages have to stay until it's done.
+
+[Paging](/systems/operating-systems/memory/paging) moves fixed-size pieces instead. The hardware looks up every address in a table, and [a missing piece stops the program](/systems/operating-systems/memory/page-faults) while the kernel fetches it. A program then needs only the pages it is using at the moment.
+
+</Added>
+
+</Answer>
+
+### 9. How would you design a system to run an entire operating system as an application on top of another operating system?
+
+A kernel expects to run privileged instructions. What should happen when yours tries one as an ordinary program?
+
+<Answer>
+
+The hardware modules that the host OS run on all follow an interface, so by mocking the interface of these hardware systems, we can simulate the hardware. Then, simply running the guest OS on top of this simulated hardware would allow us to run the guest OS as an application on top of the host OS. This should all be done in an isolated environment, so that the guest OS cannot access the host resources directly.
+
+<Added>
+
+This works, and it is slow if every instruction is simulated. When guest and host use the same kind of processor, most guest instructions can run on it directly. Only those that touch the machine itself have to be caught and simulated. [Which processors allow that](/systems/operating-systems/virtualization/overview) was worked out in 1974, and x86 joined them only in 2005.
+
+</Added>
+
+</Answer>
+
+### 10. How would you design a system to update complex data structures on disk in a consistent fashion despite machine crashes?
+
+The power may fail between any two writes. Which of yours has to be on disk before which?
+
+<Answer>
+
+I would use a write ahead log (buffered in memory for high throughput events, but also flushed to disk in the background as often as possible to aid in recovery) that keeps track of all disk writes. Each record in the log would correspond to an event that happened regarding our data structure, and each event would have an id. We keep track of an atomic counter that keeps track of the last event executed on our structure. In the event of a crash, we can simply replay the log from the last event executed to the end of the log, and our data structure will be in a consistent state. We can also use this log to recover from a crash during a write, by simply replaying the log from the beginning.
+
+<Added>
+
+This is the scheme that databases use, and it needs two rules about order. A record must reach the disk before the change it describes does. And nobody may be told that an update is safe until its last record is on disk, so flushing "as often as possible" isn't enough by itself.
+
+The counter must survive the crash as well. If it is written after the change, recovery may apply a change that was already made. Doing it twice must then give the same result as doing it once: "set the balance to 90", not "subtract 10". [Write-ahead logging](/systems/databases/write-ahead-logging-and-recovery) follows this through, including updates that were only half logged.
+
+</Added>
+
+</Answer>
+
+### 11. Society itself must grapple with managing resources. What ways do governments use to allocate resources, isolate misuse, and foster sharing in real life?
+
+Which of your examples would an honest society still need?
+
+<Answer>
+
+Taxes, laws, and regulations. Taxes are used to allocate resources, and laws are used to prevent misuse and foster sharing. For example, public services (firefighters) are funded by taxes, and laws are supposed to help ensure people can fairly access these services.
+
+</Answer>
+
+### 12. Suppose you were tasked with designing and implementing an ultra-reliable and ultra-available operating system. What techniques would you use? What tests, if any, might be sufficient to convince you of the system's reliability, short of handing your operating system to millions of users to serve as beta testers?
+
+Put a number on it. How long would you have to test before you believed "one failure in ten years"?
+
+<Answer>
+
+Extensive testing like in other forms of software (unit, integration, fuzzing, fault injection), as well as monitoring and telemetry of real devices. Formal verification would be nice, but is probably not feasible. A microkernel would be a good start, since it would allow me to isolate "trusted" code.
+
+<Added>
+
+The last two ideas belong together. In 2009 the [seL4 project](https://trustworthy.systems/publications/papers/Klein_EHACDEEKNSTW_09.pdf) proved that the 8,700 lines of C in its microkernel do what its specification says. It took about 20 person-years and 200,000 lines of proof. The authors took the compiler, the assembly code, the boot code, the handling of caches and the hardware to be correct. What a [microkernel](/systems/operating-systems/kernels-and-processes/components) moves out into ordinary programs isn't covered either.
+
+Testing gives a weaker promise. If failures come at random, at a steady rate, then 30 machine-years without one would allow you to say with 95% confidence that the mean time to failure is above ten years. That is 365 machines for a month, and it holds only for the kind of work those machines were doing.
+
+</Added>
+
+</Answer>
+
+### 13. For the computer you are currently using, how should the operating system designers prioritize among reliability, security, portability, performance, and adoption? Explain why.
+
+Name what your own system has clearly given up.
+
+<Answer>
+
+As a user of a MacBook Pro, security, performance, and adoption are extremely important. However, as a developer it would be nice to also have a portable and (less importantly) a reliable system. Something that I think the OS designers were less concerned about is portability (Apple hardware only), but this is also a question of adoption of the Silicon based chips in Apple's hardware.
+
+<Added>
+
+There are two kinds of portability here. You can't put macOS on another maker's computer. But the system itself was moved from Intel's processors to Apple's own, which are very different, and that is the kind a hardware abstraction layer is for.
+
+</Added>
+
+</Answer>
