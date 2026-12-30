@@ -20,7 +20,7 @@ function steps(points: [number, number][]): string {
 const at = (s: number, mb: number): string => `left:${x(s).toFixed(1)}%;top:${y(mb).toFixed(1)}%`;
 
 export const render = (): string => `<p class="hg-title">Resident memory of the program, MB</p>
-<div class="hg-plot" role="img" aria-label="Resident memory falls from 128 to 33 MB when the program gives memory back. With max_ptes_none at 511 it climbs back to 128 MB within 82 seconds, 12 MB every ten seconds. With max_ptes_none at 0 it stays at 33 MB. The machine's free memory stays 127 MB lower than before throughout.">
+<div class="hg-plot" role="img" aria-label="Resident memory falls from 128 to 33 MB when the program gives memory back. With max_ptes_none at 511 it climbs back to 128 MB within 82 seconds, 12 MB every ten seconds. With max_ptes_none at 0 it stays at 33 MB. The machine's free memory stays 120 to 130 MB lower than before throughout.">
 <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
 <path class="hg-grid" d="M0 ${y(0)}H100M0 ${y(64)}H100M0 ${y(128)}H100"/>
 <path class="hg-zero" d="${steps(NEVER_FILL)}"/>
