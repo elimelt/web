@@ -52,7 +52,7 @@ export function render(): string {
   return `<div class="pa-map"><svg viewBox="0 0 ${SIDE * 20} ${SIDE * 20}" role="img" aria-label="${HITS} hits on ${SQUARES} squares"><path class="pa-grid" d="${grid}"/><path class="pa-free" data-part="free" d="${v.free}"/><path class="pa-aimed" data-part="aimed" d="${v.aimed}"/></svg></div>
 <div class="pa-panel">
 <label class="pa-share"><output data-part="share">${v.share}</output><input type="range" name="percent" min="0" max="${MOST}" step="1" value="${START.percent}" aria-valuetext="${v.share}" disabled></label>
-<p class="pa-tools"><label><input type="checkbox" name="colour" disabled> Show the aimed ones</label> <button type="button" name="again" disabled>Another draw</button></p>
+<p class="pa-tools"><label><input type="checkbox" name="color" disabled> Show the aimed ones</label> <button type="button" name="again" disabled>Another draw</button></p>
 <p class="pa-result" aria-live="polite"><b><output data-part="pairs">${v.pairs}</output> pairs</b> share a square, <span data-part="verdict">${v.verdict}</span></p>
 <div class="pa-line" aria-hidden="true"><i class="pa-band" style="left:${low}%;width:${high - low}%"></i><i class="pa-mark" data-part="mark" style="left:${v.at}%"></i></div>
 <div class="pa-ticks" aria-hidden="true"><span style="left:${(low + high) / 2}%">chance ± 2 sd</span>${[400, 600].map((n) => `<span style="left:${on(n)}%">${n}${n === 600 ? " pairs" : ""}</span>`).join("")}</div>

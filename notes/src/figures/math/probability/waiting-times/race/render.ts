@@ -1,5 +1,5 @@
 // Markup for the race: the clocks and their rates, 160 races sorted by length
-// and coloured by winner, and below them who wins each fifth.
+// and colored by winner, and below them who wins each fifth.
 
 import { NAMES, RACES, RATES, START, exact, races, type Setup } from "./model.ts";
 
@@ -38,8 +38,8 @@ export function render(): string {
   ).join("");
   return `<div class="rc-clocks">${clocks}</div>
 <label class="rc-ages"><input type="checkbox" name="ages" disabled> C ages: same average wait, but it seldom ends early</label>
-<p class="rc-note">${RACES} races from shortest to longest, each a bar in the colour of its winner</p>
-<div class="rc-plot" role="img" aria-label="${RACES} races sorted from the shortest to the longest, each a bar as tall as the race was long, in the colour of its winner"><svg viewBox="0 0 ${RACES} 100" preserveAspectRatio="none" aria-hidden="true">${NAMES.map((n, i) => `<path class="rc-${n}" fill="currentColor" data-part="bars${n}" d="${v.bars[i]}"/>`).join("")}</svg>
+<p class="rc-note">${RACES} races from shortest to longest, each a bar in the color of its winner</p>
+<div class="rc-plot" role="img" aria-label="${RACES} races sorted from the shortest to the longest, each a bar as tall as the race was long, in the color of its winner"><svg viewBox="0 0 ${RACES} 100" preserveAspectRatio="none" aria-hidden="true">${NAMES.map((n, i) => `<path class="rc-${n}" fill="currentColor" data-part="bars${n}" d="${v.bars[i]}"/>`).join("")}</svg>
 <span class="rc-scale">45 seconds or more</span></div>
 <p class="rc-note">Who wins each fifth of the races, in the long run</p>
 <div class="rc-fifths" data-part="fifths" role="img" aria-label="Who wins each fifth of all races">${v.fifths}</div>

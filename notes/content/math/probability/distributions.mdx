@@ -1,0 +1,391 @@
+---
+title: "Distributions reference"
+category: Mathematics
+tags:
+  - probability
+  - cheatsheet
+date: 2026-12-30
+authors:
+  - elimelt
+status: evergreen
+description: "Which distribution fits the question, and its formula, mean, variance, a line of Python that draws from it, how NumPy and SciPy want their arguments, and the mistake people make with it. With a map of how they turn into each other."
+sources:
+  - title: "UW CSE 312, Foundations of Computing II"
+    url: https://courses.cs.washington.edu/courses/cse312/
+    type: course
+  - title: "NumPy 2.5 manual, Random Generator"
+    url: https://numpy.org/doc/stable/reference/random/generator
+    type: docs
+  - title: "NumPy manual, Generator.pareto"
+    url: https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.pareto.html
+    type: docs
+  - title: "PyTorch, torch/distributions/geometric.py"
+    url: https://pytorch.org/docs/stable/_modules/torch/distributions/geometric
+    type: code
+  - title: "R manual, The Geometric Distribution"
+    url: https://stat.ethz.ch/R-manual/R-patched/library/stats/html/Geometric.html
+    type: docs
+---
+
+| The question | Look at |
+| --- | --- |
+| Did it happen? | [Bernoulli](#bernoulli) |
+| How many of $n$? | [binomial](#binomial), or [hypergeometric](#hypergeometric) if nothing is drawn twice |
+| Which of $k$? | [categorical and multinomial](#categorical-and-multinomial), or [uniform](#uniform-on-whole-numbers) if all are equally likely |
+| How long until? | counted in tries: [geometric](#geometric), [negative binomial](#negative-binomial) for the $r$-th success<br/>in time: [exponential](#exponential), [gamma](#gamma) for the $k$-th event |
+| How many in a stretch of time? | [Poisson](#poisson), or [negative binomial](#negative-binomial) if the counts vary more |
+| Somewhere in a range? | [uniform](#uniform-on-a-range) |
+| A sum of many, or noise? | [normal](#normal), or [Laplace](#laplace) if large errors are more common |
+| What do a few measurements say? | about the variance: [chi-square](#chi-square)<br/>about the mean: [Student t](#student-t) |
+| A chance I don't know? | [beta](#beta) |
+| A size with a heavy tail? | [lognormal](#lognormal), [Pareto](#pareto), [Cauchy](#cauchy) |
+
+In the drawings the triangle is the mean, and the bar below it reaches one standard deviation to each side. The lines under **Draw** use Python's `random`, `math` and `itertools`, and these two:
+
+<Listing file="distributions-experiments/draw.py" lines="8-15" name="draw.py" />
+
+Under **Library**, `rng` is `np.random.default_rng()`, and its lines draw one number, or as many as you name with `size=`. `stats` is `scipy.stats`. Its lines draw nothing yet. They give the distribution, which you can then ask:
+
+| After a `stats` line | Gives |
+| --- | --- |
+| `.pmf(k)`, `.pdf(x)` | the chance of $k$, the density at $x$ |
+| `.cdf(x)` | $\Pr[X \le x]$ |
+| `.sf(x)` | $\Pr[X > x]$ |
+| `.ppf(0.99)` | the 99th percentile |
+| `.rvs(1000)` | 1,000 draws |
+
+At most 2 successes in 50 tries at 3% each: `stats.binom(50, 0.03).cdf(2)`, which is 0.81. Of these, the multinomial has only `.pmf` and `.rvs`.
+
+$\Gamma$ is the function with $\Gamma(k) = (k-1)!$ for whole $k$.
+
+## How many of n?
+
+### Bernoulli
+
+1 if it happens and 0 if not, with chance $p$ of a 1.
+
+<Law of="bernoulli">
+- **Chance** $\Pr[X=1] = p$, $\;\Pr[X=0] = 1-p$
+- **Mean** $p$
+- **Variance** $p(1-p)$
+- **Draw** `int(random() < p)`
+- **Library** `rng.random() < p`, `stats.bernoulli(p)`
+- **Know** The variance is largest at $p = 1/2$, where it is $1/4$. [[math/probability/linearity-of-expectation|Averages of counts]] come from adding these up.
+</Law>
+
+### Binomial
+
+How many of $n$ independent tries succeed, each with the same chance $p$.
+
+<Law of="binomial">
+- **Chance** $\displaystyle\binom{n}{k}p^k(1-p)^{n-k}$ for $k = 0, \dots, n$
+- **Mean** $np$
+- **Variance** $np(1-p)$
+- **Draw** `sum(random() < p for _ in range(n))`
+- **Library** `rng.binomial(n, p)`, `stats.binom(n, p)`
+- **Know** The most likely count is $(n+1)p$ rounded down. If that is whole already, the count below it ties. Independent counts with the same $p$ add up to a binomial over all their tries. For small $p$ it is close to a [[math/probability/poisson-distribution|Poisson]].
+- **Mistake** Using it for tries that fail together, which spreads the count wider. Unequal but independent chances make it narrower.
+</Law>
+
+### Hypergeometric
+
+How many of $n$ items drawn without putting back are marked, if $K$ of all $N$ are.
+
+<Law of="hypergeometric">
+- **Chance** $\displaystyle\binom{K}{k}\binom{N-K}{n-k}\Big/\binom{N}{n}$<br/>for $k$ from $\max(0, n-(N-K))$ to $\min(n, K)$
+- **Mean** $np$, with $p = K/N$
+- **Variance** $np(1-p)\frac{N-n}{N-1}$
+- **Draw** `sum(i < K for i in sample(range(N), n))`
+- **Library** `rng.hypergeometric(K, N - K, n)`, `stats.hypergeom(N, K, n)`
+- **Know** Swap $n$ and $K$ and nothing changes. When $n$ is small against $N$, the [[math/probability/poisson-distribution|binomial will do]].
+- **Mistake** The order of the arguments. NumPy wants marked, unmarked, drawn. SciPy wants all, marked, drawn, and calls them `M, n, N`.
+</Law>
+
+## Which of k?
+
+### Categorical and multinomial
+
+One pick from $k$ kinds by weight, and the counts $N_1, \dots, N_k$ after $n$ independent picks.
+
+<Law of="categorical">
+- **Chance** one pick: $p_i$<br/>counts: $\displaystyle\frac{n!}{n_1! \cdots n_k!}\,p_1^{n_1} \cdots p_k^{n_k}$
+- **Mean** $np_i$ of kind $i$
+- **Variance** $np_i(1-p_i)$
+- **Draw** `min(range(k), key=lambda i: E() / p[i])`
+- **Library** `rng.choice(k, p=p)` for a pick, `rng.multinomial(n, p)` and `stats.multinomial(n, p)` for the counts
+- **Know** Each count alone is binomial. Two of them have covariance $-np_ip_j$. The line that draws is [[math/probability/waiting-times|a race]], and its weights only have to be positive. Python's `random.choices` takes weights as well.
+- **Mistake** Passing weights to `rng.multinomial`. It refuses `[5, 3, 2]`, but not `[0.1, 0.1]`: if no entry is above 1 and all but the last add up to 1 or less, the last kind silently gets the rest. `rng.choice` refuses whatever doesn't add up to 1.
+</Law>
+
+### Uniform on whole numbers
+
+A whole number from $a$ to $b$, both included, each equally likely.
+
+<Law of="whole">
+- **Chance** $1/m$ each, with $m = b-a+1$
+- **Mean** $(a+b)/2$
+- **Variance** $(m^2-1)/12$
+- **Draw** `a + floor(random() * (b - a + 1))`
+- **Library** `rng.integers(a, b + 1)`, `stats.randint(a, b + 1)`
+- **Know** With equal chances, [[math/probability/counting-and-shuffles|finding a probability is counting]].
+- **Mistake** The upper end. NumPy and SciPy leave it out, but Python's own `random.randint(a, b)` includes it. Also, random bits modulo $m$ favor small results unless $m$ is a power of two.
+</Law>
+
+## How long until?
+
+### Geometric
+
+How many tries up to and including the first success, each with chance $p$.
+
+<Law of="geometric">
+- **Chance** $(1-p)^{k-1}p$ for $k = 1, 2, \dots$
+- **Mean** $1/p$
+- **Variance** $(1-p)/p^2$
+- **Tail** $\Pr[N > k] = (1-p)^k$
+- **Draw** `1 + floor(E() / -log1p(-p))`
+- **Library** `rng.geometric(p)`, `stats.geom(p)`
+- **Know** It has [[math/probability/waiting-times|no memory]]: after any number of failures, the wait still to come is distributed as at the start.
+- **Mistake** Tries or failures? NumPy and SciPy count tries. [R](https://stat.ethz.ch/R-manual/R-patched/library/stats/html/Geometric.html) counts the failures before, one less, with mean $(1-p)/p$. [PyTorch does both](https://pytorch.org/docs/stable/_modules/torch/distributions/geometric): `distributions.Geometric` counts failures, `Tensor.geometric_` tries.
+</Law>
+
+### Negative binomial
+
+How many tries up to and including the $r$-th success.
+
+<Law of="negative-binomial">
+- **Chance** $\displaystyle\binom{k-1}{r-1}p^r(1-p)^{k-r}$ for $k = r, r+1, \dots$
+- **Mean** $r/p$
+- **Variance** $r(1-p)/p^2$
+- **Draw** `sum(1 + floor(E() / -log1p(-p)) for _ in range(r))`
+- **Library** `r + rng.negative_binomial(r, p)`, `stats.nbinom(r, p, loc=r)`
+- **Know** It is the sum of $r$ [[math/probability/waiting-times|geometric waits]]. The failures alone have mean $\mu = r(1-p)/p$ and variance $\mu + \mu^2/r$. They are a Poisson count whose own mean is drawn from a gamma, so they fit counts that vary more than a Poisson. To get counts with mean $\mu$ and variance $\sigma^2$, take $p = \mu/\sigma^2$ and $r = \mu^2/(\sigma^2-\mu)$, which needn't be whole, and leave out the `r +` and `loc=r`.
+- **Mistake** Forgetting to add $r$ when you want tries: NumPy and SciPy count only the failures.
+</Law>
+
+### Exponential
+
+How long until something that happens at rate $\lambda$, if waiting doesn't bring it closer.
+
+<Law of="exponential">
+- **Density** $\lambda e^{-\lambda t}$ for $t \ge 0$
+- **Mean** $1/\lambda$
+- **Variance** $1/\lambda^2$
+- **Tail** $\Pr[T > t] = e^{-\lambda t}$
+- **Draw** `E() / lam`
+- **Library** `rng.exponential(1 / lam)`, `stats.expon(scale=1 / lam)`
+- **Know** It has [[math/probability/waiting-times|no memory, and the first of several rings at the sum of their rates]]. The median is $\ln 2/\lambda$, 0.69 of the mean.
+- **Mistake** Rate or mean? NumPy and SciPy take the mean, Python's `random.expovariate(lam)` the rate. And `stats.expon(5)` isn't a mean of 5 but a shift by 5.
+</Law>
+
+### Gamma
+
+How long until the $k$-th event, if they come at rate $\lambda$. The shape $k$ needn't be whole.
+
+<Law of="gamma">
+- **Density** $\displaystyle\frac{\lambda^k t^{k-1}}{\Gamma(k)}\,e^{-\lambda t}$ for $t > 0$
+- **Mean** $k/\lambda$
+- **Variance** $k/\lambda^2$
+- **Tail** $\Pr[T > t] = \Pr[\text{Poisson}(\lambda t) < k]$ for whole $k$
+- **Draw** `sum(E() for _ in range(k)) / lam` for whole $k$
+- **Library** `rng.gamma(k, 1 / lam)`, `stats.gamma(k, scale=1 / lam)`
+- **Know** Add independent gammas with the same $\lambda$, and their shapes add up. As a belief about an unknown Poisson rate it is updated by adding: the events seen to $k$, the time watched to $\lambda$.
+- **Mistake** Rate or scale, as for the exponential. In SciPy the second place is the shift, so name `scale`.
+</Law>
+
+## How many in a stretch of time?
+
+### Poisson
+
+How many events happen, if there are many independent things that could and each has a small chance. $\mu$ is the sum of the chances. At rate $\lambda$ for a time $t$, $\mu = \lambda t$.
+
+<Law of="poisson">
+- **Chance** $\displaystyle e^{-\mu}\,\frac{\mu^k}{k!}$ for $k = 0, 1, \dots$
+- **Mean** $\mu$
+- **Variance** $\mu$
+- **Draw** `sum(1 for _ in takewhile(lambda t: t < mu, accumulate(iter(E, None))))`
+- **Library** `rng.poisson(mu)`, `stats.poisson(mu)`
+- **Know** [[math/probability/poisson-distribution|Independent counts add up to a Poisson again.]] Keep each event with chance $q$, and the kept and the dropped are independent Poisson counts with means $q\mu$ and $(1-q)\mu$.
+- **Mistake** Using it for events that bring others along, or whose rate differs from one count to the next. The variance is then larger than the mean, and the [negative binomial](#negative-binomial) may fit.
+</Law>
+
+## Somewhere in a range?
+
+### Uniform on a range
+
+A number between $a$ and $b$, with no part of the range preferred.
+
+<Law of="uniform">
+- **Density** $1/(b-a)$ from $a$ to $b$
+- **Mean** $(a+b)/2$
+- **Variance** $(b-a)^2/12$
+- **Draw** `a + (b - a) * random()`
+- **Library** `rng.uniform(a, b)`, `stats.uniform(a, b - a)`
+- **Know** Put a uniform number from 0 to 1 through the inverse of a distribution function, and you have [[math/probability/densities|a draw from that distribution]].
+- **Mistake** `stats.uniform(2, 5)` runs from 2 to 7, because the second argument is the width.
+</Law>
+
+## A sum of many, or noise?
+
+### Normal
+
+What a sum of many independent parts comes close to, if none of them is big.
+
+<Law of="normal">
+- **Density** $\displaystyle\frac{1}{\sigma\sqrt{2\pi}}\,e^{-(x-\mu)^2/2\sigma^2}$
+- **Mean** $\mu$
+- **Variance** $\sigma^2$
+- **Draw** `mu + sigma * Z()`
+- **Library** `rng.normal(mu, sigma)`, `stats.norm(mu, sigma)`
+- **Know** Within 1, 2 and 3 standard deviations lie 68%, 95% and 99.7%. [[math/probability/densities|Independent normals add up to a normal]], and [[math/probability/central-limit-theorem|sums of most other things come close to one]].
+- **Mistake** $\sigma$ or $\sigma^2$? On paper $\mathcal{N}(0, 4)$ usually names the variance. The libraries take the standard deviation, 2. Variances add up, standard deviations don't.
+</Law>
+
+### Laplace
+
+An error that is as likely up as down, with a density that falls by the same factor for every step away from $\mu$.
+
+<Law of="laplace">
+- **Density** $\displaystyle\frac{1}{2b}\,e^{-|x-\mu|/b}$
+- **Mean** $\mu$
+- **Variance** $2b^2$
+- **Draw** `mu + b * (E() - E())`
+- **Library** `rng.laplace(mu, b)`, `stats.laplace(mu, b)`
+- **Know** Move it by $d$, and its density changes nowhere by more than a factor $e^{d/b}$. That is why it is used to hide one person in a count. The most likely $\mu$ for given data is their median.
+- **Mistake** Taking $b$ for the standard deviation, which is $\sqrt2\,b$.
+</Law>
+
+## What do a few measurements say?
+
+### Chi-square
+
+The sum of the squares of $v$ independent standard normal numbers. $v$ is called the degrees of freedom.
+
+<Law of="chi-square">
+- **Density** $\displaystyle\frac{x^{v/2-1}e^{-x/2}}{2^{v/2}\,\Gamma(v/2)}$ for $x > 0$
+- **Mean** $v$
+- **Variance** $2v$
+- **Draw** `sum(Z()**2 for _ in range(v))`
+- **Library** `rng.chisquare(v)`, `stats.chi2(v)`
+- **Know** It is the gamma with shape $v/2$ and rate $1/2$. Take $n$ independent normal values with variance $\sigma^2$, and let $s^2$ be the sum of their squared distances from their average, divided by $n-1$. Then $(n-1)s^2/\sigma^2$ is chi-square [[math/probability/maximum-likelihood|with $n-1$ degrees of freedom]].
+- **Mistake** Taking $n$ for $v$. One is lost to the mean, which was estimated from the same values. NumPy's `x.var()` and `x.std()` divide by $n$, and by $n-1$ with `ddof=1`.
+</Law>
+
+### Student t
+
+How far the average $\bar x$ of $n$ independent normal values is from the true mean, in units of its *estimated* error: $(\bar x - \mu)\big/(s/\sqrt n)$, with $v = n-1$ and $s$ as for the chi-square.
+
+<Law of="student-t">
+- **Density** $\displaystyle\frac{\Gamma(\frac{v+1}{2})}{\sqrt{\pi v}\;\Gamma(\frac{v}{2})}\Big(1+\frac{x^2}{v}\Big)^{-\frac{v+1}{2}}$
+- **Mean** 0 if $v > 1$
+- **Variance** $\frac{v}{v-2}$ if $v > 2$
+- **Draw** `Z() / sqrt(sum(Z()**2 for _ in range(v)) / v)`
+- **Library** `rng.standard_t(v)`, `stats.t(v)`
+- **Know** A 95% interval for the mean is $\bar x \pm c\,s/\sqrt n$, where $c$ is `stats.t(n - 1).ppf(0.975)`. The gray curve is the standard normal, which it approaches as $v$ grows. With $v = 1$ it is the Cauchy.
+- **Mistake** Using the normal's 1.96 for $c$ when there are few values. With five, such an interval holds the mean 88% of the time. The right $c$ is 2.78.
+</Law>
+
+## A chance I don't know?
+
+### Beta
+
+A belief about an unknown chance $p$. If every $p$ was equally plausible at first, then after $s$ successes and $f$ failures it has $a = s+1$ and $b = f+1$.
+
+<Law of="beta">
+- **Density** $\displaystyle\frac{\Gamma(a+b)}{\Gamma(a)\,\Gamma(b)}\,x^{a-1}(1-x)^{b-1}$ from 0 to 1
+- **Mean** $\frac{a}{a+b}$
+- **Variance** $\frac{ab}{(a+b)^2(a+b+1)}$
+- **Draw** `sorted(random() for _ in range(a + b - 1))[a - 1]` for whole $a$ and $b$
+- **Library** `rng.beta(a, b)`, `stats.beta(a, b)`
+- **Know** New data just add to $a$ and $b$. It is also where the $a$-th smallest of $a+b-1$ uniform numbers falls, which is what the line above draws.
+- **Mistake** Taking $a$ and $b$ for the counts themselves. From a uniform start they are one more each.
+</Law>
+
+## A size with a heavy tail?
+
+### Lognormal
+
+A number whose logarithm is normal. A product of many independent positive factors comes close to it, as a sum does to the normal.
+
+<Law of="lognormal">
+- **Density** $\displaystyle\frac{1}{x\sigma\sqrt{2\pi}}\,e^{-(\ln x-\mu)^2/2\sigma^2}$ for $x > 0$
+- **Mean** $e^{\mu+\sigma^2/2}$
+- **Variance** $(e^{\sigma^2}-1)\,e^{2\mu+\sigma^2}$
+- **Draw** `exp(mu + sigma * Z())`
+- **Library** `rng.lognormal(mu, sigma)`, `stats.lognorm(sigma, scale=exp(mu))`
+- **Know** The median is $e^\mu$. With $\sigma = 1$ the mean is 1.65 times that. Products of independent lognormals are lognormal.
+- **Mistake** Taking $\mu$ and $\sigma$ for the mean and spread of $X$. They belong to $\ln X$. If $X$ is to have mean $M$ and variance $V$, take $\sigma^2 = \ln(1+V/M^2)$ and $\mu = \ln M - \sigma^2/2$.
+</Law>
+
+### Pareto
+
+A size above a minimum $m$ whose tail is a power: ten times the size is $10^\alpha$ times as rare, at every size.
+
+<Law of="pareto">
+- **Density** $\alpha m^\alpha/x^{\alpha+1}$ for $x \ge m$
+- **Mean** $\frac{\alpha m}{\alpha-1}$ if $\alpha > 1$
+- **Variance** $\frac{\alpha m^2}{(\alpha-1)^2(\alpha-2)}$ if $\alpha > 2$
+- **Tail** $\Pr[X > x] = (m/x)^\alpha$
+- **Draw** `m * (1 - random()) ** (-1 / alpha)`
+- **Library** `m * (1 + rng.pareto(alpha))`, `stats.pareto(alpha, scale=m)`
+- **Know** If $\alpha > 1$, those above $x$ average $\frac{\alpha}{\alpha-1}x$. The largest fifth holds 80% of the total at $\alpha = 1.16$. The mean is infinite for $\alpha \le 1$ and the variance for $\alpha \le 2$. If $\alpha < 2$, [[math/probability/central-limit-theorem|sums don't come close to a normal]].
+- **Mistake** Using `rng.pareto(alpha)` as it is. It [starts at 0](https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.pareto.html), not at $m$.
+</Law>
+
+### Cauchy
+
+The ratio of two independent standard normal numbers, moved to $x_0$ and stretched by $s$.
+
+<Law of="cauchy">
+- **Density** $\displaystyle\frac{1}{\pi s\,\big(1+(\frac{x-x_0}{s})^2\big)}$
+- **Mean** none
+- **Variance** none
+- **Draw** `x0 + s * tan(pi * (random() - 0.5))`
+- **Library** `x0 + s * rng.standard_cauchy()`, `stats.cauchy(x0, s)`
+- **Know** Half of the draws are within $s$ of $x_0$. The gray curve is the standard normal.
+- **Mistake** Averaging. [[math/probability/central-limit-theorem|The mean of a million draws is spread as widely as one draw.]] Use the median.
+</Law>
+
+## How they turn into each other
+
+Tap a name to go to its entry.
+
+<Family />
+
+Here $U$ is uniform from 0 to 1. $X$ and $Y$ are independent and have the distribution where the arrow starts, $G$ and $H$ are independent gammas with the same rate, and $C$ is a chi-square independent of the standard normal $Z$. Sums are of independent numbers. For the Pareto, $X$ has rate $\alpha$. An arrow that ends at the normal in the limit holds after you take off the mean and divide by the standard deviation. On the two arrows from tries to time, the number of tries is multiplied by $p$.
+
+<details>
+<summary>Moment generating functions</summary>
+
+$M(t) = \mathbb{E}[e^{tX}]$. Where it is finite on both sides of 0, its derivatives at 0 are the averages of $X, X^2, X^3, \dots$. For a sum of independent variables the functions multiply. [[math/probability/probability-expectation-concentration|Bounds on tails]] are built on it. It is finite only where the last column says.
+
+| Distribution | $M(t)$ | Finite for |
+| --- | --- | --- |
+| Bernoulli | $1-p+pe^t$ | all $t$ |
+| Binomial | $(1-p+pe^t)^n$ | all $t$ |
+| Multinomial | $(\sum_i p_ie^{t_i})^n$ | all $t$ |
+| Geometric | $\frac{pe^t}{1-(1-p)e^t}$ | $t < -\ln(1-p)$ |
+| Negative binomial | $\big(\frac{pe^t}{1-(1-p)e^t}\big)^r$ | $t < -\ln(1-p)$ |
+| Exponential | $\frac{\lambda}{\lambda-t}$ | $t < \lambda$ |
+| Gamma | $\big(\frac{\lambda}{\lambda-t}\big)^k$ | $t < \lambda$ |
+| Poisson | $e^{\mu(e^t-1)}$ | all $t$ |
+| Uniform, whole, $a$ to $b$ | $\frac{e^{ta}-e^{t(b+1)}}{(b-a+1)(1-e^t)}$ | all $t$ (1 at 0) |
+| Uniform, $a$ to $b$ | $\frac{e^{tb}-e^{ta}}{t(b-a)}$ | all $t$ (1 at 0) |
+| Normal | $e^{\mu t+\sigma^2t^2/2}$ | all $t$ |
+| Laplace | $\frac{e^{\mu t}}{1-b^2t^2}$ | $\lvert t\rvert < 1/b$ |
+| Chi-square | $(1-2t)^{-v/2}$ | $t < 1/2$ |
+| Lognormal | no formula | $t \le 0$ |
+| Pareto | no short formula | $t \le 0$ |
+| Student t, Cauchy | none | only $t = 0$ |
+
+The hypergeometric and the beta have one for all $t$, since they can't leave a finite range, but no short formula. Every power of a lognormal has a finite average, and its $M(t)$ is still infinite for all $t > 0$.
+
+</details>
+
+<details>
+<summary>What was checked</summary>
+
+[checks.py](distributions-experiments/checks.py) reads the entries out of this page. It compares each mean, variance and moment generating function with a sum or integral over the formula for the chances, tests 100,000 draws from each line under **Draw** and each NumPy line against that formula, compares SciPy's chances and densities with it, and tests every arrow of the map. The libraries were NumPy 2.5.3 and SciPy 1.18.1. [What it printed](distributions-experiments/checks.txt).
+
+R and PyTorch weren't run; what is said of them is from their documentation. Where an entry links no other part, its facts are checked but not derived in these notes.
+
+</details>

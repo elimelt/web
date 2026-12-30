@@ -12,11 +12,11 @@ export function render(): string {
   const { names, entrance, meeting } = chain("notes", 2);
   const loop = names.length - entrance;
   const last = names.length - 1;
-  const centre = LEFT + entrance * STEP + LOOP;
+  const center = LEFT + entrance * STEP + LOOP;
   const places = names.map((_, i): [number, number] => {
     if (i < entrance) return [LEFT + i * STEP, Y];
     const turn = Math.PI + (2 * Math.PI * (i - entrance)) / loop;
-    return [centre + LOOP * Math.cos(turn), Y + LOOP * Math.sin(turn)];
+    return [center + LOOP * Math.cos(turn), Y + LOOP * Math.sin(turn)];
   });
   const arrow = (from: number, to: number): string => {
     const [x, y] = places[from];
@@ -31,7 +31,7 @@ export function render(): string {
     return `<g class="${kind(i)}">${i ? `<circle cx="${x}" cy="${y}" r="${NODE}"/>` : ""}<text x="${x}" y="${y}">${label}</text></g>`;
   };
   const [mx, my] = places[meeting];
-  const width = centre + LOOP + NODE + 8;
+  const width = center + LOOP + NODE + 8;
   const label = `A chain of names. From the start: ${names.join(", ")}, and then ${names[entrance]} again, where the loop closes. ${names[entrance - 1]} and ${names[last]} are different files with the same name, ${names[entrance]}. The two walkers first meet at ${names[meeting]}.`;
   return `<svg viewBox="0 0 ${width.toFixed(0)} 208" role="img" aria-label="${label}">
 <defs><marker id="pb-rho-head" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z"/></marker></defs>

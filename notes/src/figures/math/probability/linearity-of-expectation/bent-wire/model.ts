@@ -14,10 +14,10 @@ function fromHeadings(headings: number[]): Wire {
     const [x, y] = points[points.length - 1];
     points.push([x + STEP * Math.cos(h), y + STEP * Math.sin(h)]);
   }
-  return centred(points);
+  return centered(points);
 }
 
-export function centred(points: Wire): Wire {
+export function centered(points: Wire): Wire {
   const mean = (k: 0 | 1) => points.reduce((s, p) => s + p[k], 0) / points.length;
   const x = mean(0), y = mean(1);
   return points.map((p) => [p[0] - x, p[1] - y]);
@@ -55,7 +55,7 @@ export interface Throw { angle: number; offset: number }
 
 export function thrown(wire: Wire, { angle, offset }: Throw): Wire {
   const c = Math.cos(angle), s = Math.sin(angle);
-  return centred(wire).map(([x, y]) => [x * c - y * s, x * s + y * c + offset]);
+  return centered(wire).map(([x, y]) => [x * c - y * s, x * s + y * c + offset]);
 }
 
 /** Where a thrown wire crosses the joints, which lie at whole numbers of y. */
