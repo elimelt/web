@@ -67,7 +67,7 @@ A rule that grants too much causes no error. Of the 2,592 policies that the figu
 
 ## Handled rights and rules
 
-A Landlock policy is called a **ruleset**. <Try on="box" do="16-22">Its first part</Try> lists the access rights that it **handles**, and <Try on="box" do="28-37">its rules</Try> grant some of these rights beneath particular folders. A handled right is refused wherever no rule grants it, and any other right is never refused.
+A Landlock policy is called a **ruleset**. <Try on="box" do="16-22">Its first part</Try> lists the access rights that it **handles**, and <Try on="box" do="28-37">its rules</Try> grant some of these rights beneath particular folders. A handled right is refused wherever no rule grants it, and any other right is not refused.<Side>One exception: a ruleset that handles any file right also [refuses to move or link files between folders](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/landlock.h#L459-L472), unless a rule grants it.</Side>
 
 <Listing id="box" file="lsm-and-landlock-experiments/box.c" lines="10-44" name="box.c" />
 
@@ -99,11 +99,11 @@ These attempts were made under the same three rules on Linux 6.18:
 | see the key's size, change its mode and dates | **allowed** | not yet |
 | read a file that was open before the restriction | **allowed** | never |
 
-The ruleset also has to handle the right in question.
+A newer kernel alone doesn't close these gaps, because the ruleset also has to handle the new right.
 
 Changing modes can expose the key: the script can make it and `.ssh/` readable for every other user who can enter the home folder. Landlock's [header file](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/landlock.h#L493-L500) lists calls that no ruleset can refuse yet, among them `chmod`, `chown`, `stat` and `chdir`.
 
-Landlock checks access only when a file is opened, and an open [descriptor](/systems/operating-systems/kernels-and-processes/handle-tables) keeps the access it was opened with. <Try on="box" do="38">`close_range`</Try> ensures that the script inherits only its standard input, output and error. With `box … < ~/.ssh/id_ed25519`, however, the shell opens the key before `box` starts, so the script can read it.
+Landlock checks reading and writing when a file is opened, and an open [descriptor](/systems/operating-systems/kernels-and-processes/handle-tables) keeps the access it was opened with. <Try on="box" do="38">`close_range`</Try> ensures that the script inherits only its standard input, output and error. With `box … < ~/.ssh/id_ed25519`, however, the shell opens the key before `box` starts, so the script can read it.
 
 A [seccomp filter](/systems/security/seccomp) can refuse `chmod` and related calls by their numbers, and UDP by the type of the socket. In a [mount namespace](/systems/security/namespaces-and-containers) the agent's socket can be left out.
 
@@ -133,7 +133,7 @@ A [seccomp filter](/systems/security/seccomp) can refuse `chmod` and related cal
 
 ## Security modules can only refuse access
 
-Landlock is one of the Linux Security Modules (LSMs), which the kernel calls after its own permission checks. A module can refuse an access that those checks allowed, but can't allow one that they refused. For this reason the kernel can accept a policy from any process. The function `inode_permission`, which [checks access to a file](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L628-L662), ends like this:
+Landlock is one of the Linux Security Modules (LSMs), which the kernel calls after its own permission checks. A module can refuse an access that those checks allowed, but can't allow one that they refused. For this reason the kernel can accept a Landlock ruleset from any process. The function `inode_permission`, which [checks access to a file](https://github.com/torvalds/linux/blob/v7.4/fs/namei.c#L628-L662), ends like this:
 
 ```c
 retval = do_inode_permission(idmap, inode, mask);
@@ -149,9 +149,9 @@ return security_inode_permission(idmap, inode, mask);
 
 The owner and mode bits are checked first, then the device rules, then the security modules in turn. The first refusal ends the check.<Side>One exception: a module may replace the capability check for the [file attributes](https://github.com/torvalds/linux/blob/v7.4/security/security.c#L1922-L1965) that hold its labels.</Side>
 
-Such calls are known as **hooks**. Landlock checks an open in another one, `security_file_open`, which also comes [after all the ordinary checks](/systems/security/overview#why-they-stand-in-this-order).
+Calls such as `security_inode_permission` are known as **hooks**. Landlock checks an open in another one, `security_file_open`, which also comes [after all the ordinary checks](/systems/security/overview#why-they-stand-in-this-order).
 
-Linux 7.4 has 280 hooks, for files, sockets, other processes and the kernel itself. Of these, 55 return nothing and serve only for a module's own records. In 2001, when SELinux and several other models were proposed, Linus Torvalds [was willing to accept](https://github.com/torvalds/linux/blob/v7.4/Documentation/security/lsm.rst) a general set of hooks that any of them could use.
+Linux 7.4 has 280 hooks, for files, sockets, other processes and the kernel itself. Of these, 55 return nothing and serve only for a module's own records. In 2001, after a presentation of SELinux, Linus Torvalds [described a framework that he would consider](https://github.com/torvalds/linux/blob/v7.4/Documentation/security/lsm.rst): a general set of hooks that any security model could use.
 
 SELinux and AppArmor policies, unlike a Landlock ruleset, apply to the whole system, so only an administrator may load them.
 
@@ -169,7 +169,7 @@ The user `rosa` is on the list, but `door` admits `rosa` in a sandbox that can't
 | by `rosa`, in `box` | `come in, now running as uid 1000` |
 | in a sandbox without `no_new_privs`, set up by root for the test | `come in, now running as uid 0` |
 
-In the last row `door` runs as root, so setting up that sandbox bypasses the check of a more privileged program.
+In the last row `door` runs as root. A user who could set up that sandbox could therefore bypass a check made by a more privileged program.
 
 `box` therefore sets <Try on="box" do="39">`no_new_privs`</Try> first. After that, starting a set-user-ID program no longer changes the user, and in the second row `door` has only the rights that `rosa` already has. Without `no_new_privs`, `landlock_restrict_self` fails with "Operation not permitted" unless the caller has `CAP_SYS_ADMIN`.
 
@@ -191,7 +191,7 @@ box r:/usr r:$H/report -- box r:/usr r:$H/.ssh -- cat $H/report/data.csv
 
 In the first two, `r:/` in one layer can't restore the access to the key that the other layer refuses. In the last, the inner layer refuses the data.
 
-The kernel [checks all layers in one walk](https://github.com/torvalds/linux/blob/v7.4/security/landlock/fs.c) from the file up to the root. For every layer, it keeps the requested rights that no rule of the layer has granted so far. The access is allowed as soon as no right is left in any layer, and refused if one is still left at the root.
+The kernel [checks all layers in one walk](https://github.com/torvalds/linux/blob/v7.4/security/landlock/fs.c) from the file up to the root. For every layer, it starts with the requested rights that the layer handles, and at each folder it removes those that the layer's rules grant there. The access is allowed as soon as no layer has a right left, and refused if one is still left at the root.
 
 The cost depends mainly on the distance between the file and the rule. For a file 64 folders deep, opening and closing took 2.4 µs without a ruleset, 2.6 µs with the rule on the file's own folder, and 4.5 µs with the rule on `/`. Sixteen layers raised the last figure only to 4.7 µs.
 
