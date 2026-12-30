@@ -2,7 +2,7 @@
 
 import { COINS, WIDTHS, chance, fullBands, measured, pair, bandsOf, type PairId } from "./model.ts";
 
-export const START = { width: 16, high: "1599" as PairId, low: "799" as PairId };
+export const START = { width: 8, high: "1599" as PairId, low: "799" as PairId };
 
 const BOX = 240; // every size of band fills the same square, so nothing below it moves
 const GAP = 0.75; // between columns, in coins
@@ -50,7 +50,7 @@ export const heads = (id: PairId): number => pair(id).coins.replaceAll("0", "").
 
 export function verdict(id: PairId, r: number): string {
   const n = fullBands(pair(id).coins, r).length;
-  return n ? `Found, by ${n} full band${n > 1 ? "s" : ""}` : "Missed, no full band";
+  return n ? `Found, ${n} matching band${n > 1 ? "s" : ""}` : "Missed, no matching band";
 }
 
 const W = 320, H = 240, L = 36, B = 40, T = 12, R = 10;
@@ -74,17 +74,17 @@ export function curveSvg(low: PairId, r: number): string {
 }
 
 export const curveLabel = (low: PairId, r: number): string =>
-  `Chance of at least one full band with ${bandsOf(r)} bands of ${r}: ${[low, START.high].map((id) => `${Math.round(100 * chance(pair(id).J, bandsOf(r), r))}% at similarity ${two(pair(id).J)}`).join(", ")}`;
+  `Probability of a matching band with ${bandsOf(r)} bands of ${r}: ${[low, START.high].map((id) => `${Math.round(100 * chance(pair(id).J, bandsOf(r), r))}% at similarity ${two(pair(id).J)}`).join(", ")}`;
 
 export function render(): string {
   const { width: r, high, low } = START;
   const block = (id: PairId, name: string): string =>
     `<div class="rw-block"><p class="rw-head"><b>J = <output name="${name}-J">${two(pair(id).J)}</output></b>${name === "low" ? ` <button type="button" class="try" name="back" hidden disabled>back to ${two(pair(START.low).J)}</button>` : ""}</p>
-<p class="rw-heads-count"><output name="${name}-heads">${heads(id)}</output> heads of ${COINS}</p>
+<p class="rw-heads-count"><output name="${name}-heads">${heads(id)}</output> of ${COINS} hashes match</p>
 <p class="rw-verdict" data-part="${name}-verdict">${verdict(id, r)}</p>
 <svg viewBox="0 0 ${BOX} ${BOX}" data-part="${name}" role="img" aria-label="${verdict(id, r)}">${coinsSvg(id, r)}</svg></div>`;
-  return `<label class="rw-width"><span>Coins in a band <output name="r">${r}</output></span><input type="range" name="width" min="1" max="${WIDTHS}" step="1" value="${r}" disabled><span class="rw-count"><output name="b">${bandsOf(r)}</output></span></label>
+  return `<label class="rw-width"><span>Hashes per band <output name="r">${r}</output></span><input type="range" name="width" min="1" max="${WIDTHS}" step="1" value="${r}" disabled><span class="rw-count"><output name="b">${bandsOf(r)}</output></span></label>
 <div class="rw-blocks">${block(high, "high")}${block(low, "low")}
-<div class="rw-curve"><p class="rw-head"><b>Chance of at least one full band</b></p><svg viewBox="0 0 ${W} ${H}" data-part="curve" role="img" aria-label="${curveLabel(low, r)}">${curveSvg(low, r)}</svg>
-<p class="rw-key">Line: the formula below. Small dots: share found among 100 real pairs at each similarity. Rings: the two pairs shown, filled if found.</p></div></div>`;
+<div class="rw-curve"><p class="rw-head"><b>Probability of a matching band</b></p><svg viewBox="0 0 ${W} ${H}" data-part="curve" role="img" aria-label="${curveLabel(low, r)}">${curveSvg(low, r)}</svg>
+<p class="rw-key">Line: the formula in the text. Small dots: the fraction found among 100 real pairs at each similarity. Rings: the two pairs shown, filled if found.</p></div></div>`;
 }

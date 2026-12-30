@@ -10,7 +10,7 @@ export const describe = (s: Shape): string => {
   const low = s.worst.filter((w) => w < 200_000);
   const range = (w: number[]) => `${count(w[0])} to ${count(w.at(-1)!)}`;
   const parts = [low, s.worst.slice(low.length)].filter((w) => w.length).map((w) => `${range(w)} in ${w.length}`);
-  return `${name(s)}: the typical page is ${count(s.typical)} views too high. Of ${TABLES} tables, the worst page is too high by ${parts.join(" and by ")}.`;
+  return `${name(s)}: the median error is ${count(s.typical)} views. The largest error in ${TABLES} tables is ${parts.join(" and ")}.`;
 };
 
 /** The table itself, one stripe for each row, so that every one has the same area. */
@@ -32,7 +32,7 @@ function row(s: Shape, first: boolean): string {
   // To the left of the rings it is about.
   const label = (w: number[], text: string) => `<em class="ts-rings" style="right:${pc(100 - across(w[0]))}">${text}</em>`;
   const said = first
-    ? `<em style="left:${pc(across(s.typical))}">typical page</em>` + label(s.worst, "worst page")
+    ? `<em style="left:${pc(across(s.typical))}">median page</em>` + label(s.worst, "worst page")
     : high
       ? label(s.worst, `${TABLES - high} tables`) + label(s.worst.slice(-high), `${high} tables`)
       : "";
@@ -44,5 +44,5 @@ function row(s: Shape, first: boolean): string {
 export function render(): string {
   return `${SHAPES.map((s, i) => row(s, i === 0)).join("\n")}
 <div class="ts-row ts-axis"><div class="ts-shape"></div><div class="ts-plot">${TICKS.map((t) => `<span style="left:${pc(across(t))}">${count(t)}</span>`).join("")}</div></div>
-<p class="ts-key">How many views too high, on a logarithmic scale. A dot is the median page. Each ring is the worst page of one table, 20 for every shape.</p>`;
+<p class="ts-key">Overestimate in views, on a logarithmic scale. Dot: the median page. Rings: the worst page of each of the 20 tables of a shape.</p>`;
 }
