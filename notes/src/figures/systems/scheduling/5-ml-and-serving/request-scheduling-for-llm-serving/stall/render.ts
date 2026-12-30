@@ -37,6 +37,8 @@ export interface View {
   rows: string[];
   left: string;
   width: string;
+  /** How many rows, from the top, the frame of the longest gap covers. */
+  frozen: number;
   gap: string;
   first: string;
   tenth: string;
@@ -50,12 +52,16 @@ export function view(cuts: number[]): View {
     rows: SLICE.map((_, i) => rowSvg(i, res)),
     left: pct(s.maxGapAt - s.maxGap),
     width: ((s.maxGap * 1e5) / W).toFixed(2),
+    frozen: 1 + Math.max(...res.gaps.filter((g) => g.t === s.maxGapAt && g.gap > s.maxGap - 1e-9).map((g) => g.req)),
     gap: `${Math.round(s.maxGap * 1000)} ms`,
     first: `${s.ttft.toFixed(2)} s`,
     tenth: `${(res.first[9] - SLICE[9].arrival).toFixed(2)} s`,
     pieces: s.chunks,
   };
 }
+
+/** Rows are 16px high and 5px apart; the band stands 4px off the last one. */
+export const bandHeight = (rows: number): string => `${rows * 21 + 4}px`;
 
 export function render(): string {
   const v = view([]);
@@ -71,7 +77,7 @@ export function render(): string {
   return `<p class="ls-lead"><span>Request 9’s prompt, ${count(PROMPT)} tokens. <span class="ls-how">Click it to cut it. The other nine stay whole.</span></span></p>
 <div class="ls-prompt">${cells}</div>
 <p class="ls-score" aria-live="polite"><span>Longest gap between tokens <output name="gap">${v.gap}</output></span><span>First token of request 9 after <output name="first">${v.first}</output>, of 10 after <output name="tenth">${v.tenth}</output></span></p>
-<div class="ls-plot"><div class="ls-rows">${rows}</div><div class="ls-over"><div class="ls-band" data-part="band" style="left:${v.left}%;width:${v.width}%"></div></div>
+<div class="ls-plot"><div class="ls-rows">${rows}</div><div class="ls-over"><div class="ls-band" data-part="band" style="left:${v.left}%;width:${v.width}%;height:${bandHeight(v.frozen)}"></div></div>
 <div class="ls-axis" aria-hidden="true">${ticks}</div></div>
 <p class="ls-key"><span><i class="ls-kw"></i> writes a token</span> <span><i class="ls-kr"></i> reads its prompt</span> <span><i class="ls-kd"></i> reads the long prompt</span> <span><i class="ls-kq"></i> waits</span> <span><i class="ls-kg"></i> longest gap</span></p>`;
 }

@@ -1,4 +1,4 @@
-// Browser side: two guesses, each answered by the path it was about.
+// Browser side: a question and a guess, each answered by the path it was about.
 
 import { define, part } from "#lib/figure.ts";
 import { LEADS } from "./render.ts";
@@ -25,7 +25,7 @@ define("llm-cures", (root) => {
       const next = root.querySelector<HTMLElement>('[data-part="show"]') ?? part(root, "lead");
       if (stage > 1) next.tabIndex = -1;
       next.focus({ preventScroll: true });
-    } else if (plot.contains(event.target as Node)) {
+    } else if (stage === 1 && plot.contains(event.target as Node)) {
       const box = plot.getBoundingClientRect();
       guess.style.left = `${((event.clientX - box.left) / box.width) * 100}%`;
       guess.style.top = `${((event.clientY - box.top) / box.height) * 100}%`;

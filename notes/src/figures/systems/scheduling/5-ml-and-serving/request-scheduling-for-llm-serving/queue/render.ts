@@ -1,5 +1,5 @@
 // Markup for the two cures. The built page shows both; the script hides them
-// until the reader has said where each will land.
+// until the reader has said what each will do.
 
 import { CUT, ORDER, START, X, Y, place, type Point } from "./model.ts";
 
@@ -11,8 +11,8 @@ const line = (points: Point[]): string => points.map((p) => place(p).map((v) => 
 const dot = (p: Point, cls: string, side: string, text = p.label): string => `<span class="lc-dot ${cls}" style="${css(p)}"><small class="lc-${side}">${text}</small></span>`;
 
 export const LEADS = [
-  `Now serve the shortest answer first. Where will the dot land? Click there, or <button type="button" data-part="show">show me</button>.`,
-  `Now go back to arrival order and cut every prompt into 512-token pieces. Click where that lands, or <button type="button" data-part="show">show me</button>.`,
+  `Serve the shortest answer first, and the typical wait falls. Do the unluckiest 1% then wait <button type="button" data-part="show">less</button> or <button type="button" data-part="show">longer</button>?`,
+  `Longer: over ${Math.floor(ORDER[0].worst / 60)} min instead of ${Math.round(START.worst)} s. Now go back to arrival order and cut every prompt into 512-token pieces. Click where that lands, or <button type="button" data-part="show">show me</button>.`,
   `Shortest answer first, with and without a limit on waiting, and arrival order with prompts cut into pieces.`,
 ];
 

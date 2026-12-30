@@ -56,7 +56,22 @@ test("the numbers in the text", () => {
   // Writing for 32, alone and beside 128 prompt tokens.
   assert.equal((iterationTime(0, 32) * 1000).toFixed(0), "37");
   assert.equal((iterationTime(128, 32) * 1000).toFixed(0), "55");
+  assert.equal((iterationTime(128, 1) * 1000).toFixed(0), "54");
+  assert.equal((iterationTime(511, 1) * 1000).toFixed(0), "66");
+  assert.equal(Math.floor(128 / iterationTime(128, 32) / 100), 23);
   assert.equal(PLACES.length, 15);
+});
+
+test("the frame ends at the last request with the longest gap, and only request 9 can be in it without one", () => {
+  assert.equal(view([]).frozen, 8);
+  for (const cuts of [[], [2048], PLACES, every(512)]) {
+    const r = simulate(cuts);
+    const { maxGap, maxGapAt } = summarize(cuts, r);
+    const rows = r.gaps.filter((g) => g.t === maxGapAt && g.gap > maxGap - 1e-9).map((g) => g.req);
+    const framed = Array.from({ length: view(cuts).frozen }, (_, i) => i);
+    assert.deepEqual(framed.filter((i) => !rows.includes(i) && i !== LONG), []);
+    assert.equal(framed.at(-1), Math.max(...rows));
+  }
 });
 
 test("the long prompt's first token is in the picture at every setting", () => {

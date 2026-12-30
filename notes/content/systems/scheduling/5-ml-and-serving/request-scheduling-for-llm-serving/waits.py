@@ -198,6 +198,8 @@ def main():
     fives = np.bincount([int(a * slow / 300) for a, _, _ in TRACE])[:-1] / 300
     out["trace"] = dict(requests=n, minutes=round(TRACE[-1][0] / 60, 1), rate=round(n / TRACE[-1][0], 2),
                         mean_prompt=round(sum(r[1] for r in TRACE) / n, 1), mean_answer=round(sum(r[2] for r in TRACE) / n, 1),
+                        # tokens whose K,V an average request holds while its answer is written
+                        held=round(sum((p + o / 2) * o for _, p, o in TRACE) / sum(r[2] for r in TRACE)),
                         busiest_5min=round(float(fives.max()), 2), quietest_5min=round(float(fives.min()), 2),
                         price_p1=float(np.quantile(price, 0.01)), price_mean=round(sum(price) / n, 1),
                         price_p99=float(np.quantile(price, 0.99)),

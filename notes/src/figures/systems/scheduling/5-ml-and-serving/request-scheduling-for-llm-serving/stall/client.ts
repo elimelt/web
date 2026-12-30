@@ -2,7 +2,7 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { every } from "./model.ts";
-import { view } from "./render.ts";
+import { bandHeight, view } from "./render.ts";
 
 define("llm-stall", (root) => {
   const joints = [...root.querySelectorAll<HTMLButtonElement>("[data-cut]")];
@@ -15,6 +15,7 @@ define("llm-stall", (root) => {
     const band = part(root, "band");
     band.style.left = `${v.left}%`;
     band.style.width = `${v.width}%`;
+    band.style.height = bandHeight(v.frozen);
     part<HTMLOutputElement>(root, "gap").value = v.gap;
     part<HTMLOutputElement>(root, "first").value = v.first;
     part<HTMLOutputElement>(root, "tenth").value = v.tenth;
