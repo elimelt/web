@@ -43,7 +43,7 @@ define("pod-files", (root) => {
     } catch (e) {
       if (!(e instanceof YamlError || e instanceof Refused)) throw e;
       if (e instanceof YamlError) leaves = [];
-      words.textContent = e instanceof Refused ? `The API server refuses this pod: ${e.message}.` : `Not a valid pod spec: ${e.message}.`;
+      words.textContent = e instanceof Refused ? `The API server rejects this pod: ${e.message}.` : `Not a valid pod spec: ${e.message}.`;
       root.classList.add("pf-stale");
     }
     const leaf = at();

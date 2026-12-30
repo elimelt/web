@@ -57,7 +57,7 @@ export function wordsHtml(pod: Pod, now: Written, leaf: Leaf | null, e: Effect |
   if (over) return `This pod requests more than the node has (4 CPUs, 16 GiB). The scheduler would leave it Pending, and nothing would be written.`;
   if (!leaf || !e) return "Put the cursor on a quantity to see which files change without it.";
   const head = `<b>${deleted ? "Deleted" : "Without"} ${esc(nameOf(leaf))}:</b>`;
-  if (!e.after) return `${head} refused. ${esc(e.why!)}.`;
+  if (!e.after) return `${head} rejected. ${esc(e.why!)}.`;
   const r = leaf.of < 0 ? pod.resources! : pod.containers[leaf.of].resources;
   const filled = leaf.kind === "requests" && r.limits[leaf.what] !== undefined ? ` The API server puts the limit, ${esc(leaf.what === "cpu" ? cores(r.limits.cpu!) : size(r.limits.memory!))}, in its place.` : "";
   const n = e.cgroup.length;
