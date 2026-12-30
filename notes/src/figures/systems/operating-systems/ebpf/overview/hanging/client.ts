@@ -2,7 +2,7 @@
 // strings; the state after each action comes from the model.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { act, start, type Action, type State } from "./model.ts";
+import { act, opening, start, type Action, type State } from "./model.ts";
 import { command, drawing, readout } from "./render.ts";
 
 /** States that phrases in the text ask for: the actions that lead there. */
@@ -16,7 +16,7 @@ const STATES: Record<string, Action[]> = {
 define("ebpf-hanging", (root) => {
   const draw = part(root, "draw");
   const read = part(root, "read");
-  let state: State = start("link");
+  let state: State = opening();
 
   const show = (line: string) => {
     const next = document.createElement("div");
@@ -42,7 +42,7 @@ define("ebpf-hanging", (root) => {
   };
 
   enable(root);
-  show(command(state, null));
+  show(command(start("link"), "end"));
   root.addEventListener("click", (event) => {
     const b = (event.target as Element).closest<HTMLButtonElement>("button[data-act]");
     if (b && b.getAttribute("aria-disabled") !== "true") run(b.dataset.act as Action);

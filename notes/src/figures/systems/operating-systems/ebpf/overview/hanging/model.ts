@@ -26,6 +26,9 @@ export const KINDS: Kind[] = ["link", "prog", "map"];
 /** counter.py run with "prog", or a loader that attached over netlink and pinned nothing. */
 export const start = (how: How): State => ({ how, loader: true, pins: how === "link" ? ["prog"] : [], off: false });
 
+/** The state the figure opens with: "counter.py prog" has exited, and only its program is pinned. */
+export const opening = (): State => act(start("link"), "end");
+
 export function facts({ how, loader, pins, off }: State): Facts {
   const own = (k: Kind) => loader || pins.includes(k);
   const link = how === "link" && own("link");
