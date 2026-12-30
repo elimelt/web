@@ -4,7 +4,7 @@ Run: python3 sections.py > sections.txt   (about a minute, 1 GB of memory)
 Writes ../../../../src/figures/math/probability/high-dimensional-vectors/shorter-vectors/data.json for the figure.
 
 The text is that of commit 1d2792e of github.com/elimelt/web, 30 December 2026. A section is what stands
-before the first "## " heading of a note, or between two of them, if it has at least 50 words once code,
+before the first "## " heading of a note, or between two of them (lower headings stay inside), if it has at least 50 words once code,
 formulas, tags and addresses are taken out. A word is a run of two or more letters. A section's vector has one coordinate for each
 word: (1 + ln count) * ln(sections / sections with the word), then the vector is scaled to length 1.
 """
@@ -107,8 +107,41 @@ mixed = raw.copy()
 for j in range(d):
     mixed[:, j] = raw[rng.permutation(n), j]
 mixed_near = contrast("sections, each word's column shuffled", distances(unit(mixed)))
+
+
+def deal(weights, rounds, rng):
+    """The words dealt out again: every word keeps all its weights and every section its number of different words.
+    A step takes two entries (section a, word v) and (section b, word w) and exchanges the sections,
+    unless a already has w or b already has v."""
+    row, col = np.nonzero(weights)
+    value = weights[row, col]
+    taken = weights > 0
+    for _ in range(rounds):
+        # Pairs of entries, in slices small enough that few of them touch the same place.
+        for part in np.array_split(rng.permutation(len(row))[: len(row) // 2 * 2].reshape(-1, 2), 200):
+            e, f = part.T
+            ok = ~taken[row[e], col[f]] & ~taken[row[f], col[e]]
+            e, f = e[ok], f[ok]
+            new = np.concatenate([row[e] * weights.shape[1] + col[f], row[f] * weights.shape[1] + col[e]])
+            _, back, times = np.unique(new, return_inverse=True, return_counts=True)
+            ok = (times[back] == 1).reshape(2, -1).all(0)
+            e, f = e[ok], f[ok]
+            taken[row[e], col[e]] = taken[row[f], col[f]] = False
+            row[e], row[f] = row[f], row[e]
+            taken[row[e], col[e]] = taken[row[f], col[f]] = True
+    out = np.zeros_like(weights)
+    out[row, col] = value
+    return out
+
+
+dealt = deal(raw, 30, np.random.default_rng(2))
+assert ((dealt > 0).sum(1) == (raw > 0).sum(1)).all() and (np.sort(dealt, 0) == np.sort(raw, 0)).all()
+print(f"entries still in place after dealing: {np.mean((dealt > 0)[raw > 0]):.3f}")
+dealt_dist = distances(unit(dealt))
+dealt_near = contrast("sections, words dealt out again", dealt_dist)
 angle = lambda dist: math.degrees(math.acos(1 - np.median(dist) ** 2 / 2))
-print(f"angle to the nearest section: median {angle(near):.1f} degrees, with columns shuffled {angle(mixed_near):.1f}")
+print(f"angle to the nearest section: median {angle(near):.1f} degrees, with words dealt out again {angle(dealt_near):.1f}, with columns shuffled {angle(mixed_near):.1f}")
+print(f"typical pair after dealing: {angle(dealt_dist[pairs]):.1f} degrees")
 plane = rng.standard_normal((n, 2))
 turn = np.linalg.qr(rng.standard_normal((768, 2)))[0]
 print(f"a plane turned into 768 dimensions changes no distance by more than {np.abs(distances(plane) - distances(plane @ turn.T)).max():.1e}")
@@ -146,6 +179,32 @@ short = {k: distances(long[:, :k] / math.sqrt(k)) for k in KS}
 for k in KS:
     ratio = judge(f"k={k}", short[k], k)
     print(f"{'':22} promised for all pairs with probability 0.95: within {promised(k):.3f};  worst here {np.abs(ratio - 1).max():.3f}")
+
+print("\n== Why the nearest changes")
+row = np.arange(n)
+ordered = np.sort(np.where(np.eye(n, dtype=bool), np.inf, true), axis=1)
+print("median over sections, farther than the nearest by: " + ", ".join(
+    f"{name} {np.median(ordered[:, j - 1] / ordered[:, 0]) - 1:.3f}" for name, j in (("2nd", 2), ("5th", 5), ("10th", 10), ("50th", 50))))
+place_before = np.where(np.eye(n, dtype=bool), np.inf, true).argsort(1, kind="stable").argsort(1) + 1
+for k in KS[2:]:
+    masked = np.where(np.eye(n, dtype=bool), np.inf, short[k])
+    place = (masked < masked[row, first][:, None]).sum(1) + 1
+    lost = place > 1
+    was = place_before[row, masked.argmin(1)][lost]
+    print(f"k={k:5}  place of the old nearest: median {np.median(place):.0f}, 5% beyond {np.quantile(place, 0.95):.0f};"
+          f"  where it lost, the new nearest was before in the first 5: {np.mean(was <= 5):.2f}, first 10: {np.mean(was <= 10):.2f},"
+          f" beyond 500: {np.mean(was > 500):.2f}, median place {np.median(was):.0f}")
+
+print("\n== Cosines after the projection, and the shift that all distances of a section share")
+before = 1 - true[pairs] ** 2 / 2
+print(f"cosine of a typical pair (median) {np.median(before):.3f}")
+for k in (50, 200, 1000):
+    y = unit(long[:, :k])
+    after = (y @ y.T)[pairs]
+    lengths = np.linalg.norm(long[:, :k], axis=1) / math.sqrt(k)
+    middle = np.array([np.median(np.delete(short[k][i], i)) for i in range(n)])
+    print(f"k={k:5}  sd of the error of the cosine {np.std(after - before):.4f}, 1/sqrt(k) = {1 / math.sqrt(k):.4f};"
+          f"  correlation of a section's own length after with its median distance after: {np.corrcoef(lengths, middle)[0, 1]:.3f}")
 
 k = numbers_needed(n, 0.1, 0.05)
 worst = [np.abs(distances(project(x.astype(np.float64), k, np.random.default_rng(100 + s)))[pairs] / t - 1).max() for s in range(10)]

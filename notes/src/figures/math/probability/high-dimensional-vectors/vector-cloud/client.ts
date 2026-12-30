@@ -13,7 +13,7 @@ define("pb-vector-cloud", (root) => {
   const draw = () => {
     const d = SIZES[Number(slider.value)];
     const c = cloud(d);
-    const w = words(c);
+    const w = words(c, d);
     c.dots.forEach((p, i) => {
       const [x, y] = at(p);
       dots[i].setAttribute("cx", x);
@@ -23,6 +23,7 @@ define("pb-vector-cloud", (root) => {
     part(live, "size").textContent = count(d);
     part(live, "angles").textContent = w.angles;
     part(live, "lengths").textContent = w.lengths;
+    part(live, "shares").textContent = w.shares;
     slider.setAttribute("aria-valuetext", `${d} dimensions, 95% of angles ${w.angles}`);
   };
 

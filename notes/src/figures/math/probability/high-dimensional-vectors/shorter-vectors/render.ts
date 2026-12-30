@@ -1,7 +1,7 @@
 import { count, esc } from "#lib/format.ts";
 import { BINS, DATA, place, type Near, type Query } from "./model.ts";
 
-export const START = { query: 1, k: 0 };
+export const START = { query: 0, k: 0 };
 /** One scale of heights for all sections and all k. The lower drawing has 0.56 of the height of the upper one. */
 const TALLEST = Math.max(...DATA.queries.flatMap((q) => q.before));
 export const LOWER = 0.56;
@@ -24,7 +24,7 @@ export const rows = (q: Query, k: number): string =>
   q.near
     .map(
       (n: Near, i) =>
-        `<tr${i ? "" : ` class="sv-first"`}><td>${ordinal(i + 1)}</td><td>${esc(title(n.name))}</td><td><b>${ordinal(n.rank[k])}</b></td></tr>`,
+        `<tr${i ? "" : ` class="sv-first"`}><td>${ordinal(i + 1)}<small>${n.before.toFixed(3)}</small></td><td>${esc(title(n.name))}</td><td><b>${ordinal(n.rank[k])}</b><small>${n.after[k].toFixed(3)}</small></td></tr>`,
     )
     .join("");
 
@@ -53,11 +53,11 @@ export function render(): string {
   return `<div class="sv-controls"><label>Section <select name="query" disabled>${options}</select></label>
 <label>Numbers kept <input type="range" name="k" min="0" max="${DATA.ks.length - 1}" step="1" value="${START.k}" aria-valuetext="${k} numbers" disabled> <output name="kept">${count(k)}</output></label></div>
 <div class="sv-stage" role="img" aria-label="Two histograms of the distances to all other sections, with lines that join the places of the five nearest">
-${plot("before", v.before)}<span class="sv-name">Distances with all ${count(DATA.words)} words</span></div>
+${plot("before", v.before)}<span class="sv-name">With all ${count(DATA.words)} words</span></div>
 <div class="sv-lines"><svg viewBox="0 0 680 72" preserveAspectRatio="none" aria-hidden="true">${lines}</svg></div>
-${plot("after", v.after)}<span class="sv-name">Distances with <output name="kept2">${count(k)}</output> numbers</span></div>
+${plot("after", v.after)}<span class="sv-name">With <output name="kept2">${count(k)}</output> numbers</span></div>
 <i class="sv-right" style="left:${right}%"></i><span class="sv-name sv-angle" style="left:${right}%">right angle</span>
-<div class="sv-ticks" aria-hidden="true">${ticks}<span style="left:${right}%">√2</span></div>
+<div class="sv-ticks" aria-hidden="true"><span class="sv-axis">distance</span>${ticks}<span style="left:${right}%">√2</span></div>
 </div>
-<table><thead><tr><th>Before</th><th>The five nearest sections</th><th>After</th></tr></thead><tbody data-part="rows">${rows(q, START.k)}</tbody></table>`;
+<table><thead><tr><th>Before</th><th>The five nearest sections, with their distances</th><th>After</th></tr></thead><tbody data-part="rows">${rows(q, START.k)}</tbody></table>`;
 }

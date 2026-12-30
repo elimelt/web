@@ -48,17 +48,32 @@ for d in (3, 100, 768, 3072):
         assert exact <= bound
         print(f"d={d:5} off {off:2} deg: exact {exact:.3g}, bound {bound:.3g}, ratio {bound / exact:.3g}")
 
-head("How many random directions, all pairs within off degrees of 90 with probability at least 1/2")
-print("largest n with n(n-1)/2 * chance <= 1/2; from the bound: cos^(-d/2)/sqrt(2)")
+head("How many directions fit, every pair within off degrees of 90")
+print("One at a time: a new direction can be added while (those chosen) * chance < 1, so at least 1/chance fit.")
 for d in (100, 768, 3072):
-    row = []
-    for off in (5, 10, 15, 20):
-        p = beyond(d, off)
-        n = 0.5 + math.sqrt(0.25 + 1 / p)
-        row.append(f"{off} deg: {n:.4g} (bound gives {math.cos(rad(off)) ** (-d / 2) / math.sqrt(2):.3g})")
-    print(f"d={d:5}  " + ";  ".join(row))
+    print(f"d={d:5}  " + ";  ".join(f"{off} deg: {1 / beyond(d, off):.4g} (from the bound cos^(-d)/2: {math.cos(rad(off)) ** -d / 2:.3g})"
+                                    for off in (5, 10, 15)))
+print(f"in the bound, the number doubles every {math.log(2) / -math.log(math.cos(rad(10))):.1f} dimensions at 10 deg;"
+      f" it passes the number of dimensions itself at d = "
+      + ", ".join(f"{next(d for d in range(2, 5000) if 1 / beyond(d, off) > d)} for {off} deg" for off in (5, 10, 15)))
+rng = np.random.default_rng(3)
+d, off, tries, kept = 100, 15, 200_000, np.zeros((0, 100))
+for _ in range(tries // 500):
+    v = rng.standard_normal((500, d))
+    v /= np.linalg.norm(v, axis=1)[:, None]
+    for u in v[(np.abs(v @ kept.T) < math.sin(rad(off))).all(1)]:
+        if (np.abs(kept @ u) < math.sin(rad(off))).all():
+            kept = np.vstack([kept, u])
+c = np.abs(kept @ kept.T) - np.eye(len(kept))
+assert c.max() < math.sin(rad(off))
+print(f"simulated: of {tries:,} random directions in {d} dimensions, each kept if within {off} deg of 90 to all kept before: {len(kept)} kept")
+
+head("How many random directions drawn blindly, all pairs good with probability about 1/2")
+print("n with n(n-1)/2 * chance = ln 2, as for birthdays")
+for d in (100, 768, 3072):
+    print(f"d={d:5}  " + ";  ".join(f"{off} deg: {0.5 + math.sqrt(0.25 + 2 * math.log(2) / beyond(d, off)):.4g}" for off in (5, 10, 15)))
 rng = np.random.default_rng(1)
-tries, n, d, off = 400, 887, 768, 10
+tries, n, d, off = 400, 1000, 768, 10
 none = 0
 for _ in range(tries):
     v = rng.standard_normal((n, d), dtype=np.float32)
@@ -67,7 +82,7 @@ for _ in range(tries):
     np.fill_diagonal(c, 0)
     none += c.max() < math.sin(rad(off))
 print(f"simulated: {n} directions in {d} dimensions, {tries} times: no pair beyond {off} deg in {none / tries:.3f}"
-      f" +- {math.sqrt(none / tries * (1 - none / tries) / tries):.3f}; exp(-1/2) = {math.exp(-0.5):.3f}")
+      f" +- {math.sqrt(none / tries * (1 - none / tries) / tries):.3f}; exp(-pairs * chance) = {math.exp(-n * (n - 1) / 2 * beyond(d, off)):.3f}")
 
 head("The length of a normal vector")
 for d in (1, 2, 3, 10, 100, 768, 12161):
@@ -89,6 +104,10 @@ p = rng.uniform(-1, 1, (20000, 768))
 length = np.linalg.norm(p, axis=1)
 print(f"cube [-1,1]^768: length of a uniform point: sqrt(d/3) = {math.sqrt(256):.1f}, sd by the rule sqrt(1/15) = {math.sqrt(1 / 15):.4f},"
       f" simulated mean {length.mean():.3f} sd {length.std():.4f}; corner {math.sqrt(768):.2f}")
+arrow = rng.standard_normal((20000, 768))
+arrow *= (rng.random(20000) ** (1 / 768) / np.linalg.norm(arrow, axis=1))[:, None]
+print(f"ball of radius 1 in 768 dimensions: 95% of points have a coordinate along a fixed arrow within {np.quantile(np.abs(arrow[:, 0]), 0.95):.4f} of 0"
+      f" and 95% are farther than {np.quantile(np.linalg.norm(arrow, axis=1), 0.05):.4f} from the centre")
 u = rng.standard_normal((200000, 5))
 u *= (rng.random(200000) ** (1 / 5) / np.linalg.norm(u, axis=1))[:, None]
 print("point in a 5-ball as direction times U^(1/5): share with length under 0.8:", np.mean(np.linalg.norm(u, axis=1) < 0.8), "should be", 0.8**5)
@@ -107,10 +126,10 @@ for e in np.linspace(0.001, 0.999, 999):
 print("(c - 1 - ln c)/2 >= e^2 - e^3/3 at c = (1 +- e)^2 for 999 values of e from 0.001 to 0.999")
 
 head("How many numbers a projection needs")
-for n in (2228, 10**6, 10**9):
+for n in (2229, 10**6, 10**9):
     print(f"n={n:,}: error 10%, risk 5%: k={numbers_needed(n, 0.1, 0.05)};  error 5%: {numbers_needed(n, 0.05, 0.05)};"
           f"  error 20%: {numbers_needed(n, 0.2, 0.05)}")
-n = 2228
+n = 2229
 pairs = n * (n - 1) / 2
 k = 1
 both = lambda k: pairs * (stats.chi2.sf(1.21 * k, k) + stats.chi2.cdf(0.81 * k, k))

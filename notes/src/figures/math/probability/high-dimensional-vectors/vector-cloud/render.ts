@@ -17,16 +17,18 @@ export function wedge(off: number): string {
   return `M${W / 2} ${H}L${(W / 2 - s).toFixed(1)} ${(H - c).toFixed(1)}A${H} ${H} 0 0 1 ${(W / 2 + s).toFixed(1)} ${(H - c).toFixed(1)}Z`;
 }
 
-export const words = (c: Cloud): { angles: string; lengths: string } => {
+export const words = (c: Cloud, d: number): { angles: string; lengths: string; shares: string } => {
+  const root = Math.sqrt(d);
   return {
     angles: `${(90 - c.off).toFixed(1)}° to ${(90 + c.off).toFixed(1)}°`,
-    lengths: `${c.short.toFixed(2)} to ${c.long.toFixed(2)}`,
+    lengths: `${(c.short * root).toFixed(1)} to ${(c.long * root).toFixed(1)}`,
+    shares: `${c.short.toFixed(2)} to ${c.long.toFixed(2)}`,
   };
 };
 
 function panel(d: number, live: boolean): string {
   const c = cloud(d);
-  const w = words(c);
+  const w = words(c, d);
   const dots = c.dots
     .map((p) => {
       const [x, y] = at(p);
@@ -46,7 +48,7 @@ function panel(d: number, live: boolean): string {
 <text x="${W}" y="${H + 20}" text-anchor="end">0°</text><text x="0" y="${H + 20}">180°</text>
 <text x="${W / 2 + UNIT}" y="${H + 20}" text-anchor="middle">√d</text>
 </svg>
-<p class="vc-read">95% of angles: <output name="angles">${w.angles}</output><br>95% of lengths: <output name="lengths">${w.lengths}</output> × √d</p>
+<p class="vc-read">95% of angles (shaded): <output name="angles">${w.angles}</output><br>95% of lengths: <output name="lengths">${w.lengths}</output><br>in units of √d: <output name="shares">${w.shares}</output></p>
 </div>`;
 }
 

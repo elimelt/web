@@ -32,8 +32,8 @@ test("every dot is in the drawing, and near its share is in the 95% ranges", () 
 });
 
 test("the words beside the finished figure", () => {
-  assert.deepEqual(words(cloud(768)), { angles: "85.9° to 94.1°", lengths: "0.95 to 1.05" });
-  assert.deepEqual(words(cloud(3)), { angles: "18.2° to 161.8°", lengths: "0.27 to 1.77" });
+  assert.deepEqual(words(cloud(768), 768), { angles: "85.9° to 94.1°", lengths: "26.3 to 29.1", shares: "0.95 to 1.05" });
+  assert.deepEqual(words(cloud(3), 3), { angles: "18.2° to 161.8°", lengths: "0.5 to 3.1", shares: "0.27 to 1.77" });
   assert.equal(render().match(/<circle/g)!.length, 2 * DOTS);
   assert.doesNotMatch(render(), /NaN|undefined/);
 });
