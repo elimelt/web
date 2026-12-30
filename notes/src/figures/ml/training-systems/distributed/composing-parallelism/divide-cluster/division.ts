@@ -21,7 +21,7 @@ export type Factor = keyof Factors;
 export const MOST: Factors = { t: 32, c: 128, p: 32 };
 
 /** The division Llama 3 used at 8,192 tokens, and the one it used at 131,072. */
-export const START: Factors = { t: 8, c: 1, p: 16 };
+export const SHORT: Factors = { t: 8, c: 1, p: 16 };
 export const LLAMA: Factors = { t: 8, c: 16, p: 16 };
 
 export interface Division extends Factors {
