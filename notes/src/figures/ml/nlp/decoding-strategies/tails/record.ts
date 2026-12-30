@@ -3,7 +3,7 @@
 import { model } from "#lib/tiny-llama.node.ts";
 import { piece, reshape, softmax } from "../story/model.ts";
 
-const out = ["Once upon a", "Tom was very"].map((text) => {
+const out = ["From that day", "Tom was very"].map((text) => {
   const { logits } = model.run(model.encode(text));
   const p = softmax(logits);
   const order = Array.from(p.keys()).sort((a, b) => p[b] - p[a]);

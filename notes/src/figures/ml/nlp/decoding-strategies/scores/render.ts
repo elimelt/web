@@ -24,6 +24,12 @@ export const [pilot, billboards] = cases as unknown as (Record<string, Text> & {
 export const sum = (l: number[]): number => l.reduce((a, b) => a + b, 0);
 export const minus = (x: number, d = 1): string => (x < 0 ? "−" : "") + Math.abs(x).toFixed(d);
 
+/** The beginning of a text, with the word at which it leaves the other one marked. */
+function start(label: string, kind: string, lang: string, text: string, fork: string): string {
+  const words = text.split(" ").slice(0, 9).map((w) => (w === fork ? `<b>${w}</b>` : w));
+  return `<p class="sc-start" data-kind="${kind}"><small>${label}</small> <span lang="${lang}">${words.join(" ")} …</span></p>`;
+}
+
 /** Lines over the number of tokens, drawn as steps' ends joined; labels are HTML so that they keep their size. */
 export function chart(lines: Line[], high: number, low: number, wide: number, step: number, aria: string): string {
   const x = (n: number) => ((100 * n) / wide).toFixed(2);
@@ -64,5 +70,6 @@ export function copyHtml(): string {
     { kind: "", label: "German", logp: billboards.full.logp },
     { kind: "english", label: "English copy", logp: billboards.copy.logp, note: [6, "<i>has</i> instead of <i>hat</i>"] as [number, string] },
   ];
-  return `<p class="sc-title">Total score as each token is added</p>${chart(lines, 0, -16, 70, 4, "Two falling lines. The English copy drops five points at has, stays nearly level after it and ends at −11.8, above the German translation at −13.5.")}`;
+  const texts = start("German", "", "de", billboards.full.text!, "hat") + start("English copy", "english", "en", billboards.copy.text!, "has");
+  return `${texts}<p class="sc-title">Total score as each token is added</p>${chart(lines, 0, -16, 70, 4, "Two falling lines. The English copy drops five points at has, stays nearly level after it and ends at −11.8, above the German translation at −13.5.")}`;
 }

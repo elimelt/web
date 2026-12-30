@@ -67,3 +67,33 @@ test("a run counts as said before from its second time on", () => {
   assert.deepEqual(repeats([1, 2, 3, 1, 2, 3]).map(Number), [0, 0, 0, 0, 0, 0]);
   assert.deepEqual(repeats([5, 5, 5, 5, 5]).map(Number), [0, 1, 1, 1, 1]);
 });
+
+test("the stories the text quotes are the ones its links write", () => {
+  const told = (temperature: number, topP: number) => [...write(model, START.prompt, { temperature, topP }, 1, MOST)].map((s) => piece(model, s.token)).join("");
+  assert.ok(told(1, 1).startsWith(", a big, original cat named Sammy. Sammy was a small dog who loved to play with."));
+  assert.ok(told(0.5, 1).includes("Mommy gave her a point of points"));
+  assert.ok(told(1, 0.9).startsWith(', "Hi, I is an old bunny.'));
+});
+
+test("the penalty, not the model, turns Lily into Timmy", () => {
+  const opening = "Once upon a time, there was a little girl named Lily.";
+  const knobs = { temperature: 0, penalty: 1.2 };
+  const pieces = [...write(model, opening, knobs, 1, MOST)].map((s) => piece(model, s.token));
+  const story = pieces.join("");
+  const before = opening + story.slice(0, story.indexOf("Timmy, you need to be my tummy for dinner!"));
+  assert.ok(before.endsWith('Lily\'s mom said, "'));
+  const written = model.encode(before);
+  const { logits, kv } = model.run(written);
+  // Letters are in the vocabulary twice, as text and as bytes: take the one the model uses.
+  const at = (p: Float64Array, s: string) => Array.from(p.keys()).filter((i) => piece(model, i) === s).sort((a, b) => p[b] - p[a])[0];
+  const plain = softmax(logits);
+  const cut = reshape(logits, { temperature: 1, penalty: 1.2 }, written);
+  const [L, T] = [at(plain, "L"), at(plain, "T")];
+  assert.equal(plain.indexOf(Math.max(...plain)), L);
+  assert.equal(Math.round(100 * plain[L]), 50);
+  assert.equal(Math.round(100 * cut[L]), 7);
+  assert.equal(cut.indexOf(Math.max(...cut)), T);
+  // And after that L, the rest of the name is the first choice too.
+  const next = softmax(model.run([L], kv).logits);
+  assert.equal(next.indexOf(Math.max(...next)), at(next, "ily"));
+});

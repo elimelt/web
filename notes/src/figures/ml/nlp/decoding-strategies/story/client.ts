@@ -69,6 +69,7 @@ define("decoding-story", (root) => {
       const [t, p, ...words] = state.split(" ");
       heat.value = t;
       mass.value = p;
+      seed = 1; // the text quotes these stories
       if (words.length) prompt.value = words.join(" ");
       tell();
     },

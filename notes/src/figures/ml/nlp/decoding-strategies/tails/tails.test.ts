@@ -17,3 +17,13 @@ test("the recorded distributions are the model's, and so are the cuts", () => {
     assert.ok(Math.abs(t.ten - p.slice(0, 10).reduce((a, b) => a + b)) < 1e-9);
   }
 });
+
+test("what the text says of the two cuts", () => {
+  const [day, very] = tails;
+  assert.equal(day.kept, 2);
+  assert.deepEqual(day.pieces.slice(0, 2), [" on", ","]);
+  for (const w of [" there", " with", " was"]) assert.ok(day.pieces.slice(2, 10).includes(w));
+  const two = day.p[0] + day.p[1];
+  assert.equal(Math.round((100 * (day.ten - two)) / day.ten), 6);
+  assert.equal(Math.round(100 * (1 - very.ten)), 39);
+});

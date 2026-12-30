@@ -54,6 +54,7 @@ for name, by in rows.items():
         return [round(scale * a[:, i].sum() / a[:, j].sum(), 1), *np.round(np.percentile(s, [2.5, 97.5]), 1).tolist()]
 
     out[name] = {"stories": len(a), "tokens": int(a[:, 1].sum()), "said_before": share(0, 1, 100), "loops": round(100 * a[:, 2].mean(), 1),
+                 "said_before_without_loops": round(100 * a[a[:, 2] == 0, 0].sum() / a[a[:, 2] == 0, 1].sum(), 2),
                  "no_word": share(3, 4, 100), "logp": round(float(a[:, 5].mean()), 2)}
 if again:
     p = np.array(list(again.values()))

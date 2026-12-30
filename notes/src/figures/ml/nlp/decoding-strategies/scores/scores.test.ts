@@ -30,5 +30,8 @@ test("what the text says of places in the beam", () => {
   // Greedy's own text falls to third place once, so that a beam of 2 drops it.
   assert.equal(pilot.full.place![15], 3);
   assert.equal(billboards.copy.place!.at(-1), 1);
+  // By token, the copy is only just ahead.
+  close(sum(billboards.copy.logp) / billboards.copy.logp.length, -0.296, 5e-4);
+  close(sum(billboards.full.logp) / billboards.full.logp.length, -0.3, 5e-4);
   close(Math.exp(sum(pilot.cut.logp) - sum(pilot.full.logp)), 8.3, 0.1);
 });
