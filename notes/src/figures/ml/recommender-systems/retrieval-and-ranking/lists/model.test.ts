@@ -38,6 +38,6 @@ test("the averages are the recorded faiss runs", () => {
   STEPS.forEach((p, i) => {
     const kept = mean((r) => r.heldout_hit[p][100]) / mean((r) => r.heldout_hit[100][100]);
     const recall = mean((r) => r.recall_vs_exact[p][100]);
-    assert.match(average(i), new RegExp(`: ${Math.round(recall * 100)}% of the best 100 found, ${Math.round(kept * 100)}% `));
+    assert.match(average(i), new RegExp(` ${Math.round(recall * 100)}% of the best 100 are found.* ${Math.round(kept * 100)}% `));
   });
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import data from "./quota.json" with { type: "json" };
-import { GUESSES, render } from "./render.ts";
+import { render } from "./render.ts";
 
 test("the curves are the averages of the three runs", () => {
   const runs = [0, 1, 2].map((s) =>
@@ -16,7 +16,6 @@ test("the curves are the averages of the three runs", () => {
     });
 });
 
-test("one of the guesses is right, and the words match the curve", () => {
-  assert.ok(GUESSES.includes(Math.round(data.recent[1] * 100)));
-  assert.match(render(), new RegExp(`from ${Math.round(data.recent[0] * 100)} to ${Math.round(data.recent[3] * 100)}\\.`));
+test("the words match the curve", () => {
+  assert.match(render(), new RegExp(`from ${Math.round(data.recent[0] * 100)}% to ${Math.round(data.recent[1] * 100)}% with ten places`));
 });
