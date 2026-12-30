@@ -55,11 +55,11 @@ test("what is known follows the order of the reads", () => {
 
 test("remarks", () => {
   assert.match(text(remark([0, 1, 34, 3, 34, 8, 34, 9, 34, 87])), /in 10 reads\. Block 34 was read four times/);
-  assert.match(text(remark([0, 1, 34, 3, 8, 9, 87])), /in 7 reads\. You kept block 34/);
+  assert.match(text(remark([0, 1, 34, 3, 8, 9, 87])), /in 7 reads\. Block 34 was kept/);
   assert.match(text(remark([0, 1, 34, 3, 12])), /^12 is the number of an inode/);
-  assert.match(text(remark([0, 87])), /nothing you have read/);
+  assert.match(text(remark([0, 87])), /the blocks read so far do not lead here/);
   assert.equal(text(remark([0, 1, 34, 3])), "");
-  assert.match(text(remark([0, 3])), /^Nothing you have read so far leads to that block from the root\. Block 1 says/);
+  assert.match(text(remark([0, 3])), /^The blocks read so far do not lead to this block from the root\. Block 1 gives/);
   assert.match(text(remark([0, 1, 34, 3, 200])), /doesn’t need .* inode 12/);
 });
 

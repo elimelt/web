@@ -52,15 +52,15 @@ function panel(title: string, f: (r: number, n: number) => number, axis: string,
 
 export function render(): string {
   const key = COUNTS.map((n, i) => `<span><i class="me-${NAMES[i]}"></i>${n}</span>`).join("");
-  return `<p class="me-key">Observations, each time four times as many:<br>${key}<br>Every curve is drawn with its top at the same height.</p><div class="me-pair">${panel(
+  return `<p class="me-key">Number of observations:<br>${key}<br>Every curve is scaled to the same height.</p><div class="me-pair">${panel(
     "A crash rate, from the days between crashes",
     hill,
     "rate, as a multiple of the estimate",
-    "Likelihood of a crash rate: a rounded hill about the estimate, half as wide with four times the crashes",
+    "Likelihood of a crash rate: a smooth curve with its maximum at the estimate, half as wide with four times as many crashes",
   )}${panel(
     "A total number of orders, from order numbers",
     cliff,
     "total, as a multiple of the largest number seen",
-    "Likelihood of a total: zero below the largest number seen, highest at it, then falling, a quarter as wide with four times the numbers",
+    "Likelihood of a total: zero below the largest number seen, highest at it, then falling, a quarter as wide with four times as many numbers",
   )}</div>`;
 }

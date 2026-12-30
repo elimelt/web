@@ -25,9 +25,9 @@ function panel(by: "start" | "end", title: string, says: string): string {
 }
 
 export function render(): string {
-  return `<div class="gm-panels" role="img" aria-label="The same four jobs handed out in two orders. Sorted by end they take three machines, sorted by start two.">${panel(
+  return `<div class="gm-panels" role="img" aria-label="The same four jobs assigned in two orders. Sorted by finish they take three machines, sorted by start two.">${panel(
     "end",
-    "Ends first: three machines",
-    "C comes last. B is running when C starts, and D, which starts later, already has its place on machine 1.",
-  )}${panel("start", "Starts first: two machines", "C comes before D now. Only jobs that start no later have been placed, and machine 1 is free again.")}</div>`;
+    "Sorted by finish: three machines",
+    "C comes last. B is running when C starts, and D, which starts later, is already on machine 1.",
+  )}${panel("start", "Sorted by start: two machines", "C comes before D, and machine 1 is free when C starts.")}</div>`;
 }

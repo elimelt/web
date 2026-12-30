@@ -60,8 +60,8 @@ const RV = "(?:--)?(?:resource[\\s_-]?version|resourcevers\\w*|revision|rev|rv|r
 
 export function parse(line: string, known: { names: string[]; fields: string[] }): Parsed {
   const fixes: string[] = [];
-  let rest = ` ${line.trim().toLowerCase().replace(/[‘’“”"'`,;{}]/g, " ")} `.replace(/resourceversionmatch\s*=\s*\w+/g, " ").replace(/\smira\s*:/, " mira ");
-  if (!rest.trim()) return { error: "Nothing to send yet.", suggest: [] };
+  let rest = ` ${line.trim().toLowerCase().replace(/[‘’“”"'`,;{}]/g, " ")} `.replace(/resourceversionmatch\s*=\s*\w+/g, " ").replace(/\s(?:mira|client b)\s*:|\sclient b(?=\s)/, " mira ");
+  if (!rest.trim()) return { error: "The line is empty.", suggest: [] };
 
   let rv: number | null | undefined;
   const none = new RegExp(`\\s(?:(?:no|without|drop)\\s+${RV}|${RV}\\s*[=:]?\\s*(?:none|no|null|unset|nil|-)|${RV}\\s*=)(?=\\s)`);
@@ -92,7 +92,7 @@ export function parse(line: string, known: { names: string[]; fields: string[] }
   });
   const broken = /([\w.-]*)\s*=\s*(\S*)/.exec(rest);
   const named = Object.keys(set).find((k) => known.names.includes(k));
-  if (named) return { error: `${named} is the ConfigMap. Which of its fields changes?`, suggest: [`put ${named} log=warn`] };
+  if (named) return { error: `${named} is the ConfigMap. Name one of its fields.`, suggest: [`put ${named} log=warn`] };
   if (broken) return { error: `“${broken[0].trim().slice(0, 30)}” needs a word on each side of the =.`, suggest: ["put demo log=warn"] };
 
   const words = rest.split(/\s+/).filter((w) => w && !NOISE.has(w));
@@ -119,7 +119,7 @@ export function parse(line: string, known: { names: string[]; fields: string[] }
     verb = Object.keys(set).length ? "put" : numbers.length || typeof rv === "number" ? "watch" : names.length ? "get" : undefined;
   }
   if (!verb) {
-    return { error: `“${line.trim().slice(0, 30)}” isn’t a request. The console knows get, put, patch, post, delete, list, watch, wait and flood.`, suggest: ["get demo", "list", "watch rv=227"] };
+    return { error: `“${line.trim().slice(0, 30)}” isn’t a request. The console accepts get, put, patch, post, delete, list, watch, wait and flood.`, suggest: ["get demo", "list", "watch rv=227"] };
   }
 
   const amount = (dflt: number, max: number): number => {
@@ -133,7 +133,7 @@ export function parse(line: string, known: { names: string[]; fields: string[] }
   }
   if (verb === "flood") return { request: { verb, count: amount(151, LIMITS.flood) }, fixes };
   if (verb === "mira") {
-    if (!Object.keys(set).length) return { error: "What does Mira change?", suggest: ["mira limit=50"] };
+    if (!Object.keys(set).length) return { error: "Name the field that client B changes.", suggest: ["mira limit=50"] };
     return { request: { verb, set }, fixes };
   }
   if (verb === "get" && !names.length && rest.includes("configmaps")) verb = "list";
@@ -157,7 +157,7 @@ export function parse(line: string, known: { names: string[]; fields: string[] }
     name = name.replace(/[^a-z0-9-]/g, "").slice(0, 20) || "demo";
   }
   if (verb === "get" || verb === "delete") return { request: { verb, name }, fixes };
-  if (verb === "patch" && !Object.keys(set).length) return { error: "A patch names what changes.", suggest: [`patch ${name} log=warn`] };
+  if (verb === "patch" && !Object.keys(set).length) return { error: "A patch needs at least one field.", suggest: [`patch ${name} log=warn`] };
   if (rv === undefined && numbers.length) rv = Number.parseInt(numbers[0], 10);
   return { request: { verb, name, set, ...(rv === undefined ? {} : { rv }) }, fixes };
 }

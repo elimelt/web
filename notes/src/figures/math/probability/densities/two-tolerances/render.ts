@@ -44,5 +44,5 @@ export const drawn = pairs.filter(([x, y]) => x < MAX && y < MAX).length;
 
 export function render(): string {
   return `<div class="tt-row" role="img" aria-label="Pairs of random waits. A strip along the diagonal picks the pairs that differ by less than a fixed time, and most of these are short waits, 0.5 seconds on average as the strip gets thinner. A wedge from the corner picks the pairs that differ by less than a fixed percentage, and these average 1 second as the wedge gets thinner.">${SIDES.map(panel).join("")}</div>
-<p class="tt-note">Above: ${drawn.toLocaleString("en-US")} random pairs, with the <span class="tt-one">equal</span> <span class="tt-two">ones</span> in color at a tolerance of ${TOLERANCE} s or ${TOLERANCE * 100}%. Below: density of the first wait among the equal pairs in the limit, as the tolerance shrinks to nothing, and its average.</p>`;
+<p class="tt-note">Above: ${drawn.toLocaleString("en-US")} random pairs, with the <span class="tt-one">equal</span> <span class="tt-two">ones</span> in color at a tolerance of ${TOLERANCE} s or ${TOLERANCE * 100}%. Below: density of the first wait among the equal pairs in the limit, as the tolerance shrinks to 0, and its mean.</p>`;
 }

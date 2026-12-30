@@ -101,7 +101,7 @@ export function view(n: number): View {
   if (n === num(block(1), 4)) return bitmap(b, "inodes");
   if (n === TABLE) return table(b, 1);
   if (n === TABLE + 1) return { title: "the rest of the inode table", rows: [{ at: 0, hex: bytes(b, 0, 8), marks: [], more: "…", says: ["inodes 17 to 32: none in use"] }] };
-  if (b[0] === 0x7a) return { title: "part of some large file", rows: [{ at: 0, hex: bytes(b, 0, 8), marks: [], more: "…", says: ["zzzzzzzz… and nothing else"] }] };
+  if (b[0] === 0x7a) return { title: "part of some large file", rows: [{ at: 0, hex: bytes(b, 0, 8), marks: [], more: "…", says: ["only the letter z"] }] };
   if (n === STEPS.at(-1)!.block) {
     const end = b.indexOf(10) + 1;
     return { title: "a file’s contents", rows: [{ at: 0, hex: bytes(b, 0, 16), marks: [], more: "…", says: [String.fromCharCode(...b.subarray(0, end - 1))], key: true }] };
@@ -149,22 +149,22 @@ export function remark(reads: number[]): Words {
   if (k.found && last === end.block) {
     const kept = !reads.some((n, i) => reads.indexOf(n) < i);
     const table = reads.filter((n) => n === TABLE).length;
-    if (reads.length === FEWEST_KEPT && kept) return [`Found, in ${FEWEST_KEPT} reads. You kept block ${TABLE} in your head instead of reading it again.`];
+    if (reads.length === FEWEST_KEPT && kept) return [`Found, in ${FEWEST_KEPT} reads. Block ${TABLE} was kept in memory after its first read.`];
     if (reads.length === FEWEST && new Set(reads).size === FEWEST_KEPT) return [`Found, in ${FEWEST} reads. Block ${TABLE} was read ${TIMES[table] ?? `${table} times`}.`];
-    return [`Found, in ${reads.length} reads. ${FEWEST} are enough if you keep nothing between them, and ${FEWEST_KEPT} if you remember the inode table.`];
+    return [`Found, in ${reads.length} reads. ${FEWEST} are enough if nothing is kept between them, and ${FEWEST_KEPT} if the inode table is kept.`];
   }
-  if (last === end.block) return ["That is the line, but nothing you have read so far leads here from the root."];
-  if (reads.length === 1) return ["Block 1 comes next. It says where things are."];
+  if (last === end.block) return ["This is the line of notes.txt, but the blocks read so far do not lead here from the root."];
+  if (reads.length === 1) return ["Block 1 comes next. It gives the start of the inode table."];
 
   const at = k.inode.lastIndexOf(true);
   const here = STEPS[at];
   const next: Words = !reads.includes(1)
-    ? ["Block 1 says where the inode table starts."]
+    ? ["Block 1 gives the start of the inode table."]
     : k.block[at]
       ? ["The contents of ", { inode: here.inode }, " are in ", { block: here.block }, "."]
-      : ["You are after ", { inode: here.inode }, ", and inodes 1 to 16 are in the first block of the inode table."];
+      : ["The next step needs ", { inode: here.inode }, ". Inodes 1 to 16 are in the first block of the inode table."];
   if (STEPS.some((s, i) => i > 0 && k.inode[i] && s.inode === last)) return [`${last} is the number of an inode, not of a block. `, ...next];
   if (last === 1 || last === TABLE || STEPS.some((s, i) => s.block === last && k.block[i])) return [];
-  if (STEPS.some((s) => s.block === last)) return ["Nothing you have read so far leads to that block from the root. ", ...next];
-  return ["This path doesn’t need that block. ", ...next];
+  if (STEPS.some((s) => s.block === last)) return ["The blocks read so far do not lead to this block from the root. ", ...next];
+  return ["This path doesn’t need this block. ", ...next];
 }

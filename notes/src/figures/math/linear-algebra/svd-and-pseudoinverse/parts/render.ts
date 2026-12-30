@@ -47,8 +47,8 @@ const factor = (x: number): string => {
   return `${(x / 10 ** e).toFixed(1)} × 10${e < 0 ? "⁻" : ""}${digits}`;
 };
 
-/** "57 parts", but "part" for one, to follow "the first" and "the same". */
-export const partsOf = (k: number): string => (k === 1 ? "part" : `${k} parts`);
+/** "57 terms", but "term" for one, to follow "the first" and "the same". */
+export const partsOf = (k: number): string => (k === 1 ? "term" : `${k} terms`);
 
 export interface State { smeared: Picture; undone: Picture; smearedNote: string; undoneNote: string; sigma: string; inverse: string; tone: string; place: string; zone: string }
 
@@ -59,11 +59,11 @@ export function state(k: number): State {
   return {
     smeared,
     undone,
-    smearedNote: k === N ? "The whole smear" : `No pixel more than ${atMost(gap)} grey levels from the whole smear`,
-    undoneNote: `Typically ${level(rms(undone, PHOTO))} grey levels from the photo`,
+    smearedNote: k === N ? "The full blur" : `No pixel more than ${atMost(gap)} grey levels from the full blur`,
+    undoneNote: `${level(rms(undone, PHOTO))} grey levels from the photo (RMS)`,
     sigma: factor(SIGMA[k - 1]),
     inverse: factor(1 / SIGMA[k - 1]),
-    tone: `${k} of ${N} parts`,
+    tone: `${k} of ${N} terms`,
     place: `--at:${((100 * (k - 1)) / (N - 1)).toFixed(2)}%;--up:${(y(1 / SIGMA[k - 1]) / 1.8).toFixed(2)}%;--down:${(y(SIGMA[k - 1]) / 1.8).toFixed(2)}%`,
     zone: k < 0.25 * N ? "early" : k > 0.8 * N ? "late" : "",
   };
@@ -78,18 +78,18 @@ export function render(): string {
   const now = state(START);
   const both = ticks("sp-sigma", (s) => s) + ticks("sp-inverse", (s) => 1 / s);
   return `<div class="sp-pictures">
-<div><p class="sp-head"><b>Smeared</b> by the first <output data-part="k-smeared">${partsOf(START)}</output></p>
-<img data-part="smeared" src="${address(now.smeared)}" width="${N}" height="${N}" alt="A rat behind a keyboard, smeared sideways">
+<div><p class="sp-head"><b>Blurred</b> by the first <output data-part="k-smeared">${partsOf(START)}</output></p>
+<img data-part="smeared" src="${address(now.smeared)}" width="${N}" height="${N}" alt="A rat behind a keyboard, blurred sideways">
 <p class="sp-foot"><output data-part="note-smeared">${now.smearedNote}</output></p></div>
-<div><p class="sp-head"><b>The saved smear undone</b> by the same <output data-part="k-undone">${partsOf(START)}</output></p>
-<img data-part="undone" src="${address(now.undone)}" width="${N}" height="${N}" alt="The smeared picture after undoing: the keys of the keyboard are separate again">
+<div><p class="sp-head"><b>Blur removed</b> by the same <output data-part="k-undone">${partsOf(START)}</output></p>
+<img data-part="undone" src="${address(now.undone)}" width="${N}" height="${N}" alt="The blurred picture after inversion: the keys of the keyboard are separate again">
 <p class="sp-foot"><output data-part="note-undone">${now.undoneNote}</output></p></div>
 </div>
 <div class="sp-below">
-<div class="sp-photo"><img src="${address(PHOTO)}" width="${N}" height="${N}" alt="The photo before smearing"><p class="sp-foot">The photo</p></div>
+<div class="sp-photo"><img src="${address(PHOTO)}" width="${N}" height="${N}" alt="The photo before blurring"><p class="sp-foot">The photo</p></div>
 <div class="sp-scale" data-zone="" style="${now.place}">
-<label><span>Parts kept <output data-part="k">${START}</output> of ${N}</span><input type="range" name="keep" min="1" max="${N}" step="1" value="${START}" aria-valuetext="${now.tone}" disabled></label>
-<div class="sp-plot" role="img" aria-label="Sigma falls from 1 at the first part to 6 billionths at the last, and 1 over sigma rises from 1 to 180 million">
+<label><span>Terms kept <output data-part="k">${START}</output> of ${N}</span><input type="range" name="keep" min="1" max="${N}" step="1" value="${START}" aria-valuetext="${now.tone}" disabled></label>
+<div class="sp-plot" role="img" aria-label="Sigma falls from 1 at the first term to 6 billionths at the last, and 1 over sigma rises from 1 to 180 million">
 <svg viewBox="0 0 ${N - 1} 180" preserveAspectRatio="none" aria-hidden="true"><path class="sp-one" d="M0 90H${N - 1}"/><g class="sp-all">${both}</g><svg class="sp-kept" data-part="kept" x="-.5" y="0" width="${START}" height="180" viewBox="-.5 0 ${START} 180" preserveAspectRatio="none">${both}</svg></svg>
 <p class="sp-name sp-inverse">on the right, times 1/σ</p>
 <p class="sp-name sp-sigma">on the left, times σ</p>

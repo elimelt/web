@@ -42,11 +42,12 @@ test("the power curve never sags below its chords, and the staircase does", () =
 });
 
 test("the drawing says what the text claims", () => {
-  assert.match(reading("power", parse("power", "1.05")), /buy 1\.00 unit,.*1\.612 high, exactly/);
-  assert.match(reading("power", parse("power", "0.6")), /buy 3\.00 units.*1\.952 high/);
-  assert.match(reading("jobs", parse("jobs", "8.33")), /three corners.*8\.33 high, 3\.33 above/);
-  assert.match(reading("jobs", 6), /both jobs.*8\.80 high/);
-  assert.match(reading("jobs", PRICES.jobs.start), /no job.*11\.00 high, 6\.00 above/);
+  assert.match(reading("power", parse("power", "1.05")), /with 1\.00 unit .*bound is 1\.612, equal/);
+  assert.match(reading("power", parse("power", "0.6")), /with 3\.00 units.*bound is 1\.952/);
+  assert.match(reading("jobs", parse("jobs", "8.33")), /three corners.*bound is 8\.33, 3\.33 above/);
+  assert.match(reading("jobs", 6), /both jobs.*bound is 8\.80/);
+  assert.match(reading("jobs", 11), /no job.*bound is 11\.00, 6\.00 above/);
+  assert.match(reading("jobs", PRICES.jobs.start), /bound is 8\.33, 3\.33 above/);
   for (const of of kinds) {
     assert.doesNotMatch(render(of), /NaN|undefined|Infinity/);
     for (const price of steps(PRICES[of].min, PRICES[of].max)) assert.doesNotMatch(moving(of, price), /NaN|undefined|Infinity/);

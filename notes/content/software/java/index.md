@@ -4,34 +4,17 @@ category: Software Engineering
 date: 2026-12-07
 updated: 2026-12-22
 status: evergreen
-description: "Four questions about Java, each answered by one of the notes: collections and records, streams and lambdas, garbage collection, and a benchmark on the JVM."
+description: "Notes on Java collections and records, streams and lambdas, and garbage collection, a state pattern benchmark on the JVM, and two Spring Boot reference pages."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Answer these before you open anything. The one you're least sure of is where to start.
+These notes cover Java collections, records and streams, and garbage collection in the HotSpot JVM. They can be read in any order.
 
-```java
-record Hand(List<Integer> cards) {}
+- [[software/java/collections-and-records|Collections and records]]: which later changes show through a list view, an unmodifiable list and a copy, and why a `HashSet` can fail to find a record whose component has changed.
+- [[software/java/lambdas-and-streams|Streams and lambdas]]: when the lambdas of a stream run, on which elements and in what order, including the calls that `count()` skips.
+- [[software/java/garbage-collection|Garbage collection]]: why the cost of a copying collection depends on live data only, how to predict the number of collections, and how to choose a heap size and one of the five collectors in JDK 21.
+- [[systems/performance/efficiently-implementing-state-pattern-JVM|State pattern on the JVM]]: an enum field and an `AtomicReference`, timed in a benchmark that can't rank them, and what a valid benchmark needs.
 
-// set is a HashSet, cards an ArrayList
-set.add(hand);
-hand.cards().add(9);
-set.contains(hand);  // true or false?
-```
-
-[[software/java/collections-and-records|Collections and data types]] explains what `List.of`, `copyOf` and a record each promise never to change, and what they leave open.
-
-```java
-// the list has ten elements
-list.stream().map(f).count();
-```
-
-How many times does `f` run? With [[software/java/lambdas-and-streams|streams and lambdas]] you can say which lambdas run, on which elements and in what order.
-
-A copying collector finds a gigabyte of dead objects. How much longer does it take than if there were none? [[software/java/garbage-collection|Garbage collection]] lets you predict how often a service will stop, and choose a heap size and a collector for it.
-
-A document goes from draft to moderation to published. One thread tells a draft to move on ten million times. How many of those calls change its state? The [[systems/performance/efficiently-implementing-state-pattern-JVM|state pattern on the JVM]] compares an enum field with an `AtomicReference`, and is a lesson in reading your own benchmark.
-
-The notes don't depend on each other. For Spring Boot there are two pages to look things up in: [[reference/cheatsheets/java-spring-boot/running|from an empty folder to a running server]], and [[reference/cheatsheets/java-spring-boot/reference|which annotation does what]].
+Two reference pages cover Spring Boot: [[reference/cheatsheets/java-spring-boot/running|creating and running a server]] and [[reference/cheatsheets/java-spring-boot/reference|annotations]].

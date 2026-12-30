@@ -36,7 +36,7 @@ define("pb-run-tree", (root) => {
     const empty = sets().findIndex((s) => !s.length);
     if (empty >= 0) input.checked = true;
     draw();
-    if (empty >= 0) say("verdict", `<b>Step ${empty + 1} needs a place to pick.</b> Tick another one first.`);
+    if (empty >= 0) say("verdict", `<b>Step ${empty + 1} needs at least one place.</b> Tick another before unticking this one.`);
   });
   svg.addEventListener("click", (event) => {
     const order = orderAt(event);

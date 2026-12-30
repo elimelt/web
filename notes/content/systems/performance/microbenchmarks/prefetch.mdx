@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: "One added line, __builtin_prefetch, on a gather a[idx[i]] with more and less work per element, timed on an Emerald Rapids cloud VM. An out-of-order core already fetches ahead until its scheduler is full, so the loop with 16 rounds of work gains 3.7x and the bare sum 1.07x. How far ahead to aim, which cache to aim at, and where the line is wasted."
+description: "When __builtin_prefetch speeds up a gather loop a[idx[i]] on an out-of-order core, with measurements from an Emerald Rapids VM: how many misses the core overlaps by itself, the scheduler limit, prefetch distance, the choice of cache level, and loops that gain nothing."
 sources:
   - title: Original benchmark measurements by Elijah Melton
     type: experiment
@@ -41,54 +41,56 @@ sources:
     type: article
 ---
 
-An out-of-order core is already fetching ahead for you. While one load waits for memory, the core [[hardware/computer-architecture/out-of-order-execution|runs on]] through the loop and starts the next load, and the one after, until its room for waiting instructions is full. What a prefetch can add is mostly the loads beyond that point.
+A software prefetch speeds up a loop mainly when the core can't reach the loop's next loads by itself. While one load waits for memory, an out-of-order core [[hardware/computer-architecture/out-of-order-execution|continues through the loop]] and issues later loads, until it has no space left for waiting instructions.
 
-## One more line
+On the virtual machine (VM) measured here, a prefetch into the L1 cache made a loop of random loads 3.7 times as fast with 16 rounds of arithmetic per element, and 1.07 times as fast with none.
+
+<span id="one-more-line"></span>
+
+## A gather loop with a prefetch
 
 <Listing id="line" file="prefetch-experiments/gather.c" lines="23-31" name="gather.c" />
 
-`idx` holds random positions in a 4 GiB array, so nearly every load from `a` misses the cache, and no [[systems/performance/microbenchmarks/bandwidth#One core runs out of requests|hardware prefetcher]] can guess the next one. The program can: `idx` already says which element it will need `ahead` turns from now.
+`idx` holds random positions in a 4 GiB array, so nearly every load from `a` misses the cache, and no [[systems/performance/microbenchmarks/bandwidth#Outstanding lines limit one core|hardware prefetcher]] can predict the next address. The program can compute it, because `idx[i + ahead]` is the position needed `ahead` iterations later.
 
 `mix` stands for the work on each element: `rounds` rounds of a shift, an xor and a multiplication, starting from the loaded value.
 
-The <Try on="line" do="27">added line</Try> becomes two instructions:
+<Try on="line" do="27">The prefetch</Try> compiles to two instructions:
 
 ```text
 mov        (%rbp,%r8,4), %eax   # idx[i + ahead]
 prefetcht0 (%r9,%rax,8)         # fetch its line
 ```
 
-The second one asks for a cache line and puts nothing in a register. Intel's manual calls it ["merely a hint"](https://www.felixcloutier.com/x86/prefetchh), and a bad address [can't fault](https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html). The first is an ordinary load, though, and it reads past the end of `idx` unless you leave `ahead` spare entries there.
+`prefetcht0` writes no register. Intel's manual calls it ["merely a hint"](https://www.felixcloutier.com/x86/prefetchh), and an invalid address [doesn't fault](https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html). The `mov` is an ordinary load, so `idx` needs `ahead` spare entries at its end.
 
-Now take two versions of this loop. One does no rounds and just adds the elements up. The other does 16 rounds on each. Which of them gains more from the added line?
+<span id="how-far-the-core-gets-by-itself"></span>
 
-## How far the core gets by itself
+## How many misses the core overlaps by itself
 
-The figure stops a model of the core at a moment when it can't go on: 16 rounds, no prefetch. Move the prefetch ahead. Then try the same with 0 rounds.
+Instructions that wait for an operand stay in the core's **scheduler**, which has room for about 98 of them. In each round of `mix`, three instructions wait until the load returns. With the addition at the end, an element of 16 rounds has 49 waiting instructions, so <Try on="core" do="work 16 ahead 0">two elements fill the scheduler</Try>. The core then can't reach the third element's load. The figure shows this state in a model of the core, above the measured times.
 
 <LookAhead id="core" />
 
-On a cloud VM with an Emerald Rapids Xeon, the loop with 16 rounds drops from 97 ns per element to 26. The bare sum goes from 12.4 to 11.6 at best, and those two sets of runs overlap.
+The times come from a cloud VM with an Emerald Rapids Xeon. At 16 rounds, a prefetch <Try on="core" do="work 16 ahead 16">16 elements ahead</Try> reduces the time per element from 97 ns to 26. No instruction waits for the result of a prefetch, so it holds no scheduler entry once the request is out. By the time the core reaches that element, its line has arrived or is on its way, so its 49 instructions soon leave the scheduler.
 
-Three instructions of every round have to wait until the load is back. With the addition at the end that makes 49 for an element, and they wait in the core's **scheduler**, which has room for about 98. <Try on="core" do="work 16 ahead 0">Two elements fill it.</Try> The third element's load may be ready to go, but the core never gets that far down the program.
+With no rounds, the loop is a bare sum, and only the addition waits. The core <Try on="core" do="work 0 ahead 0">continues until 16 misses are under way</Try>, the most that its L1 cache can [[systems/performance/microbenchmarks/mlp|track]]. A <Try on="core" do="work 0 ahead 1">prefetch</Try> only requests a line that the core was about to request, and it occupies one of the same 16 entries. The time falls from 12.4 ns to 11.6 at best, with overlapping ranges.
 
-The prefetch doesn't slip past the full scheduler. It stands in a turn that the core has already reached, and asks for a line that is needed <Try on="core" do="work 16 ahead 16">16 turns later</Try>. No instruction waits for it, so it takes up no room once the request is out. When its element's turn comes, the line is there or well on its way, and the 49 instructions soon make room for the next.
+With <Try on="core" do="work 64 ahead 0">64 rounds</Try>, a single element fills the scheduler. A prefetch <Try on="core" do="work 64 ahead 4">4 elements ahead</Try> reduces 268 ns to 88. The arithmetic alone takes 73 ns.
 
-In the bare sum only the addition waits, one instruction per element. The core <Try on="core" do="work 0 ahead 0">runs on until 16 misses are under way</Try>, the most that its L1 cache can [[systems/performance/microbenchmarks/mlp|keep track of]]. A <Try on="core" do="work 0 ahead 1">prefetch</Try> asks for a line that the core was about to ask for anyway, and it takes one of the same 16 places.
+The model shows the same trends but underestimates the times, most of all with a prefetch. At 16 rounds and 16 ahead it gives 9 ns instead of 26. It omits address translation and gives every miss the same latency, but whether that explains the difference wasn't tested.
 
-With <Try on="core" do="work 64 ahead 0">64 rounds</Try>, not even one element fits. A prefetch <Try on="core" do="work 64 ahead 4">4 ahead</Try> brings 268 ns down to 88, and then there is little left to win, because the arithmetic alone takes 73.
+In-order cores gain more, because they can't run past a miss. [Ainsworth and Jones](https://www.cl.cam.ac.uk/~sa614/papers/Software-Prefetching-CGO2017.pdf) had a compiler pass add prefetches to seven programs with loads like this one. The mean speedups were 2.1 and 2.7 on two in-order cores, and 1.3 and 1.1 on two out-of-order cores.
 
-The model gets the order right and the times too low, most of all with a prefetch: at 16 rounds and 16 ahead it says 9 ns, and the VM took 26. It leaves out address translation, and all its misses take equally long. Whether that explains the difference wasn't tested.
+<span id="is-it-really-the-scheduler"></span>
 
-A core that can't run past a miss at all has the most to gain. [Ainsworth and Jones](https://www.cl.cam.ac.uk/~sa614/papers/Software-Prefetching-CGO2017.pdf) had a compiler pass add prefetches to seven programs with loads like this one. On average they ran 2.1 and 2.7 times as fast on two in-order cores, and 1.3 and 1.1 times on two out-of-order ones.
+## Scheduler or reorder buffer
 
-## Is it really the scheduler?
+The **reorder buffer** also limits how far a core can run past a miss, because every instruction stays in it until all earlier ones have finished. It has 512 entries, enough for four elements of 120 instructions.
 
-The usual suspect is the **reorder buffer**, where every instruction stays until all those before it have finished. But its 512 entries would hold four elements of 120 instructions. A model with no other limit needs 35 ns for each, and the VM took 97.
+A second loop separates the two limits. Its rounds start from the loop counter, and the loaded value is added only at the end. The rounds still occupy the reorder buffer behind the load, but they don't wait for it in the scheduler.
 
-To tell the two limits apart, let the rounds start from the loop counter, and add the loaded value only at the end. That is the same work, and even two instructions more. The rounds still sit in the reorder buffer behind the load, but they no longer wait for it in the scheduler. Which loop should be faster, if the reorder buffer is the limit? And if the scheduler is?
-
-Both were timed on a second VM with the same CPU model. A miss wasn't timed there, so the model's rows assume the first VM's 152 ns: look at the gap between the columns more than at the times. In ns per element, at 16 rounds and without a prefetch:
+The table gives ns per element for both loops, at 16 rounds without a prefetch, on a second VM with the same CPU model. The model uses the miss latency of the first VM, 152 ns, which wasn't measured on the second. The ratio between the model's columns is therefore more reliable than its times.
 
 | | Rounds use the loaded value | Rounds use the counter |
 | --- | ---: | ---: |
@@ -97,29 +99,35 @@ Both were timed on a second VM with the same CPU model. A miss wasn't timed ther
 | Model, with the scheduler | 78 | 32 |
 | Model, with registers too | 78 | 52 |
 
-The longer loop is the faster one, by 30%. With the reorder buffer as the only limit it would gain 9%.<Side>The size of the gap is the evidence, and not that there is one. At 64 rounds the reorder buffer alone would put the loops 41% apart, and 36% was measured, so that setting can't tell the two limits apart.</Side> With the scheduler as well, the loop that waits for its load is held back and the other isn't.
+The loop on the counter is 30% faster, and the reorder buffer alone would make it only 9% faster. Adding the scheduler to the model slows only the loop whose rounds wait for the load.
 
-But then the gap should be far wider than it was: 32 ns against the 55 that the second loop took. Something else must hold that loop back.
+The second loop still took 55 ns where the model with the scheduler gives 32, so it must have another limit. That may be the number of **registers**. Every result occupies one until later instructions leave the core, and a related core has [[hardware/computer-architecture/out-of-order-execution|about 250 to spare]].
 
-It may be **registers**. Every result takes one, which comes back only as later instructions leave the core, and a related core has [[hardware/computer-architecture/out-of-order-execution|about 250 to spare]]. That limit makes it 52 in the model. It was added after the 55 had been seen, so it is a guess that fits and not a test.
+This limit brings the model to 52 ns. It was added after the measurement, so the agreement isn't a test of it.
 
-## How far ahead
+<span id="how-far-ahead"></span>
 
-The line should arrive before its turn comes. A miss on the first VM takes 152 ns, and with its data in the L1 cache the loop with 16 rounds takes 11.2 ns per element. One miss lasts as long as 14 elements, so 14 ahead is the first distance to try. That is the [rule of Mowry, Lam and Gupta](https://doi.org/10.1145/143365.143488).
+## Prefetch distance
 
-Each ring marks the distance that the rule gives for one loop. In two of the four, the curve has long gone flat by then. What did the rule get wrong about them?
+The distance has to cover one miss. The [rule of Mowry, Lam and Gupta](https://doi.org/10.1145/143365.143488) divides the miss latency by the time per element when the data is cached. On the first VM a miss takes 152 ns, and the loop with 16 rounds takes 11.2 ns per element from the L1 cache, so the first distance to try is 14.
+
+The rings in the figure mark the rule's distance for each loop. With 16 and 64 rounds the curve flattens near the ring. With 0 and 4 rounds it is flat long before.
 
 <Distances />
 
-The rule counts on a speed that these two loops can't reach. The bare sum takes 0.92 ns per element from the L1 cache, which makes 165 elements to a miss. But with 16 misses under way at most, an element takes at least 152 / 16 = 9.5 ns, so a miss lasts 16 elements at most.
+The loops with 0 and 4 rounds can't reach the speed that the rule assumes. The bare sum takes 0.92 ns per element from the L1 cache, or 165 elements per miss. With at most 16 misses under way, an element takes at least 152 / 16 = 9.5 ns, so a miss lasts 16 elements at most.
 
-Divide instead by the time per element that the loop can really reach: its time on cached data, or a sixteenth of a miss if that is longer. Then time that distance, half of it and double.
+A better estimate divides the miss latency by the larger of the time per cached element and a sixteenth of the miss latency. The loop should then be timed at that distance, half and double.
 
-If in doubt, aim too far. At one element ahead the three loops that gain take 1.7 to 2.8 times as long as at their best distance, and at 1,024 ahead at most 1.14 times. There is an end to that: at 4,096, 256 KiB of lines have been asked for and not yet used, the L1 cache holds 48 KiB, and the bare sum is 28% slower than without a prefetch.
+Too long a distance costs less than too short a one. At one element ahead the loops with 4, 16 and 64 rounds take 1.7 to 2.8 times as long as at their best distance, and at 1,024 ahead at most 1.14 times.
 
-## Which cache to aim at
+At 4,096 ahead, 256 KiB of lines have been requested and not yet used, more than the 48 KiB of the L1 cache. The bare sum is then 28% slower than without a prefetch.
 
-`__builtin_prefetch` takes two more arguments. The first is 0 for a line you'll read, which is the default, and 1 for one you'll write. The second picks the instruction, and with it the cache. This is the bare sum, 64 ahead, where no prefetch takes 12.4 ns:
+<span id="which-cache-to-aim-at"></span>
+
+## Choosing the cache level
+
+`__builtin_prefetch` takes two more arguments. The first is 0, the default, for a line that will be read and 1 for one that will be written. The second selects the instruction, and with it the cache. The table shows the bare sum at 64 ahead, which takes 12.4 ns without a prefetch.
 
 | Argument | Instruction | Brings the line to | ns per element |
 | ---: | --- | --- | ---: |
@@ -128,28 +136,30 @@ If in doubt, aim too far. At one element ahead the three loops that gain take 1.
 | 1 | `prefetcht2` | L3, or the chip's own choice | 9.0 |
 | 0 | `prefetchnta` | near the core, disturbing little | 13.4 |
 
-So the bare sum can gain after all. At 7.9 ns per element, 19 misses are under way on average, more than the 16 that the L1 cache can track. The likely reason is that a prefetch to L2 doesn't hold one of those 16 while it waits for memory, and [L2 can track 48](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf).
+At 7.9 ns per element, 19 misses are under way on average, more than the 16 that the L1 cache can track. The likely reason is that a prefetch to L2 doesn't hold one of those 16 entries while it waits for memory, and [L2 can track 48](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf).
 
-Try a 2, then, when a loop does so little work that it keeps all 16 busy. With 16 or 64 rounds the four instructions came within 20% of each other.
+`prefetcht1` is therefore worth timing in a loop that keeps all 16 entries busy. With 16 or 64 rounds the four instructions were within 20% of each other.
 
-`prefetchnta` is the risky one. At 512 ahead it takes 24 ns, twice as long as no prefetch. A likely reason is that lines are pushed out of L1 before their turn and have to come from memory again, but that wasn't checked.
+`prefetchnta` can make the loop slower. At 512 ahead the bare sum takes 24 ns, perhaps because lines are evicted from L1 before their use and fetched again, but that wasn't checked.
 
-## Where the line is wasted
+<span id="where-the-line-is-wasted"></span>
 
-**Reading in order.** The hardware prefetchers are already at it. This page began with a result that says otherwise: on a machine that wasn't recorded, `prefetchnta` 512 bytes ahead took a sum in order from 1.37 ns per element to 0.54. On the VM the same line gave 0.80 against 0.87, well within the spread. The best of 27 settings did reach 0.52, so time your own loop before you decide.
+## Loops that gain little or nothing
 
-**Data that is in the cache.** There is nothing to fetch, and the bare sum goes from 8 instructions per element to 10.
+**Sequential reads.** Hardware prefetchers already cover them. `prefetchnta` 512 bytes ahead gave 0.80 ns per element against 0.87 without, well within the spread of the runs. The best of 27 settings reached 0.52 ns, and on an unrecorded machine `prefetchnta` reduced 1.37 ns to 0.54.
 
-**Little work on 4 KB pages.** Every random access also has to look up its page, and the bare sum took 25.5 ns without a prefetch and 26.8 at the best distance. [[systems/performance/microbenchmarks/tlb|Larger pages]] halve that time. With 16 rounds the prefetch still pays, 154 ns against 51.
+**Data in the cache.** The prefetch only adds instructions. The bare sum goes from 8 per element to 10.
 
-**A linked list.** You can't ask for the node after next, because its address is in the next node, and that one hasn't arrived. Linux used to prefetch the next node in its list macros. In 2011 it [took that out](https://lwn.net/Articles/444336/), after a test in which the prefetches made the kernel about 0.5% slower. Its hash lists tend to be short, and much of the time the only thing prefetched was the `NULL` at the end, at an estimated 20 cycles each.
+**Little work on 4 KB pages.** Every random access also needs an address translation. The bare sum took 25.5 ns without a prefetch and 26.8 at the best distance, and [[systems/performance/microbenchmarks/tlb|larger pages]] halve that time. With 16 rounds a prefetch still helps, and reduces 154 ns to 51.
 
-What helps with lists is to have several at hand and [[systems/performance/microbenchmarks/mlp|walk them in turn]]. A [[systems/databases/query-planning-and-joins|hash join]] has thousands of short ones, all independent. [Chen and others](https://www.pdl.cmu.edu/ftp/Database/icde04.pdf) hash a group of keys, prefetch all their buckets, and only then look into any of them. In simulations that made the join phase 2.0 to 2.9 times faster.
+**Linked lists.** The address of the node after next is stored in the next node, which hasn't arrived yet. Linux's list macros prefetched the next node until [2011](https://lwn.net/Articles/444336/), when a test ran about 0.5% slower with the prefetches than without. The kernel's hash lists tend to be short, and often the only address prefetched was the `NULL` at the end, at an estimated 20 cycles each.
+
+Several independent lists can be [[systems/performance/microbenchmarks/mlp|walked in turn]], so that their misses overlap. A [[systems/databases/query-planning-and-joins|hash join]] has thousands of short ones. [Chen and others](https://www.pdl.cmu.edu/ftp/Database/icde04.pdf) hash a group of keys and prefetch all their buckets before they read any. In simulations this made the join phase 2.0 to 2.9 times faster.
 
 <details>
-<summary>More results: the first measurements, 4 KB pages, and reading in order</summary>
+<summary>More results: the first measurements and sequential reads</summary>
 
-The measurements that this page began with, on an array of 256 MB with `prefetchnta`, machine not recorded:
+The first measurements, on an array of 256 MB with `prefetchnta`, machine not recorded:
 
 | Loop | Prefetch | ns per element |
 | --- | --- | ---: |
@@ -160,16 +170,7 @@ The measurements that this page began with, on an array of 256 MB with `prefetch
 | in order | none | 1.37 |
 | | 64 ahead (512 bytes) | 0.54 |
 
-From the first VM, medians of 12 runs, with the lowest and highest, in ns per element. The gather with 4 KB pages and `prefetcht0`:
-
-| Rounds | In L1 | No prefetch | Best distance | At that distance |
-| ---: | ---: | ---: | ---: | ---: |
-| 0 | 0.86 | 25.5 (24.7 to 31.7) | 8 | 26.8 (24.9 to 30.4) |
-| 4 | 2.90 | 43.0 (37.6 to 47.0) | 512 | 27.8 (24.9 to 34.9) |
-| 16 | 10.96 | 154 (130 to 186) | 16 | 50.5 (43.4 to 59.3) |
-| 64 | 74.49 | 426 (395 to 458) | 16 | 202 (179 to 240) |
-
-The sum in order over 1 GiB, with one prefetch per element:
+The sequential sum over 1 GiB on the first VM, with one prefetch per element, as medians of 12 runs with the lowest and highest, in ns per element:
 
 | Prefetch | 2 MB pages | 4 KB pages |
 | --- | ---: | ---: |
@@ -184,10 +185,14 @@ The sum in order over 1 GiB, with one prefetch per element:
 <details>
 <summary>How the measurements and the model were made</summary>
 
-**First VM**, 17 November 2026: a shared KVM guest with 4 CPUs, family 6, model 207 (Emerald Rapids), GCC 13.3 at `-O2`. It gave all the numbers here that aren't marked as another machine's. It has no performance counters, so the misses under way are computed, as 151.6 ns divided by the time per element. That latency is one pointer chain's, [[systems/performance/microbenchmarks/mlp|measured on the same VM]]. [`run_prefetch_bench.sh`](run_prefetch_bench.sh) builds [`prefetch_bench.c`](prefetch_bench.c) and runs 117 settings in shuffled order, 4 million elements each, in 2 MB pages except where the page says otherwise. Four processes of three blocks give 12 runs per setting ([raw output](prefetch_bench-results.txt), [summary](prefetch_bench-summary.json)). An [earlier pass](prefetch_bench-results-pass1.txt) agreed on the shape. It had the bare sum at 14.2 ns without a prefetch and 11.7 at the best distance.
+**First VM**, 17 November 2026: a shared KVM guest with 4 CPUs, family 6, model 207 (Emerald Rapids), GCC 13.3 at `-O2`. All numbers here that aren't attributed to another machine come from it. It has no performance counters, so the misses under way are computed, as 151.6 ns divided by the time per element. That latency is one pointer chain's, [[systems/performance/microbenchmarks/mlp|measured on the same VM]].
 
-**Second VM**, 29 December 2026: [same CPU model](prefetch-experiments/window_bench-machine.txt), with nothing else of ours running. [`window_bench.c`](prefetch-experiments/window_bench.c) times both loops in four passes of five blocks, and [the summary](prefetch-experiments/window_bench-summary.json) has the medians and ranges. The loop on the counter was the faster one from 4 rounds up: by 1.07 times there, by 1.20 at 8 and by 1.54 at 32.
+[`run_prefetch_bench.sh`](run_prefetch_bench.sh) builds [`prefetch_bench.c`](prefetch_bench.c) and runs 117 settings in shuffled order, 4 million elements each, in 2 MB pages except where stated otherwise. Each setting ran 12 times ([raw output](prefetch_bench-results.txt), [summary](prefetch_bench-summary.json)). In an [earlier pass](prefetch_bench-results-pass1.txt) the curves had the same shape, but the bare sum went from 14.2 ns without a prefetch to 11.7 at the best distance.
 
-**Model.** Six instructions come in per cycle and eight leave, at 2.96 GHz, with five ports for arithmetic, one of which multiplies, and three for loads. A miss always takes 151.6 ns, and 16 can be under way. The scheduler has 98 places and there are 248 spare registers: the last counts that still fitted in a [[hardware/computer-architecture/out-of-order-execution|test of a related core]]. Intel publishes neither. The first one matters to the last place: with 99, a third load slips in at 16 rounds, and the model says 61 ns, not 78. [`window_sim.py`](prefetch-experiments/window_sim.py) steps the loop cycle by cycle, and the figure uses a second version that was written differently. The two agree within 7%.
+**Second VM**, 29 December 2026: [same CPU model](prefetch-experiments/window_bench-machine.txt), otherwise idle. [`window_bench.c`](prefetch-experiments/window_bench.c) times both loops in four passes of five blocks, and [the summary](prefetch-experiments/window_bench-summary.json) has the medians and ranges. At 4, 8 and 32 rounds the loop on the counter was 1.07, 1.20 and 1.54 times as fast as the other. At 64 rounds it was 1.36 times as fast, and the reorder buffer alone would give 1.41, so that setting can't separate the two limits.
+
+**Model.** Six instructions enter per cycle and eight leave, at 2.96 GHz, with five ports for arithmetic, one of which multiplies, and three for loads. A miss always takes 151.6 ns, and 16 can be under way. Intel publishes neither the size of the scheduler nor the number of spare registers. The model uses 98 and 248, the largest counts that fitted in a [[hardware/computer-architecture/out-of-order-execution|test of a related core]].
+
+The result at 16 rounds is sensitive to the scheduler's size. With 99 entries a third load can be issued, and the model gives 61 ns instead of 78. [`window_sim.py`](prefetch-experiments/window_sim.py) steps the loop cycle by cycle, and the figure uses another implementation, whose results differ by at most 7%.
 
 </details>

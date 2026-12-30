@@ -10,10 +10,10 @@ const GUTTER = 26;
 /** What an instruction is for. The last three are the same in every loop here. */
 const SAYS: [RegExp, string][] = [
   [/^mov(sd)? \w+, \[/, "load the element"],
-  [/^(cmp \w+, rdx|comisd)/, "is it below?"],
+  [/^(cmp \w+, rdx|comisd)/, "compare with threshold"],
   [/^lea/, "add, in a spare register"],
-  [/^cmovb/, "if so, keep that sum"],
-  [/^jbe/, "if not, skip the add"],
+  [/^cmovb/, "if below, keep that sum"],
+  [/^jbe/, "if not below, skip"],
   [/^addsd/, "add it"],
   [/^add rdi/, "next element"],
 ];
@@ -38,7 +38,7 @@ function column(type: string): string {
       const skip = l.jumps.some((j) => j.from === i && j.to > j.from);
       const back = l.jumps.some((j) => j.from === i && j.to < j.from);
       const code = r.code.replace(/ \.L\d+$/, "");
-      return `<li${skip ? ' class="tt-guess"' : ""}><code>${esc(code)}</code><span>${skip || !back ? says(r.code) : "again"}</span></li>`;
+      return `<li${skip ? ' class="tt-guess"' : ""}><code>${esc(code)}</code><span>${skip || !back ? says(r.code) : "repeat"}</span></li>`;
     })
     .join("");
   return `<div><h4><code>${type}</code></h4><div class="tt-code">${arrows(l)}<ol>${rows}</ol></div></div>`;

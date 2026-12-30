@@ -23,8 +23,8 @@ export function verdict({ rate, start }: State): string {
   const t = ticks(rate, start);
   const a = t.filter((v) => v.inA).length;
   const n = places(rate);
-  const where = n === 1 ? "Every sample looks at the same point of the cycle." : `The samples look at ${n} different points of the cycle.`;
-  return `<b>It reports ${Math.round((100 * a) / t.length)}%.</b> The truth is ${(100 * PHASE_A) / CYCLE}%. ${where}`;
+  const where = n === 1 ? "Every sample falls at the same point of the cycle." : `The samples fall at ${n} different points of the cycle.`;
+  return `<b>The profile gives phase_a ${Math.round((100 * a) / t.length)}%.</b> Its true share is ${(100 * PHASE_A) / CYCLE}%. ${where}`;
 }
 
 const slider = (name: string, label: string, min: number, max: number, step: number, value: number, unit: string): string =>
@@ -38,5 +38,5 @@ export function render(s: State = OPENING): string {
 <text x="0" y="${Y0 + 9}">0 s</text><text x="0" y="${H - 1}">1 s</text>${[0, 2, 4, 6, 8, CYCLE].map(label).join("")}
 <g data-part="dots">${dots(s)}</g></svg>
 <p class="is-verdict" data-part="verdict" aria-live="polite">${verdict(s)}</p>
-<div class="is-controls">${slider("rate", "Samples a second", MIN_RATE, MAX_RATE, 1, s.rate, "Hz")}${slider("start", "Started at", 0, 9.9, 0.1, s.start, "ms")}</div>`;
+<div class="is-controls">${slider("rate", "Samples per second", MIN_RATE, MAX_RATE, 1, s.rate, "Hz")}${slider("start", "Started at", 0, 9.9, 0.1, s.start, "ms")}</div>`;
 }

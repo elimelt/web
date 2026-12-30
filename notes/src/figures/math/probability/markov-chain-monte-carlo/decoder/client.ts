@@ -30,7 +30,7 @@ define("pb-cipher-walk", (root) => {
     get("goal-name").style.top = `${goal(run)}%`;
     draw(true);
   };
-  const say = () => (get("spoken").textContent = `Reading after ${count(run)} tries: ${letters(run.cipher.map((s) => run.walk.key[s]))}`);
+  const say = () => (get("spoken").textContent = `Reading after ${count(run)} steps: ${letters(run.cipher.map((s) => run.walk.key[s]))}`);
   const draw = (single: boolean) => {
     const { walk, right, last } = run;
     for (const cell of get("key").children) {

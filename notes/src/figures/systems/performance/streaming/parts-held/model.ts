@@ -17,7 +17,7 @@ export interface Net {
 
 export const NETS: Record<string, Net & { name: string }> = {
   now: { name: "as it is", link: 100, window: 2, trip: 0.1 },
-  far: { name: "answers ten times later", link: 100, window: 2, trip: 1 },
+  far: { name: "answers take ten times as long", link: 100, window: 2, trip: 1 },
   thin: { name: "carries ten times less", link: 10, window: 2, trip: 0.1 },
 };
 

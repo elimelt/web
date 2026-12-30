@@ -30,10 +30,10 @@ export function rowsHtml(s: State, live: boolean): string {
     let cell = "";
     let note = "";
     if (name !== null) {
-      cell = `<button type="button" class="hb-name" data-line="${i}" aria-label="Erase ${esc(name)}"${live ? "" : " disabled"}>${esc(name)}</button>`;
+      cell = `<button type="button" class="hb-name" data-line="${i}" aria-label="Delete ${esc(name)}"${live ? "" : " disabled"}>${esc(name)}</button>`;
       if (gone.has(i)) note = `search ends at ${letter(where(book, name))}`;
     } else if (s.erased !== null && FULL.indexOf(s.erased) === i) {
-      note = `<button type="button" class="hb-back" data-back${live ? "" : " disabled"}>put ${esc(s.erased)} back</button>`;
+      note = `<button type="button" class="hb-back" data-back${live ? "" : " disabled"}>restore ${esc(s.erased)}</button>`;
     }
     return `<li class="hb-row${gone.has(i) ? " hb-lost" : ""}"><span class="hb-letter">${letter(i)}</span><span class="hb-cell">${cell}</span><span class="hb-note">${note}</span></li>`;
   });
@@ -50,13 +50,13 @@ export function statusHtml(s: State, problem = ""): string {
   const twice = names.filter((n) => book[where(book, n)] === n);
   const missed = names.filter((n) => !twice.includes(n));
   const parts: string[] = [];
-  if (s.erased) parts.push(`<b>${esc(s.erased)}</b> is erased.`);
+  if (s.erased) parts.push(`<b>${esc(s.erased)}</b> is deleted.`);
   const latest = s.added.at(-1);
-  if (latest) parts.push(`<b>${esc(latest)}</b> went on line ${letter(where(book, latest))}.`);
-  if (twice.length) parts.push(`The book now has <b>${esc(twice[0])}</b> twice.`);
+  if (latest) parts.push(`<b>${esc(latest)}</b> went into slot ${letter(where(book, latest))}.`);
+  if (twice.length) parts.push(`The table now has two copies of <b>${esc(twice[0])}</b>.`);
   const total = book.filter(Boolean).length;
-  if (missed.length) parts.push(`<span class="hb-bad">A search misses ${missed.length === 1 ? "1 name" : `${missed.length} names`} still in the book.</span>`);
-  else if (!twice.length) parts.push(`${s.erased ? "Each of the other" : "Each of the"} ${total} names can be found.`);
+  if (missed.length) parts.push(`<span class="hb-bad">${missed.length === 1 ? "1 key" : `${missed.length} keys`} still in the table can’t be found.</span>`);
+  else if (!twice.length) parts.push(`All ${s.erased ? "the other " : ""}${total} keys can be found.`);
   return parts.join(" ");
 }
 
@@ -65,9 +65,9 @@ const LONGEST = 11;
 
 /** Why a name can't be written in, or an empty string. */
 export function refuse(s: State, name: string): string {
-  if (!/^[a-p][a-z]*$/.test(name)) return "A name here is letters only and starts with A to P.";
-  if (name.length > LONGEST) return `A line has room for ${LONGEST} letters.`;
-  if (put(bookOf(s), name) === null) return `All ${SIZE} lines are taken.`;
+  if (!/^[a-p][a-z]*$/.test(name)) return "A key here has letters only and starts with A to P.";
+  if (name.length > LONGEST) return `A slot has room for ${LONGEST} letters.`;
+  if (put(bookOf(s), name) === null) return `All ${SIZE} slots are taken.`;
   return "";
 }
 
@@ -76,6 +76,6 @@ export const START: State = { erased: "apple", added: [] };
 export function render(): string {
   return `<div class="hb-sheet" data-part="rows">${rowsHtml(START, false)}</div>
 <div class="hb-panel"><p class="hb-status" data-part="status" aria-live="polite">${statusHtml(START)}</p>
-<form class="hb-form" data-part="form"><label>Write in a name <input name="word" type="text" value="apricot" maxlength="60" autocomplete="off" autocapitalize="none" spellcheck="false" disabled></label> <button type="submit" disabled>Write</button></form>
-<p class="hb-key">An arrow runs from the line a name belongs on to the one it got.</p></div>`;
+<form class="hb-form" data-part="form"><label>Insert a key <input name="word" type="text" value="apricot" maxlength="60" autocomplete="off" autocapitalize="none" spellcheck="false" disabled></label> <button type="submit" disabled>Insert</button></form>
+<p class="hb-key">An arrow runs from a key’s home slot to the slot it is in. Select a key to delete it from the full table.</p></div>`;
 }

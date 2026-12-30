@@ -67,7 +67,7 @@ export function says(lines: Line[], end: End): string {
   const ops = active(lines);
   const r = run(ops, end);
   const lambdas = (["filter", "map"] as Op[]).filter((op) => ops.includes(op)).map((op) => `<code>${op}</code> ${calls(ops, r, op)}`);
-  const reads = r.read === 0 ? `The list knows its size, and no name was read.` : r.read === NAMES.length ? "All 4 names were read." : `${r.read} of the 4 names ${r.read === 1 ? "was" : "were"} read.`;
+  const reads = r.read === 0 ? `The size of the list is known, so no name was read.` : r.read === NAMES.length ? "All 4 names were read." : `${r.read} of the 4 names ${r.read === 1 ? "was" : "were"} read.`;
   return `Returns <code>${r.result}</code>. ${reads}${lambdas.length ? ` Lambda calls: ${lambdas.join(", ")}.` : ""}`;
 }
 

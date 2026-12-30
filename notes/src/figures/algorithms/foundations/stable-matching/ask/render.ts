@@ -1,7 +1,7 @@
-import { NINE, ask, begin, nextAsk, waiting, type Pair, type Run } from "../market.ts";
+import { NINE, ask, begin, finish, nextAsk, waiting, type Pair, type Run } from "../market.ts";
 import { C, S, pairsText, sidesSvg, type Look } from "../sides.ts";
 
-/** C1 and C2 have asked their favorites, and C3 has just taken S1 from C1. */
+/** C1 and C2 have proposed to their first choices, and C3 has just taken S1 from C1. */
 export const AFTER_THREE: Run = [0, 1, 2].reduce((r, c) => ask(NINE, r, c), begin(NINE));
 
 export function sides(r: Run): string {
@@ -14,36 +14,37 @@ export function sides(r: Run): string {
     ...waiting(r).map((c) => ({ pair: [c, nextAsk(NINE, r, c)] as Pair, kind: "next" as const })),
     ...r.holds.flatMap((c, s) => (c === null ? [] : [{ pair: [c, s] as Pair, kind: "together" as const }])),
   ];
-  const label = `${pairsText(NINE.companies.map((_, c) => partner(c))) || "Nobody is paired"}. Refused: ${r.refused.map(([c, s]) => `${C(c)} by ${S(s)}`).join(", ") || "nobody"}.`;
+  const label = `${pairsText(NINE.companies.map((_, c) => partner(c))) || "No pairs yet"}. Refused: ${r.refused.map(([c, s]) => `${C(c)} by ${S(s)}`).join(", ") || "none"}.`;
   return sidesSvg(companies, students, lines, label);
 }
 
 export function actions(r: Run, live = true): string {
   const off = live ? "" : " disabled";
   const w = waiting(r);
-  if (!w.length) return `<button type="button" data-again>Start again</button>`;
-  return w.map((c) => `<button type="button" data-pair="${c}${nextAsk(NINE, r, c)}"${off}>${C(c)} asks ${S(nextAsk(NINE, r, c))}</button>`).join("");
+  if (!w.length) return `<button type="button" data-again${off}>Start again</button>`;
+  return w.map((c) => `<button type="button" data-pair="${c}${nextAsk(NINE, r, c)}"${off}>${C(c)} proposes to ${S(nextAsk(NINE, r, c))}</button>`).join("");
 }
 
-/** newOrder: a run has ended before, and its asks came in another order. */
+/** newOrder: a run has ended before, and its proposals came in another order. */
 export function status(r: Run, newOrder = false): string {
   const l = r.last;
-  if (!l) return "All four companies are waiting. Let one of them ask.";
+  if (!l) return "All four companies are unmatched. Select the one that proposes next.";
   const [c, s] = [C(l.company), S(l.student)];
   const what =
     l.other === null
-      ? `${c} asks ${s}, who holds the offer.`
+      ? `${c} proposes to ${s}, who holds the offer.`
       : l.loser === l.company
-        ? `${c} asks ${s}, who likes ${C(l.other)} better. ${c} is refused.`
-        : `${c} asks ${s}, who likes it better than ${C(l.other)}. ${C(l.other)} is refused.`;
+        ? `${c} proposes to ${s}, who prefers ${C(l.other)}. ${c} is refused.`
+        : `${c} proposes to ${s}, who prefers it to ${C(l.other)}. ${C(l.other)} is refused.`;
   if (waiting(r).length) return what;
-  const count = `${r.asks} asks and ${r.refused.length} refusals`;
-  return `${what} <b>Nobody is waiting, after ${newOrder ? `the same ${count} in another order` : count}.</b>`;
+  const count = `${r.asks} proposals and ${r.refused.length} refusals`;
+  return `${what} <b>The run ends after ${newOrder ? `the same ${count}, made in another order` : count}.</b>`;
 }
 
 export function render(): string {
-  return `<div data-part="sides">${sides(AFTER_THREE)}</div>
-<p class="sm-key">A line and a box: held for now. Crossed out: refused. Dotted: the next to be asked.</p>
-<div class="sm-actions" data-part="actions">${actions(AFTER_THREE, false)}</div>
-<p class="sm-status" data-part="status" aria-live="polite">${status(AFTER_THREE)}</p>`;
+  const end = finish(NINE);
+  return `<div data-part="sides">${sides(end)}</div>
+<p class="sm-key">Line and box: offer held. Crossed out: refused. Dotted line: next proposal.</p>
+<div class="sm-actions" data-part="actions">${actions(end, false)}</div>
+<p class="sm-status" data-part="status" aria-live="polite">${status(end)}</p>`;
 }

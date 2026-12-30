@@ -20,5 +20,5 @@ export function render(): string {
 <p class="fc-head"><span>Steps</span> <span>Items in a second</span> <span>On the faster one</span></p>
 <ul class="fc-rows">${rows}</ul>
 <div class="fc-axis" aria-hidden="true"><div>${ticks}</div></div>
-<p class="fc-foot">The thin mark is a computer of 10<sup>9</sup> steps a second, a round number for one core. The dot is the faster one. From one label to the next, the items multiply by 1,000.</p>`;
+<p class="fc-foot">The thin mark is a computer of 10<sup>9</sup> steps a second. The dot is the faster one. From one label to the next, the items multiply by 1,000.</p>`;
 }

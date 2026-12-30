@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: A thread that isn't running is a stack with its registers pushed on it. A thread library of fifty lines shows how one is started, switched, preempted and ended, and what only a kernel can add.
+description: "How a user-level thread library of about fifty lines switches, starts, ends and preempts threads on one kernel thread, with the corresponding code in Linux. Also N:1, 1:1 and M:N threading, thread states, event loops, and measured costs."
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 4"
     url: https://ospp.cs.washington.edu/
@@ -30,7 +30,7 @@ sources:
     type: paper
 ---
 
-Here two loops that never end share one kernel thread, with no timer to interrupt them. Both make progress.
+A context switch between two threads saves a few registers and the stack pointer of one and loads those of the other. A library can do this without the kernel, and many threads can then share one kernel thread. In this program, `main` and two endless loops share one by calling `yield` after each print.
 
 <Listing file="4-concurrency-and-threads-experiments/count.c" lines="4-20" />
 
@@ -38,91 +38,99 @@ Here two loops that never end share one kernel thread, with no timer to interrup
 main a1 b1 main a2 b2 main a3 b3
 ```
 
-`spawn` and `yield` come from a library of about fifty lines of C and fifteen instructions of assembly. Building it shows what a thread is, and what it can't do shows what a kernel is for.
+`spawn` and `yield` come from a library of about fifty lines of C and fifteen instructions of assembly.
 
-## One call, two stacks
+<span id="one-call-two-stacks"></span>
 
-The threads stand in a ring, where `spawn` puts a new one right after the running one. `yield` moves on to the next and calls `swap`. (`reap` clears up after finished threads, and comes later.)
+## The context switch
+
+The library keeps its threads in a circular linked list, the ring. `spawn` inserts a new one after the running one, `yield` switches to the next, and `reap` frees finished threads.
 
 <Listing file="4-concurrency-and-threads-experiments/uthread.c" lines="19-24" />
 
-Here is one call of `swap`, recorded instruction by instruction. Thread a has just printed `a2`, and b has been waiting since it printed `b1`. Stacks grow downwards, so each push writes one word lower. Step to the end, and before the last step say where `ret` will go.
+`swap` pushes six registers onto the running thread's stack and stores its stack pointer. It then loads the next thread's stack pointer and pops six registers.
+
+The figure steps through a recorded call. Thread a has just printed `a2`, and b has been waiting since it printed `b1`. Stacks grow downwards, so each push writes one word lower.
 
 <StackSwap id="switch" />
 
-Thread a called `swap`, and thread b returned from it. `ret` knows nothing of threads: it jumps to the address that `rsp` points at, and by then `rsp` points into b's stack. That address was put there by b's own call to `swap`, a turn ago.
+<Try on="switch" do="15">At the end</Try>, thread a has called `swap` and thread b has returned from it. `ret` jumps to the address that b's own call to `swap` pushed one turn earlier.
 
-So a thread that isn't running is a stack with its registers pushed on it, and one number that says where the stack ends.<Side>A kernel thread also has its own `errno` and other thread-local variables, found through the `fs` register. `swap` leaves `fs` alone, so all threads of this library share one `errno`.</Side> Everything else belongs to [the process](/systems/operating-systems/kernels-and-processes/processes) and is shared by its threads: the code, the globals, the heap, the open files.
+A thread that isn't running is therefore a stack with its registers saved on it, and a pointer to its end.<Side>Kernel threads also have thread-local variables such as `errno`, found through the `fs` register. `swap` doesn't change `fs`, so this library's threads share one `errno`.</Side> The code, globals, heap and open files belong to [the process](/systems/operating-systems/kernels-and-processes/processes) and are shared by its threads.
 
-Six registers are enough because `swap` is called like any function. The [calling convention](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h) lets a function overwrite the other general registers, so the compiler has already stored whatever it still needs from them.<Side>The floating-point control bits, such as the rounding mode, should survive a call as well. A library whose threads change them has to save them in `swap`.</Side>
+Six registers are enough because `swap` is an ordinary function call. The [calling convention](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h) lets a function overwrite the other general registers, so the caller has already saved any value in them that it still needs.<Side>If threads change floating-point control bits such as the rounding mode, `swap` has to save those too.</Side>
 
-The six have to be kept, though. In the recorded build `rbp` held the thread's name, and without its `push` and `pop` the program prints this:
+All six have to be saved. In the recorded build, `rbp` holds the thread's name. Without its `push` and `pop`, thread a keeps its own count but prints the name that b left in `rbp`:
 
 ```text
 main a1 b1 main b2 b2 main b3 b3
 ```
 
-Thread a still takes its turns and keeps its own count, but the name it finds in `rbp` is the one b left there.
+Linux switches threads with [the same six pushes in the same order](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/entry_64.S#L177). It uses the thread's 16 KiB kernel stack, which already holds the user program's registers, saved [on entry to the kernel](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction).
 
-Linux changes threads with [the same six pushes in the same order](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/entry_64.S#L177). It does so on the kernel stacks, one of 16 KiB per thread, where the registers of the user's program were already saved [on the way into the kernel](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction).
+<span id="a-stack-for-a-thread-that-has-never-run"></span>
 
-## A stack for a thread that has never run
+## The initial stack of a new thread
 
-`swap` can only load a stack that an earlier `swap` left behind, and a new thread has none. It needs a forged one. Below are its ten topmost words. One holds the address of `f`, and the others are zero. Choose that word, and the word that the saved stack pointer points at, so that swapping to this stack runs `f`.
+A new thread has no stack from an earlier `swap`, so `spawn` has to build one. `swap` pops six words and `ret` takes the seventh, so the saved stack pointer must be six words below the address of the thread's function `f`. The figure shows the top ten words of the stack, which are zero except for `f`.
 
 <FirstStack id="forge" />
 
-Six words are popped before `ret` takes the seventh, so the saved pointer belongs six words below `f`. Yet with `f` in the top word, <Try on="forge" do="1 7">the thread starts and then dies</Try>. Compiled functions count on finding `rsp` 8 bytes off a multiple of 16, which is where a `call` leaves it. This `ret` has left it exactly on a multiple.
+With `f` in the top word, <Try on="forge" do="1 7">the thread starts and then crashes</Try> in `printf("%.1f", 1.5)`. Compiled functions assume that `rsp` is 8 bytes off a multiple of 16, as a `call` leaves it, and here `ret` leaves it on a multiple. With <Try on="forge" do="2 8">both one word lower</Try>, as shown first, `f` runs correctly. An `f` that printed an integer ran even with the wrong alignment.<Side>With glibc 2.39. Whether a function needs the alignment depends on how it was compiled, so a library update can expose the error.</Side>
 
-The mistake is easy to miss, because an `f` that printed an integer instead of 1.5 survived it.<Side>With glibc 2.39. Whether a function needs the alignment depends on how it was compiled, so a wrong stack can pass every test until a library is updated.</Side> <Try on="forge" do="2 8">Move both one word down</Try>, and everything works.
-
-`spawn` builds that stack, except that `start` takes the place of `f`, for a reason that comes next. What the six words below it hold doesn't matter, since a new thread expects nothing in its registers.
+`spawn` builds this stack with [the library's own function `start`](#thread-exit) in place of `f`. The six words below it can hold anything, because `start` reads nothing from those registers.
 
 <Listing file="4-concurrency-and-threads-experiments/uthread.c" lines="44-57" />
 
-Linux forges one too. For a new task, [`copy_thread`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/process.c#L170) lays out room for six registers and a return address, and fills in the address of `ret_from_fork_asm`, which nobody has called.<Side>CPUs with [shadow stacks](/systems/security/memory-safety-mitigations#rules-dont-leak) keep a second, protected copy of every return address, and `ret` faults if the two differ. Where that is on, [a thread library has to switch shadow stacks as well](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst).</Side>
+For a new task in Linux, [`copy_thread`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/process.c#L170) reserves space for six registers and a return address, and fills in the address of `ret_from_fork_asm`.<Side>CPUs with [shadow stacks](/systems/security/memory-safety-mitigations#rules-dont-leak) keep a protected copy of every return address, and `ret` faults if the two differ. Where that is on, [a thread library has to switch shadow stacks as well](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst).</Side>
 
-## Leaving for good
+<span id="leaving-for-good"></span>
 
-<Try on="forge" do="2 8 returns">Let `f` return</Try>, and its `ret` takes the next word up. Nobody called `f`, so there is nowhere to go back to. That is why the library starts every thread in a function of its own, which calls `f` and is still there when `f` is done.
+## Thread exit
+
+If <Try on="forge" do="2 8 returns">`f` returns</Try>, its `ret` takes the next word up, which isn't a return address because nothing called `f`. The library therefore starts every thread in `start`, which removes the thread after `f` returns.
 
 <Listing file="4-concurrency-and-threads-experiments/uthread.c" lines="26-42" id="lib" />
 
-A finished thread takes itself <Try on="lib" do="37-39">out of the ring</Try>, but it can't free its own stack, because it has to call `swap` to get off that stack, and `swap` pushes onto it. It <Try on="lib" do="40">puts itself in `dead`</Try>, and the next thread to run frees the stack.
+A finished thread takes itself <Try on="lib" do="37-39">out of the ring</Try>. It can't free its own stack, because its last call to `swap` still pushes onto it. Instead it <Try on="lib" do="40">puts itself in `dead`</Try>, and the next thread to run frees the stack.
 
-The next thread is either coming back through `yield` or running for the first time, <Try on="lib" do="34">in `start`</Try>, so both have to call `reap`. Linux has the same two places. A dead task's stack is released in [`finish_task_switch`](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c#L5496), by whichever task runs next, and a new task calls that function [first thing](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c#L5521).
+That thread returns through `yield` or, if it is new, begins <Try on="lib" do="34">in `start`</Try>, so both call `reap`. In Linux, the next task frees a dead task's stack in [`finish_task_switch`](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c#L5496), and a new task [starts with a call to it](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c#L5521).
 
-## Taking the CPU away
+<span id="taking-the-cpu-away"></span>
 
-Remove the `yield()` from `count`, and the first loop to get the CPU keeps it. Threads that share a CPU by courtesy alone are **cooperative**. A timer signal makes them **preemptive**:
+## Preemption by a timer
+
+Threads that switch only when they yield are **cooperative**. Without the `yield()` in `count`, the first loop to get the CPU would keep it. A timer signal makes them **preemptive**:
 
 <Listing file="4-concurrency-and-threads-experiments/preempt.c" lines="15-23" />
 
-Two of these loops and a waiting `main` shared 300 ticks of 4 ms, and each loop counted past 600 million.<Side>The handler is installed with `SA_NODEFER`. By default the kernel holds back further ticks until `tick` returns, and the first tick switches to a thread that has no `tick` to return from. No second one ever comes.</Side>
+In a test of 300 ticks, 4 ms apart, two loops without a `yield` each counted past 600 million.<Side>The handler needs `SA_NODEFER`. By default the kernel blocks further ticks until `tick` returns, and the first tick switches to a thread that has no `tick` to return from, so no second tick arrives.</Side>
 
-The kernel stops the loop between any two instructions, saves all its registers on the thread's stack, and calls `tick` there. From then on it's an ordinary `yield`. When the thread's turn comes round again, that `yield` returns into `tick`, `tick` returns, and the kernel puts the registers back.
+At a tick, the kernel stops the loop between two instructions, saves all registers on the thread's stack, and calls `tick`, which yields. At the thread's next turn `tick` returns, and the kernel restores the registers.
 
-A kernel preempts its threads in the same way, with a timer interrupt for the signal. [When it switches](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals) is up to the scheduler, and [whether it may do so in the middle of its own code](/systems/operating-systems/kernels-and-processes/kernel-preemption) is a choice made when it's built or booted.
+A kernel preempts its threads in the same way, with a timer interrupt instead of the signal. [The scheduler](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals) determines when it switches. Whether it also [preempts kernel code](/systems/operating-systems/kernels-and-processes/kernel-preemption) is set when the kernel is built or booted.
 
-The timer can also strike inside `yield`. Between `run = me->next` and the change of stacks, `run` names a thread that isn't running yet. If `tick` yields at that point, it stores the current stack pointer as that thread's `sp`, and the place where that thread really stopped is lost.
+### A tick during a context switch
 
-Two loops that both yielded and were preempted died in 21 of 40 runs of about a second when Clang compiled them, and in none of 40 when GCC did. GCC's build is lucky, not safe.<Side>Both were built with `-O2`. GCC's code happens to read the next thread's `sp` before it changes `run`, and Clang's build survived too when made to do the same. At `-O1`, GCC's died in 10 of 40 runs with either order.</Side>
+A tick can also arrive inside `yield`. Between `run = me->next` and the change of stacks, `run` names a thread that isn't running yet. If `tick` yields at that point, it overwrites that thread's saved `sp` with the current stack pointer.
 
-What fixes it is a flag that `yield` raises around the switch and that makes `tick` return at once. With it, none of 120 runs died. A kernel disables interrupts around its own switch for the same reason.
+With loops that also yielded, 21 of 40 runs of about a second crashed when compiled with Clang, and none of 40 with GCC.<Side>At `-O2`. GCC's code reads the next thread's `sp` before it changes `run`, and Clang's build didn't crash when made to do the same. That order isn't safe either: at `-O1`, GCC's build crashed in 10 of 40 runs with either order.</Side>
 
-The flag protects only the library. A tick can also land halfway through `malloc`, and the next thread to call `malloc` may find the heap half changed. Whatever threads share now [needs protection of its own](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects).
+None of 120 runs crashed when a flag, set for the duration of `yield`, made `tick` return at once. A kernel disables interrupts around its own switch for the same reason.
 
-## When one thread blocks
+The flag doesn't protect other code. If a tick interrupts `malloc`, the next thread to call `malloc` may find the heap half changed. Data that threads share [needs its own synchronization](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects).
 
-Now let one thread read from a pipe that stays empty for 200 ms. The other thread stops for 200 ms too. The kernel knows of one thread and has put it to sleep, and the library's scheduler sleeps with it.
+<span id="when-one-thread-blocks"></span>
 
-A library can avoid that by asking the kernel not to wait:
+## Blocking calls and kernel threads
+
+When one thread of the library blocks in the kernel, all of them stop, because they share the kernel thread that is now asleep. One thread's read from a pipe that stayed empty for 200 ms also stopped the other for 200 ms. With a nonblocking descriptor, the reader can yield instead:
 
 <Listing file="4-concurrency-and-threads-experiments/block.c" lines="12-19" />
 
-The other thread's longest pause falls to 0.1 ms. Go does this for every network connection, and its [network poller](https://github.com/golang/go/blob/go1.27.5/src/runtime/netpoll.go) tells the scheduler which goroutines have data, so none has to keep asking.
+The other thread's longest pause falls to 0.1 ms. Go does this for every network connection, and its [network poller](https://github.com/golang/go/blob/go1.27.5/src/runtime/netpoll.go) finds the goroutines that have data, so none has to retry in a loop.
 
-But not every wait can be refused. `O_NONBLOCK` has no effect on a file on disk, and [a page fault](/systems/operating-systems/memory/page-faults) isn't even a call. The ring also runs on one CPU, however many there are. Both limits come from the kernel seeing one thread where the program has many, and there are three ways to divide the work:
+`O_NONBLOCK` has no effect on a file on disk, and [a page fault](/systems/operating-systems/memory/page-faults) isn't a system call, so some waits still stop every thread. The library also uses only one CPU. Both limits depend on how a program's threads map to kernel threads:
 
 | Program's threads on kernel threads | One switch | When one blocks in the kernel | CPUs used |
 | --- | --- | --- | --- |
@@ -130,77 +138,83 @@ But not every wait can be refused. `O_NONBLOCK` has no effect on a file on disk,
 | One each (1:1): Linux's pthreads | 550 ns | the others go on | all |
 | Many on several (M:N): Go | in the program, as for N:1 | its kernel thread stops; the rest move to another | all |
 
-The first two rows push the same six registers. The second is 35 times dearer because each switch enters and leaves the kernel, which takes about 70 ns by itself, and because the kernel's scheduler does far more than step along a ring.
+The first two rows push the same six registers. The 1:1 switch takes 35 times as long because it enters and leaves the kernel, which takes about 70 ns by itself, and because the kernel's scheduler does more than take the next thread from a list.
 
-Go can't keep a system call from blocking its kernel thread, so it watches for that. Its goroutines wait in the queues of a few processor slots, normally one per CPU, and a kernel thread needs a slot to run them. When a goroutine stays in a system call, the runtime [takes the slot away](https://github.com/golang/go/blob/go1.27.5/src/runtime/proc.go#L6681) from its kernel thread and gives it to another. A slot whose queue is empty [steals work from the others](/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa).
+Go keeps goroutines in the queues of a few processor slots, normally one per CPU, and a kernel thread needs a slot to run them. When a goroutine stays in a system call, the runtime [takes the slot away](https://github.com/golang/go/blob/go1.27.5/src/runtime/proc.go#L6681) from its kernel thread and gives it to another. A slot whose queue is empty [steals work from the others](/systems/scheduling/2-parallel-and-multiprocessor/work-stealing-affinity-and-numa).
 
-A kernel that lets threads block needs a second kind of list. The library's ring holds threads that could run. A blocked thread is on the list of the thing it waits for, and whoever makes that thing happen moves it back.
+### Thread states
 
-Chapter 4 of [*Operating Systems: Principles and Practice*](https://ospp.cs.washington.edu/) (OSPP) gives a thread five states. In each, something else holds it:<Side>OSPP keeps the registers in the thread's control block. Here, as in Linux, that block holds only the stack pointer, and the registers stay on the stack.</Side>
+The ring holds only threads that can run. In a kernel, a blocked thread is on the list of the event it waits for, and the thread or interrupt that causes the event makes it runnable again.
+
+Chapter 4 of [*Operating Systems: Principles and Practice*](https://ospp.cs.washington.edu/) (OSPP) defines five thread states:<Side>OSPP keeps the registers in the thread's control block. This library and Linux leave them on the stack and keep only the stack pointer in the block.</Side>
 
 | State | Held by | Its registers |
 | --- | --- | --- |
-| INIT | its creator | forged, on its new stack |
+| INIT | its creator | written on its new stack by the creator |
 | READY | the ring; in Linux, [one queue per CPU](/systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling) | on its stack |
 | RUNNING | `run`; in Linux, one `current` per CPU | in the CPU |
 | WAITING | the pipe, lock or exiting thread it waits for | on its stack |
 | FINISHED | `dead`; in Linux, for a process, until its parent collects the exit status | no longer needed |
 
 <details>
-<summary>What threads cost, and when one is worth starting</summary>
+<summary>Measured costs of threads and processes</summary>
 
-Medians of 14 runs on a virtual machine. Across CPUs, a wakeup usually reaches the other CPU as [an interrupt](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c#L4047), which [costs more in a virtual machine](/systems/operating-systems/virtualization/cpu) than on bare metal.
+Medians of 14 runs on a virtual machine. A wakeup across CPUs usually reaches the other CPU as [an interrupt](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c#L4047), which [costs more in a virtual machine](/systems/operating-systems/virtualization/cpu) than on bare metal.
 
 | Operation | Median | Range |
 | --- | --- | --- |
 | `yield` in this library, one switch | 15.7 ns | 15.6 to 16.2 |
 | `sched_yield` between two kernel threads, one switch | 553 ns | 546 to 697 |
 | `sched_yield` with nothing to switch to | 209 ns | 208 to 228 |
-| The cheapest system call, `getppid` | 68 ns | 65 to 80 |
+| A minimal system call, `getppid` | 68 ns | 65 to 80 |
 | Byte there and back through pipes, two threads, one CPU | 1.59 µs | 1.56 to 2.00 |
 | The same, two processes | 1.68 µs | 1.62 to 1.87 |
 | The same, two threads on two CPUs | 26.4 µs | 23.3 to 31.1 |
 | Create and join a thread | 8.2 µs | 7.8 to 8.4 |
 | Fork a process and wait for its exit | 47.5 µs | 44.9 to 49.0 |
 
-Switching to another process costs hardly more than switching to another thread here. The likely reason is that [entries in the TLB carry a tag for their address space](/systems/operating-systems/memory/tlb) and survive the switch.
+Switching to another process costs little more here than switching to another thread. The likely reason is that [entries in the TLB carry a tag for their address space](/systems/operating-systems/memory/tlb) and stay valid across the switch.
 
-OSPP's example of a job to split is `blockzero`, which clears memory with several threads. One thread cleared 1 GiB in 125 ms and two did it in 73. At that speed the 8.2 µs for a thread would clear about 70 KB, so a much smaller block isn't worth splitting.
+OSPP's `blockzero` example clears memory with several threads. One thread cleared 1 GiB in 125 ms, and two in 73 ms. One thread clears about 70 KB in the 8.2 µs that it takes to create and join another, so splitting a much smaller block saves no time.
 
 </details>
 
 <details>
-<summary>Scheduler activations: a kernel that tells the library</summary>
+<summary>Scheduler activations</summary>
 
-A library over several kernel threads isn't told when one of them blocks or loses its CPU. [Anderson and others](https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf) concluded in 1992 that kernel threads are "the wrong abstraction for supporting user-level thread management".
+A library isn't notified when one of its kernel threads blocks or loses its CPU. [Anderson and others](https://homes.cs.washington.edu/~tom/pubs/sched_act.pdf) concluded in 1992 that kernel threads are "the wrong abstraction for supporting user-level thread management".
 
-Their kernel gives a program processors instead, and calls up into its scheduler whenever that changes: a processor was added or taken away, or a thread blocked or can go on. It never resumes a stopped thread by itself. It hands the saved registers to the library, which decides who runs. Go manages without such calls, by watching for system calls that take long.
+Their kernel gives a program processors instead. It calls the program's scheduler whenever a processor is added or taken away, or a thread blocks or can continue. The scheduler receives a stopped thread's registers and chooses the thread to run.
 
 </details>
 
-## A task without a stack
+<span id="a-task-without-a-stack"></span>
 
-A server that talks to many clients at once can give each its own thread. This one collects a client's bytes until a line is whole, and sends it back in capitals.
+## Event loops and continuations
+
+A server can give each client its own thread. Here the thread collects bytes until a line is complete and sends it back in capitals.
 
 <Listing file="4-concurrency-and-threads-experiments/clients.c" lines="25-36" />
 
-`line` and `got` live on the thread's stack, and so does the place in the loop. An [**event loop**](/systems/networks/linux-stack/tcp-receive-and-wakeups) has one stack for all clients, so whatever must outlast a wait has to be put somewhere else:
+The thread's stack holds `line`, `got` and the position in the loop. An [**event loop**](/systems/networks/linux-stack/tcp-receive-and-wakeups) has one stack for all clients, so any state that must outlast a wait is stored elsewhere:
 
 <Listing file="4-concurrency-and-threads-experiments/clients.c" lines="38-61" />
 
-The two variables have moved into `struct client`, and the inner `while` is gone. Where a task was in its code has to be stored as well once there's more than one place to wait. If sending could also block, `struct client` would need a third field to say which of the two it was doing. OSPP calls such a record a **continuation**. Compilers for `async` functions write the struct and the field for you.
+`line` and `got` have moved into `struct client`, and the loop now covers all clients. If sending could also block, `struct client` would need a third field to record whether the client was reading or sending. OSPP calls such a record a **continuation**. Compilers generate the struct and the field for `async` functions.
 
-A client now costs 92 bytes, 8 of them for `poll`. The same client as a thread costs at least one 4 KiB page of stack in this library, and a goroutine [starts with 2 KiB](https://github.com/golang/go/blob/go1.27.5/src/runtime/stack.go#L78). An idle kernel thread took 8.4 KiB of memory, not counting its 16 KiB kernel stack.
+A client costs 92 bytes in the event loop, 8 of them for `poll`. The same client as a thread costs at least one 4 KiB page of stack in this library, and a goroutine [starts with 2 KiB](https://github.com/golang/go/blob/go1.27.5/src/runtime/stack.go#L78). An idle kernel thread took 8.4 KiB of memory, not counting its 16 KiB kernel stack.
 
-What the stack gave in return was freedom to wait anywhere. `serve` can call a function that calls a function that reads, and all three are still there when the bytes arrive. In the loop, every function between the loop and the wait has to be cut in two. One long computation also stops every client, because the loop is again many tasks on one kernel thread.
+A thread can wait at any call depth, because its stack keeps the frames of all its callers. In an event loop, every function between the loop and the wait has to be split in two. A long computation also stops every client, because they share one kernel thread.
 
 <details>
 <summary>How this was run</summary>
 
-All of it ran on a virtual machine with 4 CPUs (Intel Xeon, 2.3 GHz), Linux 6.18, glibc 2.39, GCC 13.3 and Clang 18.1.
+The machine was virtual, with 4 CPUs (Intel Xeon, 2.3 GHz), Linux 6.18, glibc 2.39, GCC 13.3 and Clang 18.1.
 
-[`run_library.sh`](4-concurrency-and-threads-experiments/run_library.sh) builds the library at five optimisation levels with both compilers, checks every output printed above and counts the runs that died ([`library.txt`](4-concurrency-and-threads-experiments/library.txt)). The pauses were timed apart, seven times each ([`pause.txt`](4-concurrency-and-threads-experiments/pause.txt)). The run in the first figure was stepped through in gdb by [`record_switch.py`](4-concurrency-and-threads-experiments/record_switch.py), at `-O1` and without inlining, so that every call is a real one. The second figure emulates `swap`; its 200 possible outcomes were checked against 200 native runs of [`forge.c`](4-concurrency-and-threads-experiments/forge.c). A run that hung counts as one that died.
+[`run_library.sh`](4-concurrency-and-threads-experiments/run_library.sh) builds the library at five optimisation levels with both compilers, checks the outputs above and counts crashes ([`library.txt`](4-concurrency-and-threads-experiments/library.txt)). A run that hung counts as a crash. The pauses were timed separately, seven times each ([`pause.txt`](4-concurrency-and-threads-experiments/pause.txt)).
 
-Switch times come from [`yield_cost.c`](4-concurrency-and-threads-experiments/yield_cost.c), in two sessions of 7 runs with nothing else timed ([`yield_cost.jsonl`](4-concurrency-and-threads-experiments/yield_cost.jsonl)). The other costs were recorded earlier on the same kind of machine, by [`run_bench.sh`](4-concurrency-and-threads-experiments/run_bench.sh) ([`summary.json`](4-concurrency-and-threads-experiments/summary.json)). Go's switch wasn't measured.
+[`record_switch.py`](4-concurrency-and-threads-experiments/record_switch.py) recorded the run in the first figure with gdb, at `-O1` and without inlining. The second figure emulates `swap`, and its 200 possible outcomes match native runs of [`forge.c`](4-concurrency-and-threads-experiments/forge.c).
+
+Switch times come from [`yield_cost.c`](4-concurrency-and-threads-experiments/yield_cost.c), in two sessions of 7 runs with nothing else timed ([`yield_cost.jsonl`](4-concurrency-and-threads-experiments/yield_cost.jsonl)). The other costs were recorded earlier on the same kind of machine by [`run_bench.sh`](4-concurrency-and-threads-experiments/run_bench.sh) ([`summary.json`](4-concurrency-and-threads-experiments/summary.json)). Go's switch wasn't measured.
 
 </details>

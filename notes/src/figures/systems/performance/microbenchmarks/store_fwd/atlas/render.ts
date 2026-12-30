@@ -1,13 +1,13 @@
 // Markup of the atlas. Shared by the build and the browser.
 
-import { CLAUSES, COLUMNS, ROWS, SIZE, blamed, find, score, type Cell, type Guess, type Kind, type Row } from "./model.ts";
+import { CLAUSES, COLUMNS, ROWS, SIZE, blamed, find, parse, score, type Cell, type Guess, type Kind, type Row } from "./model.ts";
 
 /** Height of a row's drawing, in the units of its viewBox: 21 cycles fill 20 of them. */
 const TALL = 25;
 const height = (cycles: number) => Math.max(1.6, (cycles / 21) * 20);
 
 export interface State { at: Cell; on: Map<string, number> }
-export const start = (): State => ({ at: find(16, 4, 6)!, on: new Map() });
+export const start = (): State => ({ at: find(16, 4, 6)!, on: parse("cross 8 start size end 32") });
 
 const bar = (c: Cell) => {
   const h = height(c.median);
@@ -25,8 +25,8 @@ export function bars(row: Row, on: Guess): string {
     + path("fa-hollow", free, (c) => `M${c.d} 0h1v${TALL}h-1z`)
     + path("fa-free", free, bar)
     + path("fa-forwarded", of("forwarded"), bar)
-    + path("fa-stalled", stalled.filter((c) => !blamed(c, on)), bar)
-    + path("fa-explained", stalled.filter((c) => blamed(c, on)), bar)
+    + path("fa-unmatched", stalled.filter((c) => !blamed(c, on)), bar)
+    + path("fa-stalled", stalled.filter((c) => blamed(c, on)), bar)
     + path("fa-wrong", row.cells.filter((c) => c.kind !== "stalled" && blamed(c, on)), (c) => `M${c.d + 0.1} 0h.8v14h-.8z`);
 }
 
@@ -41,8 +41,8 @@ export function readout({ at: c }: State): string {
 
 export function verdict({ on }: State): string {
   const { left, wrong } = score(on);
-  const missed = left === 293 ? "293 stalls to explain." : left ? `<b>${left}</b> of 293 stalls still to explain.` : "<b>Every stall explained.</b>";
-  return `${missed}${wrong.length ? ` <span class="fa-oops">${wrong.length} loads blamed that didn't stall.</span>` : ""}`;
+  const matched = left ? `<b>${293 - left}</b> of 293 stalls match.` : "<b>All 293 stalls match.</b>";
+  return `${matched}${wrong.length ? ` <span class="fa-oops">${wrong.length} loads match without stalling.</span>` : ""}`;
 }
 
 /** The outline of the chosen load, over the bytes it reads. */
@@ -67,6 +67,6 @@ ${rows}
 <div class="fa-readout" data-part="readout" aria-live="polite">${readout(state)}</div></div>
 </div>
 <div class="fa-rule"><p class="fa-ask">After a store of 16 bytes or more, a load stalls if it is</p>
-<div class="fa-clauses">${CLAUSES.map((k) => `<div class="fa-clause" role="group" aria-label="${k.who} ${k.what}"><p><b>${k.who}</b> ${k.what}</p>${k.choices.map((n) => `<button type="button" name="${k.name}" value="${n}" aria-pressed="false" disabled>${n === SIZE ? "its size" : n}</button>`).join("")}</div>`).join("")}</div>
+<div class="fa-clauses">${CLAUSES.map((k) => `<div class="fa-clause" role="group" aria-label="${k.who} ${k.what}"><p><b>${k.who}</b> ${k.what}</p>${k.choices.map((n) => `<button type="button" name="${k.name}" value="${n}" aria-pressed="${state.on.get(k.name) === n}" disabled>${n === SIZE ? "its size" : n}</button>`).join("")}</div>`).join("")}</div>
 <p class="fa-verdict" data-part="verdict" aria-live="polite">${verdict(state)}</p></div>`;
 }

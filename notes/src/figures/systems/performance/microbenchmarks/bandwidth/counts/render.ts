@@ -1,7 +1,7 @@
 import { bar, KERNELS, KINDS, level, type Kind } from "./model.ts";
 
 export interface State { count: Kind[]; cores: number }
-export const OPENING: State = { count: ["r", "w"], cores: 1 };
+export const OPENING: State = { count: ["r", "f", "w"], cores: 1 };
 const MAX = 24;
 const WORDS: Record<Kind, string> = { r: "read by the loop", f: "fetched before a write", w: "written" };
 
