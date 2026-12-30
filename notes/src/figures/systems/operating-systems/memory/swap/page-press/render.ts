@@ -46,15 +46,15 @@ export function pageHtml(page: Uint8Array, packed: Packed | null): string {
 const n = (v: number): string => Math.round(v).toLocaleString("en-US");
 
 export function keptHtml(packed: Packed | null): string {
-  if (!packed) return `<div class="pp-scale" aria-hidden="true"></div><p><b>Nothing to store.</b> The page is one word repeated, so noting the word is enough.</p>`;
+  if (!packed) return `<div class="pp-scale" aria-hidden="true"></div><p><b>Nothing to store.</b> The page is one word repeated, and the kernel records only the word.</p>`;
   const takes = taken(packed.size);
   const slot = slotFor(packed.size);
   const whole = takes === PAGE;
   const bar = `<div class="pp-scale" aria-hidden="true"><i class="pp-slot" style="width:${(100 * takes) / PAGE}%"></i><i class="pp-need" style="width:${Math.min(100, (100 * packed.size) / PAGE)}%"></i></div>`;
   const need = packed.size > PAGE ? `LZ4 makes it <b>${n(packed.size - PAGE)} bytes longer</b>.` : `LZ4 needs <b>${n(packed.size)} bytes</b> for the 4,096.`;
   const tail = whole
-    ? ` That fits no space smaller than a page, so the page is kept as it is, and <b class="pp-bad">nothing is saved</b>.`
-    : ` It goes into a space of ${n(slot.size)}, ${slot.slots} of which share ${slot.pages === 1 ? "one page" : `${slot.pages} pages`}. <b class="pp-good">Saved: ${n(PAGE - takes)} bytes.</b>`;
+    ? ` No space smaller than a page can hold that. The page is stored uncompressed, and <b class="pp-bad">no memory is saved</b>.`
+    : ` It is stored in a space of ${n(slot.size)}, ${slot.slots} of which share ${slot.pages === 1 ? "one page" : `${slot.pages} pages`}. <b class="pp-good">Saved: ${n(PAGE - takes)} bytes.</b>`;
   return `${bar}<p>${need}${tail}</p>`;
 }
 
@@ -65,7 +65,7 @@ export function render(): string {
   return `<fieldset class="pp-kinds"><legend>One page of memory from</legend>${kinds}</fieldset>
 <label class="pp-own" data-part="own" hidden><span>Up to 4,096 bytes. The rest of the page stays zero.</span><textarea name="text" rows="5" spellcheck="false" autocomplete="off" disabled>${esc(TEXT)}</textarea></label>
 <div class="pp-page" data-part="page" role="img" aria-label="The bytes of the page, those that repeat something earlier set pale">${pageHtml(page, packed)}</div>
-<p class="pp-key"><span><b>marked</b>: has to be stored</span><span><s>pale</s>: copied from further up in the same page</span><span>·: a byte that is no letter</span></p>
+<p class="pp-key"><span><b>marked</b>: has to be stored</span><span><s>pale</s>: copied from further up in the same page</span><span>·: a byte that is not a printable character</span></p>
 <div class="pp-kept" data-part="kept" aria-live="polite">${keptHtml(packed)}</div>`;
 }
 
