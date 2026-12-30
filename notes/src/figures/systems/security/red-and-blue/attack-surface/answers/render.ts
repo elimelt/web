@@ -39,7 +39,7 @@ export function drawing(version: Version, step: number): string {
     .map((us) => `<line class="ra-grid" x1="${x(us)}" x2="${x(us)}" y1="${TOP}" y2="${BASE}"/><text x="${x(us)}" y="${BASE + 16}" text-anchor="middle">${us > 0 ? "+" : us < 0 ? "−" : ""}${Math.abs(us)}</text>`)
     .join("");
   return `<text class="ra-has" x="${L}" y="14">▎above: has an account</text><text class="ra-not" x="${R}" y="14" text-anchor="end">▎below: has none</text><text x="${W}" y="14" text-anchor="end">pairs</text>
-${scale}<text x="${(L + R) / 2}" y="${H - 5}" text-anchor="middle">µs from the middle of those without</text>
+${scale}<text x="${(L + R) / 2}" y="${H - 5}" text-anchor="middle">µs from the median of the names without an account</text>
 ${runs(version, step).map(row).join("\n")}`;
 }
 
@@ -47,25 +47,26 @@ export const tries = (step: number): string => (step === 0 ? "1 try" : `${TRIES[
 
 export function say(version: Version, step: number): string {
   const n = runs(version, step).filter((r) => tells(r.pairs)).length;
-  return `The time told the groups apart better than chance <b>in ${n === RUNS ? `all ${n}` : `${n || "none"} of the ${RUNS}`} runs</b>.`;
+  return `The response times of the two groups differ by more than chance <b>in ${n === RUNS ? `all ${n}` : `${n || "none"} of the ${RUNS}`} runs</b>.`;
 }
 
 const plain = (s: string) => s.replace(/<[^>]+>/g, "");
 export const label = (version: Version, step: number): string =>
-  `Times of refusals for 40 names in ${RUNS} runs, ${tries(step)} for each name. ${plain(say(version, step))} Pairs, run by run: ${runs(version, step).map((r) => r.pairs).join(", ")} of ${ALL}.`;
+  `Median response times of failed logins for 40 names in ${RUNS} runs, ${tries(step)} for each name. ${plain(say(version, step))} Pairs, run by run: ${runs(version, step).map((r) => r.pairs).join(", ")} of ${ALL}.`;
 
 export const NAMES: Record<Version, string> = {
-  first: "first: hashes known names",
-  second: "second: hashes every name",
-  third: "third: also notes every failure",
+  first: "First: hash for accounts only",
+  second: "Second: hash for every name",
+  third: "Third: records every failure",
 };
 
 export function render(version: Version = "second", step = TRIES.length - 1): string {
   const radios = VERSIONS.map((v) => `<label><input type="radio" name="version" value="${v}"${v === version ? " checked" : ""} disabled>${NAMES[v]}</label>`).join("");
   return `<fieldset class="ra-pick"><legend>Version</legend>${radios}</fieldset>
-<label class="ra-tries"><span>For each name, the middle time of <output data-part="count">${tries(step)}</output></span><input type="range" name="tries" min="0" max="${TRIES.length - 1}" step="1" value="${step}" aria-valuetext="${tries(step)}" disabled></label>
+<label class="ra-tries"><span>Median over <output data-part="count">${tries(step)}</output> per name</span><input type="range" name="tries" min="0" max="${TRIES.length - 1}" step="1" value="${step}" aria-valuetext="${tries(step)}" disabled></label>
 <svg viewBox="0 0 ${W} ${H}" data-part="drawing" role="img" aria-label="${label(version, step)}">${drawing(version, step)}</svg>
 <p class="ra-say" data-part="say" aria-live="polite">${say(version, step)}</p>
-<p class="ra-caption"><b>pairs</b>: put each of the ${HALF} names that have an account beside each of the ${HALF} that have none. In how many of these ${ALL} pairs did the one with the account take longer? If times said nothing, that would be about ${ALL / 2}, and from ${CHANCE[0]} to ${CHANCE[1]} in 19 runs of 20. Counts outside of this are bold.</p>
-<p class="ra-caption">Recorded on one machine, from a toy server and a toy client.</p>`;
+<p class="ra-caption">Each mark is the median response time of one name. Numbers at the edges count names outside the drawn range.</p>
+<p class="ra-caption"><b>pairs</b>: of the ${ALL} pairs of a name with an account and a name without, the number in which the name with the account took longer. Without a time difference it would be about ${ALL / 2}, and between ${CHANCE[0]} and ${CHANCE[1]} in 19 runs of 20. Counts outside that range are bold.</p>
+<p class="ra-caption">Recorded on one machine with a toy server and a toy client.</p>`;
 }
