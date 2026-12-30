@@ -29,7 +29,7 @@ export const CASES: Case[] = [
     to: "Distributed Systems Consistency Models",
     toAt: "/systems/distributed-systems/replication-and-consistency/consistency",
     ok: { phrase: true, note: false, place: true },
-    why: "That note is about what a replica may answer. In this sentence the word means the C in ACID, a different idea.",
+    why: "That note is about which values a replica may return. In this sentence the word means the C in ACID, a different concept.",
   },
   {
     from: "Stragglers",
