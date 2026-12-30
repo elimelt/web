@@ -59,5 +59,5 @@ ${choice("keep", "After the forward pass", [["drop", "drop the weights"], ["keep
 <div class="ft-verdict" data-part="verdict" aria-live="polite">${verdict(START)}</div>
 <div class="ft-chart" data-part="chart" aria-hidden="true">${rows(START)}</div>
 <p class="ft-key"><span><i class="ft-arrive"></i>weights arriving</span> <span><i class="ft-held"></i>held</span> <span><i class="ft-run"></i>in use</span> <span><i class="ft-send"></i>gradients leaving</span></p>
-<p class="ft-note">A simulation of eight equal layers. The backward pass takes twice as long as the forward, and a layer’s gradients take as long as its gather, as when both are in 16 bits. The link carries one message at a time.</p>`;
+<p class="ft-note">A simulation of eight equal layers. The backward pass takes twice as long as the forward, and a layer’s gradients take as long as its gather, as when both are in 16 bits. The link carries one message at a time. Steps are drawn to the same scale only if their gathers take equally long.</p>`;
 }
