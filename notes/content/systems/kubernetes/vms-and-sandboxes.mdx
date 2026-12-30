@@ -9,7 +9,7 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "A sandbox puts other code between a pod and its node's kernel. Which code that is decides where an escape can happen and which operations get slower, shown with a real gVisor escape, ten timed operations under runc and gVisor, and what Kubernetes charges for the extra layer."
+description: "How runc, gVisor and per-pod virtual machines differ in which kernel answers a container's system calls. Covers the gVisor escape of December 2026, ten operations timed under runc and gVisor, Kata Containers, RuntimeClass and pod overhead."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -67,69 +67,77 @@ sources:
     type: documentation
 ---
 
-In December 2026 a security firm [showed](https://xint.io/blog/4-vulnerabilities-that-enabled-a-gvisor-escape) how a container image could break out of gVisor, a container runtime built to hold hostile images, and become root on the host. It needed no unusual settings. Three of the four bugs it used were in the code that hands system calls to gVisor's kernel; the fourth was in the code that opens host files for it.
+In December 2026 the security firm Xint [published](https://xint.io/blog/4-vulnerabilities-that-enabled-a-gvisor-escape) four vulnerabilities that together let a container image escape from gVisor and become root on the host, without unusual settings. gVisor is a container runtime for untrusted code that answers system calls with a kernel of its own instead of the host's. The four bugs were in the code that connects this kernel to the program and to the host's files.
 
-That kernel is the **Sentry**, a second implementation of Linux's system calls, written in Go and running as an ordinary process on the host. People put it under code they don't trust, because it then answers that code's system calls in place of the host's kernel. The Sentry's imitation of Linux was not what broke.
+runc, gVisor and virtual machines differ in which kernel answers a container's system calls. That determines which code an attacker has to break and which operations are slower.
 
-## Four bugs, all in the plumbing
+<span id="who-answers"></span>
 
-The program's own machine code still runs on the host's processor, in helper processes that the Sentry controls. **systrap** is the layer that stops the program at each system call and passes the call over.
+## Kernel boundaries in runc, gVisor and VMs
 
-It has to create those processes, keep track of them and reuse them, and the first three bugs were slips in that bookkeeping: memory left writable after a failed setup, a process ID accepted without a check, and a file descriptor with two owners.
-
-The fourth was in **directfs**, which lets the Sentry open files on the pod's volumes. It opened a file first and checked what kind of file it was afterwards.
-
-directfs is there for speed. Until 2023 a separate process, the **gofer**, opened every file, and the Sentry's own [seccomp filter](/systems/security/seccomp) could refuse it any call that opens one. Now the gofer hands over each volume's directory and the Sentry opens what is inside.
-
-On the node measured below, creating and deleting a file on a volume takes 414 µs through the gofer and 24 µs with directfs. The gVisor team [described the trade](https://gvisor.dev/blog/2023/06/27/directfs/) when they made it: "we've decreased our dependence on the syscall filters to catch bad behavior, but correspondingly increased our dependence on Linux's filesystem isolation protections."
-
-## Who answers?
-
-A sandbox doesn't take away the code between a program and the host. It decides which code that is, and what makes the program cross into it.
+The hatched layers in the figure separate the program from the host. Two of them are marked with their number of December 2026 bugs.
 
 <SandboxWalls />
 
-Under runc, the usual container runtime, the wall is the host kernel itself: every system call that the container's [seccomp profile and namespaces](/systems/security/namespaces-and-containers) let through runs there. One memory bug in one reachable call can be enough.
+**runc**, the usual runtime, relies on the host kernel itself. Every system call that the container's [seccomp profile and namespaces](/systems/security/namespaces-and-containers) let through runs there, and one memory bug in one reachable call can be enough for an escape.
 
-gVisor puts the Sentry there instead. It is written in a memory-safe language, and a filter leaves it [a short list of host calls](https://gvisor.dev/docs/architecture_guide/security/), so an attacker who takes it over still has work to do. But the code that answers the program is also the code that guards the host, and so are the two layers that connect it.
+**gVisor** answers system calls in the **Sentry**, an implementation of Linux's system calls that is written in Go and runs as an ordinary process on the host. Go is memory-safe, and a filter restricts even a compromised Sentry to [a short list of host calls](https://gvisor.dev/docs/architecture_guide/security/). The Sentry both answers the program and guards the host, as do the two layers that connect it, systrap and directfs.
 
-A virtual machine splits those jobs. The guest kernel that answers is an ordinary Linux with ordinary bugs, and a program that takes it over has gained a machine with nothing else in it. To reach the host it must then beat [KVM](/systems/operating-systems/virtualization/cpu) or the monitor process (VMM) that plays [the machine's devices](/systems/operating-systems/virtualization/io).
+**A virtual machine** separates these roles. The guest kernel that answers is an ordinary Linux, and a program that exploits one of its bugs controls a machine with nothing else in it. To reach the host it then needs a bug in [KVM](/systems/operating-systems/virtualization/cpu) or in the monitor process (VMM) that emulates [the machine's devices](/systems/operating-systems/virtualization/io).
 
-## Guess the price
+<span id="four-bugs-all-in-the-plumbing"></span>
 
-Whoever answers also sets the price. Here are ten things a program can do, each timed in a pod under runc. Set the mark to how long you think each takes in a gVisor pod on the same node.
+## The gVisor escape of December 2026
+
+The program's machine code runs directly on the host's processor, in helper processes that the Sentry controls. **systrap** stops the program at each system call and passes the call to the Sentry. It also creates, tracks and reuses the helper processes, and three of the bugs were in that code: memory left writable after a failed setup, a process ID accepted without a check, and a file descriptor with two owners.
+
+The fourth bug was in **directfs**, which lets the Sentry open files on the pod's volumes. It opened a file first and checked its type afterwards.
+
+Until 2023 a separate process, the **gofer**, opened every file, and the Sentry's own [seccomp filter](/systems/security/seccomp) could deny it any call that opens one. With directfs, the Sentry opens files itself, in directories that the gofer hands over. On the node measured below, creating and deleting a file on a volume takes 414 µs through the gofer and 24 µs with directfs. The gVisor team [described the tradeoff](https://gvisor.dev/blog/2023/06/27/directfs/) when they made it: "we've decreased our dependence on the syscall filters to catch bad behavior, but correspondingly increased our dependence on Linux's filesystem isolation protections."
+
+The report lists gVisor releases 20261019.0 to 20261109.0 as affected. Release 20261130.0 fixes the three systrap bugs, which breaks the chain. The directfs fix, in 20261116.0, was incomplete, and a way around it was still under review when the report came out on 8 December.
+
+<span id="guess-the-price"></span>
+
+## Cost of operations under gVisor
+
+The figure compares ten operations, each timed in a runc pod and in a gVisor pod on the same node. Under gVisor they range from 68 times as long to 12 times faster.
 
 <SandboxPrice id="price" />
 
-Asking for a process ID takes a kernel almost no work, so nearly all of gVisor's 3.2 µs is the crossing. The host kernel refuses the call and [sends the program a signal](https://github.com/google/gvisor/blob/master/pkg/sentry/platform/systrap/README.md), the signal's handler hands the registers to a Sentry thread, and the program waits. Reading the clock avoids all of that, because [the Sentry maps its own clock code](https://github.com/google/gvisor/blob/master/vdso/vdso.cc) into the program and no call is made.
+`getpid` requires almost no work in a kernel, so nearly all of its 3.2 µs under gVisor is the cost of reaching the Sentry. The host kernel rejects the call and [sends the program a signal](https://github.com/google/gvisor/blob/master/pkg/sentry/platform/systrap/README.md), the signal handler passes the registers to a Sentry thread, and the program waits. Reading the clock makes no system call, because [the Sentry maps its own clock code](https://github.com/google/gvisor/blob/master/vdso/vdso.cc) into the program.
 
-Now multiply the calls in the other rows by 3.2 µs. For the small file that covers at most 10 of the 16 µs added, and for the loopback connection 19 of 113. The rest is the Sentry doing the work its own way. It opens that connection in [a TCP stack of its own](https://gvisor.dev/docs/user_guide/networking/), for example, where the host's isn't involved.
+At 3.2 µs per call, reaching the Sentry explains at most 10 of the 16 µs added to the small file read, and 19 of the 113 µs added to the loopback connection. The rest is the Sentry's own work. For example, it opens that connection in [its own TCP stack](https://gvisor.dev/docs/user_guide/networking/).
 
-"At most", because many calls pay for the signal only once. When systrap finds the usual pair of instructions, `mov $number, %eax` and `syscall`, it [overwrites them with a jump](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/usertrap/usertrap_amd64.go) to the code that calls the Sentry. The benchmark's `getpid` and `read` are compiled differently and can't be patched, so their 3.2 µs has the signal in it every time.
+These are upper bounds, because many call sites need the signal only once. When systrap finds the usual instruction pair, `mov $number, %eax` and `syscall`, it [overwrites them with a jump](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/usertrap/usertrap_amd64.go) to the code that calls the Sentry. The benchmark's `getpid` and `read` are compiled differently and can't be patched, so their 3.2 µs includes the signal every time.
 
-<Try on="price" do="mmap_touch_munmap">Mapping one page</Try> is the extreme. Its three stops explain at most 10 of the 143 µs. The Sentry decides what the program's memory holds, but the page tables belong to another process, and to put a page there or take it away it has to make that process [run a host `mmap` or `munmap`](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/subprocess.go). How the time divides wasn't measured.
+<Try on="price" do="mmap_touch_munmap">Mapping one page</Try> has the highest ratio. Its two calls and one page fault explain at most 10 of the 143 µs added. The Sentry manages the program's memory, but the page tables belong to another process. The Sentry has that process [run a host `mmap` or `munmap`](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/subprocess.go) for every page added or removed. How the time divides was not measured.
 
-And <Try on="price" do="write4k_fsync_rootfs">one `fsync` got faster</Try>, by not reaching the disk. gVisor keeps [changes to the image's file system](https://opensource.googleblog.com/2023/04/gvisor-improves-performance-with-root-filesystem-overlay.html) in a scratch file that is thrown away with the container, so there is nothing to make durable. On a volume the flush is real and takes 102 µs. Benchmark a database in the image's file system and it will look superb.
+<Try on="price" do="write4k_fsync_rootfs">`fsync` in the image's file system</Try> is 12 times faster because it does not reach the disk. gVisor keeps [changes to that file system](https://opensource.googleblog.com/2023/04/gvisor-improves-performance-with-root-filesystem-overlay.html) in a scratch file that is deleted with the container, so nothing has to be made durable, and a database benchmark there does not measure the disk. On a volume the flush is real and takes 102 µs.
 
-## Where a VM pays instead
+<span id="where-a-vm-pays-instead"></span>
 
-You have already seen what a virtual machine charges for system calls. The node under these pods is itself a [Firecracker](https://github.com/firecracker-microvm/firecracker) guest, so every runc time above is a guest kernel answering a program inside a VM. System calls, loopback connections and pages that the guest already holds never leave it.
+## Cost of a virtual machine per pod
 
-Leaving the guest is what costs. On this type of machine [an exit takes about 5.7 µs](/systems/operating-systems/virtualization/cpu#from-a-rate-to-a-share), and the 53 µs flush under runc already includes at least one, with the disk's own time. A VM makes programs pay when they talk to the outside. gVisor makes them pay whenever they talk to a kernel.
+System calls, loopback connections and access to pages that the guest already holds never leave a VM. The runc times above show their cost in a VM, because the node is itself a [Firecracker](https://github.com/firecracker-microvm/firecracker) guest.
 
-**Kata Containers** gives every pod such a VM. Its shim on the node starts a hypervisor with a small guest, and [an agent in the guest](https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/README.md) creates the containers. This needs the processor's virtualization support, which a cloud node has only if the provider allows [VMs inside VMs](/systems/operating-systems/virtualization/cpu#a-hypervisor-in-a-hypervisor). systrap needs none, which is why gVisor could be timed here and Kata could not.<Side>gVisor can catch calls with KVM as well. Its [guide](https://gvisor.dev/docs/architecture_guide/platforms/) recommends that on bare metal, and systrap inside a VM.</Side>
+The overhead of a VM arises when execution leaves the guest. On this type of machine [an exit takes about 5.7 µs](/systems/operating-systems/virtualization/cpu#from-a-rate-to-a-share), and the 53 µs flush under runc includes at least one, along with the disk's own time. A VM slows down communication with the outside, and gVisor slows down every call to a kernel.
 
-How much leaves a Kata pod depends on where its files are. By default the host shares them over [virtio-fs](https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/storage.md), and the guest has to ask a daemon on the host when a program opens one. If the pod gets a block device instead, the guest runs the file system itself and only blocks it doesn't have in memory come from outside.
+**Kata Containers** runs every pod in such a VM. Its shim on the node starts a hypervisor with a small guest, and [an agent in the guest](https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/README.md) creates the containers. This needs the processor's virtualization support, which a cloud node has only if the provider allows [nested virtualization](/systems/operating-systems/virtualization/cpu#a-hypervisor-in-a-hypervisor). The node used here has none, so Kata was not measured. systrap does not need it.<Side>gVisor can also intercept calls with KVM. Its [guide](https://gvisor.dev/docs/architecture_guide/platforms/) recommends that on bare metal, and systrap inside a VM.</Side>
 
-**KubeVirt** turns the arrangement around: the VM is the thing you wanted, and the pod is its wrapper. Each VM gets [a `virt-launcher` pod](https://github.com/kubevirt/kubevirt/blob/main/docs/components.md) with QEMU inside, so scheduling, quota and networking treat it like any other pod, and [live migration](/systems/operating-systems/virtualization/live-migration) becomes a copy from one pod to another.
+How often a Kata pod leaves the guest depends on where its files are. By default the host shares them over [virtio-fs](https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/storage.md), and opening one requires a request to a daemon on the host. With a block device, the guest runs the file system itself, and only blocks that it doesn't have in memory come from outside.
 
-## Asking for one in Kubernetes
+**KubeVirt** runs VMs as the workload itself. Each VM gets [a `virt-launcher` pod](https://github.com/kubevirt/kubevirt/blob/main/docs/components.md) with QEMU inside, so scheduling, quota and networking treat it like any other pod, and [live migration](/systems/operating-systems/virtualization/live-migration) becomes a copy from one pod to another.
 
-A pod asks for a sandbox by name, with `runtimeClassName` in its spec. The name refers to an object like this one:
+<span id="asking-for-one-in-kubernetes"></span>
+
+## Selecting a runtime with RuntimeClass
+
+A pod selects a sandbox through `runtimeClassName` in its spec, which names an object like this one:
 
 <Listing id="class" file="vms-and-sandboxes-experiments/runtimeclass.yaml" />
 
-<Try on="class" do="5">`handler`</Try> is an entry in the container runtime's configuration on each node, which [the kubelet passes along](/systems/kubernetes/kubelet-and-runtimes) when it starts the pod. The API server can't see that configuration. If no such RuntimeClass exists, the pod is rejected on the spot, but if the class exists and the node lacks the handler, the pod is accepted, scheduled, and then stuck:
+<Try on="class" do="5">`handler`</Try> is an entry in the container runtime's configuration on each node, which [the kubelet passes along](/systems/kubernetes/kubelet-and-runtimes) when it starts the pod. A pod that names a missing RuntimeClass is rejected immediately. The API server has no access to the nodes' configuration, however, so if the class exists and the node lacks the handler, the pod is scheduled but does not start:
 
 ```text
 Scheduled
@@ -141,46 +149,50 @@ FailedCreatePodSandBox
 
 If only some nodes have the runtime, label them and put the label in the class's `scheduling.nodeSelector`. Admission [merges it into every pod](https://github.com/kubernetes/kubernetes/blob/v1.38.0/plugin/pkg/admission/runtimeclass/admission.go) that names the class, and rejects a pod whose own selector contradicts it.
 
-## What it costs to stand idle
+<span id="what-it-costs-to-stand-idle"></span>
 
-With eight idle pods on the node, each gVisor pod holds 30 MiB of memory and each runc pod 5.6. The kernel charges the gVisor pod's own cgroup for 17 MiB, which come out of whatever the application was allowed. Another 11 belong to helper processes outside the cgroup, and no pod is charged for them.<Side>The two don't add up to 30. The 30 and the 11 split each shared page among the processes that map it; a cgroup is charged for the whole of any page it touched first.</Side>
+## Memory overhead and start time
 
-<Try on="class" do="6-9">`overhead`</Try> puts that cost on the books. Admission copies it into the pod, and quota, scheduler and kubelet each add it to what the containers ask for. With the class above, a pod whose one container requests 500m of CPU and 128Mi of memory, with limits to match, is recorded like this:
+With eight idle pods on the node, each gVisor pod holds 30 MiB of memory and each runc pod 5.6 MiB. The kernel charges 17 MiB to the gVisor pod's own cgroup, which reduces what the application may use. Another 11 MiB belong to helper processes outside the cgroup and are charged to no pod.<Side>The two don't add up to 30. The 30 and the 11 split each shared page among the processes that map it; a cgroup is charged for the whole of any page it touched first.</Side>
+
+<Try on="class" do="6-9">`overhead`</Try> accounts for this memory. Admission copies it into the pod, and quota, scheduler and kubelet each add it to the containers' requests. With the class above, a pod whose one container requests 500m of CPU and 128Mi of memory, with limits to match, is recorded as follows:
 
 | Where | Recorded |
 | --- | --- |
 | namespace quota | 750m and 248Mi used |
 | the pod's cgroup | 75 ms of CPU per 100 ms, 248 MiB of memory |
 
-A pod that had just fitted on the node under a class without overhead was refused with `Insufficient memory` under this one. Limits grow [only where the pod sets one](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/component-helpers/resource/helpers.go), and the containers' own cgroups keep [the limits they had](/systems/kubernetes/resources-and-cgroups). The 120Mi here is only an example. Measure your own pods under load, because the ones above were idle.
+A pod that just fitted on the node under a class without overhead was refused with `Insufficient memory` under this one. Limits grow [only where the pod sets one](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/component-helpers/resource/helpers.go), and the containers' own cgroups keep [the limits they had](/systems/kubernetes/resources-and-cgroups). The 120Mi here is only an example. A real value has to be measured under load; the pods above were idle.
 
-A VM has to hold a second kernel. Kata's [templates](https://github.com/kata-containers/kata-containers/blob/main/tools/packaging/kata-deploy/helm-chart/kata-deploy/templates/runtimeclasses.yaml) charge 130Mi with a small hypervisor such as Firecracker and 320Mi with QEMU. Starting one takes longer too. Google [documents](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods) one to two seconds for its Kata-based class. On the node measured here gVisor added 40 ms: a pod was ready 242 ms after the request, against 202 under runc.
+For a VM, which holds a second kernel, Kata's [templates](https://github.com/kata-containers/kata-containers/blob/main/tools/packaging/kata-deploy/helm-chart/kata-deploy/templates/runtimeclasses.yaml) declare 130Mi with a small hypervisor such as Firecracker and 320Mi with QEMU.
 
-## Which one to ask for
+Starting a VM also takes longer. Google [documents](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods) one to two seconds for its Kata-based class. On the node measured here gVisor added 40 ms: a pod was ready 242 ms after the request, against 202 ms under runc.
 
-Most of these follow from what a design charges for a call and what it holds while idle.
+<span id="which-one-to-ask-for"></span>
 
-| The program | Take | Because |
+## Choosing a runtime
+
+| The program | Runtime | Reason |
 | --- | --- | --- |
-| is your own | runc | there is nobody to keep out |
+| is trusted | runc | no isolation from it is needed |
 | mostly computes | gVisor | it seldom calls a kernel |
-| maps and frees memory all the time | a VM | the guest kernel answers, and little leaves |
+| maps and frees memory all the time | a VM | the guest kernel answers, and little leaves the guest |
 | opens small files all the time, as a compiler does | a VM with a block device | over virtio-fs the opens would leave the guest |
-| runs on a node without `/dev/kvm` | gVisor | systrap needs no help from the processor |
+| runs on a node without `/dev/kvm` | gVisor | systrap needs no virtualization support |
 | needs a part of Linux that the Sentry lacks | a VM | the guest is a real Linux |
-| is one of hundreds, mostly idle | gVisor | it held 30 MiB here; Kata's classes charge 130 or more |
+| is one of hundreds, mostly idle | gVisor | it held 30 MiB here; Kata's classes declare 130 or more |
 
-The table compares prices, not strength. One published chain against gVisor doesn't tell you how many bugs KVM and its monitors still hold.
+The table does not rank security. One published chain against gVisor gives no estimate of how many bugs remain in KVM and its monitors. Each of these boundaries is software that needs security updates.
 
-Whichever wall you pick is software that needs updating. The December report lists gVisor releases 20261019.0 to 20261109.0 as affected. Release 20261130.0 fixes the three systrap bugs, which breaks the chain. The directfs fix, in 20261116.0, turned out to be incomplete, and a way around it was still under review when the report came out on 8 December.
+<span id="when-the-host-is-the-enemy"></span>
 
-## When the host is the enemy
+## Confidential Containers
 
-Every wall so far protects the node from the pod. If you rent the node, you may want the reverse, and a plain VM doesn't give it: the host can [read all of its guest's memory](/systems/operating-systems/virtualization/introspection).
+The designs above protect the node from the pod. A plain VM does not protect the pod from a rented node, because the host can [read all of its guest's memory](/systems/operating-systems/virtualization/introspection).
 
-[Confidential Containers](https://github.com/confidential-containers/confidential-containers/blob/main/architecture.md) runs Kata's VMs on processors that encrypt a guest's memory against the host (AMD SEV-SNP, Intel TDX). The node can no longer be trusted with the image either, so the guest pulls and decrypts it, and it gets the key only after a service elsewhere has checked the processor's signed statement of what was started.
+[Confidential Containers](https://github.com/confidential-containers/confidential-containers/blob/main/architecture.md) runs Kata's VMs on processors that encrypt a guest's memory against the host (AMD SEV-SNP, Intel TDX). The node is not trusted with the image either, so the guest pulls and decrypts it. It receives the key only after a service elsewhere has checked the processor's signed statement of what was started.
 
-The price is in the same field as before. Kata's templates charge 2048Mi and a whole CPU for such a pod, and they can add one of the processor's encryption keys to `podFixed`, so that the scheduler doesn't place more of these pods on a node than it has keys for.
+Kata's templates declare an overhead of 2048Mi and a whole CPU for such a pod. They can also add one of the processor's encryption keys to `podFixed`, so that the scheduler doesn't place more of these pods on a node than it has keys for.
 
 <details>
 <summary>How this was measured</summary>
