@@ -42,10 +42,13 @@ export function tiltTo(x: number, y: number): number {
 }
 
 // The small curve: harm at every tilt, over the slider that sets the tilt.
-const CURVE = { w: 200, h: 84, top: 8, most: 0.6 };
+const CURVE = { w: 200, h: 84, top: 20, most: 0.5 };
 const cx = (degrees: number) => r1(8 + (degrees / 90) * (CURVE.w - 16));
 const cy = (off: number) => r1(CURVE.h - (off / CURVE.most) * (CURVE.h - CURVE.top));
 export const point = (degrees: number, off: number): [number, number] => [cx(degrees), cy(off)];
+
+/** Numbers on the curve: at both ends, and at the cut by weight times input. */
+const marked: [number, string, number][] = [[0, "start", -10], [45, "middle", -10], [90, "end", -6]];
 
 export function render(l: Layer, c: Cut): string {
   const ticks = (at: number[]) => at.map((e) => (e < 0 ? `0.${"0".repeat(-e - 1)}1` : String(10 ** e)));
@@ -66,7 +69,7 @@ export function render(l: Layer, c: Cut): string {
     `</svg><p class="pt-key"><i class="pt-k-gone"></i>removed <i class="pt-k-kept"></i>kept</p></div>`,
     `<div class="pt-side">`,
     `<p class="pt-off">The output is off by <output data-part="off">${percent(c.off)}</output></p>`,
-    `<svg class="pt-curve" viewBox="0 0 ${CURVE.w} ${CURVE.h + 1}" aria-hidden="true"><line class="pt-grid" x1="0" x2="${CURVE.w}" y1="${CURVE.h}" y2="${CURVE.h}"/><path d="M${l.off.map((v, a) => point(a, v).join(" ")).join("L")}"/><circle data-part="here" cx="${ox}" cy="${oy}" r="5"/></svg>`,
+    `<svg class="pt-curve" viewBox="0 0 ${CURVE.w} ${CURVE.h + 1}" aria-hidden="true"><line class="pt-grid" x1="0" x2="${CURVE.w}" y1="${CURVE.h}" y2="${CURVE.h}"/><path d="M${l.off.map((v, a) => point(a, v).join(" ")).join("L")}"/>${marked.map(([a, anchor, dy]) => `<text x="${point(a, l.off[a])[0]}" y="${r1(point(a, l.off[a])[1] + dy)}" text-anchor="${anchor}">${percent(l.off[a])}</text>`).join("")}<circle data-part="here" cx="${ox}" cy="${oy}" r="5"/></svg>`,
     `<label>Tilt of the cut<input type="range" name="tilt" min="0" max="90" step="1" value="${START}" disabled><span><span>by weight only</span><span>by input only</span></span></label>`,
     `</div>`,
   ].join("");
