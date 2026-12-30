@@ -7,8 +7,8 @@ const state = summary.state as Record<string, { ns_per_access: { median: number 
 const ns = (key: string): number | null => state[key]?.ns_per_access.median ?? null;
 
 export const ROWS = [
-  { where: "My cache, changed by me", states: "M", load: ns("load_local_M"), add: ns("rmw_local_M") },
-  { where: "My cache and the other core's", states: "S and S", load: null, add: ns("rmw_local_S"), hit: true },
+  { where: "Own cache, changed", states: "M", load: ns("load_local_M"), add: ns("rmw_local_M") },
+  { where: "Both cores' caches", states: "S and S", load: null, add: ns("rmw_local_S"), hit: true },
   { where: "Other core, changed", states: "M", load: ns("load_remote_M"), add: ns("rmw_remote_M") },
   { where: "Other core, only read", states: "E", load: ns("load_remote_E"), add: ns("rmw_remote_E") },
   { where: "Shared L3 cache", states: "", load: ns("load_demoted"), add: null },

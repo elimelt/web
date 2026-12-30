@@ -44,7 +44,7 @@ export function drawing(travel: number, waits: boolean): string {
     `<rect x="${X1 - 2}" y="${y(0)}" width="4" height="${y(r.lands) - y(0)}" class="lt-read"/>`,
     `<rect x="${X0 - 7}" y="${y(r.writesData)}" width="14" height="${(r.got ? y(r.loadsData + 2) : y(END)) - y(r.writesData)}" class="lt-write"/>`,
     message(...inv, "lt-inv"),
-    along(...inv, 0.6, "drop data", "lt-red"),
+    along(...inv, 0.6, "invalidate", "lt-red"),
     message(...flag, "lt-msg"),
     left(r.writesData - (waits ? 0.35 : 0.3), "data = 1"),
     left(r.writesFlag + (waits ? 0.35 : 0.3), "flag = 1"),
@@ -71,16 +71,16 @@ export function drawing(travel: number, waits: boolean): string {
 const label = (travel: number, waits: boolean): string => `Core 0 writes data and then flag${waits ? ", waiting for the ack in between" : " without waiting for an ack"}. ${play(travel, waits).got ? "Core 1 sees the flag and reads the new data." : "Core 1 sees the flag and then reads the old data."}`;
 
 export function verdict(travel: number, waits: boolean): string {
-  if (play(travel, waits).got === 0) return `<b class="lt-bad">New flag, old data.</b> Core 1 read its own copy before the message to drop it had arrived.`;
+  if (play(travel, waits).got === 0) return `<b class="lt-bad">New flag, old data.</b> Core 1 read its own copy before the invalidation arrived.`;
   return waits
-    ? `<b>New flag, new data.</b> The slower the message, the later the flag.`
-    : `<b>New flag, new data.</b> The message was fast enough this time.`;
+    ? `<b>New flag, new data.</b> A slower message delays the write to flag.`
+    : `<b>New flag, new data.</b> The message arrived before core 1 read data.`;
 }
 
 export function render(): string {
   const { travel, waits } = OPENING;
   return `<div data-part="draw" class="lt-draw">${drawing(travel, waits)}</div>
 <div class="lt-side"><p data-part="say" class="lt-say" aria-live="polite">${verdict(travel, waits)}</p>
-<label class="lt-slide"><span>The message to drop <code>data</code> takes</span><input type="range" name="travel" min="1" max="${SLOWEST}" value="${travel}" disabled><span class="lt-ends"><span>less time</span><span>more</span></span></label>
+<label class="lt-slide"><span>Travel time of the invalidation</span><input type="range" name="travel" min="1" max="${SLOWEST}" value="${travel}" disabled><span class="lt-ends"><span>shorter</span><span>longer</span></span></label>
 <label class="lt-check"><input type="checkbox" name="waits" disabled> Core 0 waits for the ack</label></div>`;
 }
