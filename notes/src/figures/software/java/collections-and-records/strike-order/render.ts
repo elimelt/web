@@ -1,5 +1,6 @@
 // The program with its strikable lines, and its four results.
 
+import { pip } from "../draw.ts";
 import { SUITS, contains, hashSet, sorted, treeSet, type Card, type Key } from "./model.ts";
 
 export interface State {
@@ -14,8 +15,8 @@ export const PROBE: Card = { suit: 2, rank: 2 };
 export const start = (): State => ({ struck: HAND.map(() => false), suit: true });
 
 const words = (c: Card): string => `${c.rank} of ${SUITS[c.suit].toLowerCase()}`;
-const glyph = (c: Card): string => `${c.rank}${"♥♦♣♠"[c.suit]}\uFE0E`;
-const chip = (c: Card): string => `<span class="so-card${c.suit < 2 ? " so-red" : ""}" aria-label="${words(c)}">${glyph(c)}</span>`;
+const glyph = (c: Card): string => `${c.rank}${pip("♥♦♣♠"[c.suit])}`;
+const chip = (c: Card): string => `<span class="so-card${c.suit < 2 ? " so-red" : ""}" role="img" aria-label="${words(c)}">${glyph(c)}</span>`;
 
 /** The program as lines; those that can be struck carry a name. */
 export function lines(s: State): { text: string; tail?: string; press?: string; struck?: boolean }[] {
@@ -54,7 +55,7 @@ export function results(s: State): string {
   const tree = treeSet(keys, hand);
   const row = (code: string, value: string) => `<dt><code>${esc(code)}</code></dt><dd>${value}</dd>`;
   const cards = (list: Card[]) => list.map((c) => chip(c)).join("") || "empty";
-  const away = tree.refused.map((r) => `<span class="so-away">${chip(r.card)} refused, ties with ${glyph(r.by)}</span>`).join("");
+  const away = tree.refused.map((r) => `<span class="so-away">${chip(r.card)} refused, ties with <span role="img" aria-label="${words(r.by)}">${glyph(r.by)}</span></span>`).join("");
   return row("new HashSet<>(hand)", cards(hashSet(hand))) +
     row("tree", cards(tree.kept) + away) +
     row("hand.stream().sorted(order)", cards(sorted(keys, hand))) +
