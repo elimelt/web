@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: What one garbage collection costs, how often a Java service pays for it, and where its requests feel it. A simple estimate is checked against the logs, then the five HotSpot collectors in JDK 21 are compared at three heap sizes.
+description: "The cost of a copying collection, generational collection and its write barrier, concurrent marking, and load barriers. A formula for the number of collections is checked against logs, and the five HotSpot collectors in JDK 21 are compared at three heap sizes."
 sources:
   - title: Ungar (1984), Generation Scavenging
     url: https://doi.org/10.1145/800020.808261
@@ -40,108 +40,118 @@ sources:
     type: docs
 ---
 
-A copying collector never looks at garbage. It walks from the roots, moves what it can reach, and declares everything else free, so a gigabyte of dead objects costs it exactly as much as none.
+The cost of a copying garbage collection depends on the amount of live data, and the amount of garbage doesn't affect it. The collector copies every object it can reach and reuses all other memory without visiting it.
 
-It pays for what survives, and more memory lets it pay less often. One small program with 200 MB of live data served 89,000 requests a second in a 300 MB heap, and 515,000 in 1,200 MB.
+A larger heap makes collections less frequent, which reduces their total cost. Under HotSpot's Serial collector, a small program with 200 MB of live data served 89,000 requests a second in a 300 MB heap and 515,000 in 1,200 MB.
 
-## What a collection costs
+<span id="what-a-collection-costs"></span>
 
-The roots are the references a program holds directly, mostly in its threads' stacks and registers and in static fields. If no chain of references leads from a root to an object, the program can never get hold of it again, and its memory can be reused.<Side>The reverse doesn't hold. An object nobody will use again stays for as long as something reachable points at it. That is how a program with a collector still leaks.</Side>
+## Cost of a copying collection
 
-Two dead objects that point at each other are no special case, because nothing leads to either. [[systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts|Reference counting]] would keep both forever.
+The **roots** are the references a program holds directly, mostly in its threads' stacks and registers and in static fields. An object that no chain of references from a root leads to can never be accessed again, so its memory can be reused.<Side>The converse doesn't hold: an object that will never be used again is kept while a reachable object refers to it. Programs with a collector leak memory in this way.</Side>
 
-The simplest copying collector splits the heap in two and allocates in one half until it is full. Then it copies every reachable object into the other half and declares the first one empty, all of it at once.<Side>Where each object was, it leaves the new address, so that other references to it can be corrected. Compacting collectors slide the live objects to one end instead, which needs no spare half but several passes.</Side>
+This includes objects that refer only to each other, which [[systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts|reference counting]] never frees.
 
-Say $L$ bytes are live in a heap of $H$, and copying costs $c$ per byte. A collection costs $cL$ and leaves room for $H/2 - L$ bytes of new objects. Each byte the program allocates therefore carries a cost of
+The simplest copying collector splits the heap into two halves and allocates in one until it is full. It then copies every reachable object into the other half, and the whole first half is free.<Side>Compacting collectors slide the live objects to one end instead, which needs no spare half but several passes.</Side>
+
+Suppose $L$ bytes are live in a heap of $H$ bytes, and copying costs $c$ per byte. A collection costs $cL$ and leaves room for $H/2 - L$ bytes of new objects. The cost per allocated byte is
 
 $$
 \frac{cL}{H/2 - L}.
 $$
 
-With three times as much heap as live data, that is $2c$. With six times, it is $c/2$: twice the memory, a quarter of the cost, though each collection is as expensive as before.
+With a heap of three times the live data this is $2c$, and with six times it is $c/2$. Doubling the heap here divides the cost by four, because each collection leaves room for four times as many new bytes.
 
-## Most objects die before the first look
+<span id="most-objects-die-before-the-first-look"></span>
 
-The program is a cache of 277,401 entries, about 200 MB, which two threads read as fast as they can. This is the end of a request, where it allocates:
+## Generational collection
 
-<Listing id="request" file="garbage-collection-experiments/request-excerpt.java" name="the end of request() in GcBench.java, line breaks and comments mine" />
+The benchmark program is a cache of 277,401 entries, about 200 MB, which two threads read at full speed. Each request ends with these allocations:
 
-What <Try on="request" do="2-10">the first part</Try> makes is dead by the time the request returns. Only <Try on="request" do="15">the new entry</Try> lives on, in one request out of twenty. Most programs are lopsided in this way, so it pays to [collect the new objects by themselves](https://doi.org/10.1145/800020.808261).
+<Listing id="request" file="garbage-collection-experiments/request-excerpt.java" name="the end of request() in GcBench.java, with line breaks and comments changed" />
 
-Serial, the simplest collector in the usual JVM, HotSpot, allocates in a space called *eden*. When it fills, one thread stops the program and copies what still lives into a small *survivor space*. An object that has been copied a few times moves to the *old generation*, which is collected far less often.
+The objects from <Try on="request" do="2-10">the first part</Try> are dead when the request returns. Only <Try on="request" do="15">the new entry</Try>, created by one request in twenty, stays reachable. Most programs behave in this way, so it is efficient to [collect new objects separately](https://doi.org/10.1145/800020.808261).
 
-But <Try on="request" do="15">line 15</Try> stores a new entry in an array that has long been old, and that may be the only reference to it. A collection that looked only at new objects would take the entry for dead. Searching the old generation for such references would cost the 200 MB again.
+Serial, the simplest collector in HotSpot (the usual JVM), allocates in a space called *eden*. When eden is full, the collector pauses the program and copies the live objects in it, with one thread, into a small *survivor space*. An object that has been copied a few times moves to the *old generation*, which is collected far less often.
 
-So the compiler adds a few instructions, a *write barrier*, to every store of a reference. They mark the 512-byte *card* of memory that holds the changed field, and a young collection reads only the marked cards.
+<Try on="request" do="15">Line 15</Try> stores a new entry in an old array, and that may be the only reference to the entry. A collection that examined only new objects would free it. Searching the old generation for such references would mean reading the 200 MB of live data every time.
 
-### Predict the log
+The compiler therefore adds a few instructions, a *write barrier*, to every store of a reference. They mark the 512-byte *card* of memory that contains the changed field, and a young collection reads only the marked cards.
 
-In a 600 MB heap, Serial's eden is 160 MB, with 2<sup>20</sup> bytes to the MB as the JVM counts. Each request allocates 3,550 bytes, and the program served 413,000 requests a second. How many collections should the log of ten seconds show?
+<span id="predict-the-log"></span>
 
-The requests allocate 1,400 MB a second, which fills eden 87 times in ten seconds. The log shows 90 collections. The same sum works in the other two heaps. The last column is the median length of a stop.
+### Predicting the number of collections
 
-| Heap, MB | Eden | Req/s | Predicted | Logged | Stop, ms |
+The number of collections is approximately the amount allocated divided by the size of eden. In a 600 MB heap, Serial's eden is 160 MB (of 2<sup>20</sup> bytes, as the JVM counts). At 3,550 bytes per request and 413,000 requests a second, the program allocates 1,400 MB a second and fills eden 87 times in ten seconds. The log shows 90 collections.
+
+The table gives the same calculation for three heap sizes, and the median pause:
+
+| Heap, MB | Eden | Req/s | Predicted | Logged | Pause, ms |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 300 | 80 | 89k | 38 | 34 | 199 |
 | 600 | 160 | 413k | 87 | 90 | 10.9 |
 | 1,200 | 320 | 515k | 54 | 55 | 20.5 |
 
-Why are the stops longest in the smallest heap, and why twice as long at 1,200 MB as at 600?
+**At 300 MB, every collection is a full one.** Serial gives two thirds of the heap, here 200 MB, to the old generation, and the live data doesn't quite fit. The program is paused for 71% of the ten seconds.
 
-**In 300 MB, every collection is a full one.** Serial gives two thirds of the heap to the old generation. Here that is 200 MB, and the live data doesn't quite fit. The collector goes through everything each time, and the program is stopped for 71% of the ten seconds.
+**At 1,200 MB, each pause is twice as long as at 600 MB.** Eden is twice as large, so twice as many entries have been replaced since the last collection: 3.3 MB of them against 1.7. Each is copied six or seven times before it counts as old, so a pause copies about 22 MB instead of 11.
 
-**In 1,200 MB, more survives each time.** Eden is twice as large, so twice as many entries have been replaced since the last collection: 3.3 MB of them against 1.7. Each is copied six or seven times before it counts as old, so a stop copies about 22 MB instead of 11.
+The larger heap avoids full collections. Each ten-second run at 600 MB had one, which took 407 to 486 ms.
 
-These entries were put in the cache to stay, so waiting longer doesn't save copying them. What the larger heap does save is the full collection. At 600 MB there was one in each ten seconds, and it stopped the program for 407 to 486 ms.
+<span id="four-events-that-lose-an-object"></span>
 
-## Four events that lose an object
+## Concurrent marking and write barriers
 
-A collector can avoid that long stop by tracing the old objects while the program runs. But then the references change while it follows them.
+A concurrent collector avoids the pause of a full collection by tracing old objects while the program runs. Because the program changes references during the trace, a reachable object can be missed.
 
-To say how far the trace has come, give each object a color. A **white** object hasn't been reached. A **grey** one has been reached, but the references in it haven't been read. A **black** one has been read. The marker takes a grey object, turns the white ones it refers to grey, and makes it black. When no grey is left, whatever is still white is freed.
+Each object has a color. A **white** object hasn't been reached. A **grey** one has been reached, but its references haven't been read. A **black** one has been read. The marker takes a grey object, turns the white ones it refers to grey, and makes it black. When no grey objects are left, the white ones are freed.
 
-Below, A and B are grey, and only B refers to C. The marker will read A and B once each. Meanwhile the program copies the reference into A and then clears it in B. Those four events can happen in twelve orders, and C stays reachable in all of them.
+In the figure, A and B are grey, and only B refers to C. The marker reads A and B once each. Meanwhile the program copies the reference into A and then clears it in B. These four events can occur in twelve orders, and C is reachable in all of them.
 
 <TwelveOrders id="orders" />
 
-One order frees it. A was read before it referred to C, and B only after it no longer did, so the marker never met the reference.
+One order frees C: the marker reads A before the reference is copied into it, and B after the reference is cleared. A write barrier that records either store prevents this:
 
-Suppose a write barrier may turn one object grey as a store happens. At which store would you do it, and to which object? There are two answers, because the loss needed both stores to go unnoticed:
-
-- An <Try on="orders" do="insertion">insertion barrier</Try> turns grey whatever is being stored ([Dijkstra and others, 1978](https://doi.org/10.1145/359642.359655)). Stacks and registers change too often to have barriers, so the collector has to stop the program at the end and read them again.
-- A <Try on="orders" do="deletion">deletion barrier</Try> turns grey whatever is being overwritten ([Yuasa, 1990](https://doi.org/10.1016/0164-1212(90)90084-Y)). Everything reachable when marking began is then kept, even if it has died since, and takes up memory until the next cycle.
+- An <Try on="orders" do="insertion">insertion barrier</Try> turns grey the object whose reference is stored ([Dijkstra and others, 1978](https://doi.org/10.1145/359642.359655)). Stacks and registers change too often to have barriers, so the collector pauses the program at the end and reads them again.
+- A <Try on="orders" do="deletion">deletion barrier</Try> turns grey the object whose reference is overwritten ([Yuasa, 1990](https://doi.org/10.1016/0164-1212(90)90084-Y)). Everything reachable when marking began is kept, so objects that die during marking occupy memory until the next cycle.
 
 HotSpot's three concurrent collectors, G1, [ZGC](https://openjdk.org/jeps/439) and Shenandoah, all use a deletion barrier while they mark.
 
-The live objects still have to be moved. G1 stops the program for that. ZGC and Shenandoah move them while it runs, so a reference may lead to an address that its object has left. Every load of a reference therefore passes a *load barrier*, which checks it and fetches the new address if there is one.
+G1 pauses the program to move live objects. ZGC and Shenandoah move them while it runs, so a reference may hold an address that its object has left. Every load of a reference therefore passes a *load barrier*, which checks the address and, if the object has moved, replaces it with the new one.
 
-## Five ways to pay
+<span id="five-ways-to-pay"></span>
 
-| Collector in JDK 21 | New objects | Old objects |
+## The HotSpot collectors in JDK 21
+
+| Collector | New objects | Old objects |
 | --- | --- | --- |
-| Serial | copied in a stop | compacted in a stop |
+| Serial | copied in a pause | compacted in a pause |
 | Parallel | the same, with several threads | the same, with several threads |
-| G1 | copied in a stop | marked while the program runs; the emptiest regions copied in later stops |
+| G1 | copied in a pause | marked while the program runs; the emptiest regions copied in later pauses |
 | ZGC, with generations | marked and moved while the program runs | the same, less often |
 | Shenandoah | not kept apart from old ones | marked and moved while the program runs |
 
-All five ran the cache on two processors with two request threads. Over ten seconds that gives 20 thread-seconds to account for. Shenandoah stopped the program for the least time in every heap. Where would you expect it to come in requests served?
+### Throughput and allocation stalls
+
+All five collectors ran the cache on two processors with two request threads, which gives 20 thread-seconds in ten seconds. Shenandoah had the lowest total pause time in every heap, and also the lowest throughput. At 300 MB its threads waited for memory for up to 17.7 of the 20 thread-seconds.
 
 <Ledger id="ledger" />
 
-It came last in all three. In the 300 MB heap Shenandoah stopped its threads for 0.6 of the 20 seconds and kept them waiting for up to 17.7.
+A concurrent collector has to finish before the program has used up the free memory. When Shenandoah falls behind, it delays allocating threads for short periods, which it calls [pacing](https://raw.githubusercontent.com/openjdk/jdk21u/jdk-21%2B35/src/hotspot/share/gc/shenandoah/shenandoahPacer.cpp). ZGC lets them run until no memory is free and then blocks them. Neither delay counts as a pause.
 
-A collector that works beside the program has to finish before the program has used up the free memory. When Shenandoah is losing that race, it holds back threads that allocate, a little at a time, which it calls [pacing](https://raw.githubusercontent.com/openjdk/jdk21u/jdk-21%2B35/src/hotspot/share/gc/shenandoah/shenandoahPacer.cpp). ZGC lets them run until nothing is free and then blocks them. Neither wait is a stop, so neither shows in a graph of pause times.
+Parallel is slow at 300 MB for the same reason as Serial: its old generation is too small for the live data. G1 divides the heap into 1 MB regions and gives each generation as many as it needs.
 
-Parallel fails at 300 MB for the same reason as Serial: its old generation is too small for the live data. G1 divides the heap into 1 MB regions and gives each generation as many as it needs.
+At 1,200 MB ZGC spent almost no time paused or waiting, yet it served 491,000 requests a second and Parallel 780,000. Its collector threads used 2.9 of the 20 core-seconds, which explains part of the gap. For the rest, the requests' own code must have run slower.
 
-At 1,200 MB ZGC's bar is almost empty, yet it served 491,000 requests a second to Parallel's 780,000. The mark on it explains some of that: its collector threads took 2.9 of the 20 core-seconds. For the rest, the requests' own code must have run slower. Load barriers are a likely reason, and so are ZGC's references, 8 bytes each where the other four use 4. These runs can't say what either costs.<Side>Serial has a gap of its own. From 600 to 1,200 MB its stops shrank enough to explain about 4% more requests, and it served 25% more. The rest is unexplained. Runs of the same setup differed by up to 19%.</Side>
+Load barriers are a likely reason, and so are ZGC's references, which take 8 bytes each instead of 4. These runs don't show what either costs.<Side>The throughput of runs with the same setup [differed by up to 27%](garbage-collection-experiments/results.json).</Side>
 
-**These runs are hard on ZGC and Shenandoah.** The requests kept both processors busy, so whatever the collector's threads used was taken from the program. With idle cores that cost would shrink, and so might the waiting, but the load barriers would remain. That case wasn't measured.
+This setup is unfavorable to ZGC and Shenandoah, because the requests kept both processors busy and the collector's threads took time from the program. Idle cores, which weren't measured, would reduce that cost and perhaps the waiting, but not the cost of load barriers.
 
-### Where a request feels it
+<span id="where-a-request-feels-it"></span>
 
-In a second test, requests arrived at a steady 100,000 a second, and the program [[systems/performance/tail-latency-percentiles#Coordinated omission in load tests|timed each one from its scheduled start]], so a request held up by a stop counts the wait. This is the time that one request in a thousand exceeded, as the range over three runs in ms:
+### Tail latency at a fixed request rate
+
+In a second test, requests arrived at 100,000 a second, and the program [[systems/performance/tail-latency-percentiles#A clock that starts too late|timed each one from its scheduled start]], which includes any wait during a pause. The table gives the range of the 99.9th percentile over three runs, in ms:
 
 | Collector | 300 MB | 600 MB | 1,200 MB |
 | --- | ---: | ---: | ---: |
@@ -151,16 +161,14 @@ In a second test, requests arrived at a steady 100,000 a second, and the program
 | ZGC | 171–202 | 3.8–5.1 | 3.3–4.8 |
 | Shenandoah | 8,372–11,920 | 91–164 | 70–133 |
 
-From 600 to 1,200 MB Serial's tail doubled, because its ordinary stops did. But how could Parallel land anywhere between 4 and 187 ms at 600 MB?
+Parallel's range is wide at 600 MB because two of its three runs had a full collection. A pause of 180 ms delays 1.5% of the requests in a twelve-second run, more than the 0.1% that the p99.9 leaves out. G1 had a full collection in every 600 MB run.
 
-Two of its three runs had a full collection, and one is enough. A stop of 180 ms holds up 1.5% of the requests in a twelve-second run, and this table counts the slowest 0.1%. G1 had one in every 600 MB run.
-
-Shenandoah never stopped the program for more than 5 ms in the two larger heaps. Its tail is pacing, which held the threads back for about a second in all at 1,200 MB and more than three at 600. At 300 MB, neither it nor Serial could serve 100,000 requests a second at all, and their [[systems/performance/latency-throughput-and-utilization#Overload|queues grew without bound]].
+In the two larger heaps, no Shenandoah pause in this test exceeded 5 ms. Its tail comes from pacing, which delayed the threads for about a second in total at 1,200 MB and more than three at 600 MB. At 300 MB, neither Shenandoah nor Serial could serve 100,000 requests a second, and their [[systems/performance/latency-throughput-and-utilization#Past full, time takes over|queues grew without bound]].
 
 <details>
-<summary>Stops, processor time, and how this was measured</summary>
+<summary>Pauses, processor time, and how this was measured</summary>
 
-Stops in the ten seconds at full speed, in ms: the median of the three runs' 99th percentiles, then the longest stop in any run.
+Pauses in the ten seconds at full speed, in ms: the median of the three runs' 99th percentiles, then the longest pause in any run.
 
 | Collector | 300 MB | 600 MB | 1,200 MB |
 | --- | ---: | ---: | ---: |
@@ -170,49 +178,43 @@ Stops in the ten seconds at full speed, in ms: the median of the three runs' 99t
 | ZGC | 5.7 / 14 | 8.2 / 12 | 8.0 / 12 |
 | Shenandoah | 7.5 / 119 | 5.6 / 6.4 | 4.7 / 6.2 |
 
-ZGC [aims for stops of at most 1 ms](https://openjdk.org/jeps/439). Its work in them stayed under 0.3 ms, but on two busy processors it took up to 9.4 ms for all threads to come to a halt. Shenandoah needed at most 0.4 ms for that and, outside its emergency collections at 300 MB, at most 0.4 ms of work. The summaries don't show where the rest of its 5 to 6 ms went.
-
-Requests per second at full speed, in thousands, mean and range of three runs:
-
-| Collector | 300 MB | 600 MB | 1,200 MB |
-| --- | ---: | ---: | ---: |
-| Serial | 89 (83–94) | 413 (387–459) | 515 (493–543) |
-| Parallel | 121 (116–128) | 758 (689–823) | 780 (726–877) |
-| G1 | 529 (495–580) | 754 (721–788) | 849 (833–869) |
-| ZGC | 186 (181–192) | 386 (337–427) | 491 (488–497) |
-| Shenandoah | 67 (64–68) | 250 (235–266) | 427 (417–443) |
+ZGC [aims for pauses of at most 1 ms](https://openjdk.org/jeps/439). Its work in them stayed under 0.3 ms, but with both processors busy it took up to 9.4 ms for all threads to stop.
 
 **Setup.** 4 vCPU Intel Xeon (Granite Rapids, KVM) at 2.3 GHz, 15 GB, Linux 6.18.44, OpenJDK 21.0.13.1. The JVM ran on CPUs 2 and 3 with `-XX:ActiveProcessorCount=2` and `-Xms` equal to `-Xmx`. Other jobs shared the machine, pinned to CPUs 0 and 1. Flags are otherwise the defaults, listed in [`jvm-flags.txt`](garbage-collection-experiments/jvm-flags.txt).
 
-**Runs.** 5 s of warm-up, 10 s at full speed, then 12 s at 100,000 requests a second. Three runs of each of the 15 setups, 45 in all. The program is [`GcBench.java`](garbage-collection-experiments/GcBench.java), started by [`run.sh`](garbage-collection-experiments/run.sh). [`analyze.py`](garbage-collection-experiments/analyze.py) turned the logs into [`results.json`](garbage-collection-experiments/results.json); the logs themselves weren't kept.
+**Runs.** 5 s of warm-up, 10 s at full speed, then 12 s at 100,000 requests a second. Three runs of each of the 15 setups. The program is [`GcBench.java`](garbage-collection-experiments/GcBench.java), started by [`run.sh`](garbage-collection-experiments/run.sh). [`analyze.py`](garbage-collection-experiments/analyze.py) turned the logs, which weren't kept, into [`results.json`](garbage-collection-experiments/results.json).
 
-**Accounting.** [`ledger.py`](garbage-collection-experiments/ledger.py) adds up the bars and the predictions. Stops are whole safepoints, with the time to reach and leave them. Processor time covers the JVM's collector threads only, so barrier work in the request threads isn't in it. [`AllocPerRequest.java`](garbage-collection-experiments/AllocPerRequest.java) counts bytes per request. The survivors and the log lines under "Choosing" come from separate runs on 29 December 2026, of which only byte counts were used ([`survivors.py`](garbage-collection-experiments/survivors.py)).
+**Accounting.** [`ledger.py`](garbage-collection-experiments/ledger.py) adds up the bars and the predictions. Pauses are whole safepoints, with the time to reach and leave them. Processor time covers the JVM's collector threads only, so it excludes barrier work in the request threads. [`AllocPerRequest.java`](garbage-collection-experiments/AllocPerRequest.java) counts bytes per request. The survivors and the log lines under "Heap size" come from separate runs on 29 December 2026, of which only byte counts were used ([`survivors.py`](garbage-collection-experiments/survivors.py)).
 
 </details>
 
-## Choosing
+<span id="choosing"></span>
 
-**Settle the heap before the collector.** With `-Xlog:gc` the JVM prints a line for each collection: memory used before, used after, and the space there is. These two, shortened, are from Serial in the 600 MB heap:
+## Choosing a heap size and a collector
+
+### Heap size
+
+The [tuning guide](https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html) recommends adjusting the heap first and changing the collector if that isn't enough. Here, going from 1.5 to 3 times $L$ raised throughput by at least 40% under every collector.
+
+With `-Xlog:gc` the JVM prints the memory used before and after each collection and the space available. These two lines, shortened, are from Serial in the 600 MB heap:
 
 ```text
 Pause Young  395M->236M(580M)
 Pause Full   570M->221M(580M)
 ```
 
-What a full collection leaves is $L$, or a little more. Here $L$ was 201 MB, and the other 20 were dead objects that Serial left where they lay.<Side>It may leave up to 5% of the old generation that way (`MarkSweepDeadRatio`). With that set to 0, the same program [came down to 201 MB every time](garbage-collection-experiments/full-collections.txt).</Side>
+The memory left after a full collection is $L$ or slightly more. Here $L$ was 201 MB, and the other 20 MB were dead objects that Serial didn't reclaim.<Side>`MarkSweepDeadRatio` lets it leave up to 5% of the old generation in this way. With 0, the same program [came down to 201 MB every time](garbage-collection-experiments/full-collections.txt).</Side> If the log has no full collection, `jcmd <pid> GC.run` forces one, which pauses the program under Serial, Parallel and G1.
 
-If you see no full collection, `jcmd <pid> GC.run` forces one, and stops the program under Serial, Parallel and G1. Two ordinary lines give the allocation rate: used before this one, less what the last one left, divided by the time between them. Now you can predict the log of the next heap size before you try it.
+Two consecutive young collections give the allocation rate: memory used before the second, minus memory left by the first, divided by the time between them. The rate [predicts the frequency of collections](#predicting-the-number-of-collections) at another heap size.
 
-Going from 1.5 to 3 times $L$ gained every collector here at least 40%, and the [tuning guide](https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html) agrees on the order: adjust the heap first, and change the collector if that isn't enough.
+### Collector
 
-**Then pick who pays.**
-
-| If you want | Start with | Because here |
+| Goal | Collector | Result in this benchmark |
 | --- | --- | --- |
-| the most work done, whatever the pauses | Parallel or G1 | 758,000 and 754,000 requests/s at 600 MB, with stops over 200 ms |
-| the slowest requests kept to a few ms | ZGC | 3 to 5 ms at 600 MB and up, for half to two thirds of Parallel's throughput |
-| to get by with little memory | G1, the default on most servers | 529,000 requests/s at 300 MB; the next best served 186,000 |
+| highest throughput, long pauses acceptable | Parallel or G1 | 758,000 and 754,000 requests/s at 600 MB; longest pauses over 200 ms |
+| p99.9 latency of a few ms | ZGC | 3 to 5 ms at 600 MB and up; half to two thirds of Parallel's throughput |
+| small heap | G1, the default on most servers | 529,000 requests/s at 300 MB; the next best served 186,000 |
 
-That is one made-up workload, but [a study of the DaCapo programs](https://arxiv.org/abs/2112.07880) on JDK 17 points the same way.<Side>In 2.4 times the smallest heap each program could run in, collection added at least 7% to the running time under Parallel, 11% under G1, 14% under Serial, 64% under Shenandoah and 82% under ZGC, which had no generations yet.</Side>
+This is one synthetic workload, but [a study of the DaCapo programs](https://arxiv.org/abs/2112.07880) on JDK 17 found a similar order.<Side>With 2.4 times the smallest heap that each program could run in, collection added at least 7% to the running time under Parallel, 11% under G1, 14% under Serial, 64% under Shenandoah and 82% under ZGC, then without generations.</Side>
 
-Newer versions will differ. ZGC with generations needs a flag in 21 and has been the default form since 23. Shenandoah [gained generations](https://openjdk.org/jeps/521) as a supported mode in 25, which you turn on with `-XX:ShenandoahGCMode=generational`.
+ZGC with generations needs a flag in 21 and has been the default form since 23. Shenandoah [gained generations](https://openjdk.org/jeps/521) as a supported mode in 25, enabled with `-XX:ShenandoahGCMode=generational`.

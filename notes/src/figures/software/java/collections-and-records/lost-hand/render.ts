@@ -13,7 +13,7 @@ export function render(): string {
   const [then, now] = [1, 4].map((k) => bucketY(k) + H / 2);
   const label = (y: number, when: string, cards: string[]) =>
     `<text class="sc-quiet" x="0" y="${y - 4}">${when}</text><text class="sc-quiet" x="0" y="${y + 14}">hash of</text>${cards.map((c, i) => face(58 + i * 26, y + 10, c)).join("")}${arrow(90, 113, y - 8, "writes")}`;
-  return `<svg viewBox="0 0 380 178" role="img" aria-label="A hash set drawn as a column of six buckets. The hash of the hand when it was added, with the 2 of hearts alone, names the second bucket, and the hand hangs there. Its cards field points at a list that now holds the 2 of hearts and the 2 of spades. The hash of those two cards names the fifth bucket, which is empty.">
+  return `<svg viewBox="0 0 380 178" role="img" aria-label="A hash set drawn as a column of six buckets. The hash of the hand when it was added, with the 2 of hearts alone, selects the second bucket, and the hand is stored there. Its cards field points at a list that now holds the 2 of hearts and the 2 of spades. The hash of those two cards selects the fifth bucket, which is empty.">
 <text class="sc-code" x="${X}" y="16">table</text>${buckets}
 ${label(then + 8, "when added", ["2♥"])}${label(now + 8, "looked up now", ["2♥", "2♠"])}
 <circle class="lh-dot" cx="${X + 15}" cy="${then}" r="3"/><path class="sc-writes" d="M${X + 15} ${then}H176"/><path class="sc-head" d="M170 ${then - 4.5}L176 ${then}L170 ${then + 4.5}"/>
