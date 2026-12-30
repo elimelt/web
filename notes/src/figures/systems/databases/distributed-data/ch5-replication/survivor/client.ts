@@ -1,16 +1,16 @@
 import { define, enable, part } from "#lib/figure.ts";
 import type { Follower } from "./model.ts";
-import { answersHtml, logsHtml, room } from "./render.ts";
+import { answersHtml, logsHtml, room, START } from "./render.ts";
 
 define("replica-survivor", (root) => {
   const arrive = part<HTMLButtonElement>(root, "arrive");
   const radios = [...root.querySelectorAll<HTMLInputElement>('[name="promoted"]')];
   let promoted: Follower = "near";
-  let arrived = 0;
+  let arrived = START;
 
   const draw = () => {
     for (const r of radios) r.checked = r.value === promoted;
-    arrive.textContent = arrived < room(promoted) ? "A message arrives" : "Back to the crash";
+    arrive.textContent = arrived < room(promoted) ? "Add a message" : "Remove the new messages";
     part(root, "logs").innerHTML = logsHtml(promoted, arrived);
     part(root, "answers").innerHTML = answersHtml(promoted, arrived);
   };

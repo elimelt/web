@@ -10,7 +10,7 @@ export const START: Setup = { by: "hash", early: false, end: "count" };
 
 const CHOICES: { name: string; label: string; options: [string, string][] }[] = [
   { name: "early", label: "Each machine sends", options: [["no", "every line"], ["yes", "its own counts"]] },
-  { name: "by", label: "A line goes to", options: [["hash", "the reducer its hash names"], ["turn", "each reducer in turn"]] },
+  { name: "by", label: "A line goes to", options: [["hash", "the reducer given by its hash"], ["turn", "each reducer in turn"]] },
   { name: "end", label: "Each reducer runs", options: [["count", "uniq -c"], ["add", "a sum of the counts"]] },
 ];
 export const picked = (s: Setup): Record<string, string> => ({ early: s.early ? "yes" : "no", by: s.by, end: s.end });
@@ -36,7 +36,7 @@ export function tableHtml(s: Setup): string {
 
 export function sayHtml(s: Setup): string {
   const o = shuffle(KEYS, s);
-  return `<b>${o.sent}</b> lines are sent. ${o.wrong ? `<span class="bs-bad"><b>${o.wrong}</b> of 17 destinations get a wrong count.</span>` : "Every count is right."}`;
+  return `<b>${o.sent}</b> lines are sent. ${o.wrong ? `<span class="bs-bad"><b>${o.wrong}</b> of 17 destinations get a wrong count.</span>` : "All counts are correct."}`;
 }
 
 export function render(): string {

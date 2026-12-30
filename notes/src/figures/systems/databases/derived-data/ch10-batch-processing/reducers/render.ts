@@ -55,23 +55,23 @@ export function sayHtml(plan: Plan): string {
   const max = Math.max(...loads(plan));
   const cuts = KEYS.reduce((a, k) => a + plan[k].length - 1, 0);
   const best = cuts === 0 && max === FLIGHTS.UA + 1;
-  return `The job waits for <b>${count(max)}</b> records, ${(max / EVEN).toFixed(2)} times an even share.${best ? " Nothing better is possible with every airline whole." : ""}${cuts ? ` ${cuts === 1 ? "One airline row is" : `${cuts} airline rows are`} sent once more.` : ""}`;
+  return `The largest reducer receives <b>${count(max)}</b> records, ${(max / EVEN).toFixed(2)} times an even share.${best ? " This is the minimum if no airline is split." : ""}${cuts ? ` ${cuts === 1 ? "One extra copy of an airline row is" : `${cuts} extra copies of airline rows are`} sent.` : ""}`;
 }
 
 export function toolsHtml(plan: Plan, pick: Pick | null): string {
   const cut = pick && plan[pick.key].length > 1;
   return (
-    `<span class="br-pick">${pick ? `<b>${NAMES[pick.key]}</b>, ${count(FLIGHTS[pick.key])} flights. Now press the reducer it should go to.` : "Press an airline, then the reducer it should go to."}</span>` +
-    `<button type="button" name="cut"${pick && plan[pick.key].length < R ? "" : " disabled"}>Cut it into ${pick ? plan[pick.key].length + 1 : 2}</button>` +
-    `<button type="button" name="whole"${cut ? "" : " disabled"}>Whole again</button>` +
-    `<button type="button" name="hash">Back to the hash</button>`
+    `<span class="br-pick">${pick ? `<b>${NAMES[pick.key]}</b>, ${count(FLIGHTS[pick.key])} flights. Press the reducer to move it to.` : "To move an airline, press it and then a reducer."}</span>` +
+    `<button type="button" name="cut"${pick && plan[pick.key].length < R ? "" : " disabled"}>Split into ${pick ? plan[pick.key].length + 1 : 2}</button>` +
+    `<button type="button" name="whole"${cut ? "" : " disabled"}>Merge pieces</button>` +
+    `<button type="button" name="hash">Reset to the hash</button>`
   );
 }
 
 export function render(): string {
   const plan = hashPlan();
   return `<div class="br-top"><span>Reducer</span><span class="br-key">an even share, ${count(EVEN)}</span><span>Records</span></div><div class="br-bars" data-part="bars">${barsHtml(plan, null, false)}</div>
-<p class="br-legend"><i></i>an airline that is more than an even share by itself</p>
+<p class="br-legend"><i></i>an airline larger than an even share</p>
 <div class="br-tools" data-part="tools">${toolsHtml(plan, null).replace('name="hash"', 'name="hash" disabled')}</div>
 <p class="br-say" data-part="say" aria-live="polite">${sayHtml(plan)}</p>`;
 }
