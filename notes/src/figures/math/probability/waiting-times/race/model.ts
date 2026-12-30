@@ -1,6 +1,6 @@
-// Three clocks race: whichever rings first wins. Clocks ring at a rate per
-// minute and have no memory. The third can be made to age instead: a Weibull
-// wait of shape 4 with the same mean, which rarely ends early.
+// Three waits race: whichever ends first wins. Each is memoryless with a rate
+// per minute. The third can be made to age instead: a Weibull wait of shape 4
+// with the same mean, which rarely ends early.
 
 export const NAMES = ["A", "B", "C"] as const;
 export const RATES = { min: 1, max: 5 };
@@ -10,29 +10,21 @@ const SHAPE = 4;
 const GAMMA = 0.9064024770554771;
 
 export interface Setup {
-  /** Rings a minute. */
+  /** One over the mean wait in minutes. */
   rates: [number, number, number];
   ages: boolean;
 }
 export const START: Setup = { rates: [1, 2, 3], ages: false };
 
-// ---- 160 races drawn with fixed random numbers
+// ---- 160 races
 
-/** mulberry32: a small seeded generator, the same races for everyone. */
-function uniform(seed: number): () => number {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/** 160 points spread evenly over the unit cube: steps of 1/g, 1/g^2, 1/g^3 along
+ *  its sides, wrapping round, with g^4 = g + 1. Among 160 races drawn at random,
+ *  luck alone would give one clock far more of the short ones than of the long. */
+const STEP = 1.2207440846057596;
 /** One wait per clock and race at rate 1: minus the log of a uniform number. */
-const waits: number[][] = (() => {
-  const u = uniform(12);
-  return Array.from({ length: RACES }, () => NAMES.map(() => -Math.log(1 - u())));
-})();
+const waits: number[][] = Array.from({ length: RACES }, (_, k) =>
+  NAMES.map((_, i) => -Math.log(1 - ((0.5 + (k + 1) * STEP ** -(i + 1)) % 1))));
 
 export interface Result {
   /** Minutes until the first ring. */

@@ -28,7 +28,7 @@ test("shares add up, and the mean lengths add up to the area under the curve", (
   }
 });
 
-test("the drawn races are fair draws from the exact ones, and fit", () => {
+test("the drawn races follow the exact shares, and fit", () => {
   for (const s of every) {
     const drawn = races(s);
     const e = exact(s);
@@ -37,9 +37,13 @@ test("the drawn races are fair draws from the exact ones, and fit", () => {
       const got = drawn.filter((r) => r.winner === i).length / RACES;
       assert.ok(Math.abs(got - w) < 3.5 * Math.sqrt((w * (1 - w)) / RACES) + 0.01, `${s.rates} ${s.ages} clock ${i}: ${got} for ${w}`);
     });
+    // No fifth of the drawing says something else than the bars below it.
+    e.fifths.forEach((f, j) => f.forEach((v, i) => {
+      const fifth = drawn.slice(j * 32, j * 32 + 32).filter((r) => r.winner === i).length;
+      near(fifth, 32 * v, 6.5, `${s.rates} ${s.ages} fifth ${j} clock ${i}`);
+    }));
     const longer = drawn.filter((r) => r.time > MINUTES).length;
-    assert.ok(longer <= RACES * 0.09, `${s.rates} ${s.ages}: ${longer} races are cut off`);
-    if (s.rates[0] + s.rates[1] + s.rates[2] >= 6) assert.ok(longer <= 1);
+    assert.ok(longer <= RACES * 0.2, `${s.rates} ${s.ages}: ${longer} races are cut off`);
     assert.doesNotMatch(Object.values(view(s)).join(" "), /NaN|Infinity|undefined/);
   }
 });

@@ -4,13 +4,15 @@ from random import expovariate
 
 def pick(weights):
     """One key, chosen by weight."""
-    return min(weights,
-               key=lambda k: expovariate(weights[k]))
+    ring = {k: expovariate(w)
+            for k, w in weights.items()
+            if w > 0}
+    return min(ring, key=ring.get)
 
 
 def pick_several(weights, m):
     """m different keys: the first m to ring."""
-    ring = {k: expovariate(w) for k, w in weights.items()}
+    ring = {k: expovariate(w) for k, w in weights.items() if w > 0}
     return sorted(ring, key=ring.get)[:m]
 
 
@@ -35,3 +37,4 @@ if __name__ == "__main__":
     p2 = chisquare([got[q] for q in pairs], want).pvalue
     print(f"pick_several: 12 ordered pairs, p-value {p2:.2f}")
     assert min(p, p2) > 0.001
+    assert all(pick({"a": 1, "never": 0}) == "a" for _ in range(1000))

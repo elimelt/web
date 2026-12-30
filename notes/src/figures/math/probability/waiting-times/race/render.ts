@@ -4,7 +4,7 @@
 import { NAMES, RACES, RATES, START, exact, races, type Setup } from "./model.ts";
 
 /** Top of the drawing. A race that lasted longer is drawn as tall as this. */
-export const MINUTES = 1;
+export const MINUTES = 0.75;
 
 const percent = (v: number): string => (v > 0 && v < 0.01 ? "&lt;1%" : `${Math.round(v * 100)}%`);
 const seconds = (minutes: number): string => `${Math.round(minutes * 60)} s`;
@@ -33,15 +33,15 @@ export function view(setup: Setup): View {
 export function render(): string {
   const v = view(START);
   const clocks = NAMES.map(
-    (n, i) => `<div class="rc-clock rc-${n}"><label><b>${n}</b> <span class="rc-word">rings</span> <output data-part="rate${n}">${START.rates[i]}</output> a minute <input type="range" name="${n}" min="${RATES.min}" max="${RATES.max}" step="1" value="${START.rates[i]}" aria-label="${n}, rings a minute" disabled></label>
+    (n, i) => `<div class="rc-clock rc-${n}"><label><b>${n}</b> <span class="rc-word">at rate</span> <output data-part="rate${n}">${START.rates[i]}</output> a&nbsp;minute <input type="range" name="${n}" min="${RATES.min}" max="${RATES.max}" step="1" value="${START.rates[i]}" aria-label="Rate of ${n}, per minute" disabled></label>
 <p>wins <output data-part="wins${n}">${v.wins[i]}</output></p><p>its wins take <output data-part="length${n}">${v.lengths[i]}</output></p></div>`,
   ).join("");
   return `<div class="rc-clocks">${clocks}</div>
-<label class="rc-ages"><input type="checkbox" name="ages" disabled> C ages: same average, but it seldom rings early</label>
-<p class="rc-note">${RACES} races from shortest to longest, coloured by winner</p>
-<div class="rc-plot" role="img" aria-label="${RACES} simulated races sorted from the shortest to the longest, each a bar as tall as the race was long, in the colour of its winner"><svg viewBox="0 0 ${RACES} 100" preserveAspectRatio="none" aria-hidden="true">${NAMES.map((n, i) => `<path class="rc-${n}" fill="currentColor" data-part="bars${n}" d="${v.bars[i]}"/>`).join("")}</svg>
-<span class="rc-scale">1 minute or more</span></div>
-<p class="rc-note">Who wins each fifth of all such races</p>
+<label class="rc-ages"><input type="checkbox" name="ages" disabled> C ages: same average wait, but it seldom ends early</label>
+<p class="rc-note">${RACES} races from shortest to longest, each a bar in the colour of its winner</p>
+<div class="rc-plot" role="img" aria-label="${RACES} races sorted from the shortest to the longest, each a bar as tall as the race was long, in the colour of its winner"><svg viewBox="0 0 ${RACES} 100" preserveAspectRatio="none" aria-hidden="true">${NAMES.map((n, i) => `<path class="rc-${n}" fill="currentColor" data-part="bars${n}" d="${v.bars[i]}"/>`).join("")}</svg>
+<span class="rc-scale">45 seconds or more</span></div>
+<p class="rc-note">Who wins each fifth of the races, in the long run</p>
 <div class="rc-fifths" data-part="fifths" role="img" aria-label="Who wins each fifth of all races">${v.fifths}</div>
 <div class="rc-ends" aria-hidden="true"><span>shortest fifth</span><span>longest fifth</span></div>
 <p class="rc-say" aria-live="polite" data-part="say">${say(START)}</p>`;

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import sympy as sp
-from scipy import integrate, optimize
+from scipy import integrate, optimize, stats
 
 H = lambda n: sum(1 / k for k in range(1, n + 1))
 rng = np.random.default_rng(2026)
@@ -57,6 +57,16 @@ for u in (0, 0.3, 1, 2):
     d = (among(u + 1e-5)[0] - among(u - 1e-5)[0]) / 2e-5 if u else (among(1e-5)[0] - among(0)[0]) / 1e-5
     print(f"  t={u}: rate {among(u)[0]:.4f}, slope {d:.4f}, -variance {-among(u)[1]:.4f}")
 
+head("giving up at age t")
+sig = 0.6
+G1 = stats.lognorm(sig).sf
+mean = stats.lognorm(sig).mean()
+grid = np.linspace(0.01, 12, 12_000)
+peak = grid[(stats.lognorm(sig).pdf(grid) / G1(grid)).argmax()]
+togo = lambda u: integrate.quad(G1, u, np.inf)[0] / G1(u)
+pays = optimize.brentq(lambda u: togo(u) - mean, 1, 30)
+print(f"lognormal, sigma 0.6: the rate peaks at {peak / mean:.2f} means, where {togo(peak) / mean:.2f} of a mean is left; a fresh try is better from {pays / mean:.1f} means on, reached by {G1(pays):.2%}")
+
 head("races")
 print(f"disks: MTTF 1,000,000 h = {1e6 / 8760:.0f} years; a year's share {8760 / 1e6:.2%}; 1,000 disks: one per 1,000 h = {1000 / 24:.1f} days")
 rates = np.array([1.0, 2.0, 3.0])
@@ -77,9 +87,17 @@ def two(S):
     one = integrate.quad(S, 0, np.inf)[0]
     both = integrate.quad(lambda u: S(u) ** 2, 0, np.inf)[0]
     return both / one
-print(f"two copies, first answer counts, as a share of one: no memory {two(lambda u: math.exp(-u)):.3f}, ageing (shape 4) {two(lambda u: math.exp(-u**4)):.3f}")
+print(f"two copies, first answer counts, as a share of one: no memory {two(lambda u: math.exp(-u)):.3f}, ageing (shape 4) {two(lambda u: math.exp(-u**4)):.3f}, a mix of rates 6 and 0.5 {two(lambda u: 0.7 * math.exp(-6 * u) + 0.3 * math.exp(-0.5 * u)):.3f}")
 
 print(f"C ageing rings within ten seconds with chance {1 - math.exp(-((1 / 6) / a) ** 4):.3f}")
+
+def room(u):
+    """1,000 disks, each replaced after a Weibull wait of shape 4 and mean 5 years. None due in the next u hours,
+    seen from a moment when their ages are spread as they are in the long run."""
+    scale = 5 * 8760 / math.gamma(1.25)
+    left = integrate.quad(lambda x: math.exp(-(x / scale) ** 4), u, 10 * scale)[0] / (5 * 8760)
+    return left**1000
+print("1,000 disks that wear out (mean 5 years): none due in the next 1, 2, 4 average gaps:", [round(room(g * 43.8), 4) for g in (1, 2, 4)], "e^-g:", [round(math.exp(-g), 4) for g in (1, 2, 4)])
 
 head("a clock that starts over")
 horizon = 200_000.0
