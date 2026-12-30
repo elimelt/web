@@ -16,7 +16,7 @@ export function barsHtml(g: Group, r: Rule): string {
   return slots(g, r).map(({ picked, all }) => `<i><b style="${foot}:0;height:${h(picked)}"></b><s style="${foot}:${h(picked)};height:${h(all - picked)}"></s></i>`).join("");
 }
 
-export const cutWords = (cut: number): string => (cut === 0 ? "any score, or none" : `${cut} and up`);
+export const cutWords = (cut: number): string => (cut === 0 ? "whatever its score" : `if its score is ${cut} or more`);
 
 const round = (n: number): string => count(n >= 1000 ? Math.round(n / 1000) * 1000 : Math.round(n / 100) * 100);
 
@@ -35,7 +35,7 @@ export function render(): string {
   const w = words(START);
   const ticks = [0, 2, 4, 6, 8].map((n) => `<span style="left:${n * 10}%">${n}</span>`).join("");
   const box = (name: string, text: string): string => `<label><input type="checkbox" name="${name}" disabled><span>${text}</span></label>`;
-  return `<p class="sc-rule">Fix it if its score is <output data-part="cut-words">${cutWords(START.cut)}</output></p>
+  return `<p class="sc-rule">Fix it <output data-part="cut-words">${cutWords(START.cut)}</output></p>
 <div class="sc-asks">${box("auto", "and an attack on it can be automated")}${box("total", "and it gives full control")}</div>
 <p class="sc-head"><span>A random 1,000 of those published in 2026</span><b data-part="work">${w.work}</b></p>
 <div class="sc-plot" style="--cut:${START.cut / 10}" data-part="plot">
