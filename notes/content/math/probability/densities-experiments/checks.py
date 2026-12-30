@@ -121,8 +121,7 @@ near_abs, near_rel = np.abs(x - y) < 0.01, np.abs(y / x - 1) < 0.01
 mean("absolute, 0.01, limit 1/2", near((lambda x: max(0, x - .01), lambda x: x + .01)), x[near_abs])
 mean("relative, 0.01, limit 1", near((lambda x: x * .99, lambda x: x * 1.01)), x[near_rel])
 line("share of all pairs that are equal to within 0.01", 1 - math.exp(-0.01), float(near_abs.mean()), 0)
-line("sum of two independent waits with mean 1/2, at x = 0.7", 4 * 0.7 * math.exp(-1.4), None)
-line("  by the integral over the first of them", integrate.quad(lambda a: 2 * math.exp(-2 * a) * 2 * math.exp(-2 * (0.7 - a)), 0, 0.7)[0])
+line("area under x e^-2x", integrate.quad(lambda x: x * math.exp(-2 * x), 0, np.inf)[0])
 print("densities in the limit: 2e^-2x has mean", sp.integrate(t * 2 * sp.exp(-2 * t), (t, 0, sp.oo)), " 4x e^-2x has total and mean", sp.integrate(4 * t * sp.exp(-2 * t), (t, 0, sp.oo)), sp.integrate(4 * t * t * sp.exp(-2 * t), (t, 0, sp.oo)))
 p = rng.standard_normal((3, 16 * N)); p /= np.linalg.norm(p, axis=0)
 band = np.abs(p[1]) < 0.01                               # near the circle y = 0, a band of even width
