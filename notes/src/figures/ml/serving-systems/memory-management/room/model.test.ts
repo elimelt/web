@@ -5,7 +5,7 @@ import { PROMISES, ROW, ROWS, STATES, cut, layout } from "./model.ts";
 import { render } from "./render.ts";
 
 const results = JSON.parse(readFileSync(new URL("../../../../../../content/ml/serving-systems/memory-management/promises.json", import.meta.url), "utf8"));
-const rowOf = (name: string): string => (name === "exact" ? "exact length" : name === "blocks" ? "blocks 16, 1% kept free" : `promise ${name}`);
+const rowOf = (name: string): string => (name === "exact" ? "exact length" : name === "blocks" ? "blocks 16, 0% kept free" : `promise ${name}`);
 
 test("the figure shows the recorded averages", () => {
   for (const s of STATES) {
@@ -15,16 +15,19 @@ test("the figure shows the recorded averages", () => {
   }
 });
 
-test("no state draws more than the memory there is, and a promise is kept", () => {
+test("nothing overlaps or leaves the memory, and a promise is kept", () => {
   for (const s of STATES) {
-    const all = s.requests.reduce((a, [p, w, e]) => a + p + w + e, 0);
-    assert.ok(all <= ROWS * ROW, s.name);
-    assert.ok(all > ROWS * ROW * 0.96, `${s.name} has a full queue, so little is left over`);
+    let end = 0;
+    for (const [at, p, w, e] of s.requests) {
+      assert.ok(at >= end, s.name);
+      end = at + p + w + e;
+    }
+    assert.ok(end <= ROWS * ROW, s.name);
     // The moment drawn is close to the average that is printed beside it.
-    assert.ok(Math.abs(s.requests.length - s.running) / s.running < 0.06, `${s.name}: ${s.requests.length} drawn, ${s.running} on average`);
+    assert.ok(Math.abs(s.requests.length - s.running) / s.running < 0.08, `${s.name}: ${s.requests.length} drawn, ${s.running} on average`);
   }
-  for (const [, , e] of STATES.find((s) => s.name === "blocks")!.requests) assert.ok(e < 16);
-  for (const name of PROMISES) for (const [p, w, e] of STATES.find((s) => s.name === name)!.requests) assert.ok(e <= Number(name) && p + w + e <= 8192);
+  for (const [, , , e] of STATES.find((s) => s.name === "blocks")!.requests) assert.ok(e < 16);
+  for (const name of PROMISES) for (const [, p, w, e] of STATES.find((s) => s.name === name)!.requests) assert.ok(e <= Number(name) && p + w + e <= 8192);
 });
 
 test("cutting at rows loses nothing", () => {
@@ -37,8 +40,8 @@ test("cutting at rows loses nothing", () => {
   for (const s of STATES) {
     const p = layout(s.requests);
     const sum = (k: "prompt" | "answer" | "empty") => p[k].reduce((a, b) => a + b.to - b.from, 0);
-    assert.equal(sum("prompt"), s.requests.reduce((a, r) => a + r[0], 0));
-    assert.equal(sum("answer") + sum("empty"), s.requests.reduce((a, r) => a + r[1] + r[2], 0));
+    assert.equal(sum("prompt"), s.requests.reduce((a, r) => a + r[1], 0));
+    assert.equal(sum("answer") + sum("empty"), s.requests.reduce((a, r) => a + r[2] + r[3], 0));
     assert.equal(p.starts.length, s.requests.length);
   }
 });

@@ -46,11 +46,10 @@ def slow(reqs, budget, extra, max_len=8192):
         while queue:
             i = queue[0]
             want = goal[i] if extra is None else min(max_len, text[i] + extra)
-            room = [k for k, owner in enumerate(memory) if owner is None]
-            if len(room) < want:
+            starts = [k for k in range(budget - want + 1) if all(owner is None for owner in memory[k : k + want])]
+            if not starts:
                 break
-            for k in room[:want]:
-                memory[k] = i
+            memory[starts[0] : starts[0] + want] = [i] * want
             inside.append(queue.pop(0))
         if queue:
             counts.append(len(inside))

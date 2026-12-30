@@ -17,25 +17,26 @@ export function pictureSvg(s: State): string {
   return `<path class="rm-free" d="${path(rows)}"/><path class="rm-empty" d="${path(p.empty)}"/><path class="rm-prompt" d="${path(p.prompt)}"/><path class="rm-answer" d="${path(p.answer)}"/><path class="rm-start" d="${p.starts.map((b) => `M${b.from} ${b.row * PITCH}v${HIGH}`).join("")}"/>`;
 }
 
-/** The longest promise fills up to the model's limit, prompt included. */
-export const promised = (name: string): string => (name === "8192" ? "up to the limit, 8,192" : `${count(Number(name))} tokens`);
+/** The longest promise gives every request 8,192 tokens, prompt included. */
+export const promised = (name: string): string => (name === "8192" ? "all the model accepts" : `${count(Number(name))} tokens`);
 
 export const used = (s: State): string => `${Math.round(s.used * 100)}%`;
 export const back = (s: State): string => (s.back === 0 ? "0" : s.back < 10 ? s.back.toFixed(1) : count(Math.round(s.back)));
 
 export function describe(s: State): string {
-  return `One moment: ${s.requests.length} requests share ${ROWS} GiB. On average ${s.running} run at once, ${used(s)} of the memory holds K,V, and ${back(s)} per 100 requests are sent back.`;
+  return `${s.requests.length} requests at one moment, in ${ROWS} GiB. On average ${s.running} run at once, ${used(s)} of the memory holds K,V, and ${back(s)} per 100 requests are sent back.`;
 }
 
 export function render(): string {
   const s = stateOf(START);
   const at = PROMISES.indexOf(START);
   const how = (value: string, words: string) => `<label><input type="radio" name="how" value="${value}"${value === "same" ? " checked" : ""} disabled> ${words}</label>`;
+  const key = (kind: string, words: string) => `<span><svg class="rm-swatch" viewBox="0 0 18 10" aria-hidden="true"><path class="rm-${kind}" d="M0 0h18v10H0z"/></svg> ${words}</span>`;
   return `<fieldset class="rm-how"><legend>Room each request is given</legend>
-${how("same", "its prompt plus the same promise for all")}${how("exact", "exactly what it will need")}${how("blocks", "16 tokens at a time")}</fieldset>
+${how("same", "its prompt and a promise")}${how("exact", "exactly what it needs")}${how("blocks", "blocks as it writes")}</fieldset>
 <label class="rm-promise"><span>Promise for the answer <output name="promise">${promised(START)}</output></span><input type="range" name="step" min="0" max="${PROMISES.length - 1}" step="1" value="${at}" aria-label="Promise for the answer" aria-valuetext="${promised(START)}" disabled></label>
 <dl class="rm-score"><div><dt>requests running</dt><dd data-part="running">${s.running}</dd></div><div><dt>memory holding K,V</dt><dd data-part="used">${used(s)}</dd></div><div><dt>sent back, per 100</dt><dd data-part="back">${back(s)}</dd></div></dl>
-<p class="rm-key"><span><i class="rm-prompt"></i> prompt</span> <span><i class="rm-answer"></i> answer so far</span> <span><i class="rm-empty"></i> promised, still empty</span> <span><i class="rm-free"></i> free</span></p>
-<svg data-part="picture" viewBox="0 0 ${ROW} ${ROWS * PITCH - (PITCH - HIGH)}" preserveAspectRatio="none" role="img" aria-label="${describe(s)}">${pictureSvg(s)}</svg>
-<p class="rm-foot">One moment of a simulated server with real requests, drawn in order of arrival, 1 GiB to a row. The numbers are averages.</p>`;
+<p class="rm-key">${key("prompt", "prompt")} ${key("answer", "answer so far")} ${key("empty", "promised, still empty")} ${key("free", "free")}</p>
+<svg class="rm-picture" data-part="picture" viewBox="0 0 ${ROW} ${ROWS * PITCH - (PITCH - HIGH)}" preserveAspectRatio="none" role="img" aria-label="${describe(s)}">${pictureSvg(s)}</svg>
+<p class="rm-foot">One moment of a simulated server's memory, 1 GiB to a row. A thin line marks where a request begins. Blocks of one request are drawn together. The numbers above are averages.</p>`;
 }

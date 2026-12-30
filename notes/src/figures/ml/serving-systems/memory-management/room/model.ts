@@ -1,6 +1,7 @@
 // The recorded states of the memory figure, laid out in rows of 1 GiB.
 // data.json comes from measure_promises.py: averages over five 10-minute
-// windows of real requests, and every running request at one step.
+// windows of real requests, and every running request at one step, with the
+// place in memory that a first-fit allocator gave it.
 
 import data from "./data.json" with { type: "json" };
 
@@ -12,7 +13,7 @@ export interface State {
   used: number;
   /** Times a request was sent back to the queue, per 100 requests. */
   back: number;
-  /** [prompt, answer so far, room still empty] of each running request, in tokens. */
+  /** [address, prompt, answer so far, room still empty] of each running request, in tokens. */
   requests: number[][];
 }
 
@@ -55,11 +56,11 @@ export interface Picture {
   starts: Piece[];
 }
 
-/** Requests one after the other, in the order they came. */
+/** Every request at its address in memory. */
 export function layout(requests: number[][]): Picture {
   const p: Picture = { prompt: [], answer: [], empty: [], starts: [] };
-  let at = 0;
-  for (const [prompt, answer, empty] of requests) {
+  for (const [address, prompt, answer, empty] of requests) {
+    let at = address;
     p.starts.push({ row: Math.floor(at / ROW), from: at % ROW, to: at % ROW });
     p.prompt.push(...cut(at, (at += prompt)));
     p.answer.push(...cut(at, (at += answer)));
