@@ -65,7 +65,7 @@ export function sheets(s: State, mark = -1): string {
 
 /** How element i looks on the strip: class, sign and spoken label. */
 export function cell(s: State, i: number): { cls: string; sign: string; label: string; off: boolean } {
-  if (i >= s.n) return { cls: "ls-gone", sign: "", label: `Element ${i} is not there`, off: true };
+  if (i >= s.n) return { cls: "ls-gone", sign: "", label: `Element ${i} is not used`, off: true };
   return s.minus.has(i)
     ? { cls: "ls-minus", sign: "−", label: `Element ${i} subtracts`, off: false }
     : { cls: "ls-plus", sign: "+", label: `Element ${i} adds`, off: false };
@@ -79,9 +79,9 @@ function strip(s: State): string {
 }
 
 export function render(s: State): string {
-  return `<div class="ls-top"><div class="ls-strip" data-part="strip" role="group" aria-label="What each element wants. Arrow keys move, space changes.">${strip(s)}</div>
+  return `<div class="ls-top"><div class="ls-strip" data-part="strip" role="group" aria-label="Operation of each element. Arrow keys move, space changes.">${strip(s)}</div>
 <div class="ls-controls"><label>Elements <input type="range" name="n" min="1" max="${MAX_N}" value="${s.n}" disabled> <output data-part="n-out">${s.n}</output></label>
 <label><input type="checkbox" name="test"${s.test ? " checked" : ""} disabled> Vector code tests its mask</label></div></div>
 <div class="ls-sheets" data-part="sheets">${sheets(s)}</div>
-<p class="ls-key"><span><i class="ls-k-add">+</i><i class="ls-k-sub">−</i> answer kept</span> <span><i class="ls-k-empty ls-k-ea"></i><i class="ls-k-empty ls-k-es"></i> lane taken, nothing kept</span> <span><i class="ls-k-off">·</i> no element</span></p>`;
+<p class="ls-key"><span><i class="ls-k-add">+</i><i class="ls-k-sub">−</i> result kept</span> <span><i class="ls-k-empty ls-k-ea"></i><i class="ls-k-empty ls-k-es"></i> lane occupied, result discarded</span> <span><i class="ls-k-off">·</i> no element</span></p>`;
 }
