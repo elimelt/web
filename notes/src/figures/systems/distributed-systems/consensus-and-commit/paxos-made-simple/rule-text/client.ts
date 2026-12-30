@@ -20,7 +20,7 @@ define("rule-text", (root) => {
     p.disabled = false;
     p.addEventListener("change", draw);
   }
-  // The markup shows the opening rules without the reason. A browser may have kept other choices over a reload.
+  // A browser may have kept other choices over a reload.
   if (picks.some((p) => p.value !== String(START[mode][p.name as keyof Rules]))) draw();
   return {
     /** "value=some need=1": those phrases, and every other as the paper has it. */

@@ -1,4 +1,4 @@
-import { STAMPS, legs, possible } from "./model.ts";
+import { STAMPS, estimate, legs, possible } from "./model.ts";
 
 const PX = 28;
 const X0 = 26;
@@ -35,7 +35,7 @@ ${arrow(a, TOP, b, LOW)}${arrow(c, LOW, d, TOP)}
 
 export function say(ahead: number): string {
   const { request, reply } = legs(ahead);
-  return `The server is really ${ahead} ms ahead: the request took ${f(request)} ms and the reply ${f(reply)}.`;
+  return `If the server is ${ahead} ms ahead, the request took ${f(request)} ms and the reply ${f(reply)}. NTP’s estimate is ${f(estimate().offset)} ms.`;
 }
 
 export const START = 13;

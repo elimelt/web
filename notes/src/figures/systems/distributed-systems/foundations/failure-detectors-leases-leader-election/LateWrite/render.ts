@@ -11,7 +11,7 @@ export const START: State = { check: "writes", place: 2 };
 const LABEL: Record<Check, string> = { nothing: "nothing", writes: "writes", both: "reads and writes" };
 
 function answer(s: Step): string {
-  if (s.refused) return `<span class="lw-no">refused, ${s.token} &lt; ${s.highest}</span>`;
+  if (s.refused) return `<span class="lw-no">rejected, ${s.token} &lt; ${s.highest}</span>`;
   return s.kind === "read" ? `${s.value}` : `ok, counter is ${s.counter}`;
 }
 
@@ -26,16 +26,16 @@ function row(s: Step, state: State): string {
 
 export function rowsHtml(state: State, o: Outcome): string {
   const [first, ...rest] = o.steps;
-  return `${row(first, state)}<li class="lw-gap">A stalls, its lease runs out, B gets the lock and token 34</li>${rest.map((s) => row(s, state)).join("")}`;
+  return `${row(first, state)}<li class="lw-gap">A stalls and its lease runs out. B gets the lease and token 34</li>${rest.map((s) => row(s, state)).join("")}`;
 }
 
 export function verdictHtml(o: Outcome): string {
   if (o.lost) {
     // Two additions were accepted and the counter holds one: the overwritten one is whichever wrote first.
     const writes = o.steps.filter((s) => s.kind === "write" && !s.refused);
-    return `<b class="lw-no">${writes[0].by}’s addition is lost.</b> The store said ok to both, and the counter is ${o.counter}.`;
+    return `<b class="lw-no">${writes[0].by}’s addition is lost.</b> The store accepted both writes, and the counter is ${o.counter}.`;
   }
-  if (o.accepted === 1) return `<b>Nothing is lost.</b> The counter is ${o.counter}, and A knows that its addition didn’t count.`;
+  if (o.accepted === 1) return `<b>Nothing is lost.</b> The counter is ${o.counter}, and A’s write was rejected.`;
   return `<b>Nothing is lost.</b> B read A’s 6 and made it ${o.counter}.`;
 }
 

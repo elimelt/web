@@ -30,7 +30,7 @@ export function footHtml(held: string): string {
   return (
     `<span class="or-key or-before">before <b>${held}</b>: ${pick((x) => before.has(x))}</span>` +
     `<span class="or-key or-after">after it: ${pick((x) => after.has(x))}</span>` +
-    `<span class="or-key or-neither">neither: ${pick((x) => !after.has(x) && !before.has(x))}</span>`
+    `<span class="or-key or-neither">concurrent with it: ${pick((x) => !after.has(x) && !before.has(x))}</span>`
   );
 }
 
@@ -38,6 +38,6 @@ export function render(): string {
   const v = { pos: START, was: START, held: HELD };
   return (
     both((f, name) => `<svg data-frame="${name}" viewBox="0 0 ${f.w} ${height(f)}" role="group" aria-label="Nine events on three machines, with a message from b to c and one from f to g">${drawing(f, v)}</svg>`) +
-    `<p class="or-foot"><span data-part="foot" class="or-keys" aria-live="polite">${footHtml(HELD)}</span><button class="or-back" type="button" data-part="back" hidden>put them back</button></p>`
+    `<p class="or-foot"><span data-part="foot" class="or-keys" aria-live="polite">${footHtml(HELD)}</span><button class="or-back" type="button" data-part="back" hidden>Reset</button></p>`
   );
 }

@@ -78,7 +78,7 @@ function stillSvg(s: Shape): string {
   return `<rect class="si-work" x="${f(x(w0))}" y="${TOP}" width="${f(x(w1) - x(w0))}" height="${FOOT - TOP}"/>
 <text x="${f((x(w0) + x(w1)) / 2)}" y="${TOP - 9}" text-anchor="middle">garbage collector busy</text>
 ${rows}${minutes}${counts}
-<text x="${s.to}" y="${FOOT + 34}" text-anchor="end">${s.name === "wide" ? "how many are longer (root scale)" : "longer ones, root scale"}</text>
+<text x="${s.to}" y="${FOOT + 34}" text-anchor="end">${s.name === "wide" ? "number of longer silences (square-root scale)" : "longer ones, root scale"}</text>
 <text x="${s.left}" y="${FOOT + 34}">${s.name === "wide" ? "silence after each heartbeat, in ms" : "each silence, in ms"}</text>
 <rect class="si-usual" x="${s.left}" y="${f(y(100))}" width="${s.right - s.left}" height="${f(FOOT - y(100))}"/>
 <path class="si-needle" d="${needles}"/>
@@ -87,7 +87,7 @@ ${rows}${minutes}${counts}
 
 export function scoreHtml(timeout: number): string {
   const n = longer(gaps, timeout);
-  return `Waiting ${timeout} ms: <b>${alarms(n)}</b> in ten minutes, and a crash goes unnoticed for up to ${timeout} ms.`;
+  return `Timeout ${timeout} ms: <b>${alarms(n)}</b> in ten minutes, and a crash goes undetected for up to ${timeout} ms.`;
 }
 
 export const valueText = (timeout: number): string => `${timeout} milliseconds, ${alarms(longer(gaps, timeout))}`;

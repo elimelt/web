@@ -72,8 +72,8 @@ export function mergedReadout(offset: number): string {
   const [first] = backwards(mergedLines(offset));
   if (!first) return "Every message arrives after it was sent.";
   const gap = first.send.clock - first.receive.clock;
-  const what = first.receive.id === "c2" ? "The store saves the thumbnail" : "Resize hears that the disk is full";
-  const than = first.receive.id === "c2" ? "it is asked to" : "the store tells it";
+  const what = first.receive.id === "c2" ? "The store saves the thumbnail" : "Resize receives “disk full”";
+  const than = first.receive.id === "c2" ? "it is asked to" : "the store sends it";
   return gap === 0 ? `${what} in the same millisecond as ${than}.` : `${what} ${gap} ms before ${than}.`;
 }
 

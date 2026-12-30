@@ -1,4 +1,4 @@
-// Markup for the map of pasts: what each database remembers, then every
+// Markup for the map of pasts: what each database has on record, then every
 // record K and A may hold, each marked with the decision it would force.
 
 import { answer, demand, type Answer, type Known, type Proto, type Record } from "./model.ts";
@@ -32,21 +32,21 @@ export function verdictHtml(proto: Proto, known: Known, a: Answer): string {
   const who = known[0] === null ? "B and C" : "A, B and C";
   const n = a.fits.length;
   const count = (d: string) => a.fits.filter((s) => demand(s) === d).length;
-  if (!n) return `<b>This can’t happen.</b> ${NAMES[proto]} never leaves these records behind.`;
+  if (!n) return `<b>These records can’t occur together</b> in ${NAMES[proto].toLowerCase()}.`;
   const pasts = n === 1 ? "the one past that fits" : `the ${n} pasts that fit`;
   if (a.may.length === 2) return `<b>${who} may do either</b>, as long as they do the same. Nothing in ${pasts} forbids it.`;
   if (a.may.length === 1) {
     const against = a.may[0] === "abort" ? "a commit" : "an abort";
-    return `<b>${who} may ${a.may[0]}.</b> ${n === 1 ? `The one past that fits doesn’t call for ${against}.` : `None of ${pasts} calls for ${against}.`}`;
+    return `<b>${who} may ${a.may[0]}.</b> ${n === 1 ? `The one past that fits doesn’t require ${against}.` : `None of ${pasts} requires ${against}.`}`;
   }
-  return `<b>${who} have to wait.</b> Of ${pasts}, ${count("commit")} call${count("commit") === 1 ? "s" : ""} for a commit and ${count("abort")} for an abort.`;
+  return `<b>${who} have to wait.</b> Of ${pasts}, ${count("commit")} require${count("commit") === 1 ? "s" : ""} a commit and ${count("abort")} an abort.`;
 }
 
 export function render(): string {
   const { proto, known } = FIRST;
   const a = answer(proto, known);
   const radio = (p: Proto) => `<label><input type="radio" name="cp-proto" value="${p}"${p === proto ? " checked" : ""} disabled> ${NAMES[p]}</label>`;
-  const select = (d: string, i: number) => `<label class="cp-machine"><b>${d}</b> <select data-part="${d}" aria-label="What ${d} remembers" disabled>${optionsHtml(proto, i, known[i])}</select></label>`;
+  const select = (d: string, i: number) => `<label class="cp-machine"><b>${d}</b> <select data-part="${d}" aria-label="${d}’s record" disabled>${optionsHtml(proto, i, known[i])}</select></label>`;
   return `<div class="cp-protos" role="radiogroup" aria-label="Protocol">${radio("2pc")}${radio("3pc")}</div>
 <div class="cp-machines"><span class="cp-machine"><b>K</b> <span class="cp-silent">silent</span></span>${["A", "B", "C"].map(select).join("")}</div>
 <table data-part="map">${mapHtml(proto, a)}</table>

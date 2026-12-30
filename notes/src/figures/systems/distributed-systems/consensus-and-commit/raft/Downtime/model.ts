@@ -4,8 +4,8 @@
 import data from "./data.json" with { type: "json" };
 
 export const VARIANTS = [
-  ["stock", "Library as it comes"],
-  ["paper", "Timer as in the paper"],
+  ["stock", "Library default"],
+  ["paper", "Timer rule of the paper"],
   ["prevote", "Pre-Vote"],
 ] as const;
 export const RANGES = ["0", "5", "25", "50", "150"] as const;

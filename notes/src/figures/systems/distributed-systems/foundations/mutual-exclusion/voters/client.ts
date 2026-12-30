@@ -4,16 +4,14 @@ import { gridHtml, wordsHtml } from "./render.ts";
 
 define("me-voters", (root) => {
   const grid = part(root, "grid");
-  let shape = SHAPES.row;
+  let shape = SHAPES.six;
   let b = -1;
-  let best = Infinity;
 
   const draw = (focus = -1) => {
     const v = judge(shape, b);
     b = v.b;
-    if (!v.apart.length) best = Math.min(best, shape.length);
     grid.innerHTML = gridHtml(shape, v, true);
-    part(root, "words").innerHTML = wordsHtml(shape, v, best);
+    part(root, "words").innerHTML = wordsHtml(shape, v);
     if (focus >= 0) (grid.children[focus] as HTMLElement).focus();
   };
 

@@ -99,5 +99,5 @@ export function render(): string {
   return `${plots}
 <p class="ch-score" data-part="score" aria-live="polite">${scoreHtml(START, r)}</p>
 <div class="ch-set"><label class="ch-phi"><span>Φ</span> <input type="range" name="phi" min="1" max="16" step="1" value="${START.phi}" disabled> <output data-part="phi-now">${START.phi}</output></label>
-<label class="ch-floor"><input type="checkbox" name="floor" disabled> assume a spread of ${FLOOR} ms or more</label></div>`;
+<label class="ch-floor"><input type="checkbox" name="floor" disabled> assume a standard deviation of ${FLOOR} ms or more</label></div>`;
 }

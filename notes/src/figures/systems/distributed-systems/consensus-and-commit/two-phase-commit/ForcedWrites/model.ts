@@ -261,21 +261,21 @@ export function tell(run: Step[]): string[] {
       voted++;
       if (voted === 2) out[out.length - 1] = "Both vote yes.";
       else out.push(`${n} votes yes.`);
-    } else if (what === "no") out.push(`${n} votes no and drops its half.`);
+    } else if (what === "no") out.push(`${n} votes no and rolls back.`);
     else if (who === "C" && what === "commit") out.push("The coordinator decides to commit and tells the customer.");
     else if (who === "C" && what === "abort") out.push("The coordinator decides to abort.");
-    else if (what === "timeout") out.push("The coordinator tires of waiting for votes and decides to abort.");
+    else if (what === "timeout") out.push("The coordinator times out waiting for votes and decides to abort.");
     else if (what === "commit" || what === "abort") {
       out.push(`${n} ${what === "commit" ? "commits" : "rolls back"}.`);
       if (who !== "C") done[who] = what;
     } else if (what === "forget") {
       forgot = true;
-      out.push("Both have acknowledged, and the coordinator forgets the move.");
+      out.push("Both have acknowledged, and the coordinator deletes its record of the move.");
     } else if (what === "crash" && who === "C") out.push(note ? `The coordinator crashes before its ${note & L_COMMIT ? "commit" : note & L_ABORT ? "abort" : "list"} is on disk.` : "The coordinator crashes.");
     else if (what === "crash" && who !== "C") {
       if (!note) out.push(`${n} crashes.`);
       else if (done[who]) out.push(`${n} crashes before its ${done[who]} is on disk.`);
-      else out.push(`${n} crashes before its yes is on disk, so its half is gone.`);
+      else out.push(`${n} crashes before its yes is on disk, so its half is lost.`);
     } else if (what === "restart" && who === "C") {
       out.push(note === COMMITTING ? "It restarts, finds the commit, and sends it again." : note === ABORTING ? "It restarts, finds no decision, and aborts." : "It restarts with no record of the move.");
       if (note === FORGOT) forgot = true;

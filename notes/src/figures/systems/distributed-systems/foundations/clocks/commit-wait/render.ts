@@ -23,11 +23,12 @@ ${reading(112, p.second, wait, `stamp ${f(p.s2)}`)}
 
 export function say(wait: number): string {
   const { s1, s2 } = pair(wait);
-  if (s2 < s1) return `The second began after the first was done, and its stamp is ${s1 - s2} ms earlier.`;
-  return s2 === s1 ? "The second began after the first was done, and their stamps are equal." : "The second has the later stamp.";
+  if (s2 < s1) return `The second transaction began after the first was done, but its stamp is ${s1 - s2} ms earlier.`;
+  return s2 === s1 ? "The second transaction began after the first was done, and their stamps are equal." : "The second transaction has the later stamp.";
 }
 
-export const START = 3;
+/** Just more than twice the bound, so the stamps are in the right order. */
+export const START = 9;
 
 export const render = (): string => `<p class="cw-key"><span><i class="cw-k-now"></i>the true time</span> <span><i class="cw-k-bar"></i>TrueTime’s interval</span> <span><i class="cw-k-stamp"></i>timestamp</span></p>
 <div data-part="drawing">${drawing(START)}</div>

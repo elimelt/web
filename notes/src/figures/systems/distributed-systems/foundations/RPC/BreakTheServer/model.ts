@@ -103,10 +103,10 @@ const together: Server = function* (m) {
 
 export const SERVERS: { name: string; run: Server }[] = [
   { name: "Pay every time", run: everyCopy },
-  { name: "Note in memory", run: inMemory },
-  { name: "Pay, then note", run: payThenNote },
-  { name: "Note, then pay", run: noteThenPay },
-  { name: "Both at once", run: together },
+  { name: "Record in memory", run: inMemory },
+  { name: "Pay, then record", run: payThenNote },
+  { name: "Record, then pay", run: noteThenPay },
+  { name: "One transaction", run: together },
 ];
 
 /** Plays the call. Faults that can't happen are dropped, and an ok ends it. */

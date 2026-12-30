@@ -20,21 +20,28 @@ function waiting(s: State): string {
   return ` ${name(s.leader!)} now counts ${copies} copies of ${old.length > 1 ? "entries" : "entry"} ${list(old)}, but ${old.length > 1 ? "they aren’t" : "it isn’t"} from term ${own.term}, so ${old.length > 1 ? "they aren’t" : "it isn’t"} committed.`;
 }
 
+/** What the leader has committed, and how many copies its last entry has. */
+function uncommitted(s: State): string {
+  const n = s.servers[s.leader!].log.length;
+  const done = s.promised.length;
+  return ` ${done > 1 ? `Entries 1 to ${done} are` : `Entry ${done} is`} committed. Entry ${n} is on ${s.stored.filter((x) => x >= n).length} of 5 servers.`;
+}
+
 /** One sentence or two on what the last move did. */
 export function sentence(s: State): string {
   const l = s.last;
   const leader = s.leader === null ? null : name(s.leader);
   switch (l.type) {
     case "start":
-      return `${leader} leads term ${s.servers[s.leader!].term}.`;
+      return `${leader} leads term ${s.servers[s.leader!].term}.${uncommitted(s)}`;
     case "crash":
       return l.led ? `${name(l.server)} is down, so there is no leader. Any server that is up can ask for votes.` : `${name(l.server)} is down. What it stored is still on its disk.`;
     case "restart":
       return `${name(l.server)} is back with the log it had.`;
     case "deposed":
-      return `${name(l.by)} has moved on to term ${l.term}, so ${name(l.server)} stops leading.`;
+      return `${name(l.by)} has the higher term ${l.term}, so ${name(l.server)} steps down.`;
     case "write":
-      return `${name(l.server)} adds entry ${l.index}. So far only it has a copy.`;
+      return `${name(l.server)} adds entry ${l.index} and has the only copy.`;
     case "copy": {
       const did = [l.replaced ? `drops ${l.replaced === 1 ? "an entry" : `${l.replaced} entries`} that ${leader} doesn’t have` : "", l.gained ? `stores ${l.gained === 1 ? "one entry" : `${l.gained} entries`}` : ""].filter(Boolean);
       const said = did.length ? `${name(l.server)} ${did.join(" and ")}.` : `${name(l.server)} already has all of ${leader}’s log.`;
@@ -45,8 +52,8 @@ export function sentence(s: State): string {
       const mine = s.servers[l.server].log.at(-1)?.term ?? 0;
       const of = (v: string) => s.votes.flatMap((x, i) => (x === v ? [name(i)] : []));
       const why = [
-        of("term").length ? `${list(of("term"))} ${of("term").length > 1 ? "refuse: their logs end" : "refuses: its log ends"} in a later term than ${mine}.` : "",
-        of("length").length ? `${list(of("length"))} ${of("length").length > 1 ? "refuse: their logs are" : "refuses: its log is"} longer.` : "",
+        of("term").length ? `${list(of("term"))} ${of("term").length > 1 ? "vote no: their logs end" : "votes no: its log ends"} in a later term than ${mine}.` : "",
+        of("length").length ? `${list(of("length"))} ${of("length").length > 1 ? "vote no: their logs are" : "votes no: its log is"} longer.` : "",
       ].filter(Boolean).join(" ");
       const lacks = s.promised.flatMap((t, i) => (s.servers[l.server].log[i]?.term === t ? [] : [i + 1]));
       if (l.won && lacks.length) return `${c} leads term ${l.term} without entry ${list(lacks.map(String))}, which was committed.`;
@@ -94,7 +101,7 @@ export function canWinHtml(s: State): string {
 
 export function render(s: State, choice: boolean): string {
   const radio = (v: string, words: string) => `<label><input type="radio" name="rule" value="${v}"${s.rule === v ? " checked" : ""} disabled> ${words}</label>`;
-  return `${choice ? `<fieldset class="lg-rule"><legend>A leader commits what three servers hold,</legend><div>${radio("any", "whichever entry it is")}</div><div>${radio("own", "once that includes an entry of its own term")}</div></fieldset>` : ""}
+  return `${choice ? `<fieldset class="lg-rule"><legend>A leader commits entries that are on three servers</legend><div>${radio("any", "from any term")}</div><div>${radio("own", "only from its own term, with all entries before them")}</div></fieldset>` : ""}
 <div class="lg-row lg-head" aria-hidden="true"><span>entry</span>${cells((i) => `<i>${i + 1}</i>`)}</div><div data-part="rows">${rowsHtml(s)}</div>
 <p class="lg-say" data-part="say" aria-live="polite">${sentence(s)}</p>
 ${choice ? `<p class="lg-win" data-part="win">${canWinHtml(s)}</p>` : ""}<p class="lg-back"><button type="button" data-part="undo" data-off disabled>Undo</button><button type="button" data-part="again" data-off disabled>Start over</button></p>`;

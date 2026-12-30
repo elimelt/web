@@ -43,7 +43,7 @@ export function drawing(f: Frame, v: View): string {
 }
 
 export function footHtml(bare: Set<string>): string {
-  if (!bare.size) return "By number, then by machine. Both messages are sent before they are received.";
+  if (!bare.size) return "Events sorted by number, then by machine. Both messages are sent before they are received.";
   const wrong = MESSAGES.filter(([, r]) => bare.has(r)).map(([s, r]) => `<b>${r}</b> receives what <b>${s}</b> sends, and the order puts <b>${r}</b> first.`);
   return wrong.join(" ");
 }

@@ -7,20 +7,17 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Five questions a machine has about the others when it can only send messages: whether the work was done, what came first, how things stood, whose turn it is, and who is still running."
+description: "Notes on remote procedure calls, the order of events, clocks, consistent snapshots, mutual exclusion and failure detection in distributed systems, in a suggested reading order."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-You can't look at another machine. You can only send it a message and make something of the answer, or of the silence. These notes take five things you would want to know, and work out how much of each can be known.
+The machines of a distributed system share neither memory nor a clock and can only exchange messages. These notes cover the problems that follow from this, with small programs and recorded runs as examples.
 
-**Did it do what I asked?** After a timeout, there is no telling. [[systems/distributed-systems/foundations/RPC|A payment sent twice]] shows what the server has to write down, and when, so that asking again is safe. Start here: it needs none of the others.
-
-**Which came first?** Read [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Lamport's paper of 1978]] for what messages alone can settle, and why some pairs of events have no order at all. Then you can [[systems/distributed-systems/foundations/clocks|choose a time stamp]] by what you will want to ask of it later.
-
-**How did things stand at one moment?** No two machines answer at the same instant, so a total can count the same money twice. [[systems/distributed-systems/foundations/consistent-global-state|Cutting through a recorded run]] teaches you to tell a sound total from a bad one, and to collect one while the system keeps running. It uses the order from Lamport's paper.
-
-**Whose turn is it?** Machines can [[systems/distributed-systems/foundations/mutual-exclusion|share a file by asking one another]]. You work out how few each has to ask, and what a short list costs in waiting and in failures. This uses the numbers from Lamport's paper.
-
-**Is it still running?** [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|A recording of heartbeats]] lets you set a timeout and count its false alarms, then make a wrong guess harmless. It can be read by itself, and is worth reading before [[systems/distributed-systems/consensus-and-commit/raft|electing a leader]] or [[systems/distributed-systems/replication-and-consistency/primary-backup|promoting a backup]].
+1. [[systems/distributed-systems/foundations/RPC|Remote procedure calls]]: stubs, why a timeout doesn't show whether the call was executed, retries with a request id, at-most-once and exactly-once semantics, idempotence, and the latency of a call. It needs none of the other notes.
+2. [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|The ordering of events]]: the happened-before relation, logical clocks, state machine replication and the synchronization of physical clocks, from Lamport's 1978 paper.
+3. [[systems/distributed-systems/foundations/clocks|Clocks and time stamps]]: NTP and its error, vector clocks, Lamport clocks, hybrid logical clocks and Spanner's TrueTime, and which questions each stamp can answer.
+4. [[systems/distributed-systems/foundations/consistent-global-state|Consistent global state]]: consistent cuts, conditions that possibly or definitely hold, the Chandy-Lamport snapshot algorithm, and barriers in Apache Flink. It uses the happened-before relation from the second note.
+5. [[systems/distributed-systems/foundations/mutual-exclusion|Mutual exclusion]]: quorums, deadlock between voters, and the algorithms of Maekawa, Lamport, and Ricart and Agrawala, compared by messages, delay and tolerated failures. It uses Lamport's logical clocks.
+6. [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]: heartbeat timeouts, the φ accrual detector, leases, fencing tokens, and how accurate a detector has to be for consensus. It can be read on its own, and helps with [[systems/distributed-systems/consensus-and-commit/raft|leader election in Raft]] or [[systems/distributed-systems/replication-and-consistency/primary-backup|failover to a backup]].

@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How three servers that crash and lose messages can agree on one answer and never on two. You run every proposer in a table of ballots, try to sell one airline seat twice, and find out which server stops you, what happens when it forgets, and why nothing forces the protocol to finish."
+description: "How Paxos lets a group of servers choose at most one value when machines crash and messages are lost: ballots, the prepare and accept rules, the proof of agreement, lost disks, termination, and Multi-Paxos for a replicated log."
 sources:
   - title: "Lamport (2001), Paxos Made Simple"
     url: https://lamport.azurewebsites.net/pubs/paxos-simple.pdf
@@ -35,129 +35,145 @@ sources:
     type: paper
 ---
 
-Ada, Bo and Cleo all press Buy on the last seat of a flight. The airline records the sale on three servers, so that losing one machine doesn't lose the answer. Messages can be late or vanish, and a server that says nothing may be dead or only slow. Whatever happens, the seat must not be sold to two people.
+Storing a decision on three servers keeps it available when one of them crashes, but the servers must never settle on two different decisions. Messages can be delayed or lost, and a server that doesn't reply may have crashed or may only be slow. **Paxos** guarantees under these conditions that at most one value is chosen, and it needs only a majority of the servers.
 
-Suppose a buyer has the seat once two of the three servers have accepted them. If a server may accept only one buyer, ever, a double sale is impossible, because any two pairs out of three share a server. But S1 may take Ada, S2 Bo and S3 Cleo, and then nobody can reach two.
+Suppose a value is chosen once two of the three servers have accepted it, and each server may accept only one. Two values can't both be chosen, because any two pairs out of three share a server. If each server accepts a different value, however, none can be chosen.
 
-A server therefore has to be able to accept again, in a later attempt. Paxos, a protocol for this kind of agreement, numbers the attempts and calls each one a *ballot*. A ballot is run by one *proposer*, on behalf of one buyer: ballot 1 for Ada, 2 for Bo, 3 for Cleo. From now on, a buyer has the seat once two servers have accepted them *in the same ballot*. The danger is now a later ballot that sells the seat again.
+Servers therefore have to accept more than once. Paxos numbers the attempts and calls each one a **ballot**. One **proposer** runs each ballot and proposes one value in it.
 
-## Bo's ballot sells to Ada
+A value is **chosen** once a majority of the servers has accepted it *in the same ballot*, and the protocol keeps later ballots from choosing a different one.
 
-In ballot 1, S1 and S2 accepted Ada, and then her proposer crashed. The seat is hers, and nobody knows it: each server knows only what it accepted itself.
+In the examples, the proposers of ballots 1, 2 and 3 have the values `A`, `B` and `C` of their own.
 
-Bo's proposer now opens ballot 2. Before it may offer the seat, it has to ask two servers whom they have accepted, as ballot 1 did. S3 has already answered “nobody”, and by answering it closed itself to ballot 1: it will accept nothing from there any more. Ask one of the other two.
+<span id="bos-ballot-sells-to-ada"></span>
 
-<BallotTable id="sold" start="11 12 11 12 23" ballots={2} label="The seat is sold to Ada in ballot 1, and ballot 2 needs one more answer" />
+## How a later ballot finds an earlier value
 
-Whichever you asked, the answer was Ada. Two servers sold the seat and two were asked, and there are only three, so at least one was in both pairs. Ballot 2 has to offer the buyer that this server names. Ada has the seat already, so that changes nothing, and Bo is told that he was too late.
+Before proposing a value, a proposer asks a majority of the servers what they have accepted. Suppose S1 and S2 accepted `A` in ballot 1, and then its proposer crashed. `A` is chosen, but each server has a record only of its own acceptance.
 
-Bo's proposer still can't tell whether the seat was sold. Say S1 stays silent. “Ada, in 1” from S2 and “nobody” from S3 fit two histories: S1 accepted Ada and she has the seat, or the offer never reached S1 and she doesn't. S1 may never answer. Offering Ada is safe in both histories, and offering Bo is safe in only one.<Side>Lamport drew such a table too: [The Part-Time Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf), figure 1.</Side>
+In the figure, ballot 2 asks S2 and S3. S2 reports `A`, so ballot 2 must propose `A` instead of its own value.<Side>[The Part-Time Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf), Lamport's first paper on Paxos, has a similar table of ballots in figure 1.</Side>
 
-## Two rules for a server, one for a proposer
+<BallotTable id="sold" start="11 12 11 12 23 22" ballots={2} label="A is chosen in ballot 1, and ballot 2 must propose it again" />
 
-In code, the question is `prepare` and the offer is `accept`. A reply that never comes is `None`, just like a refusal.
+<Try on="sold" do="11 12 11 12 23 21">S1 in place of S2</Try> gives the same result, because any two servers include at least one of the two that accepted `A`.
+
+The replies from S2 and S3 don't show whether `A` was chosen, because S1 may or may not have accepted it. Proposing `A` is safe in both cases, but proposing `B` is safe only if S1 never accepts `A` in ballot 1.
+
+<span id="two-rules-for-a-server-one-for-a-proposer"></span>
+
+## The prepare and accept rules
+
+A `prepare` request asks what a server has accepted, and an `accept` request proposes a value. In the code, `None` stands for a lost reply or a refusal.
 
 <Listing id="code" file="paxos-intro-experiments/paxos.py" name="paxos.py, its server and pick checked under every order of messages" />
 
-1. A server <Try on="code" do="9-13">answers a question</Try> only from a higher ballot than any it has dealt with. The answer names the last buyer it accepted, and promises to refuse every lower ballot.
-2. A server <Try on="code" do="16-21">accepts an offer</Try> unless it has promised a higher ballot. The ballot that it promised may still make its own offer, hence `<` here and `<=` above.
-3. A proposer needs answers from a majority. Then it offers every server, asked or not, <Try on="code" do="23-26">the buyer from the highest ballot</Try> that any answer names, or its own if none names one.
+1. A server <Try on="code" do="9-13">replies to `prepare`</Try> only if the ballot is higher than any it has promised or accepted. The reply contains the last value it accepted, with its ballot, and a promise to refuse every lower ballot.
+2. A server <Try on="code" do="16-21">accepts a value</Try> unless it has promised or accepted a higher ballot. The promised ballot itself may still send `accept`, so the test is `<` here and `<=` in `prepare`.
+3. A proposer needs promises from a majority. It then sends `accept` to every server, including those that didn't reply. The value is <Try on="code" do="23-26">the one from the highest ballot</Try> that any promise reports, or the proposer's own if none reports a value.
 
-Without the promise, an answer could go stale: S3 says “nobody” to ballot 2, then accepts a delayed offer from ballot 1, and ballot 2 goes on believing “nobody”.<Side>The papers call servers *acceptors*, a majority a *quorum*, asking and offering *phase 1* and *phase 2*, and a sold value *chosen*. [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Lamport's derivation]] gets to these rules from the requirement alone.</Side>
+Without the promise, S3 could report no value to ballot 2 and then accept a delayed request from ballot 1, which ballot 2 would not take into account.<Side>The papers call servers *acceptors*, a majority a *quorum*, and the two exchanges *phase 1* and *phase 2*. [[systems/distributed-systems/consensus-and-commit/paxos-made-simple|Lamport's derivation]] reaches these rules from the safety requirement alone.</Side>
 
-No number may ever be used twice, or one ballot could offer two buyers. Three proposers can count 1, 4, 7 and 2, 5, 8 and 3, 6, 9, and each keeps its last number on disk. A real server refuses with the number it has promised, so that the proposer knows what to beat.
+Ballot numbers must be unique, because a reused number could carry two values. Three proposers can divide them as 1, 4, 7, … and 2, 5, 8, … and 3, 6, 9, …, each keeping its last number on disk. In practice, a refusal contains the promised number, so that the proposer can choose a higher one.
 
-Ask, answer, offer: after three message delays the seat is sold. The proposer knows after the fourth, when the replies arrive. If too few do, `run_ballot` returns `None`, which means *don't know*, never *not sold*. To find out, run a higher ballot. If the seat was sold, that ballot can only offer the same buyer.
+A value can be chosen after three message delays: `prepare`, the promises, and `accept`. The proposer learns the result after the fourth, when the replies arrive. If too few arrive, `run_ballot` returns `None`. The value may still have been chosen. To learn the outcome, the proposer runs a higher ballot, which must propose the same value if it was chosen.
 
-## Try to sell the seat twice
+<span id="try-to-sell-the-seat-twice"></span>
 
-Here you are all three proposers, and the network too. A tap lets one request and its reply through. A lost message is a cell you leave alone, a slow one is a cell you come back to, and a crashed proposer is a row you abandon.
+## Possible outcomes of three ballots
 
-Four of these five things can happen, and each ticks itself when it does. Which one can't?
+Each button delivers one request and its reply. An unused cell stands for a lost message, a cell used later for a delayed one, and an abandoned row for a crashed proposer. The list under the table ticks each outcome once it has been reached.
 
-<BallotTable id="game" goals label="An empty table of three ballots and three servers" />
+<BallotTable id="game" goals start="11 12 11 22 23 22 31 33 33" label="Three ballots on three servers, in which every server has accepted a value and none is chosen" />
 
-Two buyers never both get a majority, in any of the 21,952 tables that taps can lead to. Letting messages arrive late or twice adds no new outcome.
+In the default state, S1 and S3 have both accepted `A`, but in different ballots, so it isn't chosen. A later ballot could still have to propose `B`: if S1 and S2 reply, S2 reports the higher ballot.
 
-A single server does change its mind: <Try on="game" do="11 12 11 22 23 21">S1 accepts Ada and then Bo</Try>. And when <Try on="game" do="11 12 11 22 23 22 31 33 33">two servers have accepted Ada</Try>, S1 in ballot 1 and S3 in ballot 3, with S2 accepting Bo in between, does she have the seat? No. The next ballot may hear from S1 and S2, and the later of their two answers is Bo.
+A server may <Try on="game" do="11 12 11 22 23 21">accept two different values</Try> in different ballots, and a ballot may <Try on="game" do="11 12 11 12 22 23 22 23">choose a value that isn't its own</Try>.
 
-## The server in both majorities
+Two different values are never both chosen in any of the 21,952 tables that can be reached from <Try on="game" do="">an empty one</Try>. Late and repeated messages add no further outcome.
 
-Why should the later answer win? Below, S1 has told ballot 3 “Ada, in 1”. Decide whom ballot 3 has to offer before you ask S2.
+<span id="the-server-in-both-majorities"></span>
 
-<BallotTable id="later" start="11 12 11 22 23 22 31" label="S1 accepted Ada in ballot 1, S2 accepted Bo in ballot 2, and ballot 3 has asked S1" />
+## Why the highest reported ballot decides
 
-Once S2 has answered, it has to be Bo. Ada can't have the seat: S2 and S3 both said “nobody” to ballot 2, and in saying so closed themselves to ballot 1, so she never gets her second server there. Bo may have it. Ballot 3 hasn't heard from S3, which for all it knows has accepted him too.
+Suppose S1 accepted `A` in ballot 1 and S2 accepted `B` in ballot 2. Ballot 3 hears from both and must propose `B`.
 
-Had S3 answered instead, ballot 3 would have to offer Ada. That is safe too: S1 and S3 are now both closed to ballot 2, so Bo can't get his second server.
+<BallotTable id="later" start="11 12 11 22 23 22 31 32" label="Ballot 3 hears of A from ballot 1 and of B from ballot 2, and must propose B" />
 
-For any number of ballots, suppose Ada was sold the seat in ballot $m$, and let $n$ be the first later ballot to offer someone else.
+`A` can't be chosen in ballot 1, because S2 and S3 promised ballot 2 before accepting anything, and both now refuse ballot 1. `B` may have been chosen, because S3 has not replied and may have accepted it too.
 
-- Ballot $n$ has promises from a majority, so one of them comes from a server that accepted Ada in ballot $m$. It did so before it promised $n$, because afterwards it was closed to $m$.
-- So the highest ballot named in the answers is $m$ or later. It is also below $n$, because a server that had accepted anything higher would not have answered.
-- Every offer from $m$ to $n-1$ was Ada, since $n$ is the first that wasn't. So the highest answer names Ada, and `pick` returns her.
+If <Try on="later" do="11 12 11 22 23 22 31 33">S3 replies instead of S2</Try> and reports no value, ballot 3 must propose `A`. Proposing `A` is then safe, because S1 and S3 have promised ballot 3 and `B` can't get a second server in ballot 2.
 
-Ballot $n$ offers Ada after all, so there is no first ballot to offer someone else.
+For any number of ballots, suppose a value $v$ was chosen in ballot $m$, and let $n$ be the first later ballot to propose a different value.
 
-With five servers, any two groups of three share one, so two machines can be down. In general, $2f+1$ servers keep working with $f$ of them gone. Lose more and every ballot stalls, but no sale is undone, provided that no server comes back with an empty disk. None of this covers servers that lie.<Side>The argument needs only that the servers asked overlap with those that accept. [Flexible Paxos](https://arxiv.org/abs/1608.06696) asks more, so that fewer have to accept.</Side>
+- Ballot $n$ has promises from a majority, so at least one comes from a server that accepted $v$ in ballot $m$. It did so before it promised $n$, because afterwards it would have refused.
+- The highest ballot reported to $n$ is therefore $m$ or later. It is also below $n$, because a server that had accepted anything higher would not have replied.
+- Every ballot from $m$ to $n-1$ that proposed a value proposed $v$, since $n$ is the first that didn't. The highest report therefore contains $v$, and ballot $n$ proposes it.
 
-## A server that forgets
+This contradicts the choice of $n$, so no later ballot proposes a different value.
 
-The shared server has to remember. Now you can also wipe a disk. The seat is Ada's. Sell it to Bo.
+With $2f+1$ servers, a majority is $f+1$, so $f$ servers can be down. If more are down, no ballot can finish, but a chosen value stays chosen, provided that no server returns with an empty disk. Paxos does not protect against servers that send false replies.<Side>The proof needs only that the servers that promise overlap with those that accept. [Flexible Paxos](https://arxiv.org/abs/1608.06696) uses larger groups for promises and smaller ones for acceptances.</Side>
 
-<BallotTable id="wipe" start="11 12 11 12" ballots={2} wipe label="The seat is sold to Ada, and any server's disk can be wiped" />
+<span id="a-server-that-forgets"></span>
 
-One wipe of S1 or S2 is enough, because that server and S3 then both say “nobody”.
+## Servers that lose their disk
 
-Forgetting a promise is just as bad. <Try on="wipe" do="11 12 21 w1">Here</Try> S1 answered ballot 2 and then lost its disk, so it no longer refuses ballot 1. Sell the seat to Ada. Ballot 2 still counts S1's old “nobody”, and needs only S3's to sell it to Bo.
+The loss of one disk can cause a second value to be chosen. In the figure, S1's disk is erased after S1 and S2 accepted `A`. S1 and S3 then report no value, and ballot 2 chooses `B`.
 
-A crash alone does no harm. The server <Try on="code" do="12">writes to disk</Try> before each reply, so after a restart it still knows everything it ever told anyone. An empty machine started under the old one's name doesn't.
+<BallotTable id="wipe" start="11 12 11 12 w1 21 23 21 23" ballots={2} wipe label="S1 loses its disk after A is chosen, and ballot 2 chooses B" />
 
-Chubby, Google's lock service, [had a rule for such a server](https://research.google.com/archive/paxos_made_live.pdf): it stays out of every vote until it has watched one whole decision that began after its return. In a log of many decisions, [that isn't enough](https://www.drkp.net/papers/recovery-tr17.pdf). Say S1 promises ballot 5, and its “nobody” is slow to arrive. S1 loses its disk, watches ballot 4 decide something else, and may vote again. It helps ballot 4 sell the seat to Ada. Then the old “nobody” reaches ballot 5, which sells it to Bo.
+Losing only a promise <Try on="wipe" do="11 12 21 w1 11 12 23 21 23">has the same effect</Try>. S1 replies to ballot 2, loses its disk, and accepts `A` in ballot 1. S2 accepts it too, so `A` is chosen. Ballot 2 still counts S1's earlier reply. With a second one from S3, it chooses `B`.
 
-The server should come back as a new member, under a new name.
+A crash without data loss is harmless, because the server <Try on="code" do="12">writes to disk</Try> before each reply. A new machine started under the old name has none of that data.
 
-## Nothing forces a ballot to finish
+In Chubby, Google's lock service, such a server [stayed out of every vote](https://research.google.com/archive/paxos_made_live.pdf) until it had observed one whole decision that began after its return.
 
-Every ballot closes servers to the ones before it. So if two servers answer ballot 2 before ballot 1's offers reach them, and two answer ballot 3 before ballot 2's do, <Try on="game" do="11 12 21 22 31 32">neither ballot can sell the seat</Try>. Two proposers can overtake each other like this for as long as their timing is unlucky.
+In a log of many decisions, [this rule isn't sufficient](https://www.drkp.net/papers/recovery-tr17.pdf). Suppose S1 promises ballot 5 and reports no value for log entry 1, but the reply is delayed. S1 loses its disk, observes ballot 4 decide entry 2, and may then vote again. It helps ballot 4 choose `A` for entry 1. With the delayed reply and one from S3, ballot 5 chooses `B` for the same entry.
 
-No cleverer rule can prevent it for certain. [Fischer, Lynch and Paterson](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf) proved that if messages can take arbitrarily long, no deterministic protocol that survives even one crash can guarantee an end. Paxos never sells the seat to two people, but it may never sell it.
+A server that has lost its disk should rejoin as a new member, under a new name.
 
-A random pause before each retry breaks up most duels. In a simulation of two proposers, it cut the share that took six or more ballots from 4% to none in 100,000.
+<span id="nothing-forces-a-ballot-to-finish"></span>
 
-Better still, one proposer is elected leader and the others stay quiet. The election has to [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|guess from silence that a leader is dead]], and it can guess wrong. Two leaders cost time but can't sell a seat twice, because a leader is still only a proposer.
+## No guarantee of termination
 
-## One promise for a whole log
+If two servers promise ballot 2 before ballot 1's `accept` requests reach them, and two promise ballot 3 before ballot 2's do, <Try on="game" do="11 12 21 22 31 32">neither ballot can choose a value</Try>. Two proposers can preempt each other in this way indefinitely.
 
-The servers of a database keep the same data by [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems#One order is enough to run any machine in copies|applying the same numbered log of commands]]. Each slot is a sale of its own, but four message delays for each would be slow.
+[Fischer, Lynch and Paterson](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf) proved that no deterministic protocol that tolerates even one crash can guarantee termination if message delays are unbounded.
 
-The question “whom have you accepted?” doesn't mention a buyer, so a new leader can [ask it once for all slots](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf). Suppose the leader of ballot 7 knows what was decided in slots 1 to 40, and hears this about the rest:
+In a simulation of two proposers, a random pause before each retry reduced the share of runs with six or more ballots from 3.8% to none in 100,000.
 
-| Slot | S2 has accepted | S3 has accepted |
-| --- | --- | --- |
-| 41 | `x = 1`, in 4 | nothing |
-| 42 | nothing | nothing |
-| 43 | `y = 2`, in 4 | `z = 3`, in 6 |
-| 44 and up | nothing | nothing |
+Electing a leader as the only active proposer avoids the conflict. The election [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|relies on timeouts]], which can treat a slow leader as crashed. Two simultaneous leaders cause delay but can't choose two values, because each follows the rules of a proposer.
 
-What should it offer in each?
+<span id="one-promise-for-a-whole-log"></span>
 
-In 41 it must offer `x = 1`, and in 43 `z = 3`, by the same `pick`. Slot 42 is free, but no server can apply 43 until 42 is settled, so the leader fills it with a command that does nothing.
+## Multi-Paxos: one prepare for a whole log
 
-From 44 on, it offers whatever clients send, and knows the outcome after two message delays, until someone asks with a higher ballot. This is called Multi-Paxos. [[systems/distributed-systems/consensus-and-commit/raft|Raft]] relies on the same overlap, but leaves no gaps in the log and elects only a leader that already holds every decided command.
+Replicated databases keep their copies equal by [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems#State machine replication|applying the same numbered log of commands]]. Running a full ballot for each slot would take four message delays per slot.
+
+A `prepare` request doesn't mention a value, so a new leader can [send one that covers all slots](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf). Suppose the leader of ballot 7 has the decisions for slots 1 to 40 and receives promises with these reports:
+
+| Slot | S2 has accepted | S3 has accepted | The leader proposes |
+| --- | --- | --- | --- |
+| 41 | `x = 1`, in 4 | nothing | `x = 1` |
+| 42 | nothing | nothing | a command that does nothing |
+| 43 | `y = 2`, in 4 | `z = 3`, in 6 | `z = 3` |
+| 44 and up | nothing | nothing | commands from clients |
+
+Slot 42 is free but must be filled, because no server can apply slot 43 before it.
+
+After this one `prepare`, the leader sends only `accept` requests, in slots 41 to 43 as well. It learns each outcome after two message delays, until another proposer prepares a higher ballot. This variant is called **Multi-Paxos**. [[systems/distributed-systems/consensus-and-commit/raft|Raft]] relies on the same overlap of majorities, but leaves no gaps in the log and elects only a leader that already holds every decided command.
 
 <details>
-<summary>What was checked, and how</summary>
+<summary>How the rules and the simulation were checked</summary>
 
-**The code.** [check_paxos.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/check_paxos.py) runs `prepare`, `accept` and `pick` under every order of messages, for three servers and three ballots, with no lost disks. Requests and replies stay in the network for good, so each may arrive late, repeatedly or never. None of the 71,104 states has two buyers with a majority. `run_ballot` was run only under 5,000 random schedules, three at a time, with 15% of requests and 15% of replies lost.
+**The code.** [check_paxos.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/check_paxos.py) runs `prepare`, `accept` and `pick` under every order of messages, for three servers and three ballots, with no lost disks. The script calls the values Ada, Bo and Cleo. Each request and reply may arrive late, repeatedly or never. None of the 71,104 states has two values with a majority. `run_ballot` was run only under 5,000 random schedules, three at a time, with 15% of requests and 15% of replies lost.
 
-**The rules.** [paxos_check.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/paxos_check.py) transcribes Lamport's TLA+ specification and then breaks one rule at a time: answers ignored, promises ignored, promises not saved, groups that don't overlap. Each of the four [leads to two chosen values](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/check-results.txt).
+**The rules.** [paxos_check.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/paxos_check.py) transcribes Lamport's TLA+ specification and then breaks one rule at a time: reports ignored, promises ignored, promises not saved, groups that don't overlap. Each of the four [leads to two chosen values](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/check-results.txt).
 
-**The figure** has its own model in TypeScript. A test visits every table that taps can reach. Its 806 different sets of acceptances are the ones the Python search finds.
+**The figure** has its own model in TypeScript. A test visits every table that can be reached and finds the same 806 sets of acceptances as the Python search.
 
-**The lost disk.** [rejoin.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/rejoin.py) plays the failure of Chubby's rule on the listing above, with two slots.
+**The lost disk.** [rejoin.py](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/rejoin.py) runs the failure of Chubby's rule on the listing above. Its slots 0 and 1 are entries 1 and 2, its servers are called A, B and C, and the values for entry 1 are Ada and Bo.
 
-**The duel** is a [simulation](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/duel_sim.py), not a measured network, with 100,000 runs of each kind. A message takes 1 time unit on average, half fixed and half exponential. The second proposer starts at a random moment within 2 units of the first, and a refusal carries the promised number. Time runs until the second server accepts, before any proposer hears of it. It can be under 3 units because the fastest two of three servers are enough.
+**The conflict between two proposers** is a [simulation](/systems/distributed-systems/consensus-and-commit/paxos-intro-experiments/duel_sim.py) with 100,000 runs of each kind. A message takes 1 time unit on average, half fixed and half exponential. The second proposer starts at a random moment within 2 units of the first, and a refusal carries the promised number. Time runs until the second server accepts, before any proposer hears of it. It can be under 3 units because the fastest two of three servers are enough.
 
 | | Mean ballots | 6 or more | Most | Median time | 99th percentile |
 | --- | --- | --- | --- | --- | --- |

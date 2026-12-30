@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How to stamp events when no two servers agree on the time: clock readings with an error bound, vector clocks, Lamport numbers, hybrid logical clocks and Spanner's commit wait. One failed upload's log shows which came first, what could have caused what, and which stamp can tell you."
+description: "Timestamps for events on several servers whose clocks disagree: clock readings with an error bound, vector clocks, Lamport clocks, hybrid logical clocks and Spanner's commit wait, compared on the log of one failed upload."
 sources:
   - title: Geng et al. (2018), Exploiting a Natural Network Effect for Scalable, Fine-grained Clock Synchronization (Huygens)
     url: https://www.usenix.org/system/files/conference/nsdi18/nsdi18-geng.pdf
@@ -49,25 +49,23 @@ sources:
     type: article
 ---
 
-Three servers handled an upload, and it failed. These are their logs, merged and sorted by time.
+Sorting events from several servers by their timestamps can put an effect before its cause. The log below merges what three servers recorded during one failed upload. The store's clock is 15 ms slow, so the log shows the thumbnail saved 8 ms before the request to save it.
 
 <Merged id="merged" />
 
-One message arrives before it was sent, because the store's clock is slow and the merge took its word. Move that clock until nothing in the log looks wrong.
+Smaller errors cause no such contradiction. The request took 7 ms to reach the store, so the store's clock can be <Try on="merged" do="-6">6 ms slow</Try> without one. The answer took 6 ms, so it can be <Try on="merged" do="5">5 ms fast</Try>. The order can still be wrong: <Try on="merged" do="-5">at 5 ms slow</Try>, the thumbnail is listed before *dog.jpg*, which arrived first.
 
-Any error from <Try on="merged" do="-6">6 ms slow</Try> to <Try on="merged" do="5">5 ms fast</Try> will do. The request took 7 ms to reach the store, which hides a clock up to 6 ms slow, and the answer's 6 ms on the way back hide one up to 5 ms fast. Other lines can still be in the wrong order: <Try on="merged" do="-5">at 5 ms slow</Try> the thumbnail is listed before *dog.jpg*, which arrived first.
+<span id="physical-clocks"></span><span id="half-a-round-trip-of-doubt"></span>
 
-<span id="physical-clocks"></span>
+## Clock drift and synchronization error
 
-## Half a round trip of doubt
+Clocks drift apart because no two quartz crystals oscillate at exactly the same rate. In one study most pairs of servers moved 6 to 10 µs apart every second, and the worst pair 32 µs, or 2 ms in about a minute ([Geng et al.](https://www.usenix.org/system/files/conference/nsdi18/nsdi18-geng.pdf)). Servers therefore keep correcting their clocks from a more accurate one.
 
-Even healthy clocks drift apart, because no two quartz crystals tick at quite the same rate. In one study most pairs of servers moved 6 to 10 µs apart every second, and the worst pair 32 µs, or 2 ms in about a minute ([Geng et al.](https://www.usenix.org/system/files/conference/nsdi18/nsdi18-geng.pdf)). So a server keeps asking a better clock for the time.
-
-Asking takes a message each way, and [NTP](https://www.rfc-editor.org/rfc/rfc5905) stamps both ends of both. Here the client sent its request at 0 on its own clock and had the reply at 11. The server's clock showed 15 when the request came and 16 when the reply left. How far ahead is the server?
+[NTP](https://www.rfc-editor.org/rfc/rfc5905) compares two clocks by stamping both ends of a request and its reply. In the figure, the client sends at $T_1 = 0$ and has the reply at $T_4 = 11$ on its own clock. The server's clock shows $T_2 = 15$ when the request arrives and $T_3 = 16$ when the reply leaves.
 
 <Offset id="offset" />
 
-Every position of the slider gives the same four stamps. NTP takes the middle, as if both messages had taken equally long, and calls the server 10 ms ahead. The truth lies within half the round trip $\delta$ of that guess:
+These four times fit any server clock that is 5 to 15 ms ahead. NTP takes the middle, 10 ms, as if both messages had taken equally long. The error is at most half the round trip $\delta$:
 
 $$
 \begin{gathered}
@@ -76,106 +74,112 @@ $$
 \end{gathered}
 $$
 
-A busy network makes the guess worse, because a queue delays one message and not the other. In the same study, with every stamp taken in the network card, NTP's mean error went from 0.18 µs on an idle network to 78 µs on one 40% loaded.
+A busy network increases the error, because a queue delays one message and not the other. In the same study, with every stamp taken in the network card, NTP's mean error rose from 0.18 µs on an idle network to 78 µs on one 40% loaded.
 
-A correction can also set a clock back, and a duration measured across it comes out wrong, even negative. Machines therefore have a second, *monotonic* clock for durations, which never goes back.
+A correction can also set a clock back, which makes a duration measured across it wrong, even negative. Machines therefore have a second, *monotonic* clock for durations, which never goes back.
 
-What a server can truthfully report is a time with a bound on its error. Amazon's newer time service gives [typical bounds](https://aws.amazon.com/blogs/compute/its-about-time-microsecond-accurate-clocks-on-amazon-ec2-instances) of under 100 µs over NTP and under 40 µs with a hardware clock. Two readings that differ by more than both bounds together are in the right order, and two closer ones may not be.
+Clock readings can be ordered reliably only with a bound on their error. Amazon's newer time service gives [typical bounds](https://aws.amazon.com/blogs/compute/its-about-time-microsecond-accurate-clocks-on-amazon-ec2-instances) of under 100 µs over NTP and under 40 µs with a hardware clock. Two readings that differ by more than the sum of their bounds are in the right order, and two closer ones may not be.
 
-<span id="vector-clocks"></span><span id="why-timestamps-alone-cant-order-events"></span>
+<span id="counting-a-lines-past"></span><span id="why-timestamps-alone-cant-order-events"></span>
 
-## Counting a line's past
+## Vector clocks
 
-To find out what filled the disk, we don't need the time but the lines that could have influenced *disk full*. In these logs influence travels down a server's own log and along messages. What reaches a line that way is its *past*, and the relation is Lamport's [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems#An event comes before whatever it could have affected|happened-before]].
+The cause of *disk full* has to be a line that could have influenced it. A line can influence the later lines on its own server and, through messages, lines on others. All the lines that could have influenced a given line are its *past*. The relation is Lamport's [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems#The happened-before relation|happened-before]].
 
-Here are the lines in their true order, which no server knows. Pick one, and its past turns <Key c="blue">blue</Key>.
+The figure lists the lines in their true order. The past of the selected line, *disk full*, is <Key c="blue">blue</Key>.
 
 <Past id="past" />
 
-*dog.jpg* really arrived 6 ms before the disk was full, yet nothing leads from the one to the other. If the logs hold every message that was sent, it isn't to blame. The nightly backup could be.
+*dog.jpg* arrived 6 ms before the disk was full, but no path leads from one to the other. If the logs hold every message that was sent, *dog.jpg* didn't fill the disk. The nightly backup is in the past, so it could have.
 
-Whichever line you pick, the blue on each server is the top of its log, with no gaps, because a line that knows of one event on a server knows of every event before it there. So one count per server describes a line's whole past, however long the logs are. *Disk full* gets 2 2 3, itself included.
+A past that includes one event on a server includes every earlier event there. One count per server therefore describes the whole past, however long the logs are. For *disk full* they are 2 2 3, itself included.
 
-Those counts are its **vector clock**, described by Fidge and by [Mattern](https://courses.csail.mit.edu/6.895/fall02/papers/Mattern/VirtTime_GlobState.pdf) in the late 1980s. No extra messages are needed: each one carries its sender's counts, and the receiver <Try on="code" do="26-27">takes the larger</Try> of each. No shorter list of counts, compared this way, works for every run ([Charron-Bost](https://researchr.org/publication/Charron-Bost91), 1991).
+The counts are the line's **vector clock**, described by Fidge and by [Mattern](https://courses.csail.mit.edu/6.895/fall02/papers/Mattern/VirtTime_GlobState.pdf) in the late 1980s. Every message carries its sender's counts, and the receiver <Try on="code" do="26-27">takes the larger</Try> of each. No shorter list of counts, compared this way, works for every run ([Charron-Bost](https://researchr.org/publication/Charron-Bost91), 1991).
 
 <Listing id="code" file="clocks-experiments/VectorClock.java" lines="23-36" name="VectorClock.java, tested on 200 random runs" />
 
-<Try on="code" do="32-36">Comparing two stamps</Try> asks whether one line knows everything that the other does. *dog.jpg arrives* has 3 0 0 and *disk full* 2 2 3. Each has a larger count somewhere, so each knows of a line that the other doesn't, and neither can have influenced the other.
+<Try on="code" do="32-36">Comparing two stamps</Try> shows whether one line is in the other's past. Of *dog.jpg arrives* (3 0 0) and *disk full* (2 2 3), each has a larger count in some position, so neither can have influenced the other.
 
-The same comparison finds conflicts between edits. When each version has a larger count somewhere, two people edited without seeing each other's work, and both versions have to be kept. Otherwise the smaller one is an old copy and can go. A store needs to count only the replicas that wrote the object, which makes a **version vector**. [Dynamo](/systems/distributed-systems/case-studies/dynamo-db) keeps one with each object and calls it a vector clock.
+The same comparison finds conflicts between edits. If each of two versions has a larger count in some position, neither edit was based on the other, and both versions have to be kept. Otherwise the smaller one is an old copy and can be deleted. A store needs to count only the replicas that wrote the object, and such a stamp is called a **version vector**. [Dynamo](/systems/distributed-systems/case-studies/dynamo-db) keeps one with each object and calls it a vector clock.
 
 <details>
 <summary>Two clients that write through one replica</summary>
 
-Two clients read version (A: 1), and both write through replica A without having seen each other's write. A naive replica stamps the first (A: 2) and the second (A: 3). The second now looks as if it had seen the first, which is dropped as an old copy. [Dotted version vectors](https://arxiv.org/abs/1011.5808) keep what the client had read, (A: 1), apart from the write's own number, A's 2nd or A's 3rd. Neither client had read the other's number, so both versions are kept.
+Two clients read version (A: 1), and both write through replica A without having seen each other's write. A naive replica stamps the first (A: 2) and the second (A: 3). The first is then dropped as an old copy. [Dotted version vectors](https://arxiv.org/abs/1011.5808) keep what the client had read, (A: 1), apart from the write's own number, A's 2nd or A's 3rd. Neither client had read the other's number, so both versions are kept.
 
 </details>
 
-<span id="lamport-clocks"></span>
+<span id="what-a-smaller-stamp-forgets"></span>
 
-## What a smaller stamp forgets
+## Lamport clocks
 
-A stamp sums up a line's past, and it can answer only from what the summary kept. [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems#Numbers that never contradict a message|Lamport's clock]] keeps one number. Each line gets one more than the larger of two numbers: that of the line above it on its server, and the one its message brought. *dog.jpg arrives* is 3, the third line of api. *Disk full* is 6, the end of a chain that starts with *cat.jpg arrives* and crosses all three servers.
+[[systems/distributed-systems/foundations/ordering-events-in-distributed-systems#Logical clocks|Lamport's clock]] keeps one number. Each line gets one more than the larger of two numbers: that of the line above it on its server, and the one its message brought. *dog.jpg arrives* is 3, the third line of api. *Disk full* is 6, the end of a chain that starts with *cat.jpg arrives* and crosses all three servers.
 
-A line's number is larger than any in its past, so *disk full* can't have influenced *dog.jpg arrives*. We wanted to know the opposite, and the numbers leave that open: they would be the same 3 and 6 if *dog.jpg* were the third of the six lines in that chain.
+A line's number is larger than any in its past, so *disk full* can't have influenced *dog.jpg arrives*. The numbers don't show whether *dog.jpg* could have influenced *disk full*. They would be the same if *dog.jpg* were the third of the six lines in that chain.
 
-One number is enough for sorting. With the server's name to break ties, it puts all lines in one order, in which every message arrives after it was sent.
+With the server's name to break ties, Lamport numbers put all lines in one order, in which every message arrives after it was sent.
 
-## A time that never precedes its cause
+<span id="a-time-that-never-precedes-its-cause"></span>
 
-Now somebody wants a copy of everything as it stood at 10:00:00.115. Counts can't say which lines that includes. The servers' clocks can, and they get it wrong: the copy has the saved thumbnail, stamped .112, but not the request to save it, stamped .120.
+## Hybrid logical clocks
 
-A [hybrid logical clock](https://www.cse.buffalo.edu//~demirbas/publications/hlc.pdf) stamps a line with the largest clock reading in its past, its own included. The message brings the store .120, so the thumbnail gets .120 too, whatever the store's clock says. A counter <Try on="hybrid" do="9-22">orders the lines that share a reading</Try>: the request is .120, the thumbnail .120&nbsp;+1, and the full disk .120&nbsp;+2.
+Vector and Lamport counts hold no time of day, so they can't select the lines for a copy of the system as of 10:00:00.115. The servers' clocks can, but the copy is inconsistent: it has the saved thumbnail, stamped .112, and lacks the request to save it, stamped .120.
 
-The copy at .115 now leaves out both the thumbnail and its request. Whatever the time, a copy holds the cause of everything in it, which makes it a [consistent snapshot](/systems/distributed-systems/foundations/consistent-global-state). It isn't always a true picture: the copy at .125 says that the disk is full, though it filled at .132.
+A [hybrid logical clock](https://www.cse.buffalo.edu//~demirbas/publications/hlc.pdf) stamps a line with the largest clock reading in its past, its own included. The message brings the store .120, so the thumbnail gets .120 too, although the store's clock shows .112. A counter <Try on="hybrid" do="9-22">orders the lines that share a reading</Try>: the request is .120, the thumbnail .120&nbsp;+1, and the full disk .120&nbsp;+2.
 
 <Listing id="hybrid" file="clocks-experiments/HybridClock.java" name="HybridClock.java, tested on 200 random runs" />
 
-The largest reading wins, so one fast clock spoils the stamps of others. Had resize's clock been 3 seconds fast, the thumbnail would be stamped 3 seconds into the future, and so would every later line of any server that hears of it, until their own clocks caught up. A clock 3 seconds slow spoils only its own server's stamps.
+The copy at .115 now leaves out both. A copy by hybrid stamps always holds the cause of everything in it, which makes it a [consistent snapshot](/systems/distributed-systems/foundations/consistent-global-state). It can still differ from the true state: the copy at .125 says that the disk is full, though it filled at .132.
 
-The paper therefore has a server ignore messages stamped too far ahead of its clock. [CockroachDB](https://www.cockroachlabs.com/blog/clock-management-cockroachdb/), which uses these stamps, goes further: by default, a server that finds its clock more than 400 ms from half of the others shuts itself down.
+Because the largest reading is kept, a fast clock affects other servers' stamps. If resize's clock were 3 seconds fast, the thumbnail would be stamped 3 seconds into the future. So would later lines on every server that the stamp reaches, until their own clocks caught up. A clock 3 seconds slow affects only its own server's stamps.
 
-Hybrid stamps don't show conflicts either. Any two can be put in order, so an edit made without seeing yours looks like a revision of yours.
+The paper therefore has a server ignore messages stamped too far ahead of its clock. [CockroachDB](https://www.cockroachlabs.com/blog/clock-management-cockroachdb/) uses these stamps and by default shuts down a server whose clock is more than 400 ms from half of the others.
+
+Hybrid stamps don't show conflicts. Any two can be put in order, so an edit made without having read another looks like a revision of it.
 
 <details>
 <summary>How large the counter gets</summary>
 
-The stamp fits in 64 bits, 48 for the reading and 16 for the counter, which can then reach 65,535. A server that hears once from a clock 100 ms ahead, and then from nobody, counts every event until its own clock catches up. At a million events a second that is 100,000, too many for 16 bits.
+The stamp fits in 64 bits, 48 for the reading and 16 for the counter, which can then reach 65,535. A server that receives one message from a clock 100 ms ahead, and then none, counts every event until its own clock catches up: 100,000 at a million events a second, too many for 16 bits.
 
-Frequent messages keep the counter small, because each larger reading that arrives sets it to one more than the sender's. In a [simulation](clocks-experiments/hlc_counter.py) of eight servers, each with a million events of its own a second and half of those sending a message, and one clock 100 ms ahead, it [reached 213 ± 22](clocks-experiments/results.txt) (mean and standard deviation of 5 seeds).
+Frequent messages keep the counter small, because each larger reading that arrives sets it to one more than the sender's. A [simulation](clocks-experiments/hlc_counter.py) ran eight servers, one with a clock 100 ms ahead. Each had a million events of its own a second, and half of those sent a message. The counter [reached 213 ± 22](clocks-experiments/results.txt) (mean and standard deviation of 5 seeds).
 
 </details>
 
-<span id="truetime-waiting-out-the-uncertainty"></span>
+<span id="truetime-waiting-out-the-uncertainty"></span><span id="waiting-until-a-time-has-passed"></span>
 
-## Waiting until a time has passed
+## Commit wait in Spanner
 
-Some influence is in nobody's log. A customer's transaction is done, they tell a friend across the room, and the friend starts another on a different server. Google's [Spanner](https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf) promises that the second transaction gets the later timestamp.
+Influence can also travel outside the system. For example, a customer whose transaction is done may tell another, who starts a second one on a different server. Google's [Spanner](https://www.usenix.org/system/files/conference/osdi12/osdi12-final-16.pdf) guarantees that the second transaction gets the later timestamp.
 
-Spanner's clocks, called TrueTime, answer with an interval that is guaranteed to hold the true time. Say that a clock can be 4 ms off, so the interval runs from 4 ms before its reading to 4 ms after. A transaction takes the latest end as its timestamp. That isn't enough when the first server's clock is as fast as it can be and the second's as slow. How long must the first transaction wait before it reports that it's done?
+Spanner's clocks, called TrueTime, answer with an interval that is guaranteed to hold the true time. If a clock can be 4 ms off, the interval runs from 4 ms before its reading to 4 ms after, and a transaction takes the end of the interval as its timestamp.
+
+In the worst case, the first server's clock is as fast as it can be and the second's as slow. If the first transaction is reported as done <Try on="wait" do="0">at once</Try>, the second can get a timestamp 8 ms earlier. After <Try on="wait" do="9">a wait of more than 8 ms</Try>, twice the bound, it always gets the later one.
 
 <CommitWait id="wait" />
 
-It takes more than 8 ms, twice the bound. The first server needn't know that its clock is fast. It holds back the result until the *earliest* end of a new interval has passed the timestamp. By then the true time is past the timestamp too, and since no interval ends before the true time, whatever starts from here on gets a larger timestamp.
+The first server doesn't need its clock's actual error to choose the wait. It holds back the result until the *start* of a new interval is past the timestamp, so that the true time is past it too. No interval ends before the true time, so every transaction that starts later gets a larger timestamp.
 
-In 2012 Spanner's bound swung between 1 and 7 ms, and part of the wait was usually free, because the replicas were still agreeing on the transaction. Amazon's [Aurora DSQL](https://aws.amazon.com/blogs/database/everything-you-dont-need-to-know-about-amazon-aurora-dsql-part-5-how-the-service-uses-clocks) waits this way too.
+In 2012 Spanner's bound varied between 1 and 7 ms, and part of the wait usually overlapped with the replicas' agreement on the transaction. Amazon's [Aurora DSQL](https://aws.amazon.com/blogs/database/everything-you-dont-need-to-know-about-amazon-aurora-dsql-part-5-how-the-service-uses-clocks) also uses a commit wait.
 
-## Which stamp to write
+<span id="which-stamp-to-write"></span>
 
-Here is the upload once more, with a bound of 15 ms on its clocks. Pick any two lines.
+## Choosing a timestamp
+
+The figure compares the stamps of two lines of the log, with a bound of 15 ms on the clocks. Select a line to change the pair.
 
 <Verdicts id="verdicts" />
 
-Two stamps clear *dog.jpg* of filling the disk, and the hybrid one does it by luck. A line can't have caused one with a smaller hybrid stamp, and *dog.jpg* happens to have the larger. Had it arrived 7 ms earlier, it would have the smaller, and only the vector would clear it.
+The vector and hybrid stamps both rule out that *dog.jpg* filled the disk. A line can't have caused one with a smaller hybrid stamp, and *dog.jpg* has the larger here. If it had arrived 7 ms earlier, only the vector would rule it out.
 
-Take <Try on="verdicts" do="c1 a3">the backup and *dog.jpg*</Try> instead. Their readings are 32 ms apart, more than both bounds together, so the clocks settle which came first. The vector can't, because no chain of messages joins the two.
+For <Try on="verdicts" do="c1 a3">the backup and *dog.jpg*</Try>, the readings are 32 ms apart, more than both bounds together, so the clocks settle which came first. The vector can't, because no chain of messages joins the two.
 
-| You will ask | Write | It costs | It won't tell you |
+| To find | Use | Cost | It doesn't show |
 | --- | --- | --- | --- |
-| How long did this take, on one machine? | Monotonic clock | Nothing | Anything about another machine |
-| Could this have caused that? Do these two edits conflict? | Vector clock, or a version vector for copies of an object | A count per server, or per replica | When, or which of two unrelated events came first |
-| What is one order that no message contradicts? | Lamport number, with the server's name to break ties | One integer | Whether two events are related |
-| What was the state at 10:00? | Hybrid clock | 64 bits, and a watch on the clocks | Whether two events are related, or which of two close ones came first |
-| Which came first, with no message between them? | Interval, and wait it out | A wait of twice the bound before a commit is reported | That the bound was wrong |
+| A duration on one machine | Monotonic clock | None | Anything about another machine |
+| Whether one event could have caused another, or two edits conflict | Vector clock, or a version vector for copies of an object | A count per server, or per replica | When, or which of two unrelated events came first |
+| One order that no message contradicts | Lamport number, with the server's name to break ties | One integer | Whether two events are related |
+| The state of the system at 10:00 | Hybrid clock | 64 bits, and monitoring of the clocks | Whether two events are related, or which of two close ones came first |
+| Which event came first, with no message between them | Interval, with a commit wait | A wait of twice the bound before a commit is reported | Whether the bound holds |
 
-For the failed upload it was the second row. The vector of *disk full* leaves six earlier lines, and two of them write to the store's disk: the backup and the thumbnail. Choosing between those takes something that no stamp records, which is how much each of them wrote.
+For the failed upload, the vector of *disk full* leaves six earlier lines, and two of them write to the store's disk: the backup and the thumbnail. No stamp records how much each wrote.

@@ -122,11 +122,11 @@ test("six of the nine changes to one phrase break Paxos, and so does every setti
   assert.ok(three.every(({ r, length }) => r.refuse !== "nothing" || length !== null));
 });
 
-test("the opening leaves the reason to the reader, and the key has only what is drawn", () => {
-  assert.match(render("ask"), /Two values are chosen, in 10 steps\.<\/b><\/p>/);
+test("the opening gives the reason, and the key has only what is drawn", () => {
+  assert.match(render("ask"), /Two values are chosen, in 10 steps\.<\/b> A1 and A2 answered/);
   assert.match(verdictHtml(START.ask), /<\/b> A1 and A2 answered/);
   assert.match(render("all"), /No run chooses two values\.<\/b> The search went through all 490,096 states/);
-  assert.match(keyHtml(START.ask), /goes wrong/);
-  assert.doesNotMatch(keyHtml(PAXOS), /goes wrong/);
+  assert.match(keyHtml(START.ask), /second value/);
+  assert.doesNotMatch(keyHtml(PAXOS), /second value/);
   assert.doesNotMatch(keyHtml({ ...BASE.ask, wait: 0 }), /answer/);
 });

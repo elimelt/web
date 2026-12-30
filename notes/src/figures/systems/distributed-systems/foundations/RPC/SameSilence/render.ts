@@ -24,8 +24,8 @@ export const HISTORIES: { title: string; balance: string; draw: string }[] = [
     draw: line(SERVER, 22, SERVER, LIMIT + 22, "lane") + line(CLIENT + 15, SEND + 3, 72, SEND + 9, "msg") + cross(76, SEND + 10),
   },
   {
-    title: "The server died",
-    balance: "100, or 70 if it had paid",
+    title: "The server crashed",
+    balance: "100, or 70 if the server had paid",
     draw: line(SERVER, 22, SERVER, 72, "lane") + arrived + cross(SERVER, 76) + `<text x="${SERVER + 9}" y="80">pays?</text>`,
   },
   {
@@ -34,8 +34,8 @@ export const HISTORIES: { title: string; balance: string; draw: string }[] = [
     draw: line(SERVER, 22, SERVER, LIMIT + 22, "lane") + arrived + paid(76) + line(SERVER, 92, 77, 99, "msg") + cross(72, 100),
   },
   {
-    title: "The server is slow",
-    balance: "100, soon 70",
+    title: "The server was slow",
+    balance: "100, later 70",
     draw: line(SERVER, 22, SERVER, LIMIT + 22, "lane") + arrived + line(SERVER, ARRIVE, SERVER, LIMIT + 14, "busy") + paid(LIMIT + 14),
   },
 ];
@@ -43,5 +43,5 @@ export const HISTORIES: { title: string; balance: string; draw: string }[] = [
 export const render = (): string =>
   HISTORIES.map(
     (h) =>
-      `<div class="one"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${h.title}. The client sends, then hears nothing for 0.2 seconds.">${client}${server}${h.draw}</svg><p><b>${h.title}</b> Ana has ${h.balance}.</p></div>`,
+      `<div class="one"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${h.title}. The client sends a request and receives nothing for 0.2 seconds.">${client}${server}${h.draw}</svg><p><b>${h.title}</b> Ana has ${h.balance}.</p></div>`,
   ).join("");

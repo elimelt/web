@@ -30,7 +30,7 @@ export const LOG: Event[] = [
   { id: "c2", server: 2, t: 27, text: "saves the thumbnail", from: "b2" },
   { id: "c3", server: 2, t: 32, text: "disk full" },
   { id: "c4", server: 2, t: 36, text: "tells resize" },
-  { id: "b3", server: 1, t: 42, text: "hears the disk is full", from: "c4" },
+  { id: "b3", server: 1, t: 42, text: "receives “disk full”", from: "c4" },
   { id: "b4", server: 1, t: 47, text: "tells api" },
   { id: "c5", server: 2, t: 50, text: "backup stops" },
   { id: "a4", server: 0, t: 56, text: "upload failed", from: "b4" },

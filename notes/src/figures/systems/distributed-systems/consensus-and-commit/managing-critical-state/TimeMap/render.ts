@@ -91,7 +91,7 @@ export function sumHtml(g: Group, lost: number): string {
   const n = size(g);
   if (!w) return `<b class="tm-stop">No writes.</b> <span>Only ${n - g.count[lost]} of ${n} replicas ${n - g.count[lost] === 1 ? "is" : "are"} left, and a majority is ${needed(n) + 1}.</span>`;
   const head = lost < 0 ? "A write takes" : `Without ${PLACES[lost]}, a write takes`;
-  const moved = lost >= 0 && w.leader !== g.leader ? ` ${PLACES[w.leader]} leads now.` : "";
+  const moved = lost >= 0 && w.leader !== g.leader ? ` ${PLACES[w.leader]} becomes the leader.` : "";
   return `${head} <b>${w.total} ms</b>: <span class="tm-a">${w.toLeader} to the leader</span> and <span class="tm-b">${w.toMajority} to a majority</span>.${moved}`;
 }
 
@@ -103,8 +103,8 @@ export function rowsHtml(g: Group, lost: number): string {
     const w = write(g, p);
     const n = g.count[p];
     const what = w ? `${w.total} ms` : "no writes";
-    const less = size(g) > 1 ? `<button type="button" class="tm-less" data-less="${p}" aria-label="Take a replica out of ${PLACES[p]}">−</button>` : "";
-    return `<li><span class="tm-name">${PLACES[p]}${n > 1 ? ` ×${n}` : ""}</span>${less}<button type="button" class="tm-lose" data-lose="${p}" aria-pressed="${p === lost}" aria-label="Lose ${PLACES[p]}: ${what}"><span class="tm-what${w ? "" : " tm-stop"}">${what}</span>${w ? bar(w) : `<span class="tm-bar tm-none"></span>`}</button></li>`;
+    const less = size(g) > 1 ? `<button type="button" class="tm-less" data-less="${p}" aria-label="Remove a replica from ${PLACES[p]}">−</button>` : "";
+    return `<li><span class="tm-name">${PLACES[p]}${n > 1 ? ` ×${n}` : ""}</span>${less}<button type="button" class="tm-lose" data-lose="${p}" aria-pressed="${p === lost}" aria-label="Without ${PLACES[p]}: ${what}"><span class="tm-what${w ? "" : " tm-stop"}">${what}</span>${w ? bar(w) : `<span class="tm-bar tm-none"></span>`}</button></li>`;
   };
   const order = PLACES.map((_, p) => p)
     .filter((p) => g.count[p])
@@ -115,12 +115,12 @@ export function rowsHtml(g: Group, lost: number): string {
 export const options = (g: Group, which: "client" | "leader"): string =>
   PLACES.map((name, p) => (which === "client" || g.count[p] ? `<option value="${p}"${g[which] === p ? " selected" : ""}>${name}</option>` : "")).join("");
 
-export const countHtml = (g: Group): string => `${size(g)} replica${size(g) > 1 ? "s" : ""}${size(g) >= MOST ? ", the most this map takes" : ""}`;
+export const countHtml = (g: Group): string => `${size(g)} replica${size(g) > 1 ? "s" : ""}${size(g) >= MOST ? " (the maximum)" : ""}`;
 
 export function render(text = OPENING): string {
   const g = parse(text);
   return `<p class="tm-set"><label>Writes come from <select name="client" disabled>${options(g, "client")}</select></label> <label>The leader is in <select name="leader" disabled>${options(g, "leader")}</select></label></p>
-<p class="tm-hint">Tap a place on the map to add a replica. In the list, − takes one out, and a time shows that region fail.</p>
+<p class="tm-hint">Tap a place on the map to add a replica. In the list, − removes one, and the button beside it shows the group without that region.</p>
 <div class="tm-main"><div class="tm-map"><svg data-part="map" viewBox="0 0 ${SIZE} ${SIZE}" role="group" aria-label="Places around the leader. Farther out means a longer round trip.">${mapHtml(g, -1)}</svg>
 <p class="tm-key"><span class="tm-key-lead">leader</span> <span class="tm-key-wait">waited for</span> <span>not waited for</span> <span class="tm-key-from">writers</span></p></div>
 <div class="tm-side">

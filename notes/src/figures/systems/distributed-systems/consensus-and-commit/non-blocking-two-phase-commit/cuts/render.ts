@@ -57,14 +57,14 @@ export function tallyHtml(all: Moment[]): string {
   const cells = all.flatMap((m) => m.cuts);
   const a = cells.filter(split).length;
   const b = cells.filter(waits).length;
-  const two = a ? `${a} end in two answers` : "none ends in two answers";
-  return `From one column to the next, one more message arrives, A’s before B’s before C’s. Of these ${cells.length} cuts, ${two}. ${b ? `In ${b} of them a side has to wait.` : "Nobody ever waits."}`;
+  const two = a ? `${a} end in two outcomes` : "none ends in two outcomes";
+  return `From one column to the next, one more message arrives, A’s before B’s before C’s. Of these ${cells.length} cuts, ${two}. ${b ? `In ${b} of them a side has to wait.` : "No side has to wait."}`;
 }
 
 export function render(): string {
   const all = moments(FIRST.proto);
   return `<div class="cc-protos" role="radiogroup" aria-label="Protocol">${PROTOS.map((p) => `<label><input type="radio" name="cc-proto" value="${p}"${p === FIRST.proto ? " checked" : ""} disabled> ${NAMES[p]}</label>`).join("")}</div>
-<p class="cc-key"><span><i class="cc-commit"></i> commits</span><span><i class="cc-abort"></i> aborts</span><span><i class="cc-wait"></i> has to wait</span><span><i class="cc-both"></i> two answers</span></p>
+<p class="cc-key"><span><i class="cc-commit"></i> commits</span><span><i class="cc-abort"></i> aborts</span><span><i class="cc-wait"></i> has to wait</span><span><i class="cc-both"></i> two outcomes</span></p>
 <div class="cc-grid" data-part="grid">${gridHtml(FIRST, all, false)}</div>
 <div class="cc-detail" data-part="detail" aria-live="polite">${detailHtml(FIRST, all)}</div>
 <p class="cc-tally" data-part="tally">${tallyHtml(all)}</p>`;

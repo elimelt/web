@@ -16,20 +16,20 @@ export const gripLabel = (v: View, p: number): string => `after ${v.cut[p]} of 8
 
 export function sumHtml(v: View, straight: boolean): string {
   const { balances, flight, orphans, total } = v.state;
-  const line = `${balances.map(money).join(" + ")}, and <span class="cg-blue">${amount(flight)} on the way</span>: <b>${money(total)}</b>`;
+  const line = `${balances.map(money).join(" + ")}, and <span class="cg-blue">${amount(flight)} in transit</span>: <b>${money(total)}</b>`;
   if (orphans.length) {
     const one = orphans.length === 1;
-    const which = one ? `The <b>${MESSAGES[orphans[0]].amount}</b> for ${NAMES[MESSAGES[orphans[0]].dst]} arrives` : `The transfers of ${orphans.map((i) => MESSAGES[i].amount).join(" and ").replace(/ and (?=.* and )/g, ", ")} arrive`;
-    return `${line}, <span class="cg-red"><b>${total - TOTAL}</b> too many</span>.<br>${which} before ${one ? "it is" : "they are"} sent${straight ? ", and no order of events could change that" : ""}.`;
+    const which = one ? `The <b>${MESSAGES[orphans[0]].amount}</b> for ${NAMES[MESSAGES[orphans[0]].dst]} is` : `The transfers of ${orphans.map((i) => MESSAGES[i].amount).join(" and ").replace(/ and (?=.* and )/g, ", ")} are`;
+    return `${line}, <span class="cg-red"><b>${total - TOTAL}</b> too many</span>.<br>${which} received left of the cut and sent right of it${straight ? `, so ${one ? "it arrives" : "they arrive"} before being sent. No order of events can change that` : ""}.`;
   }
   const seen = happened(v.cut);
-  return `${line}, as it should be.<br>${straight ? (seen ? "The run stood exactly here." : "Every arrow still points to the right, so the run could have gone this way.") : seen ? "The run stood exactly here for a moment." : "The run was never at these three points at once."}`;
+  return `${line}, the correct total.<br>${straight ? (seen ? "The run was in this state for a moment." : "Every arrow still points to the right, so this order of events was possible.") : seen ? "The run was in this state for a moment." : "The run was never at these three points at the same moment."}`;
 }
 
 const grip = (z: Size, v: View, p: number): string =>
-  `<g class="cg-grip" data-p="${p}" role="slider" aria-label="${NAMES[p]} writes down its balance" aria-valuemin="0" aria-valuemax="8" aria-valuenow="${v.cut[p]}" aria-valuetext="${gripLabel(v, p)}" transform="translate(${X(z, v.line[p]).toFixed(1)} ${Y(z, p)})">${knob(z)}</g>`;
+  `<g class="cg-grip" data-p="${p}" role="slider" aria-label="${NAMES[p]} records its balance" aria-valuemin="0" aria-valuemax="8" aria-valuenow="${v.cut[p]}" aria-valuetext="${gripLabel(v, p)}" transform="translate(${X(z, v.line[p]).toFixed(1)} ${Y(z, p)})">${knob(z)}</g>`;
 
-export const STRAIGHTEN = ["Pull the cut straight", "Back to the recorded order"];
+export const STRAIGHTEN = ["Make the cut a single instant", "Back to the recorded order"];
 
 export function render(): string {
   const v = viewAt(ASKED);

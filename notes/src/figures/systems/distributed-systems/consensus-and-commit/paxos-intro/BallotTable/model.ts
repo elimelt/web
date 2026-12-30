@@ -1,18 +1,18 @@
 // Paxos as a table: rows are ballots, columns are servers. One tap on a cell
 // is one exchange between that ballot's proposer and that server: first the
-// question (prepare), and once the ballot has its majority, the offer
-// (accept). Cells left alone are lost messages, abandoned rows are crashed
+// prepare request, and once the ballot has its majority, the accept
+// request. Cells left alone are lost messages, abandoned rows are crashed
 // proposers. The test checks that this reaches exactly the vote tables that
 // free-running messages reach (check_paxos.py in the note's experiments).
 
-export const BUYERS = ["Ada", "Bo", "Cleo"] as const;
-export type Buyer = (typeof BUYERS)[number];
+export const VALUES = ["A", "B", "C"] as const;
+export type Value = (typeof VALUES)[number];
 export const SERVERS = 3;
 export const MAJORITY = 2;
 
 export interface Vote {
   ballot: number;
-  value: Buyer;
+  value: Value;
 }
 export interface Server {
   promised: number;
@@ -26,7 +26,7 @@ export interface Promise_ {
 export interface Ballot {
   promises: Promise_[];
   /** Fixed by the answers of the first majority. */
-  offer: Buyer | null;
+  offer: Value | null;
   /** The answer that fixed it, or null if the ballot was free. */
   because: Promise_ | null;
   /** Servers that accepted, whether or not they still remember. */
@@ -92,7 +92,7 @@ export function play(t: Table, move: Move): Table {
   if (kind === "ask") {
     const promises = [...b.promises, { server, had: s.accepted }];
     const because = promises.length === MAJORITY ? pick(promises) : null;
-    const offer = promises.length === MAJORITY ? (because?.had!.value ?? BUYERS[ballot - 1]) : null;
+    const offer = promises.length === MAJORITY ? (because?.had!.value ?? VALUES[ballot - 1]) : null;
     b = { ...b, promises, offer, because };
     next = { ...s, promised: ballot };
   } else {
@@ -111,8 +111,8 @@ export const replay = (moves: readonly Move[], ballots = 3): Table => moves.redu
 export const parse = (s: string): Move[] => s.split(" ").filter(Boolean);
 
 export const won = (b: Ballot): boolean => b.votes.length >= MAJORITY;
-/** Buyers for whom a majority has accepted in some ballot. */
-export const buyers = (t: Table): Buyer[] => [...new Set(t.ballots.filter(won).map((b) => b.offer!))];
+/** Values that a majority has accepted in some ballot. */
+export const chosen = (t: Table): Value[] => [...new Set(t.ballots.filter(won).map((b) => b.offer!))];
 
 export interface Goal {
   id: string;
@@ -121,21 +121,21 @@ export interface Goal {
 }
 
 export const GOALS: Goal[] = [
-  { id: "other", text: "Bo’s ballot sells the seat to Ada.", met: (t) => won(t.ballots[1]) && t.ballots[1].offer === "Ada" },
+  { id: "other", text: "Ballot 2 chooses A, although its own value is B.", met: (t) => won(t.ballots[1]) && t.ballots[1].offer === "A" },
   {
     id: "changed",
-    text: "One server accepts two different buyers.",
+    text: "One server accepts two different values.",
     met: (t) => [1, 2, 3].some((s) => new Set(t.ballots.filter((b) => b.votes.includes(s)).map((b) => b.offer)).size > 1),
   },
-  { id: "double", text: "Two buyers each get a majority.", met: (t) => buyers(t).length > 1 },
+  { id: "double", text: "Two different values are chosen. This can’t happen.", met: (t) => chosen(t).length > 1 },
   {
     id: "full",
-    text: "Every server has accepted someone, and the seat is still unsold.",
-    met: (t) => [1, 2, 3].every((s) => t.ballots.some((b) => b.votes.includes(s))) && !buyers(t).length,
+    text: "Every server has accepted a value, and none is chosen.",
+    met: (t) => [1, 2, 3].every((s) => t.ballots.some((b) => b.votes.includes(s))) && !chosen(t).length,
   },
   {
     id: "duel",
-    text: "All three ballots get their majority of promises, and no offer is accepted.",
+    text: "All three ballots have promises from a majority, and no value is accepted.",
     met: (t) => t.ballots.length === 3 && t.ballots.every((b) => b.offer) && t.ballots.every((b) => !b.votes.length),
   },
 ];
@@ -145,26 +145,25 @@ export function say(t: Table): string {
   const move = t.moves.at(-1);
   if (!move) return "";
   const s = Number(move[1]);
-  if (move[0] === "w") return `S${s} is back with an empty disk. It remembers no promise and no buyer.`;
+  if (move[0] === "w") return `S${s} restarts with an empty disk: no promise and no accepted value.`;
   const n = Number(move[0]);
   const b = t.ballots[n - 1];
-  const owner = BUYERS[n - 1];
+  const owner = VALUES[n - 1];
   if (b.votes.includes(s)) {
-    const all = buyers(t);
+    const all = chosen(t);
     const first = `S${s} accepts ${b.offer} in ballot ${n}.`;
     if (b.votes.length !== MAJORITY) return first;
-    if (all.length > 1) return `${first} Now ${all.join(" and ")} each hold the seat.`;
+    if (all.length > 1) return `${first} ${all.join(" and ")} are now both chosen.`;
     const again = t.ballots.some((x, i) => i !== n - 1 && won(x));
-    return `${first} That makes two of three: ${again ? `${b.offer} has the seat, as before` : `the seat is ${b.offer}’s`}.`;
+    return `${first} Two of three servers have now accepted it in this ballot, so ${b.offer} is chosen${again ? " again" : ""}.`;
   }
   const had = b.promises.find((p) => p.server === s)!.had;
-  const told = had ? `it accepted ${had.value} in ballot ${had.ballot}` : "it has accepted nobody";
-  const below = n > 1 ? `S${s} is now closed to ${n === 2 ? "ballot 1" : "ballots 1 and 2"}, and says ` : `S${s} promises, and says `;
-  const first = `${below}${told}.`;
+  const told = had ? `reports ${had.value}, accepted in ballot ${had.ballot}` : "reports no accepted value";
+  const first = n > 1 ? `S${s} promises to refuse ${n === 2 ? "ballot 1" : "ballots 1 and 2"} and ${told}.` : `S${s} promises ballot 1 and ${told}.`;
   if (b.promises.length < MAJORITY) return first;
-  if (!b.because) return `${first} Neither answer names a buyer, so ballot ${n} is free to offer ${owner}.`;
+  if (!b.because) return `${first} Neither reply contains a value, so ballot ${n} proposes its own, ${owner}.`;
   const reports = b.promises.filter((p) => p.had);
   const clash = reports.length === 2 && reports[0].had!.ballot !== reports[1].had!.ballot;
-  const why = clash ? `The later of the two answers is ${b.offer} in ballot ${b.because.had!.ballot}, so` : "So";
-  return `${first} ${why} ballot ${n} ${b.offer === owner ? `offers ${owner}` : `has to offer ${b.offer}, not ${owner}`}.`;
+  const why = clash ? `The highest ballot reported is ${b.because.had!.ballot}, with ${b.offer}.` : "";
+  return `${first}${why && ` ${why}`} Ballot ${n} ${b.offer === owner ? `proposes ${owner}` : `must propose ${b.offer} instead of its own value, ${owner}`}.`;
 }
