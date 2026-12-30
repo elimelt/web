@@ -45,7 +45,7 @@ sources:
     type: paper
 ---
 
-On x86-64, `syscall` starts the kernel with the program's stack pointer still in `rsp`. A push at that moment would write, with the kernel's rights, to whatever address the program last put there. The kernel must therefore switch to its own stack first.
+On x86-64, `syscall` starts the kernel with the program's stack pointer still in `rsp`. A push at that moment would write, with the kernel's rights, to whatever address the program last put there. The kernel must therefore switch to its own stack before it pushes anything.
 
 Anderson and Dahlin, in chapter 2 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/) (OSPP), give the purpose:
 
@@ -93,7 +93,7 @@ When a trap arrives in *user* mode, the processor loads a kernel stack pointer f
 OSPP lists three requirements for a safe transfer:
 
 - **Limited entry.** The program enters only where the kernel allows: at the address set at boot, with a call number that the kernel checks.
-- **Atomic change.** Mode, program counter, stack and memory protection should change together. `syscall` changes all but the stack, and the first two programs exploit that gap. Protection changes with the mode, which makes kernel pages accessible.
+- **Atomic change.** Mode, program counter, stack and memory protection should change together. `syscall` changes all but the stack, and the second program's trap arrives in the gap before the kernel switches it. Protection changes with the mode, which makes kernel pages accessible.
 - **Transparent restart.** The program resumes with [[systems/operating-systems/memory/windows-rtz|exactly the registers it had]], whether it made a call or was interrupted.
 
 <span id="the-same-rule-in-linux"></span>
@@ -109,7 +109,7 @@ SWITCH_TO_KERNEL_CR3 scratch_reg=%rsp
 movq  PER_CPU_VAR(cpu_current_top_of_stack), %rsp
 ```
 
-Each thread has its own kernel stack, and Linux has to find it before any register is free. It uses `gs`, which holds the address of the current processor's data. A program can set `gs` too, so `swapgs` first exchanges it for a value that only the kernel can write.
+Each thread has its own kernel stack, and Linux has to find it before any register is free. It uses `gs`, which in the kernel holds the address of the current processor's data. A program can set `gs` too, so `swapgs` first exchanges it for a value that only the kernel can write.
 
 The third line changes page tables on processors affected by Meltdown, where Linux keeps most of the kernel [out of the program's address space](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) while the program runs.
 
@@ -123,7 +123,7 @@ The small kernel's protections have these counterparts:
 | checks the address | checks it at every copy, and handles a page that isn't there |
 | restores four registers | saves all of them, 168 bytes with the call's number, and clears most before running any C |
 
-The exit has a similar gap. `sysretq` takes the return address from `rcx`, and by then `rsp` holds the program's value again. If the return address is outside the range a program can use, an Intel processor faults before it leaves kernel mode and pushes six words to the address in `rsp`. A program can cause this with a `syscall` in the last two bytes of its address range.
+The exit has a similar gap. `sysretq` takes the return address from `rcx`, and by then `rsp` holds the program's value again. If the return address is non-canonical, one that no address space can contain, an Intel processor faults before it leaves kernel mode and pushes six words to the address in `rsp`. A program can cause this with a `syscall` in the last two bytes of its address range.
 
 In 2012 this attack [worked against](https://xenproject.org/blog/the-intel-sysret-privilege-escalation/) 64-bit Windows 7, FreeBSD, NetBSD and [[systems/research/os-and-virtualization/xen|Xen]]. Linux had closed the hole in 2006. It leaves the [last page](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64.h) of that range unmapped, and before each return it [checks the saved registers](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c).
 
@@ -215,7 +215,7 @@ The measuring loops keep the caches warm and so omit part of the cost. In a 2010
 
 A second operating system can run as a guest with its kernel in user mode, like any other untrusted program. When the guest's kernel tries to mask interrupts or change page tables, the instruction traps, and the host performs the equivalent for the guest alone.
 
-This works only if every such instruction traps, the condition that [Popek and Goldberg](https://doi.org/10.1145/361011.361073) stated in 1974. On the Pentium, [seventeen](https://www.usenix.org/legacy/events/sec2000/full_papers/robin/robin.pdf) did not. For example, `popf` and `iret` ignore a change to the interrupt flag without an exception. Such instructions [[systems/operating-systems/virtualization/overview|had to be rewritten]], by the hypervisor as the guest ran or in the guest's own source.
+This works only if every such instruction traps, the condition that [Popek and Goldberg](https://doi.org/10.1145/361011.361073) stated in 1974. On the Pentium, [seventeen](https://www.usenix.org/legacy/events/sec2000/full_papers/robin/robin.pdf) did not. For example, `popf` and `iret` in user mode ignore a change to the interrupt flag without an exception. Such instructions [[systems/operating-systems/virtualization/overview|had to be rewritten]], by the hypervisor as the guest ran or in the guest's own source.
 
 Intel and AMD later gave the guest its own ring 0. There `popf` changes the guest's interrupt flag instead of the host's, and the processor exits to the host only for what the host must handle, such as `cpuid`.
 
@@ -303,7 +303,7 @@ int KernelStub_Open() {
 
 **The small kernel** is [`kernel.S`](2-the-kernel-abstraction-experiments/small-kernel/kernel.S), with one processor and interrupts off. [`all.sh`](2-the-kernel-abstraction-experiments/small-kernel/all.sh) built it with every subset of the five protections and booted each with six programs under QEMU 8.2's software emulation, 192 boots in all ([output](2-the-kernel-abstraction-experiments/small-kernel/runs.tsv)). The sixth makes only valid calls, and worked on all 32 kernels. The second attack would not work on Linux without the mask, because a debug trap in kernel mode gets [a stack of its own](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/kernel-stacks.rst) there.
 
-**The signal handler** is [`sigforge.c`](2-the-kernel-abstraction-experiments/sigforge.c), run on Linux 6.18 ([output](2-the-kernel-abstraction-experiments/sigforge.tsv)).
+**The signal handler** is [`sigforge.c`](2-the-kernel-abstraction-experiments/sigforge.c), run on Linux 6.18 ([output](2-the-kernel-abstraction-experiments/sigforge.tsv)). The Linux code described is 7.4.
 
 **The times** come from [`trapcost.c`](2-the-kernel-abstraction-experiments/trapcost.c) ([output](2-the-kernel-abstraction-experiments/trapcost.tsv)): a KVM guest with 4 virtual CPUs of an Intel Xeon (Granite Rapids, 2.30 GHz), Linux 6.18.44, no page-table isolation, no FRED, gcc 13.3 with `-O2`. Each is the median of 15 runs, interleaved with the other cases after one warm-up. The widest range in the table was that of `getpid`, 58.5 to 72.4 ns. `getpid` is a bare `syscall` instruction, and the page fault reads one byte of each page in a fresh 256 MiB mapping without huge pages.
 
