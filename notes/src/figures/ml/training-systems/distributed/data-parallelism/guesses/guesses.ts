@@ -48,7 +48,7 @@ export const guesses = (e: Errors): Guess[] => [
     change: "Dropout with the same random seed on every GPU",
     same: true,
     verdict: "Still a correct sum, with repeated masks.",
-    why: "All four GPUs drop the same units, so the batch contains each mask four times. If the seed includes the GPU’s number, the masks are as independent as on one GPU, though not identical to them.",
+    why: "All four GPUs drop the same units, so the batch contains each mask four times. If the seed includes the GPU’s number, the masks are as independent as on one GPU.",
   },
   {
     change: "Four small batches in turn on each GPU, with only their sum sent",
