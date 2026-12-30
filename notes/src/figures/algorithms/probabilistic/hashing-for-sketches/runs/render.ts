@@ -13,7 +13,7 @@ export function scatter(): string {
     .map((v) => `<path class="hp-grid" fill="none" stroke="currentColor" d="M${f(at(v))} 0V${S}M0 ${f(S - at(v))}H${S}"/><text fill="currentColor" x="${f(at(v))}" y="${S + 17}" text-anchor="middle">${v}</text><text fill="currentColor" x="-8" y="${f(S - at(v) + 4)}" text-anchor="end">${v}</text>`)
     .join("");
   const dots = data.predicted.map((p, i) => `<circle fill="currentColor" cx="${f(at(p))}" cy="${f(S - at(data.families.ms.hll[i]))}" r="3"/>`).join("");
-  return `<svg viewBox="-34 -26 336 352" role="img" aria-label="200 multipliers. HyperLogLog's answer against the one computed from the gaps: the points lie on the diagonal, from near 0 up to 2, most of them above 1.">
+  return `<svg viewBox="-34 -26 336 352" role="img" aria-label="200 multipliers. HyperLogLog's estimate against the one computed from the gaps: the points lie on the diagonal, from near 0 up to 2, most of them above 1.">
 <text fill="currentColor" x="0" y="-13">HyperLogLog’s estimate, over the true count</text>${grid}<path class="hp-diagonal" fill="none" stroke="currentColor" d="M0 ${S}L${S} 0"/>${dots}</svg>
 <p>Estimate from the gaps, over the true count</p>`;
 }

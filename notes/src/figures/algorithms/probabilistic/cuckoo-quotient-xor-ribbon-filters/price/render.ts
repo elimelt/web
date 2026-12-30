@@ -34,7 +34,7 @@ function plot(size: string, w: number, h: number, right: number): string {
   const c = crossing(cuckoo, bloom);
   const cx = x(c);
   const cy = y(cuckoo(c) - c);
-  return `<svg class="fp-${size}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Extra bits per key against error rate, for six filters. Bloom starts lowest among those that take new keys and climbs fastest; it crosses cuckoo at 0.42%.">${grid}${rates}<text class="fp-tick" x="${(left + w - right) / 2}" y="${h - 6}" text-anchor="middle">false positive rate</text>${lines}<circle class="fp-cross" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5"/><text class="fp-note" x="${(cx + 5).toFixed(1)}" y="${(cy + 22).toFixed(1)}">0.42%</text></svg>`;
+  return `<svg class="fp-${size}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Extra bits per key against error rate, for six filters. Bloom is lowest at 10% among those that take new keys and rises fastest; it crosses cuckoo at 0.42%.">${grid}${rates}<text class="fp-tick" x="${(left + w - right) / 2}" y="${h - 6}" text-anchor="middle">false positive rate</text>${lines}<circle class="fp-cross" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5"/><text class="fp-note" x="${(cx + 5).toFixed(1)}" y="${(cy + 22).toFixed(1)}">0.42%</text></svg>`;
 }
 
 export function render(): string {
