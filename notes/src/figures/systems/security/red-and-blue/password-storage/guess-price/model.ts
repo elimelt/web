@@ -20,7 +20,7 @@ export const rate = (way: Way): number => (way === "sha256" ? FAST : SLOW);
 
 export interface Choice { id: string; name: string; many: number }
 export const CHOICES: Choice[] = [
-  { id: "common", name: "one of the 10,000 commonest", many: 10_000 },
+  { id: "common", name: "10,000 most common", many: 10_000 },
   { id: "pin", name: "six digits", many: 1e6 },
   { id: "words4", name: "four random words", many: 7776 ** 4 },
   { id: "chars8", name: "eight random characters", many: 94 ** 8 },
