@@ -39,7 +39,19 @@ def shortest(adj, d):
     return dist
 
 
-def simulate(adj, cut, rule, seed, horizon=900.0, triggered=True, delay=(0.001, 0.010)):
+def loops(metric, hop, d):
+    """Whether some router's packets for d go round in a circle."""
+    for v in range(len(hop)):
+        seen = set()
+        while v != d and v not in seen and metric[v][d] < INF:
+            seen.add(v)
+            v = hop[v][d]
+        if v in seen:
+            return True
+    return False
+
+
+def simulate(adj, cut, rule, seed, horizon=900.0, triggered=True, delay=(0.001, 0.010), watch=None):
     rnd = random.Random(seed)
     n = len(adj)
     a, b = cut
@@ -67,7 +79,7 @@ def simulate(adj, cut, rule, seed, horizon=900.0, triggered=True, delay=(0.001, 
         heapq.heappush(ev, (t, seq[0], kind, args))
 
     stats = {"trig_packets": 0, "trig_entries": 0, "route_changes": 0, "last_change": 0.0,
-             "periodic_packets": 0, "max_metric_seen": 0}
+             "periodic_packets": 0, "max_metric_seen": 0, "looped": False}
 
     finite_adopt = {}
 
@@ -77,6 +89,8 @@ def simulate(adj, cut, rule, seed, horizon=900.0, triggered=True, delay=(0.001, 
         changed[v].add(d)
         stats["route_changes"] += 1
         stats["last_change"] = t
+        if watch == d and not stats["looped"]:
+            stats["looped"] = loops(metric, hop, d)
         if triggered and not trig_pending[v]:
             trig_pending[v] = True
             push(max(t, hold_until[v]), "trig", v)

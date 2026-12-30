@@ -1,5 +1,5 @@
 // Command server is a small HTTP server whose handler burns a requested amount
-// of CPU, behind one of five admission policies. It is the system under test
+// of CPU, behind one of six admission policies. It is the system under test
 // for the admission-control note; see ../README.md for how it is run.
 package main
 
@@ -73,51 +73,53 @@ type waiter struct {
 }
 
 // queued runs `workers` requests at a time and holds the rest in a FIFO queue.
-// With codel=false the queue is bounded by count (maxLen) and a request waits
-// as long as it takes. With codel=true it applies the controlled-delay rule of
-// Maurer, "Fail at Scale" (ACM Queue 2015): if the queue has not been empty
-// in the last `interval`, a request may wait at most `target`; otherwise it
-// may wait at most `interval`.
+// It is bounded by count (maxLen, 0 for no bound), by waiting time, or both. The
+// waiting time follows the controlled-delay rule of Maurer, "Fail at Scale"
+// (ACM Queue 2015): if the queue has not been empty in the last `interval`, a
+// request may wait at most `target`; otherwise it may wait at most `interval`.
+// With both at `forever`, a request waits as long as it takes.
 type queued struct {
 	mu        sync.Mutex
 	workers   int
 	busy      int
 	q         *list.List
 	maxLen    int
-	codel     bool
 	target    time.Duration
 	interval  time.Duration
 	lastEmpty time.Time
 }
 
-func newQueued(workers, maxLen int, codel bool, target, interval time.Duration) *queued {
-	return &queued{workers: workers, q: list.New(), maxLen: maxLen, codel: codel, target: target, interval: interval, lastEmpty: time.Now()}
+const forever = time.Duration(math.MaxInt64)
+
+func newQueued(workers, maxLen int, target, interval time.Duration) *queued {
+	return &queued{workers: workers, q: list.New(), maxLen: maxLen, target: target, interval: interval, lastEmpty: time.Now()}
 }
 
-// limitNow is the longest a request may have waited at time now.
-func (p *queued) limitNow(now time.Time) time.Duration {
-	if !p.codel {
-		return math.MaxInt64
-	}
-	if p.q.Len() == 0 || now.Sub(p.lastEmpty) < p.interval {
+// How long may a request have waited?
+func (p *queued) longest(
+	now time.Time,
+) time.Duration {
+	since := now.Sub(p.lastEmpty)
+	if since < p.interval { // 100 ms
 		return p.interval
 	}
-	return p.target
+	return p.target // 5 ms
 }
 
-// dispatch hands free worker slots to waiters, shedding any that have waited
-// longer than the current limit. Called with mu held.
+// Called, with the lock held, whenever
+// one of the running requests ends.
 func (p *queued) dispatch(now time.Time) {
-	for p.busy < p.workers && p.q.Len() > 0 {
-		lim := p.limitNow(now)
+	for p.busy < p.workers &&
+		p.q.Len() > 0 {
 		e := p.q.Front()
 		w := p.q.Remove(e).(*waiter)
-		if now.Sub(w.enq) > lim {
-			w.done <- false
+		waited := now.Sub(w.enq)
+		if waited > p.longest(now) {
+			w.done <- false // refused
 			continue
 		}
-		p.busy++
 		w.done <- true
+		p.busy++
 	}
 	if p.q.Len() == 0 {
 		p.lastEmpty = now
@@ -285,9 +287,9 @@ func main() {
 	case "fixed":
 		p = &fixed{limit: int64(*limit)}
 	case "queue":
-		p = newQueued(*workers, *maxLen, false, 0, 0)
+		p = newQueued(*workers, *maxLen, forever, forever)
 	case "codel":
-		p = newQueued(*workers, 0, true, 5*time.Millisecond, 100*time.Millisecond)
+		p = newQueued(*workers, 0, 5*time.Millisecond, 100*time.Millisecond)
 	case "gradient":
 		p = newGradient(float64(*limit), true)
 	case "gradient-v1":

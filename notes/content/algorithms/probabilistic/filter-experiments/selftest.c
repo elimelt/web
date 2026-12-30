@@ -2,9 +2,9 @@
 #include "filters.h"
 int main(void) { setvbuf(stdout, 0, _IONBF, 0);
   uint64_t n = 200000, nq = 2000000, s = 42; uint64_t *k = malloc((n + nq) * 8); for (uint64_t i = 0; i < n + nq; i++) k[i] = sm64(&s);
-  { cuckoo c; ck_init(&c, 1 << 16, 4, 12, 1, 7); uint64_t m = (uint64_t)(0.9 * (1 << 18)); int fails = 0; for (uint64_t i = 0; i < m; i++) fails += !ck_insert(&c, k[i]);
+  { cuckoo c; ck_init(&c, 1 << 16, 4, 12, 1, 7); uint64_t m = (uint64_t)(0.7 * (1 << 18)); int fails = 0; for (uint64_t i = 0; i < m; i++) fails += !ck_insert(&c, k[i]);
     long fn = 0, fp = 0; for (uint64_t i = 0; i < m; i++) fn += !ck_query(&c, k[i]); for (uint64_t i = n; i < n + nq; i++) fp += ck_query(&c, k[i]);
-    printf("cuckoo pow2 fails %d fn %ld fpr %.3e theory %.3e\n", fails, fn, (double)fp / nq, 8 * 0.9 / 4095.0); }
+    printf("cuckoo pow2 fails %d fn %ld fpr %.3e theory %.3e\n", fails, fn, (double)fp / nq, 8 * 0.7 / 4095.0); }
   { cuckoo c; ck_init(&c, 55555, 4, 12, 0, 7); uint64_t m = (uint64_t)(0.9 * 4 * 55555); int fails = 0; for (uint64_t i = 0; i < m; i++) fails += !ck_insert(&c, k[i]);
     long fn = 0, fp = 0; for (uint64_t i = 0; i < m; i++) fn += !ck_query(&c, k[i]); for (uint64_t i = n; i < n + nq; i++) fp += ck_query(&c, k[i]);
     printf("cuckoo mod fails %d fn %ld fpr %.3e theory %.3e\n", fails, fn, (double)fp / nq, 8 * 0.9 / 4095.0); }

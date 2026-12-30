@@ -7,18 +7,20 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Map of the algorithms notes, grouped into foundations, graphs, design techniques, optimization and approximation, probabilistic data structures, and practice problems.
+description: "Three notes to begin with if algorithms are new to you, then what each of the six sections is for and which of them need the others."
 ---
 
-The design and analysis of algorithms concerns procedures that solve computational problems, the proofs of their correctness and the bounds on their running time. [[algorithms/foundations/index|Foundations]] supplies the proof techniques and asymptotic notation used in every other section. [[algorithms/graphs/index|Graphs]] and [[algorithms/design-techniques/index|design techniques]] form the core of an introductory course. The remaining sections cover optimization, randomized data structures and practice problems.
+If algorithms are new to you, begin with these three, in this order.
 
-The graph traversals assume [[algorithms/graphs/graphs-intro|graph fundamentals]], and [[algorithms/graphs/BFS|breadth-first search]], [[algorithms/graphs/DFS|depth-first search]] and [[algorithms/graphs/connected-components|connected components]] build on one another in that order. [[algorithms/foundations/induction|Induction]] and [[algorithms/graphs/tree-intro|trees]] supply most of the counting arguments and proof techniques used elsewhere.
+1. **[[algorithms/foundations/runtime|Running time]]**. How to say what a program costs without timing it.
+2. **[[algorithms/graphs/BFS|Breadth-first search]]**. How to find the shortest way when every step costs the same, and why it works.
+3. **[[algorithms/design-techniques/greedy-algorithms|Greedy algorithms]]**. Four sensible rules for picking jobs, and three are wrong. One of the wrong ones passes all 230,230 tests with six jobs, so tests are not enough. The fourth rule gets a proof.
 
 ## Sections
 
-- [[algorithms/foundations/index|Foundations]]: induction, asymptotic notation, stable matching, and hash tables
-- [[algorithms/graphs/index|Graphs]]: graph and tree basics, BFS, DFS, connectivity, bipartite graphs, DAGs, and network flow
-- [[algorithms/design-techniques/index|Design techniques]]: greedy algorithms, divide and conquer, and dynamic programming
-- [[algorithms/optimization/index|Optimization and approximation]]: linear programming and approximation algorithms
-- [[algorithms/probabilistic/index|Probabilistic data structures]]: filters, sketches, sampling, and randomized search structures
-- [[algorithms/practice/index|Practice]]: the BFS and sliding window patterns
+- **[[algorithms/foundations/index|Foundations]]**. Proof by induction and O notation, which the other sections use without explaining. Then stable matching and hash tables.
+- **[[algorithms/graphs/index|Graphs]]**. Things and the links between them: who can reach whom, what has to come first, how much can get through.
+- **[[algorithms/design-techniques/index|Design techniques]]**. For building an algorithm of your own. Commit to one choice at a time, cut the input in two, or solve every smaller problem once.
+- **[[algorithms/optimization/index|Optimization and approximation]]**. How to prove that an answer is the best one, or that it is close when the best is too hard to compute. It draws on the two sections above.
+- **[[algorithms/probabilistic/index|Probabilistic data structures]]**. Questions about data too big to keep, answered from a small summary that is sometimes a little wrong. You can come straight here if you know **[[algorithms/foundations/hash-tables|Hash tables]]**.
+- **[[algorithms/practice/index|Practice]]**. For interviews and puzzles: how the wording of a problem tells you which algorithm it wants.
