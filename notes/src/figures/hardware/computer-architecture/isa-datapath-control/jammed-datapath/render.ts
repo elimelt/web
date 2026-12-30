@@ -26,8 +26,8 @@ export function stepLine(r: Run, k: number): string {
   const { line, at } = r.jam;
   const want = c.want[line];
   if (want === "X") return `${asm}The decoder leaves <code>${line}</code> as X.`;
-  if (overruled(c, r.jam)) return `${asm}The decoder asks for ${setting(line, want)}, but the line is stuck at ${setting(line, at)}.`;
-  return `${asm}The decoder also asks for ${setting(line, want)}.`;
+  if (overruled(c, r.jam)) return `${asm}The decoder sets <code>${line}</code> to ${setting(line, want)}, but the line is stuck at ${setting(line, at)}.`;
+  return `${asm}The decoder also sets <code>${line}</code> to ${setting(line, want)}.`;
 }
 
 /** The slider lies over the cells that are steps, and not over the empty ones. */
@@ -49,7 +49,7 @@ export function board(r: Run, k: number, live: boolean): string {
       .map((v) => {
         const held = r.jam?.line === line && r.jam.at === v;
         const asked = c.want[line] === v;
-        return `<button type="button" data-line="${line}" data-at="${v}" aria-pressed="${held}" class="${asked ? "asked" : ""}"${asked ? ` title="The decoder asks for this"` : ""}${live ? "" : " disabled"}>${setting(line, v)}</button>`;
+        return `<button type="button" data-line="${line}" data-at="${v}" aria-pressed="${held}" class="${asked ? "asked" : ""}"${asked ? ` title="The decoder's setting"` : ""}${live ? "" : " disabled"}>${setting(line, v)}</button>`;
       })
       .join("");
     return `<div role="group" aria-label="${line}"><b>${line}</b><span>${buttons}</span></div>`;
@@ -69,7 +69,7 @@ export function render(): string {
 <div class="jd-run"><button type="button" name="prev" aria-label="Previous step" disabled>‹</button><div class="jd-strip"><div data-part="cells" aria-hidden="true">${cells(r, k)}</div><input type="range" name="step" min="1" max="${r.cycles.length}" value="${k + 1}" aria-label="Step of the run" style="width: ${span(r)}" disabled></div><button type="button" name="next" aria-label="Next step" disabled>›</button></div>
 <p class="jd-step" data-part="line">${stepLine(r, k)}</p>
 <div class="jd-body"><div class="jd-board" data-part="board">${board(r, k, false)}</div>
-<p class="jd-key"><span><i class="asked"></i> asked for by the decoder at this step</span> <span><i class="held"></i> stuck.</span> Press a setting to hold its line there, and again to release it.</p>
+<p class="jd-key"><span><i class="asked"></i> the decoder's setting at this step</span> <span><i class="held"></i> stuck.</span> Press a setting to hold its line there, and again to release it.</p>
 <div class="jd-machine" data-part="machine">${schematic(r.cycles[k], r.jam, k)}</div>
 <div class="jd-regs"><b>Registers after this step</b><div data-part="regs">${regs(r, k)}</div><p>Red: differs from a run without the fault at the same step.</p></div></div>`;
 }
