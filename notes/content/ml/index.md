@@ -7,34 +7,16 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Map of the machine learning notes, from model architectures and language and recommendation models to the systems and GPUs that train and serve them.
-sources:
-  - title: Attention Is All You Need
-    url: https://arxiv.org/abs/1706.03762
-    type: paper
-  - title: Deep Residual Learning for Image Recognition
-    url: https://arxiv.org/abs/1512.03385
-    type: paper
+description: "Where to find what in the machine learning notes, by what you want to do: understand a model, build with one, train a large one, serve it, or make its kernels fast."
 ---
 
-Architecture choices in deep learning determine what the language and recommendation models built on them can express, and the constraints of serving a model in turn limit those choices. All of these models come from algorithms that improve at a task by fitting the parameters of a model to data.
+The notes run from a network of a few dozen weights to servers that answer thousands of people at once. Go in by what you want to do.
 
-[[ml/deep-learning/index|Deep learning]] derives neural networks from first principles and covers the main architecture families. [[ml/nlp/index|NLP]] turns to language representations and textbook modeling ideas, and [[ml/recommender-systems/reading-guide|Recommender systems]] to retrieval, ranking, and feedback signals in personalization.
+- **Understand how a model works.** [[ml/deep-learning/index|Deep learning]] trains small networks and takes them apart. Start here if backpropagation is new to you.
+- **Work with text.** [[ml/nlp/index|Natural language processing]] has the older tools that are still in use, such as tokenizers, word vectors and search, and then decoding and prompting.
+- **Recommend things to people.** The [[ml/recommender-systems/reading-guide|recommender systems guide]] orders the notes on clicks, retrieval, ranking and the bias in your own logs.
+- **Train a large model.** [[ml/training-systems/index|Training systems]] asks how to divide the work among GPUs and what all the waiting costs.
+- **Serve a large model.** [[ml/serving-systems/index|Serving systems]] follows a prompt through a server, up to the last word of the answer.
+- **Make one piece of code fast.** [[ml/gpu-programming/index|GPU programming]] goes from a single loop to a thousand GPUs.
 
-[[ml/serving-systems/index|Serving systems]] treats the systems side of large-model inference, including memory, batching, decoding and model compression. [[ml/training-systems/index|Training systems]] covers distributed training, parallelism and fine-tuning. Both depend on the GPU hardware model and kernels described in [[ml/gpu-programming/index|GPU programming]].
-
-Large-model serving relies on the same performance reasoning as [[systems/performance/index|performance engineering]] and is subject to the same hardware constraints as those in the [[hardware/index|hardware notes]].
-
-## Sections
-
-- [[ml/deep-learning/index|Deep learning]]
-- [[ml/nlp/index|Natural language processing]]
-- [[ml/recommender-systems/reading-guide|Recommender systems]]
-- [[ml/serving-systems/index|Serving systems]]
-- [[ml/training-systems/index|Training systems]]
-- [[ml/gpu-programming/index|GPU programming]]
-
-## Sources
-
-- [Vaswani et al. (2017), Attention Is All You Need](https://arxiv.org/abs/1706.03762)
-- [He et al. (2015), Deep Residual Learning for Image Recognition](https://arxiv.org/abs/1512.03385)
+The last three share one idea: moving numbers usually takes longer than computing with them. [[ml/serving-systems/performance-modeling|Performance Modeling]] is the note to read for that, and the [[systems/performance/index|performance]] and [[hardware/index|hardware]] sections carry it further.
