@@ -1,15 +1,13 @@
 // Browser side: two menus pick one of the recorded settings.
 
 import { define, part } from "#lib/figure.ts";
-import { find, gridHtml, keyHtml } from "./render.ts";
+import { find, gridHtml } from "./render.ts";
 
 define("when-blind", (root) => {
   const size = part<HTMLSelectElement>(root, "size");
   const rate = part<HTMLSelectElement>(root, "rate");
   const draw = () => {
-    const s = find(Number(rate.value), Number(size.value));
-    part(root, "grid").innerHTML = gridHtml(s);
-    part(root, "key").innerHTML = keyHtml(s);
+    part(root, "grid").innerHTML = gridHtml(find(Number(rate.value), Number(size.value)));
   };
   size.disabled = rate.disabled = false;
   draw();

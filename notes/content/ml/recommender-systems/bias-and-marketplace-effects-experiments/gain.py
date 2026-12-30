@@ -21,6 +21,7 @@ place where it differs from the old one.
 
   python gain.py grid   --reps 2000    # -> results-gain.json
   python gain.py splits --reps 1000    # -> results-gain-splits.json
+  python gain.py why    --reps 500     # -> results-gain-why.json, seconds
 """
 import argparse
 import json
@@ -34,7 +35,6 @@ from prep import from_json, make
 NAMES = ["ips", "snips", "dm", "dr", "differ"]
 EPS = [0.01, 0.02, 0.05, 0.1, 0.2]
 NS = [1000, 5000, 20000]
-BINS = np.arange(-0.30, 1.2001, 0.02)  # two points wide, with an edge at zero
 
 
 def worse_model(m):
@@ -87,6 +87,9 @@ def one_log(m, Phi, eps, n, news, rng):
             "se": each.std(ddof=1) / np.sqrt(n),
             "neff": w.sum() ** 2 / (w * w).sum(),
             "rows": int((d & (a == new)).sum()),
+            "weight": w.mean(),           # 1 on average over all logs
+            "dm_old": (d * R[t, old]).mean(),  # the two halves of dm, where
+            "dm_new": (d * R[t, new]).mean(),  # the models differ
         })
     return res
 
@@ -121,10 +124,30 @@ def simulate(m, eps, n, reps, seed):
                 "positive_blind": float((x[blind & ok] > 0).mean()) if (blind & ok).any() else None,
                 "mean_blind": float(x[blind & ok].mean()) if (blind & ok).any() else None,
                 "sd_blind": float(x[blind & ok].std()) if (blind & ok).any() else None,
-                "hist_blind": np.histogram(np.clip(x[blind & ok], -.299, 1.199), BINS)[0].tolist(),
-                "hist_seen": np.histogram(np.clip(x[~blind & ok], -.299, 1.199), BINS)[0].tolist(),
             }
         out[name] = o
+    return out
+
+
+def why(m, reps, seed=0):
+    """What gives a blind log away, and what SNIPS and the direct method get
+    wrong on one: 5% random answers, 1,000 rows. dm_ and true_ are the
+    predicted and the true rewards where the models differ, as shares of all
+    images; their differences are the direct method's gain and the truth."""
+    Phi, news = ope.features(m), {"better": m["cand"], "worse": worse_model(m)}
+    rng = np.random.default_rng(seed)
+    logs = [one_log(m, Phi, 0.05, 1000, list(news.values()), rng) for _ in range(reps)]
+    out = {"reps": reps, "accuracy_old": float((m["prod"] == m["y"]).mean())}
+    for j, (name, c) in enumerate(news.items()):
+        col = {k: np.array([x[j][k] for x in logs]) for k in logs[0][j]}
+        blind, d = col["rows"] == 0, c != m["prod"]
+        span = lambda x: [round(float(f(x)), 3) for f in (np.min, np.mean, np.max)]
+        out[name] = {
+            "accuracy_where_models_agree": float((c == m["y"])[~d].mean()),
+            "average_weight_blind": span(col["weight"][blind]), "average_weight_seen": span(col["weight"][~blind]),
+            "true_old": float((d & (m["prod"] == m["y"])).mean()), "true_new": float((d & (c == m["y"])).mean()),
+            "dm_old": float(col["dm_old"][blind].mean()), "dm_new": float(col["dm_new"][blind].mean()),
+        }
     return out
 
 
@@ -141,7 +164,7 @@ def show(s):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["grid", "splits"])
+    ap.add_argument("cmd", choices=["grid", "splits", "why"])
     ap.add_argument("--reps", type=int, default=2000)
     a = ap.parse_args()
     rows = []
@@ -149,8 +172,11 @@ if __name__ == "__main__":
         m = from_json(json.load(open("ope-digits.json")))
         for k, (e, n) in enumerate((e, n) for n in NS for e in EPS):
             rows.append(simulate(m, e, n, a.reps, 9000 + k)); show(rows[-1])
-        json.dump({"bins": [round(float(b), 2) for b in BINS], "rows": rows}, open("results-gain.json", "w"))
+        json.dump({"rows": rows}, open("results-gain.json", "w"), indent=1)
+    elif a.cmd == "why":
+        res = why(from_json(json.load(open("ope-digits.json"))), a.reps)
+        json.dump(res, open("results-gain-why.json", "w"), indent=1); print(json.dumps(res, indent=1))
     else:
         for split in range(5):
             rows.append(simulate(make(split), 0.05, 1000, a.reps, 100 + split) | {"split": split}); show(rows[-1])
-        json.dump({"rows": rows}, open("results-gain-splits.json", "w"))
+        json.dump({"rows": rows}, open("results-gain-splits.json", "w"), indent=1)

@@ -49,6 +49,7 @@ export function voteHtml(page: Slot[], clicked: Set<number>): string {
 export function render(): string {
   const page = pageFor(1);
   const clicked = firstClicks();
-  return `<ol class="op-list" data-part="list">${listHtml(page, clicked)}</ol>
+  return `<p class="op-key"><span class="op-c-old">Brought by the old ranker</span> or <span class="op-c-new">by the new one</span>; “old 3” is third in the old ranking.</p>
+<ol class="op-list" data-part="list">${listHtml(page, clicked)}</ol>
 <div class="op-foot"><p data-part="vote" aria-live="polite">${voteHtml(page, clicked)}</p><button type="button" name="toss" disabled>Toss the coins again</button></div>`;
 }

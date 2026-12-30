@@ -75,7 +75,7 @@ export function verdictHtml(r: Round, call: Call | null, grade: Grade | null): s
   const lead = call === "unknown" ? (blind ? `<b>Right.</b> And ${fact}` : `<b>It could.</b> And ${fact}`) : grade ? `<b>${WORD[grade]}:</b> ${fact}` : `<b>${fact[0].toUpperCase()}${fact.slice(1)}</b>`;
   const hits = own.filter((x) => x.right).length;
   const why = blind
-    ? `No row shows a choice that only the new model makes. ${sameForOther(r) ? `Swap in the ${isBetter ? "worse" : "better"} model and the estimate is still ${points(gain)}.` : "Nothing in the log speaks for it or against it."}`
+    ? `No row shows a choice that only the new model makes. ${sameForOther(r) ? `For the ${isBetter ? "worse" : "better"} model the same log would also say ${points(gain)}.` : "Nothing in the log speaks for it or against it."}`
     : `In ${many(own.length, "row")} the old system happened to show the new model’s own choice, ${own.length === 1 ? (hits ? "and it was right" : "and it was wrong") : `right ${hits} time${hits === 1 ? "" : "s"}`}. ${own.length === 1 ? "That row" : "Each"} counts ${count(Math.round(1 / own[0].p))} times.`;
   return `<p>${lead} ${why}</p>${blind ? "" : rowsHtml(own, r)}`;
 }

@@ -33,18 +33,19 @@ def ship():
 
 
 def says():
-    """Histograms of the estimated gain, blind logs and others apart."""
+    """What each estimator says: how often "ship", how often nothing, and its
+    average on blind logs."""
     r = json.load(open("results-gain.json"))
-    out = {"from": -30, "step": 2, "bins": len(r["bins"]) - 1, "reps": r["rows"][0]["reps"], "names": gain.NAMES, "settings": []}
-    trim = lambda h: [[i, v] for i, v in enumerate(h) if v]
+    points = lambda v: None if v is None else round(100 * v, 2)
+    out = {"reps": r["rows"][0]["reps"], "settings": []}
     for s in r["rows"]:
         o = {"eps": s["eps"], "n": s["n"]}
         for model in ("better", "worse"):
             x = s[model]
-            o[model] = {"truth": round(100 * x["truth"], 2), "blind": round(x["blind"], 4)}
+            o[model] = {"truth": points(x["truth"]), "blind": round(x["blind"], 4)}
             for k in gain.NAMES:
                 o[model][k] = {"yes": round(x[k]["positive"], 4), "none": round(x[k]["undefined"], 4),
-                               "blind": trim(x[k]["hist_blind"]), "seen": trim(x[k]["hist_seen"])}
+                               "blind": points(x[k]["mean_blind"])}
         out["settings"].append(o)
     json.dump(out, open(FIG + "when-blind/data.json", "w"), separators=(",", ":"))
 
