@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: You run a small network and choose which neighbours hear a route, then see whose traffic arrives and who pays for it. Then you take a prefix back and watch the others go on repeating it.
+description: "Which routes a network announces to its customers, peers and providers, how a route leak happens, and how a withdrawal propagates. Figures show the traffic and payments for each choice of announcements, and the invalid routes used after a withdrawal."
 sources:
   - title: "RFC 4271: A Border Gateway Protocol 4 (BGP-4)"
     url: https://datatracker.ietf.org/doc/html/rfc4271
@@ -51,121 +51,136 @@ sources:
     type: code
 ---
 
-You run a small network with four neighbours. A and B are carriers, and you pay each for a 10 Gb/s link to the rest of the Internet. P is a network of about your size, and you exchange traffic for free. C is your customer: it pays you, and has no other way out.
+The Border Gateway Protocol carries route announcements between the networks of the Internet. Announcing a route is an offer to carry traffic, because a neighbour that accepts it sends its packets for that prefix to the announcer. Each network decides which neighbours receive its announcements.
 
-This morning A tells you that it can reach `203.0.113.0/24`, a block of addresses that belongs to its customer X. You may repeat that to B, to P and to C, or to nobody. BGP, the protocol that carries the message, leaves that to you.
+<span id="one-end-has-to-pay"></span>
+
+## Customers, peers and providers
+
+Network N has four neighbours. It pays its providers, A and B, for a 10 Gb/s link each to the rest of the Internet. It exchanges traffic with P, a peer of about the same size, without payment. C is a customer, which pays N and has no other connection.
+
+A has announced `203.0.113.0/24`, the prefix of its customer X. As drawn, N announces that route only to C. If N <Try on="offers" do="A BC">announces it to B as well</Try>, B sends N 40 Gb/s for X over a link that carries 10, and most of it is lost.
 
 <BgpOffers id="offers" />
 
-So far you have told C, which is what C pays you for. Now <Try on="offers" do="A BC">tell B as well</Try>. B sends you 40 Gb/s for X, over a link that carries 10, and most of it is lost.
+N forwards traffic from one neighbour to another, and is paid for it only if one of the two is its customer.<Side>The amounts in the figure are made up, and carriers in it charge for traffic in both directions.</Side> This gives the export rule:
 
-## One end has to pay
+- To a customer, announce every route.
+- To a peer or a provider, announce only customers' prefixes and the network's own.
 
-Announcing a route is an offer: send me packets for this prefix, and I will carry them. Whoever accepts sends you traffic, and you pass it on to the neighbour you heard the route from. You earn something only if one of the two is your customer.<Side>The amounts in the figure are made up, and carriers in it charge for traffic in both directions.</Side>
+<Try on="offers" do="P C">A route from P</Try> therefore goes only to C, while <Try on="offers" do="C ABP">C's own prefix</Try> goes to all neighbours, because C pays to be reached.<Side>Selling to C makes N a *transit* network. Without customers it would be a *stub*.</Side>
 
-That gives the rule. Tell a customer everything. Tell a peer or a provider only your customers' prefixes and your own. <Try on="offers" do="P C">A route from P</Try> is therefore for C alone, while <Try on="offers" do="C ABP">C's own prefix</Try> goes to everyone, because C pays to be reached.<Side>Selling to C makes yours a *transit* network. Without customers it would be a *stub*.</Side>
+If all networks follow the rule, a packet goes up from customer to provider, crosses between peers at most once, and then goes only down. [Gao](https://doi.org/10.1109/90.974527) called such paths valley-free. The announcement to B creates a valley, down from B to N and up again to A. This is a [route leak](https://rfc-editor.org/rfc/rfc7908).
 
-Where all networks keep to it, a packet climbs from customer to provider, crosses between peers at most once, and from then on only descends. [Gao](https://doi.org/10.1109/90.974527) called such paths valley-free. Your offer to B put a valley in one, down from B to you and up again to A: a [route leak](https://rfc-editor.org/rfc/rfc7908).
+<span id="why-the-wrong-offer-wins"></span>
 
-## Why the wrong offer wins
+## Why networks prefer a leaked route
 
-What B hears from you is a prefix and a path, `you A X`: the networks that a packet will cross, each written as [a number](/systems/networks/3-network/global-internet) on the wire. B already had a shorter one, `A X`, and dropped it, because length is only the second thing BGP compares.
+N's announcement to B contains the path `N A X`, the networks that a packet will cross, each identified by [a number](/systems/networks/3-network/global-internet). B already had a shorter path, `A X`, but path length is only the second criterion in BGP.
 
-The first is LOCAL_PREF, a value that each network sets as it likes. Customers' routes usually win, because traffic sent to a customer can be billed. To B, you are a customer, so B may even repeat your route to all its neighbours.
+The first is LOCAL_PREF, a value that each network sets for itself. Customers' routes usually get the highest value, because the customer pays for the traffic. B therefore uses the route through its customer N, and may announce it to all its neighbours.
 
-On 24 June 2019 Allegheny Technologies, a metals company, was in your place. It repeated the routes of one carrier, DQE, to its other one, Verizon. For Verizon these came from a customer, so they went to everyone. At the worst moment [Cloudflare](https://blog.cloudflare.com/how-verizon-and-a-bgp-optimizer-knocked-large-parts-of-the-internet-offline-today/) lost about 15% of its traffic.
+On 24 June 2019 Allegheny Technologies, a metals company, announced the routes of one of its carriers, DQE, to the other, Verizon. To Verizon these were customer routes, and it announced them to all its neighbours. At the worst moment, [Cloudflare](https://blog.cloudflare.com/how-verizon-and-a-bgp-optimizer-knocked-large-parts-of-the-internet-offline-today/) lost about 15% of its traffic.
 
-DQE had also split the prefixes in those routes into smaller ones, to steer its own traffic, and a router uses [the narrowest prefix that matches](/systems/networks/3-network/internetworking), however bad the path behind it.
+DQE had also split those prefixes into smaller ones, to steer its own traffic. Routers that received these used them instead of the originals, because a router uses [the longest prefix that matches](/systems/networks/3-network/internetworking), whatever its path.
 
-## Telling the router
+<span id="telling-the-router"></span>
 
-Many routers pass on whatever they hear until told otherwise, though [since 2017](https://datatracker.ietf.org/doc/html/rfc8212) the standard says: no policy, no routes.
+## Configuring the export rule
 
-By default nothing in a session says who pays whom, so you write the rule down. It depends on who sent a route, but is applied when the route leaves. That is why <Try on="policy" do="41-43">what C sends</Try> gets a tag on arrival, a *community*, that travels with the route, and why <Try on="policy" do="58-61">the last statement</Try> lets only tagged routes out to A, B and P. In GoBGP, an open-source router, it reads:
+[Since 2017](https://datatracker.ietf.org/doc/html/rfc8212) the standard has required that no routes are exchanged without a policy. Many routers still announce every route they receive until a policy is configured.
 
-<Listing id="policy" file="BGP-experiments/you.toml" lines="33-61" lang="toml" name="you.toml, run on GoBGP as your network in the figure" />
+By default, a BGP session doesn't state which side is the customer, so the export rule has to be configured. The rule depends on where a route came from, but is applied where the route leaves. This policy for GoBGP, an open-source router, tags <Try on="policy" do="41-43">routes from C</Try> on arrival with a *community*, a value that travels with the route. <Try on="policy" do="58-61">The last statement</Try> lets only tagged routes out to A, B and P.
 
-The rest of the file takes the tag off whatever A, B and P send, in case they forge it. Your own prefix comes from no neighbour, so tag it yourself, or only C will hear of it.
+<Listing id="policy" file="BGP-experiments/you.toml" lines="33-61" lang="toml" name="you.toml, run on GoBGP as network N in the figure" />
 
-Now delete <Try on="policy" do="60">the line that asks for the tag</Try>. The file is still valid, but it lets every route out to every neighbour, and you leak again. On [22 January 2026](https://blog.cloudflare.com/route-leak-incident-january-22-2026/) an automated change took a condition out of one of Cloudflare's rules, and for 25 minutes a router in Miami passed peers' IPv6 routes on to providers.
+The rest of the file removes forged tags from the routes of A, B and P. N's own prefix has to be tagged separately, or only C receives it.
 
-Your carriers needn't trust that file. They can <Try on="policy" do="36-37">accept only the prefixes registered</Try> to a customer, as it does. An owner can also sign who may announce a prefix and how finely it may be split (RPKI). Cloudflare had, so in 2019 any network that checked would have refused DQE's split ones.
+Without <Try on="policy" do="60">the line that checks the tag</Try>, the file is still valid, but every route is announced to every neighbour. On [22 January 2026](https://blog.cloudflare.com/route-leak-incident-january-22-2026/) an automated change removed a condition from one of Cloudflare's policies, and for 25 minutes a router in Miami passed peers' IPv6 routes on to providers.
 
-Where both ends support [roles](https://datatracker.ietf.org/doc/html/rfc9234), the session itself says who the customer is. A route told to a peer or a customer is stamped, and one that arrives from a customer with the stamp has leaked.
+### Checks by the receiving network
 
-## Taking a prefix back
+A provider can <Try on="policy" do="36-37">accept only the prefixes registered</Try> to a customer, as this policy does for C. The owner of a prefix can also sign which network may announce it and how finely it may be split (RPKI). Cloudflare had signed its prefixes, and in 2019 any network that checked would have rejected the split ones.
 
-The rule also decides how long a dead route lives. Say that the prefix is yours and you withdraw it. Four other networks are connected to you and to each other, and for now all repeat everything to everybody. How many messages does it take?
+If both ends support [roles](https://datatracker.ietf.org/doc/html/rfc9234), the session states which side is the customer. A route sent to a peer or a customer is marked, and a marked route that arrives from a customer has leaked.
+
+<span id="taking-a-prefix-back"></span>
+
+## Path exploration after a withdrawal
+
+After the origin of a prefix withdraws it, other networks can go on using and announcing routes that no longer work. In this simulation, the origin and four other networks are all connected to each other and announce every route. The withdrawal takes 41 messages in <Try on="ghosts" do="4">run 1</Try>.
 
 <BgpGhosts id="ghosts" />
 
-In <Try on="ghosts" do="4">run 1</Try> it takes 41 messages. Network 1 hears you after 13 ms. But 2, 3 and 4 had each told it earlier that they could reach you too, so it switches to 2's route and tells the others. It gives up each dead route only when the network that offered it takes it back.
+Network 1 receives the withdrawal after 13 ms. Networks 2, 3 and 4 had announced routes to it earlier, so network 1 switches to the one through 2 and announces that. It drops each invalid route only when the network that announced it withdraws or replaces it.
 
-Even that isn't enough. At 42 ms network 2 tells network 1 that it has no route left, yet from 46 ms on network 1 uses 4 3 2, which leads through 2. BGP doesn't hold one neighbour's word against another's path, because a withdrawal gives no reason: network 2 might still reach you and have only stopped telling 1.
+A withdrawal gives no reason, so it does not invalidate paths through the sender that other neighbours announced. At 42 ms network 1 receives a withdrawal from network 2, which has no route left, yet from 46 ms on network 1 uses 4 3 2, which leads through 2.
 
-Unlike in [RIP](/systems/networks/3-network/routing), no loop can last, since a network refuses a path with its own number in it. But messages cross: from 22 to 29 ms network 1 sends your packets to 2 and 2 sends them to 1, each going by what the other said before.
+Unlike in [RIP](/systems/networks/3-network/routing), no loop can last, because a network rejects a path that contains its own number. Short loops occur while messages are in transit. From 22 to 29 ms, networks 1 and 2 send packets for the origin to each other.
 
-Now let them <Try on="ghosts" do="4 rule">follow the rule</Try>. What they hear from a peer is for customers only, and here nobody has any. So no network holds a second-hand route, and four messages are enough. The price is that none has a spare either, if its own link to you is cut. Customers' prefixes may still go to everyone, so in a real hierarchy the rule saves less.
+With <Try on="ghosts" do="4 rule">the export rule</Try>, four messages are enough. Routes from a peer go only to customers, and these networks are all peers, so no network holds an indirect route. None has a backup either, if its own link to the origin is cut. In a real hierarchy the rule saves fewer messages, because customers' prefixes may still go to everyone.
 
-## Thirty seconds
+<span id="thirty-seconds"></span>
 
-To save messages, a router can wait before it tells the same neighbour about the same prefix again, and skip what it would have said in between. RFC 4271 calls this wait the MRAI, for MinRouteAdvertisementInterval, and suggests 30 seconds between networks. Here is the simulation again, with medians over 20 runs:
+## The advertisement interval (MRAI)
+
+To save messages, a router can wait before it sends the same neighbour another update for the same prefix, and skip the changes in between. RFC 4271 calls this wait the MRAI (MinRouteAdvertisementInterval) and suggests 30 seconds between networks. The table shows medians over 20 runs of the simulation:
 
 <BgpWaits />
 
-If everything waits, as the RFC asks, each round of wrong routes lasts 30 seconds, and each further network adds one. The older RFC 1771 [let withdrawals go at once](https://datatracker.ietf.org/doc/html/draft-ietf-idr-mrai-dep-03). Then the bad news mostly gets round before any wait matters, though with seven others most runs still sit one out.
+If withdrawals wait too, as the RFC asks, each round of invalid routes lasts 30 seconds, and each further network adds one round. The older RFC 1771 [let withdrawals go at once](https://datatracker.ietf.org/doc/html/draft-ietf-idr-mrai-dep-03). Most runs then settle within a fraction of a second, except with seven other networks, where most include one full wait.
 
-In a study from 2001, [Labovitz and others](https://courses.cs.duke.edu/fall19/compsci514/papers/labovitz01ton.pdf) announced and withdrew their own prefixes on the real Internet for two years. Good news, a new or shorter path, settled within 90 seconds in 70% of cases. Bad news, a withdrawal or a longer path, did so in 5%, because it has to outlast every stale route. The wait is set on each router, so today's times may differ.
+In a study from 2001, [Labovitz and others](https://courses.cs.duke.edu/fall19/compsci514/papers/labovitz01ton.pdf) announced and withdrew their own prefixes on the Internet for two years. A new or shorter path settled within 90 seconds in 70% of cases. A withdrawal or a longer path did so in 5%, because every stale route has to be eliminated first. The interval is configured on each router, so today's times may differ.
 
-## Choices that never settle
+<span id="choices-that-never-settle"></span>
 
-Since every network ranks routes as it likes, there may be no outcome that suits them all. Put networks 1, 2 and 3 in a ring. Each has a direct link to you, but would rather go through the next one: 1 through 2, 2 through 3, and 3 through 1. Each tells the others only about its direct route.
+## Policies with no stable outcome
 
-Suppose that 1 goes direct. Then 3 goes through 1 and has no direct route to offer, so 2 has to go direct. But now 2 offers network 1 the route that it likes better, and 1 stops going direct. The same argument starts again from 2, without end.
+Because each network ranks routes by its own policy, BGP may never settle. Suppose networks 1, 2 and 3 form a ring. Each has a direct link to the origin, but prefers to go through the next one: 1 through 2, 2 through 3, and 3 through 1. Each announces only its direct route to the others.
 
-The rule that keeps you from carrying strangers' traffic helps to prevent this too. [Gao and Rexford](https://www.cs.princeton.edu/~jrex/papers/ton01-stable.pdf) proved that BGP always settles, whichever links and routers fail, if every network follows the rule, prefers its customers' routes, and is not indirectly its own provider.
+If 1 uses its direct route, 3 goes through 1 and has no direct route to announce, so 2 has to use its own. Then 1 is offered the route through 2 that it prefers, and stops using its direct one. The same argument then applies to 2, so the networks never settle.
 
-Routes from customers then settle from the bottom of the hierarchy up, and all others from the top down, so no choice is upset by a later one. A ring has no bottom and no top to start from.
+[Gao and Rexford](https://www.cs.princeton.edu/~jrex/papers/ton01-stable.pdf) proved that BGP always settles, whichever links and routers fail, if every network follows the export rule, prefers its customers' routes, and is not indirectly its own provider. Routes from customers then settle from the bottom of the hierarchy up, and all others from the top down, so no later choice changes an earlier one.
 
 <details>
-<summary>How a router chooses</summary>
+<summary>The decision process</summary>
 
 A router ignores routes with its own number in the path or a next hop that it can't reach. For each prefix, these steps then remove candidates until one is left ([RFC 4271](https://datatracker.ietf.org/doc/html/rfc4271), section 9.1):
 
 1. Keep the highest LOCAL_PREF.
 2. Keep the shortest path.
 3. Keep the lowest ORIGIN code, which says how the route got into BGP.
-4. Among routes from the same neighbouring network, keep the lowest MULTI_EXIT_DISC. With it a network says which of several links it prefers for incoming traffic.
-5. Prefer routes heard from another network to those heard from a router of its own.
+4. Among routes from the same neighbouring network, keep the lowest MULTI_EXIT_DISC. It says which of several links a network prefers for incoming traffic.
+5. Prefer routes from another network to those from its own routers.
 6. Keep the nearest exit, by the cost of the network's own routing.
 7. Take the lowest router identifier, then the lowest neighbour address.
 
-Many routers keep the older of two routes from other networks before step 7 ([RFC 5004](https://datatracker.ietf.org/doc/html/rfc5004)). Neighbours hear only of the winner.
+Many routers keep the older of two routes from other networks before step 7 ([RFC 5004](https://datatracker.ietf.org/doc/html/rfc5004)). Neighbours receive only the chosen route.
 
 </details>
 
 <details>
 <summary>Sessions and messages</summary>
 
-A session is one TCP connection, port 179. Between networks it is called external BGP. Over internal BGP the routers of one network agree on where traffic leaves. None repeats to the others what it hears that way, so every pair needs a session, or a few act as reflectors.
+A session is one TCP connection, port 179. Sessions between networks are external BGP. Over internal BGP, the routers of one network agree on where traffic leaves it. They don't pass routes received that way on to each other, so every pair needs a session, unless a few act as reflectors.
 
-- **OPEN** gives each side's AS number, hold time and abilities, such as roles.
+- **OPEN** gives each side's network number (AS number), hold time and capabilities, such as roles.
 - **UPDATE** announces a route, in place of any earlier one for the prefix, or withdraws prefixes.
-- **KEEPALIVE** shows that a quiet neighbour is still there.
-- **NOTIFICATION** names an error and closes the session.
+- **KEEPALIVE** shows that a neighbour without updates is still running.
+- **NOTIFICATION** reports an error and closes the session.
 
-If a neighbour says nothing for the hold time, for which the RFC suggests 90 seconds, the session is closed and all its routes are dropped. It is a [failure detector](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election).
+If no message arrives within the hold time, for which the RFC suggests 90 seconds, the session is closed and all its routes are dropped. It is a [failure detector](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election).
 
 </details>
 
 <details>
-<summary>How this was made</summary>
+<summary>Sources of the figures and numbers</summary>
 
-**The first figure** works out the routes that eight networks settle on. Eight [GoBGP](https://github.com/osrg/gobgp/tree/v4.12.0) v4.12.0 routers ended on the same routes for all 24 choices. The policy was run there too, as printed and with each mistake named above ([run_offers.py](/systems/networks/3-network/bgp-experiments/run_offers.py), [results](/systems/networks/3-network/bgp-experiments/results/offers.json)).
+**The first figure** calculates the routes on which eight networks settle. Eight [GoBGP](https://github.com/osrg/gobgp/tree/v4.12.0) v4.12.0 routers ended on the same routes for all 24 choices. The policy was also run there, with and without each mistake above ([run_offers.py](/systems/networks/3-network/bgp-experiments/run_offers.py), [results](/systems/networks/3-network/bgp-experiments/results/offers.json)). The files call network N `you`.
 
-**The second figure and the table** are a simulation, in which a message takes 5 to 25 ms and the shortest route wins. It is checked against [a second one in Python](/systems/networks/3-network/bgp-experiments/bgpsim.py). Its wait is exactly 30 seconds. The RFC shortens each at random by up to a quarter.
+**The second figure and the table** are a simulation, in which a message takes 5 to 25 ms and the shortest route is chosen. It is checked against [a second one in Python](/systems/networks/3-network/bgp-experiments/bgpsim.py). Its interval is exactly 30 seconds, while the RFC shortens each at random by up to a quarter.
 
-**On GoBGP** ([run_gobgp.py](/systems/networks/3-network/bgp-experiments/run_gobgp.py), [summary](/systems/networks/3-network/bgp-experiments/gobgp_summary.json)) the four networks needed 35 messages, and 4 with the rule. Eight in a made-up hierarchy needed 47, and 24.5 with the rule. These are medians of ten runs on one machine.
+**On GoBGP** ([run_gobgp.py](/systems/networks/3-network/bgp-experiments/run_gobgp.py), [summary](/systems/networks/3-network/bgp-experiments/gobgp_summary.json)) the four networks needed 35 messages, and 4 with the rule. Eight in a made-up hierarchy needed 47, and 24.5 with the rule. All four are medians of ten runs on one machine.
 
 **The ring** was checked for two to eight networks by trying every choice ([ring.py](/systems/networks/3-network/bgp-experiments/ring.py)). An even ring has two stable outcomes, though routers needn't reach one, and an odd ring has none. For policies in general, deciding whether any stable outcome exists is [NP-complete](https://www.cs.princeton.edu/courses/archive/fall14/cos561/papers/SPP02.pdf).
 

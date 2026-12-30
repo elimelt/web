@@ -57,7 +57,7 @@ test("the rule: exactly the told neighbours it forbids bring traffic no customer
       assert.ok(o.enters[n] > 0, `${n} takes the offer`);
       const paid = relation("you", n) === "customer" || relation("you", source) === "customer";
       assert.equal(paid, mayTell(relation("you", source), relation("you", n)!));
-      assert.equal(money(n, source).includes("nobody pays you"), !paid);
+      assert.equal(money(n, source).includes("no customer pays N"), !paid);
     }
     assert.equal(o.through - o.paidFor, told.filter((n) => !right(source).includes(n)).reduce((s, n) => s + o.enters[n], 0));
   }

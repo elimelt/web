@@ -79,5 +79,5 @@ export function render(): string {
 <fieldset class="rm-rule"><legend>Split horizon</legend>${rules}</fieldset></section>
 <section aria-label="Link state: OSPF"><h3>Link state (OSPF) <small>one step is one link crossed</small></h3>${slot("p", "flood-say", "rm-say", ' aria-live="polite"')}${slot("div", "flood-map", "rm-map")}${slot("div", "flood-history", "rm-history")}</section>
 </div>
-<p class="rm-key"><span><b class="rm-ok">4</b> its packets arrive</span> <span><b class="rm-loop">4</b> its packets go in circles</span> <span><b class="rm-dead">4</b> its packets reach a router with no route</span> <span><b>–</b> knows no route</span></p>`;
+<p class="rm-key"><span><b class="rm-ok">4</b> its packets arrive</span> <span><b class="rm-loop">4</b> its packets loop</span> <span><b class="rm-dead">4</b> its packets reach a router without a route</span> <span><b>–</b> no route</span></p>`;
 }

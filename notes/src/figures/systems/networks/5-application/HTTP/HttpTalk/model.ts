@@ -270,8 +270,8 @@ export function ana(s: State): void {
   const now = s.cafe.pages.get("/menu")?.text;
   const next = ANA[(ANA.indexOf(now ?? "") + 1) % ANA.length];
   s.cafe.put("/menu", next, "Ana");
-  s.past.push({ said: `Ana: ${next.trim().replace("\n", ", ")}` });
-  s.note = "Ana replaced /menu. Nobody tells you.";
+  s.past.push({ said: `Other client: ${next.trim().replace("\n", ", ")}` });
+  s.note = "Another client replaced /menu. This client is not notified.";
 }
 
 /** Keeps Content-Length right while the body is edited, unless the reader has made it wrong on purpose. */

@@ -11,10 +11,10 @@ export interface State {
 export const START: State = { order: "mixed", lost: 7 };
 
 const TITLES: Record<Lines, string> = {
-  tcp: "HTTP/2 over TCP <span>keeps one line</span>",
-  quic: "HTTP/3 over QUIC <span>keeps six</span>",
+  tcp: "HTTP/2 over TCP <span>one ordered line</span>",
+  quic: "HTTP/3 over QUIC <span>one ordered line per response</span>",
 };
-const SAYS: Record<Fate, string> = { used: "with the browser", held: "arrived, waiting", lost: "lost", coming: "still on its way" };
+const SAYS: Record<Fate, string> = { used: "delivered", held: "arrived, waiting", lost: "lost", coming: "on its way" };
 
 export const label = (s: State, i: number): string => `${name(wire(s.order)[i])}, packet ${i + 1} of ${RESPONSES * EACH} sent`;
 
@@ -62,7 +62,7 @@ const panel = (lines: Lines, s: State): string => `<div class="lp-panel lp-${lin
 </div>`;
 
 export function render(s: State = START): string {
-  return `<div class="lp-top"><span class="lp-key"><i class="lp-used"></i>with the browser</span><span class="lp-key"><i class="lp-held"></i>arrived, waiting</span><span class="lp-key"><i class="lp-lost"></i>lost</span><span class="lp-key"><i class="lp-coming"></i>on its way</span></div>
+  return `<div class="lp-top"><span class="lp-key"><i class="lp-used"></i>delivered</span><span class="lp-key"><i class="lp-held"></i>arrived, waiting</span><span class="lp-key"><i class="lp-lost"></i>lost</span><span class="lp-key"><i class="lp-coming"></i>on its way</span></div>
 ${panel("tcp", s)}
 ${panel("quic", s)}
 <div class="lp-foot" role="group" aria-label="Order the server sends in"><span>The server sends the responses</span> <button type="button" name="mixed" aria-pressed="${s.order === "mixed"}" disabled>mixed together</button> <button type="button" name="turn" aria-pressed="${s.order === "turn"}" disabled>one at a time</button></div>

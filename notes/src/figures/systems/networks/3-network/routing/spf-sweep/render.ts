@@ -8,7 +8,7 @@ export interface State {
   /** Routers made final. */
   k: number;
 }
-export const OPENING: State = { source: 2, k: 9 };
+export const OPENING: State = { source: 2, k: 10 };
 /** The right end of the axis: more than any cost from any city, ever. */
 const MAX = 520;
 const pc = (cost: number): string => `${((100 * cost) / MAX).toFixed(2)}%`;
@@ -46,7 +46,7 @@ function rows(steps: Step[], k: number): string {
       if (e) {
         const how = e.first === null ? "" : ` <span>${e.first === v ? "direct" : `via ${NAMES[e.first]}`}</span>`;
         const left = e.cost > MAX * 0.55;
-        // On the right it starts after the dearer way, if that is drawn.
+        // On the right it starts after the higher cost, if that is drawn.
         const from = moved ? moved.old! : e.cost;
         const ghost = moved ? `<s style="left:${pc(e.cost)};width:${pc(moved.old! - e.cost)}"></s><u style="left:${pc(moved.old!)}"></u>` : "";
         mark = `<em style="${left ? `right:${pc(MAX - e.cost)}` : `left:${pc(from)}`}"><b>${e.cost}</b>${how}</em>${ghost}<i style="left:${pc(e.cost)}"></i>`;
@@ -67,8 +67,8 @@ export function readout(step: Step): string {
     return o.cost < o.old ? `improves ${NAMES[o.to]} from ${o.old} to ${sum}` : `offers ${NAMES[o.to]} ${sum}, no better than ${o.old}`;
   });
   const lead = final.length === 1 ? `Start: ${name}` : `${name} is final at ${cost}`;
-  if (final.length === NAMES.length) return `${lead}. That was the last one.`;
-  return told.length ? `${lead}. It ${told.join(", and ")}.` : `${lead}. It leads nowhere new.`;
+  if (final.length === NAMES.length) return `${lead}. All routers are final.`;
+  return told.length ? `${lead}. It ${told.join(", and ")}.` : `${lead}. It has no links to open routers.`;
 }
 
 export function views({ source, k }: State): Record<string, string> {
@@ -81,5 +81,5 @@ export function render(): string {
   const cities = NAMES.map((n, i) => `<option value="${i}"${i === OPENING.source ? " selected" : ""}>${n}</option>`).join("");
   return `<div class="rs-bar"><button type="button" name="back" disabled aria-label="One router back">‹</button><button type="button" name="on" disabled>Next router ›</button><label>from <select name="source" disabled>${cities}</select></label></div>
 <p class="rs-say" data-part="say" aria-live="polite">${v.say}</p>
-<div class="rs-pair"><div class="rs-map" data-part="map">${v.map}</div><div class="rs-axis"><ol class="rs-rows" data-part="rows">${v.rows}</ol><p class="rs-key"><span><i class="rs-dot"></i> final</span> <span><i></i> open, best way so far</span> <span><i class="rs-line"></i> cost reached</span> <span><i class="rs-was"></i> a dearer way it replaces</span></p></div></div>`;
+<div class="rs-pair"><div class="rs-map" data-part="map">${v.map}</div><div class="rs-axis"><ol class="rs-rows" data-part="rows">${v.rows}</ol><p class="rs-key"><span><i class="rs-dot"></i> final</span> <span><i></i> open, best path so far</span> <span><i class="rs-line"></i> cost reached</span> <span><i class="rs-was"></i> higher cost it replaces</span></p></div></div>`;
 }

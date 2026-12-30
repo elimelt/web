@@ -62,10 +62,10 @@ test("a search by halves finds the silent path's size in seven probes", () => {
   assert.match(bracketText(known), /takes 1,240 bytes, and not 1,260/);
 });
 
-test("the opening markup already shows a probe that died at router 3", () => {
+test("the opening markup already shows a whole trace", () => {
   const html = render();
-  assert.match(html, /Time exceeded<\/b> from 10\.0\.23\.3/);
-  assert.doesNotMatch(html, /10\.0\.12\.2|10\.0\.1\.254/);
+  for (const name of ["10.0.1.254", "10.0.12.2", "10.0.23.3"]) assert.ok(html.includes(`<span>${name}</span> Time exceeded`), name);
+  assert.match(html, /Port unreachable<\/b> from 10\.0\.3\.1/);
   assert.match(saidHtml(send({ kind: "udp", ttl: 3, size: 1500, df: false, quiet: false })), /1,396-byte piece/);
 });
 

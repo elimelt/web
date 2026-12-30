@@ -2,8 +2,8 @@
 // by either end, or moved with the arrow keys.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
-import { HOUR, OPENING, RANGE, STEP, drag, hours, parse, play, type State } from "./model.ts";
-import { bestText, stairsHtml, verdictHtml } from "./render.ts";
+import { HOUR, OPENING, RANGE, STEP, drag, hours, parse, type State } from "./model.ts";
+import { stairsHtml, verdictHtml } from "./render.ts";
 
 type Part = "from" | "to" | "all";
 
@@ -13,7 +13,6 @@ define("dhcp-lease", (root) => {
   const second = part<HTMLInputElement>(root, "second");
   const handles = [...root.querySelectorAll<HTMLButtonElement>("[data-drag]")];
   let s: State = OPENING;
-  let best: number | null = null;
 
   const draw = eachFrame(() => {
     band.style.left = `${(100 * s.from) / RANGE}%`;
@@ -22,8 +21,6 @@ define("dhcp-lease", (root) => {
     part(root, "stairs").innerHTML = stairsHtml(s);
     part(root, "said").innerHTML = verdictHtml(s);
     second.checked = s.second;
-    if (play(s).gaps.length) best = Math.min(best ?? Infinity, s.to - s.from);
-    part(root, "best").textContent = bestText(best);
     for (const h of handles) {
       h.setAttribute("aria-valuenow", String((h.dataset.drag === "to" ? s.to : s.from) / HOUR));
       h.setAttribute("aria-valuetext", `down from ${hours(s.from)} to ${hours(s.to)}`);

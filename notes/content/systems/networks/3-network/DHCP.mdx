@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Take a DHCP server away for a few hours and see who loses their address, and when. Then choose a lease length, and list the servers that answer on your own network."
+description: "How a host gets an address by DHCP, how it renews the lease, and which server outages cost it the address. Also covers lease lengths, unauthorized servers and relays."
 sources:
   - title: "RFC 2131: Dynamic Host Configuration Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc2131
@@ -25,84 +25,96 @@ sources:
     type: code
 ---
 
-A laptop joins a network and sends its first packet. It has no address of its own to put in the source field, and it doesn't know whom to ask for one. So the packet goes from 0.0.0.0, which means nobody yet, to 255.255.255.255, which means everybody on this link.
+The Dynamic Host Configuration Protocol ([RFC 2131](https://datatracker.ietf.org/doc/html/rfc2131)) assigns a host an IP address for a limited time, the lease. The host first asks for an extension when half of the lease has passed. With a lease of 24 hours, it therefore keeps its address through any server outage shorter than 12 hours.
 
-Three packets later it can use the Internet:
+<span id="why-it-takes-four"></span>
+
+## Getting an address
+
+A client without an address sends its first packet from 0.0.0.0, which stands for no address, to 255.255.255.255, the broadcast address of the link. This exchange was recorded between two Linux hosts, a laptop and a server:
 
 <DhcpExchange />
 
-This is the Dynamic Host Configuration Protocol ([RFC 2131](https://datatracker.ietf.org/doc/html/rfc2131)), recorded between two Linux hosts. It runs over [UDP](/systems/networks/4-transport/UDP), with the server on port 67 and the client on port 68. The mask tells the laptop [who is on its own link](/systems/networks/3-network/internetworking), the router takes everything that isn't, and the [DNS server](/systems/networks/5-application/DNS) turns names into addresses.
+DHCP runs over [UDP](/systems/networks/4-transport/UDP), with the server on port 67 and the client on port 68. The mask in the Ack tells the laptop [which addresses are on its own link](/systems/networks/3-network/internetworking). Packets for all others go to the router, and the [DNS server](/systems/networks/5-application/DNS) turns names into addresses.
 
-The address is only rented, for 86,400 seconds, which is a day, and the laptop has to ask for more time before the lease runs out.
+Every server on the link receives the Discover and may make an offer. The Request names the chosen server, and is broadcast so that the others can offer their addresses to other clients. Only the chosen server records the lease and sends an Ack.
 
-## Why it takes four
+If every server answered the Discover with a finished lease, each would reserve an address for the whole lease, and the laptop would use only one. With a single server, two messages are enough: under [rapid commit](https://datatracker.ietf.org/doc/html/rfc4039), an Ack answers the Discover.<Side>Both sides have to support it. It was turned off for the recording.</Side>
 
-A Discover reaches every server on the link, and each of them may make an offer. The laptop picks one and names it in the Request. It broadcasts that too, although it now knows whom to ask, so that the others hear it and can offer their address to somebody else. Only the chosen one writes the lease down and sends an Ack.
+The Offer is addressed to 192.168.1.65, which no machine has yet, so an [ARP](/systems/networks/3-network/ARP) request for it would get no answer. The server instead takes the laptop's hardware address from the Discover.<Side>A client that can't receive such a packet sets a flag in the Discover, and the answers are broadcast.</Side>
 
-If every server answered the Discover with a finished lease, each would set an address aside for a day and the laptop would use only one. With a single server, two messages are enough: under [rapid commit](https://datatracker.ietf.org/doc/html/rfc4039), an Ack answers the Discover.<Side>Both sides have to support it. systemd's do, but it was turned off for the recording.</Side>
+<span id="take-the-server-away"></span>
 
-One of the four looks impossible. The Offer is addressed to 192.168.1.65, which no machine has yet. If the server asked for it with [ARP](/systems/networks/3-network/ARP), nobody would answer. It doesn't ask: the Discover carried the laptop's hardware address, and the server writes that on the frame itself.<Side>A client that can't receive such a packet sets a flag in the Discover, and the answers are broadcast.</Side>
+## Renewing a lease during an outage
 
-## Take the server away
-
-A laptop with a lease of 24 hours needs nothing from its server until it wants more time. So how long can the server be gone? Drag the outage, or pull at its ends, and find the shortest one that costs the laptop its address.
+The figure shows a laptop with a lease of 24 hours and an outage of its server. As drawn, two Requests go unanswered and the third renews the lease. Drag the outage or either of its ends to change it.
 
 <DhcpLease id="lease" />
 
-### 50%: ask the server that granted it
+<span id="50-ask-the-server-that-granted-it"></span>
 
-At half the lease, the laptop sends its server a new Request, by unicast and from its own address. That leaves the other half for finding an answer. If none comes, the RFC has it wait for half of the time left until the next mark, then for half of what is left then, but never for less than a minute. In a long outage, <Try on="lease" do="10-30">the Requests crowd together</Try>.
+### 50%: renewal with the same server
 
-An outage takes the address away only if it covers all of these tries, from the first one to the end of the lease. The shortest that does lasts <Try on="lease" do="12-24">12 hours</Try>, half the lease.<Side>Less 24 seconds, strictly: the last try comes that long before the end.</Side> If it starts any later, the first Request gets through and the laptop has a new 24 hours. If it is <Try on="lease" do="1-11">over before the half</Try>, nobody notices.
+At half the lease, the laptop sends its server a new Request, by unicast and from its own address. If no answer comes, it waits for half of the time left until the next mark (87.5%, then 100%) and tries again, but never waits less than a minute. In a long outage, <Try on="lease" do="10-30">the Requests get closer together</Try> before each mark.
 
-Half and seven eighths are defaults. A server can send others along with the lease, and the time left after the first is then the outage a laptop can survive.
+The laptop loses its address only if the outage covers every attempt until the lease ends. The shortest such outage lasts <Try on="lease" do="12-24">12 hours</Try>, half the lease.<Side>Strictly, 24 seconds less, because the last attempt comes that long before the end.</Side> If it starts later, the first Request is answered. An outage that <Try on="lease" do="1-11">ends before half the lease</Try> has no effect on the laptop.
 
-### 87.5%: ask anybody
+The server can replace the defaults of half and seven eighths. The outage that a laptop can survive is then the time left after its first attempt.
 
-By seven eighths of the lease, the laptop has been asking the same server for nine hours. Now it broadcasts, so that any server in charge of this address can extend the lease. With <Try on="lease" do="10-30 second">a second server</Try> that may do so, no outage of the first one costs the laptop its address.
+<span id="875-ask-anybody"></span>
 
-For this to be safe, the two have to share their records. A second server without them may extend the lease, but it may just as well offer the address to somebody else.
+### 87.5%: rebinding with any server
 
-### 100%: stop
+At seven eighths of the lease, the laptop broadcasts its Request, so that any server in charge of this address can extend the lease. With <Try on="lease" do="10-30 second">a second server</Try>, the laptop keeps its address through any outage of the first.
 
-If nobody has answered, the laptop [must stop using the address](https://datatracker.ietf.org/doc/html/rfc2131#section-4.4.5) at once, even though it still works. By the server's records the address is free again, and may go to the next machine that asks. The laptop can't find out whether it has, and two machines with one address take each other's packets.
+The two servers have to share their records. Otherwise the second may offer the address to another client.
 
-Stopping costs the laptop its open connections. They stall, and survive only if it soon gets the same address back.
+<span id="100-stop"></span>
 
-The laptop has to stop before the server counts the lease as over, but it can't see the server's clock. So the RFC has it count the 24 hours from the moment it sent the Request, which was before the server granted anything. If the two clocks run equally fast, the laptop stops first.<Side>systemd 255 counts from the arrival of the Ack, and so stops a moment after the server.</Side> A [lease on a file or a lock](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election#two-leaders-at-once) is made safe in the same way.
+### 100%: expiry
+
+If no server has answered, the laptop [must stop using the address](https://datatracker.ietf.org/doc/html/rfc2131#section-4.4.5) at once. The server now counts the address as free and may give it to another client, which the laptop can't detect. Two machines with one address would receive each other's packets.
+
+Open connections stall, and survive only if the laptop soon gets the same address back.
+
+The laptop has to stop before the server counts the lease as over, but it can't read the server's clock. The RFC therefore counts the laptop's 24 hours from the moment it sends the Request, which is before the server grants the lease. If the two clocks run equally fast, the laptop stops first.<Side>systemd 255 counts from the arrival of the Ack, and so stops a moment after the server.</Side> A [lease on a file or a lock](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election#two-leaders-at-once) is made safe in the same way.
 
 <details>
 <summary>The same outages on a real client</summary>
 
-The client in systemd 255 sent every Request within a second of the time the figure calculates. Here the leases last 10 minutes, the server is killed after 20 seconds, and times are in seconds since the first Request:
+The client in systemd 255 sent every Request within a second of the time that the figure calculates. In these runs, leases last 10 minutes and the server is stopped after 20 seconds. Times are in seconds since the first Request.
 
-| Server is back at | Requests without an answer | Then |
+| Server is back at | Requests without an answer | Result |
 | --- | --- | --- |
 | 570 | 300, 413, 473, 525 | The Request at 585 extends the lease, 15 seconds before its end. |
 | 700 | 300, 412, 472, 525, 585 | The client removes the address at 600, and a Discover at 726 gets it back. |
-| 640, with a second server up from 20 | 300, 413, 473 | The second server knows nothing of the lease, and extends it at the first broadcast, at 525. |
+| 640, with a second server up from 20 | 300, 413, 473 | The second server has no record of the lease, and extends it at the first broadcast, at 525. |
 
 [lab.py](DHCP-experiments/lab.py) runs it in network namespaces, and the [messages](DHCP-experiments/runs.json) are beside it.
 
 </details>
 
-## Friday, 18:00, and the server dies
+<span id="friday-1800-and-the-server-dies"></span>
 
-An office has leases of 24 hours. Its server dies on Friday evening. When does the first machine drop off the network, and when the last?
+## Example: an outage in an office
+
+Suppose an office has leases of 24 hours, and its server fails on a Friday at 18:00. No machine that is on loses its address in the first twelve hours.
 
 <DhcpOffice />
 
-For twelve hours, no machine loses its address. Those that are always on renewed at different times, so each has at least half a lease left, and they go one by one until 18:00 on Saturday. Those switched on at nine first ask for more time at 21:00, get no answer, and drop off together at nine the next morning.
+Machines that are always on renewed at different times before the failure, and each has at least half a lease left. They lose their addresses one by one between 06:00 and 18:00 on Saturday. Machines switched on at nine on Friday first try to renew at 21:00, and all lose their addresses at nine the next morning.
 
-If the server is back by six on Saturday, none of them has noticed. Only a visitor who opened a laptop on Friday evening has, because a machine without a lease gets no address. A laptop that wakes with time left on its lease asks for its old address by broadcast, and if nobody answers, the RFC lets it carry on until the lease ends.
+A machine without a lease, such as a visitor's laptop, gets no address during the outage. A laptop that wakes with time left on its lease asks for its old address by broadcast. If no server answers, the RFC lets it use the address until the lease ends.
 
-## How long to rent for
+<span id="how-long-to-rent-for"></span>
 
-A longer lease outlasts a longer outage. To see what it costs, take a café with 253 addresses, where 30 guests an hour come in for ten hours a day and stay for 40 minutes each.
+## Choosing the lease length
 
-Guests leave without telling the server, and their addresses stay taken until the lease runs out.<Side>There is a Release message, but a phone already out of the door can't send one, and the protocol [doesn't count on it](https://datatracker.ietf.org/doc/html/rfc2131#section-4.4.6).</Side> With leases of 30 minutes, a phone renews at 15 and at 30, leaves at 40, and holds its address until 60. So the 20 guests in the room take 30 addresses.
+A longer lease covers a longer outage, but also reserves the address for longer after the client has left. Suppose a café has 253 addresses and is open for ten hours a day, with 30 guests arriving per hour and staying for 40 minutes each.
 
-| Lease | Every lease survives an outage shorter than | Addresses the café needs |
+Guests leave without notifying the server, so their addresses stay taken until the lease runs out.<Side>A phone that is out of range can't send the Release message, and the protocol [doesn't rely on it](https://datatracker.ietf.org/doc/html/rfc2131#section-4.4.6).</Side> With leases of 30 minutes, a phone renews after 15 and 30 minutes, leaves after 40, and holds its address until 60. With 30 arrivals an hour, that takes 30 addresses.
+
+| Lease | Every lease outlasts an outage shorter than | Addresses the café needs |
 | --- | --- | --- |
 | 30&nbsp;minutes | 15 minutes | 30 |
 | 1 hour | 30 minutes | 45 |
@@ -110,19 +122,21 @@ Guests leave without telling the server, and their addresses stay taken until th
 | 24 hours | 12 hours | 300 |
 | 8 days | 4 days | 2,400 |
 
-With leases of a day, the café runs out in the ninth hour, when nearly all its addresses are rented to people who have left. It gets little in return: in an outage new guests have no address anyway, and the others soon leave. An hour or two is plenty.
+With leases of a day, the café runs out of addresses in the ninth hour, when nearly all of them are held for guests who have left. Long leases have little benefit here, because in an outage new guests get no address anyway, and the others soon leave. An hour or two is enough.
 
-In an office, the same machines come back every day and take one address each, so days or weeks are fine. The price is that a machine learns of a new DNS server only when it next asks.
+In an office, the same machines return every day and take one address each, so leases of days or weeks work. The drawback is that a machine receives the address of a new DNS server only when it next renews.
 
-## Who else is answering
+<span id="who-else-is-answering"></span>
 
-Nothing in an Offer proves that the sender is the server you meant. Any machine on the link can answer, and whoever is believed chooses the laptop's router and DNS server. That may be an attacker, or a home router plugged into the office wall the wrong way round.<Side>With DHCP snooping, a switch is told which port the real server is on, and drops Offers from any other.</Side>
+## Unauthorized servers
 
-To see who answers on your own network, send a Discover and list the Offers. This builds the packet:
+Any machine on the link can answer a Discover, and an Offer contains no proof of its sender. The machine whose offer is accepted determines the laptop's router and DNS server. It may be an attacker's, or a home router plugged into the office network by the wrong port.<Side>With DHCP snooping, a switch is configured with the real server's port and drops Offers from any other.</Side>
+
+To list the servers that answer on a network, send a Discover and print the Offers. This code builds the packet:
 
 <Listing id="code" file="DHCP-experiments/whoserves.py" lines="7-23" name="from whoserves.py, tested against two real servers" />
 
-<Try on="code" do="15-21">The header</Try> is nearly all zeros, fields left over from an older protocol. What makes it a Discover are <Try on="code" do="7-12">the options</Try>, each a code, a length and a value. [The rest of the program](DHCP-experiments/whoserves.py) broadcasts it and prints the Offers that arrive in three seconds:
+<Try on="code" do="15-21">The header</Try> consists mostly of zeros, in fields kept from an older protocol. <Try on="code" do="7-12">The options</Try>, each a code, a length and a value, make it a Discover. [The rest of the program](DHCP-experiments/whoserves.py) broadcasts it and prints the Offers that arrive in three seconds:
 
 ```text
 $ sudo python3 whoserves.py eth0
@@ -132,12 +146,14 @@ $ sudo python3 whoserves.py eth0
     router 192.168.1.1, DNS 192.168.1.1
 ```
 
-The real server here is 192.168.1.1. The other names itself as the router, so whoever takes its offer sends it everything that leaves the link. An empty list proves little, because a server that has run out of addresses may say nothing.
+The real server is 192.168.1.1. The other names itself as the router, so a client that accepts its offer sends it all packets that leave the link. An empty list doesn't show that there is no server, because one that has run out of addresses may not answer.
 
-Both offer the same address, because neither knows what the other gives out. As a last check, the RFC wants the server to ping an address before offering it, and the laptop to ask for it with ARP and turn it down if another machine answers. systemd's client does that [only if told to](https://github.com/systemd/systemd/blob/v255/man/systemd.network.xml).
+Both servers offer the same address, because neither has the other's records. To avoid duplicates, the RFC has the server ping an address before offering it, and the client decline it if another machine answers an ARP request for it. systemd's client makes this check [only if configured to](https://github.com/systemd/systemd/blob/v255/man/systemd.network.xml).
 
-## One server for many networks
+<span id="one-server-for-many-networks"></span>
 
-A broadcast stops at the router, and nobody wants to run a server on every link. So the router can act as a relay: it picks up the broadcast, writes its own address on that link into the message, and sends it to a server elsewhere. That address, say 10.0.5.1, tells the server which addresses it may offer, and where to send the answer.
+## Relays
 
-Once the laptop has an address, it writes to the server directly, past the relay. Suppose leases last 24 hours, and a firewall lets the relay reach the server, but not the laptops. A new laptop gets its address without trouble. Twelve hours later its Requests start to go unanswered, until at 21 hours it broadcasts one, and the relay carries it. No laptop loses its address, so nobody notices that they have three hours to spare instead of twelve.
+Routers don't forward broadcasts, so every link would need its own server. Instead, the router can act as a relay. It writes its own address on that link into the message and sends it to a server elsewhere. That address, say 10.0.5.1, determines which addresses the server may offer and where it sends the answer.
+
+A laptop that has an address sends its renewals to the server directly, bypassing the relay. Suppose leases last 24 hours, and a firewall lets the relay reach the server but blocks the laptops. A laptop's Requests then go unanswered from 12 hours on, until it broadcasts one at 21 hours and the relay forwards it. No laptop loses its address, but each can now survive an outage of only three hours.

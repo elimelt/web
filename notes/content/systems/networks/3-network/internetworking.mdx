@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Write a route that takes an address away from a real 2014 network, see how a router finds the narrowest route a hundred million times a second, and cut a datagram to fit a link.
+description: "How IP connects networks of different kinds: the IPv4 header, prefixes and longest-prefix match, the YouTube hijack of 2008, route lookup with a binary trie and with DIR-24-8, and fragmentation."
 sources:
   - title: "RFC 791: Internet Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc791
@@ -56,57 +56,61 @@ sources:
     type: textbook
 ---
 
-A packet for a distant server may cross Wi-Fi, fiber and a phone network, each run by a different company. All they need to agree on is the packet's first 20 bytes, the IP header. The rest falls to the routers in between, which choose the next link for each packet and make it fit.
+The networks that a packet crosses, such as Wi-Fi, fiber and a phone network, have to agree only on the IP header, the packet's first 20 bytes. Routers use it to choose the next link for each packet and to cut packets that are too long for that link.
 
-A router normally changes two of the header's thirteen fields:
+A router normally changes two of the header's thirteen fields, the time to live (TTL) and the checksum:
 
 <HeaderMap />
 
-The time to live (TTL) drops by one at every router, so a packet caught in a loop is thrown away in the end.<Side>The router that takes it to 0 tells the sender with an [ICMP message](/systems/networks/3-network/icmp), which is how traceroute finds routers.</Side> The checksum is computed [over the header](/systems/networks/2-direct-links/errors), TTL included, so it changes too.
+The TTL drops by one at every router, and a packet whose TTL reaches 0 is discarded, which removes packets caught in a loop.<Side>The router reports this to the sender in an [ICMP message](/systems/networks/3-network/icmp), by which `traceroute` finds routers.</Side> The checksum [covers the header](/systems/networks/2-direct-links/errors), so it changes with the TTL.
 
-The destination address stays as the sender wrote it.<Side>Most home routers are [an exception (NAT)](/systems/networks/3-network/networking-services#your-home-router-remembers-too): they put their own address in place of yours on the way out, and yours back into the replies.</Side> Each router looks it up in [a table of its own](/systems/networks/3-network/routing), which names the next link.
+The destination address normally stays the same along the path.<Side>Most home routers are [an exception (NAT)](/systems/networks/3-network/networking-services#connection-state-in-nat-routers): they replace the sender's address with their own on the way out, and reverse this in the replies.</Side> Each router looks up the next link for it in [its own routing table](/systems/networks/3-network/routing).
 
 <details>
 <summary>The other fields</summary>
 
-| Field | What it says |
+| Field | Content |
 | --- | :--- |
 | IHL | Header length in units of 4 bytes, at least 5 |
-| DSCP | Class of service the sender asks for |
+| DSCP | Class of service that the sender requests |
 | ECN | Lets a congested router mark a packet instead of dropping it |
 | Total length | Header and payload in bytes, at most 65,535 |
-| Identification, flags, offset | Used when a packet is [cut into pieces](#fragmentation) |
-| Protocol | Who reads the payload: 6 is TCP, 17 is UDP |
+| Identification, flags, offset | Used in [fragmentation](#fragmentation) |
+| Protocol | Protocol of the payload: 6 is TCP, 17 is UDP |
 
 </details>
 
 <span id="ip-prefixes"></span>
 
-## A route is a stretch of a line
+<span id="a-route-is-a-stretch-of-a-line"></span>
 
-An address is one 32-bit number, with dots between its bytes for reading. A table with a row for each would have 4 billion rows. But numbers lie on a line, and one route covers a whole stretch of it.
+## Prefixes and longest-prefix match
 
-The route `145.128.0.0/16` holds the 65,536 addresses that start with the same 16 bits as 145.128.0.0. A /$L$ holds $2^{32-L}$. An office that needs 2,000 addresses gets a /21, with 2,048. This scheme is called [CIDR](https://datatracker.ietf.org/doc/html/rfc4632).
+An IPv4 address is a 32-bit number, written as four bytes separated by dots. A table with a row for each would have 4 billion rows, so a route covers a *prefix*, all the addresses that start with the same bits.
 
-Each extra bit cuts a stretch in half: a /16 consists of two /17s. Every stretch comes from halving the whole line, so two of them never partly overlap: one lies inside the other, or they are apart.
+The route `145.128.0.0/16` holds the 65,536 addresses that start with the same 16 bits as 145.128.0.0. A /$L$ holds $2^{32-L}$, so an office that needs 2,000 addresses gets a /21. This scheme is called [CIDR](https://datatracker.ietf.org/doc/html/rfc4632).
 
-The routes that contain an address therefore form a nest, and [the narrowest one is used](https://datatracker.ietf.org/doc/html/rfc1812#section-2.2.5.2). The rule is called **longest prefix match**, because a narrower stretch fixes more of the leading bits.<Side>IPv6 follows the same rule with 128-bit addresses.</Side>
+On a line of all addresses, a prefix is an interval, and each extra bit halves it. Of two different prefixes, therefore, either one contains the other or they are disjoint.
+
+If several routes contain an address, [the narrowest one is used](https://datatracker.ietf.org/doc/html/rfc1812#section-2.2.5.2), which has the longest prefix. This rule is called **longest-prefix match**.<Side>IPv6 follows the same rule with 128-bit addresses.</Side>
 
 <details>
-<summary>Stretches with a fixed purpose</summary>
+<summary>Address ranges with a fixed purpose</summary>
 
-| Stretch | Purpose |
+| Range | Purpose |
 | --- | :--- |
 | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | [Private networks](https://datatracker.ietf.org/doc/html/rfc1918), not routed on the Internet |
 | `127.0.0.0/8` | This machine |
-| `169.254.0.0/16` | One link only, for hosts that got no address |
+| `169.254.0.0/16` | One link only, for hosts that were given no address |
 | `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` | [Examples in documents](https://datatracker.ietf.org/doc/html/rfc5737) |
 
 </details>
 
-## Your laptop has a table too
+<span id="your-laptop-has-a-table-too"></span>
 
-Two of its routes usually matter. On a Linux host with the address 128.13.42.7 (output shortened):
+## The routing table of a host
+
+Two routes usually matter in a host's table, the one for its own link and the default route. On a Linux host with the address 128.13.42.7 (output shortened):
 
 ```text
 $ ip route
@@ -118,85 +122,103 @@ $ ip route get 198.51.100.9
 198.51.100.9 via 128.13.42.1 dev eth0
 ```
 
-`default` is `0.0.0.0/0`, the whole line. Both routes contain the first address, and the /24 is narrower. It has no `via`, which means that the other machine is on the same link. The host sends to it directly, after [asking for its link address](/systems/networks/3-network/arp).
+`default` is `0.0.0.0/0`, which contains every address. Both routes contain 128.13.42.200, and the narrower /24 is used. It has no `via`, because the destination is on the same link. The host sends to it directly, after [asking for its link address](/systems/networks/3-network/arp).
 
-The second address is only in the default route. That packet goes to the router at 128.13.42.1, still addressed to 198.51.100.9. Where no route contains an address, a host refuses to send, and a router drops the packet and tells the sender.
+Only the default route contains 198.51.100.9. The packet goes to the router at 128.13.42.1, still addressed to 198.51.100.9.
 
-## Take an address
+If no route contains an address, a host does not send the packet. A router drops it and reports this to the sender.
 
-These are the routes inside 145.0.0.0/8 in a real Internet table of 13 May 2014, plus a default route that we added. The <Key c="orange">orange</Key> one is yours. It contains 145.128.14.9, but packets for that address go to another network, number AS59524. Change your route until you get them.
+<span id="take-an-address"></span>
+
+## Route hijacking with a narrower prefix
+
+The figure shows the routes inside 145.0.0.0/8 in an Internet table of 13 May 2014, with two routes added: a default route and 145.128.14.0/24, in <Key c="orange">orange</Key>. The /24 contains 145.128.14.9, but packets for that address go to network AS59524, whose route is a /27.
 
 <AddressLines id="line" />
 
-A <Try on="line" do="145.128.14.9 145.128.14.0/28">/28</Try> is enough, because the route to beat is a /27. The rule never asks whether you were allowed to announce it, so that has to be checked before a route enters the table.
+If the orange route is <Try on="line" do="145.128.14.9 145.128.14.0/28">a /28</Try>, it gets the packets. Longest-prefix match does not check who may announce a prefix. That has to happen before a route enters the table.
 
-On the real Internet your /28 would not get far, since networks generally [refuse routes longer than /24](https://datatracker.ietf.org/doc/html/rfc7454#section-6.1.3). YouTube met both the rule and this limit on 24 February 2008. It announced 208.65.152.0/22, [Pakistan Telecom announced](https://www.ripe.net/about-us/news/youtube-hijacking-a-ripe-ncc-ris-case-study/) 208.65.153.0/24, and routers far outside Pakistan followed the narrower route.
+On the Internet the /28 would not spread far, because networks generally [reject routes longer than /24](https://datatracker.ietf.org/doc/html/rfc7454#section-6.1.3).
 
-YouTube answered with the same /24, but that is a tie, which [BGP](/systems/networks/3-network/bgp) settles by other rules. Then it announced the two /25s inside, which win wherever they are accepted. Of the routers that report to RIPE, 105 saw the /24 and only 21 a /25.
+On 24 February 2008 YouTube announced 208.65.152.0/22, [Pakistan Telecom announced](https://www.ripe.net/about-us/news/youtube-hijacking-a-ripe-ncc-ris-case-study/) 208.65.153.0/24, and routers far outside Pakistan used the narrower route.
 
-Most narrower routes are no attack. In the 2014 table [52% of the routes](internetworking-experiments/nesting.py) lay inside another one, and three quarters of those led to the same network as the one around them. A network does this to [steer part of its traffic](https://blog.apnic.net/2026/01/08/bgp-in-2025/) onto another link.
+YouTube responded by announcing the same /24. Between equal prefixes, [BGP](/systems/networks/3-network/bgp) decides by other rules. YouTube then announced the two /25s inside, which are used wherever they are accepted. Of the routers that report to RIPE, 105 saw a route for the /24 and only 21 saw one for a /25.
 
-## Finding it 149 million times a second
+Most routes that lie inside another are not attacks. In the 2014 table [52% of the routes](internetworking-experiments/nesting.py) did, and three quarters of those led to the same network as the route around them. A network does this to [steer part of its traffic](https://blog.apnic.net/2026/01/08/bgp-in-2025/) onto another link.
 
-A 100 Gb/s link can deliver 149 million of the smallest packets a second, one every 6.7 ns. Trying the 2014 routes one by one, narrowest first, took 108,000 ns per address, and by the end of 2025 the table was [twice as long](https://blog.apnic.net/2026/01/08/bgp-in-2025/). Two faster ways:
+<span id="finding-it-149-million-times-a-second"></span>
+
+## Fast route lookup
+
+A 100 Gb/s link can deliver 149 million of the smallest packets a second, one every 6.7 ns. Trying the 2014 routes one by one, narrowest first, took 108,000 ns per address, and by the end of 2025 the table was [twice as long](https://blog.apnic.net/2026/01/08/bgp-in-2025/). The figure shows two faster methods: a binary trie and, below it, a direct lookup table.
 
 <TwoLookups />
 
-**Go down the boxes.** A lookup starts with the whole line and moves, row by row, into the half that holds the address. It remembers the last route it passed, and stops when there is no box below. This is a binary trie. It takes at most 32 steps, however many routes there are.
+### Binary trie
+
+Each box in the trie is a prefix, and the boxes below it are its halves. A lookup starts at the top, moves down into the half that holds the address, and records the last route it passed. It ends where there is no box below, after at most 32 steps.
 
 <Listing id="walk" file="internetworking-experiments/lpm.py" lines="9-16" name="lpm.py, tested against the plain rule on the full 2014 table" />
 
-**Or paint the line first.** Write every route onto it, <Try on="paint" do="22">widest first</Try>, so that narrower ones cover them. A lookup only reads what shows at the address.
+### Direct lookup table (DIR-24-8)
+
+A table with one cell per address finds a route in a single read. Routes are written into it <Try on="paint" do="22">widest first</Try>, so that narrower ones overwrite wider ones.
+
+For IPv4 this would take 4 billion cells. Since 99.3% of the 2014 routes are a /24 or wider, one cell for each /24, 17 million in all, is nearly enough. <Try on="paint" do="27-29">Where a narrower route splits a /24</Try>, its cell points to 256 more, one per address, and a lookup there reads memory twice. This design is called [DIR-24-8](https://doi.org/10.1109/INFCOM.1998.662938).
 
 <Listing id="paint" file="internetworking-experiments/lpm.py" lines="19-35" name="lpm.py" />
 
-One cell per address would make 4 billion cells. But 99.3% of the 2014 routes are a /24 or wider, so one cell for each /24, 17 million in all, is nearly enough. <Try on="paint" do="27-29">Where a narrower route splits a /24</Try>, its cell points to 256 more, one per address. A lookup reads memory once, sometimes twice. This is [DIR-24-8](https://doi.org/10.1109/INFCOM.1998.662938).
+### Measured lookup rates
 
 Lookups per second on one core, in C with the 2014 table:
 
-| Method | Inside random routes | Anywhere on the line | Memory |
+| Method | Addresses inside random routes | Random addresses | Memory |
 | --- | --- | --- | --- |
-| One by one | 9,300 | 6,300 | 6 MB |
-| Trie | 3.7 million | 10 million | 14 MB |
-| Painted line | 205 million | 136 million | 69 MB |
+| Linear search | 9,300 | 6,300 | 6 MB |
+| Binary trie | 3.7 million | 10 million | 14 MB |
+| DIR-24-8 | 205 million | 136 million | 69 MB |
 
-The painted line reaches 149 million when the addresses lie inside routes. Spread over the whole line, they touch more of its 69 MB, and more reads miss the cache. The trie is faster there, with 13 steps on average instead of 23.
+DIR-24-8 exceeds 149 million only for addresses inside random routes. Random addresses touch more of its 69 MB, so more reads miss the cache. In the trie they are faster, because a lookup takes 13 steps on average instead of 23.
 
-A step in the trie can't start before the last one has read where to go. Painted lookups don't depend on each other, so the processor [keeps several reads from memory under way at once](/systems/performance/microbenchmarks/mlp). When we made [each lookup wait](internetworking-experiments/lpm_chain.c) for the last, the painted line took [8 to 23 times as long](internetworking-experiments/raw/chain-2014.jsonl).
+Each step in the trie has to wait for the read before it. Lookups in DIR-24-8 are independent, so the processor [keeps several reads from memory under way at once](/systems/performance/microbenchmarks/mlp). When [each lookup had to wait](internetworking-experiments/lpm_chain.c) for the one before, DIR-24-8 took [8 to 23 times as long](internetworking-experiments/raw/chain-2014.jsonl).
 
-But painting makes changes expensive: a new /8 can mean writing 65,536 cells. Linux keeps a [trie](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/fib_trie.rst) and shortens it by letting one node read many bits where routes are dense. With the 2014 table its leaves were [2.4 nodes deep](internetworking-experiments/kernel_fib.py) on average.
+Updating a DIR-24-8 table can be slow, since a new /8 can mean writing 65,536 cells. Linux uses a [trie](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/fib_trie.rst) in which one node can read many bits where routes are dense. With the 2014 table its leaves were [2.4 nodes deep](internetworking-experiments/kernel_fib.py) on average.
 
 <details>
 <summary>How the lookups were measured</summary>
 
-[`get_tables.sh`](internetworking-experiments/get_tables.sh) fetches the table, which [pyasn](https://github.com/hadiasghari/pyasn/tree/4aa80e9a169713b45a7420f926ccca828a493e70/data) converted from a RouteViews dump. [`lpm_bench.c`](internetworking-experiments/lpm_bench.c) times 4 million lookups per method (4,000 for one by one). Rates are medians over three seeds on a shared virtual machine (4 vCPUs of a 2.3 GHz Xeon, gcc 13.3 with `-O2 -march=x86-64-v2`). Between seeds the painted line ranged from 134 to 251 million inside routes and 101 to 138 million anywhere ([`summary.json`](internetworking-experiments/summary.json)). The waiting run had a busy machine, so trust only the ratio.
+[`get_tables.sh`](internetworking-experiments/get_tables.sh) fetches the table, which [pyasn](https://github.com/hadiasghari/pyasn/tree/4aa80e9a169713b45a7420f926ccca828a493e70/data) converted from a RouteViews dump. [`lpm_bench.c`](internetworking-experiments/lpm_bench.c) times 4 million lookups per method (4,000 for the linear search). Rates are medians over three seeds on a shared virtual machine (4 vCPUs of a 2.3 GHz Xeon, gcc 13.3 with `-O2 -march=x86-64-v2`). Between seeds DIR-24-8 ranged from 134 to 251 million inside random routes and from 101 to 138 million for random addresses ([`summary.json`](internetworking-experiments/summary.json)). The machine was busy during the run in which lookups wait for each other, so only its ratio is meaningful.
 
 </details>
 
-<span id="fragmentation"></span>
+<span id="when-the-packet-is-too-long-for-the-link"></span>
 
-## When the packet is too long for the link
+## Fragmentation
 
-Now the router knows the next link, but the packet may be longer than the link's MTU, the most that it can carry at once. The router can then cut the payload into pieces and put a header on each. The pieces keep the original's Identification, which tells the destination that they belong together. The offset says where a piece starts, and a flag, MF, says that more follow.
+The largest packet that a link can carry is its maximum transmission unit (MTU). A router can cut the payload of a longer packet into fragments and put a header on each. The destination matches fragments by their Identification, copied from the original. The offset gives a fragment's position, and the flag MF (more fragments) says that others follow.
 
-Say that a datagram of 4,000 bytes comes to a link with an MTU of 1,500. A 20-byte header leaves room for 1,480 bytes of payload, so the pieces start at 0, 1,480 and 2,960. In the header these are 0, 185 and 370, because the offset counts in units of 8 bytes.<Side>The payload of every piece but the last must therefore be a multiple of 8 bytes long.</Side>
+Suppose a datagram of 4,000 bytes comes to a link with an MTU of 1,500. A 20-byte header leaves room for 1,480 bytes of payload, so the fragments start at 0, 1,480 and 2,960. In the header these are 0, 185 and 370, because the offset counts in units of 8 bytes.<Side>The payload of every fragment but the last must therefore be a multiple of 8 bytes long.</Side>
 
-Now the pieces cross a second link. A DSL line with PPPoE loses [8 of the 1,500 bytes](https://datatracker.ietf.org/doc/html/rfc2516#section-7) to extra headers. How many packets arrive if the second link is one? Guess, then <Try on="cut" do="1500 1492">set it to 1,492</Try>.
+The fragments can be cut again for a second link. A DSL line with PPPoE uses [8 of the 1,500 bytes](https://datatracker.ietf.org/doc/html/rfc2516#section-7) for extra headers. With <Try on="cut" do="1500 1492">the remaining 1,492</Try> on the second link, five packets arrive.
 
 <FragmentCut id="cut" />
 
-Five arrive. The two full pieces are now 8 bytes too long, and a router never moves bytes from one packet to another. The surplus travels in two packets of 28 bytes that carry 8 each.<Side>Two Linux routers cut it at the same bytes ([recording](internetworking-experiments/router_packets.json), [script](internetworking-experiments/router_packets.py)).</Side> With the <Try on="cut" do="1492 1500">smaller MTU first</Try>, three packets are enough.
+The two full fragments are 8 bytes too long. A router never moves bytes between packets, so the surplus of each gets its own packet of 28 bytes.<Side>Two Linux routers cut it at the same bytes ([recording](internetworking-experiments/router_packets.json), [script](internetworking-experiments/router_packets.py)).</Side> With the <Try on="cut" do="1492 1500">smaller MTU first</Try>, three packets are enough.
 
-The pieces may take different paths, so it is normally the destination that puts them together. If <Try on="cut" do="1500 1492 1472">one 8-byte piece</Try> is lost, Linux waits 30 seconds and then throws the other 3,972 bytes away. It can't ask for the missing piece, because IP has no message for that and keeps no copy at the sender.
+### Problems with fragments
 
-Firewalls are a second problem. Many decide by port number, and only the first piece has the ports. A simple firewall [can't judge the others](https://www.rfc-editor.org/rfc/rfc8900.html#section-3.4), and some networks drop all fragments.
+The destination normally reassembles the fragments, because they may take different paths. If <Try on="cut" do="1500 1492 1472">one 8-byte fragment</Try> is lost, Linux waits 30 seconds and then discards the other 3,972 bytes. It can't request the missing fragment, because IP has no message for that and the sender's IP layer keeps no copy.
 
-Linux therefore normally sets DF, don't fragment, as in the packet at the top of this page. A router that can't forward such a packet drops it and reports the MTU, and the sender makes its packets smaller. This is [path MTU discovery](/systems/networks/3-network/icmp). IPv6 routers [never cut](https://datatracker.ietf.org/doc/html/rfc8200#section-4.5).
+Many firewalls filter by port number, which only the first fragment has. A simple firewall [can't apply such rules to the others](https://www.rfc-editor.org/rfc/rfc8900.html#section-3.4). Some networks drop all fragments.
+
+Linux therefore normally sets the flag DF (don't fragment). If such a packet is too long, the router drops it and reports the MTU, and the sender uses smaller packets. This is [path MTU discovery](/systems/networks/3-network/icmp#path-mtu-discovery). IPv6 routers [never fragment](https://datatracker.ietf.org/doc/html/rfc8200#section-4.5).
 
 <span id="connecting-datagram-and-virtual-circuit-networks"></span>
 
-## What IP asks of a network
+<span id="what-ip-asks-of-a-network"></span>
 
-With routers finding the way and fitting the packets, little is left for a network to do. It has to carry packets between the machines attached to it, with an MTU of at least [68 bytes](https://datatracker.ietf.org/doc/html/rfc791#section-3.2) for IPv4 and 1,280 for IPv6. It may lose, repeat or reorder them, since [TCP can repair that](/systems/networks/4-transport/TCP) at the two ends.
+## What IP requires of a network
 
-[The designers could have asked for more](/systems/research/networking/internet-design-philosophy), such as reliable delivery, but then every network without it would have had to change before joining. Even a network built on [virtual circuits](/systems/networks/3-network/networking-services) can take part: two routers set up a circuit across it and use that like a cable.
+A network has to carry packets between the machines attached to it. Its MTU must be at least [68 bytes](https://datatracker.ietf.org/doc/html/rfc791#section-3.2) for IPv4 and 1,280 for IPv6. It may lose, repeat or reorder packets, since [TCP can repair that](/systems/networks/4-transport/TCP) at the two ends.
+
+[Requiring more](/systems/research/networking/internet-design-philosophy), such as reliable delivery, would have meant that every network without it had to change before joining. A network built on [virtual circuits](/systems/networks/3-network/networking-services) can take part too: two routers set up a circuit across it and use it as a link.

@@ -43,11 +43,11 @@ test("a line's top bar, or a bar under the mark on it, is the best route so far"
     const hits = containing(TABLE, a);
     for (const k of [1, 2, 3]) assert.equal(cover(hits, k), hits.filter((r) => r.len < LINES[k][0]).pop());
   }
-  // The last line shows your /24 as a bar over all of it, above the /27 that beats it.
+  // The last line shows the added /24 as a bar over all of it, above the /27 that beats it.
   const last = lineHtml(START, 3);
   assert.match(last, /^<div class="al-gutter"[^>]*><span style="top:0">\/24<\/span><span[^>]*>\/27<\/span>/);
   assert.match(last, /class="al-mine" x="0" y="1.5" width="256"/);
-  assert.ok(last.includes("yours") && last.includes("AS59524"));
+  assert.ok(last.includes("added") && last.includes("AS59524"));
   assert.match(lineHtml({ address: "145.128.14.40", mine: "" }, 3), /class="al-win" x="0" y="1.5" width="256"/);
 });
 
@@ -64,8 +64,8 @@ test("reading what people type", () => {
 test("what the text says about the figure", () => {
   const win = (address: string, mine = "") => { const w = solve({ address, mine }).winner!; return `${w.to} ${name(w)}`; };
   assert.equal(win(START.address, START.mine), "AS59524 145.128.14.0/27");
-  assert.equal(win("145.128.14.40", START.mine), "you 145.128.14.0/24");
-  assert.equal(win(START.address, "145.128.14.0/28"), "you 145.128.14.0/28");
+  assert.equal(win("145.128.14.40", START.mine), "the added route 145.128.14.0/24");
+  assert.equal(win(START.address, "145.128.14.0/28"), "the added route 145.128.14.0/28");
   assert.equal(win("145.128.14.40"), "AS59524 145.128.0.0/20");
   assert.equal(win("8.8.8.8"), "the default 0.0.0.0/0");
   assert.deepEqual(containing(TABLE, parseAddress(START.address)!).map((r) => r.len), [0, 10, 16, 17, 20, 27]);

@@ -15,7 +15,7 @@ export function meaning(a: Answer): string {
 export function nodesHtml(known: Known, shot: Shot | null): string {
   const at = shot?.answer ? hop(shot.answer) : -1;
   const node = (i: number, name: string, sub: string | null) => `<li class="ib-node${i === at ? " ib-at" : ""}${sub ? "" : " ib-unknown"}"><b>${name}</b><span>${sub ?? "?"}</span></li>`;
-  return node(0, "you", "10.0.1.1") + known.names.map((name, i) => node(i + 1, `router ${i + 1}`, name)).join("") + node(HOPS, "server", SERVER);
+  return node(0, "host", "10.0.1.1") + known.names.map((name, i) => node(i + 1, `router ${i + 1}`, name)).join("") + node(HOPS, "server", SERVER);
 }
 
 export function shotHtml(shot: Shot | null): string {
@@ -23,7 +23,7 @@ export function shotHtml(shot: Shot | null): string {
   const { probe, answer: a } = shot;
   const end = a ? hop(a) : 0;
   const arrived = a?.from === SERVER;
-  // Without an answer nobody can say how far the probe got: dashes as far as
+  // Without an answer it is unknown how far the probe got: dashes as far as
   // its TTL allows, and a question mark on each link after the first.
   const reach = a ? end : Math.min(probe.ttl, HOPS);
   const out = Array.from({ length: HOPS }, (_, i) => {
@@ -38,10 +38,10 @@ export function shotHtml(shot: Shot | null): string {
 export function saidHtml(shot: Shot | null): string {
   if (!shot) return "";
   const { probe, answer: a } = shot;
-  if (!a) return `<b>Nothing came back.</b> <span>The dashes show how far it may have got. The probe was lost, or its answer was, or nobody sent one.</span>`;
+  if (!a) return `<b>No answer.</b> <span>The dashes show how far the probe may have travelled. The probe or its answer was lost, or none was sent.</span>`;
   const q = quote(probe, a);
   const detail = cut(probe, a)
-    ? "The probe arrived in pieces, cut on the way, and the server put them together."
+    ? "The probe arrived in pieces, cut on the way, and the server reassembled them."
     : !q
     ? "It returns the probe’s own data."
     : q.piece
@@ -70,8 +70,8 @@ export function marksHtml(known: Known): string {
 export function bracketText(known: Known, last?: Probe): string {
   if (last?.df && last.ttl < HOPS) return `No mark: with TTL ${last.ttl} no probe arrives, whatever its size.`;
   const [fits, not] = bracket(known.sizes);
-  if (fits === null && not === null) return "With Don’t Fragment on, each size you send leaves a mark here.";
-  if (fits !== null && not === fits + STEP) return `Found: this path takes ${n(fits)} bytes, and not ${n(not)}.`;
+  if (fits === null && not === null) return "With Don’t Fragment on, each size sent leaves a mark here.";
+  if (fits !== null && not === fits + STEP) return `This path takes ${n(fits)} bytes, and not ${n(not)}.`;
   return `Largest that arrived uncut: ${fits === null ? "none yet" : n(fits)}. Smallest that didn’t: ${not === null ? "none yet" : n(not)}.`;
 }
 
@@ -94,5 +94,5 @@ ${set("kind", "Probe", radio("kind", "udp", probe.kind === "udp", "UDP") + radio
 <p class="ib-bracket" data-part="bracket">${bracketText(known, probe)}</p>
 <div class="ib-last"><label class="ib-df"><input type="checkbox" name="df"${probe.df ? " checked" : ""} disabled> Don’t Fragment</label><button class="ib-send" type="submit" data-part="send" disabled>Send</button></div>
 </form>
-<table class="ib-log"><thead><tr><th>Sent</th><th>TTL</th><th>Bytes</th><th></th><th>Came back</th></tr></thead><tbody data-part="log">${logHtml(shots)}</tbody></table>`;
+<table class="ib-log"><thead><tr><th>Sent</th><th>TTL</th><th>Bytes</th><th></th><th>Answer</th></tr></thead><tbody data-part="log">${logHtml(shots)}</tbody></table>`;
 }

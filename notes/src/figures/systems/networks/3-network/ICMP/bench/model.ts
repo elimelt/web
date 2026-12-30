@@ -102,4 +102,4 @@ export function parse(state: string): Probe[] {
   return list("ttl", 64).flatMap((ttl) => list("size", MIN).map((size) => ({ ...base, ttl, size })));
 }
 
-export const OPENING = "ttl=3";
+export const OPENING = "ttl=1,2,3,4";

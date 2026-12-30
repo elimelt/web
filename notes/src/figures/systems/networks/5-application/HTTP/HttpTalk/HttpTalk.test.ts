@@ -123,13 +123,13 @@ test("every odd request gets a reason", () => {
     ["GET /menu HTTP/1.1\nHost: a", /blank line/],
     ["GET /menu HTTP/1.1\n\n", /requires a Host/],
     ["GET /menu\nHost: a\n\n", /not a request line/],
-    ["GET /menu HTTP/1.1\nHost: a\nHost: b\n\n", /Two Host/],
+    ["GET /menu HTTP/1.1\nHost: a\nHost: b\n\n", /two Host/],
     ["GET /menu HTTP/1.1\nHost : a\n\n", /no space/],
     ["get /menu HTTP/1.1\nHost: a\n\n", /case-sensitive/],
     ["POST /menu HTTP/1.1\nHost: a\n\n", /Allow/],
     ["PUT /menu HTTP/1.1\nHost: a\n\nsoup 9\n", /not a request line|blank line/],
     ["PUT /menu HTTP/1.1\nHost: a\n\n", /empty/],
-    ["PUT /menu HTTP/1.1\nHost: a\nContent-Length: 50\n\nsoup 9\n", /promised 50 bytes, and 7/],
+    ["PUT /menu HTTP/1.1\nHost: a\nContent-Length: 50\n\nsoup 9\n", /gives 50 bytes, and 7/],
     ["PUT /menu HTTP/1.1\nHost: a\nContent-Length: 5\n\nsoup 9\n", /blank line/],
     ["PUT /menu HTTP/1.1\nHost: a\nContent-Length: x\n\n", /whole number/],
     ["GET /menu HTTP/2\nHost: a\n\n", /version 2/],
@@ -137,9 +137,9 @@ test("every odd request gets a reason", () => {
     ["PUT /menu HTTP/1.1\nHost: a\nIf-Match: W/\"v1\"\nContent-Length: 0\n\n", /weak/],
     ["PUT /menu HTTP/1.1\nHost: a\nIf-None-Match: *\nContent-Length: 0\n\n", /no such page/],
     ['POST /orders HTTP/1.1\nHost: a\nIf-Match: "o5"\nContent-Length: 0\n\n', /only if <code>\/orders<\/code> was still &quot;o5&quot;\. It is &quot;o0&quot;/],
-    ['PUT /lunch HTTP/1.1\nHost: a\nIf-Match: "v1"\nContent-Length: 0\n\n', /There is none/],
-    ["GET /menu HTTP/0.9\nHost: a\n\n", /speaks only HTTP\/1\.1/],
-    ["GET /menu HTTP/1.2\nHost: a\n\n", /speaks only HTTP\/1\.1/],
+    ['PUT /lunch HTTP/1.1\nHost: a\nIf-Match: "v1"\nContent-Length: 0\n\n', /does not exist/],
+    ["GET /menu HTTP/0.9\nHost: a\n\n", /supports only HTTP\/1\.1/],
+    ["GET /menu HTTP/1.2\nHost: a\n\n", /supports only HTTP\/1\.1/],
     ["GET http://cafe.example/menu HTTP/1.1\nHost: a\n\n", /Reading changes nothing/],
   ];
   for (const [draft, want] of cases) {
@@ -156,7 +156,7 @@ test("every odd request gets a reason", () => {
 
 test("the history shows Ana's change where it happened", () => {
   const log = parts(play("overwrite Ana", DATE)).log.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
-  assert.equal(log, "|GET /menu |200|Ana: soup 7, bread 3|PUT /menu |204|");
+  assert.equal(log, "|GET /menu |200|Other client: soup 7, bread 3|PUT /menu |204|");
 });
 
 test("a page other than the menu is called by its name", () => {
@@ -172,5 +172,5 @@ test("a guarded PUT that goes through isn't blamed for Ana's price", () => {
   const s = play("ask after Ana", DATE);
   write(s, "guard");
   send(s, "ok", DATE);
-  assert.match(parts(s).why, /still the version you named/);
+  assert.match(parts(s).why, /still the version that If-Match names/);
 });

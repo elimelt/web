@@ -49,7 +49,7 @@ test("a second server saves every lease", () => {
 
 test("the opening, and what the text says of the states it sets", () => {
   assert.match(verdict(OPENING).why, /^2 Requests get no answer\. The next, after 18 h 45 min, renews the lease\.$/);
-  assert.match(verdict(parse("1-11")).why, /never noticed/);
+  assert.match(verdict(parse("1-11")).why, /No Request was due/);
   assert.equal(verdict(parse("12-24")).lost, true);
   assert.equal(verdict(parse("10-30")).lost, true);
   // The margin note on the shortest outage: the last try is 24 s before the end.

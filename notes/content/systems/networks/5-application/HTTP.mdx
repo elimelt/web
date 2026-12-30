@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Write requests by hand to a small server, lose its replies and see which ones may be sent again. Then conditional requests, how long a copy may be used, and what one page costs in round trips, from recorded loads."
+description: "HTTP messages, idempotent methods and retries, conditional requests with ETags, cache lifetimes and status codes, with a small server that answers requests in the page. Also page load times with new connections, kept connections and HTTP/2, measured at 10 to 100 ms round trips."
 sources:
   - title: "RFC 9110: HTTP Semantics"
     url: https://datatracker.ietf.org/doc/html/rfc9110
@@ -43,132 +43,136 @@ sources:
     url: https://book.systemsapproach.org/
     type: textbook
 ---
-You can type HTTP by hand. Open a [TCP](/systems/networks/4-transport/TCP) connection to a web server, send a few lines of text, and a few lines come back.
+HTTP/1.1 sends methods, headers and status codes as plain text over a [TCP](/systems/networks/4-transport/TCP) connection. HTTP/2 and HTTP/3 pack them into binary frames.
+
+A request starts with a line that holds the method and the target. Header lines follow, then an empty line and an optional body. A reply has the same form, with a status code in its first line.
+
+The server below runs in the page and holds a café's menu and orders. Edit the request and send it to see the reply.
 
 <HttpTalk id="talk" />
 
-A request starts with a method and a target. Header lines follow, then an empty line, then a body if there is one. The reply has the same shape, with a status code in its first line. The server above runs in this page and holds a café's menu and its orders. Send it anything you like.<Side>HTTP/2 and HTTP/3 pack the same methods, headers and codes into binary frames, so you can't type those.</Side>
+`Content-Length` tells the server [where the body ends](/systems/networks/2-direct-links/framing#say-how-long-each-message-is) and the next request begins. If the <Try on="talk" do="hidden request">length is too small</Try>, the server reads the rest of the body as another request, here one that deletes the menu.<Side>If a proxy and the server behind it disagree about the length, an attacker can hide a request in the difference ([request smuggling](https://datatracker.ietf.org/doc/html/rfc9112#section-11.2)).</Side>
 
-`Content-Length` says [where the body ends](/systems/networks/2-direct-links/framing#say-how-long-each-message-is). The next request on the connection starts right there. <Try on="talk" do="hidden request">Make the length too small</Try>, and the server takes the rest of the body for another request, here one that deletes the menu.<Side>If a proxy and the server behind it disagree about the length, an attacker can hide a request in the gap: [request smuggling](https://datatracker.ietf.org/doc/html/rfc9112#section-11.2).</Side>
+HTTP is stateless: each request carries everything the server needs to handle it. Users are usually identified by a cookie, a value that an earlier reply set and that the browser sends back in a header.
 
-The server doesn't have to remember you, because each request brings along everything it needs. Who you are is usually in a cookie, a header that an earlier reply asked your browser to send back.
+<span id="when-the-reply-is-lost"></span>
 
-A request also says whether it may be repeated and which version of a page it means, and a reply can say how long it stays good. That decides what to do when a reply is lost, when someone else got there first, or when you already have a copy.
+## Idempotent methods and retries
 
-## When the reply is lost
+If the connection closes before the reply arrives, the client can't tell whether the request or the reply was lost. Sending a `POST /orders` again may <Try on="talk" do="post twice">place the order twice</Try>, and giving up may leave no order. Every [remote procedure call](/systems/distributed-systems/foundations/RPC) has this problem.
 
-Choose `POST /orders` and press “Send, lose the reply”. Then start over and lose the request instead. Both times you see only a closed connection, but the first time there is an order in the kitchen. Would you send it again?
+A method is *idempotent* if repeating the request leaves the server in the same state as sending it once. PUT is idempotent because its body is the complete new page. A <Try on="talk" do="put twice">second PUT</Try> with the same body changes nothing, unless another client has changed the page in between.
 
-With POST there is no good answer. Send it again, and you may have <Try on="talk" do="post twice">ordered twice</Try>. Give up, and you may get no soup.
-
-A PUT can be sent again. It says what the page should be, not what to do to it, so <Try on="talk" do="put twice">a second one</Try> finds its work already done, unless someone else has changed the page in between. A repeated GET changes nothing at all.
-
-Methods that can be repeated like this are called *idempotent*. Every [remote procedure call](/systems/distributed-systems/foundations/RPC) has the same problem, but HTTP puts the answer into the method's name, where a library or proxy can read it.
+The method tells libraries and proxies whether a request may be repeated.
 
 | Method | Asks the server to | Safe | Idempotent |
 | --- | --- | --- | --- |
 | GET | send the page | yes | yes |
 | HEAD | send only the headers GET would get | yes | yes |
-| OPTIONS | say what can be done here | yes | yes |
-| [QUERY](https://datatracker.ietf.org/doc/html/rfc10008), new in 2026 | answer the question in the body | yes | yes |
-| PUT | make the page this | no | yes |
+| OPTIONS | describe what is allowed here, such as the methods | yes | yes |
+| [QUERY](https://datatracker.ietf.org/doc/html/rfc10008), new in 2026 | answer the query in the body | yes | yes |
+| PUT | replace the page with the body | no | yes |
 | DELETE | remove the page | no | yes |
 | PATCH | change part of the page | no | no |
-| POST | do whatever this address does with a body | no | no |
+| POST | process the body as this address defines | no | no |
 
-Clients repeat idempotent requests by themselves when a connection breaks. They [shouldn't repeat](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2.2) the others, unless they can tell that the first copy was never carried out. An HTTP/2 server helps with that: when it closes a connection, it [names the last request](https://datatracker.ietf.org/doc/html/rfc9113#section-8.7) it may have acted on.<Side>In HTTP/1.1, a server may close an idle connection just as your next request sets out. Some clients then guess, and repeat even a POST.</Side>
+A *safe* method asks for no change, so a crawler may follow every link.
 
-*Safe* methods ask for no change, so a crawler may follow every link. If a site deletes something when a link is fetched, the crawler will delete it.
+Clients repeat idempotent requests automatically when a connection breaks. They [shouldn't repeat](https://datatracker.ietf.org/doc/html/rfc9110#section-9.2.2) the others unless they can tell that the first copy was never carried out. An HTTP/2 server that closes a connection [names the last request](https://datatracker.ietf.org/doc/html/rfc9113#section-8.7) it may have acted on.<Side>An HTTP/1.1 server may close an idle connection just as a request is sent. Some clients then repeat even a POST.</Side>
 
-*Idempotent* is about the server's state, not about the reply. A <Try on="talk" do="delete twice">second DELETE</Try> gets a 404, and the page is as gone as you wanted it to be.
+Idempotence concerns the server's state, not the reply. A <Try on="talk" do="delete twice">second DELETE</Try> gets a 404, but the page is still gone.
 
-A POST can be made repeatable too. The client makes up a key, sends it as <Try on="talk" do="post with a key, twice">`Idempotency-Key`</Try>, and uses the same key if it sends the order again. The server recognises it and repeats its first answer.<Side>The header is still [a draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/). [Stripe](https://docs.stripe.com/api/idempotent_requests) already accepts it, but may forget a key after 24 hours.</Side>
+A client can make a POST repeatable by sending the same key as <Try on="talk" do="post with a key, twice">`Idempotency-Key`</Try> with the first copy and any retry. A server that supports the key then repeats its first reply without adding a second order.<Side>The header is still [a draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/). [Stripe](https://docs.stripe.com/api/idempotent_requests) already accepts it, but may delete a key after 24 hours.</Side>
 
-## Only if nothing changed
+<span id="only-if-nothing-changed"></span>
 
-You read the menu, and Ana raises the price of soup to 7. Then you send your version, which adds cake and still says 6:
+## Conditional requests
+
+A client that reads a page, edits it and writes it back can overwrite a change made in the meantime. Below, another client raises the price of soup to 7 between the first client's GET and its PUT, which adds cake but still lists soup at 6.
 
 <HttpTalk id="edit" kind="ana" scene="overwrite Ana" />
 
-Your PUT succeeded and wiped out Ana's price. It should have said: *only if the menu is still the one I read*. The reply to your GET had a name for that version, the `ETag`. Send that back <Try on="edit" do="guarded">as `If-Match`</Try>, and the server refuses with 412. Ana's price survives, and you can add your cake to it.
+The PUT succeeds, and the new price is lost. The reply to the GET named the menu's version in its `ETag` header. A PUT that carries this tag <Try on="edit" do="guarded">in `If-Match`</Try> applies only if the version is unchanged. Here the server replies 412, and the client can add cake to the current menu.
 
-Now suppose Ana does nothing, but the reply to your guarded PUT is lost. Send it again, and you get <Try on="edit" do="guarded, reply lost, again">a 412</Try> all the same, because your first copy has already changed the version. After a retry, then, a 412 can mean that someone else was faster or that your own edit went through. Read the page to find out.<Side>A server that can tell that the change has already been made [may answer with success](https://datatracker.ietf.org/doc/html/rfc9110#section-13.1.1) instead.</Side>
+A retry can get <Try on="edit" do="guarded, reply lost, again">a 412</Try> even if no other client changed the page: the first copy was applied, which changed the version, and only its reply was lost. The client has to read the page to find out whose edit it holds.<Side>A server that can tell that the change has already been made [may answer with success](https://datatracker.ietf.org/doc/html/rfc9110#section-13.1.1) instead.</Side>
 
-Keep the condition on the retry all the same, or you may wipe out what Ana did in between.
+Without the condition, the retry could overwrite a change that another client made in between.
 
-An ETag also saves traffic. On a GET, `If-None-Match` asks for the page only if it is no longer the version you have. If nothing changed, <Try on="edit" do="ask again">the reply is a 304</Try> without a body. After a change <Try on="edit" do="ask after Ana">it is the new page</Try>.<Side>Without ETags, the date in `Last-Modified` can go back as `If-Modified-Since` or `If-Unmodified-Since`.</Side>
+A GET with `If-None-Match` requests the page only if its version differs from the client's copy. If nothing changed, <Try on="edit" do="ask again">the reply is a 304</Try> without a body. After a change, <Try on="edit" do="ask after Ana">it is the new page</Try>.<Side>Without ETags, the date in `Last-Modified` can go back as `If-Modified-Since` or `If-Unmodified-Since`.</Side>
 
 <span id="caching-and-proxies"></span>
+<span id="not-asking-at-all"></span>
 
-## Not asking at all
+## Cache lifetimes
 
-A 304 saves the body, but takes as long to arrive as a small page. If being a little out of date does no harm, the server can say in `Cache-Control` how long the copy is good, and for that long the browser won't ask at all.
+A 304 saves the body but takes as long to arrive as a small page. If outdated copies are acceptable, the server can set a lifetime in `Cache-Control`, during which the browser sends no request.
 
-Here one browser shows the menu at 15 made-up moments of a day. The price of soup goes from 6 to 7 at noon, or wherever you drag it. Which button keeps the old price on show the longest?
+In the figure, one browser shows the menu 15 times in a made-up day, and the price of soup changes at noon. With a lifetime of one hour (`max-age=3600`), the old price is last shown 42 minutes after the change.
 
 <HttpFreshness id="day" />
 
-The old price stays longest when the server sends <Try on="day" do="">no `Cache-Control`</Try>. If the reply has a `Last-Modified` date, the browser [may guess](https://datatracker.ietf.org/doc/html/rfc9111#section-4.2.2) a lifetime, typically a tenth of the time since that date. This menu had stayed the same for ten days, so the guess is a whole day.<Side>Without that date, Chromium [guesses nothing](https://github.com/chromium/chromium/blob/143.0.7499.40/net/http/http_response_headers.cc#L1294-L1327) and asks each time.</Side>
+If a reply has <Try on="day" do="">no `Cache-Control`</Try> but a `Last-Modified` date, the browser [may estimate](https://datatracker.ietf.org/doc/html/rfc9111#section-4.2.2) a lifetime, typically a tenth of the time since that date. This menu had not changed for ten days, so its lifetime is one day, and the old price is still shown at the end of the day.<Side>Without that date, Chromium [assumes no lifetime](https://github.com/chromium/chromium/blob/143.0.7499.40/net/http/http_response_headers.cc#L1294-L1327) and sends a request each time.</Side>
 
-<Try on="day" do="no-cache">`no-cache`</Try> doesn't mean what its name says. The copy is kept, and checked before each use. To keep nothing, say <Try on="day" do="no-store">`no-store`</Try>.
+<Try on="day" do="no-cache">`no-cache`</Try> lets the browser keep a copy but requires a check before each use. <Try on="day" do="no-store">`no-store`</Try> forbids keeping a copy.
 
-A lifetime can't be taken back. Promise <Try on="day" do="max-age=31536000">a year</Try>, and when the price changes you can't reach the copies you handed out. Sites therefore keep long lifetimes for files that never change: the version is part of the name, as in `app.3f9c.js`, and a new version gets a new name. Only the small HTML page that names them is checked each time.
+A lifetime can't be withdrawn. With <Try on="day" do="max-age=31536000">one year</Try>, a change doesn't reach copies already sent. Sites use long lifetimes for files whose names include a version, as in `app.3f9c.js`, because such a file never changes. Only the HTML page that names the files is checked each time.
 
-Caches shared by many people, as in [content delivery networks](/systems/networks/5-application/CDNs), follow the same rules, so a page made for one person has to say `private` to stay out of them. If the reply depends on a request header, such as the language, `Vary` has to name it.
+Shared caches, as in [content delivery networks](/systems/networks/5-application/CDNs), follow the same rules, but don't store a page marked `private`. If the reply depends on a request header, such as the language, `Vary` has to name it.
 
 ## Status codes
 
-The first digit says how it went: 2 is success, 3 points elsewhere or to your own copy, 4 blames the request, and 5 the server.
+The first digit gives the class: 2 is success, 3 a redirect to another address or to the client's own copy, 4 an error in the request, and 5 an error in the server.
 
-| Code | Means | Send it again? |
+| Code | Meaning | Retry |
 | --- | --- | --- |
-| 200 OK, 204 No Content | done, with or without a body | no need |
-| 201 Created | done, and there is something new, often at `Location` | no, a second POST may make another |
-| 301, 302 | moved, for good or for now | to `Location`, where a POST may turn into a GET |
-| 308, 307 | moved, for good or for now | to `Location`, with the same method |
+| 200 OK, 204 No Content | done, with or without a body | not needed |
+| 201 Created | done, something new exists, often at `Location` | no, a second POST may create another |
+| 301, 302 | moved, permanently or temporarily | to `Location`, where a POST may turn into a GET |
+| 308, 307 | moved, permanently or temporarily | to `Location`, with the same method |
 | 303 See Other | the result is at another address | no, GET `Location` |
-| 304 Not Modified | your copy is still current | no, use the copy |
-| 401 Unauthorized | the server doesn't know who you are | with credentials |
-| 403 Forbidden | understood, and refused | not with the same credentials |
-| 404 Not Found | nothing here, or the server won't say | not without a reason |
-| 412 Precondition Failed | your condition was false | after reading the page |
-| [429](https://datatracker.ietf.org/doc/html/rfc6585#section-4) Too Many Requests | you are sending too often | later, see `Retry-After` |
-| 500 Internal Server Error | the server failed, perhaps halfway | if idempotent |
-| 502, 504 | a proxy got a bad answer, or none, from the server behind it | if idempotent |
+| 304 Not Modified | the client's copy is still current | no, use the copy |
+| 401 Unauthorized | the client hasn't been identified | with credentials |
+| 403 Forbidden | understood and refused | not with the same credentials |
+| 404 Not Found | nothing here, or not disclosed | not without a reason |
+| 412 Precondition Failed | the request's condition was false | after reading the page |
+| [429](https://datatracker.ietf.org/doc/html/rfc6585#section-4) Too Many Requests | the client sends too often | later, see `Retry-After` |
+| 500 Internal Server Error | the server failed, possibly partway through | if idempotent |
+| 502, 504 | a proxy got a bad reply, or none, from its server | if idempotent |
 | 503 Service Unavailable | overloaded or down for maintenance | later, if idempotent; see `Retry-After` |
 
-A 504 is the lost reply again, this time reported by a proxy. It knows as little about the order as you did.
+After a 504, as after a closed connection, the request may or may not have been carried out.
 
 <span id="page-load-time"></span>
+<span id="thirty-small-files"></span>
 
-## Thirty small files
+## Connection reuse and page load time
 
-A request that does have to be sent takes at least one round trip. For a 20 KiB file on a new TCP connection it takes three: the handshake, the first 14 KB, and the rest, which TCP [holds back](/systems/networks/4-transport/TCP#each-ack-lets-more-go) until the first 10 packets are acknowledged.
+Loading a 20 KiB file on a new TCP connection takes three round trips: the handshake, the first 14 KB, and the rest, which TCP [holds back](/systems/networks/4-transport/TCP#each-ack-lets-more-go) until the first 10 packets are acknowledged.
 
-That limit grows as a connection is used, so the next file on the same connection takes one round trip. HTTP/1.0 normally closed the connection after each reply, and the next one started over. The median page in 2024 made [about 70](https://almanac.httparchive.org/en/2024/page-weight) requests.
+The limit of 10 packets grows with use, so the next file on the same connection takes one round trip. HTTP/1.0 normally closed the connection after each reply, so every file of this size took three. The median page in 2024 made [about 70](https://almanac.httparchive.org/en/2024/page-weight) requests.
 
-The page measured here is 20 KiB of HTML and then 30 files of 20 KiB, which take 51 ms to send on this 100 Mbit/s link. The client can keep one connection open, or open new ones, six at a time. Which helps more?
+The figure shows five recorded loads of one page: 20 KiB of HTML, then 30 files of 20 KiB, which take 51 ms to send at 100 Mbit/s. With a 100 ms round trip, the page takes 1.82 s with six new connections at a time and 3.37 s with one kept open.
 
 <HttpLoads id="loads" />
 
-Opening six at a time helps more, 1.82 s against 3.37 s. The files then take five turns of three round trips each, while the one kept connection needs 30 turns of one. Its row is almost all grey: each file is a round trip of waiting and under 2 ms of receiving.
+Six new connections at a time load the files in five turns of three round trips each. The one kept connection needs 30 turns of one round trip, nearly all of it waiting (grey), because each file takes under 2 ms to receive.
 
-When six connections stay open, only the first file on each pays for the start, and the page takes 1.02 s.
+If six connections stay open, only the first file on each needs three round trips, and the page takes 1.02 s.
 
-On a path of <Try on="loads" do="10">10 ms</Try> instead of <Try on="loads" do="100">100 ms</Try>, all five loads are seven to ten times as fast, in the same order. The [waiting](/systems/networks/0-foundation/3-performance) shrinks with the round trip, but the 51 ms of sending don't, and are now almost half of the fastest load.<Side>With `https`, a new connection also pays for TLS, [one more round trip](https://datatracker.ietf.org/doc/html/rfc8446#section-2) with TLS 1.3.</Side>
+With <Try on="loads" do="10">10 ms</Try> round trips instead of <Try on="loads" do="100">100 ms</Try>, all five loads are seven to ten times as fast, in the same order. The [waiting](/systems/networks/0-foundation/3-performance) shrinks with the round trip, but the 51 ms of sending stays the same and is almost half of the fastest load.<Side>With `https`, a new connection also needs a TLS handshake, [one more round trip](https://datatracker.ietf.org/doc/html/rfc8446#section-2) with TLS 1.3.</Side>
 
-HTTP/1.1 lets a client send its next request without waiting, but the replies [must come back in order](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3.2), so one slow reply holds up the rest. [Chrome](https://www.chromium.org/developers/design-documents/network-stack/http-pipelining/) and [Firefox](https://bugzilla.mozilla.org/show_bug.cgi?id=1340655) both dropped this *pipelining*, and Chrome opens [up to six connections](https://developer.chrome.com/docs/devtools/network/reference) to a site instead.
+HTTP/1.1 also allows *pipelining*, sending the next request before the previous reply arrives. Replies [must come back in order](https://datatracker.ietf.org/doc/html/rfc9112#section-9.3.2), so one slow reply delays the rest. [Chrome](https://www.chromium.org/developers/design-documents/network-stack/http-pipelining/) and [Firefox](https://bugzilla.mozilla.org/show_bug.cgi?id=1340655) dropped it, and Chrome opens [up to six connections](https://developer.chrome.com/docs/devtools/network/reference) to a site instead.
 
-HTTP/2 numbers the requests, so pieces of many replies can share one connection in any order, and all 30 files are asked for at once. At 100 ms the page took eight round trips: one for the handshake, two for the HTML and five for the files.
+HTTP/2 numbers the requests, so pieces of many replies can share one connection in any order. All 30 files are requested at once. At 100 ms the page took eight round trips: one for the handshake, two for the HTML and five for the files.
 
-TCP's limit holds the files back. It grows by one packet for each packet acknowledged, so the HTML's 15 packets raise it from 10 to at most 25, and then it can at most double in each round trip. Four round trips carry at most 25 + 50 + 100 + 200 = 375 packets, and the files are 430.
+The files need five because TCP's limit grows by only one packet for each packet acknowledged. The HTML's 15 packets raise it from 10 to at most 25, and it can at most double in each later round trip. Four round trips carry at most 25 + 50 + 100 + 200 = 375 packets, and the files fill 430.
 
-All 30 replies now share one connection, and TCP delivers its bytes strictly in order. What one lost packet does to them is where [HTTP/3](/systems/networks/5-application/quic-http2-http3) begins.
+TCP delivers the connection's bytes strictly in order, so one lost packet can delay all 30 replies. With [HTTP/3](/systems/networks/5-application/quic-http2-http3), it delays only the replies whose data it carried.
 
 <details>
-<summary>All the medians</summary>
+<summary>Median load times</summary>
 
-Time until the last byte of the page, median of five loads. The same loads at 10 Mbit/s are in [the data](http-experiments/summary.json).
+Time to the last byte of the page, median of five loads. The same loads at 10 Mbit/s are in [the data](http-experiments/summary.json).
 
 | At 100 Mbit/s | 10 ms | 50 ms | 100 ms |
 | --- | --- | --- | --- |
@@ -183,17 +187,17 @@ Time until the last byte of the page, median of five loads. The same loads at 10
 <details>
 <summary>How the loads were measured</summary>
 
-A Node.js 22 server and a Python client, in separate Linux network namespaces, exchanged packets through [a program that delays them](http-experiments/linkem.c) by half the round trip and sends them on at the link's rate. No packet was dropped. The kernel was Linux 6.18 with TCP Reno, an initial window of 10 segments and no metrics kept from one connection to the next, on a 4-vCPU virtual machine. There was no DNS and no TLS.
+A Node.js 22 server and a Python client, in separate Linux network namespaces, exchanged packets through [a program](http-experiments/linkem.c) that delays them by half the round trip and limits the rate. No packet was dropped. The kernel was Linux 6.18 with TCP Reno, an initial window of 10 segments and no metrics kept between connections, on a 4-vCPU virtual machine. The loads used neither DNS nor TLS.
 
-Each load was run five times, and none differed from its median by more than 5%. curl, given the same 30 files, agreed with the Python client within 1.7% once its own start-up time was taken off. The [scripts](http-experiments/run.py), [client](http-experiments/client.py), [server](http-experiments/server.mjs) and [every time](http-experiments/summary.json) are kept beside this note.
+Each load was run five times, and none differed from its median by more than 5%. curl agreed with the Python client within 1.7% on the same 30 files, after subtracting curl's start-up time. The [script](http-experiments/run.py) runs the [client](http-experiments/client.py) and [server](http-experiments/server.mjs).
 
 </details>
 
 <details>
 <summary>How the other two figures were checked</summary>
 
-The café's server also exists as [a Python program](http-experiments/tiny_server.py). [A script](http-experiments/record.py) sent it 288 sequences of requests over TCP, and the server in the page gives the same replies byte for byte, dates aside.
+[A script](http-experiments/record.py) sent 288 sequences of requests over TCP to [a Python version](http-experiments/tiny_server.py) of the café's server. The server in the page gives the same replies byte for byte, except for dates.
 
-The browser's copy follows RFC 9111 for a private cache. Its decisions match those of the [http-cache-semantics](https://github.com/kornelski/http-cache-semantics) library on 152 made-up days.
+The browser in the cache figure follows RFC 9111 for a private cache. Its decisions match those of the [http-cache-semantics](https://github.com/kornelski/http-cache-semantics) library on 152 made-up days.
 
 </details>

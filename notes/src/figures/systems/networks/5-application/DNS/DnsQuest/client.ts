@@ -2,10 +2,10 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { ask, answers, next, start, wait, zones, type State } from "./model.ts";
-import { bare, cacheHtml, named, opening, questionHtml, replyHtml, scoreHtml } from "./render.ts";
+import { bare, cacheHtml, headText, named, opening, questionHtml, replyHtml, scoreHtml, solved, stepLabel } from "./render.ts";
 
 define("dns-quest", (root) => {
-  let s = opening();
+  let s = solved();
 
   const draw = (note?: string) => {
     const done = !s.questions.length;
@@ -13,8 +13,8 @@ define("dns-quest", (root) => {
     part(root, "reply").innerHTML = replyHtml(s, note);
     part(root, "cache").innerHTML = cacheHtml(s, true);
     part(root, "score").innerHTML = scoreHtml(s);
-    part(root, "head").textContent = done ? "What you know" : "What you know. Whom do you ask?";
-    part<HTMLButtonElement>(root, "step").hidden = done;
+    part(root, "head").textContent = headText(s);
+    part(root, "step").textContent = stepLabel(s);
     part(root, "more").hidden = !done;
   };
   /** Pressing a button redraws it away; keep the keyboard near where it was. */
@@ -32,9 +32,8 @@ define("dns-quest", (root) => {
       draw();
       focus(b.value);
     } else if (b.name === "step") {
-      s = ask(s, next(s));
+      s = s.questions.length ? ask(s, next(s)) : opening();
       draw();
-      if (!s.questions.length) focus();
     } else if (b.name === "job") {
       s = start(s, b.value);
       draw();
@@ -45,9 +44,9 @@ define("dns-quest", (root) => {
       const now = known(s);
       const gone = [...before].filter((n) => !now.has(n)).map(bare);
       s = { ...s, sent: [] };
-      draw(`<p class="dq-said">${gone.length ? `You have had to forget ${gone.join(", ")}.` : "Nothing has run out."}</p>`);
+      draw(`<p class="dq-said">${gone.length ? `Expired: ${gone.join(", ")}.` : "Nothing has expired."}</p>`);
       part(root, "question").textContent = `${b.textContent} later`;
-      part(root, "score").textContent = "Look something up, and see how much of the way is left.";
+      part(root, "score").textContent = "The next lookup uses what is left in the cache.";
     }
   });
   enable(root);

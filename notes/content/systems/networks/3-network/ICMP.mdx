@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Send probes down a recorded path that you can't see, choose how each one fails, and learn the routers, the narrowest link and the silences from what comes back. Traceroute, ping and path MTU discovery are three ways of doing it.
+description: "How routers and hosts report discarded packets, and how traceroute, ping and path MTU discovery use the reports. Also the effects of filtering ICMP, the rate limits in Linux, the DNS attack that one of them allowed, and the message types."
 sources:
   - title: "RFC 792: Internet Control Message Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc792
@@ -62,110 +62,118 @@ sources:
     type: article
 ---
 
-Send a packet to a server four links away with a time to live (TTL) of 3, and it will never get there. Each router takes one off the count before it passes a packet on, and at the third router nothing is left. That router throws the packet away and sends you a short message saying so.
+When a router [discards an IP packet](/systems/networks/3-network/internetworking), it can report the reason to the sender in a message of the Internet Control Message Protocol (ICMP). The message comes from the router's own address. `traceroute` uses this to list the routers on a path, and path MTU discovery uses the reports to find the largest packet that the path carries. `ping` relies on two ICMP messages that aren't errors, Echo Request and Echo Reply.
 
-The message comes from the router's own address. A packet that was built to fail has shown you a machine you had no way to look up.
+<span id="count-up-from-one"></span>
 
-IP lets any router [throw a packet away](/systems/networks/3-network/internetworking). The Internet Control Message Protocol, ICMP, is how it tells the sender why. Whoever stops a packet writes to you, so by choosing what stops it you choose whom you hear from.
+## Traceroute
 
-On this bench you send the probes, and the answers were recorded on a real Linux network. One probe has gone out, with TTL 3. Find the other two routers.
+Each router lowers a packet's time to live (TTL) by one before it forwards the packet, and discards the packet if the TTL reaches 0. `traceroute` sends probes with TTL 1, 2, 3 and so on. Each router on the path discards one of them in turn and answers *time exceeded*.
+
+The figure replays answers recorded on a Linux network. Three routers and the server answer probes with <Try on="bench" do="ttl=1,2,3,4">TTL 1, 2, 3 and 4</Try>.
 
 <ProbeBench id="bench" />
 
-## Count up from one
+The same loop in Python:
 
-<Try on="bench" do="ttl=1,2,3,4">Send TTL 1, 2, 3 and 4</Try>, and you have run `traceroute`. The program is little more than that loop:
+<Listing id="code" file="ICMP-experiments/traceroute.py" name="traceroute.py, tested on the recorded path. It runs without root on Linux." />
 
-<Listing id="code" file="ICMP-experiments/traceroute.py" name="traceroute.py, tested on the bench's path. It runs without root on Linux." />
+Every ICMP error quotes the packet that caused it: the IP header and [at least the first 8 bytes](https://www.rfc-editor.org/rfc/rfc1122.txt) after it. For UDP those 8 bytes hold both port numbers. The kernel uses them to find the socket that sent the probe, and queues the error where <Try on="code" do="18-19">the program can read it</Try>. The real `traceroute` has [16 probes out at once](https://man7.org/linux/man-pages/man8/traceroute.8.html) and matches the answers in the same way.
 
-It can be this short because every ICMP error quotes the packet that caused it: the IP header and [at least the first 8 bytes](https://www.rfc-editor.org/rfc/rfc1122.txt) after it. For UDP those 8 bytes hold both port numbers. From them the kernel finds the socket that sent the probe, and queues the error where <Try on="code" do="18-19">the program can read it</Try>. The real `traceroute` has [16 probes out at once](https://man7.org/linux/man-pages/man8/traceroute.8.html), and tells their answers apart in the same way.
+The probe that reaches the server has to cause an error too, because the server might not reply otherwise. The loop therefore sends to ports from 33434 up, which are unlikely to be in use. When [no socket is bound](/systems/networks/4-transport/UDP) to the port, the server answers *port unreachable*. <Try on="code" do="29-30">Any kind of *unreachable* ends the loop</Try>.
 
-The probe that gets all the way has to fail too, or the server might say nothing. So the loop aims at ports unlikely to be in use, from 33434 up. [No socket is bound](/systems/networks/4-transport/UDP) there, the server answers *port unreachable* instead of *time exceeded*, and <Try on="code" do="29-30">any kind of *unreachable* ends the loop</Try>.
+`traceroute -I` sends Echo Requests instead. They have no ports, but [a sequence number](https://datatracker.ietf.org/doc/html/rfc792) in their first 8 bytes serves the same purpose. The server answers with an <Try on="bench" do="echo ttl=1,2,3,4">Echo Reply</Try>.
 
-`traceroute -I` sends Echo Requests, the message that `ping` uses. They have no ports, but [a sequence number](https://datatracker.ietf.org/doc/html/rfc792) in their first 8 bytes does the same job. The sign of arrival is then an <Try on="bench" do="echo ttl=1,2,3,4">Echo Reply</Try>.
+### Interpreting a trace
 
-Three things about a trace mislead people:
-
-- **The address is one of several.** A router has one on each of its links, and Linux signs with that of the interface [the answer leaves by](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst). Router 2 is 10.0.12.2 when traced from your end, and 10.0.23.2 from the server's.
-- **A slow row needn't mean a slow link.** Routers [put off writing ICMP errors](https://major.io/wp-content/uploads/2012/06/RAS_Traceroute_Book_Format.pdf), and the answer may take a longer way home than the probe took out. If the rows after it are fast, packets pass that router without delay.
-- **The rows may belong to different paths.** Where [several routes cost the same](/systems/networks/3-network/routing), routers often choose by the ports, and `traceroute` changes the port with every probe. Two routers in a row may then [have no link between them](https://arxiv.org/abs/0904.2733).
+- **A router has several addresses**, one on each of its links. Linux answers from the address of the interface [that the answer leaves by](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst). Router 2 is therefore 10.0.12.2 in a trace from the host and 10.0.23.2 in one from the server.
+- **A slow row need not mean a slow link.** Routers [delay ICMP errors](https://major.io/wp-content/uploads/2012/06/RAS_Traceroute_Book_Format.pdf), and the answer may take a longer path than the probe. If the rows after it are fast, packets pass that router without delay.
+- **Rows may belong to different paths.** Where [several routes have the same cost](/systems/networks/3-network/routing), routers often choose by the ports, and `traceroute` changes the port with every probe. Two consecutive routers in a trace may then [have no link between them](https://arxiv.org/abs/0904.2733).
 
 ## Path MTU discovery
 
-A packet can also fail by being too big. When the next link takes less than its size, a router may [cut it into fragments](/systems/networks/3-network/internetworking), and on the bench <Try on="bench" do="size=1500">1,500 bytes arrive in pieces</Try>. If the sender has set the Don't Fragment bit, all the router can do is refuse.
+When a packet is larger than the next link can carry, a router may [cut it into fragments](/systems/networks/3-network/internetworking#fragmentation). In the figure, <Try on="bench" do="size=1500">1,500 bytes arrive in pieces</Try>.
 
-One link on this path takes less than the usual 1,500 bytes. Set the TTL to 64, so that it can't be what kills the probe, and find out which link it is and how much it takes.
+If the sender has set the Don't Fragment bit, the router discards the packet and reports *too big*, with the size that the next link takes. For <Try on="bench" do="size=1500 df">1,500 bytes with Don't Fragment</Try>, router 2 reports 1,400.
 
-A single probe does it. <Try on="bench" do="size=1500 df">Send 1,500 bytes with Don't Fragment</Try>, and router 2 not only refuses, it says what its next link takes. The largest packet that fits every link is the *path MTU*, for maximum transmission unit, and [path MTU discovery](https://datatracker.ietf.org/doc/html/rfc1191) finds it this way: set the bit on every packet, start large, and shrink each time a router refuses.
+The largest packet that fits every link is the *path MTU* (maximum transmission unit). [Path MTU discovery](https://datatracker.ietf.org/doc/html/rfc1191) sets the bit on every packet, starts with a large size, and reduces it after each *too big* report.
 
-TCP does it with its own segments. A transfer down this path began with 1,448 bytes in each, which is 1,500 less 52 for the headers. Router 2 refused them, and TCP sent the same bytes again with 1,348 in each.<Side>Anyone can forge a *too big*. The quote is the check here too: Linux ignores one whose [quoted sequence number](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_ipv4.c) isn't among the bytes still on their way.</Side> After 10 minutes Linux tries the larger size again, since the route may have changed.
+TCP does this with its own segments. A transfer over this path began with 1,448 bytes in each, which is 1,500 less 52 for the headers. After the report from router 2, TCP sent the same bytes again with 1,348 in each.<Side>A *too big* message can be forged. Linux ignores one whose [quoted sequence number](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_ipv4.c) isn't among the bytes in flight.</Side> After 10 minutes Linux tries the larger size again, since the route may have changed.
 
-## A router that keeps quiet
+<span id="a-router-that-keeps-quiet"></span>
 
-Some networks drop ICMP. On path B, router 2 still forwards packets, but its own messages never get out. <Try on="bench" do="ttl=1,2,3,4 quiet">Trace it</Try>, and row 2 is a star. That star is no sign of lost traffic: every probe that router 3 and the server answered had gone through router 2.
+## Networks that filter ICMP
 
-With `ping`, a reply proves that packets get there and back, but silence can come from a lost request, a lost reply or a filter.
+Some networks drop ICMP. On path B in the figure, router 2 forwards packets, but its own ICMP messages are discarded. A <Try on="bench" do="ttl=1,2,3,4 quiet">trace of path B</Try> has a star in row 2, although the probes that router 3 and the server answered passed through router 2. A missing `ping` reply is ambiguous too, since the request or the reply may have been lost or filtered.
 
-The silence does harm when a packet is too big. Router 2 still refuses <Try on="bench" do="size=1500 df quiet">1,500 bytes with Don't Fragment</Try>, but nobody tells the sender. Small packets pass, so a TCP connection opens normally and then hangs at the first full-size segment. This is a *black hole*. The same transfer down path B had delivered nothing after 20 seconds, though TCP [sent one oversized segment again and again](/systems/networks/4-transport/TCP).
+### Path MTU black holes
 
-The cure is to let *too big* (type 3, code 4) through the filter. If the filter isn't yours, a router that you do run can [lower the segment size](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html) that the two ends announce when they connect.
+On path B, router 2 discards <Try on="bench" do="size=1500 df quiet">1,500 bytes with Don't Fragment</Try>, and the sender gets no report. This is a *black hole*. Small packets pass, so a TCP connection opens and then hangs at the first full-size segment. The transfer over path B had delivered nothing after 20 seconds, while TCP [repeatedly resent one oversized segment](/systems/networks/4-transport/TCP).
 
-A sender can also find the size without router 2, because the server answers whenever a probe arrives. Path B's narrow link takes less than path A's 1,400 bytes. How many probes do you need to pin it down to one step of the slider?
+The filter should let *too big* (type 3, code 4) through. Where it can't be changed, another router on the path can [lower the segment size](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html) that the two ends announce when they connect.
 
-Start at 1,500, halve the gap each time, and it <Try on="bench" do="size=1500,780,1140,1320,1220,1260,1240 df quiet">takes seven</Try>. TCP can [search too](https://datatracker.ietf.org/doc/html/rfc4821), with its own segments as probes and their acknowledgments as answers, and [so can QUIC](https://datatracker.ietf.org/doc/html/rfc8899.html).
+A sender can also find the size without reports from routers, because the server answers every probe that arrives. A binary search over the sizes in the figure <Try on="bench" do="size=1500,780,1140,1320,1220,1260,1240 df quiet">takes seven probes</Try> to find that path B takes 1,240 bytes and not 1,260.
 
-Linux has the TCP search turned off by default. With [`tcp_mtu_probing`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst) set to 1, the stuck transfer came back to life after 6.5 seconds, first with 1,024 bytes in each segment and soon with 1,187, which makes 1,239 with the headers.
+TCP can [run such a search](https://datatracker.ietf.org/doc/html/rfc4821) with its own segments as probes and their acknowledgments as answers, and [so can QUIC](https://datatracker.ietf.org/doc/html/rfc8899.html). In Linux the TCP search is off by default. With [`tcp_mtu_probing`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst) set to 1, the transfer over path B resumed after 6.5 seconds, first with 1,024 bytes in each segment and soon with 1,187, which is 1,239 with the headers.
 
-## Six answers, then one a second
+<span id="six-answers-then-one-a-second"></span>
 
-Here path A was traced five times in a row, unfiltered. Why do the stars begin in run 3, and why do they move to the right?
+## Rate limits
+
+Each error costs a router work, so routers limit how many they send. Linux sends any one destination [six at once](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/inetpeer.c), and then one for each second that passes. The table shows five traces of path A in a row, without a filter.
 
 <FiveTraces />
 
-Every error costs a router work, so it limits how many it sends. Linux sends any one destination [six at once](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/inetpeer.c), and then one for each second that passes. Two runs of three probes used up the six at every hop.
+The first two runs, with three probes per hop, used up the six errors at every hop. After that, the trace waits a second for each missing answer, and in that second every machine on the path regains one error.
 
-From run 3 on, answers come only from waiting. The trace waits a second for each star, and in that second every machine on the path may send one more. Router 1's two stars gave router 2 two answers. With router 2's own star that made three for router 3 and the server, just enough for run 3. Nothing was left over, so they fall short in the later runs.
+In run 3, router 1 left two probes unanswered, and while the trace waited, router 2 regained two errors.
 
-So a star can come from a filter or from a limit. Wait a few seconds and trace again: a router that had run out will answer, a filtered one won't. `ping` to the same router can look perfect all the while, because Echo Replies aren't limited by default. *Too big* is [exempt as well](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/icmp.c), since transfers hang without it.
+A star can come from a filter or from a rate limit. In a second trace a few seconds later, a router that had reached its limit answers again, and a filtered one doesn't.
 
-## How a shared limit gave away a port
+`ping` to the same router can show no loss in the meantime, because Echo Replies aren't limited by default. *Too big* is [exempt as well](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/icmp.c), since transfers hang without it.
 
-A second limit covers all destinations together: 50 errors at once, then about 1,000 a second. Whether you get an answer can therefore depend on what a stranger has just sent. In 2020 that [turned out to be a leak](https://blog.apnic.net/2021/11/30/modern-oses-dns-cache-poisoning-attacks/): it gave away the port on which a DNS resolver was waiting for an answer, and with the port [the answer is far easier to forge](/systems/networks/5-application/DNS#who-sent-the-reply).
+<span id="how-a-shared-limit-gave-away-a-port"></span>
 
-The attacker sent packets to 50 of the resolver's ports, forged to look as if they came from the name server it had asked. One more, from the attacker's own address, went to a closed port. If the 50 ports were all closed too, they had used up the errors, and the resolver stayed silent. An answer meant that one error was left, so the open port was among the 50.
+### The global limit as a side channel
 
-The limit of six didn't help, because an error was taken from the 50 before that limit was checked. Linux [now checks it first](https://lists.openwall.net/netdev/2024/08/28/358). Each error also uses up [zero, one or two](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/icmp.c) of the 50 at random, so what is left no longer tells how many were sent.
+A second limit covers all destinations together: 50 errors at once, then about 1,000 a second. One sender's answers can therefore depend on what another has just sent. In 2020 this [was found to reveal](https://blog.apnic.net/2021/11/30/modern-oses-dns-cache-poisoning-attacks/) the port on which a DNS resolver was waiting for an answer, which makes [a forged answer far easier](/systems/networks/5-application/DNS#forged-replies-and-dnssec).
 
-## The messages
+The attacker sent packets to 50 of the resolver's ports, with the source address forged as that of the name server that the resolver had asked. One more packet, from the attacker's own address, went to a closed port. If all 50 ports were closed, the packets to them had used up the errors, and the last packet got no answer. An answer meant that the open port was among the 50.
 
-The type says what went wrong, and the code narrows it down.
+The limit of six per destination did not prevent this, because an error was taken from the 50 before that limit was checked. Linux [now checks it first](https://lists.openwall.net/netdev/2024/08/28/358). Each error also uses up [zero, one or two](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/icmp.c) of the 50 at random, so the remainder no longer shows how many were sent.
+
+<span id="the-messages"></span>
+
+## Message types
+
+The type names the problem, and the code narrows it down.
 
 <IcmpMessages />
 
-[No error is sent](https://www.rfc-editor.org/rfc/rfc1122.txt) about another ICMP error, about any fragment but the first, or about a packet that was sent to a broadcast or multicast address. Otherwise errors could breed errors, and one packet could draw an answer from a whole network.
+[No error is sent](https://www.rfc-editor.org/rfc/rfc1122.txt) about another ICMP error, about any fragment but the first, or about a packet that was sent to a broadcast or multicast address. Otherwise errors could cause further errors, and one packet could draw an answer from every host on a network.
 
-Nor does a router report a packet it dropped because its queue was full. Source Quench, the message for that, [did little against congestion](https://datatracker.ietf.org/doc/html/rfc6633) and was retired.
+A router also doesn't report a packet that it dropped because its queue was full. Source Quench, the message for that case, [did little against congestion](https://datatracker.ietf.org/doc/html/rfc6633) and was retired.
 
 <details>
 <summary>ICMPv6</summary>
 
-IPv6 routers never fragment, so *packet too big* matters even more there. IPv6 also finds its neighbours with [ICMPv6](https://datatracker.ietf.org/doc/html/rfc4443) messages, where IPv4 has [ARP](/systems/networks/3-network/ARP), so a filter that drops all of ICMPv6 breaks the local network as well.
+IPv6 routers never fragment, so *packet too big* matters even more there. IPv6 also finds its neighbours with [ICMPv6](https://datatracker.ietf.org/doc/html/rfc4443) messages, where IPv4 has [ARP](/systems/networks/3-network/ARP). A filter that drops all of ICMPv6 therefore breaks the local network as well.
 
 </details>
 
 <details>
 <summary>How the answers were recorded</summary>
 
-**The path** is five Linux network namespaces joined by virtual cables: two hosts, three routers, and 1,500 bytes on every link but the one between routers 2 and 3. That one takes 1,400 bytes on path A and 1,240 on path B, where a routing rule discards the ICMP that router 2 itself sends. [`topo.py`](ICMP-experiments/topo.py) builds it.
+The path is made of five Linux network namespaces, two hosts and three routers, joined by virtual cables. Every link takes 1,500 bytes except the one between routers 2 and 3, which takes 1,400 bytes on path A and 1,240 on path B, where a routing rule discards the ICMP that router 2 itself sends. [`topo.py`](ICMP-experiments/topo.py) builds it.
 
-**The bench.** [`record.py`](ICMP-experiments/record.py) sent all 2,920 combinations the bench offers, one at a time, with the rate limits off, and waited a quarter of a second for each answer. The figure's test checks it against [every captured reply](ICMP-experiments/raw/bench.json.gz).
+[`record.py`](ICMP-experiments/record.py) sent all 2,920 combinations that the figure offers, one at a time, with the rate limits off, and waited a quarter of a second for each answer. A test checks the figure against [every captured reply](ICMP-experiments/raw/bench.json.gz).
 
-**Rate limits and TCP** were measured by [`run_all.py`](ICMP-experiments/run_all.py) with default settings, five times each (traces and pings three times), on a fresh path for each run.
+[`run_all.py`](ICMP-experiments/run_all.py) measured the rate limits and TCP with default settings, five times each (traces and pings three times), on a fresh path for each run.
 
 Of 200 TTL-1 probes sent at once, router 1 answered 6 every time, and of 1,000 spread over ten seconds, 15. With the limit for each destination off, the shared one let 47 to 54 of the 200 through, and 2,030 to 2,091 of 4,000 sent over two seconds.
 
 With `tcp_mtu_probing` at 1, all five transfers down path B recovered on the fifth timeout, after 6.5 to 6.6 s. At 0, none did in 20 s.
 
-**Machine.** A shared cloud machine with 4 virtual CPUs (Intel Xeon, 2.30 GHz), Linux 6.18.44, Python 3.13. Everything passed through one kernel, so the times say nothing about real networks. ICMPv6 wasn't measured.
+The measurements ran on a shared cloud machine with 4 virtual CPUs (Intel Xeon, 2.30 GHz), Linux 6.18.44 and Python 3.13. Everything passed through one kernel, so the times don't apply to real networks. ICMPv6 wasn't measured.
 
 </details>

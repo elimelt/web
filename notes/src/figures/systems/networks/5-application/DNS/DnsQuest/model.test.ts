@@ -90,13 +90,14 @@ test("every state that the text names shows what its sentence says", () => {
     return [questionHtml(s), replyHtml(s), scoreHtml(s)].join(" ").replace(/<[^>]+>/g, "");
   };
   const shows: Record<string, RegExp> = {
-    "ask com. example.com.": /Where is ns1\.example\.net\?.*You asked 192\.0\.2\.10, which runs com, about www\.example\.com/s,
+    ask: /Address of www\.example\.com.*Reply from 198\.41\.0\.4, a root server.*1 query so far/s,
+    "ask com. example.com.": /Address of ns1\.example\.net.*Reply from 192\.0\.2\.10, which runs com, about www\.example\.com/s,
     "ask com. example.com. com.": /which runs com, about ns1\.example\.net.*Refused/s,
-    "ask com. example.com. . net.": /which runs net, about ns1\.example\.net.*keep a copy of its address: 198\.51\.100\.53/s,
+    "ask com. example.com. . net.": /which runs net, about ns1\.example\.net.*the glue record has the address: 198\.51\.100\.53/s,
     "solved mail.example.com.": /203\.0\.113\.25 after 1 query\./,
     "solved +600 www.example.com.": /203\.0\.113\.80 after 1 query\./,
     "solved shop.example.com.": /203\.0\.113\.90 after 4 queries\./,
-    "solved wwww.example.com.": /There is no wwww\.example\.com.*No address after 1 query\./s,
+    "solved wwww.example.com.": /wwww\.example\.com does not exist.*No address after 1 query\./s,
     "solved example.com.": /example\.com exists, but it has no address.*No address after 1 query\./s,
   };
   const used = [...text.matchAll(/<Try on="resolution" do="([^"]+)">/g)].map((m) => m[1]);

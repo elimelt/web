@@ -17,7 +17,7 @@ test("the same packets as two Linux routers sent, for every recorded size and pa
   }
 });
 
-test("every byte arrives once, and any missing packet ruins the datagram", () => {
+test("every byte arrives once, and any missing packet makes the datagram incomplete", () => {
   for (let a = 576; a <= 1500; a += 28) for (let b = 576; b <= 1500; b += 4) {
     const last = cross(TOTAL, [a, b])[1];
     let at = 0;

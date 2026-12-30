@@ -6,7 +6,7 @@ import { HEADER, cross, whole, type Packet } from "./model.ts";
 
 export const TOTAL = 4000;
 export const MTU = { min: 1400, max: 1500 };
-export const START = [1500, 1500];
+export const START = [1500, 1492];
 const PAYLOAD = TOTAL - HEADER;
 const pct = (n: number): string => `${((n / PAYLOAD) * 100).toFixed(2)}%`;
 
@@ -21,7 +21,7 @@ export function rowsHtml(packets: Packet[], lost: ReadonlySet<number>, live: boo
     .map((p, i) => {
       const gone = lost.has(p.start);
       const says = `Packet ${i + 1}: total length ${p.size + HEADER}, offset ${p.start / 8}, more fragments ${p.more ? 1 : 0}`;
-      return `<button type="button" class="fc-row${gone ? " fc-lost" : ""}" data-start="${p.start}" aria-pressed="${gone}" aria-label="${says}. Press to lose it."${live ? "" : " disabled"}><span>${p.size + HEADER}</span><span>${p.start / 8}</span><span>${p.more ? 1 : 0}</span><span class="fc-lane"><i style="${box(p)}"></i></span></button>`;
+      return `<button type="button" class="fc-row${gone ? " fc-lost" : ""}" data-start="${p.start}" aria-pressed="${gone}" aria-label="${says}. Press to drop it."${live ? "" : " disabled"}><span>${p.size + HEADER}</span><span>${p.start / 8}</span><span>${p.more ? 1 : 0}</span><span class="fc-lane"><i style="${box(p)}"></i></span></button>`;
     })
     .join("");
 }
@@ -33,7 +33,7 @@ export function resultHtml(packets: Packet[], lost: ReadonlySet<number>): string
   if (whole(kept)) return `${sent} The host has every byte and delivers the datagram.`;
   const bytes = packets.filter((p) => lost.has(p.start)).reduce((s, p) => s + p.size, 0);
   if (!kept.length) return `${sent} <b class="fc-bad">None arrive.</b>`;
-  return `${sent} <b class="fc-bad">${count(bytes)} payload bytes are missing, so the host throws away the other ${count(PAYLOAD - bytes)}.</b>`;
+  return `${sent} <b class="fc-bad">${count(bytes)} payload bytes are missing, so the host discards the other ${count(PAYLOAD - bytes)}.</b>`;
 }
 
 export function render(): string {
@@ -47,5 +47,5 @@ ${slider(1, "Second link")}
 <p class="fc-result" data-part="result" aria-live="polite">${resultHtml(b, none)}</p>
 <div class="fc-head"><span>Length</span><span>Offset</span><span>MF</span></div>
 <div class="fc-rows" data-part="rows">${rowsHtml(b, none, false)}</div>
-<p class="fc-foot">Each piece sits where its bytes belong. Press a packet to lose it.</p>`;
+<p class="fc-foot">Each bar shows which part of the payload a packet carries. Press a packet to drop it.</p>`;
 }

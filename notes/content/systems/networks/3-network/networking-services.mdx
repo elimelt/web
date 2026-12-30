@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Switch a router off and on again under three running conversations, once in a datagram network and once in a network of virtual circuits, and see what each can be told again. Then the same test on real Linux routers, with and without address translation.
+description: "Datagram and virtual circuit networks compared by the state their routers keep: what a router can recover after a restart, resource reservation, MPLS, and how Linux routers with and without address translation (NAT) treat an open TCP connection after a restart."
 sources:
   - title: "Computer Networks: A Systems Approach, 3.1 Switching Basics"
     url: https://book.systemsapproach.org/internetworking/switching.html
@@ -38,91 +38,101 @@ sources:
     type: documentation
 ---
 
-Switch off a busy router, count to five, and switch it on again. Every cable is where it was. Are the conversations that ran through it still alive?
+A router that restarts has lost its tables. In a datagram network they are filled again automatically, but in a virtual circuit network the conversations through that router may have to be set up again.
 
-That depends on what the router had to remember about them, and on whether anybody can tell it again.
+In a *datagram* network such as the Internet, every packet carries the address of its destination host, and a row in a router's table describes a destination.
 
-Below, a small network carries three conversations and is built in two ways. In the *datagram* network, every packet carries the address of the host it is going to. In the network of *virtual circuits*, each conversation is given a path before it begins, and its packets carry only a number, the *label*, which every router on the path replaces.
+In a network of *virtual circuits*, a path is set up for each conversation before any data is sent. The packets carry only a number, the *label*, which every router on the path replaces, and a row describes one conversation.
 
-<Try on="twice" do="off R2">Switch R2 off</Try>, and then <Try on="twice" do="off R2, on R2">on again</Try>.
+The figure shows one small network built both ways, after router R2 has restarted. <Try on="twice" do="">Before the failure</Try>, both networks carry all three conversations.
 
 <ServicesTwice id="twice" />
 
-While R2 is off, R1 and R4 each point two rows of their datagram tables at R3, and all three conversations go on. When R2 returns, its table fills up again.
+<Try on="twice" do="off R2">While R2 is off</Try>, R1 and R4 each point two rows of their datagram tables at R3, and all three datagram conversations continue. When R2 <Try on="twice" do="off R2, on R2">returns</Try>, its datagram table fills up again.
 
-Two of the circuits ran through R2, and its return doesn't help them. R1 still sends it packets with the labels 12 and 8, but R2's circuit table is empty now, so it drops every one. Only B–D is alive, because it goes by R3.
+The two circuits through R2 stay broken. R1 still sends it their packets, with the labels 12 and 8, and R2 drops them because its circuit table is empty. Only B–D works, because it goes through R3.
 
-## What nobody else knew
+<span id="what-nobody-else-knew"></span>
 
-Look at R2's two tables <Try on="twice" do="">while everything runs</Try>. The datagram table says that packets for C go to R4, which is a statement about the network. R4 knows that C is its neighbour, so a [routing protocol](/systems/networks/3-network/routing) can tell R2 again. No row in it mentions a conversation.
+## Why only the datagram table recovers
 
-The circuit table says that packets from R1 with label 12 go to R4 with label 5, which is a statement about one conversation, A–C. R1 knows the 12 and R4 knows the 5. But the routers in this network remember nothing about a circuit except its labels, so neither can say that the two belong together. Only R2 had that written down.
+The rows of R2's datagram table follow from the network's links. Packets for C go to R4 because R4 is a neighbour of C, and a [routing protocol](/systems/networks/3-network/routing) reports this to R2 again.
 
-In code, the two routers differ in what they look up:
+R2's circuit table said that packets from R1 with label 12 go to R4 with label 5. R1 stores the 12 and R4 stores the 5, but only the row in R2 recorded that both belong to the circuit A–C. These routers store nothing about a circuit except its labels.
+
+Each kind of router looks up a packet as follows:
 
 <Listing id="routers" file="networking-services-experiments/routers.py" />
 
-Both are told which neighbour a packet came from, but only the circuit router <Try on="routers" do="17">uses it</Try>. In this network a label means something on one link only: 3 is the circuit A–C on the link from A, and B–D on the link from B. That way nobody has to hand out numbers for the whole network.
+Only the circuit router <Try on="routers" do="17">uses the neighbour that a packet came from</Try>. In this network, a label is valid on one link only: 3 is the circuit A–C on the link from A, and B–D on the link from B. Labels can therefore be assigned without coordination across the network.
 
-To get the dead circuits back, the hosts have to <Try on="twice" do="off R2, on R2, call">set them up again</Try>. A request goes along the path, every router writes a row, and the answer returns. That takes [at least one round trip](https://book.systemsapproach.org/internetworking/switching.html) before the first byte of data.<Side>The rows of a *permanent* circuit are typed in by an operator, and can survive a restart with its configuration.</Side>
+To restore the broken circuits, the hosts <Try on="twice" do="off R2, on R2, call">set them up again</Try>. A request travels along the path, every router adds a row, and the answer returns. This takes [at least one round trip](https://book.systemsapproach.org/internetworking/switching.html) before the first byte of data.<Side>The rows of a *permanent* circuit are entered by an operator as part of the router's configuration, and can survive a restart.</Side>
 
-A datagram conversation needs nothing of the kind, because its memory is at its ends. What has been sent, what has arrived and what must be repeated is known to the [TCP](/systems/networks/4-transport/TCP) of the two hosts. If a host crashes, that memory is lost, but its conversations are over anyway. David Clark called this [fate-sharing](https://www.cs.princeton.edu/courses/archive/spring23/cos461/papers/Clark88.pdf), and it is one reason why IP was [built on datagrams](/systems/research/networking/internet-design-philosophy#survival-put-the-memory-in-the-hosts).
+A datagram conversation needs no setup in the routers, because its state is in the two hosts. Their [TCP](/systems/networks/4-transport/TCP) records what has been sent, what has arrived and what must be retransmitted.
 
-## What the extra memory buys
+A host that crashes loses this state, but its conversations end with the crash anyway. David Clark called this [fate-sharing](https://www.cs.princeton.edu/courses/archive/spring23/cos461/papers/Clark88.pdf). It is one reason why IP was [built on datagrams](/systems/research/networking/internet-design-philosophy#survival-put-the-memory-in-the-hosts).
 
-A router that knows its conversations can promise them something. The setup request says what a circuit needs, each router on the way sets aside buffers or bandwidth for it, and a router that has none left refuses.
+<span id="what-the-extra-memory-buys"></span>
 
-A datagram router can't refuse a conversation, since it never learns that one has begun. When too many packets come, it queues them and then drops some, from old and new conversations alike.
+## Reservation and path choice with circuits
 
-The second gain is the choice of path. In the figure the circuits are spread over R2 and R3 at the start. The datagrams all go by R2, because R1 has one row for each destination and can't tell conversations apart.<Side>Real routers can use both paths, and pick one by a hash of addresses and ports, without remembering any conversation.</Side>
+The setup request can state what a circuit needs. Each router on the path then sets aside buffers or bandwidth for it, or rejects the request if none is left.
 
-The price is a row in every router on the path, for each direction of each conversation. The figure's circuits run one way only and take 9 rows, but every new conversation adds more. The datagram tables have 16 rows however many there are.
+A datagram router can't reject a conversation, because nothing announces one. When too many packets arrive, it queues them and then drops some, from old and new conversations alike.
 
-Large carriers pay less, because they don't give every conversation a circuit. With [MPLS](https://datatracker.ietf.org/doc/html/rfc3031), the first router of a carrier's network can put a label in front of the IP packet, and the routers behind it look only at the label. One circuit then holds everything that travels between two cities, so the rows count pairs of cities.<Side>A chosen path can do without the rows too. In [segment routing](https://datatracker.ietf.org/doc/html/rfc8402), the first router writes the path into the packet itself.</Side>
+Each circuit can also take its own path. <Try on="twice" do="">Before the failure</Try>, the circuits in the figure use both R2 and R3. The datagrams all go through R2, because R1 has one row per destination.<Side>Real routers can use both paths by choosing one from a hash of addresses and ports, without storing anything about a conversation.</Side>
 
-Unlike the figure's, a carrier's routers can also remember which circuit each label belongs to. When one of them comes back empty, its neighbours can [tell it its rows again](https://datatracker.ietf.org/doc/html/rfc5063), much as routing does for datagrams. Until then the traffic can take [a detour set up in advance](https://datatracker.ietf.org/doc/html/rfc4090), and moving to it is meant to take only tens of milliseconds.
+The cost is a row in every router on the path, for each direction of each conversation. The figure's three one-way circuits take 9 rows. The datagram tables have 16 rows for any number of conversations.
 
-## Your home router remembers too
+Large carriers reduce this cost by combining conversations. With [MPLS](https://datatracker.ietf.org/doc/html/rfc3031), the first router of a carrier's network can put a label in front of the IP packet, and the routers after it read only the label. One circuit then carries all traffic between two cities, so the number of rows depends on the number of city pairs.<Side>In [segment routing](https://datatracker.ietf.org/doc/html/rfc8402), a chosen path needs no such rows, because the first router writes the path into the packet itself.</Side>
 
-IP routers keep no memory of conversations, but the box that connects a home to the Internet usually does. It translates addresses: every connection leaves with the router's own address and a port that the router chose, and the router writes a row for it. The client knows its own port, and the server knows the port it was contacted from. Which belongs to which is written in the router alone.
+A carrier's routers can also store which circuit each label belongs to. When one of them restarts empty, its neighbours can [send it its rows again](https://datatracker.ietf.org/doc/html/rfc5063). Until then the traffic can take [a detour set up in advance](https://datatracker.ietf.org/doc/html/rfc4090), designed to take over within tens of milliseconds.
 
-So here is the same test on Linux. Open a TCP connection through a router, destroy the router with all it remembers, and build it again five seconds later with the same addresses and rules. Then one end says something. Does the connection live?
+<span id="your-home-router-remembers-too"></span>
 
-| The router | Who speaks first | What happens |
+## Connection state in NAT routers
+
+IP routers store nothing about conversations, but the one that connects a home to the Internet usually does, because it performs network address translation (NAT). Every connection leaves with the router's own address and a port that the router chose. The router adds a row for it, and no other machine stores which client and port belong to that port.
+
+In a test on Linux, the router of an open TCP connection was deleted with all its state and rebuilt five seconds later with the same addresses and rules. Then one end sent data:
+
+| The router | Who sends first | What happens |
 | --- | --- | --- |
-| only forwards | either end | the connection goes on |
-| translates | the client | the connection goes on |
+| only forwards | either end | the connection continues |
+| translates | the client | the connection continues |
 | translates | the server | the connection is reset |
-| translates, and drops what it doesn't know | the server | silence until the client speaks, then it goes on |
+| translates, and drops packets it has no row for | the server | silence until the client sends, then the connection continues |
 
-The router that only forwards had nothing to lose. Even what the client sent meanwhile arrived in the end, because TCP repeats whatever isn't acknowledged, on Linux for [about a quarter of an hour](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst).
+The forwarding router had no connection state to lose. Data that the client sent during the outage arrived later, because TCP retransmits whatever isn't acknowledged, on Linux for [about a quarter of an hour](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst).
 
-The translating router can be told again too, but only by the client. Linux accepts a connection that it [first sees in the middle](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/nf_conntrack-sysctl.rst), and it keeps the client's own port if that is free. So the client's first packet writes the same row as before, and the server notices nothing.
+In the translating router, the client's first packet restores the row. Linux accepts a connection that it [first sees in the middle](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/nf_conntrack-sysctl.rst) and keeps the client's own port if that is free, so the new row equals the old one.
 
-A packet from the server can't do that. It is addressed to the router, on a port the router has no row for, and nothing in it names the client. The router takes the packet as its own and answers that no such connection exists, which ends it. If a firewall on the router drops such packets silently instead, the server keeps trying until the client says something and the row is back.
+A packet from the server can't restore the row, because it is addressed to the router and nothing in it identifies the client. The router answers with a reset, which ends the connection. If a firewall on the router drops such packets instead, the server retransmits until the client's next packet restores the row.
 
-If the router comes back with a new outside address, even the client can't save the connection, because the server knows the client only by the old address.
+If the router returns with a new outside address, the connection is lost in every case, because the server identifies the client by the old address.
 
-## Side by side
+<span id="side-by-side"></span>
 
-Both kinds of network share *store and forward*: a router usually takes in [a whole packet](/systems/networks/0-foundation/2-physical-layer) before it sends it on, and keeps it in a queue while the next link is busy. The rest differs:
+## Datagrams and virtual circuits compared
+
+Both kinds of network use *store and forward*: a router usually receives [a whole packet](/systems/networks/0-foundation/2-physical-layer) before it sends it on, and queues it while the next link is busy.
 
 | | Datagrams | Virtual circuits |
 | --- | --- | --- |
 | A packet carries | the full address of its destination | a label that routers replace on the way |
 | A row stands for | a destination, or a block of them | a circuit |
-| Before the first byte | nothing, though TCP adds a round trip of its own | a setup, at least one round trip |
+| Before the first byte | nothing, though TCP adds a round trip of its own | at least one round trip for setup |
 | Order | packets that take different paths can overtake each other | one path, so they stay in order |
-| Capacity | not promised | can be reserved, or refused, at setup |
-| A router dies | routing finds another way, if there is one | its circuits are set up again, or move to a spare |
-| It comes back | its neighbours tell it the table | its circuits are lost, unless its neighbours know the circuit behind each label |
+| Capacity | not reserved | can be reserved, or refused, at setup |
+| When a router fails | routing finds another path, if there is one | its circuits are set up again, or move to a backup path |
+| When it returns | routing fills its table | its circuits are lost, unless its neighbours store the circuit behind each label |
 | Used by | IP | X.25, Frame Relay and ATM in the past, MPLS inside carriers |
 
 <details>
 <summary>How this was measured, and what the figure leaves out</summary>
 
-**The restart.** Linux 6.18, every box a network namespace on one virtual machine, five runs of each case, all with the same result. The router is deleted together with its connection tracking table and rebuilt by script. Translation is iptables `MASQUERADE` with default settings. The silence was watched for six seconds. The script is [reboot.py](/systems/networks/3-network/networking-services-experiments/reboot.py) and the results are in [reboot.json](/systems/networks/3-network/networking-services-experiments/reboot.json).
+**The restart** was tested on Linux 6.18, with every machine a network namespace on one virtual machine. Five runs of each case gave the same result. Deleting the router also deletes its connection tracking table. Translation is iptables `MASQUERADE` with default settings. The silence was observed for six seconds. The script is [reboot.py](/systems/networks/3-network/networking-services-experiments/reboot.py) and the results are in [reboot.json](/systems/networks/3-network/networking-services-experiments/reboot.json).
 
-**The figure** is a simulation. It shows every table after the network has settled, not the seconds before, in which datagrams get lost too. Where two paths are equally short, routes go to the lower number and new circuits to the router with fewer of them. Its tables and deliveries agree with [a second program](/systems/networks/3-network/networking-services-experiments/network.py), which forwards packets through the two classes above, in 241 sequences of failures and repairs. A real network would clear the rows of dead circuits.
+**The figure** is a simulation that shows every table after the network has settled. In the seconds before that, datagrams are lost too. Where two paths are equally short, routes go to the lower number and new circuits to the router with fewer of them. Its tables and deliveries agree with [a second program](/systems/networks/3-network/networking-services-experiments/network.py), which forwards packets through the two classes above, in 241 sequences of failures and repairs. A real network would clear the rows of broken circuits.
 
 </details>

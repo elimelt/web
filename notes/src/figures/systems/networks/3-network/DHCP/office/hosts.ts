@@ -1,4 +1,4 @@
-// Two offices whose DHCP server dies on Friday at 18:00, with 24-hour leases.
+// Two offices whose DHCP server fails on Friday at 18:00, with 24-hour leases.
 import { DAY, HOUR, simulate } from "../lease/model.ts";
 
 export const HOSTS = 12;

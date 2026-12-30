@@ -24,7 +24,7 @@ export const columnsHtml = (perDay: number, regional: boolean): string => PLACES
 export function render({ perDay, regional } = START): string {
   return `<ol class="cs-columns" data-part="columns">${columnsHtml(perDay, regional)}</ol>
 <p class="cs-axis">number of edges, each with its own copies</p>
-<p class="cs-legend">sent by <span class="cs-k cs-origin">the origin</span> <span class="cs-k cs-edge">an edge</span> <span class="cs-k cs-region" data-part="region-key"${regional ? "" : " hidden"}>a region</span></p>
+<p class="cs-legend">sent by <span class="cs-k cs-origin">the origin</span> <span class="cs-k cs-edge">an edge</span> <span class="cs-k cs-region" data-part="region-key"${regional ? "" : " hidden"}>a regional cache</span></p>
 <label class="cs-slide"><span>The file is asked for <output data-part="rate">${count(perDay)}</output> times a day, worldwide</span><input type="range" name="cs-rate" min="0" max="${RATES.length - 1}" step="1" value="${RATES.indexOf(perDay)}" disabled></label>
 <label class="cs-tick"><input type="checkbox" name="cs-regional"${regional ? " checked" : ""} disabled> An edge without a copy asks one of ${REGIONS} regional caches first</label>`;
 }
