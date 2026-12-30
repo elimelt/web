@@ -44,17 +44,17 @@ sources:
     type: paper
 ---
 
-Retries can keep a server overloaded after the load that caused the overload has gone. In the run below, a Go server that can finish about 1,750 requests per second normally receives 1,400 callers per second. Each caller gives up after 100 ms and retries at once, at most twice. For two seconds the load was two and a half times the normal load. Ten seconds after it returned to normal, only about 12 callers per second got an answer.
+Retries can keep a server overloaded after a load spike has ended. In the run below, a Go server that can finish about 1,750 requests per second receives 1,400 callers per second. Each caller gives up after 100 ms and retries at once, at most twice. For two seconds the load rises to 3,500 callers per second. Ten seconds after it returns to normal, only about 12 callers per second get an answer.
 
-Nearly every caller then fails and sends three requests. That is 4,200 requests per second, more than the server can finish, so unfinished requests accumulate. The figure simulates the run. With <Try on="outage" do="1400">no action</Try> at second 10, the service does not recover.
+Nearly every caller then sends three requests, 4,200 per second in total, so unfinished requests accumulate. The figure simulates the run and lets an operator act at second 10. With <Try on="outage" do="1400">no action</Try>, the service does not recover.
 
 <Outage id="outage" />
 
-[Bronson and others](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s11-bronson.pdf) call this a **metastable failure**: a feedback loop, here the retries, keeps the system in the failed state after the trigger is gone. They place the cause in the loop and not in the trigger. In another example a cache has been emptied, and [its misses](/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence) keep the database too busy to refill it. A [later study](https://www.usenix.org/conference/osdi22/presentation/huang-lexiang) found such loops behind at least 4 of 15 major AWS outages in ten years.
+[Bronson and others](https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s11-bronson.pdf) call this a **metastable failure**: a feedback loop, here the retries, keeps the system in the failed state after the trigger is gone. In another example, the [misses of an emptied cache](/systems/distributed-systems/replication-and-consistency/distributed-cache-coherence) keep the database too busy to refill it. A [later study](https://www.usenix.org/conference/osdi22/presentation/huang-lexiang) found such loops behind at least 4 of 15 major AWS outages in ten years.
 
 ## Recovery from the failed state
 
-While every caller sends three requests, the backlog shrinks only below 583 admitted callers per second, a third of 1,750. An operator has these options:
+While every caller sends three requests, the backlog shrinks only if fewer than 583 callers per second are admitted, a third of 1,750. The operator's actions have these effects:
 
 - <Try on="outage" do="1000">Admitting 1,000 callers per second</Try> produces 3,000 requests per second, and the backlog keeps growing.
 - <Try on="outage" do="500">Admitting 500</Try> removes 250 requests per second from a backlog of 26,000, which takes 104 seconds.
@@ -62,57 +62,61 @@ While every caller sends three requests, the backlog shrinks only below 583 admi
 - <Try on="outage" do="1400 double">Doubling the server</Try> raises its capacity to 3,500 requests per second, still below 4,200.
 - <Try on="outage" do="1400 restart">Restarting it</Try> discards the backlog, but about 420 callers lose their connection. The 285 with a retry left send it at once, more than the server can answer in 100 ms, and the backlog returns.
 - <Try on="outage" do="0 restart">Restarting with no callers admitted</Try> until those retries are done takes less than a second and loses 253 callers, compared with nearly 49,000 without any action.
-- <Try on="outage" do="1400 double restart">Restarting and doubling</Try> loses one caller.<Side>The simulated restart takes no time. Real processes are [slower just after they start](https://sre.google/sre-book/addressing-cascading-failures/), with cold caches, so traffic is admitted gradually.</Side>
+- <Try on="outage" do="1400 double restart">Restarting and doubling</Try> loses one caller.<Side>The simulated restart takes no time. Real processes are [slow just after they start](https://sre.google/sre-book/addressing-cascading-failures/), with cold caches.</Side>
 
 <span id="work-for-callers-who-have-left"></span>
 
 ## Goodput and queue length
 
-**Goodput** is the rate of responses that arrive before their callers give up. Without any action, the simulated server finished 26,000 requests in the first 16 seconds, 20,000 of them after the caller had left. [[systems/performance/latency-throughput-and-utilization#Past full, time takes over|Processor use and throughput]] stay high in this state. Goodput and the age of the oldest request show the failure.
+**Goodput** is the rate of responses that arrive before their callers give up. Without any action, the simulated server finished 26,000 requests in the first 16 seconds, 20,000 of them after the caller had left. [[systems/performance/latency-throughput-and-utilization#Past full, time takes over|Processor use and throughput]] stay high in this state, but goodput and the age of the oldest request show the failure.
 
-A common protection is to run a few requests at a time and bound the queue. The next figure shows the same server without retries, running four requests, two per core. With a queue of up to 1,000 and 3,000 callers per second, no caller is answered in time.
+A common protection is to run a few requests at a time and bound the queue. The next figure shows this server without retries, running four at a time. With 3,000 callers per second and a queue of up to 1,000, no caller is answered in time.
 
 <Line id="line" />
 
-Under overload the queue is almost always full, and admitted requests join at the end. By [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law]] their wait is the queue length divided by the service rate: 1,000 requests at 1,750 per second take 571 ms. The first 175 places would be served in time, but they are always occupied.
+Under overload the queue is almost always full, and admitted requests join at the end. By [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law]] their wait is the queue length divided by the service rate: 1,000 requests at 1,750 per second take 571 ms.
 
-A queue of <Try on="line" do="175">175</Try> makes the mean wait at the end 100 ms. Half of the admitted requests still fail, because some waits are longer and the request itself has yet to run. At <Try on="line" do="125">125</Try> all of the capacity becomes goodput. A queue of <Try on="line" do="20">20</Try> gives the same goodput and still absorbs small bursts at normal load.
+With a queue of <Try on="line" do="175">175</Try>, the mean wait at the end is 100 ms, the same as the callers' timeout. Half of the admitted requests still fail, because some waits are longer and the request itself has yet to run. At <Try on="line" do="125">125</Try> all of the capacity becomes goodput. A queue of <Try on="line" do="20">20</Try> gives the same goodput and still absorbs small bursts at normal load.
 
-The longest useful queue depends on the cost of a request. If <Try on="line" do="20 slow">each request takes ten times the work</Try>, as after a bad query plan, the server finishes 175 per second and the longest useful queue falls from 175 to 17. A queue of 20 then leaves a goodput of 21 per second.
+The longest useful queue shrinks when requests become more expensive. If <Try on="line" do="20 slow">each request takes ten times the work</Try>, as after a bad query plan, the server finishes 175 per second and the longest useful queue is 17. A queue of 20 then leaves a goodput of 21 per second.
 
 <span id="refusing-by-age"></span>
 
 ## Limiting the time in the queue
 
-A limit on waiting time does not depend on the service rate. The Go server uses this rule, taken from [Facebook's](https://queue.acm.org/detail.cfm?id=2839461):<Side>Facebook's rule sets a request's longest wait when it joins the queue. This one decides when the request reaches the front.</Side>
+A limit on waiting time does not depend on the service rate. The Go server uses this variant of [Facebook's rule](https://queue.acm.org/detail.cfm?id=2839461):
 
 <Listing id="rule" file="overload-lab/server/main.go" lines="98-127" />
 
-<Try on="rule" do="102-104">For 100 ms after the queue was last empty</Try>, waits of up to 100 ms are allowed, which lets a short burst pass. After that the limit is <Try on="rule" do="106">5 ms</Try>. Refusing the older requests often empties the queue and restarts the 100 ms, so some longer waits remain.<Side>Both values are Facebook's. The longer one equals the callers' timeout here by chance. The rule does not limit running time: in the simulation, at twenty times the work, one answer in eight comes too late.</Side>
+<Try on="rule" do="102-104">For 100 ms after the queue was last empty</Try>, waits of up to 100 ms are allowed, which lets a short burst pass. After that the limit is <Try on="rule" do="106">5 ms</Try>. Refusing the older requests often empties the queue and restarts the 100 ms, so some longer waits remain.<Side>The rule does not limit running time: in the simulation, at twenty times the work, one answer in eight comes too late.</Side>
 
-The idea comes from routers, where [CoDel](https://www.rfc-editor.org/rfc/rfc8289) drops packets by their time in the buffer and not by how full it is.
+The idea comes from [CoDel](https://www.rfc-editor.org/rfc/rfc8289), which routers use to drop packets by the time they have spent in the buffer.
 
-In the simulation with ten times the work, the server could answer 175 requests per second. A queue of 20 answered 21 per second. A **concurrency limit** of 16, which runs up to 16 requests and refuses the rest, answered 121. The age limit answered nearly all 175.
+With ten times the work, the simulated server could finish 175 requests per second. With the age limit it answered nearly all of them in time. A **concurrency limit** of 16, which runs up to 16 requests and refuses the rest, answered 121 per second.
 
 <span id="one-change-made-in-time"></span>
 
 ## Changes that prevent the failure
 
-Each row repeats the first spike, retries included, with one change made beforehand. Only the last two services recover within 40 seconds.
+Each row repeats the spike, retries included, with one change made beforehand. Only the last two services recover within 40 seconds.
 
 <Changes id="changes" />
 
-**Backoff** only postpones the retries here. Each second still brings 1,400 new callers with three requests each, whenever those are sent. [Backoff helps](https://brooker.co.za/blog/2022/08/11/backoff.html) with a short overload, or when the callers are a fixed set of clients, because a waiting client sends nothing else.
+**Backoff** only postpones the retries here. Each second still brings 4,200 requests. [Backoff helps](https://brooker.co.za/blog/2022/08/11/backoff.html) with a short overload, or when the callers are a fixed set of clients, because a waiting client sends nothing else.
 
-**Cancelling abandoned requests** removes the backlog, and 55% of callers get an answer. The server still starts every request that arrives. About 220 requests share two cores, so each gets 0.9 ms of a core in 100 ms, and a request that needs more times out half done on every retry. To save that work, some requests have to be refused before they start.<Side>A server that calls others should [pass on the time that is left](https://sre.google/sre-book/addressing-cascading-failures/), so that they can cancel as well.</Side>
+**Cancelling abandoned requests** removes the backlog, and 55% of callers get an answer. The server still starts every request that arrives. About 220 requests share two cores, so each gets 0.9 ms of a core in 100 ms, and a request that needs more times out half done on every retry. Refusing some requests before they start saves that work.
 
-A **retry budget** caps retries as a share of requests. With one retry per ten new callers, 1,400 callers send at most 1,540 requests per second, which the server can finish. The backlog from the spike drains at 210 per second, so the outage lasts half a minute. Google's clients [keep a budget of 10%](https://sre.google/sre-book/handling-overload/). Budgets matter more when several layers retry, because the attempts multiply: three layers with three retries each can turn [one click into 64 requests](https://sre.google/sre-book/addressing-cascading-failures/) to a database.
+A **retry budget** caps retries as a share of requests. With one retry per ten new callers, 1,400 callers send at most 1,540 requests per second. The backlog from the spike drains at 210 per second, so the outage lasts half a minute.
 
-The **concurrency limit** of 16 prevents the outage. Sixteen requests take about 9 ms to finish, so every admitted request is answered in time. The others get an error at once and may retry twice, which the server can sustain because a refusal costs far less than an answer. If requests are as small as a lookup in memory, refusing one costs [almost as much as serving it](https://sre.google/sre-book/handling-overload/), and the clients have to limit themselves.
+Google's clients [keep a budget of 10%](https://sre.google/sre-book/handling-overload/). Budgets matter more when several layers retry, because the attempts multiply: three layers with three retries each can turn [one click into 64 requests](https://sre.google/sre-book/addressing-cascading-failures/) to a database.
 
-## What a limit costs
+The **concurrency limit** of 16 prevents the outage. Sixteen requests take about 9 ms to finish, so every admitted request is answered in time. The others get an error at once and may retry twice, but a refusal costs the server far less than an answer. If requests are as small as a lookup in memory, refusing one costs [almost as much as serving it](https://sre.google/sre-book/handling-overload/), and the clients have to limit themselves.
 
-A limit also refuses some callers at normal load, when several arrive close together. These are measurements of the Go server without retries:
+<span id="what-a-limit-costs"></span>
+
+## Comparison of the limits
+
+A limit also refuses some callers at normal load, when several arrive close together. The Go server was measured without retries:
 
 | | Refused per second, of 1,400 | In time per second, of 3,000 | p99 at 3,000 |
 | --- | --- | --- | --- |
@@ -121,7 +125,7 @@ A limit also refuses some callers at normal load, when several arrive close toge
 | Concurrency limit of 16 | 15 | 1,735 | 29 ms |
 | Age limit | 2 | 1,753 | 62 ms |
 
-The age limit is the better starting point. It refuses few callers at normal load, wastes no capacity under overload, and still works when requests become more expensive. The concurrency limit is simpler and has half the p99, but 16 was chosen by hand and suits only the current cost of a request. Two adaptive limits, described in a fold below, performed worse.
+The age limit is the better starting point, because it still works when requests become more expensive. The concurrency limit is simpler and has half the p99, but the value of 16 suits only the current cost of a request. Two adaptive limits performed worse.
 
 A limit can also choose which requests to refuse. Google marks each request [with its importance](https://sre.google/sre-book/handling-overload/) and refuses batch jobs first.
 
@@ -129,29 +133,29 @@ A limit can also choose which requests to refuse. Google marks each request [wit
 
 ## Backpressure
 
-Work without a deadline, such as a nightly export, can wait instead of being refused. Each stage gets a small buffer, and a sender blocks when the buffer is full. The blocked stage stops reading its own input, and so on back to the source. This is **backpressure**, as in [[systems/networks/4-transport/flow-control|TCP's flow control]]. Nothing is lost, and the pipeline runs at the rate of its slowest stage.
+Work without a deadline, such as a nightly export, can wait instead of being refused. Each stage of a pipeline gets a small buffer, and a sender blocks when the next buffer is full. The blocked stage stops reading its own input, and so on back to the source. This is **backpressure**, as in [[systems/networks/4-transport/flow-control|TCP's flow control]]. Nothing is lost, and the pipeline runs at the rate of its slowest stage.
 
 Backpressure fails when the source does not slow down, as with people who press a button again. If the server stops reading from them, their requests wait in the kernel's buffers or at the load balancer, in a queue that the server's own metrics don't show.
 
 <details>
 <summary>Adaptive concurrency limits</summary>
 
-Netflix's [concurrency-limits](https://github.com/Netflix/concurrency-limits) adjusts the number of requests in progress from their latency. Its first version follows [a post of 2018](https://netflixtechblog.medium.com/performance-under-load-3e6fa9a60581) and compares the current latency with the lowest seen, taken as the latency without a queue. The lower bound of one half comes from [the code](https://github.com/Netflix/concurrency-limits/blob/main/concurrency-limits-core/src/main/java/com/netflix/concurrency/limits/limit/GradientLimit.java):<Side>By default the library also lets the current latency be twice the lowest, and measures the lowest afresh from time to time. The server here does neither.</Side>
+Netflix's [concurrency-limits](https://github.com/Netflix/concurrency-limits) adjusts the number of requests in progress from their latency. Its first version follows [a post of 2018](https://netflixtechblog.medium.com/performance-under-load-3e6fa9a60581) and compares the current latency with the lowest seen, taken as the latency without a queue. The lower bound of one half comes from [the code](https://github.com/Netflix/concurrency-limits/blob/main/concurrency-limits-core/src/main/java/com/netflix/concurrency/limits/limit/GradientLimit.java):<Side>By default the library also tolerates twice the lowest latency and measures the lowest again from time to time. The server here does neither.</Side>
 
 $$
 L_{\text{new}} = L \cdot \max\!\left(\tfrac12,\ \frac{\text{lowest}}{\text{current}}\right) + \sqrt{L}
 $$
 
-This works while requests are alike. Here some need almost no work, so the lowest latency is close to zero and the ratio stays at its lower bound. The limit then settles where $\tfrac12 L + \sqrt{L} = L$, which is $L = 4$. It did so in every run, and refused 122 callers per second at a load that the server could carry.
+This works while requests are alike. Here some need almost no work, so the lowest latency is close to zero and the ratio stays at its lower bound. The limit then settles where $\tfrac12 L + \sqrt{L} = L$, which is $L = 4$. In every run it did so and refused 122 callers per second at a load that the server could carry.
 
-The [second version](https://github.com/Netflix/concurrency-limits/blob/main/concurrency-limits-core/src/main/java/com/netflix/concurrency/limits/limit/Gradient2Limit.java) compares with a long-term average instead. It refuses few callers at normal load, but a long overload becomes part of its average. The limit rose from about 21 at 1,400 callers per second to 43 at 3,000. Each request then takes twice as long, and the p99 was 81 ms, close to the 100 ms timeout.
+The [second version](https://github.com/Netflix/concurrency-limits/blob/main/concurrency-limits-core/src/main/java/com/netflix/concurrency/limits/limit/Gradient2Limit.java) compares with a long-term average instead. It refuses few callers at normal load, but a long overload raises the average and with it the limit, from about 21 at 1,400 callers per second to 43 at 3,000. The p99 there was 81 ms, close to the 100 ms timeout.
 
 </details>
 
 <details>
 <summary>Rate limits per customer: the token bucket</summary>
 
-Limits on work in progress protect the server. A rate limit divides it between customers, or holds one of them to a contract:
+A rate limit divides the server between customers, or holds one of them to a contract:
 
 <Listing id="bucket" file="overload-lab/token_bucket.py" lines="1-20" />
 
@@ -162,7 +166,7 @@ Limits on work in progress protect the server. A rate limit divides it between c
 <details>
 <summary>Goodput at all measured loads</summary>
 
-Callers answered in time per second, median of three runs. Each run lasts 12 seconds, and the first two are not counted.
+Callers answered in time per second. Each run lasts 12 seconds, and the first two are not counted.
 
 | Callers per second | 1,000 | 1,400 | 1,700 | 2,000 | 2,400 | 3,000 | 4,000 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -178,15 +182,15 @@ Callers answered in time per second, median of three runs. Each run lasts 12 sec
 <details>
 <summary>How the measurements and the simulation were made</summary>
 
-**Server.** A Go HTTP/2 server on two cores of a 4-vCPU cloud machine (Intel Xeon at 2.10 GHz, Linux 6.18, Go 1.24.7), with the load generator on the other two. Each request hashes for about 1 ms on average, exponentially distributed, and the server doesn't check whether its caller is still there. The limit from the average latency starts at 16 and may fall to 2, where the library's default is 20 for both. Every number is the median of three runs on a shared host. [[systems/scheduling/4-cluster-and-datacenter/overload-lab/README|Code and raw results]].
+**Server.** A Go HTTP/2 server on two cores of a 4-vCPU cloud machine (Intel Xeon at 2.10 GHz, Linux 6.18, Go 1.24.7), with the load generator on the other two. Each request hashes for about 1 ms on average, exponentially distributed, and the server doesn't check whether its caller is still there. Every number is the median of three runs on a shared host. [[systems/scheduling/4-cluster-and-datacenter/overload-lab/README|Code and raw results]].
 
-**Load.** Callers arrive at random and independently of the server. A generator that waits for each answer before the next request would never overload it.
+**Load.** Callers arrive at random, whether or not earlier ones have been answered.
 
-**Simulation.** Two cores are shared equally by the requests in progress, under the same rules. Tests compare it with queueing formulas and with the recorded runs: goodput is within 8% of capacity at all 40 measured points that can be compared. Two differences remain:
+**Simulation.** Two cores are shared equally by the requests in progress, under the same rules. Tests compare it with queueing formulas and with the recorded runs, whose goodput differs by at most 8% of capacity at the 40 comparable points. Two differences remain:
 
-- It is pessimistic about recovery. While draining a backlog, the real server finished 1,900 to 2,050 requests per second, perhaps because a caller who has left needs no answer sent. After the spike without retries it recovered in 6 seconds, and the simulated one in about 10.
-- It is optimistic about the age limit, whose p99 at 3,000 callers per second is 39 ms in the simulation and 62 ms on the real server. The cause wasn't found.
+- The simulated server recovers more slowly. After the spike without retries it took about 10 seconds, and the real server 6.
+- Its p99 under the age limit is lower, 39 ms at 3,000 callers per second instead of 62 ms. The cause wasn't found.
 
-**Recorded runs.** The spike was recorded with no limit, the concurrency limit, the age limit and the limit from the average latency. The operator's actions, the other changes and requests of ten times the work were only simulated. The numbers in the figures are one simulated run each. Repeated with other callers, the same services recover.
+**Recorded runs.** The spike was recorded with no limit, the concurrency limit, the age limit and the limit from the average latency. The operator's actions, the other changes and requests of ten times the work were only simulated. Each simulated result in the figures is one run. With other random arrivals, the same services recover.
 
 </details>
