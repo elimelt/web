@@ -63,27 +63,29 @@ sources:
 
 DeepSeek-V3 stores 671B weights and uses 37B of them for each token. In 58 of its layers, 256 smaller networks, the experts, replace the feed-forward network of a [transformer layer](/ml/serving-systems/transformers), and a router selects eight per token. All 671B must still be held in memory, so the experts are spread over many GPUs.
 
-The layer finishes when the busiest GPU does, so uneven routing leaves the other GPUs idle. In recorded routing, a placement of 64 experts on eight GPUs that was balanced for blog posts kept the busiest GPU at 1.10 times the average time on other blog posts, and 1.67 times on Go code.
+The layer finishes when the busiest GPU does, so uneven routing leaves the other GPUs idle. In recorded routing, with 64 experts on eight GPUs, a placement balanced for blog posts gave the busiest GPU 1.10 times the average time on other blog posts and 1.67 times on Go code.
 
 <span id="tokens-choose-and-they-dont-choose-evenly"></span>
 
 ## Top-k routing
 
-The router is one matrix that scores the token's vector $u$ against every expert. The $k$ highest-scoring experts run, and their outputs are summed with weights $g_i$ computed from the scores:<Side>By a softmax in the model measured below, where $k$ is 1. DeepSeek-V3 [takes a sigmoid of each score](https://github.com/deepseek-ai/DeepSeek-V3/blob/main/inference/model.py) and divides by the sum over the chosen eight.</Side>
+The router is one matrix that computes a score for every expert from the token's vector $u$. The $k$ highest-scoring experts run, and their outputs are summed with weights $g_i$ computed from the scores:<Side>By a softmax in the model measured below. DeepSeek-V3 [uses a sigmoid](https://github.com/deepseek-ai/DeepSeek-V3/blob/main/inference/model.py), divided by its sum over the chosen eight.</Side>
 
 $$
 y = \sum_{i \,\in\, \text{top } k} g_i \,\text{FFN}_i(u)
 $$
 
-The scores don't depend on how many other tokens selected the same expert, or on which GPU holds it. In the model below, expert 14 gets 0.6 times an even share of the tokens on blog posts and 4.8 times on Go code. Later models are uneven too: DeepSeek's [overview of its service](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md) mentions "inherently high-load experts".
+The scores don't depend on how many other tokens selected the same expert, or on which GPU holds it. In the model below, expert 14 gets 0.6 times an even share of the tokens on blog posts and 4.8 times on Go code. DeepSeek's [overview of its service](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md) also mentions "inherently high-load experts".
 
 <span id="seat-the-experts"></span>
 
 ## Placement of experts on GPUs
 
-An expert's time is the longer of two concurrent steps: reading its weights from memory, once per batch, and the arithmetic for its tokens. For an expert as large as DeepSeek-V3's on an H100, reading takes 13 microseconds and the arithmetic 0.045 per token. Arithmetic dominates from about 300 tokens on.<Side>At peak rates: 44 million weights of one byte, 3.35 TB/s, 1,979 TFLOP/s in 8-bit. The 300 doesn't depend on the expert's size. [Performance modeling](/ml/serving-systems/performance-modeling) has the general form.</Side>
+A GPU reads an expert's weights from memory once per batch, and does the arithmetic for its tokens at the same time. The longer of the two sets the expert's time. For an expert as large as DeepSeek-V3's on an H100, reading takes 13 microseconds and the arithmetic 0.045 per token. [Arithmetic dominates](/ml/serving-systems/performance-modeling) from about 300 tokens on.<Side>At peak rates: 44 million weights of one byte, 3.35 TB/s, 1,979 TFLOP/s in 8-bit. The 300 doesn't depend on the expert's size.</Side>
 
-The figure places 64 experts on eight GPUs. The routing was recorded in Google's Switch-Base, a model from 2021 that sends each token to one expert; current models may be less uneven.<Side>Block 12, given text with gaps as in its training.</Side> Each GPU contributes 16,384 tokens, as when DeepSeek [profiles prompt processing](https://github.com/deepseek-ai/profile-data) (prefill), so the average expert gets 2,048. Communication is not included.
+The figure places 64 experts on eight GPUs. The routing was recorded in Google's Switch-Base, a model from 2021 that sends each token to one expert. Current models may be less uneven.<Side>Recorded in layer (block) 12, on text with gaps as in the model's training.</Side>
+
+Each GPU contributes 16,384 tokens, as when DeepSeek [profiles prompt processing](https://github.com/deepseek-ai/profile-data) (prefill), so the average expert gets 2,048. The times leave out communication.
 
 In the original order, the busiest GPU takes 1.30 times the average. Swapping two experts can reduce this to 1.09.
 
@@ -91,31 +93,31 @@ In the original order, the busiest GPU takes 1.30 times the average. Swapping tw
 
 [DeepSeek's balancer](https://github.com/deepseek-ai/eplb) assigns the experts in descending order of load, each to the least loaded GPU with a free place. It <Try on="seats" do="posts on posts">reaches 1.01</Try> on the blog posts it was given, and the same placement gives 1.10 <Try on="seats" do="posts on more">on other blog posts</Try>.
 
-<Try on="seats" do="posts on code">On Go code</Try>, that placement gives 1.67, and the GPUs spend 40% of their time waiting. Placements balanced for other samples of blog posts typically give 1.59 on Go code, and random placements 1.60. For Shakespeare and maths notes, too, balancing on blog posts is hardly better than random placement.
+<Try on="seats" do="posts on code">On Go code</Try>, that placement gives 1.67, and the GPUs spend 40% of their time waiting. Placements balanced for other samples of blog posts typically give 1.59, and random placements 1.60. The two are also close on Shakespeare and maths notes.
 
 <span id="teaching-the-router-to-share"></span>
 
 ## Load balancing during training
 
-Without a correction, training increases the imbalance, because an expert that is selected more often [also learns faster](https://arxiv.org/abs/1701.06538) and is then selected even more. When [OLMoE's authors](https://arxiv.org/abs/2409.02060) left the correction out, the first layer ended up sending every token to one expert.
+Without a correction, training increases the imbalance, because an expert that is selected more often [is trained faster](https://arxiv.org/abs/1701.06538) and is then selected even more. When [OLMoE's authors](https://arxiv.org/abs/2409.02060) left the correction out, the first layer sent every token to one expert.
 
-The usual correction is a penalty in the training loss. In [Switch Transformers](https://arxiv.org/abs/2101.03961) it sums, over the experts, the share of tokens each got times the average weight the router gave it. [DeepSeek-V3](https://arxiv.org/abs/2412.19437) mainly uses a bias per expert that affects only the selection. Each training step lowers it slightly if the expert got too many tokens, and raises it if it got too few.
+[Switch Transformers](https://arxiv.org/abs/2101.03961) adds a penalty to the training loss: the sum, over the experts, of the share of tokens each got times the average weight the router gave it.
 
-Both methods balance a whole training batch, which mixes many kinds of text. The load can still be uneven on a server whose users all write code. When DeepSeek balanced within each single text, in models of 1B and 3B weights, the experts specialized less by domain and the loss was slightly worse (V3 report, section 4.5.3). V3 keeps only a very small penalty of this kind.
+[DeepSeek-V3](https://arxiv.org/abs/2412.19437) mainly uses a bias per expert, added to the score for the selection only. Each training step lowers the bias slightly if the expert got too many tokens, and raises it if the expert got too few.
+
+Both methods balance a whole training batch, which mixes many kinds of text, so the load can still be uneven on a server whose users all write code. When DeepSeek balanced within each text, in models of 1B and 3B weights, the experts specialized less by domain and the loss was slightly worse (V3 report, section 4.5.3).
 
 <span id="one-expert-to-a-gpu"></span>
 
 ## Copies of popular experts
 
-With eight experts per GPU, a popular expert can share with less popular ones: expert 14, the most popular on Go code, takes only 59% of an average GPU's time. With one per GPU, placement has no effect.
-
-Larger batches then increase the imbalance, plotted here for a mix of the four texts in equal parts.
+With eight experts per GPU, a popular expert can share a GPU with less popular ones. With one expert per GPU, placement has no effect. The imbalance then increases with the batch size, plotted here for a mix of the four texts in equal parts.
 
 <BatchSize />
 
-With few tokens, every GPU spends the same 13 microseconds reading. As the batch grows, the most popular expert passes 300 tokens first, and the layer ends up taking three times as long as with an even split. Uniformly random routing alone would add at most 14%.
+In small batches, every GPU spends the same 13 microseconds reading. In larger batches the most popular expert passes 300 tokens first, and the layer takes up to three times as long as with an even split. Uniformly random routing would add at most 14%.
 
-A second copy of a popular expert can take part of its tokens. The table gives the busiest GPU's time for a batch of prompts with 64 GPUs, and with 32 more for copies, relative to an even split over 64. An even split over all 96 would give 0.67×.
+A second copy of a popular expert can take part of its tokens. The table gives the busiest GPU's time for a batch of prompts, relative to an even split over 64 GPUs. The copies are on 32 more GPUs, and an even split over all 96 would give 0.67×.
 
 | Batch | No copies | Copies chosen on blog posts | Copies chosen on the same kind of text |
 | --- | --- | --- | --- |
@@ -124,9 +126,9 @@ A second copy of a popular expert can take part of its tokens. The table gives t
 | Shakespeare | 5.5× | 5.5× | 1.2× |
 | Maths notes | 5.2× | 4.5× | 1.6× |
 
-The copied experts were popular in an earlier sample, and blog posts don't show which ones Go code uses most. A sample of the same text can miss one too: on Go code, expert 6 got 0.7 times an even share in the sampled files, and 3.1 times in the others.
+Counts from blog posts don't show which experts Go code uses most. A sample of the same kind of text can miss one too: on Go code, expert 6 got 0.7 times an even share in the sampled files, and 3.1 times in the others.
 
-In early 2025, DeepSeek's service ran prefill on 32 GPUs with nine experts each and decode on 144 GPUs with two each, which is the 256 experts and 32 copies. For prefill, the copies were chosen about every ten minutes from counts taken while serving (V3 report, section 3.4.1). One more expert per layer on a GPU takes [about 2.4 GB](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/serving/expert_parallel_deployment.md#expert-parallel-load-balancer-eplb) for V3.
+In early 2025, DeepSeek's service held the 256 experts and 32 copies on 32 GPUs with nine each for prefill, and on 144 GPUs with two each for decode. For prefill, the copies were chosen about every ten minutes from counts taken while serving (V3 report, section 3.4.1). One more expert per layer on a GPU takes [about 2.4 GB](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/serving/expert_parallel_deployment.md#expert-parallel-load-balancer-eplb) for V3.
 
 <span id="when-a-buffer-is-full"></span>
 
@@ -134,21 +136,19 @@ In early 2025, DeepSeek's service ran prefill on 32 GPUs with nine experts each 
 
 Early implementations gave each expert a buffer some factor larger than an even share. A token that found it full skipped the expert and continued through the residual connection.
 
-The Switch paper reports typically under 1% of tokens dropped in training. The texts used here differ from that training mix and lose more. The figure's model [trained with](https://github.com/google/flaxformer/blob/main/flaxformer/t5x/configs/moe/models/switch_base.gin) a factor of 1.25, at which a batch of 4,096 tokens from all four texts loses 14% to 18%, depending on the block, and one of Go code 32% to 37%. At the factor of 2 that the same file sets for evaluation, blog posts lose under 2% and Go code 17% to 21%.
+The Switch paper reports typically under 1% of tokens dropped in training. Switch-Base was [trained with](https://github.com/google/flaxformer/blob/main/flaxformer/t5x/configs/moe/models/switch_base.gin) a factor of 1.25. At that factor, a batch of 4,096 tokens from the four texts, which differ from the training mix, loses 14% to 18%, depending on the layer. A batch of Go code loses 32% to 37%.
 
 On a server, the output for one request would also depend on which other requests' tokens filled the buffer first.
 
-[MegaBlocks](https://arxiv.org/abs/2211.15841) showed in 2022 how to size each expert's work by the tokens it actually got, and DeepSeek-V3 drops none.<Side>In [expert choice routing](https://arxiv.org/abs/2202.09368), each expert selects its tokens, which balances the load exactly. It needs all the tokens before it can select, and during decode the later ones don't exist yet.</Side>
+[MegaBlocks](https://arxiv.org/abs/2211.15841) showed in 2022 how to size each expert's work by the tokens it actually got, and DeepSeek-V3 drops none.<Side>In [expert choice routing](https://arxiv.org/abs/2202.09368), each expert selects its tokens, which balances the load exactly. That requires all tokens of the text, and during decode the later ones don't exist yet.</Side>
 
 ## Expert parallelism and all-to-all
 
-Expert parallelism spreads the experts over GPUs. Each layer then needs two all-to-all exchanges, in which every GPU sends to every other: *dispatch* takes each token's vector to its experts, and *combine* returns the results.
+Expert parallelism spreads the experts over GPUs, and [[ml/training-systems/distributed/composing-parallelism#The same count for DeepSeek-V3|can be combined with other ways of splitting a model]]. Each layer needs two all-to-all exchanges, in which every GPU sends to every other: *dispatch* takes each token's vector to its experts, and *combine* returns the results.
 
-For $T$ tokens on a GPU, $k$ experts per token and vectors of length $d$, a GPU sends at most $kTd$ numbers per layer and receives as many. This doesn't depend on the number of experts. In DeepSeek-V3, one token moves up to 172 KB per layer, and 10 MB over the 58 layers with experts.<Side>Vectors are sent at one byte a number and returned at two. Vectors that stay on the token's own GPU, or go to the same other GPU, need less.</Side>
+For $T$ tokens on a GPU, $k$ experts per token and vectors of length $d$, a GPU sends at most $kTd$ numbers per layer and receives as many. The number of experts doesn't change this. In DeepSeek-V3, one token moves up to 172 KB per layer, and 10 MB over the 58 layers with experts.<Side>Vectors are sent at one byte a number and returned at two. Experts that share a GPU or are on the token's own need less.</Side>
 
-At the [[ml/gpu-programming/gpu-interconnects#What a hop costs|50 GB/s that each of DeepSeek's GPUs has between servers]], sending a token to one expert and back takes 0.43 microseconds, ten times the arithmetic. From 31 tokens on, an expert's traffic takes longer than reading its weights. DeepSeek therefore splits every batch in two and computes one half, attention included, while the other is in transit.
-
-[[ml/training-systems/distributed/composing-parallelism#The same count for DeepSeek-V3|Composing parallelism]] combines expert parallelism with other ways of splitting a model.
+At the [[ml/gpu-programming/gpu-interconnects#What a hop costs|50 GB/s that each of DeepSeek's GPUs has between servers]], sending a token to one expert and back takes 0.43 microseconds, ten times the arithmetic. From 31 tokens on, an expert's traffic takes longer than reading its weights. DeepSeek therefore splits every batch in two and computes one half while the other is in transit.
 
 <span id="writing-answers-a-few-tokens-at-a-time"></span>
 
@@ -156,18 +156,18 @@ At the [[ml/gpu-programming/gpu-interconnects#What a hop costs|50 GB/s that each
 
 In decode, [[ml/serving-systems/batching|each request contributes only one token per step]]. With <Try on="seats" do="posts on code, answers">256 answers on each GPU</Try>, the average expert has 32 tokens. Every expert that is selected at all then takes the same 13 microseconds, whatever the text and the placement, and a token costs nine times as much as in a batch of prompts.
 
-The network time still depends on both. If all these tokens crossed between servers at 50 GB/s, the average GPU would need 110 microseconds, about as long as its reading, and the busiest 185.
+The network time still depends on both. If all tokens crossed between servers at 50 GB/s, the average GPU would need 110 microseconds, about as long as its reading, and the busiest 185.
 
-Pooling many GPUs for decode spreads the reading over more tokens. In DeepSeek-V3, about 1,000 concurrent requests give the average expert 31 tokens, at which point its traffic takes longer than the reading. For the arithmetic, that point is at about 9,500 requests. DeepSeek's [decode profile](https://github.com/deepseek-ai/profile-data) pools 128 GPUs with 128 requests each, or 512 tokens per expert.
+Pooling many GPUs for decode spreads the reading over more tokens. In DeepSeek-V3, the average expert's traffic takes as long as its reading at about 1,000 concurrent requests (31 tokens), and its arithmetic at about 9,500. DeepSeek's [decode profile](https://github.com/deepseek-ai/profile-data) pools 128 GPUs with 128 requests each, or 512 tokens per expert.
 
-A decode step reads far more than the 37B weights that one token uses. If 128 requests select evenly, 98% of the experts get at least one token, and nearly all 671B weights are read.
+If 128 requests select evenly, 98% of the experts get at least one token, and the step reads nearly all 671B weights.
 
 If the weights don't fit on the GPU, some stay in the computer's memory. Copying one expert of Mixtral 8x7B, 352 MB, from there took [Fiddler's authors](https://arxiv.org/abs/2402.07033) about 50 ms, ten times as long as running it. Fiddler mostly sends the token's 8 KB vector to the CPU instead and runs the expert there.
 
 <details>
 <summary>Eleven open models</summary>
 
-As of December 2026, from each model's paper, card or configuration file. "Size" counts all weights and "Used" those that run for one token; "Experts" and "Picked" are per layer. A number after the plus sign counts shared experts, which run for every token.
+As of December 2026, from each model's paper, card or configuration file. "Used" counts the weights that run for one token. "Experts" and "Picked" are per layer, and the number after a plus sign counts shared experts, which run for every token.
 
 | Model | Size | Used | Experts | Picked |
 | --- | --- | --- | --- | --- |
@@ -188,14 +188,16 @@ As of December 2026, from each model's paper, card or configuration file. "Size"
 <details>
 <summary>How the routing was recorded and counted</summary>
 
-**The model** is Google's [Switch-Base](https://github.com/google-research/t5x/blob/main/docs/models.md) with 64 experts in every second encoder layer and one expert per token, rewritten in NumPy. As a check on the rewrite, it fills gaps in blog posts with a loss of 2.03 nats per token, and 11.5 with one deliberate mistake in the attention scaling. Only the encoder was measured.
+**The model** is Google's [Switch-Base](https://github.com/google-research/t5x/blob/main/docs/models.md) with 64 experts in every second encoder layer and one expert per token, rewritten in NumPy. The rewrite fills gaps in blog posts with a loss of 2.03 nats per token, against 11.5 with a deliberate mistake in the attention scaling. Only the encoder was measured.
 
-**The text** is about 7,400 tokens each of Go blog posts, Go source code, Shakespeare and maths notes from this site, in pieces of 256 with 15% cut out as in the model's training. On text without gaps, which it wasn't trained on, the busiest expert of block 12 gets 4.6 to 6.1 times an even share, even of blog posts. Placements and copies are chosen on the first half of a text and scored on the second, which comes from other files except for Shakespeare. Larger batches are assumed to route in the recorded proportions. In training, the model's load was balanced on web text.
+**The text** is about 7,400 tokens each of Go blog posts, Go source code, Shakespeare and maths notes from this site, in pieces of 256 with 15% cut out as in the model's training. On text without gaps, the busiest expert of layer 12 gets 4.6 to 6.1 times an even share, even of blog posts.
 
-**Other blocks.** In blocks 2 and 8, placements balanced for blog posts give 1.12 and 1.15 on other posts and 1.36 to 1.61 on the other texts, again no better than random placements. Copies chosen for blog posts save nothing there on five of six other texts, and 35% on the sixth. Copies chosen for the same kind of text save between 27% and 79% in all three blocks.
+Placements and copies are chosen on the first half of a text and scored on the second, which comes from other files except for Shakespeare. Larger batches are assumed to route in the recorded proportions.
+
+**Other layers.** In layers 2 and 8, placements balanced for blog posts give 1.12 and 1.15 on other posts and 1.36 to 1.61 on the other texts, no better than random placements. Copies chosen for blog posts save nothing there in five of the six cases with another text, and 35% in the sixth. Copies chosen for the same kind of text save between 27% and 79% in all three layers.
 
 **Not measured.** No GPU was used. Times are computed from token counts and the H100's data sheet, and 50 GB/s is the rate the V3 report gives for its InfiniBand network.
 
-The subject and several of the sources come from CSE 599K, LLM Serving Systems, taught by Baris Kasikci with Kan Zhu at the University of Washington in spring 2025. [Counting, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/mixture-of-experts-experiments), and [the scripts that recorded the routing](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/mixture-of-experts).
+The subject and several sources come from CSE 599K, LLM Serving Systems (University of Washington, spring 2025), taught by Baris Kasikci with Kan Zhu. [Counting, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/mixture-of-experts-experiments), and [the scripts that recorded the routing](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/mixture-of-experts).
 
 </details>
