@@ -1,4 +1,4 @@
-// Browser side: another machine is lost, a change is made or undone, and the reach is drawn again.
+// Browser side: choose another starting machine or switch a restriction, and draw the reach again.
 import { define } from "#lib/figure.ts";
 import { parse, start, type Change, type State } from "./model.ts";
 import { render } from "./render.ts";

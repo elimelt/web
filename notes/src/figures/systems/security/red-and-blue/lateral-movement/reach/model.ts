@@ -1,6 +1,6 @@
 // A made-up company of 30 machines as a graph. An arrow a -> b means: whoever
-// controls a can take control of b, with something that was left on a. Reach is
-// breadth-first search from the lost machine. The same company written as a
+// controls a can take control of b, with a credential that was left on a. Reach is
+// breadth-first search from the starting machine. The same company written as a
 // program (lateral-movement-experiments/company.py) has to agree for
 // every start under every set of changes.
 
@@ -18,8 +18,8 @@ export interface Machine {
 const server = (id: string, name: string): Machine => ({ id, name, short: name, kind: "server" });
 export const MACHINES: Machine[] = [
   ...Array.from({ length: 20 }, (_, i): Machine => ({ id: `l${i + 1}`, name: `Laptop ${i + 1}`, short: `Laptop ${i + 1}`, kind: "laptop" })),
-  { id: "m-oda", name: "Oda’s machine", short: "Oda", kind: "admin" },
-  { id: "m-thijs", name: "Thijs’s machine", short: "Thijs", kind: "admin" },
+  { id: "m-a", name: "Admin A’s machine", short: "Admin A", kind: "admin" },
+  { id: "m-b", name: "Admin B’s machine", short: "Admin B", kind: "admin" },
   server("directory", "Directory"),
   server("updates", "Updates"),
   server("backup", "Backup"),
@@ -31,26 +31,26 @@ export const MACHINES: Machine[] = [
 ];
 export const byId = new Map(MACHINES.map((m) => [m.id, m]));
 
-/** Laptops on which an administrator helped last month, with a session that is still open. */
-export const VISITS: Record<string, "oda" | "thijs"> = { l4: "oda", l13: "oda", l11: "thijs", l18: "thijs" };
+/** Laptops on which an administrator signed in last month, with a session that is still open. */
+export const VISITS: Record<string, "admin-a" | "admin-b"> = { l4: "admin-a", l13: "admin-a", l11: "admin-b", l18: "admin-b" };
 
 export const CHANGES: { id: Change; says: string }[] = [
-  { id: "own", says: "Every machine gets a local administrator password of its own" },
+  { id: "own", says: "Each machine has a unique local administrator password" },
   { id: "refuse", says: "Laptops and the administrators’ machines refuse connections from laptops" },
-  { id: "visits", says: "Administrators no longer use their own accounts on staff laptops" },
-  { id: "gate", says: "Servers can be administered only from Oda’s and Thijs’s machines, and by Backup" },
-  { id: "out", says: "Servers open only connections on a list, such as Backup’s to the servers" },
+  { id: "visits", says: "Administrators do not use their own accounts on staff laptops" },
+  { id: "gate", says: "Servers can be administered only from the administrators’ machines, and by Backup" },
+  { id: "out", says: "Servers open only listed connections, such as Backup’s to the servers" },
 ];
 
-export type Account = "oda" | "thijs" | "backup" | "local";
+export type Account = "admin-a" | "admin-b" | "backup" | "local";
 /** "runs": the machine does what this server hands it, so nobody has to sign in. */
 export type Way = Account | "runs";
 
 /** What is left on a machine that opens others. */
 function kept(m: Machine, on: Change[]): Account[] {
-  if (m.kind === "admin") return [m.id === "m-oda" ? "oda" : "thijs"];
+  if (m.kind === "admin") return [m.id === "m-a" ? "admin-a" : "admin-b"];
   const image: Account[] = m.kind === "laptop" || m.id === "updates" ? ["local"] : [];
-  if (m.kind === "server") return ["oda", "thijs", "backup", ...image];
+  if (m.kind === "server") return ["admin-a", "admin-b", "backup", ...image];
   return VISITS[m.id] && !on.includes("visits") ? [VISITS[m.id], ...image] : image;
 }
 
@@ -112,7 +112,7 @@ export function counts(on: Change[]): Counts {
   };
 }
 
-/** "8/own+visits": Laptop 8 lost, two changes made. "all" makes all five. */
+/** "8/own+visits": the intruder starts on Laptop 8, two changes made. "all" makes all five. */
 export function parse(text: string): State | null {
   const [from = "", list = ""] = text.split("/");
   const id = /^\d+$/.test(from) ? `l${from}` : from;
@@ -123,8 +123,8 @@ export function parse(text: string): State | null {
 
 // ---- The steps in words
 
-const NAME = { oda: "Oda", thijs: "Thijs" } as const;
-const owner = (a: "oda" | "thijs") => `${NAME[a]}’s account`;
+export const NAME = { "admin-a": "Admin A", "admin-b": "Admin B" } as const;
+const owner = (a: "admin-a" | "admin-b") => `${NAME[a]}’s account`;
 
 function list(ms: Machine[]): string {
   const said: string[] = [];
@@ -149,9 +149,9 @@ export function story(s: State): { step: number; says: string }[] {
   return [...groups.values()].map(({ f, to }) => {
     const at = f.from.kind === "admin" ? `used on ${f.from.name}` : `left on ${f.from.name}`;
     const says =
-      f.way === "local" ? `The local password that the laptops share opens ${list(to)}.`
+      f.way === "local" ? `The local password shared by the laptops opens ${list(to)}.`
       : f.way === "backup" ? `The backup account, ${f.from.id === "backup" ? "used" : "left"} on ${f.from.name}, opens ${list(to)}.`
-      : f.way === "runs" ? (f.from.id === "updates" ? `Updates hands out software, and ${list(to)} install it.` : `Directory decides who controls ${list(to)}.`)
+      : f.way === "runs" ? (f.from.id === "updates" ? `Software distributed by Updates is installed on ${list(to)}.` : `Directory determines which accounts control ${list(to)}.`)
       : `${owner(f.way)}, ${at}, opens ${list(to)}.`;
     return { step: f.step, says };
   });
@@ -159,8 +159,8 @@ export function story(s: State): { step: number; says: string }[] {
 
 function stuck(s: State): string {
   const m = byId.get(s.start)!;
-  if (m.kind === "server") return `Oda’s, Thijs’s and the backup account were left on ${m.name}, but the list has no connection that could use them.`;
+  if (m.kind === "server") return `Both administrators’ accounts and the backup account were left on ${m.name}, but its outbound list allows no connection that could use them.`;
   const visitor = s.on.includes("visits") ? undefined : VISITS[m.id];
-  const local = s.on.includes("own") ? "the local password opens nothing else" : "no machine takes the shared password from here";
-  return visitor ? `${owner(visitor)} was left on ${m.name}, but no machine takes it from here, and ${local}.` : `${m.name} is the end of it: ${local}.`;
+  const local = s.on.includes("own") ? "the local password opens nothing else" : "no machine accepts the shared password from it";
+  return visitor ? `${owner(visitor)} was left on ${m.name}, but no machine accepts it from there, and ${local}.` : `No other machine can be controlled from ${m.name}: ${local}.`;
 }
