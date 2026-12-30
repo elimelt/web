@@ -27,7 +27,7 @@ test("finish times, faults and stays agree with the second implementation (refsi
       const refs = Uint8Array.from(s, (ch) => ch.charCodeAt(0) - 48);
       return { name: "", refs, pages: Math.max(...refs) + 1 };
     });
-    const m = new Machine(setup!.starts!.map((at, i) => new Job(programs[i % 3], at, 450, 1 + (c.case % 3))), setup!.settings);
+    const m: Machine = new Machine(setup!.starts!.map((at, i) => new Job(programs[i % 3], at, 450, 1 + (c.case % 3))), setup!.settings);
     m.policy = c.policy;
     m.admission = c.admission;
     m.run(1e9);
