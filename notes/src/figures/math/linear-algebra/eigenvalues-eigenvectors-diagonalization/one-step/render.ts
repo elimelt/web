@@ -32,6 +32,6 @@ ${line("os-side", a, START)}${line("os-side", b, START)}${line("os-side", big, N
 ${arrow("os-first os-after", big)}${arrow("os-second os-after", small)}${arrow("os-sum os-after", NEXT)}
 ${arrow("os-first", a)}${arrow("os-second", b)}${arrow("os-sum", START)}
 ${label("os-end", a, -9, -5, "(\u00bd, \u00bd)")}${label("os-end", b, -9, 14, "(\u00bd, \u2212\u00bd)")}${label("os-bold", START, 8, -5, "start (1, 0)")}
-${label("", big, 10, 4, "(2, 2), \u00d7 4")}${label("", small, 10, 10, "(1, \u22121), \u00d7 2")}${label("os-bold", NEXT, 9, 0, "(3, 1)", "one step on")}
+${label("", big, 10, 4, "(2, 2), \u00d7 4")}${label("", small, 10, 10, "(1, \u22121), \u00d7 2")}${label("os-bold", NEXT, 9, 0, "(3, 1)", "step 1")}
 </svg>`;
 }
