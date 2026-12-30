@@ -190,7 +190,7 @@ export function fault(k: Kernel, blocks: number[] = BLOCKS): string {
     env.j = j;
     const row = k.row(env);
     const col = k.col(env);
-    if (row < 0 || row >= N || col < 0 || col >= N) return `block ${block}, thread ${thread} reaches for row ${row}, column ${col}, outside the matrix`;
+    if (row < 0 || row >= N || col < 0 || col >= N) return `block ${block}, thread ${thread} accesses row ${row}, column ${col}, outside the matrix`;
     const id = row * N + col;
     if ((seen[id >>> 5] >>> (id & 31)) & 1) return `row ${row}, column ${col} is moved twice, so some other element is never moved`;
     seen[id >>> 5] |= 1 << (id & 31);

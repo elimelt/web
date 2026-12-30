@@ -32,7 +32,7 @@ export const CASES: Case[] = [
   {
     id: "transpose",
     label: "Transpose",
-    what: "8,192 × 8,192 floats, turned one 32 × 32 tile at a time in shared memory",
+    what: "8,192 × 8,192 floats, transposed one 32 × 32 tile at a time in shared memory",
     marks: [0, 100, 200, 300],
     changes: [
       { id: "big", label: "Use 64 × 64 tiles", why: "A column of the larger tile still lies in a single bank." },
@@ -45,19 +45,19 @@ export const CASES: Case[] = [
     what: "4 million integers, Harris’s first loop, blocks of 128 threads",
     marks: [0, 10, 20, 30],
     changes: [
-      { id: "index", label: "Change the index", why: "Harris’s edit removes the remainder." },
-      { id: "halve", label: "Add neighbouring words", why: "His third loop makes fewer passes, and its steps are shorter too." },
+      { id: "index", label: "Change the index", why: "Harris’s change removes the remainder." },
+      { id: "halve", label: "Add neighbouring words", why: "Harris’s third loop makes fewer passes, and its steps are shorter too." },
       { id: "sum32", label: "Let each thread first add 32", why: "The loop has 32 times fewer numbers left to combine." },
     ],
   },
   {
     id: "product",
     label: "Matrix product",
-    what: "4,096 × 4,096 in BF16, one 16 × 16 piece of the result per block of threads",
+    what: "4,096 × 4,096 in BF16, one 16 × 16 tile of the result per block of threads",
     marks: [0, 2000, 4000, 6000],
     changes: [
-      { id: "tensor", label: "Double the Tensor Cores", why: "They were already waiting for memory most of the time." },
-      { id: "tile", label: "Use 128 × 128 pieces", why: "Every number loaded is used 128 times instead of 16." },
+      { id: "tensor", label: "Double the Tensor Cores", why: "The Tensor Cores already wait for memory most of the time." },
+      { id: "tile", label: "Use 128 × 128 tiles", why: "Every number loaded is used 128 times instead of 16." },
     ],
   },
   {
@@ -66,8 +66,8 @@ export const CASES: Case[] = [
     what: "two small kernels in a row, on 64 tokens of 4,096 BF16 numbers",
     marks: [0, 0.5, 1, 1.5, 2],
     changes: [
-      { id: "graph", label: "Replay both as a CUDA graph", why: "The same two kernels, launched more cheaply." },
-      { id: "join", label: "Join them", why: "One launch less, and the norm no longer reads the sum back." },
+      { id: "graph", label: "Replay both as a CUDA graph", why: "The same two kernels, with a lower cost per launch." },
+      { id: "join", label: "Join them", why: "One launch fewer, and the norm no longer reads the sum back." },
     ],
   },
 ];

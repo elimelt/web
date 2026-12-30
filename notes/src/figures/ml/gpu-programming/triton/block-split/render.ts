@@ -72,5 +72,5 @@ export function render(): string {
 <div class="tb-shown"><div class="tb-say" aria-live="polite"><p><label>Thread <input name="thread" type="number" min="0" max="${LANES * l.warps - 1}" value="${THREAD}" inputmode="numeric" disabled></label> <span data-part="say">${say(l, THREAD)}</span></p><div data-part="loads">${loadsHtml(l, THREAD)}</div></div>
 <div class="tb-key" data-part="key">${keyHtml(l, THREAD)}</div>
 <div class="tb-block"><div class="tb-rows" data-part="rows" aria-hidden="true">${rowsHtml(l)}</div><div class="tb-strip" data-part="strip" aria-hidden="true">${blockHtml(l, THREAD)}</div></div>
-<p class="tb-cap">The first block, 128 elements to a row. One solid mark is one load. Press an element to see whose it is.</p></div>`;
+<p class="tb-cap">The first block, 128 elements to a row. One solid mark is one load. Press an element to select its thread.</p></div>`;
 }
