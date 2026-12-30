@@ -3,10 +3,7 @@ says otherwise. Run: python3 independence.py > independence.txt"""
 from collections import Counter, defaultdict
 from fractions import Fraction as F
 from itertools import combinations, permutations, product
-from pathlib import Path
-from statistics import correlation
 import random
-import re
 
 
 def independent(joint):
@@ -35,22 +32,13 @@ mean = sum(shares) / len(shares)
 print(f"figure, fair pad, 4,000 pads simulated: picture ink where the cipher is ink averages {mean:.4f}, "
       f"spread (standard deviation) {(sum((s - mean) ** 2 for s in shares) / len(shares)) ** 0.5:.4f}")
 
-model = (Path(__file__).resolve().parents[4] / "src/figures/math/probability/independence/pad-picture/model.ts").read_text()
-ship = [[int(c == "#") for c in row] for row in re.search(r"SHIP = read\(`(.*?)`", model, re.S)[1].split()]
-
-
-def blur(picture):
-    """Each pixel becomes the average of the 5 by 5 block around it, less at the edge."""
-    rows, columns = len(picture), len(picture[0])
-    near = lambda i, n: range(max(0, i - 2), min(n, i + 3))
-    return [sum(picture[b][a] for b in near(y, rows) for a in near(x, columns)) / (len(near(y, rows)) * len(near(x, columns)))
-            for y in range(rows) for x in range(columns)]
-
-
-flat = [v for row in ship for v in row]
-for q in (0.2, 0.4, 0.5):
-    found = [correlation(blur([[v ^ (rng.random() < q) for v in row] for row in ship]), flat) for _ in range(50)]
-    print(f"blurred cipher against the ship, pad bit 1 with chance {q}: correlation {sum(found) / 50:.2f} on average over 50 pads, from {min(found):.2f} to {max(found):.2f}")
+q, gaps = 0.4, []
+for _ in range(4000):
+    on_ship = sum(rng.random() >= q for _ in range(384)) / 384
+    elsewhere = sum(rng.random() < q for _ in range(1152)) / 1152
+    gaps.append(on_ship - elsewhere)
+print(f"pad bit 1 with chance 2/5: cipher ink on {1 - F(2, 5)} of the ship's pixels and {F(2, 5)} of the others; "
+      f"in 4,000 simulated pads the first share is larger by {sum(gaps) / 4000:.3f} on average, by {min(gaps):.3f} at least")
 
 print("\n== Two pixels, each ink with chance 1/4, under one fair pad bit")
 two = Counter()
