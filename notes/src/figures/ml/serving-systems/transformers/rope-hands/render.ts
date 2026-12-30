@@ -17,16 +17,17 @@ function dial(j: number, s: State): string {
   const q = s.query * theta(j);
   const between = ((q - k) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
   // The smaller of the two angles between the hands is the one that counts.
+  // Under half a degree there is nothing to shade.
   const [from, to] = between <= Math.PI ? [k, k + between] : [q, q + 2 * Math.PI - between];
-  const wedge = to - from < 1e-6 ? "" : `<path class="rh-wedge" d="M50 50L${xy(from, 30)}A30 30 0 0 1 ${xy(to, 30)}z"/>`;
+  const wedge = to - from < 0.01 ? "" : `<path class="rh-wedge" d="M50 50L${xy(from, 30)}A30 30 0 0 1 ${xy(to, 30)}z"/>`;
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><circle class="rh-rim" cx="50" cy="50" r="48"/>${wedge}<path class="rh-k" d="M50 50L${xy(k)}"/><path class="rh-q" d="M50 50L${xy(q)}"/></svg>`;
 }
 
 export const dials = (s: State): string =>
-  SHOWN.map((j) => `<div class="rh-dial">${dial(j, s)}<span>a turn in<br><b>${turnsIn(j)}</b> tokens</span></div>`).join("");
+  SHOWN.map((j) => `<div class="rh-dial">${dial(j, s)}<span><i>j</i> = ${j}<br>a turn in<br><b>${turnsIn(j)}</b> tokens</span></div>`).join("");
 
 export const readout = (s: State): string =>
-  `Distance <b>${s.query - s.key}</b>, score <b>${match(s.query - s.key).toFixed(2)}</b> <span class="rh-of">of 1.00 at distance 0, over all ${HALF} pairs</span>`;
+  `Distance <b>${s.query - s.key}</b>, score <b>${match(s.query - s.key).toFixed(2)}</b> <span class="rh-of">where 1 is all ${HALF} pairs of hands in line</span>`;
 
 export const at = (p: number): string => `${((p / LAST) * 100).toFixed(3)}%`;
 

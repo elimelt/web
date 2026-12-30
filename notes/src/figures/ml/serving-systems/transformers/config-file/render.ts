@@ -9,7 +9,9 @@ export const SQUARE = 0.25e9;
 export const PER_ROW = 20;
 const MAX_ROWS = 40;
 const CELL = 10;
+/** NVIDIA's data sheet for the SXM module: bytes read a second, bytes held. */
 const H100 = 3.35e12;
+const HOLDS = 80e9;
 
 const LINES = Object.keys(SIZES) as (Key | "hidden_act")[];
 
@@ -95,6 +97,7 @@ export function memory(c: Config, t: Traffic): string {
   const each = x.kv * t.tokens;
   const drawn = Math.min(t.conversations, 2000);
   const kv: Piece[] = each ? Array.from({ length: drawn }, (_, i) => ({ part: "kv" as Part, from: i * each, to: (i === drawn - 1 ? t.conversations : i + 1) * each, light: i % 2 === 1 })) : [];
+  const held = x.weights + kvAll;
   const read = x.read + kvAll;
   const ms = (read / H100) * 1e3;
   return [
@@ -104,8 +107,15 @@ export function memory(c: Config, t: Traffic): string {
     `<p class="cf-head">Keys and values, one set for each conversation <b>${size(kvAll)}</b>${was(kvAll, first.kv * TRAFFIC.tokens * TRAFFIC.conversations)}</p>`,
     band(kv, `Keys and values: ${size(kvAll)} for ${t.conversations} conversations`),
     `<p class="cf-keys"><span class="cf-key" data-of="kv"><i class="cf-kv"></i>${count(x.kv / 1024)} KiB a token</span><span>${each ? `each stripe a conversation, ${size(each)}` : ""}</span></p>`,
-    `<p class="cf-read">For the next token of every conversation, a GPU reads <b>${size(read)}</b>.<br>An H100’s memory needs at least <b>${ms < 10 ? ms.toFixed(1) : count(Math.round(ms))} ms</b> for that.</p>`,
+    `<p class="cf-read">Together <b>${size(held)}</b>${held > HOLDS ? ", more than the 80 GB of an H100" : " of the 80 GB in an H100"}.</p>`,
+    `<p>One more token for ${t.conversations === 1 ? "the conversation" : "each conversation"} takes reading <b>${size(read)}</b>, ${c.tie_word_embeddings ? "all of it" : "all but the table of input vectors"}: at least <b>${ms < 10 ? ms.toFixed(1) : count(Math.round(ms))} ms</b>.</p>`,
   ].join("");
+}
+
+/** One line of totals, shown on a phone, where the drawing is below the screen. */
+export function now(c: Config, t: Traffic): string {
+  const x = cost(c);
+  return `Weights <b>${size(x.weights)}</b>, keys and values <b>${size(x.kv * t.tokens * t.conversations)}</b>`;
 }
 
 export function render(): string {
@@ -116,7 +126,8 @@ export function render(): string {
   return [
     `<div class="cf-file"><div class="cf-code"><div>{</div>${lines}<div>}</div></div>`,
     `<p class="cf-traffic"><span>Running now: ${n("conversations")} ${steps("conversations")}</span><span>conversations of ${n("tokens")} ${steps("tokens")} tokens</span></p>`,
-    `<p class="cf-foot"><span data-part="problem" role="status"></span><button type="button" name="reset" hidden>Put the file back</button></p></div>`,
+    `<p class="cf-foot"><span data-part="problem" role="status"></span><button type="button" name="reset" hidden>Put the file back</button></p>`,
+    `<p class="cf-now" data-part="now" aria-hidden="true">${now(c, TRAFFIC)}</p></div>`,
     `<div class="cf-memory"><div data-part="memory">${memory(c, TRAFFIC)}</div><p class="cf-scale"><i></i>a square is a quarter of a gigabyte</p></div>`,
   ].join("");
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LLAMA3_8B, SIZES, TRAFFIC, cost, parse, problem, type Config, type Key } from "./model.ts";
-import { band, memory, render } from "./render.ts";
+import { band, memory, now, render } from "./render.ts";
 // python3 costs.py --json, in the note's experiments folder: every tensor listed, not a formula.
 import reference from "./reference.json" with { type: "json" };
 
@@ -50,6 +50,20 @@ test("the text's sentences about the figure", () => {
   assert.deepEqual(at("conversations=28"), { gb: 16.1, kib: 128, kv: 15, read: 30 });
   assert.equal(at("conversations=1").read, 15.5);
   assert.deepEqual(at("rope_theta=10000, max_position_embeddings=131072"), at(""));
+});
+
+test("what is read, what is held, and whether an H100 holds it", () => {
+  const at = (s: string) => {
+    const { config, traffic } = parse(s);
+    return memory(config, traffic).replace(/<[^>]+>/g, " ").replace(/ +/g, " ");
+  };
+  assert.match(at(""), /Together 20.4 GB of the 80 GB in an H100/);
+  assert.match(at(""), /takes reading 19.3 GB , all but the table of input vectors: at least 5.8 ms/);
+  assert.match(at("conversations=119"), /of the 80 GB/);
+  assert.match(at("conversations=120"), /more than the 80 GB/);
+  assert.match(at("tie_word_embeddings=true, conversations=1"), /for the conversation takes reading 15.5 GB , all of it/);
+  const { config, traffic } = parse("num_key_value_heads=32");
+  assert.equal(now(config, traffic).replace(/<[^>]+>/g, ""), "Weights 17.7 GB, keys and values 17.2 GB");
 });
 
 test("impossible files are refused", () => {

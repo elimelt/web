@@ -25,38 +25,50 @@ def softmax(x):
     return e / e.sum(-1, keepdims=True)
 
 
-def forward(cfg, w, tokens, cache):
-    """Run new tokens. Returns the scores for the next one."""
-    H, KV = cfg["num_attention_heads"], cfg["num_key_value_heads"]
-    eps, base = cfg["rms_norm_eps"], cfg["rope_theta"]
-    old = len(cache[0][0]) if cache else 0
-    pos = np.arange(old, old + len(tokens))
-    ahead = np.arange(old + len(tokens)) > pos[:, None]
+def attention(cfg, mat, y, past):
+    """y has a row for each new token, past the K,V so far."""
+    H = cfg["num_attention_heads"]
+    KV = cfg["num_key_value_heads"]
+    new, old = len(y), len(past[0]) if past else 0
+    q = mat("self_attn.q", y).reshape(new, H, -1)
+    k = mat("self_attn.k", y).reshape(new, KV, -1)
+    v = mat("self_attn.v", y).reshape(new, KV, -1)
 
+    pos = np.arange(old, old + new)
+    q = turn(q, pos, cfg["rope_theta"])
+    k = turn(k, pos, cfg["rope_theta"])
+    if past:
+        k = np.concatenate([past[0], k])
+        v = np.concatenate([past[1], v])
+    kept = k, v
+
+    k, v = (np.repeat(t, H // KV, axis=1) for t in kept)
+    score = np.einsum("qhn,khn->hqk", q, k)
+    score /= np.sqrt(q.shape[-1])
+    ahead = np.arange(old + new) > pos[:, None]
+    score[:, ahead] = -np.inf
+    out = np.einsum("hqk,khn->qhn", softmax(score), v)
+    return mat("self_attn.o", out.reshape(new, -1)), kept
+
+
+def forward(cfg, w, tokens, cache):
+    """Run new tokens. Returns the scores for the next one.
+
+    cache is a list, empty before the first tokens.
+    """
+    eps = cfg["rms_norm_eps"]
+    cache.extend([None] * (cfg["num_hidden_layers"] - len(cache)))
     x = w["model.embed_tokens.weight"][tokens]
-    for i in range(cfg["num_hidden_layers"]):
+    for i, past in enumerate(cache):
         def mat(name, x):
             return x @ w[f"model.layers.{i}.{name}_proj.weight"].T
 
         def gain(name):
             return w[f"model.layers.{i}.{name}_layernorm.weight"]
 
-        # Attention: the only place where tokens meet.
         y = norm(x, gain("input"), eps)
-        q = mat("self_attn.q", y).reshape(len(x), H, -1)
-        k = mat("self_attn.k", y).reshape(len(x), KV, -1)
-        v = mat("self_attn.v", y).reshape(len(x), KV, -1)
-        q, k = turn(q, pos, base), turn(k, pos, base)
-        if old:
-            k = np.concatenate([cache[i][0], k])
-            v = np.concatenate([cache[i][1], v])
-        cache[i:i + 1] = [(k, v)]
-        k, v = (np.repeat(t, H // KV, axis=1) for t in (k, v))
-        score = np.einsum("qhn,khn->hqk", q, k)
-        score /= np.sqrt(q.shape[-1])
-        score[:, ahead] = -np.inf
-        y = np.einsum("hqk,khn->qhn", softmax(score), v)
-        x = x + mat("self_attn.o", y.reshape(len(x), -1))
+        y, cache[i] = attention(cfg, mat, y, past)
+        x = x + y
 
         # Feed-forward: each token on its own.
         y = norm(x, gain("post_attention"), eps)

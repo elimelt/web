@@ -25,7 +25,9 @@ PUBLISHED = {
     "Llama 3 8B": 16_060_522_496,
     "Llama 3 70B": 141_107_412_992,
 }
-H100_BYTES = 3.35e12  # per second, NVIDIA's data sheet
+# NVIDIA's data sheet for the SXM module: bytes read a second, bytes held.
+H100_BYTES = 3.35e12
+H100_HOLDS = 80e9
 
 
 def tensors(d, L, H, KV, ff, V, tied):
@@ -61,7 +63,7 @@ def main():
         r = cost(*c)
         assert r["total"] == PUBLISHED[name], name
         share = "  ".join(f"{k} {v / r['total']:.1%}" for k, v in r["parts"].items())
-        print(f"{name}: {r['total'] // 2:,} parameters, {r['total'] / 1e9:.1f} GB (matches the published file)")
+        print(f"{name}: {r['total'] // 2:,} parameters, {r['total'] / 1e9:.1f} GB (the published tensors add up to the same bytes)")
         print(f"   {share}")
         print(f"   K,V {r['kv'] / 1024:g} KiB a token; a step reads {r['read'] / 1e9:.1f} GB of weights, {r['read'] / H100_BYTES * 1e3:.2f} ms; as much K,V at {r['read'] / r['kv']:,.0f} tokens")
     print("\nLlama 3 8B with one line changed")
@@ -75,13 +77,15 @@ def main():
     print("\nOne step of Llama 3 8B, 4,096 tokens in each conversation")
     for n in (1, 8, 28, 64):
         kv = n * 4096 * r["kv"]
-        print(f"   {n} conversations: weights {r['read'] / 1e9:.1f} GB + K,V {kv / 1e9:.2f} GB = {(r['read'] + kv) / 1e9:.1f} GB, at least {(r['read'] + kv) / H100_BYTES * 1e3:.2f} ms")
+        print(f"   {n} conversations: weights {r['read'] / 1e9:.1f} GB + K,V {kv / 1e9:.2f} GB = {(r['read'] + kv) / 1e9:.1f} GB, {(r['read'] + kv) / n / 1e9:.2f} GB a token, at least {(r['read'] + kv) / H100_BYTES * 1e3:.2f} ms")
+    print(f"   weights and K,V fill {H100_HOLDS / 1e9:.0f} GB at {(H100_HOLDS - r['total']) / (4096 * r['kv']):.1f} conversations")
     c = cost(4096, 32, 32, 32, 14336, 128256, False)
     print(f"   8 conversations, 32 key-value heads: weights {c['total'] / 1e9:.1f}, K,V {8 * 4096 * c['kv'] / 1e9:.1f} GB")
     print("\nRoPE: tokens for one full turn")
     for hd, b in ((128, 5e5), (128, 1e4), (64, 1e4)):
         turns = [2 * math.pi * b ** (2 * j / hd) for j in range(hd // 2)]
         print(f"   {hd} numbers, base {b:g}: fastest {turns[0]:.1f}, slowest {turns[-1]:,.0f}, pairs 16, 32, 48: {turns[hd // 8]:,.0f} {turns[hd // 4]:,.0f} {turns[3 * hd // 8]:,.0f}; {sum(t < 8192 for t in turns)} of {hd // 2} turn fully within 8,192")
+    print("   degrees that one token turns pairs 0, 1, 2, 16, 32, 63 of 64, base 500000: " + " ".join(f"{math.degrees(5e5 ** (-j / 64)):.2g}" for j in (0, 1, 2, 16, 32, 63)))
 
 
 def cases():

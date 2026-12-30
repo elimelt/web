@@ -3,7 +3,7 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { SIZES, parse, problem, type Config, type Key, type Traffic } from "./model.ts";
-import { memory, show } from "./render.ts";
+import { memory, now, show } from "./render.ts";
 
 define("config-file", (root) => {
   let { config, traffic } = parse("");
@@ -29,7 +29,10 @@ define("config-file", (root) => {
     const wrong = problem(config, traffic);
     said.textContent = wrong ?? "";
     root.classList.toggle("cf-stale", !!wrong);
-    if (!wrong) out.innerHTML = memory(config, traffic);
+    if (!wrong) {
+      out.innerHTML = memory(config, traffic);
+      part(root, "now").innerHTML = now(config, traffic);
+    }
     reset.hidden = JSON.stringify([config, traffic]) === opening;
     const at = root.contains(document.activeElement) ? document.activeElement : null;
     point(root.querySelector(".cf-line:hover") ?? at);

@@ -43,9 +43,9 @@ sources:
     type: code
 ---
 
-Llama 3 8B is 16 GB of numbers and a short text file. The file says what the numbers are for. It is also enough to work out how many there are, how much memory one conversation takes, and how much a GPU has to read to write one more token.
+Llama 3 8B is 16 GB of numbers and a short text file, its config. From the file alone you can tell how many numbers there are, how much memory a conversation takes, and how much a GPU has to read to write one more token.
 
-These are twelve lines of it.<Side>From [a public copy](https://huggingface.co/NousResearch/Meta-Llama-3-8B/blob/main/config.json), because Meta's own page asks for a login. The other lines name special tokens and software versions, or switch off options that this model doesn't use.</Side> The width of the model (`hidden_size`) and its number of layers scale nearly everything. Of the other ten, one line sizes 70% of the weights by itself. Change some numbers and find it.
+These are twelve of its lines.<Side>From [a public copy](https://huggingface.co/NousResearch/Meta-Llama-3-8B/blob/main/config.json), as Meta's own page asks for a login. The lines left out name the code that runs the model, the special tokens and settings that change nothing here.</Side> The width of the model (`hidden_size`), its number of layers and the format of its numbers (`torch_dtype`) scale nearly everything. Of the other nine lines, one sets the size of 70% of the weights. Change some numbers and find it.
 
 <ConfigFile id="file" />
 
@@ -59,104 +59,98 @@ $$
 \text{FFN}(x) = W_\text{down}\big(\text{SiLU}(W_\text{gate}\,x) \odot W_\text{up}\,x\big)
 $$
 
-$W_\text{up}$ widens the vector to 14,336 numbers. $W_\text{gate}$ makes 14,336 more, which decide how much of each gets through, and $W_\text{down}$ brings the result back to 4,096. The arrangement is called SwiGLU.<Side>$\text{SiLU}(z) = z/(1+e^{-z})$ is close to $z$ for large $z$ and to 0 for very negative $z$. The [2017 transformer](/ml/deep-learning/encoder-decoder-transformers) had no gate: two matrices, with ReLU between them.</Side>
+$W_\text{up}$ widens the vector to 14,336 numbers. $W_\text{gate}$ makes 14,336 more, which decide how much of each gets through, and $W_\text{down}$ brings the result back to 4,096. The arrangement is called SwiGLU.<Side>$\text{SiLU}(z) = z/(1+e^{-z})$ is close to $z$ for large $z$ and to 0 for very negative $z$. The [2017 transformer](/ml/deep-learning/encoder-decoder-transformers) had two matrices with ReLU between them.</Side>
 
-That is 176 million weights in each layer, where attention's four matrices have 42 million. In [mixture-of-experts models](/ml/serving-systems/mixture-of-experts) each layer holds several such networks and sends each token through only a few of them.
-
-The vocabulary takes the other 13%. One table holds a vector for each of the 128,256 tokens, to start from. A second turns the last layer's vector into a score for each token as the next one. With `tie_word_embeddings` set to true, <Try on="file" do="tie_word_embeddings=true">one table does both jobs</Try>.
+The three hold 176 million weights in each layer, where attention's four matrices hold 42 million. Attention comes to 17% of the model. The vocabulary takes the last 13%: one table gives each of the 128,256 tokens a vector to start from, and a second rates each token as the next one by the last layer's vector. With `tie_word_embeddings` set to true, <Try on="file" do="tie_word_embeddings=true">one table does both jobs</Try>.
 
 ## Self-attention
 
-For each token, attention makes three vectors: a query, a key and a value. The query is compared with the keys of the token itself and [every earlier one](/ml/deep-learning/decoder-only-transformers). The better a key matches, the more of its value is added.
+Attention multiplies a token's vector by three matrices to make a query, a key and a value. The query is compared with the key of every token so far, [but of none that comes later](/ml/deep-learning/decoder-only-transformers), and each dot product is a score. [Softmax](/ml/serving-systems/attention-kernels) turns the scores into shares that add up to 1. The values, mixed in those shares, are what attention adds to the token. A key that scores higher takes from the others.
 
-Several heads do this side by side, each with its own slice of the numbers, and a fourth matrix combines what they find. Two heads read two queries of six numbers like this:
-
-```text
-           head 1       head 2
-token 1    1  2  3      4  5  6
-token 2    7  8  9     10 11 12
-```
-
-Llama 3 8B splits its 4,096 numbers into 32 query heads of 128, but makes only 8 heads of keys and values. Each of those serves four query heads. Suppose every query head had its own again, as in Llama 2 7B. Would that mostly cost weights, or something else?
-
-<Try on="file" do="num_key_value_heads=32">With 32 key-value heads</Try> the weights grow by 10%. The keys and values of the eight conversations grow four times, from 4.3 to 17.2 GB, which is nearly as much as the whole model. Sharing them, called [grouped-query attention](https://arxiv.org/abs/2305.13245), saves memory for every user and costs little: in the paper's tests on a T5 model, the average score was 47.1 with eight groups and 47.2 with none shared.
-
-More query heads do the opposite of what the name suggests. <Try on="file" do="num_attention_heads=64">With 64</Try>, the same 4,096 numbers are cut into heads of 64. The eight key-value heads are then half as wide too, and both the weights and the cache shrink.
+Several heads do this side by side, each with its own part of the numbers, and a fourth matrix combines their results. Llama 3 8B splits its 4,096 numbers into 32 query heads of 128, but makes only 8 heads of keys and values. Each of those serves four query heads, which is called [grouped-query attention](https://arxiv.org/abs/2305.13245).
 
 ## KV cache
 
-A token's key and value never change once they are made, because no token looks ahead. And they are all that later tokens take from it. So a server keeps them, and each new token computes only its own.
+A token's key and value never change once they are made, because no token looks ahead. They are also all that later tokens take from it. A server therefore keeps them, and each new token computes only its own.
 
 What it keeps for one token follows from four numbers, times two for a key and a value:
 
 $$
-2 \times \underbrace{32}_{\text{layers}} \times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{numbers a head}} \times \underbrace{2}_{\text{bytes a number}} = 131{,}072 \text{ bytes} = 128 \text{ KiB}
+\begin{aligned}
+2 \times \underbrace{32}_{\text{layers}} &\times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{head width}} \times \underbrace{2}_{\text{bytes}} \\
+&= 131{,}072 \text{ bytes} = 128 \text{ KiB}
+\end{aligned}
 $$
 
-A conversation of 4,096 tokens holds 0.54 GB. Another conversation can use [only the part where the two begin alike](/ml/serving-systems/prefix-caching), so mostly each needs its own. Finding room for them all is the subject of [memory management](/ml/serving-systems/memory-management).
+The last 2 is `torch_dtype`: a bfloat16 number takes two bytes. A conversation of 4,096 tokens holds 0.54 GB, and only [the part where two conversations begin alike](/ml/serving-systems/prefix-caching) can serve both.
+
+Suppose every query head had its own keys and values again, as in Llama 2 7B. Would that cost more in weights, or in cache?
+
+<Try on="file" do="num_key_value_heads=32">With 32 key-value heads</Try> the weights grow by 10%. The keys and values of the eight conversations grow four times, from 4.3 to 17.2 GB, about as much as the weights. Sharing them costs little: a large T5 model converted to eight groups averaged [47.1 over seven language tasks](https://arxiv.org/abs/2305.13245), and the original 47.2.
 
 ## The lines that weigh nothing
 
-Double `max_position_embeddings`, `rope_theta` or `rms_norm_eps`, and no square moves. These lines, and `hidden_act`, say how to compute and not how much to store.
+Double `max_position_embeddings`, the longest text the model was made for, and no square moves. The same goes for `rope_theta` and `rms_norm_eps`. Like `hidden_act`, which names the SiLU above, they say how to compute and not how much to store.
 
-`max_position_embeddings` is the longest text the model was made for. `hidden_act` names the SiLU above. `rms_norm_eps` belongs to the step that comes before each attention and each feed-forward network, which scales a copy of the vector to a standard size, so that no part of the model has to cope with numbers far larger or smaller than it was trained on:
+`rms_norm_eps` is the $\epsilon$ of a step before each attention and each feed-forward network. It scales a copy of the vector to a standard size, so that only the direction of the vector matters and not its length:
 
 $$
 \text{RMSNorm}(x) = \frac{x}{\sqrt{\tfrac{1}{n}\sum_i x_i^2 + \epsilon}} \odot g
 $$
 
-$\epsilon$ only prevents a division by zero. The gains $g$ are learned, but 65 vectors of them come to half a megabyte.
+The gains $g$ are learned: 65 vectors, two for each layer and one after the last, make half a megabyte.
 
 ### Rotary positional encoding
 
-Nothing so far tells attention how far back a token stands. RoPE, rotary position encoding, does it by turning each query and key by an angle that grows with the position. The 128 numbers of a head are taken as 64 pairs, and each pair is a point on a plane, like the tip of a clock hand. Every hand has its own speed, and `rope_theta` sets how slow the slowest ones are.
+Nothing so far tells attention how far back a token stands. RoPE, rotary position encoding, turns each query and key by an angle that grows with the position. The 128 numbers of a head are taken as 64 pairs, and each pair is a point on a plane, like the tip of a clock hand. Every hand has its own speed, and `rope_theta` sets how slow the slowest ones are.
 
-Here are four of the 64. The query and the key start as the same vector, so any angle between the <Key c="green">key's hand</Key> and the query's comes from their distance.
+Here are four of the 64. The query and the key start as the same vector, with all hands equally long. Any angle between the <Key c="green">key's hand</Key> and the query's comes from their distance.
 
 <RopeHands id="hands" />
 
-<Try on="hands" do="key=300, query=340">Move both 200 tokens on</Try>. All the hands turn, yet no angle between them changes, and neither does the score. The score adds up, over the pairs $j$, the two hands' lengths times the cosine of the angle between them. For a query at position $m$ and a key at $n$:
+<Try on="hands" do="key=300, query=340">Move both 200 tokens on</Try>. The hands turn, but the angle between the two on each dial stays as it was, and so does the score. For each pair it adds the two hands' lengths times the cosine of that angle:
 
 $$
-q_m \cdot k_n = \sum_{j=0}^{63} |q_j|\,|k_j| \cos\big(\varphi_j + (m - n)\,\theta_j\big), \qquad \theta_j = 500{,}000^{-j/64}
+\begin{gathered}
+q_m \cdot k_n = \sum_{j=0}^{63} |q_j|\,|k_j| \cos\big(\varphi_j + (m - n)\,\theta_j\big) \\
+\theta_j = 500{,}000^{-j/64}
+\end{gathered}
 $$
 
-Here $\varphi_j$ is the angle before turning, and the positions appear only as $m - n$.<Side>Which numbers form a pair is a convention. Meta's code pairs neighbours, and Hugging Face's pairs number $j$ with $j + 64$. The published weights have their rows reordered to match.</Side>
+Here $\varphi_j$ is the angle before turning. The positions, $m$ of the query and $n$ of the key, appear only as $m - n$.<Side>Meta's code pairs neighbouring numbers. Hugging Face's pairs number $j$ with $j + 64$, and the weights it publishes have their rows reordered to match.</Side>
 
-<Try on="hands" do="key=100, query=101">A distance of one token</Try> turns the fastest hand by 57 degrees and hardly moves the others, and long distances show on the slow hands. Llama 2 used 10,000 where Llama 3 has 500,000. That slows the slowest hand from a turn in 54,000 tokens to one in 2.6 million, which Meta chose [to support longer texts](https://arxiv.org/abs/2407.21783).
+<Try on="hands" do="key=100, query=101">A distance of one token</Try> puts the fastest hands 57 degrees apart and those of pair 16 only 2 degrees. The slowest seem to stand still at every distance drawn here, as they are for telling apart far longer ones. Llama 2 had a `rope_theta` of 10,000, and its slowest hand took 54,000 tokens for a turn. Meta raised it to 500,000 [to support longer texts](https://arxiv.org/abs/2407.21783).
 
-A key's angle depends on its own position alone, so it can be turned once, before it is stored. The stored key then carries its position, which is one reason why [a cache](/ml/serving-systems/prefix-caching) can't reuse a sentence that has moved.
+A key's angle depends on its own position alone, so a key can be stored already turned, and turned further if its text moves. Even so, [a cache](/ml/serving-systems/prefix-caching) can't reuse a sentence in a new place and get the same result. From the second layer on, its keys and values were made with the text that stood before it.
 
 ## Shared or private
 
-To write one more token, a GPU reads the weights and that conversation's keys and values. Of the 16.1 GB of weights it reads 15.0, because from the first vocabulary table it needs a single row. At the 3.35 TB/s of [an H100's memory](/ml/serving-systems/performance-modeling), that takes 4.5 ms, however little arithmetic there is to do.
+To write one more token, a GPU reads the weights and that conversation's keys and values. Of the 16.1 GB of weights it reads 15.0, because from the first vocabulary table it needs a single row. At the 3.35 TB/s of [an H100's memory](/ml/serving-systems/performance-modeling), the weights alone take at least 4.5 ms.
 
-Those 15 GB are the same for everyone. <Try on="file" do="conversations=1">One conversation</Try> needs 15.5 GB read for its next token. <Try on="file" do="conversations=8">Eight</Try> need 19.3 GB for eight tokens, or 2.4 GB each. That is the case for [batching](/ml/serving-systems/batching), and the green squares are its limit:
+<Try on="file" do="conversations=1">One conversation</Try> needs 15.5 GB read for its next token. <Try on="file" do="conversations=8">Eight</Try> need 19.3 GB for eight tokens, or 2.4 GB each. The GPU reads a weight once and multiplies the vectors of all eight by it, which is why servers [batch](/ml/serving-systems/batching). Keys and values are never shared this way: a query only meets those of its own conversation.
 
-| Operation | Reads | With eight conversations instead of one |
-| --- | --- | --- |
-| Making queries, keys and values; feed-forward; scoring the vocabulary | weights | the same bytes, eight times the arithmetic |
-| Comparing queries with keys, adding up values | the conversation's own keys and values | eight times both |
-| Looking up the token's first vector | one row | eight rows |
+At <Try on="file" do="conversations=28">28 conversations</Try> of 4,096 tokens, 115,000 tokens in all, half of what is read is keys and values, and a new token costs 1.07 GB. More conversations can't bring that below 0.54 GB, the token's own cache. They also have to fit: <Try on="file" do="conversations=119">119</Try> fill the H100's 80 GB, with [no room left to work in](/ml/serving-systems/memory-management).
 
-By <Try on="file" do="conversations=28">28 conversations</Try> of 4,096 tokens, half of what is read is keys and values. However many more join, a token never costs less than half of what it does there.
-
-The two halves call for different remedies. [Quantization](/ml/serving-systems/quantization) makes the weights smaller, and [speculative decoding](/ml/serving-systems/speculative-decoding) gets more than one token out of each time they are read. Fewer key-value heads shrink the other half.
+[Speculative decoding](/ml/serving-systems/speculative-decoding) gets several tokens out of one reading, of weights and cache alike. [Quantization](/ml/serving-systems/quantization) can make either one smaller. The number of key-value heads was settled when the model was trained.
 
 ## A program that reads the file
 
-With the weights, the file is enough to run the model. This is the loop over the layers in a small NumPy program, where `cfg` is the file, `w` the weights under their published names, and `x` a row for each new token.
+The file names the code that runs the model, `LlamaForCausalLM`, but doesn't contain it. The same computation fits in 80 lines of NumPy. This is its attention step, where `cfg` is the file, `y` has a row for each new token, and `mat` multiplies by the matrix of that name.
 
-<Listing id="code" file="transformers-experiments/llama.py" lines="36-64" name="llama.py, the loop over the layers" />
+<Listing id="code" file="transformers-experiments/llama.py" lines="28-51" name="llama.py, attention in one layer" />
 
-<Try on="code" do="49-53">Keys are turned and then stored</Try>, and earlier ones come back as they were. <Try on="code" do="54">Each key-value head is repeated</Try> for the query heads that share it, and <Try on="code" do="57">what lies ahead is hidden</Try>. The two `einsum` lines are the only place where one token sees another.
+<Try on="code" do="38-43">Keys are turned and then stored</Try>, and <Try on="code" do="45">each key-value head is repeated</Try> for the query heads that share it. <Try on="code" do="46">The first `einsum`</Try> takes every query `q` and key `k` of a head `h`, multiplies their `n` numbers and adds them up. <Try on="code" do="47">The division</Try> keeps the scores of wide heads from being larger than those of narrow ones, and <Try on="code" do="48-49">what lies ahead is hidden</Try> when several tokens run at once.
 
-The program gives the scores of Hugging Face's own Llama code on random weights in six shapes, and runs stories260K, a tiny model that writes children's stories, to the same words as [llama2.c](https://github.com/karpathy/llama2.c). It ignores `rope_scaling`, a line that Llama 3.1 added for longer texts.
+On random weights in six shapes, the scores agree with those of Hugging Face's code to five decimal places. With stories260K, a tiny model that writes children's stories, the program writes the same words as [llama2.c](https://github.com/karpathy/llama2.c).
+
+To run Llama 3 8B itself, first convert its weights to float32, as NumPy has no bfloat16. You also need the tokenizer, a third file, to turn text into token numbers and back. A config with something in `rope_scaling`, such as Llama 3.1's, asks for a step that this program doesn't have.
 
 <details>
-<summary>The whole program</summary>
+<summary>The rest of the program</summary>
 
-<Listing file="transformers-experiments/llama.py" name="llama.py" />
+<Listing file="transformers-experiments/llama.py" lines="7-25" name="llama.py, before the attention step" />
+
+<Listing file="transformers-experiments/llama.py" lines="54-81" name="llama.py, after it: the whole model" />
 
 </details>
 
@@ -182,7 +176,7 @@ The program gives the scores of Hugging Face's own Llama code on random weights 
 <details>
 <summary>How this was checked</summary>
 
-The parameter counts come from listing every matrix, and match the size of the published files to the byte. The times are the bytes read divided by the H100's data sheet bandwidth, which no program quite reaches. No GPU was used, and Llama 3 itself was not run. Keys and values are taken to be stored in the format of the weights. [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/transformers-experiments)
+The parameter counts come from listing every matrix, and add up to the same bytes as the tensors in the published files. (The two Llama 2 files also store the speeds of the RoPE hands, which are left out here.) The times are the bytes read divided by the data sheet bandwidth of the H100's SXM module, which no program quite reaches. No GPU was used, and Llama 3 itself was not run. Keys and values are taken to be stored in the format of the weights. [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/transformers-experiments)
 
 The note began as lecture notes from CSE 599K, LLM Serving Systems (University of Washington, Spring 2025), taught by Prof. Baris Kasikci with TA Kan Zhu.
 
