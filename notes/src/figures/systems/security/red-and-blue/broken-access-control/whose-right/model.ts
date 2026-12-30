@@ -1,21 +1,21 @@
-// The path of six requests to the toy service, before and after mending: who sends, whose right is used, what is asked.
+// The path of six requests through the original and the fixed toy service: sender, authority used at each step, check.
 // Requests and answers are recorded (trace.py); the words for each step are written here and tested against them.
 import trace from "../../../../../../../content/systems/security/red-and-blue/broken-access-control-experiments/trace.json" with { type: "json" };
 
 export const CASES = { invoice: "read an invoice", payout: "change the payout account", logo: "fetch a logo" };
-export const VERSIONS = { first: "as first written", mended: "mended" };
+export const VERSIONS = { first: "original", fixed: "fixed" };
 export type Case = keyof typeof CASES;
 export type Version = keyof typeof VERSIONS;
 
-/** Whose right carries a step: nobody's yet, the visitor's session, the service's own, or the machine's place in the network. */
+/** The authority used at a step: none, the user's session, the service's own access, or the machine's network position. */
 export type Right = "none" | "visitor" | "service" | "machine";
 export interface Step { right: Right; text: string }
 export interface Lane {
-  /** Who sends it, and with whose right. Another site's page has none here: the browser adds one on the way. */
+  /** The sender and its authority. Another site's page has none: the browser adds the session. */
   sender: Step;
   carried: Step;
   request: string;
-  /** What has to be asked before going on. `said` is null where the service doesn't ask. */
+  /** The check needed before the next step. `said` is null where the service lacks it. */
   check: { question: string; missing: string; said: "yes" | "no" | null };
   onward: Step;
   target: string;
@@ -26,35 +26,35 @@ export interface Lane {
 interface Words { sender: string; stranger?: true; missing: string; target: string }
 interface Story { question: string; onward: Record<Version, (who: string) => Step>; lanes: [Words, Words] }
 
-const everyRow: Step = { right: "service", text: "Hobnail’s own right, which opens every row" };
-const ownRows = (who: string): Step => ({ right: "visitor", text: `${who}’s right, which opens ${who}’s rows` });
+const everyRow: Step = { right: "service", text: "Hobnail’s own access to every row" };
+const ownRows = (who: string): Step => ({ right: "visitor", text: `${who}’s access to ${who}’s rows` });
 
 const STORIES: Record<Case, Story> = {
   invoice: {
-    question: "Is this invoice the asker’s?",
-    onward: { first: () => everyRow, mended: ownRows },
+    question: "Does the invoice belong to the user?",
+    onward: { first: () => everyRow, fixed: ownRows },
     lanes: [
-      { sender: "wren on Hobnail’s page", missing: "Nobody asks whose invoice it is", target: "invoice 1041, which is wren’s" },
-      { sender: "odile on Hobnail’s page", missing: "Nobody asks whose invoice it is", target: "invoice 1041, which is wren’s" },
+      { sender: "wren on Hobnail’s page", missing: "No check of the invoice’s owner", target: "invoice 1041, owned by wren" },
+      { sender: "odile on Hobnail’s page", missing: "No check of the invoice’s owner", target: "invoice 1041, owned by wren" },
     ],
   },
   payout: {
-    question: "Did Hobnail’s own page send it?",
-    onward: { first: () => everyRow, mended: ownRows },
+    question: "Was it sent by Hobnail’s own page?",
+    onward: { first: () => everyRow, fixed: ownRows },
     lanes: [
-      { sender: "Hobnail’s page in wren’s browser", missing: "Nobody asks which page sent it", target: "where wren’s money goes" },
-      { sender: "another site’s page in wren’s browser", stranger: true, missing: "Nobody asks which page sent it", target: "where wren’s money goes" },
+      { sender: "Hobnail’s page in wren’s browser", missing: "No check of the sending page", target: "wren’s payout account" },
+      { sender: "another site’s page in wren’s browser", stranger: true, missing: "No check of the sending page", target: "wren’s payout account" },
     ],
   },
   logo: {
-    question: "Do logos come from there?",
+    question: "Is the host on the logo list?",
     onward: {
-      first: () => ({ right: "machine", text: "the machine’s right to connect to anything near it" }),
-      mended: () => ({ right: "machine", text: "the machine’s right, for logo hosts only" }),
+      first: () => ({ right: "machine", text: "the machine’s network access, to any address in reach" }),
+      fixed: () => ({ right: "machine", text: "the machine’s network access, to logo hosts only" }),
     },
     lanes: [
-      { sender: "odile on Hobnail’s page", missing: "Nobody asks what the address is", target: "logos.example, open to everyone" },
-      { sender: "odile on Hobnail’s page", missing: "Nobody asks what the address is", target: "the key desk, open to callers inside" },
+      { sender: "odile on Hobnail’s page", missing: "No check of the address", target: "logos.example, a public host" },
+      { sender: "odile on Hobnail’s page", missing: "No check of the address", target: "the key service, open to internal callers" },
     ],
   },
 };
@@ -66,7 +66,7 @@ export function lanes(c: Case, v: Version): Lane[] {
   const story = STORIES[c];
   return recorded(c, v).map((r, i) => ({
     sender: { right: story.lanes[i].stranger ? "none" : "visitor", text: story.lanes[i].sender },
-    carried: { right: "visitor", text: `${r.who}’s session${story.lanes[i].stranger ? ", which the browser adds" : ""}` },
+    carried: { right: "visitor", text: `${r.who}’s session${story.lanes[i].stranger ? ", added by the browser" : ""}` },
     request: r.do,
     check: { question: story.question, missing: story.lanes[i].missing, said: v === "first" ? null : r.status === 200 ? "yes" : "no" },
     onward: story.onward[v](r.who),

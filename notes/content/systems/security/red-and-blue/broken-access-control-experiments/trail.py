@@ -1,9 +1,9 @@
-"""What each version leaves in a log. Forty made-up people open their own
-three invoices a few times; one of them also counts through the numbers."""
+"""The log of each version for made-up traffic. Forty users open their own
+three invoices a few times; one also requests 60 invoice numbers in order."""
 import random
 
 import first
-import mended
+import fixed
 
 random.seed(8)
 people = [f"p{i:02}" for i in range(40)]
@@ -23,7 +23,7 @@ random.shuffle(calls)
 start = len(calls) // 2
 calls[start:start] = [("p17", f"invoices/{n}") for n in range(2000, 2060)]
 
-for version, serve in ("first", first.serve), ("mended", mended.serve):
+for version, serve in ("first", first.serve), ("fixed", fixed.serve):
     log = []
     for who, name in calls:
         status, _ = serve({"session": f"s-{who}", "from": "same-origin",

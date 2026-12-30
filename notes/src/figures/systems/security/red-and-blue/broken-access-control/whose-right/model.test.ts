@@ -20,36 +20,36 @@ test("the recorded answers follow from who asks, from where, and for what", () =
   }
 });
 
-test("as first written, the two requests can't be told apart by what is asked of them", () => {
+test("the original code treats the two requests alike", () => {
   for (const c of cases) {
     const two = lanes(c, "first");
     assert.deepEqual(two.map((l) => [l.status, l.check.said, l.onward]), [[200, null, two[0].onward], [200, null, two[0].onward]]);
   }
 });
 
-test("mended, the rightful request still gets through and the borrowed one stops at the check", () => {
+test("fixed, the legitimate request still succeeds and the unauthorized one stops at the check", () => {
   for (const c of cases) {
-    const [rightful, borrowed] = lanes(c, "mended");
-    assert.deepEqual([rightful.status, rightful.check.said], [200, "yes"]);
-    assert.deepEqual([borrowed.status, borrowed.check.said], [c === "invoice" ? 404 : 403, "no"]);
-    assert.ok(!paths(`${c}/mended`).includes("Nobody asks"));
-    assert.equal(paths(`${c}/mended`).match(/never reached/g)?.length, 1);
+    const [legitimate, unauthorized] = lanes(c, "fixed");
+    assert.deepEqual([legitimate.status, legitimate.check.said], [200, "yes"]);
+    assert.deepEqual([unauthorized.status, unauthorized.check.said], [c === "invoice" ? 404 : 403, "no"]);
+    assert.ok(!paths(`${c}/fixed`).includes("No check"));
+    assert.equal(paths(`${c}/fixed`).match(/not reached/g)?.length, 1);
   }
 });
 
-test("rows are reached with the service's right at first, and with the asker's once mended", () => {
+test("rows are reached with the service's access in the original, and with the user's once fixed", () => {
   for (const c of ["invoice", "payout"] as const) {
     for (const l of lanes(c, "first")) assert.equal(l.onward.right, "service");
-    for (const l of lanes(c, "mended")) assert.equal(l.onward.right, "visitor");
+    for (const l of lanes(c, "fixed")) assert.equal(l.onward.right, "visitor");
   }
 });
 
-test("only another site's page starts without a right, and gets wren's from the browser", () => {
+test("only another site's page starts without authority, and gets wren's session from the browser", () => {
   for (const c of cases) for (const v of versions) lanes(c, v).forEach((l, i) => {
     const stranger = recorded(c, v)[i].from === "cross-site";
     assert.equal(l.sender.right, stranger ? "none" : "visitor");
     assert.equal(l.carried.right, "visitor");
-    assert.equal(l.carried.text.endsWith("the browser adds"), stranger);
+    assert.equal(l.carried.text.endsWith("added by the browser"), stranger);
   });
 });
 
@@ -77,7 +77,7 @@ test("every state draws two whole columns", () => {
 
 test("what the text says about the runs", () => {
   const cross = saved("cross.txt");
-  for (const line of ["first.py: 38 wrong answers of 90", "mended.py: 0 wrong answers of 90", "without the owner check: 18", "without the page check: 10", "without the place check: 2", "stopped by two checks at once: 8", "with archive listed as a look: 6"]) assert.ok(cross.includes(line), line);
+  for (const line of ["first.py: 38 wrong answers of 90", "fixed.py: 0 wrong answers of 90", "without the owner check: 18", "without the page check: 10", "without the place check: 2", "failing two checks: 8", "with archive listed as a read: 6"]) assert.ok(cross.includes(line), line);
   assert.equal(cross.match(/^ {2}(wren|odile|nobody) /gm)?.length, 38);
   const trail = saved("trail.txt");
   assert.ok(trail.includes("p17: distinct owners 40, 0 refused") && trail.includes("p17: distinct owners 1, 58 refused"));

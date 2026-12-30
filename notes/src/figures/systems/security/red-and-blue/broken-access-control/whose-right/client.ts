@@ -17,7 +17,7 @@ define("rb-whose", (root) => {
   root.addEventListener("change", draw);
   draw();
   return {
-    /** "payout/mended": the case, then the version of the code. */
+    /** "payout/fixed": the case, then the version of the code. */
     apply: (state) => {
       const s = parse(state);
       if (!s) return;
