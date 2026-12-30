@@ -35,7 +35,7 @@ test("the letter as signed allows two of the ten steps", () => {
   assert.deepEqual(STEPS.filter((x) => judge(x, new Set()).say === "ask").map((x) => x.id), ["upload"]);
 });
 
-test("naming the payment host moves nothing until its owner agrees", () => {
+test("naming the payment host changes nothing until its owner agrees", () => {
   assert.deepEqual(moved(new Set(), new Set(["payhost"])), []);
   assert.equal(say("pay").clause, 2);
   assert.equal(say("pay", "payhost").clause, 3);
@@ -43,7 +43,7 @@ test("naming the payment host moves nothing until its owner agrees", () => {
   assert.equal(say("pay", "payhost", "consent").say, "yes");
 });
 
-test("a second paper that disagrees never allows anything", () => {
+test("a second document that disagrees never allows anything", () => {
   for (const s of every) if (!s.has("order")) for (const m of moved(s, flip(s, "order"))) assert.equal(m.to, "ask");
 });
 
@@ -73,10 +73,10 @@ test("one clause that refuses is enough", () => {
 
 test("the figure says what the last edit did", () => {
   const with_ = (last: EditId, before: State = new Set()) => render({ state: flip(before, last), before, last });
-  assert.match(with_("payhost"), /No step moved\./);
-  assert.match(with_("staging"), /Step 4 moved from <b>not allowed<\/b> to <b>allowed<\/b>/);
-  assert.match(with_("signer"), /Nothing is allowed now\./);
-  assert.match(render({ state: new Set() }), /2 allowed, 1 to ask about, 7 not allowed/);
+  assert.match(with_("payhost"), /No step changes\./);
+  assert.match(with_("staging"), /Step 4 changes from <b>not allowed<\/b> to <b>allowed<\/b>/);
+  assert.match(with_("signer"), /No step is allowed\./);
+  assert.match(render({ state: new Set() }), /2 allowed, 1 ask first, 7 not allowed/);
   assert.ok(render({ state: new Set() }, true).includes(" disabled"));
 });
 
