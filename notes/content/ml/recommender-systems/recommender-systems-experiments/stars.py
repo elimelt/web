@@ -9,9 +9,9 @@ from common import *
 
 torch.set_num_threads(2)
 u, i, r = load(sys.argv[1])
-k, lam, power = best_star_setting()
+k, lam = best("stars")
 n = np.bincount(i, minlength=NI)
-out = dict(setting=[k, lam, power], ratings=len(r), readers=NU, books=NI, filled=len(r) / NU / NI, mean=float(r.mean()),
+out = dict(setting=[k, lam], ratings=len(r), readers=NU, books=NI, filled=len(r) / NU / NI, mean=float(r.mean()),
            stars=(np.bincount(r)[1:] / len(r)).round(4).tolist(), per_reader_median=float(np.median(np.bincount(u))),
            top100=float(np.sort(n)[::-1][:100].sum() / len(r)))
 
@@ -39,8 +39,8 @@ p0["both averages"] = predict(m0, Ut, It)
 out["rmse"] = {a: rmse(p, Rt) for a, p in p0.items()}
 out["told_apart"] = {a: told_apart(p) for a, p in p0.items() if a in ("book's average", "both averages")}
 out["rmse_factors"], out["told_apart_factors"], out["spread"] = [], [], []
-for seed in range(3):
-    m = star_model(U, I, Rr, k, lam, power, 10, seed)
+for seed in range(1):
+    m = star_model(U, I, Rr, k, lam, 1, 10, seed)
     p = predict(m, Ut, It)
     own = p - (m[0] + m[1][Ut] + m[2][It]).numpy()
     out["rmse_factors"].append(rmse(p, Rt)); out["told_apart_factors"].append(told_apart(p)[0])
@@ -48,7 +48,7 @@ for seed in range(3):
     print(out["rmse_factors"][-1], out["told_apart_factors"][-1], out["spread"][-1], flush=True)
 
 X = csr(U, I, np.ones(len(U)))
-B = torch.from_numpy(ease(X, 100))
+B = torch.from_numpy(ease(X, *best("ease")))
 s = np.zeros(len(Rt), np.float32)
 o = np.argsort(Ut, kind="stable")
 for c in range(0, NU, 4000):

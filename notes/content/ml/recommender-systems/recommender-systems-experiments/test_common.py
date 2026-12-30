@@ -28,11 +28,18 @@ got = recommend(X, B, 3, 5)
 s = np.where(D[3] > 0, -np.inf, D[3] @ B)
 assert not set(got) & set(X[3].indices) and np.allclose(s[got], np.sort(s)[::-1][:5])
 
-# implicit's weight on a one is alpha itself, on a zero 1
+# vectors on every cell: at the end each reader's vector solves its own weighted regression
 c.NU, c.NI = 80, 12
-U, V = c.ials(X, 4, 3, 2, 300, 0)
-P = D[:, :]
-W = np.where(P > 0, 2., 1.)
-hand = np.array([np.linalg.solve(V.T @ (W[q][:, None] * V) + 3 * np.eye(4), V.T @ (W[q] * P[q])) for q in range(80)])
-assert abs(hand - U).max() < 1e-3
+for alpha in (1, 2, 5):
+    U, V = c.cell_vectors(X, 4, 3, alpha, sweeps=200)
+    W = np.where(D > 0, alpha, 1.)
+    hand = np.array([np.linalg.solve(V.T @ (W[q][:, None] * V) + 3 * np.eye(4), V.T @ (W[q] * D[q])) for q in range(80)])
+    assert abs(hand - U).max() < 2e-3, (alpha, abs(hand - U).max())
+
+    assert np.allclose(c.cell_scores(X, 4, 3, alpha)(np.arange(5)), c.cell_vectors(X, 4, 3, alpha)[0][:5] @ c.cell_vectors(X, 4, 3, alpha)[1].T, atol=1e-3)
+
+# the climb finds the top of a hill, and says so when the ladder is too short
+rungs = [1, 2, 3, 4, 5]
+assert c.climb(lambda a, b: -(a - 2) ** 2 - (b - 4) ** 2, [rungs, rungs], [5, 1]) == ([2, 4], False)
+assert c.climb(lambda a: a, [rungs], [1]) == ([5], True)
 print("ok")

@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def fit(X, penalty=100):
+def fit(X, penalty=20):
     # X[u, i] is 1 if reader u rated book i.
     # G[i, j] is how many readers rated both i and j.
     G = (X.T @ X).toarray().astype(float)

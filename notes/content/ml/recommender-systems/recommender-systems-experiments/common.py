@@ -62,7 +62,7 @@ def half_step(M, F, off, lam, power):
         eye[0, 0] = 0
         G += eye[None] * pen[:, None, None]
         G[:, 0, 0] += 5
-        out[torch.from_numpy(q.copy())] = torch.linalg.solve(G, (A.transpose(1, 2) @ b[:, :, None]))[:, :, 0]
+        out[torch.from_numpy(q.copy())] = torch.cholesky_solve(A.transpose(1, 2) @ b[:, :, None], torch.linalg.cholesky(G))[:, :, 0]
         s = e
     return out[:, 0], out[:, 1:]
 
@@ -112,21 +112,94 @@ def cosine(X, keep):
     return C
 
 
-def ials(X, k, reg, alpha, sweeps, seed):
-    """Hu, Koren and Volinsky: ones and zeros, a one counting alpha times (implicit 0.7.3: no 1 added)."""
-    from implicit.cpu.als import AlternatingLeastSquares
-    m = AlternatingLeastSquares(factors=k, regularization=reg, alpha=alpha, iterations=sweeps,
-                                random_state=seed, num_threads=2)
-    m.fit(X.astype(np.float32), show_progress=False)
-    return np.array(m.user_factors), np.array(m.item_factors)
+def spectrum(X, most=NI):
+    """Singular values and right vectors of X, from the books' Gram matrix."""
+    e, V = torch.linalg.eigh(torch.from_numpy((X.T @ X).toarray()).float())
+    return e.flip(0)[:most].clamp(min=1e-3).sqrt(), V.flip(1)[:, :most].contiguous()
 
 
-def best_star_setting():
-    """The setting with the smallest validation error in results/tune-stars.jsonl."""
+def cell_vectors(X, k, lam, alpha, sweeps=4, steps=3, spec=None):
+    """min sum over every cell of w (p - x_u . y_i)^2 + lam (|x|^2 + |y|^2), w = alpha on a 1 and 1 on a 0.
+
+    With alpha = 1 the answer is the singular value decomposition with lam taken off each value.
+    Other weights start there and alternate, each half a few steps of conjugate gradients.
+    """
+    s, V = spec or spectrum(X, k)
+    s, V = s[:k], V[:, :k]
+    y = V * (s - lam).clamp(min=0).sqrt()
+    x = torch.from_numpy(X @ (V * ((s - lam).clamp(min=0).sqrt() / s)).numpy())
+    if alpha != 1:
+        Xt = X.T.tocsr()
+        for _ in range(sweeps):
+            x = cell_half(X, y, lam, alpha, x, steps)
+            y = cell_half(Xt, x, lam, alpha, y, steps)
+    return x.numpy(), y.numpy()
+
+
+def cell_scores(X, k, lam, alpha, spec=None):
+    """A function from readers to their scores. With alpha = 1 no reader's vector has to be stored."""
+    if alpha != 1:
+        x, y = cell_vectors(X, k, lam, alpha, spec=spec)
+        return lambda q: x[q] @ y.T
+    s, V = spec or spectrum(X, k)
+    s, y = s[:k], V[:, :k].numpy()
+    shrink = ((s - lam).clamp(min=0) / s).numpy()
+    use = shrink > 0
+    B = (y[:, use] * shrink[use]) @ y[:, use].T
+    return lambda q: X[q] @ B
+
+
+def cell_half(X, F, lam, alpha, x, steps):
+    """Solve every row's weighted ridge regression on F at once, starting from x."""
+    n, k = X.shape[0], F.shape[1]
+    row = torch.from_numpy(np.repeat(np.arange(n), np.diff(X.indptr)))
+    col = torch.from_numpy(X.indices.astype(np.int64))
+    Fn, G = F.numpy(), F.T @ F + lam * torch.eye(k)
+    inv = torch.linalg.inv(G.double()).float()
+
+    def times(z):
+        d = torch.cat([(z[row[c:c + 200_000]] * F[col[c:c + 200_000]]).sum(1) for c in range(0, len(row), 200_000)])
+        return z @ G + (alpha - 1) * torch.from_numpy(sp.csr_matrix((d.numpy(), X.indices, X.indptr), X.shape) @ Fn)
+
+    res = alpha * torch.from_numpy(X @ Fn) - times(x)
+    z = res @ inv
+    p, rz = z, (res * z).sum(1, keepdim=True)
+    for _ in range(steps):
+        q = times(p)
+        a = rz / (p * q).sum(1, keepdim=True).clamp(min=1e-20)
+        x, res = x + a * p, res - a * q
+        z = res @ inv
+        new = (res * z).sum(1, keepdim=True)
+        p, rz = z + new / rz.clamp(min=1e-20) * p, new
+    return x
+
+
+def climb(score, ladders, start):
+    """The tuning rule for every model: move any one setting one rung up or down while that helps.
+
+    Returns the best rungs and whether one of them is the end of its ladder.
+    """
+    seen = {}
+
+    def at(p):
+        if p not in seen:
+            seen[p] = score(*(l[a] for l, a in zip(ladders, p)))
+        return seen[p]
+
+    here = tuple(l.index(a) for l, a in zip(ladders, start))
+    while True:
+        near = [here[:d] + (here[d] + s,) + here[d + 1:] for d in range(len(here)) for s in (-1, 1)
+                if 0 <= here[d] + s < len(ladders[d])]
+        best = max([here] + near, key=at)
+        if best == here:
+            return [l[a] for l, a in zip(ladders, here)], any(len(l) > 1 and a in (0, len(l) - 1) for l, a in zip(ladders, here))
+        here = best
+
+
+def best(name):
+    """The setting that tune.py chose, from results/tune-<name>.json."""
     import json, pathlib
-    t = [json.loads(l) for l in (pathlib.Path(__file__).parent / "results/tune-stars.jsonl").open()]
-    b = min((a for a in t if a["k"]), key=lambda a: min(a["rmse"]))
-    return b["k"], b["lam"], b["power"]
+    return json.loads((pathlib.Path(__file__).parent / f"results/tune-{name}.json").read_text())["best"]
 
 
 # ---------- the second measure ----------
