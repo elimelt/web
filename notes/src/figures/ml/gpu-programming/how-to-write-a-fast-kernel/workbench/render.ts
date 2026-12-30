@@ -59,8 +59,8 @@ export function render(): string {
   const field = (name: "row" | "col") =>
     `<label class="fk-line fk-edit"><span><i>int</i> ${name} =</span><textarea name="${name}" rows="1" aria-label="${name}, as a C expression" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" maxlength="90" disabled>${esc(src[name])}</textarea><span>;</span></label>`;
   return `<div class="fk-code"><span class="fk-line fk-note">// transpose&lt;&lt;&lt;N, 1024&gt;&gt;&gt;, N = 8192</span><span class="fk-line"><i>for</i> (<i>int</i> j = 0; j &lt; N / blockDim.x; ++j) {</span>${field("row")}${field("col")}<span class="fk-line fk-in"><span>output[col * N + row]</span> <span>= input[row * N + col];</span></span><span class="fk-line">}</span></div>
-<p class="fk-names">Edit both lines, with <code>threadIdx.x</code>, <code>blockIdx.x</code>, <code>blockDim.x</code>, <code>N</code>, <code>j</code>, numbers and <code>+ - * / % ( )</code>. <button type="button" data-part="again" hidden>Back to the slow kernel</button></p>
+<p class="fk-names">Edit both lines, with <code>threadIdx.x</code>, <code>blockIdx.x</code>, <code>blockDim.x</code>, <code>N</code>, <code>j</code>, numbers and <code>+ - * / % ( )</code>. <button type="button" data-part="again" hidden>Reset to the slow kernel</button></p>
 <div class="fk-panels" data-part="panels">${panelsHtml(r)}</div>
-<p class="fk-legend">Threads 0 to 31 of block 1, in the first step of the loop. Each strip is a 32-byte sector. The floats they asked for are coloured.</p>
+<p class="fk-legend">Threads 0 to 31 of block 1, in the first step of the loop. Each strip is a 32-byte sector. The floats that these threads access are coloured.</p>
 <div class="fk-verdict" data-part="verdict" aria-live="polite">${verdictHtml(r)}</div>`;
 }

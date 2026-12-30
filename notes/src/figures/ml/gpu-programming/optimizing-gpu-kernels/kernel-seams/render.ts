@@ -42,7 +42,7 @@ export function barsHtml(joined: Joined): string {
     const say = parts === OPS.length ? `${us(all)} in ${parts} kernels` : us(left) === us(all) ? `${us(all)}, as before` : `${us(left)} instead of ${us(all)}, ${share}% less`;
     const gains = [["run", saved[0], "running"], ["launch", saved[1], "launching"]] as const;
     const listed = gains.filter(([, t]) => t >= 0.05).map(([k, t, what]) => `<span class="ks-k ks-${k}"></span>${us(t)} ${what}`);
-    const key = parts === OPS.length ? "Nothing joined, nothing saved" : `Saved: ${listed.join(", ")}`;
+    const key = parts === OPS.length ? "Nothing joined" : `Saved: ${listed.join(", ")}`;
     return `<div class="ks-row"><p class="ks-say"><b>${label}</b><span>${say}</span></p>
 <div class="ks-bar" role="img" aria-label="${share}% of the time saved"><i class="ks-left" style="width:${pct(left)}"></i><i class="ks-run" style="width:${pct(saved[0])}"></i><i class="ks-launch" style="width:${pct(saved[1])}"></i></div>
 <p class="ks-saved">${key}</p></div>`;
@@ -52,7 +52,7 @@ export function barsHtml(joined: Joined): string {
 export function render(): string {
   const joined = usual();
   return `<div class="ks-chain" data-part="chain">${chainHtml(joined, false)}</div>
-<div class="ks-tools"><button type="button" name="none" disabled>Split all</button><button type="button" name="usual" disabled>Join the usual six</button></div>
+<div class="ks-tools"><button type="button" name="none" disabled>Split all</button><button type="button" name="usual" disabled>Common joins</button></div>
 <div data-part="bars" aria-live="polite">${barsHtml(joined)}</div>
-<p class="ks-key">Least times, at an H100’s peak rates</p>`;
+<p class="ks-key">Lower bounds, at an H100’s peak rates</p>`;
 }

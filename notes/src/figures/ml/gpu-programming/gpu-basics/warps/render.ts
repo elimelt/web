@@ -13,8 +13,8 @@ export const LOOPS: [Loop, string][] = [
   ["poly", "128 multiply-adds"],
 ];
 export const RULES: Record<Rule, string> = {
-  stay: "Prefer the oldest warp",
-  turns: "Give each ready warp a turn",
+  stay: "Greedy-then-oldest",
+  turns: "Round robin",
 };
 
 export interface State {

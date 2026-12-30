@@ -31,15 +31,10 @@ define("ring-route", (root) => {
   root.querySelector("fieldset")?.addEventListener("change", draw);
   buttons.forEach((b, g) => b.addEventListener("click", () => pick(g)));
   return {
-    /** "8 KB" or "500 MB" keeps the reader's ring; "dealt" and "grouped" set one, for 500 MB. */
+    /** "dealt" and "grouped" set a ring, for 500 MB; "8 KB" sets the fastest one, for 8 KB. */
     apply(state) {
-      if (state === "8 KB") {
-        sizes[1].checked = true;
-        if (!isRing(order)) order = [...GROUPED];
-      } else {
-        sizes[0].checked = true;
-        order = [...(state === "dealt" ? DEALT : GROUPED)];
-      }
+      sizes[state === "8 KB" ? 1 : 0].checked = true;
+      order = [...(state === "dealt" ? DEALT : GROUPED)];
       draw();
     },
   };

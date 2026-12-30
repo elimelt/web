@@ -43,7 +43,7 @@ export function verdictHtml(id: string, change: string): string {
   const was = times(id);
   const [a, b] = [longest(was), longest(now)];
   const text = (t: typeof now, c: typeof a) => `${short(c)}, ${time(t[c])}`;
-  if (change === "as") return `Longest: <b>${text(now, b)}</b>. Which change would shorten it?`;
+  if (change === "as") return `Longest: <b>${text(now, b)}</b>. Select a change to compare.`;
   const why = esc(find(id).changes.find((c) => c.id === change)!.why);
   const same = a === b && time(was[a]) === time(now[b]);
   return `Longest: <b>${text(now, b)}</b>, ${same ? "as before" : `before: ${text(was, a)}`}. ${why}`;

@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: A GPU kernel pays for bytes from HBM, passes over shared memory, instructions and launches, and only the longest of these is worth shortening. Four kernels with their counts on an H100, and what each change does to them.
+description: "How to find the cost that limits a GPU kernel: traffic to HBM, passes over shared memory, instructions or launches. Includes calculated times for common changes such as padding, larger tiles and kernel fusion."
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
@@ -41,130 +41,154 @@ sources:
     type: paper
 ---
 
-In 2007 Mark Harris of NVIDIA changed one index in a GPU reduction, and it ran 2.3 times faster: 3.46 ms instead of 8.05 to add four million integers.<Side>His [slides](https://developer.download.nvidia.com/compute/cuda/1.1-Beta/x86_website/projects/reduction/doc/reduction.pdf) carry no date, but the same table was in [his part](https://www.enseignement.polytechnique.fr/profs/informatique/Eric.Goubault/Cours09/CUDA/SC07_CUDA_5_Optimization_Harris.pdf) of a tutorial in November 2007.</Side> Both versions keep the numbers in the small fast memory that a block of threads shares, and add them in pairs until one sum is left. They differ in which threads do the adding.
+A change to a GPU kernel shortens its time only if it reduces the cost that takes longest. For most kernels that is traffic to main memory, passes over shared memory, instructions or launches. All four can be counted before anything runs.
 
-<Listing id="loops" file="optimizing-gpu-kernels-experiments/kernels.cu" lines="37-56" lang="cpp" name="kernels.cu, compiled for the H100" />
+<span id="four-costs"></span>
 
-In the first loop <Try on="loops" do="41">every second thread adds</Try>, then every fourth, then every eighth. Working and idle threads are mixed inside each *warp*, the group of 32 threads that is issued one instruction at a time. In the second loop the lowest-numbered threads do all the work, and <Try on="loops" do="51">the index</Try> tells them where their numbers are. Harris gave two reasons for the gain: warps with idle threads in them are inefficient, and `%` is very slow.
+## Four costs of a kernel
 
-## What the index saves now
-
-Compile both for an H100, and only the second reason is left. The additions are so short that the compiler issues them to every warp, idle or not, and masks the threads that have nothing to add. The two loops also go to shared memory equally often.
-
-What the edit still saves is the remainder. A GPU has no instruction for integer division, so `%` by a number that is only known at launch becomes 17 others. In a block of 128 threads, the first warp is issued 224 instructions by the first kernel and 126 by the second.
-
-Now write 128 into the code in place of `n`, and the compiler turns each remainder into a bit mask. The first kernel then takes 64 instructions and the second 73, so the same edit now makes the kernel longer. And either way, fewer instructions make a kernel faster only if it was waiting for its instructions.
-
-## Four costs
-
-Most kernels wait for one of four things, which can be counted before anything runs. An H100 has 132 SMs, the processors that run blocks of threads, each with its own shared memory.
+An H100 has 132 SMs, the processors that run blocks of threads, each with its own shared memory. Instructions are issued to *warps* of 32 threads.
 
 | Cost | What to count | An H100 handles |
 | --- | --- | --- |
 | HBM traffic | bytes to and from HBM, the GPU's main memory, in whole sectors of 32 bytes | 3.35 TB/s |
-| Shared-memory passes | passes over its 32 banks, each of which hands over one 4-byte word per pass | one per clock in each SM |
+| Shared-memory passes | passes over its 32 banks, each of which delivers one 4-byte word per pass | one per clock in each SM |
 | Instructions | instructions issued to warps, idle threads or not | at most four per clock in each SM |
 | Launches | kernels | about 1 µs each, more if the kernels are shorter than that |
 
-Two of these are easy to raise by accident. If the threads of a warp read scattered addresses, each fetches a whole sector, and threads that need different words of one bank [[ml/gpu-programming/how-to-write-a-fast-kernel|take turns]].
+If the threads of a warp read scattered addresses, each fetches a whole sector. Threads that need different words of one shared-memory bank [[ml/gpu-programming/how-to-write-a-fast-kernel|take turns]].
 
-In matrix products, count the arithmetic and not the instructions. The Tensor Cores, units that multiply small matrices, do up to 989 TFLOP/s in the 16-bit format BF16.
+For matrix products, the arithmetic is counted instead of the instructions. The Tensor Cores, units that multiply small matrices, do up to 989 TFLOP/s in the 16-bit format BF16.
 
-While some warps wait for memory, others issue instructions. So the first three costs overlap, and [[ml/serving-systems/performance-modeling|a kernel takes at least as long as the longest of them]], not the sum. Launches fall between kernels, and their time is added.
+Some warps can issue instructions while others wait for memory, so the first three costs overlap, and [[ml/serving-systems/performance-modeling|a kernel takes at least as long as the longest of them]]. Launches fall between kernels, and their time is added.
 
-## Choose the change
+<span id="what-the-index-saves-now"></span>
 
-Each of these four kernels is held back by a different cost. Before you pick a change, guess what it will do to the longest bar. The times are calculated: no GPU was used.
+## Index order in a parallel reduction
+
+In 2007 Mark Harris of NVIDIA made a GPU reduction 2.3 times faster by changing one index: adding four million integers took 3.46 ms instead of 8.05.<Side>The times are in Harris's undated [slides](https://developer.download.nvidia.com/compute/cuda/1.1-Beta/x86_website/projects/reduction/doc/reduction.pdf) and in [a tutorial](https://www.enseignement.polytechnique.fr/profs/informatique/Eric.Goubault/Cours09/CUDA/SC07_CUDA_5_Optimization_Harris.pdf) of November 2007.</Side> Both versions add numbers in shared memory in pairs until one sum is left. They differ in which threads add.
+
+<Listing id="loops" file="optimizing-gpu-kernels-experiments/kernels.cu" lines="37-56" lang="cpp" name="kernels.cu, compiled for the H100" />
+
+In the first loop <Try on="loops" do="41">every second thread adds</Try>, then every fourth, then every eighth, so each warp contains idle threads. In the second loop the lowest-numbered threads do all the work, and <Try on="loops" do="51">the index</Try> gives the position of their numbers.
+
+Harris gave two reasons for the gain: warps with idle threads are inefficient, and `%` is very slow.
+
+For an H100, only the second reason remains. The additions are so short that the compiler issues them to every warp and masks the idle threads. Both loops also access shared memory equally often.
+
+A GPU has no instruction for integer division, so `%` by a number that is only known at launch becomes 17 others. In a block of 128 threads, the first warp is issued 224 instructions by the first kernel and 126 by the second.
+
+If the code contains 128 in place of `n`, the compiler turns each remainder into a bit mask. The first kernel then takes 64 instructions and the second 73, so the same change makes the kernel longer.
+
+<span id="choose-the-change"></span>
+
+## Effect of common changes
+
+Each of these four cases is limited by a different cost, the last by its two launches. The times are calculated.
 
 <KernelCosts id="costs" />
 
-The transpose spends its time on shared memory. Its tile is 32 words wide and there are 32 banks, so a column lies in a single bank, and a warp that reads one needs 32 passes. <Try on="costs" do="transpose/pad">An empty 33rd column</Try> moves each row one bank along, and the passes take 16 µs instead of 265. The kernel still needs 160 µs, because HBM is now the longest. Every byte already crosses it only once in each direction, so nothing is left to save there.
+The transpose is limited by shared memory. A column of its 32-word-wide tile lies in a single bank, so a warp needs 32 passes to read it. <Try on="costs" do="transpose/pad">An empty 33rd column</Try> shifts each row by one bank, and the passes take 16 µs instead of 265. HBM traffic is then the longest cost, at 160 µs. It can't be reduced, because every number is already read once and written once.
 
-The reduction is held back by instructions, so Harris's edit would still help on an H100. More comes from letting each thread <Try on="costs" do="reduction/sum32">add 32 numbers</Try> before the loop starts. The kernel then waits for its input from HBM, and a shorter loop no longer helps. Harris's last version did this too, and took a thirtieth of the time of his first.
+The reduction is limited by instructions, so Harris's change still helps. Letting each thread <Try on="costs" do="reduction/sum32">add 32 numbers</Try> before the loop starts helps more, and the kernel is then limited by reading its input from HBM. Harris's last version did this too, and took a thirtieth of the time of the first.
 
-Stop when the longest cost is one the problem itself demands, such as reading each input once, and the measured time is close to it.
+No further change helps once the longest cost is one that the problem requires, such as reading each input once, and the measured time is close to it.
 
-## Why a big tile isn't big enough
+<span id="why-a-big-tile-isnt-big-enough"></span>
 
-The matrix product waits for HBM because its blocks load the same numbers again and again. For $C = AB$, a block that computes a $T_M \times T_N$ piece of $C$ needs $T_M$ rows of $A$ and $T_N$ columns of $B$, each $K$ long. The $MN / (T_M T_N)$ pieces together load
+## Tile size in matrix products
+
+The matrix product is limited by HBM because its blocks load the same numbers repeatedly. For $C = AB$, a block that computes a $T_M \times T_N$ tile of $C$ needs $T_M$ rows of $A$ and $T_N$ columns of $B$, each $K$ long. The $MN / (T_M T_N)$ tiles together load
 
 $$
 \frac{T_M + T_N}{T_M T_N} \, MNK
 $$
 
-numbers. Going from 16 × 16 pieces to <Try on="costs" do="product/tile">128 × 128</Try> divides that by eight. For two 4,096 × 4,096 matrices, HBM still needs 0.65 ms, and the Tensor Cores could finish in 0.14.
+numbers. Going from 16 × 16 tiles to <Try on="costs" do="product/tile">128 × 128</Try> divides that by eight. For two 4,096 × 4,096 matrices, the HBM traffic then takes 0.65 ms, and the arithmetic on the Tensor Cores 0.14.
 
-How large would the tile have to be? By the formula, a product in BF16 with $T \times T$ tiles does $T/2$ FLOP for each byte it loads. The Tensor Cores can do 295 while one byte arrives, so $T$ would have to be 590. Such a tile doesn't fit in an SM: its running sums alone take 1.4 MB, and registers and shared memory together come to 0.5 MB.
+A tile large enough to make the two equal doesn't fit in an SM. By the formula, a product in BF16 with $T \times T$ tiles does $T/2$ FLOP for each byte it loads. The Tensor Cores can do 295 FLOP in the time one byte takes to arrive, so $T$ would have to be 590. The running sums of such a tile take 1.4 MB, and an SM's registers and shared memory together hold 0.5 MB.
 
-So blocks have to share what they load. Two that lie side by side need the same rows of $A$, and the later one can find them in the L2 cache if it runs soon enough. NVIDIA's CUTLASS library [can launch blocks in small squares](https://github.com/NVIDIA/cutlass/blob/main/media/docs/cpp/efficient_gemm.md#threadblock-rasterization) of the output to make that likely.
+Blocks therefore have to share what they load. Two adjacent blocks need the same rows of $A$, and the later one can find them in the L2 cache if it runs soon enough. NVIDIA's CUTLASS library [can launch blocks in small squares](https://github.com/NVIDIA/cutlass/blob/main/media/docs/cpp/efficient_gemm.md#threadblock-rasterization) of the output to make that likely.
 
-Every block still loads its rows and columns from the L2 cache, so that becomes a fifth cost to count. With tiles of 128 × 128, the Tensor Cores at full rate would need 15 TB/s from it, and [ordinary loads get about 9](/ml/gpu-programming/gpu-basics#shorter-waits).
+Every block still loads its rows and columns from the L2 cache, and that traffic is a fifth cost. With tiles of 128 × 128, the Tensor Cores at full rate would need 15 TB/s from it, and [ordinary loads get about 9](/ml/gpu-programming/gpu-basics#memory-latency).
 
-## Joining kernels
+<span id="joining-kernels"></span>
 
-If two operations are kernels of their own, the first writes its result to HBM for the second to read. Joining them saves that round trip and one launch. Which of the two is worth more?
+## Kernel fusion
 
-Here is one layer of the language model Llama 2 7B, writing one token and reading a prompt. Operations in one box share a kernel. Press a + to join two boxes, or a dashed line to split one.
+If two operations are separate kernels, the first writes its result to HBM and the second reads it back. Joining (fusing) them saves that traffic and one launch.
+
+The figure shows one layer of the language model Llama 2 7B, writing one token and reading a prompt. Operations in one box share a kernel. The joins shown at first are common ones. They reduce the calculated time by 4% for one token and 11% for the prompt. Press a + to join two boxes, or a dashed line to split one.
 
 <KernelSeams id="seams" />
 
-What passes between two kernels is a row of numbers per token. For one token that is at most 44 KB, next to 404 MB of weights that have to be read, so joining saves launches and hardly any traffic. To write a token much faster, [[ml/serving-systems/quantization#What it buys a server|store the weights in 8 bits]], or [[ml/serving-systems/batching|read them once for several requests]].
+For one token, at most 44 KB pass between two kernels, compared with 404 MB of weights that are read. Joining therefore saves launches and hardly any traffic. Larger savings come from [[ml/serving-systems/quantization#What it buys a server|storing the weights in 8 bits]] or [[ml/serving-systems/batching|reading them once for several requests]].
 
-For 4,096 tokens, 33 MB or more pass at every seam, and the launches no longer show. The largest gain is <Try on="seams" do="7">around the activation</Try>, SiLU, where the rows are widest. Between <Try on="seams" do="3">attention and its projection</Try> there is none, because both kernels spend longer on arithmetic than on traffic.
+For 4,096 tokens, 33 MB or more pass between neighbouring kernels, and the launches are negligible. The largest gain is <Try on="seams" do="7">around the activation</Try>, SiLU, where the most numbers pass. <Try on="seams" do="3">Joining attention and its projection</Try> saves only the launch, because both spend longer on arithmetic than on traffic.
 
-The usual place for a small operation is the end of the matrix product before it, called its *epilogue*. The product's sums are still in registers there, so an activation costs no traffic at all.
+A small operation is usually joined to the end of the matrix product before it, as its *epilogue*. The sums are still in registers there, so an activation causes no traffic.
 
-Kernels that can't be joined can be recorded once as a CUDA graph and replayed. In NVIDIA's test that cut a launch from 0.9 µs to 0.5.
+Kernels that can't be joined can be recorded once as a CUDA graph and replayed. In NVIDIA's test, a launch then cost 0.5 µs instead of 0.9.
 
-## Divided warps
+<span id="divided-warps"></span>
 
-Harris's other reason, idle threads inside a warp, still holds for longer branches. A branch costs nothing extra if all 32 threads of a warp go the same way. If they part, both paths are issued to the warp, one after the other, with some of its [[hardware/computer-architecture/simd-vectors-gpus-accelerators|lanes]] idle in each.
+## Branch divergence
+
+A branch has no extra cost if all threads of a warp take the same path. If they diverge, both paths are issued to the warp in turn, with some of its [[hardware/computer-architecture/simd-vectors-gpus-accelerators|lanes]] idle in each. This is Harris's first reason, which still applies to longer branches.
 
 <WarpPaths />
 
-In both cases, half of these 64 threads take each path. Only the second makes every warp go through both. What that costs is instructions, so a kernel that waits for HBM may be no slower.
+Under both conditions, half of these 64 threads take each path, but only the second sends every warp through both. Divergence adds instructions, so a kernel limited by HBM may be no slower.
 
-## Before you believe a timing
+<span id="before-you-believe-a-timing"></span>
 
-1. **Work out the four costs first.** If the kernel beats the longest of them, the timing or the counts are wrong. If it is far slower, you missed a cost, such as having [[ml/gpu-programming/gpu-basics#Which limit comes first|too few warps to keep an SM busy]] while others wait for memory.
-2. **Time on the GPU, after a warm-up.** A launch returns before the kernel has run, so put CUDA events around it. The first calls also load the module, and run before the clocks have risen.
-3. **Empty the L2 cache between runs.** Inputs under 50 MB stay in it, and the kernel then seems to beat HBM. `do_bench` in [[ml/gpu-programming/triton|Triton]] overwrites 256 MiB before every run.
+## Checking a timing
+
+1. **Work out the four costs first.** A time below the longest of them means that the timing or the counts are wrong. A time far above it means that something was missed, such as [[ml/gpu-programming/gpu-basics#Limits on the issue rate|too few warps to keep an SM busy]].
+2. **Time on the GPU, after a warm-up.** A launch returns before the kernel has run, so put CUDA events around it. The first calls also load the compiled code, and run before the clocks have risen.
+3. **Empty the L2 cache between runs.** Inputs under 50 MB stay in it, and the kernel then appears faster than HBM allows. `do_bench` in [[ml/gpu-programming/triton|Triton]] overwrites 256 MiB before every run.
 4. **Report the median and the spread.** `do_bench` returns the mean by default.
-5. **Compare the counts too.** Nsight Compute reports sectors, passes (as *wavefronts*) and instructions. If they differ from yours, the kernel does something you didn't count.
+5. **Compare the counts too.** Nsight Compute reports sectors, passes (as *wavefronts*) and instructions. If they differ from the calculated ones, the kernel does something that wasn't counted.
 
-## Library, template, Triton or CUDA
+<span id="library-template-triton-or-cuda"></span>
 
-Go down a row only when the one above can't express the kernel you need. A matrix product with one small operation at its end stops at CUTLASS.
+## Choosing a library or language
 
-| Use | For | What you decide |
+A lower row is needed only when the rows above can't express the kernel.
+
+| Use | For | What the programmer decides |
 | --- | --- | --- |
 | cuBLAS, CUB, FlashInfer | matrix products; reductions, scans and sorts; [attention](/ml/serving-systems/attention-kernels) over a [KV cache](/ml/serving-systems/memory-management) | the call |
-| CUTLASS, in C++ or its Python language [CuTe DSL](https://github.com/NVIDIA/cutlass/blob/main/README.md) | a matrix product with your own number type, tile or epilogue | from ready-made pieces down to what each warp does |
+| CUTLASS, in C++ or its Python language [CuTe DSL](https://github.com/NVIDIA/cutlass/blob/main/README.md) | a matrix product with a custom number type, tile or epilogue | from ready-made pieces down to what each warp does |
 | [Triton](/ml/gpu-programming/triton) | several operations joined into one kernel | tiles and masks; the compiler places data in shared memory |
 | CUDA, also [from PyTorch](https://github.com/elimelt/web/blob/main/notes/content/ml/gpu-programming/optimizing-gpu-kernels-experiments/add_extension.cu) | anything whose cost depends on banks, barriers or which warp does what | everything |
 
 <details>
 <summary>Hopper's pipeline in hardware</summary>
 
-A matrix product should load its next tile while it computes the current one. Before Hopper, the H100's generation, kernels did both in the same warps. Hopper has units for it, which the [CUTLASS documentation](https://github.com/NVIDIA/cutlass/blob/main/media/docs/cpp/efficient_gemm.md#hopper-warp-specialization) and section 2.2 of [FlashAttention-3](https://arxiv.org/abs/2407.08608) describe:
+A matrix product should load its next tile while it computes the current one. Before Hopper, the H100's generation, the same warps did both. Hopper has separate hardware for loading, which the [CUTLASS documentation](https://github.com/NVIDIA/cutlass/blob/main/media/docs/cpp/efficient_gemm.md#hopper-warp-specialization) and section 2.2 of [FlashAttention-3](https://arxiv.org/abs/2407.08608) describe:
 
-- **The Tensor Memory Accelerator (TMA)** copies tiles between global and shared memory, without tying up the warps that compute.
-- **A barrier per buffer** is updated by the TMA when the data has arrived. A warp that needs the tile waits on that barrier, and the rest of the block goes on.
+- **The Tensor Memory Accelerator (TMA)** copies tiles between global and shared memory, without occupying the warps that compute.
+- **A barrier per buffer** is updated by the TMA when the data has arrived. A warp that needs the tile waits on that barrier, and the rest of the block continues.
 - **`wgmma`** is the matrix instruction of a *warpgroup*, four warps together. It runs asynchronously and takes its inputs straight from shared memory.
-- **Warps get roles.** Producer warps only start copies, and consumer warps only compute. With two consumer groups, one can run its epilogue while the other keeps the Tensor Cores busy.
+- **Warps are specialized.** Producer warps only start copies, and consumer warps only compute. With two consumer groups, one can run its epilogue while the other keeps the Tensor Cores busy.
 
 </details>
 
 <details>
 <summary>How the counts were made</summary>
 
-No kernel was run, and the PyTorch example was only compiled. The times are floors: counts divided by the rates in the table above, at 1.98 GHz, the clock that gives an H100 its [67 TFLOP/s](https://www.nvidia.com/en-us/data-center/h100/) in FP32. Its 989 TFLOP/s in BF16 go with a lower clock, 1.83 GHz. The cost of a launch was [measured on an older GPU](https://developer.nvidia.com/blog/cuda-graphs/), a V100. Kernels that run for less time than a launch takes leave the GPU waiting for the CPU, and cost more.
+No kernel was run. The times are lower bounds: counts divided by the rates in the table above, at 1.98 GHz, the clock that gives an H100 its [67 TFLOP/s](https://www.nvidia.com/en-us/data-center/h100/) in FP32. Its 989 TFLOP/s in BF16 go with a lower clock, 1.83 GHz.
+
+**The cost of a launch** was [measured on an older GPU](https://developer.nvidia.com/blog/cuda-graphs/), a V100.
 
 **Traffic and passes** follow the rules in NVIDIA's [programming guide](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html), applied to every warp instruction. For matrix products, a pass is 128 bytes that a matrix instruction reads from shared memory, and copies into shared memory are left out.
 
-**Instructions** of the transposes, reductions, add and norm were counted in the machine code that nvcc 13.5.79 makes for `sm_90`, one path per warp. For the product and the layer, only the arithmetic counts, at the Tensor Cores' full rate. If integer arithmetic could use only two of the four slots a clock, the first reduction would need 36 µs and not 28, and no longest cost in the figure would change. Both loops make 69 passes in a block of 128 threads. With the block size fixed, the compiler merges two loads of the second into one, which leaves 65.
+**Instructions** of the transposes, reductions, add and norm were counted in the machine code that nvcc 13.5.79 makes for `sm_90`, one path per warp. For the product and the layer, only the arithmetic counts, at the Tensor Cores' full rate. If integer arithmetic ran at half the rate, the first reduction would need 36 µs instead of 28, but the same cost would still be the longest in each case.
 
-**The reduction** is the whole tree: four launches, or two when each thread first adds 32. **The layer** is Llama 2 7B in BF16. A joined kernel moves each tensor once and takes the longer of its arithmetic and its traffic. At 0.55 of the Tensor Cores' peak, nearer to what real kernels reach, the usual joins save 6% of reading the prompt, not 11%.
+**The reduction** is the whole tree: four launches, or two when each thread first adds 32.
+
+**The layer** is Llama 2 7B in BF16. A joined kernel moves each tensor once and takes the longer of its arithmetic and its traffic. At 0.55 of the Tensor Cores' peak, nearer to what real kernels reach, the common joins save 6% of reading the prompt instead of 11%.
 
 [Scripts, kernels and results](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/optimizing-gpu-kernels-experiments)
 
