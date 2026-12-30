@@ -15,6 +15,8 @@ export const percent = (p: number): string => {
   const x = p * 100;
   return `${Number(x < 0.995 ? x.toFixed(2) : x < 9.95 ? x.toFixed(1) : x.toFixed(0))}%`;
 };
+/** One more digit where the product is shown, so that it can be checked by hand. */
+const finer = (p: number): string => (p < 0.0995 ? `${Number((p * 100).toFixed(2))}%` : `${(p * 100).toFixed(1)}%`);
 const cents = (x: number): string => `$${x < 0.0995 ? x.toFixed(3) : x.toFixed(2)}`;
 const factor = (x: number): string => `${Number(x.toFixed(x < 9.95 ? 1 : 0))}`;
 export const kept = (n: number): string => (n === 1 ? "all" : `1 in ${count(n)}`);
@@ -36,7 +38,7 @@ export function lanesHtml(o: Outcome, fix: Fix, keep: number): string {
     const apart = at(model) - at(used) > 22;
     const verdict = won ? `<b class="${right ? "ta-good" : "ta-bad"}">${right ? "wins" : "wins, wrongly"}</b>` : "";
     return `<div class="ta-lane${won ? " ta-won" : ""}">
-<p class="ta-head"><span><b>${ad.name}</b>, bids $${ad.bid} a click</span><span class="ta-sum">$${ad.bid} × ${percent(used)} = ${cents(o.score[i])} ${verdict}</span></p>
+<p class="ta-head"><span><b>${ad.name}</b>, bids $${ad.bid} a click</span><span class="ta-sum">$${ad.bid} × ${finer(used)} = ${cents(o.score[i])} ${verdict}</span></p>
 <div class="ta-track" role="img" aria-label="${ad.name}: true click rate ${percent(rate)}, the model says ${percent(model)}, the auction is given ${percent(used)}">
 <i class="ta-line"></i>${TICKS.map((t) => `<i class="ta-tick" style="${left(t)}"></i>`).join("")}
 <i class="ta-step" style="${between(rate, model)}"></i>${far ? `<span class="ta-by" style="left:${((at(rate) + at(model)) / 2).toFixed(2)}%">rate × ${factor(model / rate)}</span>` : ""}${roomy ? `<span class="ta-by ta-odds" style="left:${((at(rate) + at(model)) / 2).toFixed(2)}%">odds × ${count(keep)}</span>` : ""}
@@ -70,8 +72,9 @@ export function render(): string {
   return `<div class="ta-controls">
 <label class="ta-slider"><span>Non-clicks kept for training <output name="kept">${kept(keep)}</output></span><input type="range" name="keep" min="0" max="${KEEP.length - 1}" step="1" value="${START}" aria-label="Non-clicks kept for training" aria-valuetext="${kept(keep)}" disabled></label>
 <fieldset class="ta-fix"><legend>Before the auction</legend>${radios}</fieldset></div>
-<p class="ta-key"><span><i class="ta-true"></i>true click rate</span> <span><i class="ta-used"></i>what the auction is given</span> <span><i class="ta-model"></i>what the model said</span></p>
+<p class="ta-key"><span><i class="ta-true"></i>true rate</span> <span><i class="ta-used"></i>given to the auction</span> <span data-part="was" hidden><i class="ta-model"></i>model’s own</span></p>
 <div data-part="lanes" aria-live="off">${lanesHtml(o, "none", keep)}</div>
 <div class="ta-axis" aria-hidden="true">${axisHtml()}</div>
+<p class="ta-scale">Click rate, spaced by its odds: clicks per non-click</p>
 <dl class="ta-metrics" data-part="metrics">${metricsHtml(o)}</dl>`;
 }

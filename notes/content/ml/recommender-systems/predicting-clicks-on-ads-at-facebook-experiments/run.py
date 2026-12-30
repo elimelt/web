@@ -27,9 +27,24 @@ def folds(d, seed):
 def summary(y, p):
     return {"ne": float(ne(y, p)), "cal": float(calibration(y, p)), "auc": float(roc_auc_score(y, p))}
 
+def rowloss(y, p):
+    return -(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+def paired(y, preds, a, b, draws=1000):
+    """Is a really ahead of b? Impressions drawn again with replacement; per draw the mean over the splits."""
+    b_rate = y.mean(); h = rowloss(y, b_rate).mean()
+    diff = np.mean([rowloss(y, p[a]) - rowloss(y, p[b]) for p in preds], 0) / h
+    rng = np.random.default_rng(0); nes, aucs = [], []
+    for _ in range(draws):
+        i = rng.integers(len(y), size=len(y))
+        nes.append(diff[i].mean())
+        aucs.append(np.mean([roc_auc_score(y[i], p[a][i]) - roc_auc_score(y[i], p[b][i]) for p in preds]))
+    return {k: {"mean": float(np.mean(v)), "low": float(np.quantile(v, 0.025)), "high": float(np.quantile(v, 0.975))}
+            for k, v in (("ne", nes), ("auc", aucs))}
+
 def e_models(d):
     cats, nums = GROUPS["all"]
-    y = d.click.to_numpy(); rows = []
+    y = d.click.to_numpy(); rows = []; preds = []
     for seed in SEEDS:
         pred = {k: np.zeros(len(d)) for k in ["lr", "trees", "hybrid_same", "hybrid_split"]}
         for f, (tri, tei) in enumerate(folds(d, seed)):
@@ -47,8 +62,10 @@ def e_models(d):
             LB, Lte2 = leaf_onehot(m2, tree_input(B, cats, nums, ct2), tree_input(te, cats, nums, ct2))
             pred["hybrid_split"][tei] = fit_lr(LB, B.click, C_HYB_SPLIT).predict_proba(Lte2)[:, 1]
         row = {"seed": seed, **{k: summary(y, v) for k, v in pred.items()}}
-        print(json.dumps(row), flush=True); rows.append(row)
-    return {"config": {"C_lr": C_LR, "C_hybrid_same": C_HYB_SAME, "C_hybrid_split": C_HYB_SPLIT, "n_trees": N_TREES}, "rows": rows}
+        print(json.dumps(row), flush=True); rows.append(row); preds.append(pred)
+    gaps = {f"{a} minus lr": paired(y, preds, a, "lr") for a in ("hybrid_split", "trees", "hybrid_same")}
+    print(json.dumps(gaps, indent=1))
+    return {"config": {"C_lr": C_LR, "C_hybrid_same": C_HYB_SAME, "C_hybrid_split": C_HYB_SPLIT, "n_trees": N_TREES}, "rows": rows, "gaps": gaps}
 
 def e_groups(d):
     y = d.click.to_numpy(); rows = []

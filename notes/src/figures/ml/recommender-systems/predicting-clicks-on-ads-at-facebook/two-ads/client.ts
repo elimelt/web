@@ -18,6 +18,7 @@ define("click-two-ads", (root) => {
     part<HTMLOutputElement>(root, "kept").value = kept(keep);
     slider.setAttribute("aria-valuetext", `${kept(keep)}, ${["sofa", "mug"][o.winner]} wins`);
     for (const f of FIXES) part(root, `label-${f}`).textContent = fixLabel(f, keep, o);
+    part(root, "was").hidden = fix === "none";
     part(root, "lanes").innerHTML = lanesHtml(o, fix, keep);
     part(root, "metrics").innerHTML = metricsHtml(o);
   });

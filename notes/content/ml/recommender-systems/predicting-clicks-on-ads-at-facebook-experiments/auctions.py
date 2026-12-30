@@ -1,40 +1,82 @@
 """How often does an uncorrected click model pick another ad?
 
-    python auctions.py   # reads results/figure-hist.json, writes results/auctions.json
+    python auctions.py   # writes results/auctions.json
 
-A simulation. Each auction draws ten of the 60,000 recorded predictions at
-random and gives each a made-up bid, log-normal around 1. The corrected
-prediction stands for the true rate, so this isolates the effect of leaving
-the correction out. 20,000 auctions for each of the five recorded runs.
+A simulation on the Open Bandit sample. Each auction takes one recorded
+impression and lets ten different items of its campaign compete for it: same
+user, same position, same time, only the item's own features change. Each item
+gets a made-up bid, log-normal around 1. The model is run.py's linear model,
+trained on the other folds with one non-click in forty kept. Its corrected
+prediction stands for the true rate, so this isolates the effect of leaving the
+correction out. For comparison, "strangers" lets ten random impressions compete
+instead, which mixes ten users in one auction and
+makes mistakes look more frequent.
 """
-import json, os, numpy as np
+import json, os
+import numpy as np, pandas as pd
+from common import DATA, GROUPS, load, recalibrate
+from models import fit_lr, raw_design
+from run import C_LR, OUT, SEEDS, downsample, folds
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
-ADS, AUCTIONS = 10, 20_000
+ADS, PER_FOLD, KEEP, SPREADS = 10, 4_000, 1 / 40, (0.5, 1.0)
+ITEM = ["i0", "i1", "i2", "i3"]
 
-def one(h, bin_width, spread):
-    rng = np.random.default_rng(h["seed"])
-    n = np.array(h["n"])
-    logit = (h["lo"] + np.arange(len(n)) + 0.5) * bin_width
-    z = rng.choice(logit, size=(AUCTIONS, ADS), p=n / n.sum())
-    bid = np.exp(rng.normal(0, spread, z.shape))
-    p = 1 / (1 + np.exp(-z))
-    q = 1 / (1 + np.exp(-(z + np.log(h["w"]))))
+
+def affinities():
+    """Past clicks of each impression's user on each item, in load()'s order."""
+    out = []
+    for pol in ("random", "bts"):
+        for c in ("all", "men", "women"):
+            d = pd.read_csv(os.path.join(DATA, f"{pol}_{c}_{c}.csv"), index_col=0)
+            cols = sorted((k for k in d if k.startswith("user-item_affinity_")), key=lambda k: int(k.rsplit("_", 1)[1]))
+            out += list(d[cols].to_numpy())
+    return out
+
+
+def compete(d, rows, aff, items, rng):
+    """Ten rows per auction: the same impression with ten different items."""
+    out = d.iloc[np.repeat(rows, ADS)].reset_index(drop=True)
+    pick = np.concatenate([rng.choice(len(aff[r]), ADS, replace=False) for r in rows])
+    out["item"] = out.campaign + "_" + pick.astype(str)
+    out[ITEM] = items.loc[out.item, ITEM].to_numpy()
+    out["aff_item"] = [aff[r][k] for r, k in zip(np.repeat(rows, ADS), pick)]
+    out["i0"] = out["i0"].astype(float)
+    return out
+
+
+def outcome(p, spread, rng):
+    p = p.reshape(-1, ADS)
+    q, bid = recalibrate(p, KEEP), np.exp(rng.normal(0, spread, p.shape))
     seen, true = (bid * p).argmax(1), (bid * q).argmax(1)
-    got = np.take_along_axis(bid * q, seen[:, None], 1)[:, 0]
-    best = np.take_along_axis(bid * q, true[:, None], 1)[:, 0]
+    at = np.arange(len(p))
+    got, best = (bid * q)[at, seen], (bid * q)[at, true]
     wrong = seen != true
-    typical = np.median(1 - got[wrong] / best[wrong]) if wrong.any() else 0
-    return wrong.mean(), 1 - got.sum() / best.sum(), typical
+    return {"other_winner": wrong.mean(), "value_lost": 1 - got.sum() / best.sum(),
+            "typical_loss_when_wrong": np.median(1 - got[wrong] / best[wrong])}
+
 
 if __name__ == "__main__":
-    d = json.load(open(os.path.join(OUT, "figure-hist.json")))
-    rows = []
-    for spread in (0.5, 1.0):
-        for w in d["rates"]:
-            r = np.array([one(h, d["bin"], spread) for h in d["hist"] if h["w"] == w])
-            rows.append({"spread": spread, "w": w, "other_winner": r[:, 0].mean(), "range": r[:, 0].round(4).tolist(),
-                         "value_lost": r[:, 1].mean(), "typical_loss_when_wrong": r[:, 2].mean()})
-            print({k: v if isinstance(v, list) else round(float(v), 4) for k, v in rows[-1].items()})
-    with open(os.path.join(OUT, "auctions.json"), "w") as f:
-        json.dump({"ads": ADS, "auctions_per_seed": AUCTIONS, "rows": rows}, f, indent=1)
+    d, aff = load(), affinities()
+    items = d.drop_duplicates("item").set_index("item")
+    y, (cats, nums), rows = d.click.to_numpy(), GROUPS["all"], []
+    for seed in SEEDS:
+        preds = {"same": [], "strangers": []}
+        for f, (tri, tei) in enumerate(folds(d, seed)):
+            tr = downsample(d.iloc[tri], KEEP, np.random.default_rng(10_000 * seed + 100 * f + 7))
+            rng = np.random.default_rng([seed, f])
+            sets = {"same": compete(d, rng.choice(tei, PER_FOLD, replace=False), aff, items, rng),
+                    "strangers": d.iloc[rng.choice(tei, PER_FOLD * ADS)]}
+            for name, te in sets.items():
+                Xtr, Xte = raw_design(tr, te, cats, nums)
+                preds[name].append(fit_lr(Xtr, tr.click, C_LR).predict_proba(Xte)[:, 1])
+        for name, p in preds.items():
+            p = np.concatenate(p)
+            for s in SPREADS:
+                r = {k: float(v) for k, v in outcome(p, s, np.random.default_rng([seed, 99])).items()}
+                rows.append({"seed": seed, "ads": name, "spread": s, **r})
+                print(rows[-1], flush=True)
+    t = pd.DataFrame(rows)
+    mean = t.groupby(["ads", "spread"]).mean().drop(columns="seed").reset_index().to_dict("records")
+    print(pd.DataFrame(mean))
+    with open(os.path.join(OUT, "auctions.json"), "w") as fh:
+        json.dump({"ads": ADS, "auctions_per_seed": 5 * PER_FOLD, "keep": KEEP, "mean": mean, "rows": rows}, fh, indent=1)
