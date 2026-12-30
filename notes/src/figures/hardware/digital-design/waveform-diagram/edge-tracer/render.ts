@@ -31,12 +31,12 @@ export function press(state: State, e: Edge): State {
   return r ? { ...state, [r]: e, now: e } : { ...state, now: e };
 }
 
-export const START: State = { upper: find("V@14")!, lower: null, now: find("V@14")! };
+export const START: State = { upper: find("V@14")!, lower: find("V@15")!, now: find("V@14")! };
 
 const verb = (e: Edge) => (e.to ? "rises" : "falls");
 export function said({ now }: State): string {
   const steps = trace(now);
-  if (steps.length === 1) return "SEL falls at 10. No gate drives SEL: the test bench does.";
+  if (steps.length === 1) return "SEL falls at 10. The test bench drives SEL.";
   const n = steps.length - 1;
   return `${steps.map((e) => `<span>${NAMES[e.sig]} ${verb(e)} at ${e.t}</span>`).join(" ← ")}. <b>${n} gate${n > 1 ? "s" : ""}.</b>`;
 }

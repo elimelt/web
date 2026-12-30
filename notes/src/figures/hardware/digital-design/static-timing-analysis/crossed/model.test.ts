@@ -39,6 +39,6 @@ test("the route opens once s is more than 3 ns late, and then s's own route ends
     assert.equal(outcome(l, true).t > 5, l > 0);
     for (const d of [false, true]) assert.doesNotMatch(drawing(l, d) + readout(l, d), /NaN|undefined/);
   }
-  assert.match(render(), /y moved at 8, by the crossed-out route from a/);
+  assert.match(render(), /y moves at 8 ns, by the excluded path from a.*The report says 5, which is too early/);
   assert.deepEqual(carriedBy(change({ a: 0, b: 0, s: 0 }, { a: 1, b: 0, s: 0 })), []);
 });

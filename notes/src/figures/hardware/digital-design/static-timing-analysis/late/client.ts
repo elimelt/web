@@ -2,8 +2,8 @@
 // edge of y that follows stays on the axis.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { CHANGES, INPUTS, key, type Bit, type Input, type Inputs } from "./model.ts";
-import { opening, readout, svg } from "./render.ts";
+import { key, type Bit, type Input, type Inputs } from "./model.ts";
+import { everything, opening, readout, svg } from "./render.ts";
 
 define("sta-late", (root) => {
   const drawing = part(root, "drawing");
@@ -16,13 +16,11 @@ define("sta-late", (root) => {
     drawing.innerHTML = svg(view, true);
     drawing.classList.toggle("sl-moving", moving);
     part(root, "readout").innerHTML = readout(view);
-    all.disabled = view.tried.size === CHANGES.length;
+    all.disabled = view.all;
     if (back) drawing.querySelector<SVGGElement>(`[data-input="${back}"]`)?.focus();
   };
   const go = (from: Inputs, to: Inputs) => {
-    const tried = new Set(view.tried);
-    tried.add(key(from) + key(to));
-    view = { last: { from, to }, tried, all: false };
+    view = { last: { from, to }, tried: new Set([key(from) + key(to)]), all: false };
     draw(true);
   };
   const flip = (i: Input) => go(view.last.to, { ...view.last.to, [i]: (1 - view.last.to[i]) as Bit });
@@ -38,16 +36,16 @@ define("sta-late", (root) => {
     event.preventDefault();
     flip(i);
   });
-  const tryAll = () => {
-    view = { last: view.last, tried: new Set(CHANGES.map((c) => key(c.from) + key(c.to))), all: true };
+  const showAll = () => {
+    view = everything(view.last);
     draw(false);
   };
-  all.addEventListener("click", tryAll);
+  all.addEventListener("click", showAll);
   enable(root);
   draw(false);
 
   return {
     /** "all": every change. */
-    apply: tryAll,
+    apply: showAll,
   };
 });
