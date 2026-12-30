@@ -9,223 +9,183 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "How Kubernetes controllers are built from client-go informers, a workqueue and reconcile functions, and how they deal with conflicts, garbage collection, finalizers and leader election, with coalescing, latency, conflict, cascading-deletion and failover times measured on Kubernetes v1.38.0."
+description: "A controller in eight lines that starts fifteen pods on its way to five, and how to repair it. The code runs in the page against a simulated cluster, with six tests to pass."
 authors:
   - elimelt
   - claude-opus-5-5
 sources:
-  - title: "Kubernetes documentation, Controllers"
-    url: https://kubernetes.io/docs/concepts/architecture/controller/
+  - title: "Kubernetes contributor guide, Writing Controllers"
+    url: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md
     type: documentation
-  - title: "Kubernetes documentation, Garbage Collection"
-    url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
+  - title: "Kubernetes source, ReplicaSet controller (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/replicaset/replica_set.go
+    type: source
+  - title: "Kubernetes source, Deployment controller, sync.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/sync.go
+    type: source
+  - title: "Kubernetes source, expectations in controller_utils.go (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/controller_utils.go
+    type: source
+  - title: "KEP-5647, Stale controller handling"
+    url: https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/5647-stale-controller-handling
     type: documentation
+  - title: "client-go source, util/workqueue (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/tree/v1.38.0/staging/src/k8s.io/client-go/util/workqueue
+    type: source
   - title: "Kubernetes documentation, Finalizers"
     url: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
     type: documentation
-  - title: "Kubernetes documentation, Leases"
-    url: https://kubernetes.io/docs/concepts/architecture/leases/
+  - title: "Kubernetes source, service controller (v1.38.0)"
+    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/cloud-provider/controllers/service/controller.go
+    type: source
+  - title: "Kubernetes documentation, Garbage Collection"
+    url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
     type: documentation
-  - title: "client-go source, util/workqueue (v1.38.0 staging, k8s.io/client-go v0.38.0)"
-    url: https://github.com/kubernetes/kubernetes/tree/v1.38.0/staging/src/k8s.io/client-go/util/workqueue
-    type: source
-  - title: "client-go source, tools/cache/reflector.go (v1.38.0)"
-    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/cache/reflector.go
-    type: source
-  - title: "client-go source, tools/cache/the_real_fifo.go and controller.go (v1.38.0)"
-    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/cache/the_real_fifo.go
-    type: source
-  - title: "client-go source, tools/cache/shared_informer.go (v1.38.0)"
-    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/cache/shared_informer.go
-    type: source
   - title: "client-go source, tools/leaderelection/leaderelection.go (v1.38.0)"
     url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/leaderelection/leaderelection.go
     type: source
-  - title: "Kubernetes source, pkg/controller/garbagecollector (v1.38.0)"
-    url: https://github.com/kubernetes/kubernetes/tree/v1.38.0/pkg/controller/garbagecollector
-    type: source
-  - title: "Kubernetes source, cmd/kube-controller-manager/app/core.go (v1.38.0)"
-    url: https://github.com/kubernetes/kubernetes/blob/v1.38.0/cmd/kube-controller-manager/app/core.go
-    type: source
-  - title: "KEP-3157, Allow informers for getting a stream of data instead of chunking"
-    url: https://www.kubernetes.dev/resources/keps/3157/
-    type: documentation
-  - title: "KEP-5647, Stale controller handling"
-    url: https://kep.k8s.io/5647
-    type: documentation
-  - title: "KEP-6361, Leader election recovery"
-    url: https://www.kubernetes.dev/resources/keps/6361/
-    type: documentation
-  - title: "Kubernetes v1.38 release announcement"
-    url: https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
-    type: article
-  - title: "KubeVirt user guide, Architecture"
-    url: https://kubevirt.io/user-guide/architecture/architecture/
-    type: documentation
 ---
 
-A ReplicaSet controller that creates five pods, and runs again before its pod informer has observed them, would create five more. Controllers read the cluster from local caches, and a cache can lag behind the controller's own writes. kube-controller-manager's ReplicaSet controller keeps extra bookkeeping to prevent the duplicate ([[#Writing a reconcile function]]).
+Here is a controller in eight lines. Its job is to keep five pods running, and on its way there it starts fifteen.
 
-The caches come from client-go, the Go library on which kube-controller-manager and controller-runtime are built. An **informer** maintains a local cache of one resource from a list followed by a watch, fed by the watch protocol and watch cache of [[systems/kubernetes/api-server-and-etcd|part 2]]. Its **event handlers** turn each change into a key of the form `namespace/name`, and a **workqueue** holds the keys awaiting processing. **Workers** take a key, read the object from the cache and run a **reconcile** function, which issues the writes that move the object's current state toward the desired state in its specification.
+Almost every controller in Kubernetes has a function like this at its centre. Here the object is called `web`, and it asks for five pods. When it or one of its pods changes, the key `web` goes into a queue, and a worker calls `reconcile` with it. The function looks up what is asked for and what is there, and writes the difference.
 
-A reconcile compares the latest observed state with the desired state, without reference to the event that caused it, so controllers are level-triggered ([[systems/kubernetes/overview|part 1]]). kube-controller-manager runs several dozen such loops in one process, and custom controllers use the same parts.
+The code is JavaScript and runs in your browser, against a simulated cluster. Find out where the other ten pods come from, then change the code until all six tests pass.
 
-## From a watch stream to a cache
+<ControllerRepair id="ctl" />
 
-The **reflector** keeps a local store synchronized with the API server. Until client-go enabled streaming lists by default in v1.35, it began with a paged LIST and then watched from the list's resource version. In v1.38 the streaming list of [KEP-3157](https://www.kubernetes.dev/resources/keps/3157/) is GA and the `WatchListClient` gate is locked on, so the first request is a WATCH with `sendInitialEvents=true` and `resourceVersionMatch=NotOlderThan`. The watch cache answers it with synthetic ADDED events, followed by a bookmark that marks the initial state as complete ([release announcement](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/)). The informers in the experiments issued that request and no LIST ([request log](/systems/kubernetes/controllers-experiments/reflector-request.txt)).
+## Why fifteen
 
-The reflector then watches from the last resource version it has seen. Each watch has a timeout drawn uniformly from 5 to 10 minutes, so that many clients' watches do not expire together, and the reflector re-opens the watch from the same version when it ends ([reflector.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/cache/reflector.go)). If that version has been compacted, the server answers 410 Gone and the reflector starts over. If the retry is refused too, it asks for the most recent state with an empty resource version, a consistent read. Failed watches back off from 800 ms, doubling to 30 s, and each delay is extended at random by up to 100%.
+`cache` is not the cluster. It is the controller's own copy, kept current by a [watch](/systems/kubernetes/api-server-and-etcd) so that looking things up costs no request. News of a write takes a while to reach it, and here that is 50 ms.
 
-A reconcile cannot rely on seeing every version of an object. After a relist the cache holds the new state, objects deleted during the gap arrive as deletions of their last known version, and intermediate versions are never delivered.
+The first run finds no pods and starts five. When the first of them shows up in the cache, the controller runs again, counts one pod, and starts four. Then it counts two and starts three. The sum is 5 + 4 + 3 + 2 + 1.
 
-A FIFO sits between the reflector and the cache. The `DeltaFIFO` of earlier client-go releases accumulated the pending changes per key and popped a key with all of them, so events for different keys could leave out of watch order. Since v1.36 the `InOrderInformers` gate is GA and locked, and shared informers use `RealFIFO`, which delivers notifications in watch order. With `AtomicFIFO` (beta, on by default since v1.36), a relist or resync is one queue entry applied atomically, and the store records the resource version it has caught up to ([controller.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/cache/controller.go), [the_real_fifo.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/cache/the_real_fifo.go)).
+For $n$ pods that makes $n(n+1)/2$: 55 on the way to 10, 210 on the way to 20. That holds when every pod that shows up gets a run of its own. If the last four show up while the second run is still busy, the total is nine.
 
-The store is an **indexer**, a thread-safe map from key to object with secondary indexes (by namespace, or pods by node) that listers query without a request. Its objects are shared by every reader in the process and must be copied before modification.
+The number of pods always ends right, because the extra pods are deleted once the cache shows them. A test that looks a second later finds nothing wrong. And with <Try on="ctl" do="count fresh now">a cache that is up to date</Try>, all six tests pass.
 
-A **shared informer** runs one reflector and one cache per resource per process, and it fans each notification out to every registered handler. Each handler has its own goroutine and an unbounded ring buffer starting at 1024 entries, so a slow handler delays only itself while its buffer grows ([shared_informer.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/cache/shared_informer.go)).
+In a real cluster the delay may be short, but it is never zero. On an idle v1.38 control plane, a program added one to a stored counter 50 times, reading the counter from its cache each time. In each of three rounds the server refused 19 to 27 of its writes, because the cache didn't yet show the program's own last one.
 
-A **resync** replays the cache to the handlers as updates whose old and new objects have the same resource version, without contacting the API server. kube-controller-manager's informers resync at a random period between 12 and 24 hours (`--min-resync-period` 12h). The garbage collector's informers never resync.
+## Repair it
 
-> [!note]- Deep dive: what the informer delivers after a relist
-> With `RealFIFO` and atomic events, the reflector hands the FIFO the complete new list as one `ReplacedAll` entry. Processing it compares the list with the store and replaces the store first, so handlers see the new state. Keys in the store but absent from the list become deletions carrying a `DeletedFinalStateUnknown` wrapper around the last known object. Keys present in both become updates, and new keys become additions; deletions are delivered first. A handler that receives `DeletedFinalStateUnknown` has no record of when the object was deleted or of what its final version contained. The deletion handlers in kube-controller-manager unwrap it and treat the object as gone.
+The deletions read the same old cache, and none of them goes wrong. `slice(want)` always keeps the five oldest pods. A run that hasn't heard that a pod is gone asks to delete that same pod again, and nothing happens. `delete` says *this one*. `create` says *one more*, and saying that twice gives two.
 
-## The workqueue
+Creation can say which one, too. <Try on="ctl" do="names fresh">Give the pods fixed names</Try>, `web-0` to `web-4`, and create the ones that are missing. A run with an old cache asks for `web-1` a second time, and the server refuses because the name is taken. Nothing has to be remembered.
 
-A handler only computes the key of the changed object and adds it to the queue, and a worker later reads the current object from the cache. The queue's semantics come from these structures in [queue.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/queue.go):
+A StatefulSet names its pods like this. A Deployment names each ReplicaSet after a hash of its pod template, and when that name is taken it [checks that the ReplicaSet is its own](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/sync.go#L245-L266) and carries on.
 
-| Structure | Holds | Invariant |
+The other repair is to <Try on="ctl" do="wait fresh">wait</Try>. Every write gets a version number, and the cache knows the newest one it shows. If that is older than the controller's own last write, the run stops. It takes one more line. The notice of that write is still on its way, and it will start another run.
+
+The ReplicaSet controller [has done this since v1.36](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/features/kube_features.go#L2169-L2171).<Side>As a beta feature, on by default, and [not for ReplicaSets alone](https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/5647-stale-controller-handling). A run that comes too early returns an error, so its key is tried again.</Side> An older guard still runs beside it: the controller counts the creations and deletions it has yet to see, and makes no more of them until that count is zero.<Side>These counts are called expectations. If a notice never comes, the controller [stops waiting after five minutes](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/controller_utils.go#L60-L72).</Side>
+
+A name stays taken until the old pod is gone, so a StatefulSet can't replace a pod before it has finished shutting down, which may take 30 seconds. A ReplicaSet starts the replacement at once, at the price of remembering what it wrote.
+
+## What a key leaves out
+
+The queue holds `web` and not what happened to it. That looks wasteful, since the notice knew that 2 had become 5. <Try on="ctl" do="events asleep">Here is a controller that uses what the notice says</Try>. It keeps its own list of pods and never reads the cache. It passes four of the six tests, where the eight lines passed one.
+
+It fails the two in which it goes down. In one of them 2 becomes 5 while it is away, and nobody keeps that notice for it. When it starts again it gets a list of what exists now, with everything reported as new: `replicas: 0 to 5`. It starts five pods beside the two that are there. It stays at seven, because no later notice will say that this is wrong.
+
+A function that compares can miss any number of notices, since the difference is still there when it looks. That is what [level-triggered](/systems/kubernetes/overview) means.
+
+It also means that two notices about one object are worth no more than one. If `web` is already waiting in [the queue](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/queue.go), adding it again does nothing. If a worker is busy with it, it gets one more run afterwards, and never a second run at the same time.
+
+Suppose one object changes 500 times in a second. How often does its controller run? That depends on how long a run takes. These counts come from a real control plane, with the queue of client-go, the library that most controllers are built on:
+
+| One run takes | Runs for 500 changes |
+| --- | --- |
+| 1 ms | 500 |
+| 10 ms | 81 to 96 |
+| 100 ms | 9 to 12 |
+
+The changes came about 2 ms apart, so a run of 1 ms was over before the next one. A longer run finds a single key waiting when it ends, however many changes came in meanwhile. Runs of 100 ms fit ten times into the second, and the last of them always read the last value.
+
+## Failing, and trying again
+
+A run that fails puts its key back in the queue after [5 ms, and twice as long after each further failure](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/default_rate_limiters.go), up to 1,000 seconds. Ethernet spreads out its collisions with [the same doubling](/systems/networks/2-direct-links/multiple-access).
+
+Some failures are gone a moment later. An update based on an old copy is [refused with a 409](/systems/kubernetes/api-server-and-etcd), and by the next try the cache usually has the new one.
+
+In a long outage the pause reaches its limit after 22 minutes of failing. From then on a key is tried every 17 minutes, and an object can stay broken that long after the cause is fixed.
+
+A new notice doesn't wait for the pause. Add an annotation to the object, and its key is queued at once, unless the controller ignores changes outside the spec.
+
+All of a controller's retries also share [a token bucket](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload): 100 right away, then 10 a second. If 1,000 objects fail together, the last of them gets its second try after a minute and a half.
+
+<span id="finalizers"></span>
+
+## Deletion has to be a state too
+
+A controller that looks only at what exists has a problem with things that stop existing. Say it rented a load balancer from a cloud provider for the Service `shop`, and `shop` is deleted while the controller is down. When it starts again, no `shop` is in the list, and nothing says that a load balancer is still running up a bill.
+
+The way out is to leave a mark on the Service beforehand. A **finalizer** is a name in an object's metadata, and as long as there is one, deleting the object only marks it:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+  deletionTimestamp: "2026-12-19T10:04:11Z"
+  finalizers:
+    - service.kubernetes.io/load-balancer-cleanup
+```
+
+Now “being deleted” is something a run can find, however late it comes. The controller gives up the load balancer and takes its line out of `finalizers`, and the server removes the object once that list is empty. The line has to go in [before the load balancer is ordered](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/cloud-provider/controllers/service/controller.go#L405-L409). Otherwise a crash between the two leaves one that nobody knows about.
+
+If that controller is gone for good, the object is never removed, and deleting its namespace hangs in `Terminating`. Taking the line out by hand frees the object and abandons whatever the line was guarding.
+
+What a controller makes inside the cluster rarely needs this. A pod names its ReplicaSet as its owner, and yet another controller, the [garbage collector](https://kubernetes.io/docs/concepts/architecture/garbage-collection/), deletes whatever has lost its last owner.
+
+## A second copy, just in case
+
+A controller that has crashed repairs nothing, so the important ones run as several copies. One of them leads, and the others wait for [its lease](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election) to run out.
+
+By default a leader stops when it hasn't managed to renew for 10 seconds, and another copy takes over after 15. In six tries, with the leader killed or stopped, the handover took 15.8 to 18.6 seconds, because a waiting copy looks at the lease only every 2 to 4.4 seconds.
+
+Two leaders at once are unlikely, but possible. If a leader's machine freezes for 20 seconds, it can wake in the middle of a run and send its next write before it looks at the clock. The API server doesn't check who leads. “Even leader election is imperfect”, says [the guide for people who write controllers](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md).
+
+So take both repairs and run each as two copies at once. Which one still stops at five?
+
+<TwoCopies />
+
+What a controller remembers about its own writes says nothing about anyone else's. A name works for both copies, because it is checked in the one place they share. You can <Try on="ctl" do="two">run your own version in two copies</Try> as well.
+
+This also settles which repair to choose. A ReplicaSet can live with a few pods too many for a moment. A StatefulSet promises at most one `web-0`, and only the server can keep that promise.
+
+<details>
+<summary>How the cache is filled</summary>
+
+The part that keeps the cache is called an informer. In v1.38 it opens one watch and asks for everything that exists first, then stays on for the changes. The watch is closed after 5 to 10 minutes, a random time so that not all clients come back at once, and the informer picks up from the last version it saw. If the server no longer has the changes since then, [the informer starts over](/systems/kubernetes/api-server-and-etcd) with a new list, and whatever happened in between is never reported.
+
+One process keeps one cache per kind of object, however many of its controllers use it. An object read from it must be copied before it is changed.
+
+</details>
+
+<details>
+<summary>Three ways to delete an owner</summary>
+
+| Policy | The owner | What it owned |
 | --- | --- | --- |
-| `queue` | keys in FIFO order | every element is dirty and not processing |
-| `dirty` | keys that need processing | a dirty key is queued or being processed |
-| `processing` | keys a worker holds between `Get` and `Done` | at most one worker per key |
+| Background, the default | gone at once | deleted afterwards |
+| Foreground | stays, with the finalizer `foregroundDeletion`, until the rest is gone | deleted first |
+| Orphan | stays, with the finalizer `orphan`, until the references are removed | kept |
 
-`Add` of a key that is already dirty does nothing, so any number of events for one object between two reconciles collapse into one. `Get` moves the head key from dirty to processing. `Add` of a key that is being processed marks it dirty but keeps it off the queue, so no second worker runs the same key concurrently. `Done` then puts it back on the queue for one more pass. In the figure, the informer's buttons call `Add`, and each worker calls `Get` and then `Done` through Succeed or Fail, on the same algorithm. It opens with worker 1 reconciling `a` after a second event for `a` arrived, so `a` is dirty but not queued, and worker 2's `Get` returns `b`.
+The garbage collector reads each object again before deleting it, and may send 40 requests a second. Deleting a ReplicaSet with 500 pods took 24.3 s in the background and 36.9 s in the foreground, which also reads the owner once per pod.
 
-<WorkqueueStepper />
+</details>
 
-The number of reconciles therefore depends on how long a reconcile takes, not on how many events arrive. One writer issued 500 sequential updates to one ConfigMap while one worker reconciled it with a fixed sleep, and the informer delivered all 500 update events in every run.
+<details>
+<summary>What the simulation leaves out</summary>
 
-| Reconcile duration | Reconciles for 500 updates | Last write to last reconcile finished |
-| --- | --- | --- |
-| 0 | 500 (500 to 500) | before the write returned |
-| 1 ms | 500 (500 to 500) | 1.1 ms |
-| 10 ms | 82 (81 to 96) | 17 ms (15 to 18) |
-| 100 ms | 11 (9 to 12) | 107 ms (105 to 171) |
+A write takes no time. News of it reaches the cache 50 ms later, in order and 1 ms apart, and the controller runs after each piece of news. A deleted pod is gone at once. All objects share one sequence of versions and one cache, where a real controller has a cache per kind and compares each with its last write of that kind. It also remembers those writes for each key, and here there is only `web`.
 
-The writes took 0.80 to 1.08 s, about 2 ms each. A reconcile shorter than that saw every value, and a longer one saw about one value per reconcile duration. Every run ended with a reconcile that read the final value, which is the guarantee a level-triggered controller needs.
+Both repairs also went through 2,000 random histories of scaling, killed pods, repeated notices and restarts, with the cache up to 59 ms behind and writes that took up to 2 ms. They never ran too many pods and always ended with the right number. The eight lines ran too many in 697 of them, though they always ended right. The controller that acts on events ended with the wrong number in 1,295.
 
-On an idle control plane the pipeline adds little latency. Over 500 updates spaced 20 to 40 ms apart, the event reached the handler a median 2.3 to 3.1 ms after the writer sent the request (99th percentile 4.2 to 5.1 ms, three runs), which is the write's own round trip. The median handler ran within 0.02 ms of the writer receiving its response, and in 10% of updates the handler ran more than 0.2 ms before it.
+</details>
 
-With the hop from `Add` to a waiting worker's `Get` at a median 5 to 6 µs, the rest of a controller's latency comes from queueing behind other keys and from the reconcile itself.
+<details>
+<summary>How the rest was measured</summary>
 
-### Retries and rate limiting
+On 21 December 2026, with Kubernetes v1.38.0 and client-go v0.38.0 on a virtual machine with 4 CPUs, without any node, so pods were created but never ran. The 500 changes came from one writer, about 2 ms apart. The counter, the 500 changes and the deletions were each run three times, and the leader was stopped without giving up its lease six times. [Programs and results](https://github.com/elimelt/web/tree/main/notes/content/systems/kubernetes/controllers-experiments)
 
-A failed reconcile calls `AddRateLimited(key)` and `Done(key)`; a successful one calls `Forget(key)` and `Done(key)`. The rate-limited add waits in a **delaying queue**, a min-heap of keys ordered by ready time, before it becomes an ordinary `Add` ([delaying_queue.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/delaying_queue.go)).
-
-`DefaultControllerRateLimiter` returns the larger of a per-key delay and a shared one ([default_rate_limiters.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/util/workqueue/default_rate_limiters.go)). The per-key backoff is $5 \times 2^{n-1}$ ms for the $n$-th consecutive failure, capped at 1000 s from the 19th failure. The shared delay comes from a token bucket of 10 tokens per second with a burst of 100, which applies only to retries. After a mass failure the first 100 requeues pass and each further one waits another 100 ms, so of 130 keys failing at once, the last waits 3 s on its first failure. In the figure, failing the same key repeatedly and pressing Next timer between attempts shows its delay doubling from 5 ms.
-
-When a key is added again, the heap keeps the earliest ready time, and neither `Add` nor `Forget` removes a pending entry. A key that receives an event while backing off is reconciled at once. Its old timer still fires later and causes one more reconcile, as a trace recorded from the real queue shows. In the figure, failing `a`, delivering an event for `a` before its timer is due, reconciling it successfully and then pressing Next timer puts `a` back on the queue for one more reconcile.
-
-When the object is already in its desired state, the extra pass costs only a cache read. Dropping the pending entry on `Forget` would remove it.
-
-## Writing a reconcile function
-
-A key is processed again after resyncs, timers and relists, so a reconcile function has to be **idempotent**. It is also **level-triggered**: it reads the object and its dependencies from the caches, computes what should exist, compares that with what exists and writes the difference. Deleted objects' keys are processed too, which makes **not found** a normal outcome. And the caches it reads may lag its own writes.
-
-kube-controller-manager's ReplicaSet controller handles the lag with per-owner *expectations*, counts of the creations and deletions it is waiting to observe. Since v1.36 it also records the resource version of each of its own writes, and it skips an owner until its informers have caught up to that version. `AtomicFIFO` makes this possible by reporting the store's last synced resource version. The gate is `StaleControllerConsistencyReplicaSet`, with equivalents for StatefulSets, DaemonSets and Jobs, all beta and on by default since v1.36, and for the HPA since v1.37 ([KEP-5647](https://kep.k8s.io/5647)).
-
-Status goes through the `status` subresource, with `status.observedGeneration` set to the `metadata.generation` the controller acted on. A check that needs no event, such as a Deployment's progress deadline, is scheduled with `AddAfter`.
-
-The objects need not describe containers. KubeVirt defines virtual machines as custom resources and runs controllers built the same way. A cluster-wide controller keeps a `VirtualMachineInstance` running for each `VirtualMachine` that should run, as a StatefulSet keeps one pod. A per-node daemon drives the hypervisor in that instance's pod toward the desired state ([KubeVirt architecture](https://kubevirt.io/user-guide/architecture/architecture/)). [[systems/kubernetes/vms-and-sandboxes|Part 8]] and the [[systems/operating-systems/virtualization/index|virtualization series]] describe what runs underneath.
-
-## Conflicts
-
-Every update carries the resource version the writer read, and the API server rejects it with 409 Conflict if the object has changed since ([[systems/kubernetes/api-server-and-etcd|part 2]]). A controller that loses the race reconciles the key again. A read-modify-write outside a workqueue is wrapped in `retry.RetryOnConflict`, whose `DefaultRetry` makes up to 5 attempts 10 ms apart with 10% jitter.
-
-K goroutines each incremented a counter in one ConfigMap 50 times, reading it with a GET or from an informer's cache, with and without retries.
-
-| Writers | Increments | GET, no retry: lost | GET + RetryOnConflict: conflicts | lost | cache + RetryOnConflict: conflicts | lost |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 50 | 0 | 0 | 0 | 22 (19 to 27) | 0 |
-| 2 | 100 | 48 (47 to 50) | 19 (14 to 20) | 1 (0 to 2) | 62 (55 to 66) | 0 (0 to 1) |
-| 4 | 200 | 139 (136 to 144) | 96 (90 to 98) | 4 (4 to 5) | 179 (170 to 203) | 5 (3 to 6) |
-| 8 | 400 | 317 (317 to 319) | 505 (454 to 559) | 47 (31 to 47) | 727 (695 to 748) | 72 (60 to 74) |
-| 16 | 800 | 707 (705 to 709) | 1913 (1871 to 2019) | 227 (223 to 249) | 2081 (2049 to 2115) | 280 (266 to 306) |
-
-Without retries the counter advanced by 50 to 95 whatever the number of writers, since one update per version succeeds. `DefaultRetry` lost little with up to four writers. Its retries are spaced a fixed 10 ms apart, though, so writers that collided once can collide again. With 16 writers, 28 to 31% of the increments exhausted their five attempts.
-
-Reading from an informer's cache added conflicts even for a single writer, 19 to 27 per 50 increments, because the next read often preceded the watch event for the writer's own previous update. A controller absorbs these by returning the error and letting the workqueue retry. A merge patch, or a server-side apply request that sets only the fields a controller owns, carries no resource version and avoids the read entirely.
-
-## Owner references and garbage collection
-
-An object's `metadata.ownerReferences` names the objects it depends on by kind, name and UID. At most one reference has `controller: true`, and `blockOwnerDeletion: true` makes the dependent hold up a foreground deletion of its owner. A namespaced dependent may reference an owner in its own namespace or a cluster-scoped one. A reference into another namespace is treated as absent ([garbage collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)). The ReplicaSet and Deployment controllers set both fields on the objects they create.
-
-The **garbage collector** is itself a controller ([garbagecollector](https://github.com/kubernetes/kubernetes/tree/v1.38.0/pkg/controller/garbagecollector)). It runs a metadata-only informer for every resource that supports list, watch and delete, and feeds their events into one queue. The **graph builder** consumes that queue and maintains an in-memory graph from UID to node, with edges from owners to dependents. An owner not yet observed becomes a *virtual* node that the collector checks against the API server.
-
-When an owner disappears, or a dependent references a missing owner, the affected nodes go on an `attemptToDelete` queue. Owners marked for orphaning go on an `attemptToOrphan` queue. Each queue is drained by 20 workers by default (`--concurrent-gc-syncs`). A worker re-reads the dependent and classifies each owner reference as solid (owner exists), dangling (owner gone) or waiting for dependents. It deletes the dependent only if no solid owner remains. The deletion's `propagationPolicy` selects the behavior:
-
-| Policy | Owner | Dependents |
-| --- | --- | --- |
-| Background (default) | deleted at once | deleted by the collector afterwards |
-| Foreground | gets a `deletionTimestamp` and the `foregroundDeletion` finalizer; deleted when no blocking dependent remains | deleted by the collector first |
-| Orphan | gets the `orphan` finalizer; deleted after the collector strips the owner reference from every dependent | kept |
-
-The figure runs the collector's logic on a Deployment with two ReplicaSets. Deleting any object under a chosen policy lists the requests in the order a single worker would send them, and the tree can be shown as it stood after any request. A finalizer that nothing removes on a pod, or a cleared `blockOwnerDeletion`, shows what a foreground deletion waits for.
-
-<OwnerGcCascade />
-
-Each deletion takes a GET and a DELETE, so the collector's API client is allowed twice the controller manager's `--kube-api-qps` (20 by default), with the same burst of 30 ([core.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/cmd/kube-controller-manager/app/core.go)). A ReplicaSet that owned N pending pods was deleted under each policy, with no node attached, so no containers had to stop.
-
-| Policy | Pods | Owner removed | Last pod deleted or released | Requests per pod | Predicted |
-| --- | --- | --- | --- | --- | --- |
-| Background | 100 | 3 to 5 ms | 4.26 s (4.258 to 4.261) | 2 | 4.25 s |
-| Foreground | 100 | 6.88 s (6.86 to 6.94) | 6.81 s (6.79 to 6.87) | 3 | 6.75 s |
-| Orphan | 100 | 1.81 s (1.81 to 1.88) | 1.81 s (1.81 to 1.88) | 1 | 1.75 s |
-| Background | 500 | 2 to 3 ms | 24.26 s (24.257 to 24.259) | 2 | 24.25 s |
-| Foreground | 500 | 36.94 s (36.93 to 36.94) | 36.89 s (36.89 to 36.89) | 3 | 36.75 s |
-| Orphan | 500 | 11.92 s (11.81 to 12.00) | 11.92 s (11.82 to 12.01) | 1 | 12.25 s |
-
-The prediction is (requests − 30) / 40 s, the time the client's token bucket needs to issue the requests after its burst. The medians are within 4% of it, and the 20 workers never limit the rate.
-
-Background deletion took a GET and a DELETE per pod, with no owner lookups, because the owner's deletion event had put it in the collector's absent-owner cache. Orphaning took one PATCH per pod. Foreground deletion took a third request per pod, a GET of the ReplicaSet (105 ReplicaSet GETs for 100 pods in a run that counted them). The ReplicaSet still exists while it waits, so it cannot be cached as absent, and `isDangling` reads each owner from the API server unless the owner is cached as absent ([garbagecollector.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/garbagecollector/garbagecollector.go)). These owner reads were a third of all requests. Reusing one read per owner during a foreground deletion might cut its duration by about a third; whether a fresh read per dependent is needed for correctness is not established.
-
-At these rates a Deployment with 10,000 pods takes about 8 minutes to collect in the background. Creation is bounded the same way. The ReplicaSet controller's client, at 20 requests per second with a burst of 30, took 23.9 to 24.5 s to create 500 pods.
-
-### Finalizers
-
-A **finalizer** is a string in `metadata.finalizers`. Deleting an object that has finalizers only sets its `deletionTimestamp`. The object stays readable, accepts no new finalizers, and is removed when its list becomes empty ([finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)).
-
-`foregroundDeletion` and `orphan` belong to the garbage collector. `kubernetes.io/pvc-protection` holds a PersistentVolumeClaim while a pod uses it, and cloud controllers hold a Service until its load balancer is deleted. The responsible controller sees the `deletionTimestamp` as an update, performs its cleanup idempotently and removes its finalizer with a patch. If that controller is not running, the object and its namespace stay terminating.
-
-## Leader election
-
-kube-controller-manager runs several replicas for availability, and only one may run controllers. Two ReplicaSet controllers working from different caches would create pods twice. The replicas elect a leader with a `coordination.k8s.io/v1` **Lease** named `kube-controller-manager` in `kube-system`. Its spec holds `holderIdentity`, `leaseDurationSeconds`, `acquireTime`, `renewTime` and `leaseTransitions` ([leases](https://kubernetes.io/docs/concepts/architecture/leases/)).
-
-The leader renews every `--leader-elect-retry-period` (2 s). If it cannot renew within `--leader-elect-renew-deadline` (10 s), it stops leading and exits. A candidate takes over when the record has not changed for `--leader-elect-lease-duration` (15 s), timed on its own clock from when it observed the last change. Clocks therefore need similar rates but no synchronization ([leaderelection.go](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/client-go/tools/leaderelection/leaderelection.go); the argument is the one for [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|leases]]). Each write is conditional on the Lease's resource version, so two candidates cannot both acquire it.
-
-Two candidate processes ran with these defaults. In six runs that either killed the leader or stopped it with SIGTERM without releasing the lease, a new leader took over 15.8 to 18.6 s later. Stopping without releasing is kube-controller-manager's behavior unless the alpha `ControllerManagerReleaseLeaderElectionLockOnExit` gate, added in v1.36, is on. The delay is the 15 s lease plus the wait for the standby's next attempt, which comes every 2 to 4.4 s (the retry period stretched by a jitter factor of up to 1.2).
-
-A leader that released the lease on exit was replaced 0.16 to 1.82 s later, at the standby's next attempt. kube-controller-manager adds the time to build its caches, because a standby starts its informers only after it acquires the lease.
-
-A leader stops at most 12 s after its last successful renewal (one retry period plus the renew deadline). A standby takes over at least 15 s after it observed that renewal. The defaults leave a margin of 3 s against a leader that keeps writing after losing the lease, and nothing fences its writes. A request sent just before the deadline can still be in flight when the successor starts, the stalled-leaseholder case that [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|fencing tokens]] address in other systems.
-
-`LeaderElectionRecovery` (alpha in v1.38, [KEP-6361](https://www.kubernetes.dev/resources/keps/6361/)) replaces exiting with a *write gate*. The controllers' clients go through a transport wrapper that is open only while the replica leads. When renewal fails, the gate closes. GET, HEAD, OPTIONS and TRACE still pass, other requests fail with `ErrWriteGateClosed`, and writes in flight are cancelled.
-
-The process keeps its informers and workqueues and keeps trying to renew the lease it held. If it succeeds, the gate reopens and reconciliation resumes on warm caches. It never re-acquires a lease another candidate has taken, and `--leader-elect-recovery-deadline` bounds how long it tries before exiting. The workqueue's new `Pausable` interface, which blocks `Get` without dropping keys, lets a controller stop reconciling while the gate is closed.
-
-> [!note]- How this was measured
-> Machine: a 4-vCPU Firecracker virtual machine (Intel Xeon at 2.1 GHz, Linux 6.18.44), shared with other experiments; every timed batch held an exclusive lock that the other experiments also take. A private control plane ran on the same machine: etcd 3.7.3, kube-apiserver, kube-controller-manager and kube-scheduler v1.38.0 (official release binaries), with kube-controller-manager at its defaults except `--leader-elect=false` and no node attached, so pods stayed Pending and were deleted without a grace period. Client programs used k8s.io/client-go v0.38.0 with the client-side rate limit raised to 2000 QPS so that the server set the pace.
->
-> Coalescing: one shared informer on one ConfigMap, a rate-limited workqueue with `DefaultControllerRateLimiter`, one worker that sleeps for the given time; 500 sequential `Update` calls from one writer; reconciles counted until the worker read the final value and the queue had been idle for 1 s. Latency: 500 updates spaced 20 to 40 ms apart (seeded); timestamps before the `Update` call, at its return, at the handler, and when a worker first read that value. Conflicts: K goroutines, 50 increments each, GET (or a read from an informer's cache) then `Update`; `naive` drops an increment on 409, `retry` and `cache` use `retry.RetryOnConflict(retry.DefaultRetry, ...)`. Garbage collection: a ReplicaSet of N pods, created and left 2 s to settle, then deleted with the given policy; the times are when a pod informer and a ReplicaSet informer in the same program observed the deletions; request counts are differences of `apiserver_request_total` for pods, and for ReplicaSets in one further run per policy (`gc-requests.jsonl`). Leader election: two candidate processes with the kube-controller-manager defaults (15 s, 10 s, 2 s); the leader was stopped 7.3 s after the standby started. Three runs of everything; tables give the median and the range. Not measured: `DefaultBackoff` (factor 5, four steps), which might trade fewer exhausted retries for longer waits than `DefaultRetry`, and how often a backed-off key's extra reconcile occurs in kube-controller-manager under real failure patterns.
->
-> ```sh
-> cd controllers-experiments
-> go build -o ctlexp .          # Go 1.27, modules from proxy.golang.org
-> /opt/k8s/cluster/start-cp.sh 3 full
-> ./run.sh gc; ./run.sh coalesce; ./run.sh latency; ./run.sh conflict; ./run.sh lead; ./run.sh gc-requests
-> ./ctlexp wqtrace wq-scripts.json > trace.json   # the figure's fixture
-> ```
->
-> The figure's test replays every preset, plus one script that exercises the delaying queue's heap, against `trace.json`, which `wqtrace.go` records from client-go's own rate-limited queue on a fake clock: queue order, dirty and processing sets, the item each `Get` returned, each rate-limited delay and `NumRequeues`, at all 76 steps.
->
-> Files: [main.go](/systems/kubernetes/controllers-experiments/main.go), [controller.go](/systems/kubernetes/controllers-experiments/controller.go), [conflict.go](/systems/kubernetes/controllers-experiments/conflict.go), [gc.go](/systems/kubernetes/controllers-experiments/gc.go), [lecand.go](/systems/kubernetes/controllers-experiments/lecand.go), [lead.py](/systems/kubernetes/controllers-experiments/lead.py), [wqtrace.go](/systems/kubernetes/controllers-experiments/wqtrace.go), [wq-scripts.json](/systems/kubernetes/controllers-experiments/wq-scripts.json), [run.sh](/systems/kubernetes/controllers-experiments/run.sh), and the raw results [coalesce.jsonl](/systems/kubernetes/controllers-experiments/coalesce.jsonl), [latency.jsonl](/systems/kubernetes/controllers-experiments/latency.jsonl), [conflict.jsonl](/systems/kubernetes/controllers-experiments/conflict.jsonl), [gc.jsonl](/systems/kubernetes/controllers-experiments/gc.jsonl), [lead.jsonl](/systems/kubernetes/controllers-experiments/lead.jsonl), [gc-requests.jsonl](/systems/kubernetes/controllers-experiments/gc-requests.jsonl); [README.txt](/systems/kubernetes/controllers-experiments/README.txt) describes the fields.
+</details>

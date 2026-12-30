@@ -2,9 +2,10 @@
 // filled in again when the reader times it on their own device.
 
 import { CACHED, TOKENS } from "./model.ts";
+import recorded from "./recorded.json" with { type: "json" };
 
-/** Medians of 5 runs in the browser that checked this page (headless Chromium on a cloud machine). */
-export const RECORDED = { cold: 310, cached: 23 };
+/** Medians of runs in Node, by time_page_model.ts in the note's experiments. */
+export const RECORDED = { cold: recorded.cold, cached: recorded.cached };
 
 export const ms = (v: number): string => `${v < 10 ? v.toFixed(1) : v.toFixed(0)} ms`;
 export const width = (v: number, longest: number): string => `${((v / longest) * 100).toFixed(1)}%`;
@@ -15,5 +16,5 @@ const row = (what: string, part: "cold" | "cached"): string =>
 export function render(): string {
   return `${row(`nothing stored<b>${TOKENS} tokens to run</b>`, "cold")}
 ${row(`${CACHED} stored<b>${TOKENS - CACHED} to run</b>`, "cached")}
-<p class="cw-foot"><button type="button" name="run" disabled>Time it on this device</button> <span data-part="note" aria-live="polite">Measured in a browser on a cloud machine, with no GPU.</span></p>`;
+<p class="cw-foot"><button type="button" name="run" disabled>Time it on this device</button> <span data-part="note" aria-live="polite">Measured on a cloud machine with no GPU.</span></p>`;
 }

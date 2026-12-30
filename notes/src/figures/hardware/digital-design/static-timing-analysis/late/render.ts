@@ -66,7 +66,7 @@ export function circuit(to: Inputs, edges: Record<Wire, Edge[]>, { live, only = 
   out.push(mux(206, 81, first, 58, 104), mux(398, 59, to.s, 37, 81));
   const y = edges.y;
   out.push(`<path class="sl-wire" d="M438 59H468"/>`);
-  if (y.length) out.push(`<g class="sl-hit" style="--t:${y[0].t}"><path class="sl-wire" d="M438 59H468"/><text class="sl-time" x="455" y="51" text-anchor="middle">at ${ns(y)}</text></g>`);
+  if (y.length) out.push(`<g class="sl-hit" style="--t:${y[0].t}"><path class="sl-wire" d="M438 59H468"/><text class="sl-time" x="462" y="51" text-anchor="middle">at ${ns(y)}</text></g>`);
   out.push(`<text class="sl-value" x="472" y="64">y = ${now.y}</text>`);
   for (const i of INPUTS)
     out.push(

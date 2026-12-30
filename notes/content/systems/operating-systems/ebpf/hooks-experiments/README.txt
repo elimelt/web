@@ -1,3 +1,30 @@
+What a probe does to the code under it, and what it costs
+=========================================================
+
+  add.h              the function under the probe
+  empty.bpf.c        the program that does nothing
+  stack.bpf.c        a program that reads the words below the stack pointer
+  every.c            an empty uprobe on each instruction of add(): bytes, sums, times
+  kinds.c            the same on one instruction of each kind, and the time of CPUID
+  every.jsonl, kinds.jsonl      five runs each, 0.3 s a case, on Linux 6.18.44
+                                (Firecracker VM, 4 vCPU Intel Xeon @ 2.10 GHz)
+  syscalls.jsonl     hookbench.c (below), five runs of 1 s a mode, same machine
+  kernel.c, kernel.bpf.c        empty programs on the kernel's getpid(), run as the
+                                first process of a Linux 7.4 guest by guest.sh
+  getpid.py          writes getpid.h, the list of instructions, from vmlinux
+  guest.config       kernel options, merged into tinyconfig with merge_config.sh
+  guest.jsonl        the guest's output; "ns" and "instructions" are both counts of
+                     instructions there, because its clock advances by one for each
+  figure_data.py     writes the data of the figures
+
+  make LIBBPF=/path/to/usr
+  for r in 1 2 3 4 5; do ./every 0.3; done > every.jsonl
+  for r in 1 2 3 4 5; do ./kinds 0.3; done > kinds.jsonl
+  python3 getpid.py vmlinux > getpid.h && make guest && ./guest.sh bzImage
+
+An earlier set of runs
+======================
+
 Hook cost experiments for the eBPF program types and hooks note.
 
 Machine: Firecracker VM, 4 vCPU Intel Xeon @ 2.30 GHz, Linux 6.18.44, Ubuntu 24.04,
