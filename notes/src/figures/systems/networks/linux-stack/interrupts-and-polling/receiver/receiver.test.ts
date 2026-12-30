@@ -99,13 +99,14 @@ test("a card never interrupts more often than packets come", () => {
 });
 
 test("on a phone, no name lies on a line", () => {
-  // The plot is about 293 by 192 px there, and a name about 6.3 px a letter.
+  // The plot is about 293 by 192 px there.
   const px = (step: number) => (step / STEPS) * 293, py = (n: number) => 192 * (1 - Math.min(n, TOP) / TOP);
+  const WIDE: Record<string, number> = { "one per packet": 85, "off for the kernel": 95, "card waits 50 µs": 94, "off for the program": 108 };
   const MOVE: Record<string, [number, number]> = { above: [0, -19.2], under: [0, 13.2], beside: [-9.6, -6] };
   for (const shown of [["each", "poll", "hold"], ["poll", "ask"]] as Mode[][])
     for (const m of shown) {
       const [, side, left, top, word] = names([m]).match(/iq-(above|under|beside)" style="left:([\d.]+)%;top:([\d.]+)%">([^<]+)/)!;
-      const right = 2.93 * Number(left) + MOVE[side][0], from = right - word.length * 6.3, up = 1.92 * Number(top) + MOVE[side][1];
+      const right = 2.93 * Number(left) + MOVE[side][0], from = right - WIDE[word], up = 1.92 * Number(top) + MOVE[side][1];
       for (const line of shown)
         for (let s = 0; s < STEPS; s++)
           for (let k = 0; k < 1; k += 0.1) {

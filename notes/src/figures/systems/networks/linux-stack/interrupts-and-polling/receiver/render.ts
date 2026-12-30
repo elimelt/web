@@ -95,15 +95,16 @@ export function places(mode: Mode, step: number): string {
   const r = at(mode, step);
   const scale = rateAt(step) / Math.max(r.offered, 1);
   const place = (name: string, size: number, holds: number, lost: number, cost: string) =>
-    `<div class="iq-place${lost ? " iq-full" : ""}"><p class="iq-where">${name}, ${size} places</p><div class="iq-fill"><i class="iq-level" style="width:${f((100 * holds) / size)}%"></i></div><p class="iq-lost">${lost ? `<b class="iq-count">${round(lost * scale)}</b> a second don’t fit, ${cost}` : "every packet finds room"}</p></div>`;
-  return place("the card’s ring", RING, r.ring, r.atCard, "and cost the CPU nothing") + place("the program’s socket", SOCKET, r.socket, r.atSocket, "after the kernel’s work on them");
+    `<div class="iq-place${lost ? " iq-full" : ""}"><p class="iq-where">${name}, ${size} places</p><div class="iq-fill"><i class="iq-level" style="width:${f((100 * holds) / size)}%"></i></div><p class="iq-lost">${lost ? `<b class="iq-count">${round(lost * scale)}</b> a second dropped, ${cost}` : "every packet finds room"}</p></div>`;
+  return place("the card’s ring", RING, r.ring, r.atCard, "before any work") + place("the program’s socket", SOCKET, r.socket, r.atSocket, "after the work");
 }
 /** Three numbers under this rule, beside the same under the rule it changes. */
 export function table(mode: Mode, step: number): string {
   const modes = [mode, BEFORE[mode]].filter((m) => m !== undefined);
   const rate = (r: Result) => {
     const n = (r.interrupts / Math.max(r.offered, 1)) * rateAt(step), each = r.interrupts ? (r.offered - r.atCard) / r.interrupts : 0;
-    return n ? `${round(n)}${each >= 1.05 ? `<small class="iq-each">${each.toFixed(each < 10 ? 1 : 0)} packets each</small>` : ""}` : "none";
+    const found = !n ? "&nbsp;" : each < 1.05 ? "1 packet each" : `${each.toFixed(each < 10 ? 1 : 0)} packets each`;
+    return `${n ? round(n) : "none"}<small class="iq-each">${found}</small>`;
   };
   const wait = (r: Result) => (r.delivered ? (r.wait < 995 ? `${Math.round(r.wait)} µs` : `${(r.wait / 1000).toFixed(1)} ms`) : "–");
   const lines: [string, (r: Result) => string][] = [["interrupts per second", rate], ["median wait of a packet the program gets", wait], ["CPU left idle", (r) => pct(idle(r))]];
@@ -124,10 +125,10 @@ export function render(rules: Mode[], start: string): string {
 <span class="iq-every" aria-hidden="true">every packet</span><span class="iq-real" data-part="real"${dots(mode, STEPS) ? "" : " hidden"}>measured on Linux</span><span class="iq-here" data-part="here" style="left:${f((step / STEPS) * 100)}%;top:${f((y(got(mode, step)) / H) * 100)}%"></span></div>
 <input class="iq-dial" type="range" name="rate" min="0" max="${STEPS}" value="${step}" aria-label="Packets arriving per second" aria-valuetext="${round(rateAt(step))} packets a second" disabled>
 <div class="iq-rates" aria-hidden="true">${rates.map(([s, w]) => `<span class="iq-rate" style="left:${f((s / STEPS) * 100)}%">${w}</span>`).join("")}</div><p class="iq-axis" aria-hidden="true">packets arriving per second</p></div>
-<p class="iq-title">What the CPU does for ${(ROW * ROWS) / 1000} milliseconds, in lines of ${ROW / 1000} ms</p>
+<p class="iq-title">What the CPU does in ${(ROW * ROWS) / 1000}&nbsp;ms, ${ROW / 1000}&nbsp;ms to a line</p>
 <svg class="iq-rows" viewBox="0 0 ${ROW} ${ROWS * 10 - 2}" preserveAspectRatio="none" role="img" aria-label="The CPU's time, by what it does" data-part="rows">${rows(r.spans)}</svg>
 <ul class="iq-shares" data-part="shares">${DOINGS.map(([d, w], i) => `<li class="iq-share iq-of-${d}"><span>${w}</span> <b>${shares(r)[i]}</b></li>`).join("")}</ul>
-<p class="iq-title">Where packets wait, and how full each place is on average</p>
+<p class="iq-title">How full the two queues are, on average</p>
 <div class="iq-places" data-part="places">${places(mode, step)}</div>
 <table class="iq-table" data-part="table">${table(mode, step)}</table>`;
 }
