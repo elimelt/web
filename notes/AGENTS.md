@@ -30,7 +30,7 @@ How to write a note and its figures is in `README.md`, under "Writing a note".
 2. Preserve frontmatter ownership of the page title.
 3. Keep claims either cited, derived in the note, or tied to an explicit
    measurement.
-4. Run `npm run validate:notes`.
+4. Run `npm run validate:notes`, and `npm run prose -- <path>` for the prose.
 5. Run `npm run build` if the change touches rendering, layout, note structure,
    math, or assets.
 
