@@ -73,13 +73,14 @@ function build(): NotesMap {
   const left = Math.min(...bodies.map((b) => b.x)) - pad, top = Math.min(...bodies.map((b) => b.y)) - pad;
   for (const b of bodies) (b.x = Math.round(b.x - left)), (b.y = Math.round(b.y - top));
   const width = Math.max(...bodies.map((b) => b.x)) + pad, height = Math.max(...bodies.map((b) => b.y)) + pad;
+  const called = names.map((f) => NAMES[f] ?? shortName(f));
   const shapes = outlines(bodies, region, names.length, width, height);
 
   return {
     width, height, links,
     places: notes.map((n, i) => ({ url: `/${n.slug}`, title: n.front.title, about: n.front.description, region: region[i], x: bodies[i].x, y: bodies[i].y, r: radius(degree[i]) })),
     regions: names.map((f, r) => ({
-      url: `/${f}`, name: NAMES[f] ?? shortName(f), subject: f.split("/")[0], hue: hue(f), size: members[r].length,
+      url: `/${f}`, name: called.indexOf(called[r]) === called.lastIndexOf(called[r]) ? called[r] : `${called[r]}, ${shortName(`${f.split("/")[0]}/`).toLowerCase()}`, subject: f.split("/")[0], hue: hue(f), size: members[r].length,
       x: Math.round(mean(members[r].map((i) => bodies[i].x))), y: Math.min(...members[r].map((i) => bodies[i].y)), shape: shapes[r],
     })),
   };
