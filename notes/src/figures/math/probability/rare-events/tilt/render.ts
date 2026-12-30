@@ -29,7 +29,7 @@ export function dots(percent: number, list: readonly Estimate[]): string {
 export function power(v: number): string {
   if (v === 0) return "0";
   const [m, e] = v.toExponential(1).split("e-");
-  return `${m} × 10<sup>−${e}</sup>`;
+  return `<span class="rt-power">${m} × 10<sup>−${e}</sup></span>`;
 }
 
 const shape = (values: readonly number[], tallest: number): string => {
@@ -57,8 +57,8 @@ function largest(list: readonly Estimate[]): string {
   const shares = list.filter((e) => e.value > 0).map((e) => e.share);
   if (shares.length === 0) return "No run set off the alarm.";
   const percent = median(shares) * 100;
-  const typical = shares.length < list.length ? "a typical one that isn't 0" : "a typical one";
-  return `The largest of its weights makes up <b>${percent < 1 ? percent.toFixed(1) : percent.toFixed(0)}%</b> of ${typical}.`;
+  const typical = shares.length < list.length ? "In a typical estimate that isn't 0" : "In a typical estimate";
+  return `${typical}, the largest weight makes up <b>${percent < 1 ? percent.toFixed(1) : percent.toFixed(0)}%</b> of the total.`;
 }
 
 export function view(percent: number, list: readonly Estimate[]): View {
@@ -84,7 +84,7 @@ export function render(): string {
   const line = (e: number, kind: string) => `<line class="${kind}" x2="100%" y1="${height(10 ** e).toFixed(2)}%" y2="${height(10 ** e).toFixed(2)}%"/>`;
   const lines = [-8, -10, -12, -14, -16, -18].map((e) => line(e, "rt-line")).join("");
   const groups = RATES.map((p) => `<g data-rate="${p}">${dots(p, estimates(p, START.round))}</g>`).join("");
-  return `<p class="rt-title"><b>Each dot is an estimate from ${RUNS.toLocaleString("en-US")} runs</b>, ${ESTIMATES} at every rate. <span class="rt-key"><i class="rt-dot rt-blue"></i>true value inside its own error bar</span> <span class="rt-key"><i class="rt-dot rt-orange"></i>outside</span></p>
+  return `<p class="rt-title"><b>Each dot is an estimate from ${RUNS.toLocaleString("en-US")} runs</b>, ${ESTIMATES} at every rate. <span class="rt-key"><i class="rt-dot rt-blue"></i>its error bar holds the true value</span> <span class="rt-key"><i class="rt-dot rt-orange"></i>it doesn't</span></p>
 <div class="rt-chart">
 <div class="rt-scale" aria-hidden="true">${scale}<span style="top:96%">0</span></div>
 <div class="rt-plot" role="img" aria-label="Estimates at simulated rates from 5 to 15 percent. They agree with the true value near 10 percent, and are 0 or far too low at both ends.">
