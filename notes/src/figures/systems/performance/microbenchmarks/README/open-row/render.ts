@@ -1,7 +1,7 @@
 // Markup for OpenRow: the bank, its amplifiers, and one bar per load.
 import { CHASE, COLUMNS, ROWS, TIMES, ns, run, type Load } from "./model.ts";
 
-export const START: [number, number][] = [[2, 3], [2, 6]];
+export const START: [number, number][] = [[2, 3], [2, 6], [4, 5]];
 const KEPT = 4;
 const range = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
 const pct = (v: number) => `${+((v / CHASE) * 100).toFixed(2)}%`;
@@ -17,7 +17,7 @@ const bar = (l: Load | undefined, fresh: boolean): string =>
     ? `<li${fresh ? ' class="or-fresh"' : ""}><span class="or-name">row ${l.row}, column ${l.column}</span><span class="or-track">${l.steps
         .map((s) => `<i class="or-${s}" style="width:${pct(TIMES[s])}">${s}</i>`)
         .join("")}<b>${ns(l)} ns</b></span></li>`
-    : `<li class="or-empty" aria-hidden="true"><span class="or-name">tap a cell</span><span class="or-track"></span></li>`;
+    : `<li class="or-empty" aria-hidden="true"><span class="or-name">press a cell</span><span class="or-track"></span></li>`;
 
 export function log(all: Load[]): string {
   const last = all.slice(-KEPT);
@@ -38,6 +38,6 @@ export function render(): string {
   return `<div class="or-two"><div class="or-bank"><div role="grid" aria-label="Cells" data-part="cells">${cells}</div>
 <div class="or-row or-amps"><span class="or-label">amplifiers</span><span class="or-copy" data-part="amps" aria-hidden="true">${amps(last)}</span></div></div>
 <div class="or-log"><ol data-part="log" aria-live="polite">${log(all)}</ol>
-<p class="or-end"><span>each frame is 97.4 ns, one step of the chase</span></p></div></div>
-<p class="or-key">A corner of one bank. Each cell stands for the 64 bytes that one load brings in, and the number in the amplifiers is the row they hold. Times from the <a href="https://www.igorslab.de/wp-content/uploads/2024/05/16gb_ddr5_sdram_dierevd.pdf">data sheet of a DDR5-5600 part</a>.</p>`;
+<p class="or-end"><span>full width: 97.4 ns, one step of the chase</span></p></div></div>
+<p class="or-key">A corner of one bank. Each cell stands for the 64 bytes that one load brings in, and the number in the amplifiers is the open row. Times from the <a href="https://www.igorslab.de/wp-content/uploads/2024/05/16gb_ddr5_sdram_dierevd.pdf">data sheet of a DDR5-5600 part</a>.</p>`;
 }

@@ -15,7 +15,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: "How to count the cache misses one core can wait for at once: walk more and more linked lists together until another one stops being free. Measured on an Emerald Rapids cloud VM with 2 MB and 4 KB pages, with an older run to work out, and a tested loop that walks many lists at a time."
+description: "The number of cache misses one core can have outstanding, measured by walking 1 to 32 linked lists in one loop. Results for an Emerald Rapids VM with 2 MB and 4 KB pages, an estimate from an older run, and a tested loop that interleaves many lists."
 sources:
   - title: Original benchmark measurements by Elijah Melton
     type: experiment
@@ -33,100 +33,108 @@ sources:
     type: source
 ---
 
-Each core keeps a small table of the cache lines it is waiting for, one slot to a line. Your program can't read the table, but it can find out how long it is. Walk one more linked list, then one more, until another list stops being free.
+A core's fill buffers limit how many L1 cache misses it can have outstanding, because each missing line occupies one until it arrives. The number of buffers can be found from timings alone: walk several linked lists in one loop, and add lists until each turn of the loop takes longer.
 
-## One more list for free
+On an Emerald Rapids cloud VM the timings fit 15 or 16 buffers. Intel documents 16 for an earlier version of the same core.
 
-This loop walks four lists at once, a step of each per turn:
+<span id="one-more-list-for-free"></span>
+
+## Overlapping misses from several lists
+
+This loop advances four lists by one node in each turn:
 
 <Listing id="four" file="mlp-experiments/four_lists.c" lines="7-12" name="four_lists.c" />
 
-The nodes lie in random order over 4 GiB, so nearly every load misses the caches and has to go to memory. Here is the table just after the first four loads have been sent.
+The nodes lie in random order over 4 GiB, so nearly every load misses the caches and goes to memory. The four loads of a turn don't depend on each other, so [[hardware/computer-architecture/out-of-order-execution|the core issues them all]] and waits for them together. A single list never has more than one load outstanding, because the address of its next node is in the line being loaded.
 
 <FirstSlots id="first" />
 
-The four loads of a turn need nothing from each other, so [[hardware/computer-architecture/out-of-order-execution|the core sends them all]] and waits for them together. A single list never has more than one load to send, however fast the core is, because the address of the next node is inside the line it is waiting for.
+On the VM, a step of one list takes 152 ns. A step of each of four lists takes 145 ns in one loop, against 606 ns one list after the other.
 
-On a cloud machine with Emerald Rapids cores, a step of one list takes 152 ns. A step of each of four lists, one list after the other, would take 606. In one loop it takes 145.
+The slots in the figure are the fill buffers, as Intel calls them. The general term is **miss-status holding registers**, or MSHRs. A slot also records which loads need the line, so a second load from the same line joins the first and takes no slot of its own. When every slot is in use, the next miss has to wait until one is released.
 
-Architects call these slots **miss-status holding registers**, or MSHRs, and Intel calls them fill buffers. A slot also records which loads want the line, so a second load from the same line can join the first instead of taking another slot. When every slot is taken, the next miss has to wait for one to come free.
+<span id="how-many-before-it-stops"></span>
 
-## How many before it stops?
+## Measured number of slots
 
-Each dot is a measurement: the time for one turn of the loop, with 1 to 32 lists in it. The orange line is a core on which every miss takes 145 ns and the table has as many slots as you give it. Eight are too few. Find the number that takes the line through the dots.
+The dots show the measured time for one turn with 1 to 32 lists. The orange line is a model of a core on which every miss takes 145 ns, with the number of slots set by the slider. <Try on="big" do="15">Fifteen slots</Try> fit best. With <Try on="big" do="8">eight</Try>, the model's turns are too long past the bend.
 
 <TurnTimes id="big" pages="2m" />
 
-<Try on="big" do="15">Fifteen</Try> fits best. Up to the bend every list has a slot, and a turn lasts as long as one miss. Past it the slots are always full.
+Up to the bend every list has a slot, and a turn lasts as long as one miss. Past the bend the slots are always full, and the measured loop receives a new line every 9.8 ns however many lists it walks. A turn needs one line for each list, so its time is proportional to the number of lists.
 
-The measured loop then gets a new cache line every 9.8 ns, however many lists it walks, and a turn needs one for each list. That is why the orange line, carried on backwards, would pass through zero.
+With 24 lists a turn takes 236 ns. If a miss still takes 145 ns, each list waits 91 ns for a slot, and the program visits no more nodes per second than with 20 lists.
 
-With 24 lists a turn takes 236 ns. If the miss still takes 145 of those, each list spends the other 91 waiting for a slot. The program visits no more nodes per second than it did with 20 lists.
+The number of slots also follows from [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law]]. If a miss lasts 145 ns and one completes every 9.8 ns, 145 / 9.8 = 14.8 misses are outstanding on average. Both inputs are timings, so the method works on a processor without documentation.
 
-The bend can also be computed. If a miss lasts 145 ns and one finishes every 9.8, then 145 / 9.8 = 14.8 of them must be under way at any moment.<Side>This is [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|Little's law]]. It holds for servers and their queues too.</Side> Both numbers come from the clock, so this works on a machine you know nothing about.
+<span id="what-the-manual-says"></span>
 
-## What the manual says
+## Comparison with Intel's manual
 
-Six runs of the benchmark, each with its own random lists, put the number between 14.2 and 15.6. These cores are a later version of Intel's Golden Cove, for which the manual gives [16 fill buffers](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf).<Side>Emerald Rapids has Raptor Cove cores. The manual has no separate number for them, so that they have 16 too is an assumption.</Side> Where is the sixteenth?
+Six runs of the benchmark, each with its own random lists, gave between 14.2 and 15.6 slots. The cores are a later version of Intel's Golden Cove, for which the manual gives [16 fill buffers](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf).<Side>Emerald Rapids has Raptor Cove cores. The manual has no separate number for them, so 16 is an assumption for this machine.</Side>
 
-Perhaps lists are a poor way to fill the table. But a loop that computes random addresses, with no list at all, gets a line every 10.3 ns, which is no better.
+The lists don't cause the lower count. A loop that computes random addresses, without any list, receives a line every 10.3 ns, which is no faster.
 
-Perhaps the memory can't deliver any faster. But a line every 9.8 ns is 6.5 GB/s, and one core on this kind of machine [[systems/performance/microbenchmarks/bandwidth|reads an array in order]] at 13.7. It has help there from a prefetcher, which waits for its lines in a longer table at the L2 cache.
+Memory bandwidth isn't the limit either. A line every 9.8 ns is 6.5 GB/s, and one core on this kind of machine [[systems/performance/microbenchmarks/bandwidth|reads an array in order]] at 13.7 GB/s. Sequential reads are helped by a prefetcher that tracks its lines in a longer table at the L2 cache.
 
-Now look at the dots from 10 to 14 lists. None of these lists should have to wait for a slot, yet the turn grows from 152 to 162 ns. A miss seems to take longer when more of them are under way, and then 145 was too short a time to divide. Divide these longer turns instead, and the count comes out between 15.4 and 16.5.
+A latency that rises with load would explain the lower count. With 10 to 14 lists no list should have to wait for a slot, yet the turn grows from 152 to 162 ns. Dividing these longer turns by the time per line gives 15.4 to 16.5 slots.
 
-So the timings fit 16 slots, but they can't tell 16 from 15. Performance counters could: Intel's [`L1D_PEND_MISS.PENDING`](https://grok.dragonflybsd.org/xref/linux/tools/perf/pmu-events/arch/x86/sapphirerapids/cache.json?r=dd093fb0) adds up the slots in use, cycle by cycle. This virtual machine has none.
+The timings therefore fit 16 slots but can't distinguish 16 from 15. Intel's performance counter [`L1D_PEND_MISS.PENDING`](https://grok.dragonflybsd.org/xref/linux/tools/perf/pmu-events/arch/x86/sapphirerapids/cache.json?r=dd093fb0) could, because it adds up the slots in use in every cycle. This virtual machine has no performance counters.
 
-## Ten misses from eight lists
+<span id="ten-misses-from-eight-lists"></span>
 
-There is a tempting shortcut: divide the time per step with one list by the time per step with many, and call the result the number of misses under way.
+## Single-list latency gives a wrong count
 
-Try it on the same loop with its memory in 4 KB pages instead of 2 MB, so that nearly every load [[systems/performance/microbenchmarks/tlb|misses the TLB as well]]. One list takes 244 ns a step, and eight take 23.9 ns, which is 10.2 times less. But eight lists can't have more than eight misses under way.
+A simpler estimate divides the time per step with one list by the time per step with many. It fails for the same loop with 4 KB pages instead of 2 MB, where nearly every load [[systems/performance/microbenchmarks/tlb|misses the TLB as well]]. One list takes 244 ns per step and eight take 23.9 ns, which is 10.2 times less. Eight lists can't have more than eight misses outstanding.
 
-The line below follows the shortcut: a miss takes 244 ns, and there are 14 slots. Can you make it fit?
+The cause is that a list on its own is slower than several together. A turn takes 244 ns with one list and only about 191 ns with three to eight, for a reason that wasn't found.
+
+With <Try on="small" do="11 few">191 ns as the length of a miss</Try>, the model fits with 11 slots, and the division agrees: 191 / 17.9 = 10.7. With <Try on="small" do="14 one">244 ns</Try>, no number of slots fits.
 
 <TurnTimes id="small" pages="4k" />
 
-Moving the slider isn't enough, because a list on its own is slower than the rest. A turn takes 244 ns with one list and only about 191 with three to eight. The reason wasn't found. Take <Try on="small" do="11 few">191 as the length of a miss</Try>, and the line fits with 11 slots. The division agrees: 191 / 17.9 = 10.7.
+The length of a miss should therefore be taken from turns with several lists, close to the bend and before it.
 
-So take the length of a miss from turns with several lists, close to the bend and before it.
+### Fewer misses overlap with 4 KB pages
 
-The table is as long as it was with large pages. Either something else runs out first, or something else is using the slots:
+The number of fill buffers is the same with both page sizes. Either another resource runs out first, or other loads occupy some of the slots. These timings can't separate the two:
 
-- **Page walkers.** A load that misses the TLB occupies one while its address is looked up, and Golden Cove can run [four walks](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) at once for data. To let a load through every 17.9 ns, a walk may take 4 × 17.9 = 72 ns at most. Small pages add 45 ns to a miss (191 against 145), and 92 for a lone list, so this could go either way.
-- **The page table itself.** Its entries are in memory too. Reading them can miss the cache, and those misses may need slots in the same table.
+- **Page walkers.** A load that misses the TLB occupies one while its address is translated, and Golden Cove can run [four walks](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) at once for data. To complete a load every 17.9 ns, a walk may take at most 4 × 17.9 = 72 ns. Small pages add 45 ns to a miss with several lists (191 against 145) and 92 ns with one, so walks may or may not be the limit.
+- **Page table loads.** Page table entries are in memory too. Loads of them can miss the cache, and those misses may need the same slots.
 
-These timings can't tell the two apart.
+<span id="a-machine-with-no-name"></span>
 
-## A machine with no name
+## Estimate from an older run
 
-An earlier run of this benchmark used 256 MB of lists, on a machine whose model wasn't recorded. How many slots does it have? Work out the turns first, and look for a flat stretch.
+An earlier run of this benchmark used 256 MB of lists, on a machine whose model wasn't recorded.
 
 | Lists | 1 | 2 | 4 | 8 | 16 | no lists, random addresses |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | ns per step | 92.6 | 53.6 | 31.0 | 15.6 | 8.9 | 7.6 |
 
-The shortcut says 92.6 / 7.6 = 12. But the turns take 93, 107, 124, 125 and 142 ns. Misses on this machine seem to get slower as soon as there are two of them, and the only flat stretch is from four lists to eight. From there the count is 125 / 7.6 = 16.
+Multiplied by the number of lists, these are turns of 93, 107, 124, 125 and 142 ns. Misses on this machine seem to get slower as soon as two are outstanding, and the only flat stretch is from four lists to eight. With 125 ns as the length of a miss, the count is 125 / 7.6 = 16. The single-list time would give 92.6 / 7.6 = 12.
 
-Sixteen is the better answer, but a weak one. There are no dots past 16 lists to show a bend, and no model name to look up.
+The estimate of 16 is weak, because no measurement past 16 lists shows a bend and no model name is recorded to compare with a manual.
 
-## Give the core more to wait for
+<span id="give-the-core-more-to-wait-for"></span>
 
-To use the slots, a program has to bring enough lists. This function adds up each of `n` lists, `K` = 10 at a time. When a list ends, the next one takes its place.
+## Interleaving independent lists
+
+A program uses the slots only if it has enough independent misses to issue at once. The function below adds up each of `n` lists, `K` = 10 at a time, and starts the next list when one ends.
 
 <Listing id="sum" file="mlp-experiments/interleave.c" lines="14-34" name="interleave.c, tested against walking the lists one by one" />
 
-Ten is still in the flat part with either page size. More lists than slots would only wait longer. And if the lists fit in the cache, there are no misses to overlap, and the bookkeeping is pure cost.<Side>The test checks the sums. This function hasn't been timed.</Side>
+Ten lists are before the bend with either page size. Lists beyond the number of slots would only wait longer. If the lists fit in the cache, there are no misses to overlap, and the bookkeeping only adds time.<Side>The test checks the sums. This function hasn't been timed.</Side>
 
-Suppose your program looks up a million keys in a hash table, and each lookup follows two pointers: to the bucket, then to the node. What would you change?
+### Batched hash table lookups
 
-Each lookup is a list of length two, so take ten keys and do the first step for all of them, then the second.
+A hash table lookup that follows two pointers, to the bucket and then to the node, is a list of length two. A batch does the first step for ten keys and then the second step for all ten.
 
-The core already does some of this by itself. While a node is on its way, it guesses whether the key will match and runs ahead into the next lookup. A wrong guess throws that work away, and a batch doesn't depend on the guess.
+The core already overlaps some lookups without a batch. While a node is being loaded, the core predicts whether the key will match and continues with the next lookup. A misprediction discards that work, and a batch doesn't depend on the prediction.
 
-How many keys to a batch? The number of slots is a place to start. On an older Xeon with ten slots, two of three ways of batching a hash join [ran fastest](https://core.ac.uk/download/148015259.pdf) with ten lookups under way. The third goes through a group step by step, as here, and it did best with fifteen.
+The number of slots is a starting point for the size of the batch. On an older Xeon with ten slots, two of three ways of batching a hash join [ran fastest](https://core.ac.uk/download/148015259.pdf) with ten lookups outstanding. The third goes through a group step by step, as above, and ran fastest with fifteen.
 
-If you can compute the addresses ahead of time, you don't need a batch. A [[systems/performance/microbenchmarks/prefetch|software prefetch]] asks for the line early. One that brings it into the L1 cache takes a slot in the same table.
+If the addresses can be computed ahead of time, no batch is needed. A [[systems/performance/microbenchmarks/prefetch|software prefetch]] requests the line early. A prefetch into the L1 cache takes a slot in the same table.
 
 <details>
 <summary>All the measurements</summary>
@@ -167,12 +175,12 @@ Time per step in ns: the median of 12 timings, with the lowest and highest.
 
 **Lists.** The 4 GiB array is one random cycle through all 67,108,864 lines, and the lists start at equal distances on it, so no line is read twice in a run. [`mlp_bench.c`](mlp_bench.c) checks the cycle first. It keeps each list's pointer in a register, and past about 14 lists some move to the stack. That adds [[systems/performance/microbenchmarks/store_fwd|a store and a reload]], a few cycles against a miss of hundreds.
 
-**Runs.** Eight processes, four for each page size, pinned to one CPU. Each has its own seed and times 8 million steps for every number of lists, three times, in random order. 2 MB pages come from `madvise`, and the kernel reported the whole array on them: 2,048 pages, about as many as the TLB holds.
+**Runs.** Eight processes, four for each page size, pinned to one CPU. Each has its own seed and times 8 million steps for every number of lists, three times, in random order. The 2 MB pages come from `madvise`, and the kernel reported the whole array on them: 2,048 pages, about as many as the TLB holds.
 
-**An earlier pass**, with two processes per page size, was started four minutes before, and another job started on a different core while it ran. It is counted in the six runs with 2 MB pages, but not drawn: one list 178 ns, a line every 11.1 ns.
+**Earlier pass.** A pass with two processes per page size was started four minutes before, and another job started on a different core while it ran. It is counted in the six runs with 2 MB pages but not drawn. It gave 178 ns for one list and a line every 11.1 ns.
 
 **Counts.** The length of a miss is the median turn with 2 to 8 lists, and the rate is the median step with 18 or more. [`turns.py`](mlp-experiments/turns.py) computes both for every run and writes [`turns.json`](mlp-experiments/turns.json). The line in the figures is checked against [a separate simulation](mlp_queue_reference.py) of lists that queue for slots.
 
-**Files.** All timings are in [`mlp_bench-results.txt`](mlp_bench-results.txt) and [the earlier pass](mlp_bench-results-pass1.txt). [`run_mlp_bench.sh`](run_mlp_bench.sh) runs it again and needs 4.5 GB of memory. [`check.sh`](mlp-experiments/check.sh) compiles and tests the two listings.
+**Files.** All timings are in [`mlp_bench-results.txt`](mlp_bench-results.txt) and [the earlier pass](mlp_bench-results-pass1.txt). [`run_mlp_bench.sh`](run_mlp_bench.sh) repeats the benchmark and needs 4.5 GB of memory. [`check.sh`](mlp-experiments/check.sh) compiles and tests the two listings.
 
 </details>
