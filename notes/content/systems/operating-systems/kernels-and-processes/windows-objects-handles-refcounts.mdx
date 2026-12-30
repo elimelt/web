@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: draft
-description: The handle count and the reference count of Windows kernel objects, which decide when an object's name is removed and when its memory is freed. Covers named events, files, permanent objects, and similar pairs of counts in Linux and Rust.
+description: How the handle count and the reference count of a Windows kernel object determine when its name is removed and when its memory is freed, for events, files and permanent objects, with comparable counts in Linux and Rust.
 sources:
   - title: Life Cycle of an Object (Windows driver documentation)
     url: https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object
@@ -40,13 +40,13 @@ sources:
     type: lecture
 ---
 
-Every object in the Windows kernel has two counts. When the count of open handles reaches zero, the object loses its name. When the count of all references reaches zero, its memory is freed. In between, a driver that holds a pointer can still use the object, but no program can open it by name.
+Every object in the Windows kernel has two counts. When the count of open handles reaches zero, the object loses its name. When the count of all references reaches zero, its memory is freed. In between, a driver that holds a pointer can use the object, but no program can open it by name.
 
-Processes, threads, files, devices, events, semaphores and sections of shared memory are all such objects. NT is written in C, which has no objects of its own, so the kernel adds a header in front of each object, a type for each kind, and routines to create and delete them. A process's [handle table](/systems/operating-systems/kernels-and-processes/handle-tables) maps its handles to objects.
+Processes, threads, files, devices, events, semaphores and sections of shared memory are all such objects. C has no objects of its own, so the kernel adds a header to each one and defines a type for each kind, with routines to create and delete it. A process's [handle table](/systems/operating-systems/kernels-and-processes/handle-tables) maps its handles to objects.
 
 ## The handle count and the reference count
 
-The *object manager*, the part of the kernel that manages names and handles, keeps both counts in front of every object. The **handle count** is the number of open handles. The **reference count** is the number of handles plus the number of counted pointers that drivers or the kernel have taken.
+The *object manager*, the part of the kernel that manages names and handles, keeps both counts in the object's header. The **handle count** is the number of open handles. The **reference count** is the number of handles plus the number of counted pointers that drivers or the kernel have taken.
 
 | Call | Handle count | Reference count |
 | --- | --- | --- |
@@ -55,11 +55,11 @@ The *object manager*, the part of the kernel that manages names and handles, kee
 | `ObDereferenceObject`, when the driver is done with the pointer | | −1 |
 | `CloseHandle`, or `ZwClose` in a driver | −1 | −1 |
 
-Every handle is in both counts, so the memory is never freed before the name is removed. This model implements the rules without the locks:
+Every handle is in both counts, so the memory is never freed before the name is removed. This model implements both counts, without the locks:
 
 <Listing id="counts" file="windows-objects-handles-refcounts-experiments/objects.c" lines="39-63" name="objects.c, a model that also checks the figure" />
 
-`close_handle` <Try on="counts" do="60-61">removes the name</Try> before it <Try on="counts" do="62">drops its reference</Try>, so the object still exists while its name is being removed. ReactOS, an independent open-source system that runs Windows programs and drivers, [closes handles](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obhandle.c) in the same order.<Side>ReactOS also [checks the handle count a second time](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L336-L344), under a lock, just before it removes the name. Another program may have opened the object by name since the count reached zero.</Side>
+`close_handle` <Try on="counts" do="60-61">removes the name</Try> before it <Try on="counts" do="62">drops its reference</Try>, so the object still exists while its name is being removed. ReactOS, an independent open-source system that runs Windows programs and drivers, [closes handles](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obhandle.c) in the same order.<Side>Just before it removes the name, ReactOS [checks the handle count again](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L336-L344) under a lock, because another program may have opened the object since the count reached zero.</Side>
 
 <span id="the-name-goes-first"></span>
 
@@ -71,7 +71,7 @@ In the figure, program A closes the last handle to an event named *Ready* while 
 
 <Lifelines id="lives" />
 
-If A closes its handle only <Try on="lives" do="early">after B's call</Try>, B finds the name and both programs hold the same event.<Side>B can tell the two cases apart. If `CreateEvent` found an existing event, `GetLastError` returns `ERROR_ALREADY_EXISTS`.</Side> Extending the driver's bar only keeps the first event in memory for longer.
+If A closes its handle <Try on="lives" do="early">after B's call</Try>, B finds the name and both programs hold the same event.<Side>When `CreateEvent` finds an existing event, `GetLastError` returns `ERROR_ALREADY_EXISTS`.</Side>
 
 <span id="why-a-pointer-has-to-count-but-not-as-a-handle"></span>
 
@@ -81,13 +81,13 @@ If the driver copies the event's address and <Try on="lives" do="uncounted">take
 
 If a pointer counted as a handle, the event would keep its name for as long as the driver held the pointer. B would get an event that every program had already closed, possibly with its flag already set.
 
-A driver that <Try on="lives" do="leak">never calls `ObDereferenceObject`</Try> leaks the memory until the machine restarts, and no name is left to find the object by. A process's open handles, in contrast, are [closed when it ends](https://learn.microsoft.com/en-us/windows/win32/procthread/terminating-a-process).<Side>Reference counting also never frees two objects that refer to each other. A [tracing garbage collector](/software/java/garbage-collection) does.</Side>
+A driver that <Try on="lives" do="leak">never calls `ObDereferenceObject`</Try> leaks the memory until the machine restarts. A process's open handles, in contrast, are [closed when it ends](https://learn.microsoft.com/en-us/windows/win32/procthread/terminating-a-process).<Side>Reference counting also leaks two objects that refer to each other. A [tracing garbage collector](/software/java/garbage-collection) frees them.</Side>
 
 <span id="a-file-is-cleaned-up-now-and-closed-later"></span>
 
 ## Cleanup and close requests for files
 
-The I/O manager sends the file system one request when a file's handle count reaches zero and another when its reference count does. Suppose a program writes to a file and closes it while some of the data is still in the file cache:
+The I/O manager sends the file system one request when a file's handle count reaches zero and another when its reference count does. The table follows a file closed while some of its data is still in the file cache:
 
 | Step | Handles | References | The file system receives |
 | --- | --- | --- | --- |
@@ -96,21 +96,21 @@ The I/O manager sends the file system one request when a file's handle count rea
 | `CloseHandle` | 0 | 1 | [`IRP_MJ_CLEANUP`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-cleanup) |
 | The data is written back, and the cache manager drops its reference | 0 | 0 | [`IRP_MJ_CLOSE`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-close) |
 
-`CloseHandle` causes the *cleanup* request, and the *close* request can come much later. In between, the cache manager and the memory manager may still read and write the file.
+The *close* request can come long after the *cleanup* request. In between, the cache manager and the memory manager may still read and write the file.
 
-At cleanup, a file system releases what other programs may be waiting for. In the FAT driver that Microsoft publishes, the [cleanup routine](https://github.com/microsoft/Windows-driver-samples/blob/bc620750290b6bd463a8168ade5e54255ab9cac7/filesys/fastfat/cleanup.c#L1032-L1034) releases the file's byte-range locks. It then removes the sharing limits that the program set when it opened the file, with this comment:
+At cleanup, a file system releases what other programs may be waiting for. In the FAT driver that Microsoft publishes, the [cleanup routine](https://github.com/microsoft/Windows-driver-samples/blob/bc620750290b6bd463a8168ade5e54255ab9cac7/filesys/fastfat/cleanup.c#L1032-L1034) releases the file's byte-range locks. It then removes the sharing limits that the program set when it opened the file. A comment gives the reason:
 
 > We must clean up the share access at this time, since we may not get a Close call for awhile if the file was mapped through this File Object.
 
-The driver keeps its own records of the open file until the close request, because reads and writes may still need them.
+The driver keeps its own records of the open file until the close request, because later reads and writes may need them.
 
 <span id="a-name-that-nobody-holds-open"></span>
 
 ## Permanent objects
 
-Some names have to exist while no program has them open, such as the [directories that hold other names](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L199-L209). An object created with `OBJ_PERMANENT` <Try on="lives" do="permanent">keeps both its name and its memory</Try> after its last handle is closed. The object manager holds a reference of its own, so the count doesn't reach zero.
+Some names have to exist while no program has them open, such as [directories of other names](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L199-L209). An object created with `OBJ_PERMANENT` <Try on="lives" do="permanent">keeps both its name and its memory</Try> after its last handle is closed. The object manager holds a reference of its own, so the reference count doesn't reach zero.
 
-[`ZwMakeTemporaryObject`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwmaketemporaryobject) reverses both. Its caller needs an open handle to the object, so the name is still removed when the last handle is closed, and the memory is freed with the last reference.
+[`ZwMakeTemporaryObject`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwmaketemporaryobject) makes the object temporary again. The caller needs an open handle, so the name is still removed when the last handle is closed, and the memory is freed with the last reference.
 
 <span id="one-count-or-two-in-linux-and-rust"></span>
 
@@ -120,18 +120,18 @@ Linux keeps a single count for an open file, and a memory mapping of the file ho
 
 <Listing file="windows-objects-handles-refcounts-experiments/lock.c" lines="19-28" name="lock.c" />
 
-On Linux 6.18 it prints:
+Output on Linux 6.18:
 
 ```text
 after close:  still locked
 after munmap: lock taken
 ```
 
-Closing the only descriptor that held the lock doesn't release it, because Linux drops the lock [with the last reference](https://github.com/torvalds/linux/blob/v7.4/fs/file_table.c#L484-L504), and the mapping still holds one. In the same case, a file that was mapped and then closed, the FAT driver releases the program's locks and sharing limits at the cleanup request.
+Linux releases the lock [with the last reference](https://github.com/torvalds/linux/blob/v7.4/fs/file_table.c#L484-L504), which here belongs to the mapping. The FAT driver would release the program's locks at the cleanup request, when the handle is closed.
 
 A Linux process's address space does have two counts, [`mm_users` and `mm_count`](https://github.com/torvalds/linux/blob/v7.4/include/linux/mm_types.h#L1221-L1262). The first keeps the memory mapped, and the second keeps only the kernel's record of it. A debugger that has `/proc/PID/mem` open holds the second. In a [test](windows-objects-handles-refcounts-experiments/dead-memory.c), such a descriptor read 11 bytes of a running process, and 0 bytes once the process had been killed.
 
-Rust's `Arc` counts strong and weak pointers separately. The three designs compare as follows:
+Rust's `Arc` counts strong and weak pointers separately:
 
 | | Removed first | Who may remain | What they can still do | A new request gets |
 | --- | --- | --- | --- | --- |
@@ -139,20 +139,20 @@ Rust's `Arc` counts strong and weak pointers separately. The three designs compa
 | Linux address space | the mapped memory | an open `/proc/PID/mem` | keep the record, but read nothing | a failure from `mmget_not_zero` |
 | Rust `Arc<T>` | the value | `Weak` pointers | call `upgrade`, which returns `None` | `None` from `upgrade` |
 
-A `Weak` pointer can outlive the value it points to. A driver's pointer outlives only the name, so it needs no check before each use.
+A driver's pointer outlives only the name, so unlike a `Weak` pointer it needs no check before each use.
 
 <details>
 <summary>The reference count in a kernel debugger</summary>
 
-The counts above are the documented contract. Since Windows 8.1, opening a handle on 64-bit Windows [adds 32,767 references](https://www.alex-ionescu.com/2014/06/) instead of one, and the handle table entry records how many of them are unused. A new handle therefore shows up as a pointer count of about 32,768. Closing the handle returns the unused ones, and the object is still freed at zero.
+Since Windows 8.1, opening a handle on 64-bit Windows [adds 32,767 references](https://www.alex-ionescu.com/2014/06/) instead of the documented one, and the handle table entry records how many of them are unused. A debugger therefore shows a pointer count of about 32,768 for an object with one new handle. Closing the handle returns the unused references, and the object is still freed at zero.
 
-In ReactOS the name adds one more: the directory that lists the object holds a reference, and [removing the name](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L377-L385) releases it.
+In ReactOS, the directory that holds the object's name has a reference too, and [removing the name](https://github.com/reactos/reactos/blob/0.4.15-release/ntoskrnl/ob/obname.c#L377-L385) releases it.
 
 </details>
 
 <details>
-<summary>What was run and what was only read</summary>
+<summary>How this was checked</summary>
 
-Nothing was run on Windows. The figure and `objects.c` follow Microsoft's documentation, and they agree on all 90 orders in which A, B and the driver can take and release the event, each with and without the driver's reference and a permanent event. The FAT driver and ReactOS were read, but not run. The [Linux and Rust programs](windows-objects-handles-refcounts-experiments/linux.txt) ran on Linux 6.18 with Rust 1.100.
+Nothing was run on Windows. The figure and `objects.c` follow Microsoft's documentation. They agree on all 90 orders in which A, B and the driver can take and release the event, with and without the driver's reference, and for permanent and ordinary events. The claims about the FAT driver and ReactOS come from their source code. The [Linux and Rust programs](windows-objects-handles-refcounts-experiments/linux.txt) ran on Linux 6.18 with Rust 1.100.
 
 </details>
