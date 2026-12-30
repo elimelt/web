@@ -23,6 +23,11 @@ def spread(xs):
     return {"median": round(statistics.median(xs), 1), "min": round(min(xs), 1), "max": round(max(xs), 1)}
 
 
+def ends(runs):
+    """Median completion time of each response."""
+    return [round(statistics.median(xs), 1) for xs in zip(*([s["end"] for s in r["streams"]] for r in runs))]
+
+
 def main():
     out = {"hold_threshold_ms": HOLD_MS, "paths": []}
     for path in sys.argv[1:]:
@@ -38,7 +43,7 @@ def main():
             assert all(len(r["drop_ms"]) == 1 for r in lossy.values()), "a lossy run without exactly one drop"
             assert all(r["qdrops"] == 0 for r in runs), "a queue drop"
             noise = max(s["hold_measured"] for r in clean.values() for s in r["streams"])
-            held, held_ps, hold, hold_ps, delay, check = [], [], [], [], [], []
+            held, held_ps, hold, hold_ps, delay, check, excess = [], [], [], [], [], [], []
             for rep, r in lossy.items():
                 ss = r["streams"]
                 held.append(sum(s["hold_measured"] > HOLD_MS for s in ss))
@@ -46,6 +51,7 @@ def main():
                 hold.append(max(s["hold_measured"] for s in ss))
                 hold_ps.append(max(s["hold_per_stream"] for s in ss))
                 check.append(max(abs(s["hold_measured"] - s["hold_in_order"]) for s in ss))
+                excess.append(max(s["end"] - s["end_per_stream"] for s in ss))
                 if rep in clean:
                     delay.append(max(s["end"] for s in ss) - max(s["end"] for s in clean[rep]["streams"]))
             entry["modes"][mode] = {
@@ -56,6 +62,11 @@ def main():
                 "longest_hold_ms": spread(hold),
                 "longest_hold_per_stream_order_ms": spread(hold_ps),
                 "completion_delay_ms": spread(delay),
+                # when each response was complete, without and with the loss, in the order requested
+                "clean_end_ms": ends(clean.values()),
+                "end_ms": ends(lossy.values()),
+                # how much sooner any response would be complete if the same arrivals were ordered per stream
+                "end_minus_per_stream_end_max_ms": round(max(excess), 2),
                 "measured_minus_in_order_rule_max_ms": round(max(check), 2),
                 "drop_at_ms": spread([r["drop_ms"][0] for r in lossy.values()]),
             }

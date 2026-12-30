@@ -15,5 +15,7 @@ python3 "$SRC/analyze_fam.py" > fam_analysis.txt   # also writes fam_summary.jso
 for f in pageviews-20260304-*.gz; do echo "#H"; zcat "$f"; done | ./strq > strq.txt   # string hashes, hour by hour and the day
 zcat pageviews-20260304-000000.gz | ./speed > speed.txt    # single-threaded; run with the machine otherwise idle
 zcat pageviews-20260304-000000.gz | ./check7 > check7.txt
-# The figure's reference cases (NumPy):
-(cd "$SRC" && python3 figure_check.py)       # rewrites figure-check.json
+# These need no pageview files:
+python3 "$SRC/gaps.py"          # the gap formula against the recorded estimates in fam.txt
+python3 "$SRC/hashes_test.py"   # the functions printed in the note
+python3 "$SRC/few_keys.py" > few_keys.txt   # HyperLogLog on 64 keys, keys per register, the first quarter of the strip

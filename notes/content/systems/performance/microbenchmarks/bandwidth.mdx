@@ -14,171 +14,169 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: needs-review
-description: "STREAM-style read, copy and triad bandwidth from L1 to DRAM with 1 to 4 threads on an Emerald Rapids cloud VM. Little's law sets the limit on one core's DRAM bandwidth, and streaming stores remove the write-allocate read without changing the rate at which a core moves lines."
+description: "Why a copy loop moves 24 bytes where its source names 16, and how to read a bandwidth figure once you know it. Five loops measured on an Emerald Rapids VM, counted by the cache lines you choose, then streaming stores from L1 to DRAM and a STREAM report to put right."
 sources:
   - title: Original benchmark measurements by Elijah Melton
     type: experiment
   - title: "McCalpin, STREAM: Sustainable Memory Bandwidth in High Performance Computers (reference and run rules)"
     url: https://www.cs.virginia.edu/stream/ref.html
     type: documentation
-  - title: "McCalpin (1995), Sustainable Memory Bandwidth in Current High Performance Computers"
-    url: https://www.cs.virginia.edu/~mccalpin/papers/bandwidth/bandwidth.html
-    type: paper
   - title: "McCalpin (2025), Single-core memory bandwidth: Latency, Bandwidth, and Concurrency"
     url: https://sites.utexas.edu/jdm4372/2025/02/17/single-core-memory-bandwidth-latency-bandwidth-and-concurrency
     type: article
-  - title: "McCalpin (2023), Bandwidth Limits in the Intel Xeon Max (Sapphire Rapids with HBM) Processors, ISC 2023 IXPUG Workshop"
-    url: https://www.ixpug.org/images/docs/ISC23/McCalpin_SPR_BW_limits_2023-05-24_final.pdf
-    type: slides
   - title: "McCalpin (2018), Notes on \"non-temporal\" (aka \"streaming\") stores"
     url: https://sites.utexas.edu/jdm4372/2018/01/01/notes-on-non-temporal-aka-streaming-stores
     type: article
   - title: "Hager (2019), The McCalpin STREAM benchmark: How to do it right and interpret the results"
     url: https://blogs.fau.de/hager/archives/8263
     type: article
-  - title: "Little (1961), A Proof for the Queuing Formula: L = λW, Operations Research 9(3)"
-    url: https://doi.org/10.1287/opre.9.3.383
+  - title: "Laukemann, Hager and Wellein (2024), Microarchitectural comparison and in-core modeling of state-of-the-art CPUs: Grace, Sapphire Rapids, and Genoa"
+    url: https://arxiv.org/abs/2409.08108
     type: paper
-  - title: Intel Xeon Platinum 8592+ processor specifications
-    url: https://www.intel.com/content/www/us/en/products/sku/237261/intel-xeon-platinum-8592-processor-320m-cache-1-9-ghz/specifications.html
-    type: documentation
-  - title: GNU C Library manual, Hardware Capability Tunables
-    url: https://www.gnu.org/software/libc/manual/html_node/Hardware-Capability-Tunables.html
-    type: documentation
-  - title: What Every Programmer Should Know About Memory (Ulrich Drepper)
-    url: https://www.akkadia.org/drepper/cpumemory.pdf
+  - title: "Laukemann, Gruber, Hager, Oryspayev and Wellein (2023), CloverLeaf on Intel Multi-Core CPUs: A Case Study in Write-Allocate Evasion"
+    url: https://arxiv.org/abs/2311.04797
     type: paper
+  - title: "GCC 15.2 manual, Options That Control Optimization"
+    url: https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Optimize-Options.html
+    type: documentation
+  - title: Intel 64 and IA-32 Architectures Optimization Reference Manual, documentation changes, section 2.4
+    url: https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf
+    type: documentation
+  - title: GNU C Library manual 2.41, Hardware Capability Tunables
+    url: https://www.sourceware.org/glibc/manual/2.41/html_node/Hardware-Capability-Tunables.html
+    type: documentation
 ---
 
-McCalpin's STREAM benchmark ([1995](https://www.cs.virginia.edu/~mccalpin/papers/bandwidth/bandwidth.html)) measures sustainable memory bandwidth, the rate in bytes per second at which a program moves data between memory and the processor for a given access pattern. It runs four vector kernels over arrays too large for any cache. It counts as moved only "the bytes that the user program requested to be loaded or stored" ([STREAM reference](https://www.cs.virginia.edu/stream/ref.html)).
+Each step of `c[i] = a[i]` names 16 bytes, 8 to read and 8 to write. When the arrays are too big for the cache, the memory usually has to move 24. A benchmark that times this loop will most likely count the 16, and report a third less than the memory did.
 
-The rate a program reaches depends on where its working set resides and on how many cache misses are outstanding at once. A working set that fits in a core's L1 or L2 cache streams at hundreds of GB/s, and one that spills to DRAM streams at a small fraction of that. Within DRAM a single core cannot reach the memory system's peak, because it tracks a bounded number of outstanding misses, and by Little's law that number divided by the miss latency bounds its bandwidth. Additional cores add outstanding misses until the DRAM channels limit the total.
+## The read nobody wrote
 
-## Two ceilings
+The other 8 come from how a cache takes a store. Caches and memory trade whole lines of 64 bytes, and a store of one number fills only 8 of them. The cache has to have the other 56 right, whether or not the loop ever gets to them, so the core [[hardware/computer-architecture/caches-virtual-memory|fetches the line]] before it writes to it.<Side>The loop timed below was compiled to store 64 bytes at once, a whole line, and its lines seem to be fetched all the same. On an Ice Lake Xeon, counters [showed one core doing just that](https://arxiv.org/abs/2311.04797).</Side> Some time later the finished line goes back to memory.
 
-The peak transfer rate of a DRAM system is the number of channels times the channel width (8 bytes) times the transfer rate. Dual-channel DDR4-3200 gives $2 \times 8\ \text{B} \times 3200\ \text{MT/s} = 51.2$ GB/s, and dual-channel DDR5-4800 gives 76.8 GB/s. An Emerald Rapids Xeon Platinum 8592+ supports eight channels of DDR5-5600 ([Intel](https://www.intel.com/content/www/us/en/products/sku/237261/intel-xeon-platinum-8592-processor-320m-cache-1-9-ghz/specifications.html)), or 358.4 GB/s per socket. Sustained bandwidth stays below the peak, because row activation, precharge and refresh occupy time on the channel during which no data moves ([Drepper, section 2.2](https://www.akkadia.org/drepper/cpumemory.pdf)).
+<ThreeCrossings />
 
-The second ceiling is per core. [Little's law](https://doi.org/10.1287/opre.9.3.383) relates the number of 64-byte lines in flight $N$, the latency $L$ of each miss and the bandwidth $B$:
+In a copy, everything fetched from `c` is overwritten before anyone looks at it. So x86 also has *streaming* stores, which skip the fetch: they collect a full line in a buffer beside the cache and send it straight to memory.<Side>Also called non-temporal stores, hence the `-nt` in the program's names. Because they go around the normal order of stores, the loop ends with a fence, `_mm_sfence`.</Side> Here are both kinds of copy from [the benchmark](bandwidth_bench.c), and the *triad*, a loop that reads two arrays and writes a third:
 
-$$B = \frac{N \cdot 64\ \text{B}}{L}.$$
+```c
+// copy
+for (size_t i = lo; i < hi; i++) c[i] = a[i];
 
-McCalpin states the consequence as "(maximum sustained) Bandwidth &lt;= (maximum available) Concurrency / (minimum possible) Latency" ([2025](https://sites.utexas.edu/jdm4372/2025/02/17/single-core-memory-bandwidth-latency-bandwidth-and-concurrency)).
+// copy with streaming stores, a line at a time
+for (size_t i = lo; i < hi; i += 8)
+  _mm512_stream_pd(c + i, _mm512_load_pd(a + i));
 
-On Sapphire Rapids, whose cores are close relatives of Emerald Rapids', a core supports up to 16 outstanding L1D misses and up to 48 outstanding L2 misses. It can exceed 16 requests only through L2 hardware prefetches ([McCalpin, ISC 2023](https://www.ixpug.org/images/docs/ISC23/McCalpin_SPR_BW_limits_2023-05-24_final.pdf)). The [[systems/performance/microbenchmarks/mlp|memory-level parallelism benchmark]] finds about 15 demand misses in flight on this VM.
-
-With the 163.2 ns idle DRAM latency measured on the VM, 16 lines in flight bound one core at $16 \times 64 / 163.2 = 6.3$ GB/s, and 48 lines at 18.8 GB/s. A sequential stream engages the L2 prefetcher, so the second bound is the relevant one.
-
-## Kernels and byte counts
-
-| Kernel | Loop body | Bytes STREAM counts per element | Bytes moved with write-allocate |
-|---|---|---:|---:|
-| read | `sum += a[i]` | 8 | 8 |
-| copy | `c[i] = a[i]` | 16 | 24 |
-| triad | `a[i] = b[i] + s * c[i]` | 24 | 32 |
-
-A store that misses a write-back cache first reads the line from memory, so that the bytes the store does not overwrite are valid. This is write-allocate, also called read for ownership. The modified line is written back when it is evicted. A copy therefore moves three lines for every two STREAM counts, and a triad four for every three ([Hager](https://blogs.fau.de/hager/archives/8263)).
-
-A non-temporal (streaming) store such as `vmovntpd` writes a full line through a write-combining buffer without reading it. That removes the read and leaves the line out of the cache ([McCalpin 2018](https://sites.utexas.edu/jdm4372/2018/01/01/notes-on-non-temporal-aka-streaming-stores)). The benchmark runs copy and triad both ways, and `copy-nt` and `triad-nt` are the streaming-store versions.
-
-## Workload
-
-On a 4-vCPU cloud VM on an Intel Xeon (Emerald Rapids), [`bandwidth_bench.c`](bandwidth_bench.c) runs each kernel with 1 to 4 OpenMP threads pinned to separate cores, over working sets from 16 KiB to 4 GiB in steps of 2 and 1.5. The working set is the combined size of the arrays a kernel touches (one array for read, two for copy, three for triad), so every kernel at a given size occupies the same amount of cache. Each thread owns a contiguous, line-aligned part of every array, and the threads share no lines. Arrays are backed by 2 MB pages.
-
-Each sample repeats the kernel until at least 20 ms have elapsed, without a barrier between repetitions, and divides the bytes STREAM counts by the elapsed time. Every (kernel, threads, size) cell gets 7 samples in each of 5 processes. Each process visits the 740 cells in an order shuffled by its seed. A cell's value is the median over processes of each process's median sample.
-
-Sizes of 1 GiB and above, at least four times the 260 MB L3, are treated as DRAM-resident. At 4 GiB each triad array is 1.33 GiB, which meets STREAM's rule that each array be "at least 4x the size of the sum of all the last-level caches used in the run". The curves are flat from 1 to 4 GiB.
-
-The read kernel sums into four independent AVX-512 accumulators. With a single accumulator, as in a plain `sum += a[i]` loop, each add waits for the previous one. A pilot run with that loop reached 60 to 90 GB/s in L1 with one thread, compared with 215 GB/s with four accumulators. In DRAM the difference does not matter, because one core's 13.7 GB/s is below either rate.
-
-## Cache levels and thread count
-
-<BandwidthSweep kernels="read" />
-
-With one thread the read kernel runs at a median of 215.5 GB/s in L1, 147.2 GB/s in L2, 25.1 GB/s in L3 and 13.7 GB/s in DRAM.
-
-The L1 and L2 caches are private to each core, so a team of $t$ threads holds $t$ times as much in them, and the L2 cliff moves right with the thread count. It falls between 2 and 3 MiB with one thread (131.9 to 26.2 GB/s), between 4 and 6 MiB with two, at 6 to 8 MiB with three, and between 8 and 12 MiB with four.
-
-The L3 is shared. The drop to DRAM begins between 128 and 256 MiB for every thread count, around the 260 MB the guest reports. It reaches the DRAM level by 384 MiB with one or two threads, and only by 512 to 768 MiB with three or four. The L3 is also shared with other guests on the host.
-
-For the read kernel, bandwidth falls by a factor of 5.9 from L2 to L3 and by 1.8 from L3 to DRAM. The L3 rate is about 25 GB/s per core for every kernel, and it scales with the thread count to 89 to 99 GB/s with four.
-
-| Threads | read | copy | triad | copy-nt | triad-nt |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 13.7 (12.7–14.7) | 12.5 (11.8–13.5) | 14.2 (13.4–15.7) | 19.3 (18.0–21.5) | 19.5 (18.4–21.9) |
-| 2 | 27.1 (25.8–28.2) | 24.4 (22.4–26.4) | 28.1 (23.2–30.2) | 37.2 (34.9–40.0) | 37.9 (34.9–40.6) |
-| 3 | 39.8 (33.4–43.6) | 36.1 (33.9–37.4) | 40.7 (35.1–44.4) | 55.4 (48.8–61.8) | 56.1 (49.6–58.6) |
-| 4 | 51.9 (32.5–54.9) | 45.9 (41.0–49.7) | 53.4 (48.6–57.6) | 71.7 (43.6–77.6) | 72.5 (66.6–79.3) |
-
-Entries are DRAM-resident bandwidth in GB/s as STREAM counts it, each the median over the five sizes from 1 to 4 GiB, with the minimum and maximum of the 25 per-process medians in parentheses.
-
-Bandwidth grows almost in proportion to the thread count, and four threads read at 3.80 times the rate of one, so the four cores of this guest do not saturate the memory system. The highest total, 72.5 GB/s for triad-nt, is 20% of the 358.4 GB/s an eight-channel DDR5-5600 socket provides. The host's SKU, its DIMM population and the traffic of other guests on the same socket are not visible from inside the VM.
-
-The limit on one core follows from Little's law. At 13.7 GB/s and 163.2 ns, a core reading from DRAM has at least $13.7 \times 163.2 / 64 = 35$ lines in flight. The true number is larger, since latency under load exceeds the idle latency. Thirty-five exceeds the 16 L1D misses a core can track, so most of the stream's misses are L2 prefetches, and it is within the 48 the L2 can track. McCalpin reports the same regime on Sapphire Rapids with HBM, where one core sustained about 19 to 22 GB/s with an average of 40.2 misses outstanding ([ISC 2023](https://www.ixpug.org/images/docs/ISC23/McCalpin_SPR_BW_limits_2023-05-24_final.pdf)).
-
-## Write-allocate and streaming stores
-
-<BandwidthSweep kernels="copy,copy-nt" threads="1" />
-
-With one thread in DRAM, copy reaches 12.5 GB/s and copy-nt 19.3 GB/s as STREAM counts them, a ratio of 1.55. For triad and triad-nt the ratio is 1.37. Write-allocate predicts 3/2 and 4/3.
-
-Counting the write-allocate reads (the dashed line in the figure) puts copy at 18.7 GB/s and triad at 19.0 GB/s, within 4% of their streaming-store versions. In DRAM, then, each of the four kernels moves about 19 GB/s of lines per core, whichever way its stores are issued, and the same holds at every thread count. With four threads, copy counted with write-allocate is 68.9 GB/s and copy-nt 71.7 GB/s.
-
-The read kernel moves only 13.7 GB/s. A limit set only by outstanding reads would predict the opposite order, since the mixed kernels read less. Whether writebacks and streaming stores use buffers outside the L2's 48 miss entries, or the L2 prefetcher behaves differently on interleaved streams, could be separated with uncore counters on bare metal.
-
-When the data fits in cache, the comparison reverses. Streaming stores bypass the cache and send every line toward memory. With one thread in L2, copy-nt runs at 28.5 GB/s and copy at 83.9 GB/s, and in L1 the two run at 23.4 and 380.2 GB/s.
-
-For output that a later step reads while it is still cached, streaming stores replace cache hits with DRAM traffic. They reduce traffic only for output that is larger than the cache and is not read again soon.
-
-> [!note]- Deep dive: STREAM's counting convention
-> The STREAM reference distinguishes its convention, which counts only the bytes the program requests, from a hardware convention that counts the extra read because "most cached systems perform what is called a write allocate" ([STREAM reference](https://www.cs.virginia.edu/stream/ref.html)). A STREAM copy figure from a write-allocate machine therefore understates the bytes the memory system moved by a third, and a triad figure by a quarter. Hager's correction multiplies copy and scale by 1.5 and add and triad by 4/3 ([Hager](https://blogs.fau.de/hager/archives/8263)).
->
-> A compiler can turn a copy loop into a call to `memcpy`, and glibc's x86 `memcpy` switches to non-temporal stores above a size threshold set by the tunable `glibc.cpu.x86_non_temporal_threshold` ([glibc manual](https://www.gnu.org/software/libc/manual/html_node/Hardware-Capability-Tunables.html)). A copy benchmark built that way measures copy at small sizes and copy-nt at large ones. The harness is compiled with `-fno-tree-loop-distribute-patterns`, which stops GCC from making that substitution, and the binary contains no call to `memcpy`.
-
-## A sequential sum on an unrecorded machine
-
-One run of a sequential sum over a 1 GB array was also made on the author's machine. Its CPU, DIMM configuration and compiler flags were not recorded. The harness that produced it is not in the repository, and whether the 8-thread run used SMT siblings is unknown.
-
-| Threads | GB/s | vs 1 thread |
-|---:|---:|---:|
-| 1 | 24.9 | 1.0× |
-| 2 | 44.1 | 1.8× |
-| 4 | 47.8 | 1.9× |
-| 8 | 63.7 | 2.6× |
-
-The flattening from 2 to 4 threads would be consistent with a machine whose DRAM channels saturate with two cores, as a dual-channel client system can. Without the hardware configuration the run cannot be interpreted further, and its numbers are not comparable with the VM's.
-
-## NUMA
-
-On a multi-socket machine, a thread that reads memory attached to the other socket crosses the inter-socket link. The crossing adds latency, and the thread shares the link's bandwidth. The VM reports one NUMA node, so none of the measurements include remote accesses. Placement and the remote-access penalty are discussed in [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling]].
-
-## Reproduction
-
-On Linux x86-64 with GCC, OpenMP and AVX-512, from this directory:
-
-```bash
-./run_bandwidth_bench.sh out 1 2 3 4 5     # builds, records the machine, one process per seed
-cat out/seed*.jsonl > results.jsonl
-python3 analyze_bandwidth_bench.py summary.json results.jsonl
+// triad
+for (size_t i = lo; i < hi; i++) a[i] = b[i] + s * c[i];
 ```
 
-The committed [`bandwidth_bench-results.jsonl`](bandwidth_bench-results.jsonl) keeps each sample with its seed, kernel, thread count, working set and repetition count. The runner needs about 8.5 GB of free memory and took 12 minutes for five seeds on the VM.
+[STREAM](https://www.cs.virginia.edu/stream/ref.html), the benchmark behind most published bandwidth figures, times copy, triad and two loops like them. It counts "how many bytes the user asked to be read plus how many bytes the user asked to be written". For eight elements of the triad that is three lines. How many does the memory move? And how many for `a[i] += s * b[i]`?
 
-> [!note]- How this was measured
-> - **Machine:** a shared 4-vCPU KVM guest (Firecracker, kernel `6.18.44-fc-v553`) whose CPU reports "Intel(R) Xeon(R) Processor @ 2.10GHz", family 6, model 207 (Emerald Rapids), one socket, one thread per core; L1D 48 KiB and L2 2 MiB per core and a 260 MiB L3, as reported by `/sys/devices/system/cpu/cpu0/cache`; 15.7 GiB of memory; one NUMA node. The guest exposes no hardware performance counters, so cache misses and outstanding requests were not counted. The recorded values are in [`bandwidth_bench-machine.txt`](bandwidth_bench-machine.txt).
-> - **Code:** [`bandwidth_bench.c`](bandwidth_bench.c), built by [`run_bandwidth_bench.sh`](run_bandwidth_bench.sh) with GCC 13.3.0 and `-O3 -march=native -mprefer-vector-width=512 -fopenmp -fno-tree-loop-distribute-patterns`. Threads are pinned with `OMP_PROC_BIND=close OMP_PLACES=cores`. Copy and triad are plain C loops that GCC vectorizes with 512-bit loads and stores; read and the streaming-store kernels use AVX-512 intrinsics (`_mm512_stream_pd`, then `sfence`).
-> - **Pages:** the arrays (4 GiB, 2 GiB and 2 GiB) are allocated with 2 MB alignment and `madvise(MADV_HUGEPAGE)` under THP mode `madvise`; `/proc/<pid>/smaps_rollup` during the first process showed 8,392,704 KiB of 8,395,092 KiB resident as huge pages.
-> - **Procedure:** five processes with seeds 1 to 5 ran one after another between 23:22 and 23:34 UTC on 2026-11-17. Each first-touches every array from four threads, then visits all 740 cells (5 kernels, 4 thread counts, 37 sizes) in its own shuffled order. For each cell it runs the kernel once to warm the caches, times one more run to choose a repetition count that lasts at least 20 ms, and records 7 samples with `CLOCK_MONOTONIC_RAW`.
-> - **Load:** the 1-minute load average before each process was 1.96 to 2.21. Besides the benchmark the VM ran this session's own tools, including a Node.js process that used about 17% of one CPU when checked before the run. The 4-thread runs share their cores with that load, which widens their ranges; the read minimum of 32.5 GB/s is a single process at 1 GiB, and the next lowest is 45.7 GB/s.
-> - **Latency:** after the sweep, [`mlp_bench.c`](mlp_bench.c) from the [[systems/performance/microbenchmarks/mlp|MLP benchmark]] ran a single pointer chase over a 4 GiB array with 2 MB pages, 5 blocks in each of 3 processes pinned to CPU 1. The median of the 15 samples is 163.2 ns (151.8 to 167.9). The output is in [`bandwidth_bench-latency.txt`](bandwidth_bench-latency.txt). The MLP note measured 151.6 ns on another instance of the same VM type.
-> - **Pilot:** an earlier pass (sizes up to 2 GiB) used a read kernel with one vector accumulator. Its samples are not included. Its one-thread DRAM medians differed from those above by 1 to 12%, the largest difference being read (15.3 against 13.7 GB/s).
-> - **Results:** every sample is in [`bandwidth_bench-results.jsonl`](bandwidth_bench-results.jsonl). [`analyze_bandwidth_bench.py`](analyze_bandwidth_bench.py) (Python 3.13, standard library only) prints the tables and writes [`bandwidth_bench-summary.json`](bandwidth_bench-summary.json). The figure's tests check every point it draws against that file, compare its per-level medians with those the Python script computes independently, and recompute the Little's-law and write-allocate numbers in its tables.
-> - **Not done:** McCalpin's own `stream.c` was not run as a cross-check. L3 latency was not measured, so the concurrency behind the L3 rate is not computed, and the L3's replacement behavior under several streams was not examined.
+## Count until they agree
 
-## Related notes
+Five loops ran on a cloud VM, over arrays that take up 1 to 4 GiB together.<Side>Four cores of an Emerald Rapids Xeon, in November 2026. The lines are worked out from the code. A VM like this one doesn't give access to the counters that would show them.</Side> The figure starts with STREAM's count, which makes some loops look much faster than others.
 
-- [[systems/performance/microbenchmarks/mlp|memory-level parallelism]], for fill buffers and Little's law with one core
-- [[systems/performance/microbenchmarks/prefetch|software prefetching]]
-- [[systems/performance/microbenchmarks/README|measuring real DRAM latency]]
-- [[systems/performance/microbenchmarks/reductions|parallel reductions]]
-- [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|NUMA-aware scheduling and locality]]
-- [[systems/performance/streaming_benchmarks/cache_line_efficiency/README|cache line efficiency]]
+But suppose memory handles lines at one steady pace, whatever they are for. Then all five bars would be equally long once you counted the right lines. Tick kinds of line on and off. How many of the five can you get level?
+
+<Counts id="counts" />
+
+No count levels all five, but two of them level four.
+
+<Try on="counts" do="rfw 1">Count every line</Try> and both copies and both triads come to about 19 GB/s. Streaming stores made the copy 1.55 times as fast without moving lines any faster: it sends two lines where the plain copy sends three. With <Try on="counts" do="rfw 4">four cores at work</Try> the same four stay level, at 17 to 18 GB/s for each core.
+
+The plain read doesn't fit. If a core can move 19 GB/s of any lines, why does it read at only 13.7?
+
+Perhaps written lines are free, because nobody waits for them to arrive. <Try on="counts" do="rf 1">Count what is read</Try>, fetches included, and the plain read falls in with the others, at 12.5 to 14.2 GB/s. But now the streaming copy is the odd one out. It reads 9.7 GB/s on a core that manages 13 in the streaming triad.
+
+If one limit held back all five loops, some count of lines would come out the same for all of them. None does, and in both of these counts the odd one out is off by more than the runs vary.<Side>The thin lines span 25 runs: five sizes in each of five processes.</Side> For loops that write, though, "19 GB/s, counting every line" is a good rule on this machine.
+
+That settles the triad: it asks for three lines and the memory moves four. `a[i] += s * b[i]` asks for three too, and three is all it moves, because it loads the line of `a` anyway. The extra read appears only when a loop overwrites what it hasn't read.
+
+## One core runs out of requests
+
+One core reading 13.7 GB/s gets a new line every 4.7 ns. Yet on this VM a single line takes 163 ns to [[systems/performance/microbenchmarks/README|come from memory]]. For both to be true, about 35 lines have to be on their way at any moment.<Side>That is 163 / 4.7. It is a lower bound, because 163 ns was measured on an idle memory and a line takes longer when the memory is busy.</Side>
+
+A core can wait for only so many at once. Its loads have [[systems/performance/microbenchmarks/mlp|16 places for missing lines]], enough for 6.3 GB/s. The others are asked for by the [[systems/performance/microbenchmarks/prefetch|prefetcher]] at the L2 cache, which notices that you are reading in order and runs ahead. The L2 has [48 places](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf), so 35 under way is possible, and a great many more is not.<Side>Intel gives 16 and 48 for Golden Cove. That the core in this VM, a later relative, has the same is an assumption.</Side>
+
+The same division gives 32 to 36 reads under way for the plain copy and both triads, but only 25 for the streaming copy. Its stores may be in the way: on some Intel processors a streaming store [takes one of the L1's places too](https://sites.utexas.edu/jdm4372/2018/01/01/notes-on-non-temporal-aka-streaming-stores) until its line has left. These runs can't show whether that is the cause.
+
+If each core is held up by its own places, a second core brings as many again. The table has the plain read on this VM beside an older run of mine, a sum over 1 GB. I didn't record that machine's processor or memory, or the compiler's flags, and the program is lost.
+
+| Threads | This VM | My older run |
+| ---: | ---: | ---: |
+| 1 | 13.7 GB/s | 24.9 GB/s |
+| 2 | 27.1 (2.0×) | 44.1 (1.8×) |
+| 4 | 51.9 (3.8×) | 47.8 (1.9×) |
+| 8 | – | 63.7 (2.6×) |
+
+On the VM, four cores read nearly four times as fast as one, so the memory had more to give than one core could ask for. In the older run the third and fourth thread added almost nothing. Had four threads used up the memory's bandwidth?
+
+If they had, eight threads couldn't have got a third more out of the same memory. Perhaps the cores were the limit: two threads on one core share its places, so four threads on two cores would do little better than two.
+
+Or perhaps it wasn't the same memory. A machine with two processors has memory at each, and four threads [[systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality|kept to one side]] could have used up that side's share. Only a record of where the threads ran could tell the two apart, and there is none.
+
+## Streaming pays only past the cache
+
+A streaming store saves one trip to memory, and a small copy doesn't make that trip. From what size on would you use one?
+
+<StreamingRatio />
+
+On one core, about 256 MiB. While both arrays fit in the L2, the plain copy never goes to memory and runs at 84 GB/s. The streaming copy sends every line of `c` there, however small the arrays are, and gets 28.5. In the L1 it is sixteen times slower.
+
+From 4 to 128 MiB, inside the L3, the two come out even, at about 25 GB/s. These runs don't show why, so don't expect it elsewhere. Beyond the L3 the fetch comes from memory, and leaving it out makes the copy about one and a half times as fast. Four cores have four L2 caches, so their curve takes its first step later.
+
+`memcpy` makes this choice for you by size. On another VM of this type, glibc's version [is set to switch](bandwidth-experiments/glibc-threshold.txt) at a copy of 131 MiB, which with its source makes 262, about the size of the L3. `ld.so --list-tunables` prints [the threshold](https://www.sourceware.org/glibc/manual/2.41/html_node/Hardware-Capability-Tunables.html) for yours.
+
+What `memcpy` can't know is what you do next. If the next step reads the output, and a plain store would have left it in the cache, a streaming store has just sent it away, and it has to be fetched again.
+
+## Copy and scale should agree
+
+STREAM's other two loops are scale, `b[i] = s * c[i]`, and add, `c[i] = a[i] + b[i]`. Here is a report with made-up numbers, from a machine whose memory has a peak of 307 GB/s:
+
+| Copy | Scale | Add | Triad |
+| ---: | ---: | ---: | ---: |
+| 201 GB/s | 135 GB/s | 150 GB/s | 151 GB/s |
+
+Is the multiplication in scale so expensive? Find a reading under which all four loops tell you the same thing, and say how much of the peak was reached.
+
+<details>
+<summary>One memory, four loops</summary>
+
+Copy and scale touch the same lines, and one multiplication is nothing beside a trip to memory. A gap of 1.5 between the two says that copy got streaming stores and scale didn't. GCC can bring that about unasked. From `-O2` on, recent versions [replace such loops with library calls](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Optimize-Options.html), here one to `memcpy`, and for arrays this big [`memcpy` usually streams](https://blogs.fau.de/hager/archives/8263).
+
+So copy's 201 is already every line. Scale moved three lines for each two that were counted, and add and triad four for each three. That makes 135 × 3/2 = 202, 150 × 4/3 = 200 and 151 × 4/3 = 201. The memory did about 200 GB/s in all four, two thirds of its peak.
+
+</details>
+
+Before you hold a figure against a spec sheet, or against another machine's, ask:
+
+- **Which stores did the loop get?** A copy through `memcpy` and a copy with plain stores can't be compared until both are counted by lines.<Side>The benchmark on this page was compiled with `-fno-tree-loop-distribute-patterns`, which keeps GCC from calling `memcpy`.</Side>
+- **Were the arrays big enough?** STREAM wants each one at least four times the size of all last-level caches together. Reading 64 MiB on this VM gave 26 GB/s, nearly twice what its memory gives one core.
+- **Did the processor skip the fetch by itself?** Some notice that a whole line is about to be overwritten. In [one comparison](https://arxiv.org/abs/2409.08108) Nvidia's Grace avoided all the extra reads. Intel's Sapphire Rapids avoided at most a quarter, and only with many cores at work. Where that happens, multiplying by 3/2 or 4/3 overcorrects.
+- **How many cores?** A figure for one core tells you how many lines it can wait for at once. To see what the memory can do, give every core a thread of its own.
+
+<details>
+<summary>How this was measured</summary>
+
+**Machine.** A shared 4-vCPU KVM guest whose processor reports itself as an Intel Xeon at 2.10 GHz, family 6, model 207 (Emerald Rapids), with 48 KiB of L1 and 2 MiB of L2 per core, a 260 MiB L3 and 15.7 GiB of memory. [`bandwidth_bench-machine.txt`](bandwidth_bench-machine.txt) has the details. Nothing inside the guest shows what else its host was doing. Neither the host's model nor its memory is known, so none of these numbers can be given as a share of a peak.
+
+**Program.** [`bandwidth_bench.c`](bandwidth_bench.c), built by [`run_bandwidth_bench.sh`](run_bandwidth_bench.sh) with GCC 13.3 and `-O3 -march=native -mprefer-vector-width=512 -fopenmp -fno-tree-loop-distribute-patterns`, one thread to a core, on 2 MiB pages. The read adds into four vectors, because with only one, [[systems/performance/microbenchmarks/reductions|adds that wait for each other]] held it to 60 to 90 GB/s in the L1, where it now reaches 215. [`check_kernels.c`](bandwidth-experiments/check_kernels.c) compares every loop with a plain scalar one.
+
+**Runs.** Five processes one after another on 17 November 2026, each going through all 740 combinations of loop, thread count and size in its own shuffled order, with 7 samples of at least 20 ms each. Every number is a median: over the samples, then the processes, then, for DRAM, the five sizes from 1 to 4 GiB. Below 4 GiB the arrays of the copy and the triad are smaller than STREAM's rule asks, but their speeds at 1 GiB and at 4 GiB differ by less than 5% on one core. The session's own tools ran beside it and took part of one core, which shows in the wide ranges at four cores.
+
+**Latency.** A pointer chase over 4 GiB after the runs: median 163.2 ns, from 151.8 to 167.9 over [15 samples](bandwidth_bench-latency.txt).
+
+**One core at every level**, in GB/s as STREAM counts:
+
+| | L1 | L2 | L3 | DRAM |
+| --- | ---: | ---: | ---: | ---: |
+| read | 215.5 | 147.2 | 25.1 | 13.7 |
+| copy | 380.2 | 83.9 | 24.9 | 12.5 |
+| triad | 328.0 | 97.3 | 25.3 | 14.2 |
+| copy, streaming | 23.4 | 28.5 | 24.1 | 19.3 |
+| triad, streaming | 29.7 | 40.6 | 26.2 | 19.5 |
+
+**Not run yet.** [`split_bench.c`](bandwidth-experiments/split_bench.c) has three more loops, written to find out what holds back the plain read and the streaming copy.
+
+**Again.** `./run_bandwidth_bench.sh out 1 2 3 4 5` takes about 12 minutes and 8.5 GB of memory. [`ledger.py`](bandwidth-experiments/ledger.py) computes both figures from [the samples](bandwidth_bench-results.jsonl), and [`analyze_bandwidth_bench.py`](analyze_bandwidth_bench.py) prints every size and thread count.
+
+</details>
