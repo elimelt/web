@@ -8,7 +8,7 @@ tags:
 date: 2026-12-14
 updated: 2026-12-22
 status: evergreen
-description: "Three small eBPF programs that load, run and go wrong without an error: a counter that loses counts, a pointer that ends up at another key, and a reader that never wakes. What they have in common decides how to use a map or the ring buffer."
+description: "How eBPF programs share data through maps and send events through the ring buffer: lost updates between CPUs, reused hash elements, the errors that a failed update returns, the choice of a map type, and wakeup flags that can leave a reader asleep."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -33,23 +33,23 @@ sources:
     type: article
 ---
 
-This program counts system calls. The [verifier](/systems/operating-systems/ebpf/verifier) accepts it, it runs, and the total is too low.
+eBPF programs on several CPUs can write to the same *map* at once. If two of them increment a value with a plain `*n += 1`, one increment can be lost, as in this counter of system calls, which the [verifier](/systems/operating-systems/ebpf/verifier) accepts:
 
 <Listing id="count" file="maps-experiments/calls.bpf.c" lines="7-26" name="calls.bpf.c" />
 
-It is [attached](/systems/operating-systems/ebpf/hooks) to the start of every system call. For a test, four threads, one on each CPU, made a million calls apiece. In five such runs, between 52,000 and 182,000 of the four million were missing from the count, and nothing had reported an error.
+In a test it was [attached](/systems/operating-systems/ebpf/hooks) to the start of every system call, and four threads, one on each CPU, made a million calls each. In each of five runs, between 52,000 and 182,000 of the four million were missing from the count, and no error was reported.
 
-The count is kept in a *map*. A program's own variables are gone when it returns, so whatever it wants to remember goes into one of these, a kernel object that every CPU can reach and that user space reads through a file descriptor.<Side>Global variables work the same way: libbpf puts them in an array map with one element.</Side> <Try on="count" do="20">The lookup</Try> is a *helper*, a kernel function that programs may call. It returns the address of the value inside the map, not a copy.
+A program's own variables are gone when it returns. A map is a kernel object that keeps data between runs. Every CPU can reach it, and user space reads it through a file descriptor.<Side>Global variables work the same way: libbpf puts them in an array map with one element.</Side> <Try on="count" do="20">`bpf_map_lookup_elem()`</Try> is a *helper*, a kernel function that programs may call. It returns the address of the value inside the map instead of a copy.
 
-## Two CPUs, one value
+<span id="two-cpus-one-value"></span>
 
-<Try on="count" do="22">`*n += 1`</Try> is a load, an addition and a store. When two CPUs load the same number, both store the same sum, and one call is lost. This is an ordinary [race](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects), and in most code you would put a mutex around it.
+## Lost updates on a shared value
 
-A program on a kernel hook can't take one. It may have interrupted code that holds a lock, or be running where sleeping is forbidden, and then a wait might never end.
+<Try on="count" do="22">`*n += 1`</Try> is a load, an addition and a store. When two CPUs load the same number, both store the same sum, and one call is lost. In most code, a mutex would prevent this [race](/systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects).
 
-So a map operation never makes a program wait for something that might not come. Where other code would have waited, you get something else: a lost write, a value that changes under you, an error code, or an event that nobody reads.
+A program on a kernel hook can't take a mutex. It may have interrupted code that holds a lock, or run where sleeping is forbidden, and the wait might never end. Map operations therefore never wait for something that might not happen. Instead, they can lose a write, change a value that a program is using, return an error, or leave an event unread.
 
-Here are three attempts at a right count. Which of them work?
+Three alternatives were tested on the same load:
 
 ```c
 // atomic: load, add and store in one step
@@ -70,82 +70,82 @@ __uint(type, BPF_MAP_TYPE_PERCPU_HASH);
 | update | 1,053,153 to 1,270,173 | 1,500 ns |
 | per-CPU | 4,000,000 | 20 ns |
 
-The update loses far more than the program it was meant to repair. The helper does hold a lock, but only while it stores. The number it stores was read before that, and the slower the call, the more likely another CPU has read the same one.
+The update helper loses the most. It holds its lock only while it stores a number that was read earlier, and the slower the call, the more likely another CPU has read the same one.
 
-In the per-CPU map no two CPUs share a value, so there is nothing to lose, and no [cache line that has to travel](/systems/performance/microbenchmarks/false_sharing) from one to the other. User space reads all the copies and adds them up.<Side>The plain `+= 1` is safe here from other CPUs only. If another run on the same CPU can cut in between the load and the store, from an interrupt or after a task switch, use the atomic add as well.</Side> The atomic add was exact in four runs and 15 calls short in the fifth. An atomic addition can't lose a call, so the leak must be [elsewhere in the program](#when-an-update-says-no). It turns up below.
+In a per-CPU map each CPU has its own copy of the value, so no increment is lost and no [cache line moves between CPUs](/systems/performance/microbenchmarks/false_sharing). User space adds up the copies.<Side>The plain `+= 1` is safe here from other CPUs only. If another run on the same CPU can cut in between the load and the store, from an interrupt or after a task switch, use the atomic add as well.</Side>
 
-## A pointer that changes its key
+The atomic add was exact in four runs and 15 calls short in the fifth. The likely cause is a new key: two CPUs look it up together, both find nothing and insert a 1, and one insert replaces the other. In a separate test, four CPUs made the first call with a new number together, 2,000 times. The atomic counter recorded between 3,353 and 6,146 of those 8,000 calls in five tries.
 
-An update replaces a value while other CPUs may hold pointers to it. What do they read through those pointers afterwards?
+The corrected program inserts a zero if the key is still absent, looks the key up again and adds:
 
-Here `p` comes from looking up key 1, and then the program updates some keys with the helper. After one update, `p` reads an old value of key 1. Try to make it read a value that key 1 never had.
+<Listing id="safe" file="maps-experiments/calls.bpf.c" lines="83-102" name="calls.bpf.c" />
+
+It counted all 8,000 calls every time. Calls whose key doesn't fit in the map are counted in <Try on="safe" do="100">`uncounted`</Try>.
+
+<span id="a-pointer-that-changes-its-key"></span>
+
+## Element reuse in hash maps
+
+A pointer returned by a lookup can later read the value of a different key. `bpf_map_update_elem()` doesn't overwrite an existing value in a hash map, because another CPU may be halfway through reading it. It [fills a spare element](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/hashtab.c), links that into the map and takes the old one out. The old element becomes the spare for this CPU's next update, of any key.
+
+In the figure, `p` comes from looking up key 1. After an <Try on="kept" do="1">update of key 1</Try>, `p` reads the old value of key 1. After an <Try on="kept" do="12">update of key 2</Try> as well, it reads key 2's value.
 
 <KeptPointer id="kept" />
 
-Update <Try on="kept" do="12">key 1 and then key 2</Try>, and `p` reads key 2's value. The helper doesn't write over the old value, because another CPU may be halfway through reading it. It [fills a spare element](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/hashtab.c), links that into the map and takes the old one out. The old one is then the spare for this CPU's next update, whichever key that is for.
+Kernel code usually waits until [every CPU that might still be reading memory is done](https://github.com/torvalds/linux/blob/v7.4/Documentation/RCU/whatisRCU.rst) before reusing it. Hash maps reuse elements without this wait.
 
-Kernel code that reuses memory like this usually waits first until [every CPU that might still be reading it is done](https://github.com/torvalds/linux/blob/v7.4/Documentation/RCU/whatisRCU.rst). A hash map doesn't wait.
+Updates from another CPU have the same effect. In 15 runs, one CPU updated keys 1 and 2 in a loop while another looked up key 1 ten million times. A read straight after the lookup returned key 2's value 97 to 10,074 times per run. In the five runs that read again a quarter of a microsecond later, 17 to 24% of the second reads returned it too.<Side>In the same runs, 40 to 12,209 lookups found nothing at all, though key 1 was never deleted. `NULL` doesn't prove that a key is absent while others update the map.</Side>
 
-The updates needn't come from the program that holds `p`. In 15 runs, one CPU updated keys 1 and 2 in a loop while another looked up key 1 ten million times. Even a read straight after the lookup gave key 2's value, 97 to 10,074 times per run. In the five runs that read again a quarter of a microsecond later, 17 to 24% of those reads did.<Side>In the same runs, 40 to 12,209 lookups found nothing at all, though key 1 was never deleted. `NULL` doesn't prove that a key is absent while others update the map.</Side>
+To avoid this, change existing values through the pointer, as the atomic add does, and use the update helper only for new keys.<Side>If several fields have to change together, put a [`bpf_spin_lock`](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/map_hash.rst) in the value. The verifier rejects that in kprobe and tracepoint programs.</Side> An element stays in place until its key is deleted, updated with the helper, or evicted from an LRU map. In an array map, elements never move.
 
-So if a value changes often, change it through the pointer, as the atomic add does, and use the update helper only for new keys.<Side>If several fields have to change together, put a [`bpf_spin_lock`](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/map_hash.rst) in the value. The verifier refuses that in kprobe and tracepoint programs.</Side> An element stays where it is until its key is deleted, updated with the helper, or thrown out of an LRU map to make room. In an array map, elements never move at all.
+<span id="when-an-update-says-no"></span>
 
-## When an update says no
+## Failed updates
 
-An update can fail, and <Try on="count" do="24">the first program</Try> doesn't look. These are the answers from full maps, and from an update that interrupted another one:
+An update can fail, and <Try on="count" do="24">the first program</Try> ignores the result. The table covers full maps and an update that interrupts another:
 
-| What happened | What the program is told |
+| Situation | Result |
 | --- | --- |
 | The hash map is full | `-E2BIG` |
-| The LRU hash map is full | 0, and some other key is gone |
+| The LRU hash map is full | 0, and some other key is evicted |
 | The ring buffer is full | `NULL` from reserve, `-EAGAIN` from output |
 | The program interrupted an update in the same bucket | `-EDEADLK` |
 | The program interrupted an update in another bucket, and both updates replace a value | `-EBUSY`, since Linux 7.4 |
 
-The last two can happen when a program is attached to a function that the kernel calls in the middle of an update, or is started by an interrupt that can't be held off.
+The last two can happen when a program is attached to a function that the kernel calls during an update, or is started by an interrupt that can't be held off.
 
-Each bucket of the table has a lock. If the program updates a key in the same bucket, it needs the lock that its own CPU is holding. An ordinary spinlock would spin for ever, since the holder can't go on until the program returns.
+Each bucket has a lock. A program that updates a key in the same bucket needs the lock that its own CPU is holding, and the holder can't continue until the program returns. An ordinary spinlock would deadlock. Since Linux 6.15 the bucket locks [detect that their CPU already holds them](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/rqspinlock.h) and return an error.<Side>Before that, such an update got `-EBUSY` too. The new locks also give up with `-ETIMEDOUT` after a quarter of a second, for deadlocks they didn't recognize.</Side>
 
-Since Linux 6.15 the bucket locks [know what their CPU already holds](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/rqspinlock.h), and refuse.<Side>Before that, such an update got `-EBUSY` too. The new locks also give up with `-ETIMEDOUT` after a quarter of a second, for deadlocks they didn't recognize.</Side>
+`-EBUSY` concerns the spare element: the interrupted update has taken this CPU's spare and hasn't yet put the old element in its place.<Side>Before 7.4 it put the old element there while that was still in the map, so the second update could write into an element that others were still finding.</Side>
 
-The `-EBUSY` is about the spare element: the interrupted update has taken this CPU's, and hasn't put the old one in its place yet.<Side>Before 7.4 it put the old element there while that was still in the map, so the second update could write into an element that others were still finding.</Side>
+<span id="which-map"></span>
 
-Back to the 15 calls that the atomic counter missed. When two CPUs meet a system call number for the first time together, both find nothing and both insert a 1, and one insert replaces the other. That is the likely leak. To provoke it, four CPUs made the first call with a new number together, 2,000 times over. Of those 8,000 calls the atomic counter found between 3,353 and 6,146 in five tries.
+## Map types
 
-The repaired program inserts a zero, and only if nothing is there yet. Then it looks again and adds:
-
-<Listing id="safe" file="maps-experiments/calls.bpf.c" lines="83-102" name="calls.bpf.c" />
-
-It counted all 8,000 every time. And when the map has no room, <Try on="safe" do="100">`uncounted`</Try> says how much is missing.
-
-## Which map
-
-Each type has its own way to find a value, and its own answer when there is no room for one more.
-
-| You want | Type | When there's no room |
+| Use | Type | When there is no room |
 | --- | --- | --- |
 | Values numbered from 0 | `ARRAY` | Never full. A lookup past the end is `NULL` |
 | Any key | `HASH` | `-E2BIG` |
 | Any key, in a table that grows | `RHASH` (7.2) | `-E2BIG`, or `-ENOMEM` before that |
-| Any key, where old ones may be forgotten | `LRU_HASH` | Another key goes, and you aren't told |
+| Any key, where old ones may be dropped | `LRU_HASH` | Another key is evicted without an error |
 | Counters on many CPUs | `PERCPU_ARRAY`, `PERCPU_HASH` | Like `ARRAY` and `HASH` |
 | The [longest matching address prefix](/systems/networks/3-network/internetworking#a-route-is-a-stretch-of-a-line) | `LPM_TRIE` | `-ENOSPC` |
-| “Have I seen this before?” | `BLOOM_FILTER` | [More false yeses](/algorithms/probabilistic/bloom-filters) |
-| To swap a whole table at once | `ARRAY_OF_MAPS`, `HASH_OF_MAPS` | Like `ARRAY` and `HASH` |
-| To jump to another program | `PROG_ARRAY` | From an empty slot, no jump |
-| Your own structures, shared with user space | `ARENA` (6.9) | No page: `NULL` |
-| Events for user space | `RINGBUF` (5.8) | `NULL`, or the oldest go with `BPF_F_RB_OVERWRITE` (6.19) |
+| Membership tests | `BLOOM_FILTER` | [More false positives](/algorithms/probabilistic/bloom-filters) |
+| Replacing a whole table at once | `ARRAY_OF_MAPS`, `HASH_OF_MAPS` | Like `ARRAY` and `HASH` |
+| Jumping to another program | `PROG_ARRAY` | From an empty slot, no jump |
+| Custom structures, shared with user space | `ARENA` (6.9) | No page: `NULL` |
+| Events for user space | `RINGBUF` (5.8) | `NULL`, or the oldest are overwritten with `BPF_F_RB_OVERWRITE` (6.19) |
 
-If you can number your keys, take an array. Its lookup is [compiled into a few instructions](/systems/operating-systems/ebpf/isa-and-jit) instead of a call. It took 1 ns with a thousand values and 9 ns with a million, where a [hash lookup](/algorithms/foundations/hash-tables) took 9 and 146 ns.
+If the keys can be numbered, use an array. Its lookup is [compiled into a few instructions](/systems/operating-systems/ebpf/isa-and-jit) instead of a call. It took 1 ns with a thousand values and 9 ns with a million, where a [hash lookup](/algorithms/foundations/hash-tables) took 9 and 146 ns.
 
-With a million keys, neither map fits in the core's own 2 MiB of cache. But an array's addresses follow directly from the keys, so the processor can [fetch several at once](/systems/performance/microbenchmarks/mlp), while a hash lookup has to load a pointer before it knows where to look next.
+With a million keys, neither map fits in the core's own 2 MiB of cache. The processor can [fetch several array values at once](/systems/performance/microbenchmarks/mlp), because their addresses follow from the keys. A hash lookup has to load a pointer before the next address is known.
 
-A hash map takes the memory for all its elements when it's created. The kernel's [ordinary allocator](/systems/operating-systems/memory/slab) can't be called from every place where a program runs, and until Linux 6.1 there was no other. Now [BPF has its own](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/memalloc.c), and `BPF_F_NO_PREALLOC` makes a map allocate each element as it's needed.
+By default, a hash map allocates all its elements when it is created, because the kernel's [ordinary allocator](/systems/operating-systems/memory/slab) can't be called from every place where a program runs. Linux 6.1 added [an allocator for BPF](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/memalloc.c), and with `BPF_F_NO_PREALLOC` a map allocates each element when it is needed.
 
-The table of buckets keeps its size even then. In an `RHASH` map it grows with the number of elements. That type also [writes an update over the old value](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/hashtab.c#L3207), as an array does, so updates don't make a kept pointer change its key. In return, a reader can catch a large value half written. It wasn't measured here.
+The table of buckets still has a fixed size, except in an `RHASH` map, where it grows with the number of elements. `RHASH` also [writes an update over the old value](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/hashtab.c#L3207), as an array does. A kept pointer therefore stays with its key, but a reader can see a large value half written. This type wasn't measured here.
 
 <details>
-<summary>What each operation costs</summary>
+<summary>Measured cost of each operation</summary>
 
 Nanoseconds on one CPU, with no other CPU using the map. Every map had room for 1,048,576 entries, and no key was used again until all the others had been. Medians of 5 runs.
 
@@ -163,45 +163,45 @@ Nanoseconds on one CPU, with no other CPU using the map. Every map had room for 
 | the same with `BPF_F_NO_PREALLOC` | 70 | 172 | 470 |
 | `LRU_HASH` update of an existing key | 125 | 289 | 801 |
 
-A trie visits one node for each bit that tells its prefixes apart. The Bloom filter's size depends on `max_entries` alone, so more keys don't slow it down.
+A trie visits one node for each bit that distinguishes its prefixes. The Bloom filter's size depends on `max_entries` alone, so more keys don't slow it down.
 
 </details>
 
-## Sending events out
+<span id="sending-events-out"></span>
 
-A count is no help when user space wants to know about each call. For that there is the ring buffer, one queue shared by all CPUs. A program reserves room for a record, fills it in where it lies, and submits it.
+## The ring buffer
 
-Only the reservation takes a lock, for as long as it takes to move the end of the queue, so two CPUs can fill in their records side by side. A reserved record is marked busy, and submitting clears the mark, [never before the contents can be seen](/systems/operating-systems/concurrency/memory-ordering).
+`RINGBUF` sends individual events to user space through one queue shared by all CPUs. A program reserves room for a record, fills it in place, and submits it.
 
-The reader takes records in the order they were reserved, and stops at the first that is still marked, even if later ones are finished.
+Only the reservation takes a lock, to move the end of the queue, so two CPUs can fill in their records in parallel. A reserved record is marked busy, and submitting clears the mark, [never before the contents are visible](/systems/operating-systems/concurrency/memory-ordering). The reader takes records in the order they were reserved. It stops at the first one still marked busy, even if later ones are finished.
 
-If the reader falls behind until the ring is full, the program doesn't wait for room. `bpf_ringbuf_reserve()` returns `NULL`, and the event is gone. Count those, or nobody will know.
+If the reader falls behind until the ring is full, `bpf_ringbuf_reserve()` returns `NULL` and the event is lost. The program has to count such losses itself.
 
-## The reader that never wakes
+<span id="the-reader-that-never-wakes"></span>
 
-A reader sleeps while there is nothing to read, and waking it is most of what an event costs. So the kernel tries to do it only when it must. On every submit it [compares two positions](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/ringbuf.c). If the reader has got exactly as far as this record, it may be asleep, and is woken. If it is further back, it still has older records to read and will come to this one by itself.
+## Wakeup flags and missed wakeups
 
-Below, a program reserves twelve records and discards two of them instead of submitting. Waking the reader for those is a waste. Tap record 4 to make it *quiet*, which passes `BPF_RB_NO_WAKEUP`.
+Waking a sleeping reader is most of what an event costs, so with the default flag, 0, the kernel does it only when needed. On every submit it [compares two positions](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/ringbuf.c). A reader that has got exactly as far as this record may be asleep, and is woken. A reader further back still has older records to read and will reach this one without a wakeup.
+
+A program can also discard a reserved record. Waking the reader for that is unnecessary work, and the flag `BPF_RB_NO_WAKEUP` (*quiet* in the figure) prevents it, but the reader may then sleep through later events. Of the twelve records in the figure, two are discarded. With *quiet* on <Try on="ring" do="000n00000000">the discard of record 4</Try>, seven events are never read.
 
 <RingWakes id="ring" />
 
-The plan was to save one wake, and <Try on="ring" do="000n00000000">seven events never arrive</Try>. A discarded record stays in the ring until the reader steps over it, and the reader is asleep in front of it. Each later submit finds the reader further back, takes it to be busy, and lets it sleep. After one quiet record, a 0 no longer wakes anyone.
+A discarded record stays in the ring until the reader steps over it, and here the reader is asleep in front of it. Every later submit finds the reader further back and doesn't wake it.
 
-Linux does the same. After one quiet discard into a ring of 1 MiB came 1,000 ordinary events, and three calls to libbpf's `ring_buffer__poll()` returned nothing. After 70,000 the ring was full, 4,466 events had been dropped, and `poll` still returned nothing. Its timeout doesn't help, because it returns without looking into the ring. The [description of the helper](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/bpf.h) has warned of this since Linux 7.1.
+Linux behaves the same way. After one quiet discard into a ring of 1 MiB and 1,000 ordinary events, three calls to libbpf's `ring_buffer__poll()` returned nothing. After 70,000 events the ring was full, 4,466 had been dropped, and `poll` still returned nothing. Its timeout doesn't help, because it returns without looking into the ring. The [description of the helper](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/bpf.h) has warned of this since Linux 7.1.
 
-A second tap makes a record *force*: `BPF_RB_FORCE_WAKEUP` wakes the reader wherever it has got to. Now deliver all ten events with a single wake.
+`BPF_RB_FORCE_WAKEUP` (*force* in the figure) wakes the reader wherever it is. One wakeup delivers all ten events if <Try on="ring" do="nnnnnnnnnnnf">the last record has *force*</Try> and the others are quiet. With <Try on="ring" do="nnnnnnnnnnn0">flag 0 on the last record</Try>, the reader is never woken. Once it sleeps in front of a quiet record, it needs a forced wakeup, or has to check the ring without being woken.
 
-It takes a <Try on="ring" do="nnnnnnnnnnnf">*force* on the last record</Try>. With <Try on="ring" do="nnnnnnnnnnn0">a 0 there</Try>, the reader is never woken at all. While a quiet record lies in front of a sleeping reader, only a force wakes it. The other way out is a reader that looks into the ring without being woken.
-
-A real program can't know which event is the last, but it can ask how much is waiting, and wake the reader when that has become worth it:
+A program doesn't have to find the last event. It can query how much data is waiting and force a wakeup above a threshold:
 
 <Listing id="send" file="maps-experiments/send.bpf.c" lines="15-40" name="send.bpf.c" />
 
-The last few events of a burst never reach that mark. For them, the reader has to look into the ring by itself when nobody has woken it for a while:
+The last events of a burst may stay below the threshold, so the reader also checks the ring when its `poll` times out:
 
 <Listing id="read" file="maps-experiments/send.c" lines="27-32" name="send.c" />
 
-What this saves, with one event about every 10 µs:
+The costs with one event about every 10 µs:
 
 | Wakeups | Added to each call | Wakes per 1,000 events | An event waits, on average |
 | --- | ---: | ---: | ---: |
@@ -209,21 +209,21 @@ What this saves, with one event about every 10 µs:
 | When 4,096 bytes are waiting | 330 ns | 6 | 1 ms |
 | Never, only the 10 ms timeout | 100 ns | 0 | 5 ms |
 
-You pay for fewer wakes with later events, and a mistake with the flags is silent. Andrii Nakryiko, in his [introduction to the ring buffer](https://nakryiko.com/posts/bpf-ringbuf/), says of leaving them out: “No flag is a good and safe default.”
+Fewer wakeups delay the events, and a mistake with the flags produces no error. Andrii Nakryiko, in an [introduction to the ring buffer](https://nakryiko.com/posts/bpf-ringbuf/), says of leaving them out: “No flag is a good and safe default.”
 
 <details>
-<summary>The ring buffer or the older perf buffer</summary>
+<summary>The ring buffer compared with the older perf buffer</summary>
 
-Before Linux 5.8, events went through a `PERF_EVENT_ARRAY`, with a separate buffer for each CPU. User space has to merge those to get the events in order, and each must be large enough for the busiest CPU. The ring buffer was [written to end both problems](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/ringbuf.rst).
+Before Linux 5.8, events went through a `PERF_EVENT_ARRAY`, with a separate buffer for each CPU. User space has to merge those to get the events in order, and each must be large enough for the busiest CPU. The ring buffer was [written to solve both problems](https://github.com/torvalds/linux/blob/v7.4/Documentation/bpf/ringbuf.rst).
 
-The price is one lock for all CPUs. [Nakryiko](https://nakryiko.com/posts/bpf-ringbuf/) expects that to matter only at “millions of events per second”. There, one ring for each CPU in an `ARRAY_OF_MAPS` divides the lock again. He names one case for care: a program run by a non-maskable interrupt, whose reservation can fail though the ring has room.
+In exchange, all CPUs share one lock. [Nakryiko](https://nakryiko.com/posts/bpf-ringbuf/) expects that to matter only at “millions of events per second”. At such rates, one ring for each CPU in an `ARRAY_OF_MAPS` divides the lock again. The article names one exception: a program run by a non-maskable interrupt, whose reservation can fail though the ring has room.
 
 </details>
 
 <details>
 <summary>How this was measured</summary>
 
-**The machine** is a virtual one with 4 CPUs (Intel Xeon, 2.10 GHz) and Linux 6.18.44. In a virtual machine, waking a thread on another CPU [also involves the hypervisor](/systems/operating-systems/virtualization/cpu#moving-things-to-the-guests-side), so a wake is probably cheaper on real hardware. The times are medians of 5 runs, minus the time of the same system call with an empty program attached. With calls back to back instead of 10 µs apart, the three ways to wake the reader added about 7,700, 240 and 80 ns.
+**The machine** is a virtual one with 4 CPUs (Intel Xeon, 2.10 GHz) and Linux 6.18.44. In a virtual machine, waking a thread on another CPU [also involves the hypervisor](/systems/operating-systems/virtualization/cpu#moving-things-to-the-guests-side), so a wakeup probably costs less on real hardware. The times are medians of 5 runs, minus the time of the same system call with an empty program attached. With calls back to back instead of 10 µs apart, the three wakeup policies added about 7,700, 240 and 80 ns.
 
 **Interrupted updates** ran in an emulated machine with Linux 7.4. A program was attached to `bpf_obj_cancel_fields()`, which an update calls while it holds the bucket's lock if the values contain a timer, and it updated the map again.
 

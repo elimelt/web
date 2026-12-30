@@ -1,6 +1,6 @@
 import { define, enable, part } from "#lib/figure.ts";
 import { next, run, scene } from "./model.ts";
-import { buttonHtml, callText, labelOf, START, stretchesHtml, sumHtml } from "./render.ts";
+import { buttonHtml, callText, labelOf, SHOWN, START, stretchesHtml, sumHtml } from "./render.ts";
 
 define("maps-ring-wakes", (root) => {
   let flags = [...START];
@@ -18,7 +18,7 @@ define("maps-ring-wakes", (root) => {
     part(root, "call").textContent = callText(sent[at]);
   };
   enable(root);
-  draw();
+  draw(SHOWN);
   root.addEventListener("click", (event) => {
     const b = (event.target as Element).closest<HTMLElement>("button");
     if (!b) return;
