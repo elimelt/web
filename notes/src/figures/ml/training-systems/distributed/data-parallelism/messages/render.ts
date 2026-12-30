@@ -60,13 +60,13 @@ export function scoreHtml(s: State, o: Outcome, best: number[]): string {
   const n = o.messages.length;
   const close = 0.05;
   const done =
-    o.wait <= Math.min(...best) + close ? "No cut waits less." : n > 1 && n < N && o.wait <= best[n] + close ? `No ${n} messages wait less.` : "";
+    o.wait <= Math.min(...best) + close ? "The shortest wait possible." : n > 1 && n < N && o.wait <= best[n] + close ? `The shortest wait with ${n} messages.` : "";
   return `<b>${n} message${n === 1 ? "" : "s"}.</b> The GPU waits <b>${ms(o.wait)} ms</b>. <span class="dm-done">${done}</span>`;
 }
 
 export function render(): string {
   const o = run(START);
-  return `<p class="dm-task">The gradients of 25 matrices, last layer first. Tap one to send all that has gathered up to it (↓ MiB).</p>
+  return `<p class="dm-task">The gradients of 25 matrices, last layer first. Select a matrix to end a message after it, or select it again to undo that. ↓ is the size of the message in MiB.</p>
 <div class="dm-row" data-part="row">${rowHtml(START, false)}</div>
 <div data-part="chart">${chartHtml(o)}</div>
 <p class="dm-score" data-part="score" aria-live="polite">${scoreHtml(START, o, least(START.tokens, START.delay))}</p>
