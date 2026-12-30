@@ -28,19 +28,19 @@ sources:
     type: paper
 ---
 
-A masked lane of a vector instruction still takes its cycle: it computes a result, and the result is discarded. The share of lanes that do useful work therefore depends on control flow. Conditionals, loops with an early exit and the remainder at the end of an array all lower it. AVX cores, RISC-V chips and GPUs differ in how many elements form a group, and in whether software or hardware checks that a group agrees on a branch.
+A masked lane of a vector instruction still takes its cycle: it computes a result, and the result is discarded. The share of lanes that do useful work therefore depends on control flow. Conditionals, loops with an early exit and the remainder at the end of an array all lower it. AVX cores, RISC-V chips and GPUs differ in how many lanes share an instruction, and in whether software or hardware checks that all of them take the same side of a branch.
 
 <span id="the-mask-comes-after-the-adder"></span>
 
 ## Masking discards a computed result
 
-This is the middle of one lane of a vector unit. All lanes get the same `op`, and each has its own `a`, `b` and mask bit.
+All lanes of a vector unit get the same `op`, and each has its own `a`, `b` and mask bit. This is the middle of one lane:
 
 <Listing id="lane" file="simd-vectors-gpus-accelerators-experiments/masked_alu_lane.sv" lines="18-28" name="masked_alu_lane.sv, simulated with a testbench" />
 
-The mask bit acts only in <Try on="lane" do="28">the last line</Try>, after the adder. With the mask bit at 0, the lane discards the sum and keeps `old_value`, the previous content of its register.<Side>Adding up the lanes of one vector takes another circuit, a [tree of adders](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/reduction_tree.sv), or in software [[systems/performance/microbenchmarks/reductions|a few shuffles and adds]] after the loop.</Side>
+The mask acts only in <Try on="lane" do="28">the last line</Try>, after the adder. With a mask bit of 0, the lane discards the sum and keeps `old_value`, the previous content of its register.<Side>Adding up the lanes of one vector needs a [tree of adders](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/reduction_tree.sv), or [[systems/performance/microbenchmarks/reductions|a few shuffles and adds]] in software.</Side>
 
-A real chip may freeze the inputs of a masked lane to save power. To save time, it would have to give the lane to another element. [Some designs do](https://people.ece.ubc.ca/lemieux/publications/severance-fpga2015.pdf); the counts below are for machines that don't.
+A chip may freeze the inputs of a masked lane to save power. To save time, it would have to give the lane to another element. [Some designs do](https://people.ece.ubc.ca/lemieux/publications/severance-fpga2015.pdf), but the counts below are for machines that don't.
 
 <span id="forty-elements"></span>
 
@@ -50,29 +50,29 @@ This loop adds or subtracts, depending on the element:
 
 <Listing id="loop" file="simd-vectors-gpus-accelerators-experiments/loops.c" lines="4-6" name="loops.c" />
 
-In the figure, each square is a slot: one lane during one add or subtract.<Side>A chip with fewer adders than lanes takes several cycles for a row. The number of slots is the same.</Side> All forty elements start with the add. The vector machines still issue the subtraction, because the side depends on the data: the compiler emits the add, the subtraction and a selection between them for every element. Click an element to switch it to the other side.
+In the figure, each square is a slot, one lane during one add or subtract. Here all forty elements need the add. The vector machines still issue the subtraction. The side depends on the data, so the compiler emits the add, the subtraction and a selection between them for every element. Click an element to switch it to the other side.
 
 <LaneSheet id="sheet" />
 
 A GPU thread has its own branch. While all threads of a [[hardware/gpu-architecture|warp]] take the same side, only that side is issued. If <Try on="sheet" do="n=40; minus=12">element 12 alone</Try> subtracts, its whole warp issues the subtraction as well: one thread uses it and 31 are idle.
 
-A single add is too short for a branch to save time, because the jump costs instructions of its own, and Clang compiles this loop body for an H100 with no branch. Each row in the figure stands for one instruction of a side long enough to be worth skipping.
+A single add is too short for a branch to save time, because the jump costs instructions of its own. Clang compiles this loop body for an H100 with no branch. Each row in the figure stands for one instruction of a longer side.
 
-Vector code can also skip a side, by <Try on="sheet" do="n=40; minus=12; test">testing its mask</Try> and jumping if no lane needs the block. GCC generates this test by itself if the loop has no `else`.
+Vector code can also skip a side, by <Try on="sheet" do="n=40; minus=12; test">testing its mask</Try> and jumping if no lane needs the block.
 
-With the test on, all five machines follow the same rule. **An instruction is issued if any lane needs it, and it then takes a slot in every lane.** One divergent element therefore adds a whole row: 4 slots on the four-lane machine, 32 in the warp. Narrow groups lose fewer slots to a divergent element, but they issue more instructions, here 11 where the GPU issues 3.
+With the test on, the same rule holds for all five machines. **An instruction is issued if any lane needs it, and it then takes a slot in every lane.** One divergent element therefore adds a whole row: 4 slots on the four-lane machine, 32 in the warp. Narrow groups lose fewer slots but issue more instructions, here 11 where the GPU issues 3.
 
-If <Try on="sheet" do="n=40; minus=0,4,8,12,16,20,24,28,32,36; test">ten elements</Try>, one in every four, take the subtraction, the test saves nothing on any of the five. Every group then contains both sides, although three quarters of the elements still agree. For the two warps, two elements are enough.
+If <Try on="sheet" do="n=40; minus=0,4,8,12,16,20,24,28,32,36; test">ten elements</Try>, one in every four, take the subtraction, the test saves nothing on any of the five. Every group then contains both sides, although three quarters of the elements still need the add. For the two warps, one subtracting element in each is enough to remove the saving.
 
-Their position matters as much as their number. If the ten are <Try on="sheet" do="n=40; minus=0,1,2,3,4,5,6,7,8,9; test">adjacent</Try>, every machine has only one mixed group and one extra row. If the data can't be sorted that way, the branch may be [[ml/gpu-programming/optimizing-gpu-kernels|worth rewriting]].
+The count also depends on their position. If the ten are <Try on="sheet" do="n=40; minus=0,1,2,3,4,5,6,7,8,9; test">adjacent</Try>, every machine has only one mixed group and one extra row. If the data can't be sorted that way, the branch may be [[ml/gpu-programming/optimizing-gpu-kernels|worth rewriting]].
 
 <span id="the-last-lane-ends-the-loop"></span>
 
 ## Loops with different trip counts
 
-A group repeats a loop while any of its lanes needs another trip. Suppose 32 elements iterate until they converge, and 31 need 4 trips while one needs 100.
+A group repeats a loop while any of its lanes needs another trip. Suppose that of 32 elements, 31 need 4 trips and one needs 100.
 
-A warp makes 100 trips, so each instruction in the body takes 3,200 slots. The elements use 31 × 4 + 100 = 224 of them, or 7%. With two vectors of 16 lanes, only one is held up: they make 4 trips and 100, or 1,664 slots for the same 224, which is 13%.
+A warp makes 100 trips, so each instruction in the body takes 3,200 slots. The elements use 31 × 4 + 100 = 224 of them, or 7%. With two vectors of 16 lanes, one makes 4 trips and the other 100. That is 1,664 slots for the same 224, or 13%.
 
 <span id="who-writes-the-mask"></span>
 
@@ -85,17 +85,17 @@ A warp makes 100 trips, so each instruction in the body takes 3,200 slots. The e
 | Checks whether all lanes agree | software, if it tests | software, if it tests | the hardware, at each branch |
 | Leftovers | a scalar loop, or a mask | the last `vsetvli` grants fewer lanes | the last warp has idle threads |
 
-With the test off, <Try on="sheet" do="n=43">three more elements</Try> cost AVX2 six more instructions, because its leftovers go one at a time and GCC computes both sides for each. The 128-bit RISC-V chip needs two more, and the others none, because their last group had empty lanes.
+With the test off, <Try on="sheet" do="n=43">three more elements</Try> cost AVX2 six more instructions, because its leftovers go one at a time and GCC computes both sides for each.
 
 For counting slots, a warp is a vector with 32 lanes. The programming models differ: a vector program is one thread that manages its own masks, while a warp is 32 threads. Since Volta, [each thread has its own program counter and call stack](https://docs.nvidia.com/cuda/parallel-thread-execution/).
 
-Before Volta, a warp had one program counter. It ran one side of a branch to the end and then the other, so a thread on the first side that waited for one on the second would deadlock. The two sides can now take turns. This may reorder the rows in the figure but never merges two of them, because an instruction serves only the threads whose program counter is at it.
+Before Volta, a warp had one program counter. It ran one side of a branch to the end and then the other, so a thread on the first side that waited for one on the second would deadlock. The two sides can now take turns. This may reorder the rows in the figure but doesn't merge them, because an instruction executes only for the threads whose program counter points to it.
 
 <span id="cells-that-hand-their-operands-on"></span>
 
 ## Idle cells in a systolic array
 
-Multipliers can also be idle without any condition in the program, while they wait for operands. A matrix product uses each number many times, so a systolic array fetches it once and passes it from cell to cell. Each cell of the grid multiplies, adds to a sum of its own, and passes both operands to its neighbours.
+Multipliers can also be idle without any condition in the program, while they wait for operands. A matrix product uses each number many times, so a systolic array fetches it once and passes it from cell to cell. Each cell multiplies two operands, adds the product to its own sum, and passes both operands to its neighbours.
 
 <Listing id="cell" file="simd-vectors-gpus-accelerators-experiments/systolic_mac_cell.sv" lines="30-32" name="systolic_mac_cell.sv, at every clock edge" />
 
@@ -105,11 +105,11 @@ A single product this short never fills the array, because the near corner has f
 
 <SystolicCorners id="corners" />
 
-Multiplying $M \times K$ by $K \times N$ takes $M + N + K - 2$ cycles, and each cell works for $K$ of them. A larger $K$ raises the share of busy cells. So does running products back to back, where <Try on="cell" do="32">`clear_acc`</Try> starts a new sum in each cell when the next product arrives. The signal has to cross the grid along the diagonal with the operands, and each finished sum has to be read before the next one replaces it.
+Multiplying $M \times K$ by $K \times N$ takes $M + N + K - 2$ cycles, and each cell works for $K$ of them. A larger $K$ therefore raises the share of busy cells.
 
-A sequence of products then fills and drains the array only once. In simulation, fifty products on a 4 × 4 grid took 206 cycles instead of 500, and the cells were busy 97% of the time instead of 40%.
+Running products back to back also raises it, because the array then fills and drains only once. <Try on="cell" do="32">`clear_acc`</Try> starts a new sum in each cell when the next product arrives. In simulation, fifty products on a 4 × 4 grid took 206 cycles instead of 500, and the cells were busy 97% of the time instead of 40%.
 
-After that, the array waits only for memory. Google's first TPU has 256 × 256 cells, which keep the weights in place and pass the sums on. Over six production networks they were active in 28% of cycles on average, and in another 55% they were [waiting for weights or shifting them in](https://arxiv.org/pdf/1704.04760). Keeping an array busy requires a program that does [[ml/serving-systems/performance-modeling|enough arithmetic for each byte it fetches]].
+The array can still wait for memory. Google's first TPU has 256 × 256 cells, which keep the weights in place and pass the sums on. Over six production networks, the cells were active in 28% of cycles on average, and in another 55% they were [waiting for weights or shifting them in](https://arxiv.org/pdf/1704.04760). Keeping an array busy requires a program that does [[ml/serving-systems/performance-modeling|enough arithmetic for each byte it fetches]].
 
 <details>
 <summary>The RISC-V loop, line by line</summary>
@@ -117,19 +117,17 @@ After that, the array waits only for memory. Google's first TPU has 256 × 256 c
 <Listing id="rvv" file="simd-vectors-gpus-accelerators-experiments/choose_rvv.s" name="choose_rvv.s, assembled with Clang and run in a small interpreter" />
 
 - <Try on="rvv" do="4">`vsetvli`</Try> asks for `a4` elements of 32 bits (`e32`) and puts the number granted, `vl`, in `t0`. The limit is VLMAX, the register length over the element size: 4 for 128 bits, 16 for 512.
-- With VLMAX or fewer left, all are granted. With twice VLMAX or more, VLMAX is granted. In between, [the specification](https://docs.riscv.org/reference/isa/unpriv/v-st-ext.html) allows anything from half of what is left, so forty elements on 512 bits go as 16, 16, 8 or as 16, 12, 12.
+- If VLMAX or fewer are left, all are granted. If twice VLMAX or more are left, VLMAX is granted. In between, [the specification](https://docs.riscv.org/reference/isa/unpriv/v-st-ext.html) allows anything from half of what is left, so forty elements on 512 bits go as 16, 16, 8 or as 16, 12, 12.
 - <Try on="rvv" do="9">`v0.t`</Try> restricts the add to elements whose bit in `v0` is 1. The others keep the difference computed one line earlier, because `mu` means “mask undisturbed”.
-- `ma`, “mask agnostic”, would let the chip fill them with 1s, so that it need not read the old value. On such a chip this loop would give wrong answers. `ta` allows the same for the elements past `vl`, which are never read.
-
-No leftover loop is needed, because the last grant is smaller. Clang 18 doesn't compile the C loop this way: it uses whole registers and a scalar remainder.
+- `ma`, “mask agnostic”, would let the chip fill them with 1s, and this loop would then give wrong answers. `ta` allows the same for the elements past `vl`, which are never read.
 
 </details>
 
 <details>
 <summary>How the slots were counted</summary>
 
-The AVX loops were written with intrinsics and ran on a processor, one instruction at a time under `ptrace`, and the adds and subtracts were counted ([choose.c](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/choose.c), [count_ops.py](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/count_ops.py)). The RISC-V loop ran in an interpreter for its dozen instructions, and the warp in a simulation where each thread has a program counter ([lanes.py](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/lanes.py)). No GPU and no RISC-V chip was used, and nothing was timed. The figure gives the same counts as 58 inputs run through each.
+The AVX loops ran on a processor, one instruction at a time under `ptrace`, to count the adds and subtracts ([choose.c](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/choose.c), [count_ops.py](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/count_ops.py)). The RISC-V loop ran in an interpreter for its dozen instructions, and the warp in a simulation where each thread has a program counter ([lanes.py](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/lanes.py)). No GPU and no RISC-V chip was used, and nothing was timed. The figure's counts matched these runs on 58 inputs.
 
-The three modules ran in Icarus Verilog 12.0 and Verilator 5.020 against models of their own ([run.sh](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/run.sh)). The array's cycle counts and busy cells come from there.
+The array's cycle counts and busy cells come from simulation in Icarus Verilog 12.0 and Verilator 5.020 ([run.sh](/hardware/computer-architecture/simd-vectors-gpus-accelerators-experiments/run.sh)).
 
 </details>
