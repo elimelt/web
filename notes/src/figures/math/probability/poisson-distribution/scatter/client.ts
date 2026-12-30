@@ -23,15 +23,15 @@ define("pb-scatter", (root) => {
       text(`${side}-count-${i}`, `${n}`);
     });
   };
-  /** Until all are down, the grid, the other rectangle and the counts stay out of sight. */
+  /** The grid, the other rectangle and the counts are hidden until all are placed, so that they don't influence the choice of spots. */
   const left = () => {
     const placing = mine && points.length < POINTS;
     root.classList.toggle("ps-placing", placing);
     show("left", points);
-    if (placing) text("left-sum", points.length ? `${points.length} down, ${POINTS - points.length} to go` : `Click or tap ${POINTS} places`);
+    if (placing) text("left-sum", points.length ? `${points.length} placed, ${POINTS - points.length} left` : `Click or tap ${POINTS} places`);
     text("title", mine ? "Placed by you" : "Kept apart by a program");
     text("key", mine ? "by you" : "kept apart");
-    own.textContent = !mine ? `Place ${POINTS} yourself` : placing ? "Take the last one back" : "Start again";
+    own.textContent = !mine ? `Place ${POINTS} yourself` : placing ? "Remove the last point" : "Clear your points";
     own.disabled = placing && !points.length;
   };
   const place = (x: number, y: number) => {

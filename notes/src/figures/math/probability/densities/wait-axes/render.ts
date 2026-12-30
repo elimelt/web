@@ -48,5 +48,5 @@ ${axis.ticks.map(([t, s]) => `<text x="${n(x(t))}" y="${BASE + 17}" text-anchor=
 
 export function render(): string {
   return `<div class="wa-row" role="img" aria-label="The density of the same random wait on two axes, cut into ten parts that each hold a tenth of the probability. On a plain axis it is highest at 0, on a logarithmic axis at 1 second. The median, 0.69 seconds, divides the ten parts into five and five in both.">${AXES.map(panel).join("")}</div>
-<p class="wa-note">A memoryless wait with mean 1 s. Each part holds a tenth of the probability, from the <span class="wa-tlow">shortest waits</span> to the <span class="wa-thigh">longest</span>. The upright line is the median, 0.69 s.</p>`;
+<p class="wa-note">An exponential wait with mean 1 s. Each part holds a tenth of the probability, from the <span class="wa-tlow">shortest waits</span> to the <span class="wa-thigh">longest</span>. The upright line is the median, 0.69 s.</p>`;
 }
