@@ -57,9 +57,9 @@ With 21 dentries to a page, 1% of the names hold 19% of the pages, and 5% hold 6
 
 ## Per-CPU arrays of free objects
 
-The allocator returns a page when its count of objects in use reaches zero. Because any processor may free an object on any page, the count needs atomic updates, in memory that [moves between the processors' caches](/systems/performance/microbenchmarks/false_sharing).
+The allocator can return a page once its count of objects in use is zero. Because any processor may free an object on any page, the count needs atomic updates, in memory that [moves between the processors' caches](/systems/performance/microbenchmarks/false_sharing).
 
-Linux 7.4 avoids most of these updates by keeping two arrays of pointers to free objects for each processor and cache. An array is called a *sheaf* and holds 60 pointers for objects of this size. [Most allocations](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L4864) only take the last pointer from the first array, `main` (code slightly trimmed):
+Linux 7.4 avoids most of these updates by keeping two arrays of pointers to free objects for each processor and cache. An array is called a *sheaf* and holds 60 pointers for objects of this size. [Most allocations](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L4864) only take the last pointer from one of the two arrays, `main` (code slightly trimmed):
 
 ```c
 pcs = this_cpu_ptr(s->cpu_sheaves);
@@ -77,9 +77,9 @@ Most frees only add one:
 pcs->main->objects[pcs->main->size++] = object;
 ```
 
-No other processor uses the array, so none of this has to be atomic. With the surrounding code, an allocation takes 71 instructions and a free 74.
+No other processor uses the array, so none of this has to be atomic. A free also looks at the object's page to find its cache, but changes nothing there. With the surrounding code, an allocation takes 71 instructions and a free 74.
 
-All processors share a store of ten more arrays. A processor takes a full array from it when both of its own are empty, and puts one there when both are full. If the store has no full array, or no room for one, the call takes 60 objects from the pages or returns 60 to them, in about 4,000 instructions.
+All processors share a store of ten more arrays. A processor takes a full array from it when both of its own are empty, and puts one there when both are full. If the store has no full array, or no room for one, the call takes 60 objects from the pages or returns 60 to them. That takes about 4,000 instructions if the objects lie on few pages, and about 12,000 for objects freed in random order.
 
 The figure simulates a cache of 192-byte objects on one processor, after 1,200 allocations and 900 frees. The arrays hold 720 free objects, and nearly all of the last 300 calls used only an array. The cost scale is logarithmic.
 
@@ -95,9 +95,9 @@ The design comes from Solaris, where Bonwick and Adams called the arrays [magazi
 
 An object in an array still counts as in use on its page. If a caller <Try on="machine" do="+600 -600oldest">allocates 600 objects and frees all of them</Try>, all 29 pages stay allocated.
 
-A free returns objects to their pages only when the store is full.<Side>There is one store for each NUMA node. It lets an object freed on one processor be allocated on another without an access to its page.</Side> With one processor, twelve arrays with 720 objects can fill first; with four, 18 arrays with 1,080 objects.
+A free returns objects to their pages only when the store is full.<Side>There is one store for each NUMA node. It lets an object freed on one processor be allocated on another without a change to its page's count.</Side> With one processor, twelve arrays with 720 objects can fill first; with four, 18 arrays with 1,080 objects.
 
-The memory held depends on how the 720 objects are spread over pages. After 2,000 objects are <Try on="machine" do="+2000 -2000oldest">freed in the order of allocation</Try>, 41 of 98 pages stay. If they are <Try on="machine" do="+2000 -2000random">freed in random order</Try>, nearly every page has an object among the last 720, and 97 of the 98 pages stay.
+The memory held depends on how the 720 objects are spread over pages. After 2,000 objects are <Try on="machine" do="+2000 -2000oldest">freed in the order of allocation</Try>, 41 of 98 pages stay. If they are <Try on="machine" do="+2000 -2000random">freed in random order</Try>, nearly every page has an object among the last 720. In the recorded run on Linux 7.4, 97 of the 98 pages stayed; the simulation keeps 96.
 
 The kernel doesn't empty the arrays [when memory runs short](/systems/operating-systems/memory/reclaim). It does so only when a processor or some of the memory is taken offline, when the cache is destroyed, or on request:
 
@@ -105,7 +105,7 @@ The kernel doesn't empty the arrays [when memory runs short](/systems/operating-
 echo 1 | sudo tee /sys/kernel/slab/dentry/shrink
 ```
 
-After the random frees, this returned all 97 pages.
+In the recorded run with random frees, this returned all 97 pages.
 
 The dentry cache in the first figure was shrunk after every step. Without shrinking, 91 of the 114 pages were left at the end instead of 77.
 
