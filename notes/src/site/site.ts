@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { ROOT, corpus, newest, tagSlug, type Note } from "./corpus.ts";
+import { ROOT, corpus, newest, resolve, tagSlug, type Note } from "./corpus.ts";
 
 export const NAME = "Elijah's Notes";
 
@@ -12,6 +12,9 @@ const NAMES: Record<string, string> = {
   "os-and-virtualization": "OS and virtualization", "java-spring-boot": "Java Spring Boot",
 };
 const words = (seg: string): string => NAMES[seg] ?? seg.replace(/^\d+-/, "").replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()).replace(/\b(ml|gpu|cpu|llm|rtl|drf)\b/gi, (w) => w.toUpperCase());
+
+/** A folder's name in the tree and on the map, where its page's title would be long. */
+export const shortName = (f: string): string => words(f.replace(/\/$/, "").split("/").at(-1)!);
 
 const at = (slug: string): Note | undefined => corpus().notes.find((n) => n.slug === slug);
 const path = (n: Note): string => n.slug.replace(/\/$/, "");
@@ -45,6 +48,70 @@ export function inside(folder: string): { folders: Entry[]; notes: Entry[] } {
 }
 
 export const folderName = (f: string): string => at(f)?.front.title ?? words(f.replace(/\/$/, "").split("/").at(-1)!);
+
+// ---- The tree of all notes
+
+export interface Branch { url: string; title: string; folder: boolean; children: Branch[] }
+
+/**
+ * Every folder and note, in the order in which each folder's own page brings
+ * them up; what it doesn't mention comes after, by address. A folder that has
+ * neither a page nor more than one thing in it gives way to that thing.
+ */
+export function tree(): Branch[] {
+  return (grown ??= grow(""));
+}
+let grown: Branch[] | undefined;
+
+function grow(folder: string): Branch[] {
+  const index = at(folder);
+  const order = index ? linksOf(index, resolve) : [];
+  const rank = (url: string): number => {
+    const direct = order.indexOf(url);
+    // Home links to chosen notes first; only its links to the subjects count.
+    if (direct >= 0 || folder === "") return direct < 0 ? Infinity : direct;
+    const within = order.findIndex((u) => url.endsWith("/") && u.startsWith(url));
+    return within < 0 ? Infinity : within;
+  };
+  const here = inside(folder);
+  const list: Branch[] = [
+    ...here.notes.map((n) => ({ url: n.url, title: n.title, folder: false, children: [] })),
+    ...here.folders.map((f): Branch => {
+      const children = grow(f.url.slice(1));
+      const own = { url: f.url, title: shortName(f.url), folder: true, children };
+      if (folder === "" || at(f.url.slice(1)) || children.length !== 1) return own;
+      return children[0].folder ? { ...own, children: children[0].children } : children[0];
+    }),
+  ];
+  // Folders the author numbered (0-foundation, 1-physical) keep their numbers' order.
+  const number = (b: Branch): number => Number(/\/(\d+)-[^/]*\/$/.exec(b.url)?.[1] ?? NaN);
+  const first = Math.min(...list.filter((b) => !Number.isNaN(number(b))).map((b) => rank(b.url)));
+  const key = (b: Branch): [number, number, string] => (Number.isNaN(number(b)) ? [rank(b.url), 0, b.url] : [first, number(b), b.url]);
+  list.sort((a, b) => {
+    const [p, q] = [key(a), key(b)];
+    const i = p.findIndex((v, k) => v !== q[k]);
+    return i < 0 ? 0 : p[i] < q[i] ? -1 : 1;
+  });
+  return series(list);
+}
+
+/** "eBPF, Part 2: Maps" beside its other parts reads "2. Maps". */
+function series(list: Branch[]): Branch[] {
+  const part = (b: Branch) => /^(.+), Part (\d+): (.+)$/.exec(b.title);
+  const first = list.map(part).find(Boolean);
+  if (!first || list.filter((b) => part(b)?.[1] === first[1]).length < 3) return list;
+  return list.map((b) => (part(b)?.[1] === first[1] ? { ...b, title: `${part(b)![2]}. ${part(b)![3]}` } : b));
+}
+
+/** The notes before and after one in its subject, in the tree's order; `folder` is set where the folder changes. */
+export function beside(url: string): Record<"before" | "after", { url: string; title: string; folder?: string } | undefined> {
+  const flat: { b: Branch; folder: string }[] = [];
+  const walk = (list: Branch[], folder: string) => list.forEach((b) => (b.folder ? walk(b.children, b.title) : flat.push({ b, folder })));
+  walk(tree().filter((b) => url.startsWith(b.url)).flatMap((b) => b.children), "");
+  const i = flat.findIndex(({ b }) => b.url === url);
+  const to = (k: number) => (i < 0 || !flat[k] ? undefined : { url: flat[k].b.url, title: flat[k].b.title, folder: flat[k].folder === flat[i].folder ? undefined : flat[k].folder || undefined });
+  return { before: to(i - 1), after: to(i + 1) };
+}
 
 /** The folders above a page, from the top. */
 export function trail(slug: string): { url: string; title: string }[] {
@@ -84,4 +151,27 @@ export function linksOf(n: Note, resolve: (raw: string, from: string) => { url: 
   for (const m of body.matchAll(/\[\[([^\]|#]+)/g)) add(m[1].replace(/\\$/, ""));
   for (const m of body.matchAll(/\]\(([^)#?\s]+)/g)) add(m[1]);
   return [...out];
+}
+
+// ---- A colour for every part of the notes, the same in the tree and on the map
+
+/** Each subject has a stretch of the colour circle, and its sections share it out. */
+const ARC: Record<string, [from: number, to: number]> = { systems: [205, 300], ml: [18, 62], algorithms: [135, 172], math: [325, 350], hardware: [72, 100], software: [112, 122] };
+
+export function hue(folder: string): { light: string; dark: string } {
+  const [subject, section] = folder.replace(/^\//, "").split("/");
+  const arc = ARC[subject];
+  if (!arc) return { light: oklch(0.55, 0.012, 100), dark: oklch(0.72, 0.012, 100) };
+  const sections = inside(`${subject}/`).folders.map((f) => f.url.split("/")[2]);
+  const i = sections.indexOf(section);
+  const h = arc[0] + (arc[1] - arc[0]) * (i < 0 || sections.length < 2 ? 0.5 : i / (sections.length - 1));
+  return { light: oklch(0.55, 0.13, h), dark: oklch(0.74, 0.115, h) };
+}
+
+/** Written as sRGB, which every canvas understands. */
+function oklch(l: number, c: number, h: number): string {
+  const a = c * Math.cos((h * Math.PI) / 180), b = c * Math.sin((h * Math.PI) / 180);
+  const [L, M, S] = [l + 0.3963377774 * a + 0.2158037573 * b, l - 0.1055613458 * a - 0.0638541728 * b, l - 0.0894841775 * a - 1.291485548 * b].map((v) => v ** 3);
+  const rgb = [4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S, -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S, -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S];
+  return `#${rgb.map((v) => Math.min(1, Math.max(0, v))).map((v) => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, "0")).join("")}`;
 }

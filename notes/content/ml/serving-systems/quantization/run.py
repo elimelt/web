@@ -4,6 +4,7 @@ in OUT_DIR; merge.py combines them into results.json beside the note.
 usage:
   python3 run.py outliers SIZE      # activation statistics of a model size
   python3 run.py weights            # weight-only RTN grid (base)
+  python3 run.py blocks             # INT3 in blocks of 16 against INT4 in blocks of 128 (base)
   python3 run.py calibrated         # RTN vs AWQ vs GPTQ, 3 calibration seeds (base)
   python3 run.py w8a8               # W8A8: per-tensor, per-token, SmoothQuant, LLM.int8(), FP8 (base)
   python3 run.py figure             # one layer's real activations and weights for the figure
@@ -153,6 +154,19 @@ def stage_weights():
         res["runs"].append({"bits": bits, "gran": gran, "sym": sym, **r, "seconds": time.time() - t})
         print(bits, gran, sym, r, flush=True)
         save("weights", res)
+
+
+def stage_blocks():
+    """Four bits in large blocks against three in small ones, at about 4.2 bits a weight with scales and zero points."""
+    d = data.load(TEXT_DIR, SPM)
+    m = model("base")
+    base, fp, _ = baseline(m, d, sets=("eval",))
+    res = {"fp": fp, "runs": []}
+    for bits, gran in ((3, 16), (4, 128)):
+        r = evaluate(m, quant.rtn(m, bits, gran, sym=False), d, base)
+        res["runs"].append({"bits": bits, "gran": gran, "sym": False, **r})
+        print(bits, gran, r, flush=True)
+        save("blocks", res)
 
 
 def stage_calibrated():
@@ -324,5 +338,5 @@ def stage_rows():
 
 if __name__ == "__main__":
     stage = sys.argv[1]
-    {"outliers": lambda: stage_outliers(sys.argv[2]), "weights": stage_weights, "calibrated": stage_calibrated,
+    {"outliers": lambda: stage_outliers(sys.argv[2]), "weights": stage_weights, "blocks": stage_blocks, "calibrated": stage_calibrated,
      "w8a8": stage_w8a8, "figure": stage_figure, "rows": stage_rows}[stage]()
