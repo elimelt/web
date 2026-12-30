@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Which half of a model's weights can go, what a zero costs to store and to skip, and why rounding every weight usually beats removing some at the same size. With a real layer to prune by hand and both methods measured on one model.
+description: "How pruning methods choose weights to remove, the cost of storing and skipping zeros, and pruning compared with rounding at the same size on T5."
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
@@ -45,103 +45,124 @@ sources:
     type: code
 ---
 
-A model has to shrink to half its size. You can throw weights away, or keep every one and [[ml/serving-systems/quantization|write it with half the bits]]. Throwing away sounds easier, since most of them are close to zero, but at the same size rounding usually does less harm. A zero isn't free: the model may miss the weight, and the machine has to be told where it is.
+Removing half of a model's weights does not halve its size, because the file must also record which weights remain. T5 v1.1 base, a 248-million-parameter model, goes from 16 to 9 bits per weight. Its perplexity, roughly the number of equally likely next words, rises by 7% with the best pruning method tested. [[ml/serving-systems/quantization|Rounding every weight to 8 bits]] raises it by 0.02%.
 
-## Which weights does nobody miss?
+At equal size, rounding usually raises perplexity less than pruning. Pruning combined with 4-bit rounding does better at about 2 bits per weight on T5, and already at 3 bits on OPT-175B.
 
-Each dot is one of the 768 weights behind a single output of a real layer.<Side>The first feed-forward matrix of encoder layer 8 in T5 v1.1 base, a 248-million-parameter model from Google. This output is typical of its 2,048. Errors are over 8,256 tokens of blog posts.</Side> Each is multiplied by its input, a number computed afresh for every token, and the products are added up. A dot lies further right the larger the weight, and higher the larger its input usually is. The cut removes half of them, for now the smallest. Tilt it, and see how little harm you can do.
+<span id="which-weights-does-nobody-miss"></span>
+
+## Choosing which weights to remove
+
+Each output of a layer is a sum of weights times inputs, and the inputs change with every token. The error from removing a weight depends on the weight and on the usual size of its input.
+
+The figure shows the 768 weights behind one output of a real layer.<Side>A typical output of the first feed-forward matrix in T5's encoder layer 8. Errors are over 8,256 tokens of blog posts.</Side> Larger weights are further right, and those with larger inputs higher. The cut separates the half to remove from the half to keep, and the slider tilts it.
 
 <PruneTilt id="tilt" />
 
-An <Try on="tilt" do="0">upright cut</Try> removes the smallest weights and leaves the output 24% off. A few of them meet inputs ten or twenty times larger than the rest, and what reaches the output is the product. Equal products lie on a line at 45 degrees here, and <Try on="tilt" do="45">that cut</Try> comes close to the best, at 19%.
+- <Try on="tilt" do="0">Upright</Try>, the cut removes the smallest weights, and the output's error is 24%. A few of these weights have inputs ten or twenty times larger than the rest.
+- <Try on="tilt" do="45">At 45 degrees</Try>, it removes the smallest products of weight and input. The error is 19%, close to the lowest of any tilt.
+- <Try on="tilt" do="90">Flat</Try>, it selects by the input alone and removes the same inputs from every output. The error is 47%, the highest.
 
-A <Try on="tilt" do="90">flat cut</Try> goes by the input alone. It takes the same inputs away from every output, whatever weight they have there, and does the most harm: 47%.
+The 45-degree cut is [Wanda](https://arxiv.org/abs/2306.11695). It runs sample text through the model and records the norm $\lVert x \rVert$ of each input's values. It then removes the weights $w$ with the smallest $|w| \cdot \lVert x \rVert$.
 
-The cut at 45 degrees is a method called [Wanda](https://arxiv.org/abs/2306.11695): run some sample text through the model, record the usual size of every input, and remove the weights with the smallest $|w| \cdot \lVert x \rVert$.
+With half of every layer removed this way, T5's perplexity rises by 13% on blog posts outside the sample. Selecting by weight alone (magnitude pruning) raises it by 33%, and by input alone by 764%.
 
-With half of every layer removed this way, T5's perplexity, roughly the number of words it hesitates between, rises by 13% on blog posts outside the sample. If size alone decides, it rises by 33%, and if the inputs alone decide, by 764%.<Side>About two fifths of what Wanda gains over size comes from 289 of the model's 196,608 inputs, those more than ten times as large as the median of their layer. With only their weights spared, size gives 25%.</Side>
+T5 is small and old, so these results compare methods and don't predict the loss of a large model.
 
-T5 is small and old, which lets a CPU prune and test it dozens of times. Its numbers compare methods and don't forecast what a large model would lose.
+<span id="let-the-others-make-up-for-it"></span>
 
-## Let the others make up for it
+## Adjusting the remaining weights
 
-Wanda leaves the surviving weights as they were. But many inputs of a layer rise and fall together, and one can stand in for part of another.
+Wanda leaves the remaining weights unchanged. Many inputs of a layer are correlated, though, so adjusting one weight can compensate for part of another that was removed.
 
-Write $x_j$ for the list of values that input $j$ took over the sample text, one per token, and $r_j$ for what is left of it after [[math/linear-algebra/orthogonality-projections-least-squares#What a finished fit looks like|the best imitation by a mix of the other inputs]]. Removing $w_j$ then adds a squared error of
+Let $x_j$ be the values of input $j$ over the sample text, one per token, and $r_j$ the residual of its [[math/linear-algebra/orthogonality-projections-least-squares#What a finished fit looks like|least-squares fit by the other inputs]]. Removing $w_j$ adds a squared error of
 
 $$
-\underbrace{w_j^2 \, \lVert x_j \rVert^2}_{\text{nobody helps}}
+\underbrace{w_j^2 \, \lVert x_j \rVert^2}_{\text{others unchanged}}
 \qquad\text{or}\qquad
-\underbrace{w_j^2 \, \lVert r_j \rVert^2}_{\text{the others help}}
+\underbrace{w_j^2 \, \lVert r_j \rVert^2}_{\text{others adjusted}}
 $$
 
-With the lists as columns of $X$, $\lVert r_j \rVert^2$ is $1/[(X^\top X)^{-1}]_{jj}$. A large input that nearly copies another can lose its weight almost for free.
+With the $x_j$ as columns of $X$, $\lVert r_j \rVert^2$ is $1/[(X^\top X)^{-1}]_{jj}$. If a large input nearly copies another, its residual is small, and removing its weight adds almost no error.
 
-[SparseGPT](https://proceedings.mlr.press/v202/frantar23a.html) removes weights by the second one. It walks through the inputs once, and after each removal it adjusts the weights it hasn't reached yet.<Side>The formula is from 1992, as [Optimal Brain Surgeon](https://papers.nips.cc/paper_files/paper/1992/file/303ed4c69846ab36c2904d3ba8573050-Paper.pdf), which needs a new inverse after every removal. With one fixed order, all outputs of a layer share the same inverses. [GPTQ](/ml/serving-systems/quantization#gptq) moves rounding errors along in the same way.</Side>
+[SparseGPT](https://proceedings.mlr.press/v202/frantar23a.html) selects weights by the second expression. It processes the inputs in one pass, and after each removal it adjusts the weights of the inputs still to come.<Side>The formula is from [Optimal Brain Surgeon](https://papers.nips.cc/paper_files/paper/1992/file/303ed4c69846ab36c2904d3ba8573050-Paper.pdf) (1992), which needs a new inverse after every removal. SparseGPT's fixed order lets all outputs of a layer share the same inverses. [GPTQ](/ml/serving-systems/quantization#gptq) compensates for rounding errors in the same way.</Side>
 
-The adjusted weights fit the sample, and text unlike it gets less out of them. The rise for T5:
+The adjustments are fitted to the sample and help less on other text. With half of its weights removed, T5's perplexity rises by:
 
-| Sampled on | Tested on | Size alone | Wanda | SparseGPT |
+| Sampled on | Tested on | Magnitude | Wanda | SparseGPT |
 | --- | --- | ---: | ---: | ---: |
 | blog posts | blog posts | 33% | 13% | 7% |
 | Shakespeare | Shakespeare | 26% | 9% | 4% |
 | blog posts | Shakespeare | 26% | 16% | 19% |
 | Shakespeare | blog posts | 33% | 18% | 21% |
 
-On unfamiliar text SparseGPT's lead over Wanda is gone, and here it fell behind. Both still beat size alone, which needs no sample.<Side>Half of the weights are removed, in any place. With two of four or four of eight on the smallest T5, SparseGPT kept its lead. On Llama 2 7B, sampled on web pages and tested on Wikipedia, [the two are nearly level](https://github.com/locuslab/wanda#pruning-llama-2), with rises of 25% for Wanda and 27%.</Side>
+When the sample differs from the test text, SparseGPT does worse than Wanda here. Both still outperform magnitude pruning, which needs no sample.<Side>The table is for T5 base with zeros in any place. On the smallest T5, with two of every four or four of every eight weights removed, SparseGPT stayed ahead of Wanda on Shakespeare after sampling blog posts. On Llama 2 7B, sampled on web pages and tested on Wikipedia, [the two are nearly level](https://github.com/locuslab/wanda#pruning-llama-2): perplexity rises by 25% with Wanda and by 27% with SparseGPT.</Side>
 
-## A zero has an address
+<span id="a-zero-has-an-address"></span>
 
-Half of the weights are gone, but the file isn't half as big, because it also has to say which half. The simplest way is a map, one bit for every weight. A 16-bit weight then takes 8 bits of values and 1 of map on average, 56% of what it was.
+## The cost of storing and skipping zeros
 
-With 4-bit weights it is 2 bits and 1, which saves only a quarter. A cleverer code won't help: if any half may go, naming which one takes a bit per weight.<Side>It takes $-s\log_2 s-(1-s)\log_2(1-s)$ bits when a share $s$ is gone, which is 1 at a half and still 0.47 at nine tenths.</Side>
+The simplest record of which weights remain is a bitmap, one bit per weight. With half of the weights removed, a 16-bit weight takes 8 bits of values and 1 of map on average, 56% of the original. A 4-bit weight takes 2 bits and 1, a saving of only a quarter.
 
-Time is harder to save. Processors [[hardware/computer-architecture/simd-vectors-gpus-accelerators|multiply long runs of numbers side by side]], and in a scattered matrix every value has to be looked up by its address. On one CPU core, a general sparse format took 3.2 times as long as the plain product with half of the weights gone, and broke even only between 80% and 90%.<Side>`scipy`'s CSR format, which spends 32 bits on each address, against `numpy`, on a 4,096 × 11,008 matrix. DeepSparse, an engine built for it, [reported 1.8 times the dense speed](https://proceedings.mlr.press/v202/frantar23a/frantar23a.pdf) at 50%, but [ended in June 2025](https://github.com/neuralmagic/deepsparse).</Side>
+If any half may be removed, even the shortest encoding of the positions takes about one bit per weight.
 
-The lookups go away if the machine knows where zeros can be. Here T5's feed-forward layers, and only they, lose half of their weights under three rules:<Side>SparseGPT chose the zeros of the first two. The speeds are for another model, Llama 2 13B, with half the weights of every linear layer gone, on an A100 at batch 8: [RIA](https://proceedings.iclr.cc/paper_files/paper/2024/hash/db6ccc979860d7a233ecaf588bb23512-Abstract-Conference.html), table 5.</Side>
+Pruning can also slow the computation. Processors [[hardware/computer-architecture/simd-vectors-gpus-accelerators|multiply long runs of numbers in parallel]], but every value of a scattered matrix has to be looked up by position. On one CPU core, a general sparse format took 3.2 times as long as the dense product at 50% zeros, and broke even only between 80% and 90%.<Side>This compared `scipy`'s CSR format, which spends 32 bits on each position, with `numpy` on a 4,096 × 11,008 matrix. DeepSparse, a sparse engine, [reported 1.8 times the dense speed](https://proceedings.mlr.press/v202/frantar23a/frantar23a.pdf) at 50%, but [ended in June 2025](https://github.com/neuralmagic/deepsparse).</Side>
+
+A more regular pattern of zeros shortens or removes the lookups. Each pattern in the figure removes half of the weights in T5's feed-forward layers only.<Side>SparseGPT chose the zeros of the first two. The speeds are from table 5 of [RIA](https://proceedings.iclr.cc/paper_files/paper/2024/hash/db6ccc979860d7a233ecaf588bb23512-Abstract-Conference.html), for Llama 2 13B with half the weights of every linear layer removed, on an A100 at batch 8.</Side>
 
 <ZeroPatterns id="patterns" />
 
-NVIDIA's GPUs since the A100 have circuits for the middle one. With exactly two zeros in every four neighbours, each multiplier picks from a fixed few places instead of searching. But a group has to lose two even when all four matter.
+NVIDIA's GPUs since the A100 have circuits for exactly two zeros in every four neighbouring weights, the 2:4 pattern. Each multiplier selects from a few fixed places instead of searching. The pattern costs accuracy, since a group has to lose two weights even when all four matter.
 
-Only whole inputs need no positions. Take out an input with every weight it feeds, and what is left is an ordinary smaller matrix, faster on any machine. It also does the most harm, although the remaining weights were refitted to the sample.
+Removing whole inputs needs no positions and leaves a smaller dense matrix, faster on any machine. It also raises perplexity the most, although the remaining weights were refitted to the sample.
 
-## Prune or round?
+<span id="prune-or-round"></span>
 
-Give both the same number of bytes.
+## Pruning and rounding at equal size
+
+Rounding to 4 bits raises perplexity by 1.1%. To reach the same size with 16-bit values, pruning has to remove four weights in five and raises it by 143%.
 
 <PruneOrRound id="plot" />
 
-SparseGPT with half of the weights gone takes 9 bits per weight and raises perplexity by 7%. Rounding all of them to 8 bits raises it by 0.02%. At the size of 4-bit rounding, which adds 1.1%, pruning has to remove four weights in five and adds 143%.
+The weights that remain after pruning can also be rounded. At equal size:
 
-Pruning alone wastes bits: a survivor gets 16, where 4 would nearly do. It is fairer to do both, and give rounding alone the same bytes.
+- At 3.25 bits per weight, 3-bit rounding raises perplexity by 4.5%. Removing half of the weights first, and rounding the rest to 4 bits, raises it by 8.2%.<Side>The quarter of a bit is a scale for every 128 weights.</Side>
+- At 2.25 bits, 2-bit rounding raises it by 117%. Removing three quarters first, and rounding the rest to 4 bits, raises it by 78%.<Side>[A comparison](https://arxiv.org/abs/2307.02973) of mostly vision models found much the same: rounding ahead in most cases, and pruning sometimes better at very high compression.</Side>
 
-At 3.25 bits per weight, every weight can have one of 8 values, or half of them one of 16, with a map.<Side>The quarter of a bit is a scale for every 128 weights.</Side> Rounding alone wins, with a rise of 4.5% against 8.2%. At 2.25 bits it turns around: four values for every weight add 117%, and 16 values for the best quarter add 78%.<Side>[A comparison](https://arxiv.org/abs/2307.02973) of mostly vision models found much the same: rounding ahead in most cases, and pruning sometimes better at very high compression.</Side>
+The crossover depends on the model. On OPT-175B, SparseGPT's authors found pruning ahead already at 3 bits. Removing half of the weights and rounding the rest to 4 bits left its perplexity about unchanged. Rounding all of them to 3 bits raised it by 4%.<Side>Perplexity went from 8.35 to 8.29 and 8.68.</Side>
 
-Where it turns depends on the model. On OPT-175B, SparseGPT's authors found pruning ahead already at 3 bits. Half the weights at 4 bits left its perplexity about where it was, and all of them at 3 bits raised it by 4%.<Side>From 8.35 to 8.29 and 8.68. Figure 6 of the paper has the same order for OPT from 2.7 billion weights up. T5 base has a quarter of a billion, which may be why it turns later.</Side>
+### Speed on GPUs
 
-But those zeros lie anywhere, which gave Llama 2 no speed in the comparison above. The pattern a GPU can use, two of every four, loses more. For it a [preprint from 2026](https://arxiv.org/abs/2610.28947) on two 8B models concludes that rounding further is the better step, in accuracy and in speed, as long as the chip can multiply shorter numbers.<Side>LLM Compressor, the tool that made such models for vLLM, [has dropped the pattern](https://github.com/vllm-project/llm-compressor/blob/main/docs/index.md) for "lack of hardware support and user interest".</Side> That, more than T5, is the case for rounding first.
+In these comparisons the zeros can be anywhere, which gave Llama 2 [no speedup](#the-cost-of-storing-and-skipping-zeros). The 2:4 pattern, which GPUs support, loses more accuracy. A [preprint from 2026](https://arxiv.org/abs/2610.28947) compared it with further rounding on two 8B models. It found rounding better in accuracy and speed as long as the chip can multiply shorter numbers.<Side>LLM Compressor, the tool that made such models for vLLM, [has dropped the pattern](https://github.com/vllm-project/llm-compressor/blob/main/docs/index.md) for "lack of hardware support and user interest".</Side>
 
-Below the shortest numbers a chip can multiply, rounding still saves memory but no arithmetic. The pattern saves both. An H100 stops at 8 bits, and there the preprint measured prompts being read 27% faster with the pattern than without it, both models at 8 bits. The pruned one had been [trained on 13 billion more tokens](https://developers.redhat.com/articles/2025/02/28/24-sparse-llama-smaller-models-efficient-gpu-inference) to repair the damage.<Side>Newer Blackwell GPUs go down to 4 bits, with a coarser pattern of zeros. There a billion tokens of training did not repair the model.</Side>
+Below the shortest numbers a chip can multiply, rounding saves memory but no arithmetic, while the 2:4 pattern saves both. An H100 stops at 8 bits. There, with both models at 8 bits, the preprint measured 27% faster prompt processing with the pattern than without. The pruned model had been [trained on 13 billion more tokens](https://developers.redhat.com/articles/2025/02/28/24-sparse-llama-smaller-models-efficient-gpu-inference) to recover accuracy.<Side>Newer Blackwell GPUs go down to 4 bits, with a coarser pattern of zeros. With that pattern, a billion tokens of training did not restore accuracy.</Side>
 
-## Zeros with no address
+<span id="zeros-with-no-address"></span>
 
-A block of zeros needs no address if it is large enough to cut out. In a [mixture of experts](/ml/serving-systems/mixture-of-experts) the block is an expert, one of many small networks in a layer, of which each token uses a few. [REAP](https://arxiv.org/abs/2510.13999) runs a sample of text, measures how much each expert adds to the tokens sent to it, and drops the lowest. Without 80 of the 160 experts in every layer, and without any training, Qwen3-Coder 480B went from 0.636 to 0.619 on writing code and from 0.750 to 0.692 on multiple-choice questions.
+## Removing whole experts
 
-The smaller Qwen3-30B fell from 0.721 to 0.503 on such questions with half of its experts gone. When the sample was general web text, several models could no longer write code that worked.
+In a [mixture of experts](/ml/serving-systems/mixture-of-experts), each layer has many small networks, and each token uses a few of them. Removing a whole expert needs no record of positions. [REAP](https://arxiv.org/abs/2510.13999) runs sample text, measures how much each expert adds to the tokens sent to it, and drops the lowest.
 
-Zeros can also arrive with the input. If an input is 0 for this token, none of the weights it would meet has to be read from memory, and the input itself says which. [TEAL](https://proceedings.iclr.cc/paper_files/paper/2025/file/f3f2ff9579ba6deeb89caa2fe1f0b99c-Paper-Conference.pdf) makes such zeros by dropping the smallest inputs. With half of them gone, Llama 2 13B writes 1.45 times as fast on an A100 and 1.8 times on an RTX A6000, because with one request the time goes into [reading weights](/ml/serving-systems/performance-modeling). Its perplexity rises by 6%, and that of Llama 3 8B by 14%.
+With 80 of the 160 experts in every layer removed and no training, Qwen3-Coder 480B went from 0.636 to 0.619 on writing code and from 0.750 to 0.692 on multiple-choice questions. The smaller Qwen3-30B fell from 0.721 to 0.503 on such questions with half of its experts removed. When the sample was general web text, several models could no longer write working code.
 
-The weights stay in the file, though, and a server that handles many requests at once can skip only what none of them needs. In one layer of Llama 2 7B, TEAL's authors could skip about 60% with one request and 38% with four, for the same error.<Side>Attention can skip as well, by leaving out keys it hardly looks at: [[ml/serving-systems/sparsity-notes|methods that skip attention scores]].</Side>
+## Skipping small inputs
 
-For a model you have to serve, then, round first, as far as the chip can multiply. Two zeros in four come after that, and only if you can train the model again. Whole experts are worth a try if you have a sample of your own text to choose them by, and skipped inputs if your requests come one at a time.
+If an input is 0 for a token, its weights need not be read from memory. [TEAL](https://proceedings.iclr.cc/paper_files/paper/2025/file/f3f2ff9579ba6deeb89caa2fe1f0b99c-Paper-Conference.pdf) sets the smallest inputs to zero.
+
+With half of them zeroed, Llama 2 13B generates tokens 1.45 times as fast on an A100 and 1.8 times on an RTX A6000, because with one request most of the time is spent [reading weights](/ml/serving-systems/performance-modeling). Its perplexity rises by 6%, and that of Llama 3 8B by 14%.
+
+The weights stay in the file, and a batch can skip only those that no request needs. In one layer of Llama 2 7B, TEAL's authors could skip about 60% with one request and 38% with four, for the same error.<Side>[[ml/serving-systems/sparsity-notes|Sparse attention methods]] skip keys instead.</Side>
+
+## Choosing a method for serving
+
+Round first, down to the shortest numbers the chip can multiply. Consider the 2:4 pattern only after that, and only if the model can be trained again. Removing experts requires a sample of the text to be served. Skipping inputs suits requests served one at a time.
 
 <details>
-<summary>Pruning T5: every table, and how it was measured</summary>
+<summary>Pruning T5: all tables and how they were measured</summary>
 
-All numbers are the rise in perplexity over the unpruned model on the same text: 256 windows of Go blog posts, or 128 of Shakespeare. Wanda and SparseGPT took their statistics from 128 windows of other Go blog posts, unless a table says otherwise. The first two tables are means over three such samples. With Shakespeare as the sample there is one run.
+All numbers are the rise in perplexity over the unpruned model on the same text: 256 windows of Go blog posts, or 128 of Shakespeare. Wanda and SparseGPT took their statistics from 128 windows of other Go blog posts, unless a table says otherwise. The first two tables are means over three samples. Shakespeare as the sample had one run.
 
-**T5 base on blog posts** (dense perplexity 24.37). Weights compete within the whole layer, within each output, or, for SparseGPT, within blocks of 128 inputs.
+**T5 base on blog posts** (dense perplexity 24.37). Weights compete within the layer, one output, or a block of 128 inputs.
 
 | Method | Compete within | 50% | 4 of 8 | 2 of 4 |
 | --- | --- | ---: | ---: | ---: |
@@ -159,7 +180,7 @@ All numbers are the rise in perplexity over the unpruned model on the same text:
 | Wanda | output | +15.8% | +24.4% | +36.7% |
 | SparseGPT | block | +19.2% | +27.3% | +40.9% |
 
-**Share removed**, T5 base on blog posts, one sample. Perplexity itself, not the rise.
+**Share removed**, T5 base on blog posts, one sample. Values are perplexities.
 
 | Removed | Magnitude | Wanda | SparseGPT |
 | ---: | ---: | ---: | ---: |
@@ -172,7 +193,7 @@ All numbers are the rise in perplexity over the unpruned model on the same text:
 | 70% | 129.7 | 45.62 | 35.05 |
 | 80% | 1,782 | 140.4 | 59.33 |
 
-**Model size**, 50% on blog posts. Large is one sample.
+**Model size**, 50% on blog posts. The large model was pruned with one sample.
 
 | Method | Small, 77M | Base, 248M | Large, 783M |
 | --- | ---: | ---: | ---: |
@@ -186,16 +207,16 @@ All numbers are the rise in perplexity over the unpruned model on the same text:
 | ---: | ---: | ---: | ---: | ---: |
 | +32.7% | +14.4% | +12.9% | +14.1% | +764% |
 
-**Pruning and rounding at the same bytes.** Values are rounded inside SparseGPT's loop, on a grid of its own for every 128 weights. Rounding alone is GPTQ with the same grid and samples. Means over three samples.
+**Pruning and rounding at the same bytes.** Values are rounded inside SparseGPT's loop, on a grid of its own for every 128 weights. Rounding alone is GPTQ with the same grid and samples. The table shows means over three samples.
 
 | Bits per weight | All weights rounded | Some removed, the rest at 4 bits |
 | ---: | ---: | ---: |
 | 3.25 | INT3 +4.5% | 50% gone +8.2% |
 | 2.25 | INT2 +117.3% | 75% gone +77.6% |
 
-The points for INT4 and INT8 in the plot are from the runs of the [quantization note](/ml/serving-systems/quantization), on the same windows.
+The plot's INT4 and INT8 points are from the [quantization measurements](/ml/serving-systems/quantization), on the same windows.
 
-**Method.** The models are Google's released [T5 v1.1 checkpoints](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md) in the LM-adapted variant. The encoder reads 128 tokens of a post and the decoder scores the next 64. Every linear layer is pruned, but not the embedding, the output head or the norms. Pruned weights are set to zero and multiplied as usual, so these runs say nothing about speed. The sparse format was timed by itself, on random matrices: 0.31 times the dense speed with half of the weights gone, 0.82 at 80% and 1.9 at 90%.
+**Method.** The models are Google's released [T5 v1.1 checkpoints](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md) in the LM-adapted variant. The encoder reads 128 tokens of a post and the decoder scores the next 64. Every linear layer is pruned except the output head. Pruned weights are set to zero and multiplied as usual, so these runs don't measure speed. The sparse format was timed separately, on random matrices: 0.31 times the dense speed with half of the weights gone, 0.82 at 80% and 1.9 at 90%.
 
 [Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/sparsity-and-pruning). The subject and its order come from CSE 599K, "LLM Serving Systems", University of Washington, Spring 2025, taught by Baris Kasikci with TA Kan Zhu.
 
@@ -204,10 +225,10 @@ The points for INT4 and INT8 in the plot are from the runs of the [quantization 
 <details>
 <summary>With training: how far pruning can go</summary>
 
-[Han et al. (2015)](https://papers.nips.cc/paper_files/paper/2015/file/ae0eb3eed39d2bcef4622b2499a05fe6-Paper.pdf) pruned AlexNet and trained it on, and removed 89% of its weights without losing accuracy on ImageNet. Without training, accuracy began to fall with a third of the weights left.
+[Han et al. (2015)](https://papers.nips.cc/paper_files/paper/2015/file/ae0eb3eed39d2bcef4622b2499a05fe6-Paper.pdf) pruned AlexNet, continued training it, and removed 89% of its weights without losing accuracy on ImageNet. Without training, accuracy began to fall with a third of the weights left.
 
-The [lottery ticket hypothesis](https://arxiv.org/abs/1803.03635) says that a large random network contains a small one that would have learned as well alone, from the same starting values. In ResNet-50 it has to start from weights [a few percent into training](http://proceedings.mlr.press/v119/frankle20a/frankle20a.pdf).
+The [lottery ticket hypothesis](https://arxiv.org/abs/1803.03635) says that a large random network contains a small one that would reach the same accuracy if trained alone from the same starting values. In ResNet-50 it has to start from weights [a few percent into training](http://proceedings.mlr.press/v119/frankle20a/frankle20a.pdf).
 
-For language models, NVIDIA's [Minitron](https://proceedings.neurips.cc/paper_files/paper/2024/hash/4822991365c962105b1b95b1107d30e5-Abstract.html) cuts whole layers, heads and rows, and trains what is left to imitate the original, with up to 40 times fewer tokens than starting over.
+For language models, NVIDIA's [Minitron](https://proceedings.neurips.cc/paper_files/paper/2024/hash/4822991365c962105b1b95b1107d30e5-Abstract.html) removes whole layers, heads and rows, and trains the rest to imitate the original, with up to 40 times fewer tokens than training from scratch.
 
 </details>

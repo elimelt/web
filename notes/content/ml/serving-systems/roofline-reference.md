@@ -29,19 +29,19 @@ sources:
     type: docs
 ---
 
-Lower bounds on running time from arithmetic, memory and network. [Performance modeling](/ml/serving-systems/performance-modeling) says where they come from and how close code gets.
+Arithmetic, memory traffic and network traffic each set a lower bound on running time. [Performance modeling](/ml/serving-systems/performance-modeling) derives these bounds and compares them with measurements.
 
 ## Bounds
 
 | Quantity | Value |
 | --- | --- |
 | Time | at least the larger of FLOPs / peak and bytes / bandwidth |
-| Time if the two take turns | their sum, an estimate and at most twice the bound |
+| Time if the two never overlap | their sum, an estimate and at most twice the bound |
 | Rate, FLOP/s | at most the smaller of peak and $I$ × bandwidth |
 | Intensity $I$, FLOP/byte | FLOPs / bytes moved to or from memory |
 | Ridge point, FLOP/byte | peak / bandwidth |
 
-Below the ridge point, memory sets the bound. Above it, arithmetic does. The bounds hold if peak and bandwidth are the highest that this data type, instruction and mix of reads and writes can reach. Code gets to them only if memory and arithmetic work at the same time.
+Below the ridge point, memory sets the bound. Above it, arithmetic does. The bounds hold if peak and bandwidth are the highest that this data type, instruction and mix of reads and writes can reach. Code reaches them only if memory and arithmetic work at the same time.
 
 ## Intensity
 
@@ -80,7 +80,7 @@ One pass of a model split over $N$ GPUs, with [NanoFlow's](https://www.usenix.or
 
 | Quantity and its condition | Formula |
 | --- | --- |
-| **Memory time**, if weights and KV cache fill memory and each byte is read once. Otherwise use the bytes really read. | ${\text{MemSize} / \text{MemBW}}$ |
+| **Memory time**, if weights and KV cache fill memory and each byte is read once. Otherwise use the bytes actually read. | ${\text{MemSize} / \text{MemBW}}$ |
 | **Compute time**, if attention's own arithmetic is small beside that of the weight matrices | ${2BP / \text{Compute}}$ |
 | **Network time**, for two [ring AllReduces](/ml/gpu-programming/gpu-interconnects#steps-against-bytes) per layer over all $N$ GPUs, bandwidth only | ${4(N - 1)BDSL / \text{NetBW}}$ |
 | **Highest rate**, tokens/s of all GPUs together. Divide by $N$ for one GPU. Reached only if compute time is the largest. | ${\text{Compute} / (2P)}$ |
@@ -111,4 +111,4 @@ Memory and compute are equal at 640 tokens. With the datasheet's 312 TFLOP/s th
 
 ## What the formulas leave out
 
-Time in which one resource waits for another, caches, the time between kernels, attention's arithmetic, the fixed delay of each network exchange, and the latency of any one request.
+The formulas ignore the time in which one resource waits for another, caches, the time between kernels, attention's arithmetic, the fixed delay of each network exchange, and the latency of any one request.
