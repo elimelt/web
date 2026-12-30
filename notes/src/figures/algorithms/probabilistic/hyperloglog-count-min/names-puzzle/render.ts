@@ -53,7 +53,7 @@ export function scoreHtml(left: Set<number>): string {
   return `${names}. No register is lower, and the estimate is ${says}.`;
 }
 
-export const KEY = "Each dot is a name, in the register that its hash picks, at the height of its rank. The highest one sets the register. Hollow dots are crossed out names.";
+export const KEY = "Each dot is a name, in the register that its hash picks, at the height of its rank. The highest filled dot sets the register. Hollow dots are names that are crossed out.";
 
 /** What happened to one name, in words. */
 export function nameHtml(i: number): string {
