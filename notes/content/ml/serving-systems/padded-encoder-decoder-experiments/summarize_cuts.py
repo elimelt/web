@@ -2,7 +2,8 @@
 
   python summarize_cuts.py OUT.json LINES.jsonl...
 
-A transcript ran on if it has more than twice as many words as were said. Intervals are 95% bootstrap over clips.
+A transcript ran on if it has more than twice as many words as were said. Intervals are 95% bootstrap over clips;
+`worse95` is the one of the difference to the whole window, clip by clip.
 """
 import json, sys
 import numpy as np
@@ -20,9 +21,11 @@ def pool(paths):
         e = np.array([x["errors"] for x in c])
         said = np.array([len(words(x["text"])) for x in c])
         ran = said > 2 * n
+        d = e - np.array([x["cuts"]["full"]["errors"] for x in rows])
+        worse = np.quantile(d[pick].sum(1) / n[pick].sum(1), [0.025, 0.975]) * 100
         q = np.quantile(e[pick].sum(1) / n[pick].sum(1), [0.025, 0.975]) * 100
         out["cuts"][k] = {"kept": round(float(np.mean([x["kept"] for x in c])), 1), "wer": round(100 * e.sum() / n.sum(), 1),
-                          "wer95": [round(float(v), 1) for v in q], "ran_on": int(ran.sum()), "no_end": sum(not x["ended"] for x in c),
+                          "wer95": [round(float(v), 1) for v in q], "worse95": [round(float(v), 1) for v in worse], "ran_on": int(ran.sum()), "no_end": sum(not x["ended"] for x in c),
                           "wer_others": round(100 * e[~ran].sum() / max(1, n[~ran].sum()), 1),
                           "end_median": round(float(np.median([x["end"] for x in c])), 3), "same_as_full": sum(x["text"] == r["cuts"]["full"]["text"] for x, r in zip(c, rows))}
     return out

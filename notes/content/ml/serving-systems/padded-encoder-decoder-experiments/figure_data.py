@@ -2,7 +2,7 @@
 
   python figure_data.py FIGURE/data.json LINES.jsonl...
 
-Six recordings with their transcripts, and for each cut how many of all sentences ran on.
+Five recordings with their transcripts, and for each cut how many of all sentences ran on.
 """
 import json, sys
 from cuts import GRID
