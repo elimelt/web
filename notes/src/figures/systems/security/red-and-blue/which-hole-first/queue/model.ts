@@ -31,17 +31,17 @@ export const FINDINGS: Finding[] = [
   { id: "films", name: "Film player in hall 2", what: "obeys anyone on its own network", score: 10, reachable: false, listed: false, auto: true, total: true },
   { id: "archive", name: "Collection database", what: "any signed-in user can become its administrator", score: 8.8, reachable: false, listed: false, auto: false, total: true },
   { id: "shop", name: "Ticket shop", what: "shows and changes orders without a login", score: 8.2, reachable: true, listed: false, auto: true, total: false },
-  { id: "badges", name: "Badge printer", what: "a crafted web page can change its settings", score: 8.1, reachable: false, listed: false, auto: false, total: false },
+  { id: "badges", name: "Badge printer", what: "a crafted web page can copy and change badges", score: 8.1, reachable: false, listed: false, auto: false, total: false },
   { id: "laptops", name: "Office laptops", what: "a crafted document runs a program", score: 7.8, reachable: false, listed: true, auto: false, total: true },
   { id: "gateway", name: "Remote access gateway", what: "an administrator's login lets you run programs on it", score: 7.2, reachable: true, listed: true, auto: false, total: true },
   { id: "site", name: "Museum website", what: "a crafted link changes what a visitor sees", score: 6.1, reachable: true, listed: false, auto: false, total: false },
 ];
 
-/** Soonest deadline first; within a deadline, the higher score. */
+/** Soonest deadline first; within a deadline, what is listed, then the higher score. */
 export function queue(all: Finding[]): Finding[] {
   const rank = (d: Due): number => (d === "3+" ? 0 : d === "3" ? 1 : days(d));
   const by = (f: Finding): number => Math.min(rank(due(f)), 1e6);
-  return [...all].sort((a, b) => by(a) - by(b) || b.score - a.score);
+  return [...all].sort((a, b) => by(a) - by(b) || Number(b.listed) - Number(a.listed) || b.score - a.score);
 }
 
 /** "gateway:-reachable shop:+listed" changes two answers of the starting state. */

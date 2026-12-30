@@ -36,6 +36,8 @@ test("claims in the text", () => {
   assert.equal(at("0 auto total").ofHundred.toFixed(1), "4.4");
   assert.equal(at("0 auto total").caught, 131);
   assert.equal(Math.round(at("0 auto total").oneIn), 43);
+  assert.equal(at("9 auto total").ofHundred.toFixed(1), "3.8");
+  assert.equal(at("9 auto total").caught, 123);
 });
 
 test("no bar outgrows its half, and both halves have one scale", () => {

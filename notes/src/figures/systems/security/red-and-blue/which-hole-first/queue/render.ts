@@ -22,5 +22,6 @@ export function rowHtml(f: Finding): string {
 export function render(): string {
   return `<p class="rq-title">Seven findings at a made-up museum, in the order of CISA's deadlines</p>
 <ol data-part="rows">${queue(FINDINGS).map(rowHtml).join("")}</ol>
-<p class="rq-foot" data-part="first" role="status">${firstWords(FINDINGS)}</p>`;
+<p class="rq-foot" data-part="first" role="status">${firstWords(FINDINGS)}</p>
+<p class="rq-note">With the same deadline, what is on the list comes first, then the higher score.</p>`;
 }
