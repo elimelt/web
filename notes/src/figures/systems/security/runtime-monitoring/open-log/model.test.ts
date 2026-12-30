@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { LOG, named, parse, SENSORS, start, surprises, verdict, WAYS, type Sensor } from "./model.ts";
+import { LOG, named, parse, SENSORS, start, WAYS } from "./model.ts";
 import { render } from "./render.ts";
 
 const root = new URL("../../../../../../content/systems/security/", import.meta.url);
@@ -35,20 +35,12 @@ test("every phrase in the note names a state", () => {
   assert.equal(parse("openat/nope"), null);
 });
 
-test("a right guess surprises nobody, the opposite guess surprises everywhere", () => {
+test("the log is on show from the start, for every sensor", () => {
   for (const { id } of SENSORS) {
-    const all = WAYS.map((_, i) => i);
-    const misses = all.filter((i) => verdict(id as Sensor, i) !== "full");
-    const s = { sensor: id, shown: true, guessed: true };
-    assert.deepEqual(surprises({ ...s, misses }), []);
-    assert.deepEqual(surprises({ ...s, misses: all.filter((i) => !misses.includes(i)) }), all);
+    const html = render({ sensor: id });
+    assert.ok(html.includes(`<b>${named(id)} of 8</b>`), id);
+    assert.equal((html.match(/class="tick"/g) ?? []).length, named(id), id);
   }
-});
-
-test("the log is not given away while the reader is guessing", () => {
-  const html = render({ sensor: "file_open", shown: false, misses: [2], guessed: false });
-  assert.equal((html.match(/data-way=/g) ?? []).length, 8);
-  assert.ok(!html.includes("tick") && !html.includes("of 8"));
   assert.ok(render(start, true).includes("<b>1 of 8</b>"));
 });
 
@@ -58,7 +50,7 @@ test("the two tables in the text", () => {
     const { log } = recorded.find((x) => x.observer === observer && x.way === way)!;
     return log === null || log === "" ? "no line" : typeof log === "string" ? log : `\`${log.name}\``;
   };
-  const rows = note.split("## What the hook doesn't see")[1].split("\n").filter((l) => l.startsWith("|")).slice(2, 8);
+  const rows = note.split("## What `security_file_open` doesn't log")[1].split("\n").filter((l) => l.startsWith("|")).slice(2, 8);
   ["hardlink", "chroot", "missing", "refused", "o_path", "kept"].forEach((way, i) => {
     const [, , openat, hook] = rows[i].split("|").map((c) => c.trim());
     assert.deepEqual([openat, hook], [said("openat", way), said("file_open", way)], way);

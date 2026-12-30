@@ -20,7 +20,7 @@ export interface State {
   bug: Part;
 }
 
-export const START: State = { out: [], iommu: false, bug: "driver" };
+export const START: State = { out: ["driver"], iommu: true, bug: "driver" };
 
 export const space = (s: State, part: Part): Space => (part === "program" || s.out.includes(part) ? part : "kernel");
 

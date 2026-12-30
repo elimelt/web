@@ -5,8 +5,8 @@ export interface Namespace { name: string; parent: Ns | null; owner: number; dep
 
 export const NAMESPACES: Record<Ns, Namespace> = {
   host: { name: "the host", parent: null, owner: 0, depth: 0, by: "", recorded: "init" },
-  yours: { name: "yours", parent: "host", owner: 1000, depth: 1, by: "made by uid 1000", recorded: "U1" },
-  inner: { name: "one inside yours", parent: "yours", owner: 1000, depth: 2, by: "made by your root", recorded: "U2" },
+  yours: { name: "A", parent: "host", owner: 1000, depth: 1, by: "made by uid 1000", recorded: "U1" },
+  inner: { name: "B", parent: "yours", owner: 1000, depth: 2, by: "made by A’s root", recorded: "U2" },
   theirs: { name: "a container", parent: "host", owner: 0, depth: 1, by: "made by the host’s root", recorded: "W" },
 };
 
@@ -32,9 +32,9 @@ export function ask(caller: Caller, target: Ns): Answer {
     const ns = NAMESPACES[at];
     path.push(at);
     const out = path.length > 1;
-    if (at === caller.ns) return { yes: caller.cap, why: `${out ? "the walk goes out to the host, " : ""}the caller’s own, where it ${caller.cap ? "has" : "lacks"} the capability`, path };
-    if (ns.depth <= NAMESPACES[caller.ns].depth) return { yes: false, why: "it isn’t inside the caller’s own", path };
-    if (ns.parent === caller.ns && ns.owner === caller.uid) return { yes: true, why: out ? "the walk goes out one step, to one the caller made" : "the caller made it", path };
+    if (at === caller.ns) return { yes: caller.cap, why: `${out ? "the walk goes out to the host, " : ""}the caller’s own namespace, where it ${caller.cap ? "has" : "lacks"} the capability`, path };
+    if (ns.depth <= NAMESPACES[caller.ns].depth) return { yes: false, why: "it isn’t inside the caller’s own namespace", path };
+    if (ns.parent === caller.ns && ns.owner === caller.uid) return { yes: true, why: out ? "the walk goes out one step, to a namespace that the caller made" : "the caller made it", path };
     at = ns.parent!;
   }
 }

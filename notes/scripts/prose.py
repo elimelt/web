@@ -27,7 +27,7 @@ FIX = [
     ("dash", r"—|\s–\s", "no dash as punctuation"),
     ("stage", r"\b(?:[Gg]uess (?:how|which|what|the|where|before)|[Bb]efore you (?:look|read on|press|scroll)|[Tt]ry to (?:break|beat|lose|fool|find|get|make)\b"
      r"|[Cc]an you (?:find|spot|see|guess|beat|get|make)|[Nn]ow (?:press|pull|drag|guess|start over)|[Gg]et the total as low|as few \w+ as you can"
-     r"|as you'd (?:hope|think|expect)|than you'd (?:hope|think|expect)|[Yy]ou (?:may|might) have (?:guessed|noticed|been caught)|[Tt]ake a guess|[Dd]ecide which)", "state the result, don't stage it"),
+     r"|as you'd (?:hope|think|expect)|than you'd (?:hope|think|expect)|[Yy]ou (?:may|might) have (?:guessed|noticed|been caught)|[Tt]ake a guess|(?:^|[.!?] )Decide which)", "state the result, don't stage it"),
     ("self", r"\b(?:[Tt]his (?:note|article|post)\b|[Bb]elow we\b)", "the text doesn't discuss itself"),
     ("drama", r"\b(?:ruins|painful(?:ly)?|secretly|honestly|magically|suspects|culprit|villain|betrays?|doomed|hopeless|haunts?|lurks?)\b", "theatrical word"),
     ("phrase", r"\b(?:[Tt]he catch\b|[Tt]he trick is|[Ii]n disguise|[Tt]urns? out to be|(?:won't|doesn't) go[.;]|[Hh]ere's (?:the|why|where)|[Tt]hat's (?:it|all)\b|[Ee]nter \w+\.|[Ii]t's worth noting|(?:^|\. )Note that|[Nn]o free lunch|[Ii]n a nutshell|[Aa]t its (?:core|heart)|[Uu]nder the hood|[Bb]ehind the scenes|[Tt]he whole (?:story|point|game))", "stock phrase"),

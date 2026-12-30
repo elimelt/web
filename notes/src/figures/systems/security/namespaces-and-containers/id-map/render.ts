@@ -19,13 +19,13 @@ export function why(p: Problem): string {
     case "wrap": return `${at} runs past the largest ID`;
     case "overlap": return `${at} maps an ID that line ${p.with + 1} already maps ${p.side === "inside" ? "inside" : "on the host"}`;
     case "toomany": return "340 lines is the most";
-    case "empty": return "there is no line";
+    case "empty": return "the map is empty";
     case "unprivileged": return p.reason === "id" ? "uid 1000 may map only itself" : p.reason === "count" ? "uid 1000 may map one ID, its own" : "uid 1000 may write one line";
   }
 }
 
 export function status(v: Verdict): string {
-  if (v.ok) return "The kernel takes the map.";
+  if (v.ok) return "The kernel accepts the map.";
   return `<b>${v.errno === "EPERM" ? "Operation not permitted" : "Invalid argument"}</b>: ${esc(why(v.problem))}. Nothing is mapped.`;
 }
 

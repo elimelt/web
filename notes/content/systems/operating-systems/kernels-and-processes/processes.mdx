@@ -13,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: A process is a record the kernel keeps, and its program, memory and open files are things the record points to for now. That explains zombies, what survives fork and exec, and why a process number can come to name a stranger.
+description: "What the kernel records about a process, and what `fork`, `exec` and exit do to it. Covers zombies, signals, the address space, and PID reuse."
 sources:
   - title: Operating systems course lecture notes
     type: lecture
@@ -37,7 +37,15 @@ sources:
     type: source code
 ---
 
-This process has no memory, no open files and no program, and `kill -9` has no effect on it. `ps` still lists it.
+The kernel keeps a record of each process, the **process control block**.<Side>The operating systems course behind these notes calls it `proc`, as xv6 does. In xv6 [the whole record](https://github.com/mit-pdos/xv6-public/blob/master/proc.h) is a struct with thirteen fields. Linux has one `task_struct` for each thread, and the threads of a process share what belongs to all of them.</Side> The record holds the process's number (PID), parent and state, and points to its memory, program and open files. `exec` replaces the memory and the program, and exit releases all three. The record remains in both cases.
+
+A process is usually defined as a program in execution, with an address space, at least one thread and some open files. An exited process has given up its memory and files, and its threads never run again, but its record remains until its parent collects its exit status.
+
+<span id="what-is-left-of-a-dead-process"></span>
+
+## Exit and zombie processes
+
+An exited process whose parent hasn't collected its exit status is a **zombie**. `ps` shows its state as `Z`, and `kill -9` has no effect on it:
 
 ```text
 $ sh -c 'sleep 1 & exec sleep 60' &
@@ -52,37 +60,33 @@ $ ps -o pid,stat,args -p 26438
 26438 Z    [sleep] <defunct>
 ```
 
-The textbook calls a process a program in execution, with an address space, at least one thread and some open files. Number 26438 has given back its memory and its files, its one thread will never run again, and it is still a process.
-
-## What is left of a dead process
-
-This is the same `sleep 1` during its one second, and after it.
+The figure shows this `sleep 1` while it runs and after it has exited. The shaded part is the record, which stays. The items in blue are outside the record and are released at exit.
 
 <WhatRemains />
 
-The shaded part is the process itself: a record in the kernel.<Side>Textbooks call it the process control block. The operating systems course behind these notes calls it `proc`, as xv6 does. There [the whole record](https://github.com/mit-pdos/xv6-public/blob/master/proc.h) is a struct with thirteen fields. Linux has one `task_struct` for each thread, and the threads of a process share what belongs to all of them.</Side> The blue things exist outside it, and the record says where they are. At exit, Linux [lets go of them one by one](https://github.com/torvalds/linux/blob/v7.4/kernel/exit.c#L967-L978). The process's private memory is freed, and an open file or a shared region lives on while another process has it.
+Linux [releases them one by one](https://github.com/torvalds/linux/blob/v7.4/kernel/exit.c#L967-L978). The process's private memory is freed, and an open file or a shared region remains as long as another process has it. The record is kept for the parent, which reads the exit status with `wait`. The kernel then discards the record.
 
-The record stays because the parent may want to know how its child ended. An exited process whose parent hasn't asked yet is a **zombie**. When the parent calls `wait`, it gets the exit status, and the kernel throws the record away.
+A signal is noted in the record, and the process acts on it the next time the kernel [loads its registers into a CPU](/systems/operating-systems/concurrency/4-concurrency-and-threads). A zombie never runs again, so the kernel [drops the signal](https://github.com/torvalds/linux/blob/v7.4/kernel/signal.c#L884-L890), and `kill` reports success.
 
-`kill` can't hurry that. A signal is a note in the record, and the process acts on it the next time it runs. To run a process, the kernel takes its record from the queue of ready ones and [loads its registers into a CPU](/systems/operating-systems/concurrency/4-concurrency-and-threads).<Side>The course doesn't count the kernel itself as a process. It's a block of code that runs on behalf of whichever process called it.</Side> A zombie is never on that queue again, so the kernel [drops the signal](https://github.com/torvalds/linux/blob/v7.4/kernel/signal.c#L884-L890), and `kill` reports success.
+Only a `wait` removes a zombie. If the parent never calls it, its zombies remain until the parent itself ends. They then pass to process 1, or to a service manager that has asked for them, and [these call `wait`](https://man7.org/linux/man-pages/man2/wait.2.html) for every child they are given. In a container, process 1 may be [an ordinary program](/systems/security/namespaces-and-containers) that never does this, and zombies accumulate.
 
-Only a `wait` ends a zombie. If the parent is stuck or careless, kill the parent: its zombies then pass to process 1, or to a service manager that has asked for them, and [these call `wait`](https://man7.org/linux/man-pages/man2/wait.2.html) for every child they are given. In a container, process 1 may be [an ordinary program](/systems/security/namespaces-and-containers) that never does this, and there zombies pile up.
+<span id="swap-the-program-keep-the-process"></span>
 
-## Swap the program, keep the process
+## What `exec` keeps
 
-Nobody waited for `sleep 1` because of the `exec` in the first command. The shell started its child and then called `exec`, which puts another program into the calling process. The record stayed, with its number, its open files and its child, and it now points to new memory, with `sleep 60` in it. That program doesn't know it has a child.
+`exec` loads another program into the calling process. In the command above, the shell started `sleep 1` and then called `exec`. Its record kept the number, the open files and the child, and now points to the memory of `sleep 60`. `sleep` never calls `wait`, so `sleep 1` stays a zombie.
 
-Here is the same move with an alarm. After three seconds the kernel sends this process `SIGALRM`, a signal that kills unless the process has arranged something else.
+Alarms and ignored signals are also in the record. The program below sets an alarm. After three seconds the kernel sends `SIGALRM`, which kills the process unless it has set another response.
 
 <Listing id="alarm" file="processes-experiments/alarm.py" />
 
-Run it three times: with no argument, with `handler` and with `ignore`. Only one of the three is still asleep after five seconds. Which?
+With the argument `ignore`, the process is still asleep after five seconds. With `handler` or no argument, it ends with the shell's message `Alarm clock`, and `ring` is never printed.
 
-It's `ignore`. The other two end with the shell's message `Alarm clock`, and `ring` is never printed.
+- **The alarm** is a time in the record, so it goes off in `sleep`, which never set one.
+- **An ignored signal** is a mark in the record, so it stays ignored. [`nohup`](https://github.com/coreutils/coreutils/blob/v9.4/src/nohup.c) relies on this: it ignores the hangup signal and then calls `exec` on the command it was given.
+- **A handler** is a function in the program's memory. The record holds only its address, and `exec` discards the memory.
 
-The alarm goes off in a program that never set one, because it's a time in the record. "Ignore this signal" is a mark in the record, and it stays as well. [`nohup`](https://github.com/coreutils/coreutils/blob/v9.4/src/nohup.c) is built on this: it ignores the hangup signal and then calls `exec` on your command.
-
-The same mark could have prevented the zombie. Ignore the signal that tells a parent its child has ended, and the mark is still there when `sleep 60` becomes the parent:
+An ignored signal can also prevent the zombie. If the shell ignores `SIGCHLD`, the signal sent to a parent when its child ends, `sleep 60` still ignores it after `exec`:
 
 ```sh
 bash -c "
@@ -90,27 +94,29 @@ bash -c "
   sleep 1 & exec sleep 60"
 ```
 
-A parent that ignores this signal is telling Linux that it will never ask, so Linux [keeps no record](https://man7.org/linux/man-pages/man2/wait.2.html) of its children once they exit.<Side>Use `bash` for this one. In dash, the `sh` of Debian and Ubuntu, `trap '' CHLD` didn't make the shell ignore the signal, and the zombie stayed.</Side>
+When a parent ignores this signal, Linux [keeps no record](https://man7.org/linux/man-pages/man2/wait.2.html) of its children once they exit.<Side>This needs `bash`. In dash, the `sh` of Debian and Ubuntu, `trap '' CHLD` didn't make the shell ignore the signal, and the zombie stayed.</Side>
 
-That leaves `ring`. For a handler the record holds only an address, and the function itself was in the memory that is gone.
+<span id="an-address-means-nothing-in-the-next-program"></span>
 
-## An address means nothing in the next program
+## The address space before and after `exec`
 
-This process installs a handler, prints where five things are, and calls `exec` on its own file.
+The process in the figure installs a handler, prints five addresses, and calls `exec` on its own file. The program is the same afterwards, but every address has changed.
 
 <TwoMaps />
 
-It is the same process and the same program, and yet nothing is mapped at `0x55723db172e9` anymore. A signal delivered there would crash the process, so `exec` puts every handled signal back to its default. Linux [picks new random places](/systems/security/memory-safety-mitigations) for the regions at each `exec`. Even without that, another program would have other code at the old address.
+After `exec`, nothing is mapped at the handler's old address, `0x55723db172e9`. A signal delivered there would crash the process, so `exec` resets every handled signal to its default. Linux [picks new random places](/systems/security/memory-safety-mitigations) for the regions at each `exec`. Even without that, another program would have other code there.
 
-The order doesn't change. The stack grows down with every call and the heap grows up as the program allocates, with the libraries, the mapped files and the stacks of any further threads in between.<Side>On 32-bit x86 Linux the program's part ends at `0xBFFFFFFF` by default, which leaves the kernel a quarter. The drawing in the course ends it at `0x7FFFFFFF`, half.</Side> The lowest addresses are left unmapped, so that using a null pointer fails at once.
+The order of the regions doesn't change. The stack grows down with every call and the heap grows up as the program allocates. Libraries, mapped files and the stacks of further threads lie in between. The lowest addresses are left unmapped, so that using a null pointer fails at once.
 
-Two processes that run the same program each have such a map of their own, and [the same address leads to different memory](/systems/operating-systems/memory/paging) in each.
+In two processes that run the same program, [the same address can lead to different memory](/systems/operating-systems/memory/paging).
 
-## A copy, minus what was meant for one
+<span id="a-copy-minus-what-was-meant-for-one"></span>
 
-`fork` makes a second record from the first. Handlers survive this time, since the child's memory is [a copy](/systems/operating-systems/memory/page-faults) with the same functions at the same addresses.
+## What `fork` copies
 
-A few things are left out. A test program ignored one signal, set an alarm, left another signal waiting, locked part of a file and started a second thread. Then it called `fork`. Which of these five should the child have?
+`fork` makes a second record from the first. Handlers stay in place, since the child's memory is [a copy](/systems/operating-systems/memory/page-faults) with the same functions at the same addresses. State meant for one process is left out.
+
+The table comes from a program that ignored one signal, set an alarm, left another signal waiting, locked a file and started a second thread before it called `fork`, and later `exec`.
 
 <div class="table"><table>
 <thead><tr><th></th><th scope="col">In the child, after <code>fork</code></th><th scope="col">After <code>exec</code></th></tr></thead>
@@ -136,19 +142,19 @@ A few things are left out. A test program ignored one signal, set an alarm, left
 </tbody>
 </table></div>
 
-The child has one of the five, the ignored signal. The rest was meant for one process: the parent asked for the alarm, the waiting signal was sent to the parent, and a lock that two processes hold is no lock. Of the threads, only the one that called `fork` is in the child, which [can leave a mutex locked forever](/systems/operating-systems/kernels-and-processes/3-the-programming-interface).
+The alarm and the waiting signal were for the parent, and a lock held by both processes would exclude neither. Only the thread that called `fork` exists in the child, which [can leave a mutex locked permanently](/systems/operating-systems/kernels-and-processes/3-the-programming-interface).
 
-The same program then called `exec`, and the right column follows the rule from the alarm: what the kernel keeps stays, and what was in the program's memory goes.
+Timers made with `timer_create` are in the record like the alarm, but [`exec` deletes them](https://man7.org/linux/man-pages/man2/execve.2.html), as POSIX requires.
 
-One kind of timer breaks that rule. Those made with `timer_create` are kept in the record like the alarm, but [`exec` deletes them](https://man7.org/linux/man-pages/man2/execve.2.html), because POSIX says so.
+<span id="the-number-goes-to-someone-else"></span>
 
-## The number goes to someone else
+## PID reuse and pidfds
 
-Programs name a process by its number, the PID, and once the record is gone the number is free. Linux [counts up to a limit and starts again at 300](https://github.com/torvalds/linux/blob/v7.4/kernel/pid.c#L250-L265). The limit is 32,768 on a machine with up to 32 processors, and [systemd raises it](https://github.com/systemd/systemd/blob/v257/sysctl.d/50-pid-max.conf) to 4,194,304.
+A PID is free for reuse once the record is gone. Linux [counts up to a limit and starts again at 300](https://github.com/torvalds/linux/blob/v7.4/kernel/pid.c#L250-L265). The limit is 32,768 on a machine with up to 32 processors, and [systemd raises it](https://github.com/systemd/systemd/blob/v257/sysctl.d/50-pid-max.conf) to 4,194,304.
 
-To see a number return soon, the next program lowers the limit to 400, which leaves 300 to 399 to hand out. It does that in a **PID namespace** of its own, so no other process is affected.<Side>Since Linux 6.14 the limit belongs to the namespace. Before that there was one for the whole machine, and the program refuses to run there.</Side> Containers use the same thing: numbers start at 1 inside, and each process [has another number outside](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html).
+The program below keeps an old PID until another process has the same one. It runs in a **PID namespace** of its own, where it lowers the limit to 400 and so leaves only 300 to 399 to assign.<Side>Since Linux 6.14 the limit belongs to the namespace. Before that there was one for the whole machine, and the program exits without running the test.</Side> Containers also use PID namespaces: numbers start at 1 inside, and each process [has another number outside](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html).
 
-In the listing, `start` forks a child that only sleeps, and `finish` kills it and waits for it.
+`start` forks a child that only sleeps, and `finish` kills it and waits for it.
 
 <Listing id="reuse" file="processes-experiments/pidreuse.c" lines="31-49" />
 
@@ -159,13 +165,13 @@ kill:  sent
 320: Terminated
 ```
 
-<Try on="reuse" do="45">`kill`</Try> ended a process that had nothing to do with the old one. The <Try on="reuse" do="32">**pidfd**</Try> is a file descriptor that stands for one process, whatever happens to its number, and it <Try on="reuse" do="43-44">refused</Try>.
+<Try on="reuse" do="45">`kill`</Try> ended a process unrelated to the old one. The <Try on="reuse" do="32">**pidfd**</Try> is a file descriptor that refers to one process even after its number is reused, and sending a signal through it <Try on="reuse" do="43-44">failed</Try>.
 
-A daemon that writes its number to a file, for a script to `kill` later, runs this risk. A parent that hasn't called `wait` yet doesn't, because a zombie's number stays taken. So a zombie keeps two things for its parent, the exit status and the right to `kill` that number safely. A parent that ignores the child signal has given up both.
+The same can happen when a daemon writes its PID to a file for a script to `kill` later. It can't happen to a parent that hasn't called `wait` yet, because a zombie's number stays taken. A parent that ignores `SIGCHLD` loses both the exit status and this protection.
 
 <details>
 <summary>How this was recorded</summary>
 
-[`record.sh`](processes-experiments/record.sh) makes every output on this page, on Linux 6.18 with glibc 2.39 ([its output](processes-experiments/record.txt)). The figures are drawn from that file. The table comes from [`keep.c`](processes-experiments/keep.c), which sets up one of each, reports, forks, and calls `exec` on itself. The two sets of addresses come from [`where.c`](processes-experiments/where.c), which also looks up the old handler's address in its new map. `alarm.py` was checked after five seconds.
+[`record.sh`](processes-experiments/record.sh) produces every output shown here, on Linux 6.18 with glibc 2.39 ([its output](processes-experiments/record.txt)). The figures are drawn from that file. The table comes from [`keep.c`](processes-experiments/keep.c), which sets up each item, reports, forks, and calls `exec` on itself. The two sets of addresses come from [`where.c`](processes-experiments/where.c), which also looks up the old handler's address in its new map. `alarm.py` was checked after five seconds.
 
 </details>

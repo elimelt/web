@@ -1,4 +1,4 @@
-// Browser side: press who is asking, and every namespace answers.
+// Browser side: a button selects the caller, and every namespace shows the result of the check.
 import { define, enable } from "#lib/figure.ts";
 import type { Ns } from "./model.ts";
 import { answer } from "./render.ts";

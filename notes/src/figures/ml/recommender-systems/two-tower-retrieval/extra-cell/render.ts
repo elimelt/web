@@ -37,6 +37,6 @@ export function render(): string {
     })
     .join("");
   return `<svg viewBox="0 0 560 222" role="img" aria-label="The reader's 32 numbers and a last cell holding b. Under them each book's 32 numbers and a last cell holding log p. ${data.books.map((b) => `${esc(b.title)}: ${num(b.score)} without the last cell, ${num(b.score + b.logP)} with it`).join(". ")}.">
-<text class="tc-tick" x="${f(LONG + CELL / 2)}" y="14" text-anchor="middle">b</text>${row(14, "The reader", data.user, "1")}
-<text class="tc-tick" x="${f(LONG + CELL / 2)}" y="93" text-anchor="middle">log p</text><text class="tc-tick" x="${right}" y="93" text-anchor="end">product with the reader</text>${books}</svg>`;
+<text class="tc-tick" x="${f(LONG + CELL / 2)}" y="14" text-anchor="middle">b</text>${row(14, "Reader", data.user, "1")}
+<text class="tc-tick" x="${f(LONG + CELL / 2)}" y="93" text-anchor="middle">log p</text><text class="tc-tick" x="${right}" y="93" text-anchor="end">inner product</text>${books}</svg>`;
 }

@@ -7,75 +7,101 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Where to begin if networks are new to you, which note to open when a download is slow or something never arrives, and where the Linux kernel's side starts."
+description: "Notes on computer networks by layer, from signals on a cable to HTTP and the Linux network stack, with a reading order for beginners and a table that maps common network problems to their causes."
 ---
 
-Nobody on the way between two programs knows very much. A switch knows what it has overheard, a router knows the next hop, and a sender knows only which answers came back, and when. These notes ask how each of them gets by on that, and what goes wrong when it isn't enough.
+These notes cover computer networks from the physical layer to applications, and the network stack of the Linux kernel. The six notes for beginners assume that you can program, but no knowledge of networks.
 
-## If networks are new to you
+<span id="if-networks-are-new-to-you"></span>
 
-Read these six in order. After them you can start anywhere.
+## Reading order for beginners
 
-1. [Network components and protocols](/systems/networks/0-foundation/1-network-components-and-protocols). You open five recorded frames header by header, and guess each time who reads the rest: Ethernet, IP, UDP, TCP or a program.
-2. [The physical layer](/systems/networks/0-foundation/2-physical-layer). The last bit of a photo is just leaving, and the first is 240 km away. A bit's delay is part moving and part waiting, and a faster link shortens only the waiting.
-3. [Performance](/systems/networks/0-foundation/3-performance). Someone pays for ten times the bandwidth, and the download takes as long as before. You learn to tell when that will happen.
-4. [Internetworking](/systems/networks/3-network/internetworking). A router finds the next link from the destination address alone. You announce a route until packets for someone else's address come to you.
-5. [Transport layer overview](/systems/networks/4-transport/transport-overview). Three packets arrive for the same port, and you say which program gets each. Then TCP and UDP side by side.
-6. [TCP](/systems/networks/4-transport/TCP). Two segments of a recorded connection never arrived, and you find them the way the sender had to.
+The other notes use the terms and mechanisms that these six introduce.
 
-## It's slow
+1. [Network components and protocols](/systems/networks/0-foundation/1-network-components-and-protocols): layers, headers, and how each header identifies the protocol inside it.
+2. [The physical layer](/systems/networks/0-foundation/2-physical-layer): transmission, propagation and queueing delay, and store-and-forward switching.
+3. [Performance](/systems/networks/0-foundation/3-performance): bandwidth, round-trip time and the bandwidth-delay product, and which of them limits a transfer.
+4. [Internetworking](/systems/networks/3-network/internetworking): IP addresses, prefixes, longest-prefix matching and fragmentation.
+5. [Transport layer overview](/systems/networks/4-transport/transport-overview): ports, sockets, and what TCP and UDP add to IP.
+6. [TCP](/systems/networks/4-transport/TCP): connection setup, acknowledgements and retransmission in a recorded connection, and congestion control.
 
-- **A faster link changed nothing.** [Performance](/systems/networks/0-foundation/3-performance): the time probably goes into round trips, and some of them can be saved.
-- **The link is half empty, and nothing gets lost.** [Flow control](/systems/networks/4-transport/flow-control): the receiver may not be offering enough room. `ss` shows it, and asking for a larger buffer can make it worse.
-- **Everything else lags while one big transfer runs.** [ACK clocking](/systems/networks/4-transport/ACK-clocking) shows where the queue forms, and [The way out](/systems/networks/linux-stack/the-way-out) how to keep it short on your own machine.
-- **The page has many small files.** [HTTP](/systems/networks/5-application/HTTP) times one connection kept open against six at a time, and three other ways.
-- **One lost packet stops every download on the page.** [QUIC, HTTP/2 and HTTP/3](/systems/networks/5-application/quic-http2-http3): why HTTP/2 has to wait, why HTTP/3 doesn't, and when that makes no difference to you.
-- **The server is on the other side of the world.** [CDNs](/systems/networks/5-application/CDNs) put one nearby. That makes a first visit faster even before it holds a copy of the page.
-- **The call breaks up, though TCP loses nothing.** [Application layer overview](/systems/networks/5-application/overview): what TCP does about a lost packet can be the reason.
-- **One core of the server is full, and the others are idle.** [One flow, several cores](/systems/networks/linux-stack/several-cores): a hash deals out the connections, and it can't see which one is big.
+<span id="how-do-bits-get-across-one-link"></span>
 
-## Something never arrived
+## Physical and link layers
 
-- **`send` succeeded, and the server never saw the bytes.** [Socket reference](/systems/networks/sockets): what each call has waited for when it returns, and what you still don't know.
-- **The bytes are in the server's socket, and the server sleeps.** [TCP receive and wakeups](/systems/networks/linux-stack/tcp-receive-and-wakeups): what `epoll` promises, shown on such a hang.
-- **I sent an order and got no reply. May I send it again?** [HTTP](/systems/networks/5-application/HTTP): which requests are safe to repeat, and how a key makes even an order safe.
-- **Nobody answered my UDP request.** [UDP](/systems/networks/4-transport/UDP) has a few lines that ask again, and shows what goes wrong if they don't check which question an answer belongs to.
-- **Small requests work and large ones hang.** [ICMP](/systems/networks/3-network/ICMP): some link takes only smaller packets, and the message saying so was dropped. You find that link, and find routers the way `traceroute` does.
-- **Two laptops heard silence, both sent, and both frames were lost.** [Wireless](/systems/networks/2-direct-links/wireless): each could hear only what reached it, and the harm was done at the receiver.
+- [Media](/systems/networks/1-physical/media): how signals weaken over distance in copper, fibre and radio.
+- [Coding and modulation](/systems/networks/1-physical/coding-and-modulation): line codes that keep the receiver's clock synchronized, and how radio symbols carry bits.
+- [Information theory](/systems/networks/0-foundation/information-theory): entropy, compression limits and the capacity of a noisy channel.
+- [Framing](/systems/networks/2-direct-links/framing): how a receiver finds the boundaries between messages.
+- [Error detection and correction](/systems/networks/2-direct-links/errors): the Internet checksum, CRCs and Hamming codes, and which errors each one misses.
+- [Automatic repeat request](/systems/networks/2-direct-links/retransmission): stop-and-wait, Go-Back-N and Selective Repeat, and how many sequence numbers a window needs.
+- [Multiple access](/systems/networks/2-direct-links/multiple-access): ALOHA, CSMA and exponential backoff on a shared channel.
+- [Switched Ethernet](/systems/networks/2-direct-links/switching): MAC learning, broadcast storms and the spanning tree protocol.
+- [Wireless](/systems/networks/2-direct-links/wireless): hidden terminals, RTS/CTS and link-layer acknowledgements.
 
-## Machines can't find each other
+<span id="who-decides-where-a-packet-goes"></span>
 
-- **I moved a server, and some people still reach the old one.** [DNS](/systems/networks/5-application/DNS): why nobody can call the old address back, and what to do before the next move.
-- **Machines drop off the network, one after another.** [DHCP](/systems/networks/3-network/DHCP): their addresses were only rented. Try how long the server can be gone.
-- **Packets for the router go to some other machine.** [ARP](/systems/networks/3-network/ARP) believes whoever speaks. You forge a reply, and then see it corrected.
-- **Someone plugged in a spare cable, and the LAN is flooded.** [Switched Ethernet](/systems/networks/2-direct-links/switching): the storm, the protocol that prevents it, and the half minute of silence that this can cost.
+## Network layer
 
-## Who decides where a packet goes?
+- [Motivation behind the network layer](/systems/networks/3-network/motivation): why a single Ethernet does not scale to the Internet.
+- [Networking services](/systems/networks/3-network/networking-services): datagrams, virtual circuits and address translation (NAT), compared by the state that routers keep.
+- [ARP](/systems/networks/3-network/ARP): how a host finds the Ethernet address for an IP address, and why a forged reply is accepted.
+- [DHCP](/systems/networks/3-network/DHCP): address leases, and what happens when the server is unavailable.
+- [ICMP](/systems/networks/3-network/ICMP): `ping`, `traceroute` and path MTU discovery.
+- [Routing](/systems/networks/3-network/routing): distance-vector and link-state protocols, the count-to-infinity problem, and Dijkstra's algorithm.
+- [The global Internet](/systems/networks/3-network/global-internet): autonomous systems, shown on a real route from London to Seattle.
+- [BGP](/systems/networks/3-network/BGP): route export policies between customers, peers and providers, and how withdrawals propagate.
 
-Each router looks up the next hop in a table of its own. These notes ask who fills the tables.
+## Transport and application layers
 
-- [Motivation behind the network layer](/systems/networks/3-network/motivation): put the whole planet on one Ethernet, and see what breaks first.
-- [Networking services](/systems/networks/3-network/networking-services): switch a router off and on again. Which conversations survive depends on what only that router knew, and a home router (NAT) knows a lot.
-- [Routing](/systems/networks/3-network/routing): cut a city off from the same map under RIP and OSPF. In one of them, routers go on quoting distances to a place that nobody can reach.
-- [The global Internet](/systems/networks/3-network/global-internet): between companies there is no map. One real route, from London to Seattle, and what it leaves out.
-- [BGP](/systems/networks/3-network/BGP): you run a small network and choose whom to tell about a route. Tell the wrong neighbour, and you carry strangers' traffic for nothing.
+- [UDP](/systems/networks/4-transport/UDP): the datagram format, checksum and source address, and request-response over UDP.
+- [Flow control](/systems/networks/4-transport/flow-control): the TCP receive window, zero-window probes and buffer sizes on Linux.
+- [ACK clocking](/systems/networks/4-transport/ACK-clocking): how acknowledgements pace a sender, and why an oversized window only adds queueing delay.
+- [Application layer overview](/systems/networks/5-application/overview): how loss affects a call over TCP and over UDP, and how to choose a transport.
+- [DNS](/systems/networks/5-application/DNS): delegation, recursive resolution, caching and TTLs.
+- [HTTP](/systems/networks/5-application/HTTP): methods, idempotence, conditional requests, caching and connection reuse.
+- [QUIC, HTTP/2 and HTTP/3](/systems/networks/5-application/quic-http2-http3): multiplexed streams and head-of-line blocking.
+- [CDNs](/systems/networks/5-application/CDNs): edge caches, request routing and cache invalidation.
 
-## How do bits get across one link?
+<span id="inside-the-linux-kernel"></span>
 
-- [Media](/systems/networks/1-physical/media): why radio still arrives after ten kilometres, and a signal in network cable doesn't.
-- [Coding and modulation](/systems/networks/1-physical/coding-and-modulation): a wire stays flat for a while. How many zeros was that? You look for the bits that make a receiver miscount.
-- [Framing](/systems/networks/2-direct-links/framing): where one message ends and the next begins, and why a single flipped bit can cost one message or all of them.
-- [Error detection and correction](/systems/networks/2-direct-links/errors): change a packet's address so that its checksum still fits. Then try the same with a CRC.
-- [Automatic repeat request](/systems/networks/2-direct-links/retransmission): you are the link. Lose or delay what you like, until the receiver takes a wrong letter.
-- [Multiple access](/systems/networks/2-direct-links/multiple-access): thirty stations wake at once on a shared channel, and none can see how many are waiting.
-- [Information theory](/systems/networks/0-foundation/information-theory): how much of a text you could have guessed, and how much a noisy line can carry.
+## Linux and sockets
 
-## Inside the Linux kernel
+- [Socket reference](/systems/networks/sockets): every sockets call in C and Python, what it waits for, and its errors.
+- [A packet through the Linux network stack](/systems/networks/linux-stack): seven notes on interrupts, segment merging, `epoll` wakeups, multicore receive, transmit queues and kernel bypass. They assume the protocols above.
 
-[A packet through the Linux network stack](/systems/networks/linux-stack) follows recorded packets between the network card and your program, in seven notes. Read it if you know what the protocols do and want to know where the time goes. The [Socket reference](/systems/networks/sockets) is the program's end of the same path.
+<span id="its-slow"></span>
 
-## Where the ideas come from
+<span id="something-never-arrived"></span>
 
-[Three papers](/systems/research/networking) ask what to leave to the machines in the middle of a network. One makes the [end-to-end argument](/systems/research/networking/end-to-end-arguments-in-sys-design), one gives [the goals behind TCP/IP](/systems/research/networking/internet-design-philosophy) in order of importance, and in one [the designers of the DNS](/systems/research/networking/development-of-the-dns) tell what surprised them.
+<span id="machines-cant-find-each-other"></span>
 
-The textbook behind many of these notes is free online. This table says [which of its sections goes with which note](/systems/networks/reference).
+## Common problems
+
+| Problem | Likely cause, or what to check | Note |
+| --- | --- | --- |
+| A faster link does not shorten downloads | Round trips take most of the time | [Performance](/systems/networks/0-foundation/3-performance#fewer-trips-or-shorter-ones) |
+| A transfer uses only part of the link, without loss | The receive window is too small; setting a larger buffer by hand can make this worse | [Flow control](/systems/networks/4-transport/flow-control#one-window-per-round-trip) |
+| Other traffic slows down during a large transfer | A queue builds up at the bottleneck link or in the sending machine | [ACK clocking](/systems/networks/4-transport/ACK-clocking), [Transmit queues](/systems/networks/linux-stack/the-way-out) |
+| A page with many small files loads slowly | Each request waits for a round trip or a new connection | [HTTP](/systems/networks/5-application/HTTP#thirty-small-files) |
+| Pages load slowly from a distant server | Round trips are long; an edge server shortens connection setup, and more if it holds a copy | [CDNs](/systems/networks/5-application/CDNs#what-an-empty-edge-saves) |
+| A call over TCP breaks up, although no data is lost | Retransmission delays the audio past its playback time | [Application layer overview](/systems/networks/5-application/overview) |
+| One lost packet stalls every download on a page | HTTP/2 streams share one TCP connection | [QUIC, HTTP/2 and HTTP/3](/systems/networks/5-application/quic-http2-http3) |
+| One server core is fully loaded and the others are idle | All packets belong to one flow, or to flows that hash to the same core | [Multicore receive](/systems/networks/linux-stack/several-cores) |
+| `send` returned, but the server did not get the data | `send` returns once the data is in the local socket buffer | [Socket reference](/systems/networks/sockets#what-each-call-waits-for) |
+| The data has arrived, but the server is still blocked | In edge-triggered mode `epoll` reports new arrivals, and data left unread causes no further event | [`epoll` wakeups](/systems/networks/linux-stack/tcp-receive-and-wakeups) |
+| A request got no reply, and may have to be sent again | A retry is safe if the request is idempotent or carries an idempotency key | [HTTP](/systems/networks/5-application/HTTP#when-the-reply-is-lost) |
+| A UDP request got no reply | UDP does not retransmit; the client has to, and has to match replies to requests | [UDP](/systems/networks/4-transport/UDP#asking-until-somebody-answers) |
+| Two wireless stations lose frames that they send at the same time | Neither can hear the other (hidden terminals) | [Wireless](/systems/networks/2-direct-links/wireless) |
+| Small requests work and large ones hang | A link has a smaller MTU, and the ICMP message that reports it is blocked | [ICMP](/systems/networks/3-network/ICMP#path-mtu-discovery) |
+| Some clients still reach a server's old address | Resolvers cache the old DNS record until its TTL expires | [DNS](/systems/networks/5-application/DNS#how-long-an-old-address-lives) |
+| Hosts lose their addresses one after another | The DHCP server is down and leases expire | [DHCP](/systems/networks/3-network/DHCP) |
+| Packets for the router go to another host | A wrong or forged ARP entry | [ARP](/systems/networks/3-network/ARP#nothing-checks-the-claim) |
+| A LAN is flooded after a cable was added | A loop between switches without a spanning tree | [Switched Ethernet](/systems/networks/2-direct-links/switching) |
+
+<span id="where-the-ideas-come-from"></span>
+
+## Papers and textbook
+
+- [Networking papers](/systems/research/networking): the [end-to-end argument](/systems/research/networking/end-to-end-arguments-in-sys-design), the [design philosophy of the Internet protocols](/systems/research/networking/internet-design-philosophy) and the [development of the DNS](/systems/research/networking/development-of-the-dns).
+- [Computer Networks: A Systems Approach](/systems/networks/reference): which section of the free textbook corresponds to which note.

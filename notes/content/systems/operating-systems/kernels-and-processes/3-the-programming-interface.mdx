@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: On Unix a new process starts as a copy of its parent, open files, unwritten output, page tables and all. That one default explains why pipelines hang, why a line prints twice and why starting a program gets slower as the parent grows.
+description: "How Unix starts a program with `fork` and `exec`, compared with `posix_spawn` and `CreateProcess`. Covers what a child inherits, why spare pipe ends hang a pipeline, buffers and locks copied by `fork`, and how its cost grows with the parent's memory."
 sources:
   - title: "Operating Systems: Principles and Practice (2nd ed.), Anderson and Dahlin, chapter 3"
     url: https://ospp.cs.washington.edu/
@@ -36,7 +36,7 @@ sources:
     type: documentation
 ---
 
-Windows starts a program with one call that takes ten parameters. Unix uses two calls, and the first takes none.
+Windows starts a program with one call, `CreateProcess`, which takes ten parameters. Unix uses two calls: `fork` copies the calling process, and `exec` replaces the program inside the copy.
 
 ```c
 CreateProcess(
@@ -58,40 +58,46 @@ if (fork() == 0)
     execvp(argv[1], argv + 1);
 ```
 
-`fork` has nothing to ask, because it makes a copy of the process that called it. It returns twice, 0 in the copy and the child's process ID in the original, and then `exec` swaps the program inside the copy for another. Whatever the parent had arranged, the child has too.
+`fork` returns twice, 0 in the copy (the child) and the child's process ID in the original (the parent). Until it calls `exec`, the child runs its parent's code and can close or rearrange the open files it inherited. [Redirection and pipelines take a few lines each](/systems/research/os-and-virtualization/unix-timesharing-system) for this reason.
 
-That default makes [redirection and pipelines a few lines each](/systems/research/os-and-virtualization/unix-timesharing-system). It also explains a pipeline that never ends, a line that prints twice, and a small command that starts slowly because its parent is large.
+The child also inherits things it doesn't need, which can hang a pipeline, print buffered output twice, and slow down the start of a program.
 
-## Everything comes along
+<span id="everything-comes-along"></span>
 
-The child gets its parent's directory, user, environment and memory, down to text that `printf` has not yet written out. It also gets every file, pipe and socket the parent has open. [A few things stay behind](/systems/operating-systems/kernels-and-processes/processes), above all the parent's other threads.
+## What the child inherits
 
-`exec` then throws the memory away and keeps the open files. So a child has two lives. Before `exec` it runs its parent's code and can close or rearrange what it was given. After `exec` it runs a new program, which holds whatever was left open without knowing it.
+The child gets its parent's directory, user, environment, open files, pipes and sockets, and a copy of its memory, including text that `printf` has buffered and not yet written. It doesn't get the parent's other threads, nor [the parent's alarm, waiting signals and record locks](/systems/operating-systems/kernels-and-processes/processes).
 
-## Who still holds the pipe
+`exec` discards the memory and keeps the open files, except those [marked close-on-exec](#limiting-what-a-child-inherits). The new program holds every other descriptor that the child left open, including ones it never uses.
 
-A pipe is a buffer in the kernel with two ends: what goes into one comes out of the other. `pipe` opens both ends in the process that calls it, and the only way they reach another program here is by `fork`. This is `ls dir | wc -l`:
+<span id="who-still-holds-the-pipe"></span>
+
+## Spare pipe ends and hung pipelines
+
+A pipe is a kernel buffer with a write end and a read end. `pipe` opens both ends in the calling process, and its children inherit them. This program runs `ls dir | wc -l`:
 
 <Listing id="pipeline" file="3-the-programming-interface-experiments/pipeline.c" lines="6-28" />
 
-Each child uses `dup2` to give its end of the pipe [a second number](/systems/operating-systems/kernels-and-processes/handle-tables), <Try on="pipeline" do="11">1 in `ls`</Try> and <Try on="pipeline" do="18">0 in `wc`</Try>, the number that every program expects its output or input to have. The numbers from `pipe` are then spare, and six lines close them.
+Each child uses `dup2` to give its end of the pipe [a second number](/systems/operating-systems/kernels-and-processes/handle-tables): <Try on="pipeline" do="11">1, standard output, in `ls`</Try> and <Try on="pipeline" do="18">0, standard input, in `wc`</Try>. The numbers that `pipe` returned are then spare, and six calls to `close` release them.
 
-Below, those six lines are missing and every process still has both spares. The second pipeline is the same code with other names: `yes` prints `y` for ever, and `head` stops after one line. Close as few ends as you can and get both prompts back.
+Whether a pipeline ends depends on [which ends are still open](https://man7.org/linux/man-pages/man7/pipe.7.html):
+
+- Reading an empty pipe blocks while **any** process has the write end open. After the last one closes, `read` returns 0, the end of the file. `wc` reads until then.
+- Writing to a full pipe blocks while **any** process has the read end open. After the last one closes, a write kills the writer with the signal `SIGPIPE`.<Side>A program that ignores the signal gets the error `EPIPE` from `write` instead. Python does this and raises `BrokenPipeError`.</Side> In `yes | head -n1`, this is what ends `yes`, which prints `y` without end.
+
+The figure runs both pipelines with any of the six spare ends left open. Press an end to close or open it. With all six open, both pipelines hang because of the four ends in red.
 
 <PipeEnds id="ends" />
 
-Four closes are enough: the spare write ends in the shell and `wc`, and the spare read ends in the shell and `yes`. The left column alone decides `ls | wc`, and the right column alone decides `yes | head`, because each depends on one of [two rules](https://man7.org/linux/man-pages/man7/pipe.7.html):
+Both finish once <Try on="ends" do="left-write right-read">those four are closed</Try>. The other two can stay open. Each duplicates an end that its program uses, and both copies close when the program exits.
 
-- Reading an empty pipe waits as long as **anyone** can still write to it. When the last write end closes, `read` returns 0, the end of the file.
-- Writing to a full pipe waits as long as **anyone** can still read it. When the last read end closes, a write kills the writer with the signal `SIGPIPE`.<Side>A program that ignores the signal gets the error `EPIPE` from `write` instead. Python does, and calls it `BrokenPipeError`.</Side>
+A process can block on an end that it holds itself, or that is held by a process waiting for it:
 
-`wc` stops by the first rule and `yes` by the second, and "anyone" includes the process that is waiting. If <Try on="ends" do="right-write">`wc` keeps its spare write end</Try>, it waits for text that only `wc` could still send. If <Try on="ends" do="shell-write">the shell keeps one</Try>, `wc` waits for the shell, which sleeps in `wait` until `wc` is done.
+- If <Try on="ends" do="right-write">`wc` keeps its spare write end</Try>, it waits for input that only `wc` itself could write.
+- If <Try on="ends" do="shell-write">the shell keeps one</Try>, `wc` waits for the shell, which sleeps in `wait` until `wc` exits.
+- If <Try on="ends" do="left-read">`yes` keeps a spare read end</Try>, it blocks once the pipe is full, even after `head` has exited, because `yes` still counts as a reader.
 
-`yes | head` survives both mistakes, since `head` never looks for the end of the file. It has the opposite weakness: with <Try on="ends" do="left-read">a spare read end left in `yes`</Try>, `yes` fills the pipe after `head` has gone and then waits for a reader that is `yes` itself.
-
-The other two spares <Try on="ends" do="left-write right-read">do no harm</Try>. Each is a second copy of the end its program is using anyway, and both copies close when it exits.
-
-A hung pipeline can be asked who is at fault. This is the open file list of a `wc` that kept its spare write end, with some columns left out and two paths shortened:
+A `wc` that kept its spare write end has the pipe open twice, for reading at 0 and for writing at 4 (some columns left out, two paths shortened):
 
 ```text
 $ ls -l /proc/$(pgrep -x wc)/fd
@@ -101,34 +107,31 @@ l-wx------  2 -> /tmp/err
 l-wx------  4 -> pipe:[1278998]
 ```
 
-It reads the pipe at 0 and can write the same pipe at 4. The number in brackets names the pipe, so searching all of `/proc` for it finds every other holder.
+The number in brackets identifies the pipe. Searching `/proc` for it finds the other processes that hold an end.
 
-One of the four closes can be saved by moving a line of the listing up. Which?
-
-<details>
-<summary>The line to move</summary>
-
-The shell's `close(p[1])`. If the shell <Try on="pipeline" do="25">closes its write end</Try> before the second `fork`, `wc` is copied from a shell that no longer has one. Dash, the `/bin/sh` of Debian and Ubuntu, [does it in this order](3-the-programming-interface-experiments/trace-reader-first.txt).
-
-</details>
+If the shell <Try on="pipeline" do="25">closes its write end</Try> before the second `fork`, `wc` doesn't inherit it, and three closes are enough. Dash, the `/bin/sh` of Debian and Ubuntu, [uses this order](3-the-programming-interface-experiments/trace-reader-first.txt).
 
 <span id="inter-process-communication"></span>
 
-### An answer needs a second pipe
+<span id="an-answer-needs-a-second-pipe"></span>
 
-A pipe runs one way, so a client and a server use two, and each side has two ends to let go of. A server that loops until `read` returns 0 never stops if it still holds the writing end of its own request pipe.
+### Pipes between a client and a server
 
-There is also a new way to hang with every end in order. A pipe holds 64 KiB by default. If both sides write more than that before they read, both sleep in `write`.
+A pipe carries data one way, so a client and a server use two, and each has two spare ends to close. A server that reads requests until `read` returns 0 never stops if it still holds the write end of that pipe.
 
-A server with many clients can't sleep in one `read`, so it asks [`poll` or `epoll` which of its pipes has data](/systems/networks/linux-stack/tcp-receive-and-wakeups).
+Two pipes can also deadlock with every spare end closed. A pipe holds 64 KiB by default, and if both sides write more than that before they read, both block in `write`.
 
-A one-byte request and its reply took 1.7 µs between two processes on one processor. Four system calls that do nothing would take 0.3 µs. The rest goes on the byte itself and on [putting one process to sleep and running the other](/systems/operating-systems/concurrency/4-concurrency-and-threads). In a [microkernel](/systems/operating-systems/kernels-and-processes/components) the file system is another process, so opening a file costs at least one such round trip, by whatever means the two talk.
+A server with many clients can't block in one `read`, so it uses [`poll` or `epoll` to find the pipes that have data](/systems/networks/linux-stack/tcp-receive-and-wakeups).
 
-## One `printf`, two lines
+A one-byte request and its reply took 1.7 µs between two processes on one processor. Four system calls that do nothing take 0.3 µs. The rest is spent on the byte and on [putting one process to sleep and running the other](/systems/operating-systems/concurrency/4-concurrency-and-threads). In a [microkernel](/systems/operating-systems/kernels-and-processes/components) the file system is another process, so opening a file costs at least one round trip between processes.
+
+<span id="one-printf-two-lines"></span>
+
+## Buffers and locks copied by `fork`
+
+This program calls `printf` once, before the `fork`, but the line appears twice if the output is a pipe.
 
 <Listing id="twice" file="3-the-programming-interface-experiments/twice.c" lines="5-9" />
-
-There is one `printf`, and it runs before the `fork`. How many lines come out?
 
 ```text
 $ ./twice
@@ -138,45 +141,49 @@ hello
 hello
 ```
 
-On a terminal, `printf` writes out each line as it ends. Into a pipe or a file, it keeps the text in the program's memory until the buffer is full or the program exits. Here the `fork` comes first, so there are two buffers with `hello` in them, and each process writes its own at exit. Call `fflush(stdout)` before the `fork`, or leave the child with `_exit`, which writes nothing.
+On a terminal, `printf` writes out each line as it ends. For a pipe or a file, it buffers the text in memory until the buffer is full or the program exits. `fork` copies the buffer with `hello` in it, and each process writes its copy at exit. To prevent this, call `fflush(stdout)` before the `fork`, or end the child with `_exit`, which writes nothing.
 
-A lock is copied in the same way, but the thread that would unlock it is not. In [a test](3-the-programming-interface-experiments/locked.c), one thread held a lock for a second while another forked. The parent got the lock after 0.9 seconds. The child was still waiting after five, when it gave up.
+A lock is copied too, but the thread that would unlock it is not. In [a test](3-the-programming-interface-experiments/locked.c), one thread held a lock for a second while another forked. The parent got the lock after 0.9 seconds, and the child timed out after five.
 
-So in a program with threads, a child may [safely call only a short list of functions](https://man7.org/linux/man-pages/man2/fork.2.html) until it calls `exec`. Python's `multiprocessing` used to fork by default on Linux and [stopped in version 3.14](https://docs.python.org/3/library/multiprocessing.html#contexts-and-start-methods), for this reason.
+In a program with threads, a child may therefore [safely call only a short list of functions](https://man7.org/linux/man-pages/man2/fork.2.html) until it calls `exec`. For this reason, Python's `multiprocessing` [stopped forking by default on Linux in version 3.14](https://docs.python.org/3/library/multiprocessing.html#contexts-and-start-methods).
 
-## Copying a gigabyte to run `true`
+<span id="copying-a-gigabyte-to-run-true"></span>
 
-The program `true` exits at once. Guess how much longer it takes to start from a parent that holds 1 GiB of memory than from one that holds 2 MiB.
+## The cost of `fork` in a large process
+
+Starting `true` takes 0.9 ms from a parent with 2 MiB of memory and 25.9 ms from one with 1 GiB. With `posix_spawn` or `vfork` it takes about 1 ms at every size.
 
 <StartTime />
 
-The gigabyte itself is not copied. Parent and child share its pages until [one of them writes](/systems/operating-systems/memory/paging). What `fork` copies is the map, 262,144 entries, one for each 4 KiB page. On every page the kernel also has to note that it has a second user.
+Parent and child share each page of the gigabyte until [one of them writes to it](/systems/operating-systems/memory/paging). `fork` still has to copy the page table, which has 262,144 entries for 4 KiB pages, and record a second user for every page.
 
-That takes 10 ms. Most of the rest goes on undoing it, when the child calls `exec` a moment later. [With 2 MiB pages](/systems/operating-systems/memory/huge-pages#advice-with-an-old-reason) the map has only 512 entries, and the whole start takes 2.2 ms.
+This takes 10 ms. Most of the rest is spent undoing it when the child calls `exec`. [With 2 MiB pages](/systems/operating-systems/memory/huge-pages#advice-with-an-old-reason) the table has only 512 entries, and the whole start takes 2.2 ms.
 
-The flat line is two methods that copy nothing. `vfork` lends the child its parent's memory and stops the calling thread until the child calls `exec` or exits. `posix_spawn` in glibc wraps that in one call. The price is that none of your own code runs in the child before `exec`. You hand over a list of steps instead, such as "make this descriptor number 1".
+`vfork` lends the child its parent's memory and stops the calling thread until the child calls `exec` or exits. `posix_spawn` in glibc wraps this in one call. The caller can't run its own code in the child before `exec`, and passes a list of steps instead, such as "make this descriptor number 1".
 
-Sometimes the copy is what you want. To save its data, Redis [forks and lets the child write](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) memory as it was at that moment, while the parent goes on serving. Its manual warns of the same curve: with a very large data set and a slow processor, `fork` can stop the server for milliseconds, or even a second.
+Some programs need the copy. Redis [saves its data from a forked child](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/), which has the memory as it was at the `fork`, while the parent continues to serve. Its manual warns that with a very large data set and a slow processor, `fork` can stop the server for milliseconds or even a second.
 
-## Say what to pass on
+<span id="say-what-to-pass-on"></span>
 
-[Baumann and others](https://www.microsoft.com/en-us/research/publication/a-fork-in-the-road) call `fork` "a clever hack for machines and programs of the 1970s that has long outlived its usefulness and is now a liability". `CreateProcess` starts from the opposite default: no open file goes along unless someone asks, and what the child should have is said in the call.
+## Limiting what a child inherits
+
+[Baumann and others](https://www.microsoft.com/en-us/research/publication/a-fork-in-the-road) call `fork` "a clever hack for machines and programs of the 1970s that has long outlived its usefulness and is now a liability". `CreateProcess` passes on no open file unless the caller asks for it.
 
 | | `fork`, then `exec` | `posix_spawn` | `CreateProcess` |
 | --- | --- | --- | --- |
 | Parent's memory | copied, then dropped | never copied | never copied |
-| Open files | all, unless marked | all, unless marked | none, unless marked and asked for |
+| Open files | all, unless marked close-on-exec | all, unless marked close-on-exec | none, unless marked inheritable and asked for |
 | Set up the child with | any code | a fixed list of steps | parameters |
 
-`posix_spawn` cures the slow start but not the hung pipeline. For that, Unix has a mark on the descriptor, close-on-exec. With `pipe2(p, O_CLOEXEC)` in place of `pipe(p)`, `exec` closes the spares and leaves alone the copies that `dup2` made. The children then need no `close`, and [the pipeline still ends](3-the-programming-interface-experiments/record.txt) with only the shell's two.
+`posix_spawn` avoids the slow start, but it still passes on spare pipe ends unless they carry the close-on-exec flag. With `pipe2(p, O_CLOEXEC)` in place of `pipe(p)`, `exec` closes the spares and keeps the copies that `dup2` made. The children then need no `close`, and [the pipeline still ends](3-the-programming-interface-experiments/record.txt) with only the shell's two.
 
-The mark belongs in the call that opens the file. Added one call later, it comes too late for a child that another thread starts in between. Since version 3.4 Python [sets it on the files, pipes and sockets it opens](https://peps.python.org/pep-0446/), and one of the reasons given is a web server that can't restart because a program it started still holds its port.
+The call that opens the file has to set the flag, since another thread could start a child before a second call sets it. Python [sets it on the files, pipes and sockets it opens](https://peps.python.org/pep-0446/) since version 3.4. One reason given is that a web server can't restart while a program it had started still holds its port.
 
-Windows, where a descriptor is called [a handle](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts), gets the same trouble from the other side. Once the fifth parameter is `TRUE`, [every inheritable handle goes along](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw), including one that another thread marked for a different child. Since Windows Vista a caller can add [`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute), and then only the handles on that list go along.<Side>Linux keeps adding ways to say at the start what a child should have. In 7.4, [`clone3` has flags](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/sched.h) for a child that starts with no way to gain privileges, or that is killed when its parent's handle to it closes.</Side>
+On Windows, where a descriptor is called [a handle](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts), setting the fifth parameter of `CreateProcess` to `TRUE` passes on [every inheritable handle](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw), including one that another thread marked for a different child. Since Windows Vista a caller can add [`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute), which limits inheritance to the handles on that list.
 
 ## Exercises, chapter 3
 
-The questions are from chapter 3 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/), without answers. Numbers 8 to 10 turn on what `fork` copies, and 11 is the listing above with a parser in front.
+The questions are from chapter 3 of [Operating Systems: Principles and Practice](https://ospp.cs.washington.edu/), without answers.
 
 <details>
 <summary>The twelve exercises</summary>
@@ -293,7 +300,7 @@ The book simplifies some signatures.
 | `select(fds[], size)` | returns a descriptor with data to read | returns a count and marks the ready ones; use `poll` for descriptors of 1024 and up |
 | `close(fd)` | gives the descriptor back | the same |
 
-The heart of a shell, in the chapter's calls:
+The main loop of a shell, in the chapter's calls:
 
 ```c
 //                    [!!!] pseudocode [!!!]
@@ -329,7 +336,7 @@ main() {
 - **Machine.** A shared virtual machine with 4 processors of an Intel Xeon (Granite Rapids) at 2.3 GHz and 15 GiB of memory, Linux 6.18.44, Ubuntu 24.04 with glibc 2.39, coreutils 9.4 and gcc 13.3.
 - **Pipelines.** [`pipeline_cut.c`](3-the-programming-interface-experiments/pipeline_cut.c) is the listing with lines that can be left out, and [`run_cuts.py`](3-the-programming-interface-experiments/run_cuts.py) ran both pipelines with all 64 sets of closes. The figure computes its answer from the two rules, and a test compares it with [the 128 runs](3-the-programming-interface-experiments/cuts.json). A run counts as hung when every process left has slept for 0.25 seconds.
 - **Small programs.** [`record.sh`](3-the-programming-interface-experiments/record.sh) compiles and runs the listings, the locked child, the versions with fewer closes and the hung `wc`. [Its output](3-the-programming-interface-experiments/record.txt).
-- **Start times.** [`spawn_bench.c`](3-the-programming-interface-experiments/spawn_bench.c) fills the given memory and times 100 starts of each kind in turn, five times over. The drawing has the median of the [five medians](3-the-programming-interface-experiments/spawn_results.jsonl). An earlier session on the same kind of machine gave 18.4 ms where this one gave 25.9. Why the last doubling of memory costs two and a half times as much was not looked into.
+- **Start times.** [`spawn_bench.c`](3-the-programming-interface-experiments/spawn_bench.c) fills the given memory and times 100 starts of each kind in turn, five times over. The drawing has the median of the [five medians](3-the-programming-interface-experiments/spawn_results.jsonl). An earlier session on the same kind of machine gave 18.4 ms where this one gave 25.9. The last doubling of memory costs two and a half times as much, and the cause was not investigated.
 - **Round trips.** [`crossings.c`](3-the-programming-interface-experiments/crossings.c) sends 100,000 single bytes there and back, [ten times on one processor](3-the-programming-interface-experiments/crossings_1cpu.jsonl) and [ten times on two](3-the-programming-interface-experiments/crossings_2cpu.jsonl), where the median was 8 µs and the runs ranged from 2 to 22.
 
 </details>

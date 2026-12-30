@@ -14,7 +14,7 @@ test("an ordinary Linux program saw what the rule says", () => {
     const s = saw.get(c.id)!;
     const v = verdict(c, LINUX);
     const flag = /asked for (\d), is (\d)/.exec(s);
-    const got = /^vector (13|14)/.test(s) ? "refused" : flag && flag[1] !== flag[2] ? "ignored" : "runs";
+    const got = /^vector (13|14)/.test(s) ? "faults" : flag && flag[1] !== flag[2] ? "ignored" : "runs";
     assert.equal(got, v, c.id);
   }
 });
@@ -31,7 +31,7 @@ test("the rule gives the recorded outcome, vector, error code and flags in all 3
     const v = verdict(c, s);
     const at = `${id} ${JSON.stringify(s)}`;
     // Exception 0x80 is how a case that went on reports back.
-    const expected = v === "refused"
+    const expected = v === "faults"
       ? id === "load_kernel" ? ["e", "5"] : ["d", { int3: "1a", int14: "72", iretq_0: "8" }[id] ?? "0"]
       : [{ int3: "3", int14: "e" }[id] ?? "80", "-"];
     assert.deepEqual([vector, error], expected, at);
@@ -42,7 +42,7 @@ test("the rule gives the recorded outcome, vector, error code and flags in all 3
   }
 });
 
-test("in kernel mode nothing is refused or ignored, whatever the numbers", () => {
+test("in kernel mode nothing faults or is ignored, whatever the numbers", () => {
   const both: Level[] = [0, 3];
   for (const iopl of both) for (const gate3 of both) for (const gate14 of both) for (const page of both)
     for (const c of CASES) assert.equal(verdict(c, { mode: 0, iopl, gate3, gate14, page }), "runs");
@@ -63,9 +63,9 @@ test("the sentences carry the recorded values", () => {
   assert.match(result("hlt", saw.get("hlt")!), /error code `0`/);
 });
 
-test("the built sheet shows every answer", () => {
+test("the built list shows every outcome", () => {
   const html = render(tsv);
-  assert.equal(html.match(/tw-truth/g)!.length, 12);
-  assert.equal(html.match(/class="tw-refused tw-truth"/g)!.length, 6);
-  assert.equal(html.match(/class="tw-ignored tw-truth"/g)!.length, 2);
+  assert.equal(html.match(/tw-verdict/g)!.length, 12);
+  assert.equal(html.match(/tw-verdict tw-faults"/g)!.length, 6);
+  assert.equal(html.match(/tw-verdict tw-ignored"/g)!.length, 2);
 });

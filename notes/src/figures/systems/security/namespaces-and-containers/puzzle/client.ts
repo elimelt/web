@@ -11,7 +11,7 @@ define("ns-puzzle", (root) => {
       const l = b.dataset.letter!;
       const on = l === "U" ? state.user : state.letters.includes(l);
       b.setAttribute("aria-pressed", String(on));
-      b.querySelector("[data-whose]")!.textContent = l === "U" ? (on ? "yours" : "the host’s") : owner(state, l);
+      b.querySelector("[data-whose]")!.textContent = l === "U" ? (on ? "new" : "the host’s") : owner(state, l);
     }
     part(root, "line").innerHTML = status(state);
     part(root, "rows").innerHTML = rows(state);
