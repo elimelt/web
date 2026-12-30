@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: How LLM weights and activations are stored and multiplied in 8, 4 and fewer bits, the activation outliers that limit accuracy, and the methods built around them, from LLM.int8() and SmoothQuant to GPTQ, AWQ, FP8 and rotations. Measured on T5 v1.1, with a figure that quantizes a real layer under seven schemes.
+description: Why two large numbers can wipe out 45,000 others when a model is stored in 8 bits, and how each quantization method, from per-token scales to FP8, SmoothQuant, AWQ and GPTQ, deals with them. A recorded T5 layer runs in the page for you to cut up.
 sources:
   - title: CSE 599K, LLM Serving Systems, University of Washington, Spring 2025 (lecture notes)
     type: lecture
@@ -54,239 +54,180 @@ sources:
     type: paper
 ---
 
-With 8-bit integers and a step of 0.05, every value in $[-6.35, 6.35]$ is stored with a rounding error of at most half a step. If one value in the same tensor is 635 and the scale has to cover it, the step becomes 5, and every value below 2.5 in magnitude rounds to zero.
+Here are 49,152 numbers from inside a language model: 2,048 for each of 24 words. Store them as 8-bit integers with one scale, and of the 45,056 that belong to 22 of the words, one is left. The rest are zero. Two numbers in the other two words did that.<Side>The layer is encoder layer 8 of Google's [T5 v1.1 base](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md), reading a blog post about Go. The numbers enter the last matrix of its feed-forward block. A “word” here is a token.</Side>
 
-Quantization stores a network's weights, and optionally its activations, on such a grid instead of in the format they were trained in. Each value maps to one of a finite set of points, and one or more scale factors map the points back to approximate real values. Typical targets are 8-bit integers or floats for weights and activations and 4-bit codes for weights.
+<SharedScale id="grid" />
 
-Trained language models produce activations like that 635. A small number of channels, and of tokens, carry values hundreds or thousands of times larger than the rest, and one shared scale cannot represent both ranges accurately. Most of the [methods](#methods) are designed around these outliers.
+The layer multiplies each row by its weights, and the red bars say how far the result is from the exact one. A position in the row is a channel, and the two huge numbers, at “the” and at the comma, are both in channel 888. Click the largest number to take it out of the grid, then the next.
 
-The lecture material follows CSE 599K "LLM Serving Systems" (University of Washington, Spring 2025), taught by Prof. Baris Kasikci with TA Kan Zhu.
+<span id="outliers"></span>
 
-## Effect on serving cost
+## Two huge numbers
 
-Decoding one token streams every weight from memory and performs about two FLOPs per parameter. In 16 bits that is one FLOP per byte. The H100's ridge point, the arithmetic intensity at which its tensor cores become the bottleneck, is about 295 FLOPs per byte ([[ml/serving-systems/performance-modeling#The H100|Performance Modeling]]). At small batch sizes a decode step therefore takes about the weight bytes divided by memory bandwidth, and 4-bit weights cut it by nearly 4x. The [Marlin](https://arxiv.org/abs/2408.11743) INT4-weight kernel reports close to 4x for batches up to 16 to 32 tokens.
+An 8-bit integer counts from −127 to 127. The scale says what one count is worth, and the largest number has to fit:
 
-Beyond that point, gains come from faster arithmetic. FP8 and INT8 tensor cores have about twice the dense throughput of BF16 on Hopper ([[ml/gpu-programming/gpu-basics#numeric-format-throughput-tradeoffs|GPU Basics]]). vLLM reports [2x less model memory and up to 1.6x more throughput](https://docs.vllm.ai/en/stable/features/quantization/llm_compressor/fp8/) for FP8 weights and activations.
+$$
+\text{step} = \frac{\text{largest}}{127}, \qquad |\text{error}| \le \frac{\text{step}}{2}
+$$
 
-Fewer bytes per parameter also reduce the number of GPUs a model needs. DeepSeek-V3 has 671B parameters, and in BF16 they occupy about 1.34 TB, more than the 1.13 TB of HBM on an eight-GPU H200 node. DeepSeek released the [weights in FP8 E4M3](https://huggingface.co/deepseek-ai/DeepSeek-V3), about one byte per parameter, which fits on one node with memory left for the KV cache. The KV cache is itself a quantization target ([The KV cache](#the-kv-cache)).
+The largest is 7,784, which makes a step 61 wide. Whatever is smaller than half of that becomes zero, and the typical number here is 0.18. Store <Try on="grid" do="24 2048 int8 2">the two huge numbers</Try> apart, in 16 bits, and the error of the other 22 words falls from 99% to 39% on average. Six more numbers at the same two words, from 169 down to 32, still make the step too wide. With <Try on="grid" do="24 2048 int8 8">those out as well</Try> the error is 9%.
 
-In Horowitz's 45 nm figures, as [tabulated by Han et al.](https://arxiv.org/abs/1506.02626), an 8-bit integer multiply costs 0.2 pJ and an FP32 multiply 3.7 pJ. Reading 32 bits from off-chip DRAM costs about 640 pJ. For energy, as for time, moving fewer bytes saves more than lower-precision arithmetic does.
+Clipping them doesn't work. Cut everything off at 100, and the 22 words improve to 26% while the comma's own result ends up 121% wrong. Plain zero would have been closer, because most of that result came from the number that was clipped.<Side>In the hidden state of Llama-2-7B, [Sun et al.](https://arxiv.org/abs/2402.17762) found such numbers always in the same two channels, at the first word and the first full stop.</Side>
 
-## Number formats
+## Who shares a scale
 
-A floating-point format divides its bits between exponent and mantissa. The exponent bits set the range (the ratio of the largest to the smallest value), and the mantissa bits set the precision (how close neighboring values sit). An integer format has one fixed step. Its precision is uniform, and its range is set by the scale factor.
+If a number is only harmed by what shares its scale, let fewer share. In INT8, with every number in the grid, move the sliders until each word is less than 10% wrong. Use as few scales as you can.
 
-| Format | Sign/exponent/mantissa bits | Largest finite value | Where it's used |
+With <Try on="grid" do="1 2048">a scale for each word</Try>, the 22 words are 4% wrong. The comma is still at 30% and “the” at 25%, because their other channels share with a huge number.
+
+The cheapest answer cuts the other way: <Try on="grid" do="24 4">all 24 words, four channels at a time</Try>, 512 scales. One strip then holds all the damage, and other text would hit the same strip: of 2,064 words, 182 had a number above 500 here, always in channel 888.
+
+Hardware still prefers the first cut. Each output is a sum over the channels, and scales that a whole row shares can wait outside it:
+
+$$
+\sum_j x_j w_j \approx s_x s_w \sum_j q_j p_j
+$$
+
+The chip multiplies and adds 2,048 pairs of small integers, inputs $q_j$ and weights $p_j$, and applies the two scales once. With a scale for every four channels it would have to stop 512 times. Newer chips are built to stop more often: the [MX formats](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) share a scale among 32 numbers, and Nvidia's [NVFP4](https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference/) among 16. With <Try on="grid" do="1 32">blocks of 32</Try>, no word here is even 5% wrong.
+
+## A scale for every number
+
+Cut <Try on="grid" do="1 1">all the way</Try> and the error is gone, but each number now takes 24 bits, where the original took 16. A floating-point number does the same thing for less. A few of its own bits, the exponent, say which power of two the shared scale is multiplied by.
+
+<CodeReach />
+
+FP8 in its E4M3 form gives four of its eight bits to the exponent. With 7,784 at its largest code, it still reaches down to 0.03. What becomes zero is all below 0.02 and hardly counts in the sum: with <Try on="grid" do="24 2048 fp8">one scale for everything</Try>, the 22 words are 3% wrong. Nobody had to find channel 888 first.
+
+It gives up precision: next to 7,784 its steps are 556 wide, against INT8's 61. Once blocks keep the huge numbers away, the exponent's bits are wasted: in blocks of 16, the 22 words are 0.8% wrong <Try on="grid" do="1 16 int8">in INT8</Try> and 1.7% <Try on="grid" do="1 16 fp8">in FP8</Try>.
+
+A 4-bit format has seven sizes besides zero, as integers or as floats. Under one scale it would lose 99.9% of these numbers, which is why 4-bit inputs come in small blocks.
+
+## What to do about channel 888
+
+Three methods keep one scale for each word and change channel 888 instead.
+
+**Take it out.** [LLM.int8()](https://arxiv.org/abs/2208.07339) computes every channel that holds a number above 6 in 16 bits, and the rest in INT8. These 24 words flag 111 of the 2,048 channels, and then no word is more than 4% wrong. But 64 passages of text flag 1,878, and the layer is nearly back in 16 bits.
+
+**Hand it to the weights.** Divide a channel by some $s_j$, multiply its weights by the same $s_j$, and the product is unchanged. [SmoothQuant](https://arxiv.org/abs/2211.10438) chooses $s_j$ from sample text so that inputs and weights each carry a part of the range. The division can usually be folded into the layer before.
+
+**Spread it.** Multiply the inputs by a rotation and the weights by its inverse. The comma's 7,784 turns into 2,048 numbers, none of them above 178, and with exact weights its error falls from 30% to 7%. [QuaRot](https://arxiv.org/abs/2404.00456) does this throughout Llama-2-70B and then stores weights, inputs and KV cache in 4 bits, for a perplexity of 3.79 instead of 3.32.
+
+An error in one layer is not yet a worse model. This table scores all of T5 base by its perplexity, the number of equally likely words it hesitates between. In full precision that is 24.4.
+
+| Inputs, with weights in 8 bits too | Who shares a scale | What it costs | Perplexity |
+| --- | --- | --- | ---: |
+| INT8, a scale per matrix | every word in the batch | nothing | +38% |
+| INT8, a scale per word | the word's channels | one more product per output | +0.56% |
+| the same with SmoothQuant | the word's channels | sample text, coarser weights | +0.24% |
+| LLM.int8() | the channels not flagged | a second, slower path | +0.00% |
+| FP8, a scale per matrix | every word in the batch | precision, a chip that multiplies FP8 | +0.21% |
+
+The first row hesitates between 34 words instead of 24. In the second, our layer's comma is still badly wrong, and the model hardly notices. It can stand a few bad words in a layer, but not the loss of nearly all.
+
+## Weights: four bits, and how many scales
+
+Weights hold nothing like 7,784, and they are rounded once, ahead of time. Servers often give them four bits and leave the inputs in 16.
+
+Scales take memory too: 16 bits for each block here, and a few more for a zero point, the offset of a block that isn't centred on zero. With 4.2 bits a weight to spend, would you take four-bit weights in blocks of 128, or three-bit weights in blocks of 16?
+
+| T5 base, weights only | Scale shared by | Bits a weight, scales included | Perplexity |
+| --- | --- | ---: | ---: |
+| INT4 | the whole matrix | 4.0 | +21,600% |
+| INT4 | the weights of one output | 4.0 | +3.7% |
+| INT4 | 128 weights | 4.2 | +2.1% |
+| INT4 | 32 weights | 4.6 | +0.9% |
+| INT3 | 16 weights | 4.2 | +4.0% |
+
+One scale for a whole matrix ruins the model. Finer scales then gain more than they cost, but they don't replace a bit: at 4.2 bits a weight, three bits in small blocks lose twice as much as four bits in large ones. [Dettmers and Zettlemoyer](https://arxiv.org/abs/2212.09720) found the same in 35,000 runs: for a given total size, 4 bits is almost always best, in blocks of 64 to 128.
+
+A weight's error also depends on what it will be multiplied by. Keep the inputs exact, round only the weights to INT8 with a scale for each output, and the 22 words are 1% wrong but the comma is 40% wrong. The weights that meet channel 888 are at most 0.022, and they share scales with weights as large as 2.3. One step is about 0.012, so each of them is stored as 0, 1 or 2, and 7,784 multiplies what was lost.
+
+Now multiply just those weights by 64 before rounding and divide by 64 after. They still aren't the largest, so no step grows, but the comma's error drops to 0.6%. That is the move in [AWQ](https://arxiv.org/abs/2306.00978): sample text shows which channels hold large inputs, their weights are turned up before rounding, and the inputs are turned down to match.
+
+<span id="gptq"></span>
+
+## Rounding that isn't to the nearest
+
+Round two weights of 1.4 to whole numbers. The nearest are 1 and 1. If their inputs are always equal, the output should be 2.8 times the input: nearest gives 2, and rounding one of them up gives 3, which is closer. If the inputs are always opposite, the output should be 0, and nearest is right.
+
+The best rounding depends on how the inputs move together, which sample text can show and no scale can express. [GPTQ](https://arxiv.org/abs/2210.17323) rounds one input channel at a time, then shifts the weights still unrounded to make up for the error. With equal inputs it rounds the first 1.4 to 1, moves the second to 1.8, and rounds that to 2.<Side>[[ml/serving-systems/sparsity-and-pruning|Sparsity and Pruning]] derives the size of that shift.</Side>
+
+On T5, in the same blocks of 128, this cuts the rise in perplexity from 2.1% to 1.1% at 4 bits, and from 9.2% to 4.8% at 3.
+
+## What it buys a server
+
+To write one token, a server reads from memory every weight the token passes through and does very little arithmetic with each. In small batches [the reading sets the pace](/ml/serving-systems/performance-modeling), and a quarter of the bytes takes about a quarter of the time. The arithmetic can stay in 16 bits: the chip turns the weights back as they arrive.
+
+On an A10, the INT4 kernel [Marlin](https://arxiv.org/abs/2408.11743) multiplies large matrices 3.9 times as fast as a 16-bit one, up to a batch of 16 to 32, and whole requests gain up to 2.8 times. At a batch of 128 arithmetic has become the limit, and the kernel is only 1.5 times as fast. There it helps to round the inputs too and multiply in 8 bits.
+
+The 671 billion parameters of DeepSeek-V3 take 1.34 TB in 16 bits, and eight H200s hold 1.13. In FP8, [the form it was released in](https://github.com/deepseek-ai/DeepSeek-V3/blob/main/README_WEIGHTS.md), they take half of that and leave room for the [KV cache](/ml/serving-systems/memory-management).
+
+The cache itself, a row of keys and a row of values for each word, can go down to 2 bits. [KIVI](https://arxiv.org/abs/2402.02750) found huge numbers in a few fixed channels of the keys, but not of the values. It gives keys a scale per channel and values one per word.
+
+If the model doesn't fit or your batches are small, start with INT4 weights in blocks of 128, rounded by AWQ or GPTQ. If your batches are large and the chip multiplies FP8, start with FP8 for weights and inputs, with a scale per word. Then score it on your own text: these measurements come from one small model of 2020.
+
+<span id="t5-perplexity-under-quantization"></span>
+
+<details>
+<summary>Formats</summary>
+
+| Format | Sign, exponent, mantissa bits | Largest | Where it is used |
 | --- | --- | ---: | --- |
-| FP32 | 1/8/23 | $3.4 \times 10^{38}$ | accumulation, reference |
-| BF16 | 1/8/7 | $3.4 \times 10^{38}$ | training and serving default |
-| FP16 | 1/5/10 | 65,504 | older serving default |
-| FP8 E4M3 | 1/4/3 | 448 | weights and activations |
-| FP8 E5M2 | 1/5/2 | 57,344 | gradients |
-| INT8 | integer | 127 steps each side | weights and activations, with a scale |
-| FP4 E2M1 | 1/2/1 | 6 | 4-bit weights and activations, block-scaled |
-| INT4 | integer | 7 steps each side | weights, with a scale per group |
-
-The table gives each format's range but not how its codes are spaced within it. In the figure below, flipping a bit of a code moves its value along a number line of every value the format represents, and a typed number is rounded to the nearest code. The floating-point formats place most of their codes near zero, while INT8 spaces its codes uniformly.
-
-<FormatBits />
-
-The FP8 formats are defined by [Micikevicius et al.](https://arxiv.org/abs/2209.05433). E4M3 omits infinities, which raises its largest finite value from 240 to 448. FP8 tensor cores arrived with Hopper and Ada, and Blackwell adds 4-bit floating point ([Transformer Engine docs](https://docs.nvidia.com/deeplearning/transformer-engine/user-guide/index.html)).
-
-BF16 kept FP32's exponent width so that training would not overflow, and serving can need that range too. The residual stream of T5 v1.1 base reaches 488,941 on ordinary blog text, far beyond FP16's maximum of 65,504. Hugging Face's T5 code clamps infinities in FP16 and keeps the feed-forward output projection `wo` in FP32. The change fixed [nonsensical Flan-T5-XXL output in 8 bits](https://github.com/huggingface/transformers/issues/20287), which was traced to overflow in that layer.
-
-### Block-scaled formats
-
-The newer 4- and 8-bit formats attach a scale to every small block of values instead of to a whole tensor or channel. The [OCP Microscaling (MX) spec](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) defines MXFP8, MXFP6, MXFP4 and MXINT8, each with blocks of 32 elements sharing an 8-bit power-of-two scale (E8M0). NVIDIA's [NVFP4](https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference) uses blocks of 16 FP4 values with an FP8 E4M3 scale, which need not be a power of two. It adds one FP32 scale per tensor, for about 4.5 bits per value in all.
-
-A small block confines an outlier's effect to the 16 or 32 values that share its scale.
-
-## Linear quantization
-
-The affine map between a real value $r$ and a $b$-bit integer $q$, with scale $S$ and zero point $Z$, is
-
-$$q = \text{clip}\left(\text{round}\left(\frac{r}{S}\right) + Z,\; q_{min},\; q_{max}\right)$$
-
-and the value is recovered as $r \approx S(q - Z)$.
-
-Min-max calibration sets $S = (r_{max} - r_{min})/(q_{max} - q_{min})$. Rounding then contributes an error of at most $S/2$, and values outside the range are clipped. Widening the range reduces clipping and makes every step coarser.
-
-The grid of the opening example, INT8 over $[-6.35, 6.35]$, has $S = 0.05$. The value 1.23 maps to $\text{round}(24.6) = 25$ and back to 1.25, an error of 0.02. Stretching the range to $\pm 635$ for the outlier gives $S = 5$, and 1.23 then maps to code 0.
-
-Symmetric quantization fixes $Z = 0$ and $S = \max|r| / (2^{b-1} - 1)$, so INT8 uses the codes $-127$ to $127$. Its advantage follows from the expansion of a quantized matrix product,
-
-$$Y = S_W S_X \left[q_W q_X - q_W Z_X - q_X Z_W + Z_W Z_X\right]$$
-
-With both zero points zero, the correction terms vanish and the kernel is a plain integer matmul. Asymmetric quantization represents skewed distributions such as the output of a ReLU more accurately, at the cost of computing those terms. Weight-only kernels can use asymmetric INT4 without that cost, because they dequantize the weights to 16 bits before multiplying.
-
-A scale can apply to a whole tensor, an output channel, a token (for activations), or a group of $g$ consecutive weights. Finer granularity fits the data more closely and stores more scales. A group of 128 INT4 weights with a 16-bit scale and a 16-bit zero point occupies $4 + 32/128 = 4.25$ bits per weight. [Dettmers and Zettlemoyer](https://arxiv.org/abs/2212.09720) ran more than 35,000 zero-shot experiments. They found that 4 bits per weight almost always gives the highest accuracy for a given total number of model bits, and that small blocks (64 to 128) help.
-
-> [!note]- Deep dive: codebooks and NF4
-> When values are far from uniformly distributed, a uniform grid spends many codes on ranges that few values occupy. [Deep Compression](https://arxiv.org/abs/1510.00149) clusters each layer's weights with k-means and stores a small full-precision codebook plus a $\log_2 k$-bit index per weight. On AlexNet it used 8-bit indices for convolutions and 5-bit for fully connected layers with no accuracy loss. [QLoRA's NF4](https://arxiv.org/abs/2305.14314) is a fixed codebook of 16 values at the quantiles of a standard normal, scaled per block of 64 weights, on the grounds that trained weights are roughly normal. Its block scales are themselves quantized to FP8, which reduces their overhead from 0.5 to about 0.127 bits per weight ([[ml/training-systems/peft-and-preference-optimization#qlora-quantized-frozen-base|PEFT and Preference Optimization]]). Codebook formats require a table lookup in the kernel. GPTQ and AWQ groups, FP8, MX and NVFP4 use integer or floating-point grids.
-
-## PTQ and QAT
-
-Post-training quantization (PTQ) quantizes a trained model, possibly using a few hundred sequences of calibration text to choose scales. All measurements in [T5 perplexity under quantization](#t5-perplexity-under-quantization) are PTQ.
-
-Quantization-aware training (QAT) simulates the rounding in the forward pass during training, so that the network learns weights robust to it. Because rounding has zero gradient almost everywhere, the backward pass uses the straight-through estimator, treating $\partial\, \text{round}(x) / \partial x$ as 1. At the same bit width QAT generally reaches higher accuracy than PTQ, at the cost of a training run.
-
-The rounding direction alone can change accuracy by tens of points. [AdaRound](https://arxiv.org/abs/2004.10568) quantized only the first layer of a ResNet-18 to 4 bits. Round-to-nearest gave 52.29% ImageNet accuracy, the best of 100 stochastic roundings gave 63.06%, and always rounding up or down gave 0.10%. Round-to-nearest is not optimal per weight because errors in different weights interact through the next layer. [GPTQ](#gptq) exploits that interaction.
-
-## Outliers
-
-Quantization recipes that preserved accuracy on CNNs and small transformers lost accuracy on large language models. [Dettmers et al.](https://arxiv.org/abs/2208.07339) attributed this to outlier features. Around 6.7B parameters a phase shift occurs. After it, a few hidden dimensions (six at 6.7B, about 0.1% of input features) carry large values in every layer and at about 75% of sequence positions. A per-tensor scale sized for those values leaves too few steps for everything else.
-
-[Sun et al.](https://arxiv.org/abs/2402.17762) later described massive activations, a few values up to 100,000 times larger than typical. They occur at particular tokens (the first token, delimiters) and act as fixed biases. [Bondarenko et al. (2023)](https://arxiv.org/abs/2306.12929) trace strong outliers to attention heads that act as no-ops. In these heads almost all attention lands on an uninformative token, and placing it there requires some very large values. A clipped softmax or gated attention removes the outliers and lets activations be quantized to INT8 directly.
-
-### Outliers in T5
-
-The three smallest LM-adapted T5 v1.1 models were run over 64 calibration windows of Go blog text, recording the largest input magnitude in each channel of every linear layer. At all three sizes the input to each feed-forward output projection `wo` holds values in the tens of thousands, far above any other layer's inputs. The ratio between its largest and median channels grows with model size.
-
-| Model | Parameters | Residual stream max | Max input after a norm | Max input to `wo` | `wo`: top channel / median channel |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| small | 77M | 330,495 | 9.3 | 12,378 | 1,359× |
-| base | 248M | 488,941 | 13.1 | 14,273 | 1,687× |
-| large | 783M | 502,948 | 39.8 | 15,666 | 5,452× |
-
-The inputs to the attention projections and to the first feed-forward layer follow an RMS norm, and their largest channel is at most 44 times the median one. The input to `wo` is the gated hidden state $\text{GELU}(x W_0) \odot (x W_1)$, which no norm bounds.
-
-Its large values are specific to both tokens and channels. In the first 16 evaluation windows of the base model, 182 of 2,064 token rows entering encoder layer 8's `wo` have a value above 500. All of them are commas, "the" or the end-of-sequence marker, and all have their largest value in channel 888. Sun et al.'s massive activations follow the same pattern of a few fixed channels at a few uninformative tokens.
-
-For 24 tokens of the recorded input to encoder layer 8's `wo`, and 16 of its 768 output columns, the figure quantizes both matrices under seven schemes and compares their product with the exact one. The strip shows each input channel's largest magnitude on a log scale. Its shaded band covers values smaller than half a per-tensor INT8 step, which round to zero, and its dashed line marks the LLM.int8() threshold. The table gives each token's output error under each scheme.
-
-<OutlierLab />
-
-Under per-tensor INT8, the comma at position 17 has an input of 7,784, so one INT8 step is about 61. Nearly every other input rounds to zero, and the output error is 64% (100% at INT4). Per-token scales give each row its own step. Tokens without outliers are then quantized accurately (about 4% error each), while the comma and "the" still lose everything outside their large channels (53% and 22% error).
-
-Increasing SmoothQuant's α moves range from the inputs into the weights. At the paper's default of 0.5 the error is still 42%. It reaches its minimum of 4.8% around α = 0.9, and at INT4 its minimum is 45%.
-
-LLM.int8() at the paper's threshold of 6 sends 111 of 2,048 channels to the floating-point path, and the error falls to 1%. Those 5.4% of the channels compare with 0.1% in the paper, because no norm precedes this input. FP8 E4M3 again uses one scale per tensor, but its exponent gives each value its own relative precision. Small inputs keep a few significant bits instead of rounding to zero, and the error is 5% with no calibration.
-
-## Methods
-
-### Per-token scales and LLM.int8()
-
-The simplest remedy gives each token its own activation scale, computed at run time from that row's maximum, and each output channel its own weight scale. After the integer matmul, the product of row $i$ and column $j$ is rescaled by $s_i^X s_j^W$.
-
-[LLM.int8()](https://arxiv.org/abs/2208.07339) calls this vector-wise quantization and adds a mixed-precision decomposition. Any input feature dimension with a value above a threshold (6.0 in the paper) is multiplied in FP16. The rest, more than 99.9% of the values in OPT-scale models, go through INT8.
-
-The paper reports the decomposition slower than FP16 for models below 6.7B parameters, and about twice as fast for matmuls the size of those in a 175B model. Its contribution was halving the memory of 175B-scale models with no accuracy loss. On T5 it also matches full precision, but it sends far more columns to the FP16 path ([8-bit weights and activations](#8-bit-weights-and-activations)).
-
-### SmoothQuant
-
-Activations are harder to quantize than weights, so [SmoothQuant](https://arxiv.org/abs/2211.10438) moves part of the range from the activations into the weights. For a linear layer $Y = XW$, dividing each input channel $j$ by $s_j$ and multiplying the matching row of $W$ by $s_j$ leaves the product unchanged:
-
-$$Y = (X \operatorname{diag}(s)^{-1})\,(\operatorname{diag}(s) W), \qquad s_j = \frac{\max|X_j|^\alpha}{\max|W_j|^{1-\alpha}}$$
-
-$\max|X_j|$ comes from calibration text. At $\alpha = 1$ the activations are flattened completely and the weights absorb the whole range. At $\alpha = 0$ the roles are reversed. The division by $s$ folds into the preceding norm or linear layer, so it adds no inference cost, and both operands then go through ordinary INT8 kernels.
-
-The paper uses $\alpha = 0.5$ for OPT and BLOOM, 0.75 for GLM-130B, and 0.8 to 0.9 for the Llama family. It reports up to 1.56x faster inference and 2x less memory than FP16. Its O1 to O3 levels differ in the activation scale: per token and dynamic, per tensor and dynamic, or per tensor and fixed at calibration.
-
-The division by $s$ has to fold into whatever produces the input. For T5's `wo` it goes into the columns of the previous gated layer, since the gate is elementwise. Inputs that feed several consumers must share one $s$.
-
-### GPTQ
-
-Weight-only methods leave activations in 16 bits. [GPTQ](https://arxiv.org/abs/2210.17323) quantizes one input column of a weight matrix at a time. After each column it updates the columns not yet quantized to compensate for the error just introduced, measured on calibration inputs. Let $H = 2X^\top X$ be the Hessian of the layer's squared output error. The optimal compensation for quantizing weight $w_q$ with error $\delta = w_q - \text{quant}(w_q)$ is
-
-$$\Delta w = -\frac{\delta}{[H^{-1}]_{qq}}\, H^{-1}_{:,q}$$
-
-This is the [[ml/serving-systems/sparsity-and-pruning|Optimal Brain Surgeon update]], as in the earlier OBQ method, and GPTQ makes it fast at scale. Every row uses the same column order, so all rows share one inverse Hessian. Updates are applied lazily in blocks of 128 columns. The needed rows of $H^{-1}$ come from one Cholesky factorization, with 1% of the mean diagonal added for stability. The paper quantized OPT-175B in about 4 GPU hours on one A100.
-
-The [reference code](https://github.com/IST-DASLab/gptq) adds `--act-order`, which quantizes the columns with the largest activations first, while many unquantized columns remain to absorb their error.
-
-### AWQ
-
-[AWQ](https://arxiv.org/abs/2306.00978) starts from the observation that about 1% of weights matter much more than the rest. These salient weights are the ones multiplied by large activations, not the ones with large magnitudes. Keeping them in FP16 would need a mixed-precision kernel. AWQ instead multiplies input channel $j$ of the weight by $s_j$ before quantizing and divides the activation by $s_j$, folding the division into the previous operation.
-
-The scale is $s = \overline{|X|}^{\,\alpha}$, the mean activation magnitude per channel raised to a power. $\alpha$ is chosen by grid search over $[0, 1]$ to minimize the layer's output error on calibration text. AWQ updates no weights, so calibration is fast and less prone to overfitting. It uses groups of 128 weights.
-
-### FP8
-
-FP8 handles outliers by spending bits on the exponent. E4M3 keeps 3 mantissa bits for every value between its largest, 448, and its smallest normal value, $2^{-6}$, a span of about $3 \times 10^4$. Under a scale set by a large outlier, values within that span keep their relative precision. Smaller ones lose precision gradually as subnormals instead of rounding to zero at once.
-
-vLLM's [online FP8 mode](https://docs.vllm.ai/en/stable/features/quantization/llm_compressor/fp8/#online-dynamic-quantization) runs W8A8 without calibration data, with one scale per weight tensor and an activation scale computed on each forward pass. [DeepSeek-V3](https://arxiv.org/abs/2412.19437) was trained in FP8, with E4M3 for all tensors, activation scales per 1×128 tile and weight scales per 128×128 block. It kept the embedding, output head, MoE gating, norms and attention in higher precision.
-
-### Rotations
-
-Whether a channel is an outlier depends on the basis. Multiplying the activations by an orthogonal matrix $Q$ and the weights by $Q^\top$ leaves the product unchanged, and it spreads a vector with one very large coordinate across all coordinates. [QuaRot](https://arxiv.org/abs/2404.00456) uses randomized Hadamard matrices, mostly folded into the weights. It runs Llama-2-70B with 4-bit weights, activations and KV cache at WikiText-2 perplexity 3.79, compared with 3.32 in FP16. [SpinQuant](https://arxiv.org/abs/2405.16406) learns the rotations instead and narrows the gap further.
-
-### The KV cache
-
-At long context the KV cache exceeds the weights in size ([[ml/serving-systems/memory-management#kv-cache-sizing|Memory Management]]), and quantizing it lets more requests fit in a batch. vLLM supports an [FP8 KV cache](https://docs.vllm.ai/en/stable/features/quantization/quantized_kvcache/) (`kv_cache_dtype="fp8"`).
-
-[KIVI](https://arxiv.org/abs/2402.02750) found that key outliers sit in a few fixed channels while values show no such pattern. It quantizes keys per channel and values per token, down to 2 bits without tuning. It reports about 2.6x less peak memory and 2.35x to 3.47x more throughput on Llama, Falcon and Mistral.
-
-## T5 perplexity under quantization
-
-The results under [Methods](#methods) come mostly from decoder LLMs of 7B to 175B parameters. To observe the same effects on a model that runs end to end on a CPU, T5 v1.1 base (248M parameters) was quantized and the rise in its perplexity measured on continuations of held-out Go blog posts. The checkpoint is Google's released [T5 v1.1](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md) in the LM-adapted variant. That variant was trained for a further 100K steps on a language-modeling objective, so it scores continuations of text as a decoder LLM does. The encoder reads 128 tokens of a post and the decoder scores the next 64.
-
-Quantization is simulated in numpy on a CPU. Each value is rounded to the low-precision grid and multiplied in float32, which reproduces a real kernel's accuracy but not its speed. Results are changes from the full-precision perplexity of 24.37 on the same 256 windows, with 95% bootstrap intervals.
-
-### Weights only, rounded to nearest
-
-Rounding every weight to the nearest grid point, with no calibration, isolates format and granularity. The Shakespeare column checks that the ranking holds on very different text (full-precision perplexity 48.4).
-
-| Weights | Bits per weight | Go blog | Shakespeare |
-| --- | ---: | ---: | ---: |
-| INT8, one scale per tensor | 8 | +0.77% | +0.15% |
-| INT8, per output channel | 8 | +0.02% | +0.04% |
-| INT4, one scale per tensor | 4 | +21,600% | +22,900% |
-| INT4, per channel, symmetric | 4 | +5.4% | +5.2% |
-| INT4, per channel, asymmetric | 4 | +3.7% | +3.0% |
-| INT4, groups of 128 | 4.25 | +2.1% | +1.5% |
-| INT4, groups of 32 | 5 | +0.9% | +0.3% |
-| INT3, per channel | 3 | +20.1% | +17.0% |
-| INT3, groups of 128 | 3.25 | +9.2% | +7.9% |
-| INT3, groups of 32 | 4 | +5.2% | +5.3% |
-| INT2, groups of 32 | 3 | +58.7% | +51.6% |
-
-INT8 weights with one scale per output channel cause no measurable loss (+0.02%, interval −0.01% to +0.05%).
-
-At 4 bits the loss depends mainly on granularity. One scale per matrix makes the model unusable, and a scale per channel costs 4% to 5%. Groups of 128, the size used by GPTQ and AWQ, cost +2.1% (1.7% to 2.5%). Per channel, an asymmetric grid loses less than a symmetric one (3.7% compared with 5.4%), which is why weight-only kernels store a zero point.
-
-Bits per weight include each group's 16-bit scale and zero point, so rows with equal storage can be compared directly. Spending bits on a wider code does better than spending them on smaller groups. At 4 bits per weight, INT4 per channel loses 3.7% and INT3 in groups of 32 loses 5.2%; at 3 bits, INT3 per channel loses 20% and INT2 in groups of 32 loses 59%. Dettmers and Zettlemoyer reached the same conclusion.
-
-### Calibrated low-bit weights
-
-GPTQ and AWQ use calibration text to decide how to round. Each ran on three calibration sets of 64 windows from the held-out calibration posts, and the parentheses give the range across the three.
-
-| Method, groups of 128 | INT4 | INT3 |
+| BF16 | 1, 8, 7 | $3.4 \times 10^{38}$ | training and serving |
+| FP16 | 1, 5, 10 | 65,504 | older serving |
+| [FP8 E4M3](https://arxiv.org/abs/2209.05433) | 1, 4, 3 | 448 | weights, inputs |
+| INT8 | whole numbers | 127 | weights, inputs |
+| [FP4 E2M1](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) | 1, 2, 1 | 6 | weights and inputs, in blocks |
+| INT4 | whole numbers | 7 | weights |
+
+Range matters in 16 bits too: T5's hidden state reaches 500,394 in these runs, more than FP16 can hold. Flan-T5-XXL [printed nonsense in 8 bits](https://github.com/huggingface/transformers/issues/20287) because its loader first converted it to FP16.
+
+</details>
+
+<details>
+<summary>T5 base, every setting measured</summary>
+
+Rise in perplexity on held-out Go blog posts, from 24.37 in full precision. A bootstrap interval over the 256 windows is about ±0.4 points for a rise of 2%, and ±0.1 below 0.3%.
+
+| Weights only | per matrix | per output | blocks of 128 | blocks of 32 |
+| --- | ---: | ---: | ---: | ---: |
+| INT8 | +0.77% | +0.02% | | |
+| INT4 | +21,600% | +3.7% | +2.1% | +0.9% |
+| INT4, AWQ | | | +1.45% | |
+| INT4, GPTQ | | | +1.12% | |
+| INT3 | | +20.1% | +9.2% | +5.2% |
+| INT3, AWQ | | | +8.2% | |
+| INT3, GPTQ | | | +4.8% | |
+| INT2 | | | | +58.7% |
+
+The scales of INT8 and of the first INT4 have no zero point, the others do. AWQ and GPTQ are means of three sets of sample text, which differ by up to 0.4 points.
+
+| Inputs, with INT8 weights per output | one scale per matrix | one scale per word |
 | --- | ---: | ---: |
-| round to nearest | +2.1% | +9.2% |
-| AWQ | +1.45% (1.39 to 1.53) | +8.2% (8.1 to 8.3) |
-| GPTQ | +1.12% (0.96 to 1.24) | +4.8% (4.6 to 5.0) |
-
-At 4 bits GPTQ removes about half of round-to-nearest's loss and AWQ about a third. The gap between them is close to one run's confidence interval (about ±0.3 points). At 3 bits GPTQ halves the loss and AWQ cuts it by about a tenth; there AWQ's grid search selected an α near 0.35.
-
-The [AWQ paper](https://arxiv.org/abs/2306.00978) reports AWQ slightly ahead of GPTQ on Llama, so these numbers do not rank the two methods. Both are simplified reimplementations, run on a 248M encoder-decoder.
-
-### 8-bit weights and activations
-
-At 8 bits, nearly all of T5's error comes from the activations. In every row the weights are INT8 with one scale per output channel, and only the activation handling changes.
-
-| Activation handling | One scale per tensor | One scale per token |
-| --- | ---: | ---: |
-| plain INT8 | +37.7% | +0.56% |
-| plain INT8, `wo` inputs left in float | +0.56% | |
-| SmoothQuant, α = 0.25 | +66.8% | +0.87% |
-| SmoothQuant, α = 0.5 | +7.4% | +0.24% |
-| SmoothQuant, α = 0.75 | +1.2% | +0.16% |
-| SmoothQuant, α = 0.9 | +1.6% | +0.56% |
+| INT8 | +37.7% | +0.56% |
+| INT8, except the inputs of the figure's kind of layer | +0.56% | |
+| SmoothQuant, $\alpha$ = 0.25 | +66.8% | +0.87% |
+| SmoothQuant, $\alpha$ = 0.5 | +7.4% | +0.24% |
+| SmoothQuant, $\alpha$ = 0.75 | +1.2% | +0.16% |
+| SmoothQuant, $\alpha$ = 0.9 | +1.6% | +0.56% |
 | LLM.int8(), threshold 6 | | +0.00% |
-| FP8 E4M3 weights and activations | +0.21% | |
+| FP8 E4M3, weights too | +0.21% | |
 
-One dynamic scale per tensor raises perplexity by 38% (interval 35% to 40%), as does a static one (+38.3%). The loss comes almost entirely from the 24 `wo` inputs among the 216 linear layers. Keeping only those in floating point brings it to +0.56%. Keeping the 108 attention q, k and v inputs in float instead barely helps (+36.3%). Per-token scales reach the same +0.56% with every layer in INT8, because the largest values sit in a few rows.
+A scale per matrix is set anew for each batch of 16 windows, by the largest of 2,064 words in the encoder. SmoothQuant's $s_j$ is the largest input of channel $j$ to the power $\alpha$, divided by its largest weight to the power $1 - \alpha$. The text has $\alpha$ = 0.5, the paper's choice for OPT.
 
-At the paper's OPT default of 0.5, SmoothQuant with per-tensor scaling still costs 7.4% on this model. At 0.75 it costs 1.2%, and at 0.9 the loss rises again to 1.6% as the weights take on too much of the range. Combined with per-token scales (the paper's O1 setting), SmoothQuant reaches +0.16%, the lowest loss with every activation in INT8. Three calibration seeds moved these results by less than 0.4 points.
+Nearly all the loss comes from the inputs of 24 of the 216 matrices, those of the figure's kind. Each of their inputs is a product of two numbers from the layer before. LLM.int8() computes 5.7% of all channels in 16 bits, most of them in the same 24.
 
-LLM.int8() at threshold 6 matches full precision (+0.00%, interval ±0.07%). It does so by sending 5.7% of all input columns to the floating-point path, where OPT sends 0.1%. At a threshold of 12 it sends 1.3% and costs +0.03%.
+</details>
 
-FP8 E4M3 for weights and activations, with one dynamic scale per activation tensor, costs +0.21% with no calibration and no special cases.
+<details>
+<summary>How this was made</summary>
 
-> [!note]- How this was measured
-> - **Code:** in the [`quantization/`](quantization/) directory. [`convert.py`](quantization/convert.py) turns a TensorFlow checkpoint into an `.npz`, [`prep_text.py`](quantization/prep_text.py) cleans the text, [`t5.py`](quantization/t5.py) is the numpy forward pass with a hook on every linear layer, [`quant.py`](quantization/quant.py) holds the formats and methods, [`data.py`](quantization/data.py) builds the windows, and [`run.py`](quantization/run.py) runs the stages. [`merge.py`](quantization/merge.py) collects the stage outputs into [`results.json`](quantization/results.json). [`figure_check.py`](quantization/figure_check.py) recomputes ten settings of the figure's model in numpy, and the figure's unit test checks its TypeScript code against them to within $10^{-6}$.
-> - **Models:** `t5.1.1.lm100k.{small,base,large}` from the [T5 release page](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md), stored in bfloat16 and run in float32. Embeddings, the output head, norms and the two attention products are never quantized; every other matmul against a weight is.
-> - **Text:** the 210 Go blog posts in [golang/website](https://github.com/golang/website) at commit `9d2e951d`, stripped of code, front matter and HTML, split by file-name hash into 41 calibration and 169 evaluation posts; and [tinyshakespeare](https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt) (128 windows). Evaluation uses 256 windows, 16,384 scored tokens.
-> - **Statistics:** 95% paired bootstrap intervals over windows (2,000 resamples). Calibrated methods use three seeds of 64 calibration windows each. Perplexity is a coarse measure, and a 1% rise says little about any particular task.
-> - **Simplifications:** AWQ and GPTQ take calibration inputs from the full-precision model and handle each layer independently. AWQ searches 21 values of α with asymmetric groups of 128; GPTQ follows the reference code (1% damping, blocks of 128, no `--act-order`).
-> - **Environment:** Python 3.13, numpy 2.5.3, TensorFlow 2.21 (checkpoint reading only), sentencepiece 0.2.3, on 4 cores of an Intel Xeon at 2.1 GHz; about two and a half hours for all stages.
+**The figure** runs in the page on a recorded layer: 24 rows of inputs and 16 of the 768 output columns, with the weights exact unless the text says otherwise. “Wrong by” is the size of the difference between a word's rounded and exact output, divided by the size of the exact one. Bits a number count a 16-bit scale for each tile. MX scales are powers of two, which takes the worst word in blocks of 32 from 4.0% to 4.7%. The figure agrees with [numpy](https://github.com/elimelt/web/blob/main/notes/content/ml/serving-systems/quantization/shared_scales.py) to six digits.
+
+**The whole-model results** are simulated: every number is rounded, then multiplied in 32 bits, which shows a real kernel's accuracy and not its speed. The model reads 128 tokens and is scored on the next 64. AWQ and GPTQ are short reimplementations, so the table doesn't rank them.
+
+Nothing here ran on a GPU. Speeds are the cited sources' own.
+
+The subject and its order of topics began as notes from CSE 599K, LLM Serving Systems, at the University of Washington in spring 2025, taught by Baris Kasikci with Kan Zhu. [Scripts, results and how to run them](https://github.com/elimelt/web/tree/main/notes/content/ml/serving-systems/quantization).
+
+</details>

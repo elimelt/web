@@ -1,31 +1,28 @@
-Verifier experiments for the eBPF verifier note.
+What two kernels say about small eBPF programs. All of it needs root.
 
-Machine: Firecracker VM, 4 vCPU Intel Xeon @ 2.30 GHz, Linux 6.18.44 with BTF and
-CONFIG_BPF_JIT_ALWAYS_ON, Ubuntu 24.04, clang 18.1.3, libbpf 1.3, run as root.
+The page (December 2026), Linux 6.18.44 and 7.4
+  programs.py     the programs, as raw instructions; writes programs.bin
+  lookup.c        the table lookup from C, four ways to limit the index
+  sum.c           two sums over a map that differ in where the 0 comes from
+  vload.c         offers every program in programs.bin to the kernel it runs on
+  run.sh OUT      builds, loads here, then boots a 7.4 kernel in QEMU and loads there
+                  (KERNEL74=path to a bzImage with BPF, the JIT and an initrd)
+  collect.py OUT  writes counts.json, and with FIGURES=folder the data of the two
+                  figures (rulings.json, walks.json)
+  counts.json     for each program and kernel: did it load, instructions processed
+Counts are exact and repeat. Times from an emulator mean nothing and aren't kept.
 
-Files
-  vdemo.bpf.c          five small XDP programs whose verifier logs the figure replays
-  loadinfo.c           loads each program of an object on its own and prints one JSON
-                       line per program: verifier statistics, load time, sizes; with a
-                       third argument it writes each program's verifier log there
-  verifier-logs/*.txt  log_level=2 output for vdemo.bpf.o, map addresses masked
-  mask_logs.py         masks the addresses (ld_imm64 immediates) in raw logs
-  make_figure_data.py  writes the figure's data.ts from verifier-logs/
-  gen.py, sweep.py     generate and load the loop and branch-path programs
-  results.json         sweep output: processed insns, states, verification time
-
+An earlier set, Linux 6.18 only (clang 18.1.3, libbpf 1.3)
+  vdemo.bpf.c          five small XDP programs, three accepted and two refused
+  verifier-logs/*.txt  their logs at log level 2, map addresses masked
+  loadinfo.c           loads each program of an object and prints its statistics
+  mask_logs.py         masks the addresses in raw logs
+  gen.py, sweep.py     loops as a C for loop, bpf_loop() and an iterator, and
+                       branch paths, over a range of sizes
+  results.json         what sweep.py printed
 Build
   bpftool btf dump file /sys/kernel/btf/vmlinux format c > vmlinux.h
   gcc -O2 -o loadinfo loadinfo.c -lbpf
   clang -O2 -g -target bpf -I. -c vdemo.bpf.c -o vdemo.bpf.o
-
-Logs for the figure
-  mkdir -p raw && ./loadinfo vdemo.bpf.o 2 raw
-  python3 mask_logs.py raw logs
-  python3 make_figure_data.py
-
-Sweep (needs vmlinux.h and loadinfo in this directory)
+  ./loadinfo vdemo.bpf.o 2 raw && python3 mask_logs.py raw verifier-logs
   python3 sweep.py
-  It generates each program with gen.py (python3 gen.py loop N, python3 gen.py
-  paths K), compiles it to /tmp, loads it 3 times with log_level 4 (statistics
-  only), and writes results.json.

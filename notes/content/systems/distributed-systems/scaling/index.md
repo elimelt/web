@@ -7,26 +7,22 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Index of the notes on spreading a service over many machines: load balancing, sharding, and the architectures used to scale web services."
+description: "When one machine is too small, what you want more of decides what has to be divided: the front ends, the requests or the data."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Once a service scales horizontally, by adding servers to a tier, every request needs a server and every key of the data needs a server that stores it. Load balancing assigns each request to a server. Sharding assigns each key to a server and determines which keys move when servers join or leave or when load shifts.
+A second machine helps only if the work can be divided, and what you have to divide depends on what you want more of.
 
-Both problems sit within the sequence of architectures used for web services, from stateless frontends over a storage tier to look-aside caches, edge data centers and service-oriented designs ([[systems/distributed-systems/scaling/scaling-web-services|scaling web services]]). Dispatch policies for load balancing were measured on a real HTTP balancer, and sharding schemes on a replayed Twitter cache trace.
+| You want more | Then you need to know | Read |
+| --- | --- | --- |
+| pages built each second, or pages that arrive sooner | what a machine may keep if you are to copy it, move it or lose it | [[systems/distributed-systems/scaling/scaling-web-services\|One site grown step by step]] |
+| requests answered at once | which of several equal servers gets the next request, and how far to trust a count that is a little old | [[systems/distributed-systems/scaling/load-balancing\|How many servers to compare]] |
+| room for data, or for writes | who holds which key, so that a new server takes its share and little else is copied | [[systems/distributed-systems/scaling/sharding\|Two steps from key to server]] |
 
-## Architecture
+Start with the growing site. It shows where the other two problems come from, and what a cache takes off the database until the day it fails. After that, either of the others can come first.
 
-- [[systems/distributed-systems/scaling/scaling-web-services|Scaling Web Services with Distributed Architectures]]: stateless two-tier designs, routing requests between tiers, look-aside caching, edge data centers, and service-oriented architectures and microservices.
+A server that holds part of the data can also fail, so each part needs [[systems/distributed-systems/replication-and-consistency/index|copies that are kept in agreement]]. [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] is worth reading for how one system combined the two: it spreads the keys over its nodes and stores each on several of them.
 
-## Placing requests and data
-
-- [[systems/distributed-systems/scaling/load-balancing|Load Balancing]]: balls into bins and the effect of a second random choice, four dispatch policies on a real HTTP balancer, why stale load information makes join-the-shortest-queue herd, and hot keys.
-- [[systems/distributed-systems/scaling/sharding|Sharding]]: hash mod n, consistent hashing and virtual nodes, indirection tables, hot keys and range sharding, with measurements on a Twitter cache trace.
-
-## Related sections
-
-- [[systems/distributed-systems/replication-and-consistency/index|Replication and consistency]] for keeping each shard's copies in agreement
-- [[systems/distributed-systems/case-studies/index|Distributed storage case studies]], where Dynamo combines consistent hashing with replication
+Adding machines takes time. For the minutes when more arrives than all of them can serve, see [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|which requests to refuse]].
