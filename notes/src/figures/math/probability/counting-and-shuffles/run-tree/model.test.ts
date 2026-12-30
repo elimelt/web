@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ORDERS, START, parse, runs, tally, type Sets } from "./model.ts";
-import { FIRST, drawing, verdict } from "./render.ts";
+import { FIRST, drawing, picksOf, verdict } from "./render.ts";
 
 const root = new URL("../../../../../../", import.meta.url);
 const reference = readFileSync(new URL("content/math/probability/counting-and-shuffles-experiments/counts.txt", root), "utf8");
@@ -27,6 +27,7 @@ test("the settings the text names", () => {
   assert.deepEqual(tally(parse("123 23 3")!).counts, [1, 1, 1, 1, 1, 1]);
   assert.deepEqual(tally(parse("123 123 13")!).counts, [3, 3, 3, 3, 3, 3]);
   assert.deepEqual(tally(parse("23 3 3")!).counts, [0, 0, 0, 1, 1, 0]);
+  assert.deepEqual(tally(parse("123 123 23")!).counts, [3, 3, 4, 4, 2, 2]);
   for (const bad of ["", "123 23", "123 23 4", "321 1 1", "1 2 3 1"]) assert.equal(parse(bad), null);
 });
 
@@ -44,4 +45,10 @@ test("every setting draws: a square per run, inside the drawing, no broken numbe
     assert.equal(squares.length, tally(sets).total);
     assert.ok(Math.max(...squares) + 10.5 <= 360);
   }
+});
+
+test("the picks shown are the runs that end in the chosen order", () => {
+  assert.equal(picksOf(START, "123").match(/<span>[^<]*/g)!.join().replaceAll("<span>", ""), "1 2 3,1 3 2,2 1 3,3 2 1");
+  assert.equal(picksOf(parse("23 3 3")!, "123"), "No run ends in <b>1 2 3</b>.");
+  for (const sets of all) for (const [k, o] of ORDERS.entries()) assert.equal((picksOf(sets, o).match(/<span>/g) ?? []).length, tally(sets).counts[k]);
 });

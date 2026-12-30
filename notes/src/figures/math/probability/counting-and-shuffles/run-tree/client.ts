@@ -3,7 +3,7 @@
 
 import { define, enable, part } from "#lib/figure.ts";
 import { ORDERS, START, parse, type Sets } from "./model.ts";
-import { FIRST, drawing, verdict } from "./render.ts";
+import { FIRST, drawing, picksOf, verdict } from "./render.ts";
 
 define("pb-run-tree", (root) => {
   const svg = root.querySelector("svg")!;
@@ -13,8 +13,11 @@ define("pb-run-tree", (root) => {
   const sets = () => [1, 2, 3].map((k) => [1, 2, 3].filter((j) => box(k, j).checked)) as Sets;
   const draw = () => {
     svg.innerHTML = drawing(sets(), chosen);
-    const text = verdict(sets());
-    const out = part(root, "verdict");
+    say("verdict", verdict(sets()));
+    say("picks", picksOf(sets(), chosen));
+  };
+  const say = (name: string, text: string) => {
+    const out = part(root, name);
     if (out.innerHTML !== text) out.innerHTML = text;
   };
   const set = (next: Sets) => {
@@ -30,9 +33,10 @@ define("pb-run-tree", (root) => {
   enable(root);
   root.addEventListener("change", (event) => {
     const input = event.target as HTMLInputElement;
-    // A step has to pick from something.
-    if (sets().some((s) => !s.length)) input.checked = true;
+    const empty = sets().findIndex((s) => !s.length);
+    if (empty >= 0) input.checked = true;
     draw();
+    if (empty >= 0) say("verdict", `<b>Step ${empty + 1} needs a place to pick.</b> Tick another one first.`);
   });
   svg.addEventListener("click", (event) => {
     const order = orderAt(event);

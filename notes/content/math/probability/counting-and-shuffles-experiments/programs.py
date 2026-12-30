@@ -49,20 +49,20 @@ class Fork(Exception):
 
 def audit(program):
     chance = defaultdict(Fraction)
-    todo = [((), Fraction(1))]
+    todo = [([], Fraction(1))]
     while todo:
-        picks, p = todo.pop()
-        script = iter(picks)
+        script, p = todo.pop()
+        left = list(script)
 
         def choose(options):
-            for pick in script:
-                return pick
+            if left:
+                return left.pop(0)
             raise Fork(options)
 
         try:
             chance[program(choose)] += p
         except Fork as fork:
-            options, = fork.args
+            options = fork.args[0]
             for x in options:
-                todo.append((picks + (x,), p / len(options)))
+                todo.append((script + [x], p / len(options)))
     return dict(chance)

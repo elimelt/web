@@ -45,6 +45,26 @@ for (const n of [3, 4, 5, 6]) {
   }
 }
 
+// For three items: which pairs each run compares, and where it ends.
+console.log("\n3 items, the pairs that sort() asks about in each run");
+const open = [[]];
+while (open.length) {
+  const script = open.pop();
+  const asked = [];
+  try {
+    const order = [1, 2, 3].sort((a, b) => {
+      if (asked.length === script.length) throw new Fork();
+      const up = script[asked.length];
+      asked.push(`${a},${b}:${up ? "+" : "-"}`);
+      return up ? 1 : -1;
+    }).join("");
+    console.log(`${asked.join(" ")} -> ${order}, probability 1/${2 ** script.length}`);
+  } catch (e) {
+    if (!(e instanceof Fork)) throw e;
+    open.push([...script, 0], [...script, 1]);
+  }
+}
+
 // The same with Math.random itself, as a check on the enumeration.
 const N = 2_000_000;
 const seen = new Map();

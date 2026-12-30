@@ -18,6 +18,11 @@ def steps(a, sets, choose):
     return tuple(a)
 
 
+def follow(picks):
+    it = iter(picks)
+    return lambda options: next(it)
+
+
 def in_place(order):
     return sum(x == i for i, x in enumerate(order, 1))
 
@@ -65,6 +70,19 @@ for text in ("123 12 12", "123 123 13", "123 23 3"):
     d = audit(lambda c: steps(start(3), sets, c))
     print(text, {"".join(map(str, o)): str(q) for o, q in sorted(d.items())})
 
+print("one box unticked, 18 runs, orders 123 132 213 231 312 321:")
+full = (0, 1, 2)
+for k in range(3):
+    for gone in full:
+        sets = [full] * 3
+        sets[k] = tuple(x for x in full if x != gone)
+        d = audit(lambda c: steps(start(3), sets, c))
+        # Do two neighbouring steps alone give each order one run?
+        two = [len({steps(start(3), pair, follow(p)) for p in product(*pair)}) == 6
+               for pair in ((sets[0], sets[1], (2,)), ((0,), sets[1], sets[2]))
+               if len(pair[0]) * len(pair[1]) * len(pair[2]) == 6]
+        print(f"without place {gone + 1} in step {k + 1}:", [int(q * 18) for _, q in sorted(d.items())], "two steps already fair:", any(two))
+
 print("\n== Fisher-Yates: one run each")
 for n in range(1, 8):
     d = audit(lambda c: fisher_yates(start(n), c))
@@ -104,6 +122,11 @@ for n in (2, 3, 4, 5, 6, 7, 10, 52):
     if n < 8:
         assert s * factorial(n) == sum(in_place(o) == 0 for o in permutations(start(n)))
     print(n, s if n < 8 else "", f"{float(s):.10f}", f"off 1/e by {abs(float(s) - 1 / e):.1e}")
+print("the opening shuffle leaves no card in place, n = 3 to 7:")
+for n in range(3, 8):
+    d = audit(lambda c: shuffle(start(n), c))
+    q = sum(q for o, q in d.items() if in_place(o) == 0)
+    print(n, q, f"{float(q):.4f}")
 print("20 fair shuffles in a row without one in place:", f"{e**-20:.1e}")
 
 print("\n== hands of k")
@@ -113,6 +136,19 @@ for n in range(1, 8):
         b = audit(lambda c: sample(n, k, c))
         assert a == b and len(a) == comb(n, k) and set(a.values()) == {Q(1, comb(n, k))}
 print("n to 7, all k: both programs give each subset chance 1/C(n,k)")
+print("Floyd, 2 of 3, by the order in which the numbers go in:")
+
+
+def sample_in_order(n, k, choose):
+    chosen = []
+    for j in range(n - k + 1, n + 1):
+        t = choose(range(1, j + 1))
+        chosen.append(j if t in chosen else t)
+    return tuple(chosen)
+
+
+print({o: str(q) for o, q in sorted(audit(lambda c: sample_in_order(3, 2, c)).items())})
+print("10 of 100 servers checked, 3 bad, none found:", float(Q(comb(97, 10), comb(100, 10))), Q(90 * 89 * 88, 100 * 99 * 98) == Q(comb(97, 10), comb(100, 10)))
 print("five of 52, in order", perm(52, 5), "as sets", comb(52, 5))
 
 print("\n== 4 jobs on 3 machines")
@@ -125,6 +161,7 @@ print("splits", comb(n + 2, 2), "with none idle", none_idle, "idle", float(1 - Q
 idle = Q(3 * 2**n - 3, 3**n)
 brute = Q(sum(factorial(n) // (factorial(a) * factorial(b) * factorial(n - a - b)) for a in range(n + 1) for b in range(n + 1 - a) if 0 in (a, b, n - a - b)), 3**n)
 assert idle == brute
+print("runs with a machine idle", 3 * 2**n - 3, "of", 3**n)
 print("runs, idle", float(idle), "one in", float(1 / idle))
 
 print("\n== seeds")
@@ -132,4 +169,4 @@ print("lg 52! =", log2(factorial(52)), " 52! =", f"{factorial(52):.3g}")
 for bits in (32, 48, 64, 128, 226, 256):
     print(bits, "bits cover all orders of", max(n for n in range(1, 100) if factorial(n) <= 2**bits), "cards")
 print("52! / 2^64 =", f"{factorial(52) / 2**64:.2g}")
-print("ms in a day", 86400000, "five cards in order", perm(52, 5), "ratio", 86400000 / perm(52, 5), "2^32 ratio", 2**32 / perm(52, 5), "200,000 ratio", 200000 / perm(52, 5))
+print("ms in a day", 86400000, "five cards in order", perm(52, 5), "ratio", 86400000 / perm(52, 5), "2^32 ratio", 2**32 / perm(52, 5), "no wrong seed fits", (1 - 1 / perm(52, 5)) ** 86400000, "200,000 ratio", 200000 / perm(52, 5))

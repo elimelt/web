@@ -3,7 +3,7 @@
 
 import { ORDERS, START, runs, tally, type Sets } from "./model.ts";
 
-export const FIRST = "123";
+export const FIRST = "213";
 
 const W = 360;
 const TOP = 26;
@@ -77,6 +77,13 @@ export function verdict(sets: Sets): string {
   return `<b>${n} for 6 orders.</b> ${share} each would be fair, but they come out as ${counts.join(", ")}.`;
 }
 
+/** The picks of every run that ends in the chosen order. */
+export function picksOf(sets: Sets, chosen: string): string {
+  const own = runs(sets).filter((r) => r.states[3] === chosen);
+  if (!own.length) return `No run ends in <b>${spaced(chosen)}</b>.`;
+  return `Picks that end in <b>${spaced(chosen)}</b>: ${own.map((r) => `<span>${r.picks.join(" ")}</span>`).join(", ")}`;
+}
+
 export function render(): string {
   const steps = START.map((set, k) => {
     const boxes = [1, 2, 3].map((j) => `<label><input type="checkbox" name="s${k + 1}${j}"${set.includes(j) ? " checked" : ""} disabled><span>${j}</span></label>`).join("");
@@ -84,5 +91,6 @@ export function render(): string {
   }).join("");
   return `<div class="rt-steps">${steps}</div>
 <svg viewBox="0 0 ${W} ${TOP + HIGH}" role="group" aria-label="Every run of the shuffle as a tree, joined to the order of the cards that it ends in" data-part="drawing">${drawing(START, FIRST)}</svg>
+<p class="rt-picks" aria-live="polite" data-part="picks">${picksOf(START, FIRST)}</p>
 <p class="rt-verdict" aria-live="polite" data-part="verdict">${verdict(START)}</p>`;
 }
