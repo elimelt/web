@@ -1,5 +1,5 @@
 // Markup for the transcript: each token tinted by who supplied it, with the
-// rejected guess struck through in front of the word that took its place.
+// rejected draft token struck through in front of its replacement.
 
 import { esc } from "#lib/format.ts";
 import { before, pieces } from "./model.ts";
@@ -18,5 +18,5 @@ export function render(): string {
     ended = p.text.endsWith("\n");
   }
   return `<div class="st-text" tabindex="0" role="group" aria-label="Transcript">${lines.map((l) => `<div class="st-line">${l}</div>`).join("")}</div>
-<p class="st-key"><span class="st-before">given text</span> <span class="st-draft">small model’s guess, kept</span> <span class="st-target">large model’s own, one per pass</span> <span><s>rejected guess</s> (later ones in its pass left out)</span></p>`;
+<p class="st-key"><span class="st-before">given text</span> <span class="st-draft">draft token, accepted</span> <span class="st-target">target’s token, one per pass</span> <span><s>rejected draft token</s> (later ones in its pass omitted)</span></p>`;
 }

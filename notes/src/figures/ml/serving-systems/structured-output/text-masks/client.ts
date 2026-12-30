@@ -36,7 +36,7 @@ define("text-masks", (root) => {
       } catch (e) {
         if (!(e instanceof RegexError)) throw e;
         root.classList.add("tm-stale");
-        part(root, "tally").textContent = `Not a pattern yet: ${e.message}.`;
+        part(root, "tally").textContent = `Invalid pattern: ${e.message}.`;
         return;
       }
     }

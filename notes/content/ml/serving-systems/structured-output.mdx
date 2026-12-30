@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: What a format filter guarantees and what it quietly changes. It asks whether a token can still lead to a valid answer, never how likely the model was to get there. A real tree of choices, 1,269 measured places, exact scoring for short lists, and how the masks are made fast enough to keep up with the GPU.
+description: "How constrained decoding keeps a model's output in a format such as JSON, and how it changes the probabilities of the valid answers, measured against exact conditioning at 1,269 places in the Go blog. Also scoring short lists of answers, and computing token masks for regular expressions and grammars."
 sources:
   - title: "Willard and Louf (2023), Efficient Guided Generation for Large Language Models"
     url: https://arxiv.org/abs/2307.09702
@@ -45,19 +45,19 @@ sources:
     type: dataset
 ---
 
-Allow a language model to write only the names of Go types, and in one place it mostly writes *int*, though left to itself it would far sooner have written *any*. The token *in* was more likely still, as the start of some ordinary phrase, and it was allowed because *int* begins the same way.
+To hold a language model to JSON or another format, a server filters the vocabulary before every token. It removes each token after which the output could no longer be completed, and the model [chooses from the rest](/ml/nlp/decoding-strategies). This constrained decoding guarantees a valid beginning. Whether the answer was completed, and whether it is correct, has to be checked separately.
 
-A server that promises valid JSON, or any other format, works like this. Before each token is chosen, a filter removes every token after which the output could no longer be finished, and the model [picks from what is left](/ml/nlp/decoding-strategies). All that this guarantees is a valid beginning. Whether the answer was finished, and whether it is right, you still have to check.
+The filter also changes which valid answers are likely. In the figure, the output of T5, a small language model, is limited to eighteen names of Go types.<Side>*int* and *uint*, alone or with 8, 16, 32 or 64; *float32* and *float64*; *string*, *bool*, *byte*, *rune*, *error* and *any*.</Side> After *written content*, *int* gets 77% of the outputs. If T5 writes freely and only valid answers are kept, *any* gets 99%. The token `␣in` is likely as the start of ordinary phrases, and the filter allows it because *int* begins with the same letters.
 
-Below, eighteen names are allowed, and a branch is as thick as the share of outputs that take it.<Side>*int* and *uint*, alone or with 8, 16, 32 or 64; *float32* and *float64*; *string*, *bool*, *byte*, *rune*, *error* and *any*.</Side> The first sentence, from the Go blog, went on with *any* as plain English. That counts too: the filter doesn't know what a word means.
-
-The filter asks whether a token can still lead to an allowed name. Ask instead whether the model would finish one.
+A branch is as thick as the share of outputs that take it. The buttons select a place in the Go blog and one of the two methods.<Side>In the first sentence the author wrote *any* as plain English. It counts all the same, since both methods compare only the text.</Side>
 
 <TwoQuestions id="tree" />
 
-## Able to finish, or likely to
+<span id="able-to-finish-or-likely-to"></span>
 
-Both questions start from $p(t)$, the model's own probability for the next token $t$, and multiply it by one factor. Let $c(t)$ be the chance that the model, left alone after $t$, goes on to finish an allowed name.
+## The filter and exact conditioning
+
+Both methods multiply $p(t)$, the model's probability for the next token $t$, by one factor. Let $c(t)$ be the probability that the model, without a filter, completes an allowed name after $t$.
 
 $$
 \begin{aligned}
@@ -66,91 +66,101 @@ $$
 \end{aligned}
 $$
 
-The bracket is 1 for yes and 0 for no, and the results are rescaled to add up to 1. That is how a token with 6% can end up with 76% of the outputs.
+The bracket is 1 if the condition holds and 0 otherwise. The results are rescaled to add up to 1.
 
-After *written content*, the model gave *in* that 6%, but would have turned it into a type name only once in 320,000 times. The filter counts this as a yes, worth as much as *any*, which is a name already. Once *in* is written, only *int* and its longer relatives such as *int64* are left.
+After *written content*, the model gives `␣in` a probability of 6%, but would continue it to a type name only once in 320,000 times. The filter gives it the same factor as *any*, which is already complete, and it receives 76% of the outputs. After `␣in`, only *int* and longer names such as *int64* are left.
 
-The second factor gives exactly what you would get by letting the model write freely and keeping only the answers that fit: the model conditioned on the format. To compute $c(t)$, though, you have to add up everything the model might write next. Eighteen short names have 183 beginnings, and a small model can be run on every one. For an answer in JSON the list never ends.
+Exact conditioning gives the same distribution as sampling freely and discarding the invalid answers. However, $c(t)$ is a sum over everything the model might write next. Eighteen short names have 183 beginnings, and a small model can be run on each. The number of JSON answers is unlimited.
 
-The filter also ignores how a name is cut into tokens. In that tree 13% of the outputs spell *any* as `␣`, `a`, `n`, `y`, a sequence the model has hardly ever read, instead of the single token `␣any`.
+The filter also ignores how a name is usually split into tokens. In that tree, 13% of the outputs spell *any* as `␣`, `a`, `n`, `y`, a sequence that the model has rarely read, instead of `␣any`.
 
-Over all the places measured below, only 44% of the filter's outputs use a name's [usual spelling](/ml/nlp/reading/tokenization). Under exact conditioning it is 99.8%.<Side>A prompt that stops at `http:` runs into the same thing: the model learned `://` as one token and rarely puts `//` after a lone colon. [Token healing](https://guidance.readthedocs.io/en/latest/example_notebooks/art_of_prompt_design/prompt_boundaries_and_token_healing.html) takes back the prompt's last token and lets the model write one that begins with the same text.</Side>
+Over all the places measured below, only 44% of the filter's outputs use a name's [usual tokens](/ml/nlp/reading/tokenization), against 99.8% under exact conditioning.<Side>A prompt that stops at `http:` has a similar problem: the model learned `://` as one token and rarely puts `//` after a lone colon. [Token healing](https://guidance.readthedocs.io/en/latest/example_notebooks/art_of_prompt_design/prompt_boundaries_and_token_healing.html) removes the prompt's last token and makes the model write one that begins with the same text.</Side>
 
-## How far apart they can be
+<span id="how-far-apart-they-can-be"></span>
 
-Suppose the model gives a valid answer 90% of the time with no filter at all. Removing the other tokens can only raise the chance of each valid answer, and so can exact conditioning. Both therefore contain that same 90%, answer by answer, and can differ only in how they hand out the last 10%.<Side>In symbols, the total variation distance is at most $1 - P(L)$, where $P(L)$ is the probability of a valid answer. It holds for plain sampling at any temperature, if the filter never gets stuck. Top-p applied after the filter can break it, and so can always taking the likeliest token.</Side>
+## When the filter is accurate
 
-You can measure that number for your own prompt: switch the filter off, sample a hundred answers at the temperature you use, and count those that parse.
+If the model gives a valid answer 90% of the time without a filter, the two methods differ in at most 10% of the outputs. Both can only raise the probability of each valid answer, so both contain the same 90%, answer by answer.<Side>In symbols, the total variation distance is at most $1 - P(L)$, where $P(L)$ is the probability of a valid answer. It holds for plain sampling at any temperature, if the filter never reaches a dead end. It can fail if top-p is applied after the filter, or if the likeliest token is always taken.</Side>
 
-<Try on="tree" do="3 0">At the fourth place in the tree</Try> the model wrote an allowed name 88% of the time unasked, and both questions answer *string*. The other three were picked as bad cases, so here is the same comparison at 1,269 places in the Go blog where the author wrote one of the eighteen words, as a type or as plain English: *any* and *error* make up 863 of them. Move the cut to find where the filter becomes as good as exact conditioning.
+This probability, $P(L)$, can be measured for any prompt: sample a hundred answers without the filter, at the temperature in use, and count those that parse.
+
+<Try on="tree" do="3 0">At the fourth place in the tree</Try>, the model wrote an allowed name 88% of the time without a filter, and both methods choose *string*. The other three places were picked as bad cases. The next figure covers 1,269 places in the Go blog where the author wrote one of the eighteen words, as a type or as plain English; 863 are *any* or *error*. The slider divides them by $P(L)$.
 
 <ExpectedPlaces id="places" />
 
-<Try on="places" do="30">Below 1%</Try> the filter's likeliest word is the author's at 48 places in 100, and that of exact conditioning at 67. <Try on="places" do="35">From about 3% up</Try> they are level, at 83.
+<Try on="places" do="30">Below 1%</Try>, the filter's most likely word is the author's at 48% of the places, and that of exact conditioning at 67%. <Try on="places" do="35">From about 3% up</Try>, both reach 83%.
 
-Much of what both get right below 1% is *any*. Where the author wrote it, even the filter mostly finds it, though not at the first place in the tree. At the places with another word, the filter is right 19 times in 100 and exact conditioning 47.
+Below 1%, many of the words that both get right are *any*. At the places with another word, the filter is right 19% of the time and exact conditioning 47%.
 
-Only places where one of the eighteen words did follow were counted, which favours exact conditioning, because it assumes just that. And the model is T5 base, a small one that was asked for nothing. Where a chat model asked for JSON stands on this axis, only your own count will say.
+The selection favors exact conditioning, which assumes that one of the eighteen words follows. T5 was also given no instructions, so $P(L)$ for a chat model asked for JSON has to be measured separately.
 
-To move your prompt to the right, [describe the format in it](/ml/nlp/prompting) and show an example. Or let the model write freely and keep the first answer that parses. That is exact conditioning, at the price of $1/P(L)$ tries on average: two if half the answers parse, and 12,000 after *written content*.<Side>In between, [Park et al.](https://arxiv.org/abs/2405.21047) estimate $c(t)$ from the samples drawn so far. Their method approaches the exact answer, but slowly: on some of their benchmarks it had barely improved after 2,000 samples.</Side>
+[Describing the format in the prompt](/ml/nlp/prompting), with an example, raises $P(L)$. Sampling freely until an answer parses is exact conditioning, and takes $1/P(L)$ tries on average: two if half the answers parse, and 12,000 after *written content*.<Side>In between, [Park et al.](https://arxiv.org/abs/2405.21047) estimate $c(t)$ from the samples drawn so far. Their method approaches the exact answer, but slowly: on some of their benchmarks it had barely improved after 2,000 samples.</Side>
 
-## If the answers can be listed
+<span id="if-the-answers-can-be-listed"></span>
 
-For a yes or no, a label or the name of a tool there is no need to sample. Give each option the product of the model's probabilities along its usual spelling, and compare. Options that begin alike share the work: the eighteen names take 26 runs of the model, and after the first, which reads the prompt, [each reads a single token](/ml/serving-systems/prefix-caching).
+## Scoring a short list of answers
+
+For a yes or no, a label or the name of a tool, exact conditioning needs no sampling. Each option's score is the product of the model's probabilities along its usual tokens. Options that begin alike share the work: the eighteen names take 26 runs of the model, and after the first, which reads the prompt, [each reads a single token](/ml/serving-systems/prefix-caching).
 
 <Listing id="code" file="structured-output/choose.py" lines="4-31" name="choose.py" />
 
-After *int* the model may stop, or go on to *int64*. So <Try on="code" do="23-24">an option gets only the probability that it ends there</Try>. Otherwise a short option could never lose to a longer one that begins with it. The argument `ends` lists the tokens that show this: for a chat model whose whole reply is the option, the end-of-turn token; in running text, every token that begins with a space or punctuation.
+After *int* the model may stop, or go on to *int64*, so <Try on="code" do="23-24">an option gets only the probability that it ends there</Try>. Otherwise a short option would always score at least as high as a longer one that begins with it. The argument `ends` lists the tokens that show the end: the end-of-turn token for a chat model whose whole reply is the option, or every token that begins with a space or punctuation in running text.
 
 Leaving out the unusual spellings moves only 0.15% of the probability to another word on average.
 
-## Masks made before the first request
+<span id="masks-made-before-the-first-request"></span>
 
-The set of tokens allowed at one point is called a mask. It depends on the format, the text so far and the vocabulary, but not on the prompt or on any probability. Once the format is known, masks can be made in advance.
+## Precomputed masks for regular expressions
 
-For a format written as a regular expression there are only so many. The expression becomes an automaton, a small machine that moves from state to state as it reads characters and remembers nothing else. Give Ada a longer name and see how many states it takes.
+The set of tokens allowed at one point is called a mask. It depends on the format, the text so far and the vocabulary, but not on the prompt or on any probability. Masks can therefore be computed in advance.
+
+A regular expression can be compiled into a finite automaton, which reads a text character by character and keeps only its current state. Texts that lead to the same state have the same mask, so there are at most as many masks as states. In the figure, `Ada` and <Try on="masks" do='{"name": "Ada King Countess of Lovelace", "age": 36}'>a longer name</Try> lead to the same state. Both fields can be edited.
 
 <TextMasks id="masks" />
 
-After reading `Ada` and after reading <Try on="masks" do='{"name": "Ada King Countess of Lovelace", "age": 36}'>her full name</Try> the automaton is in the same state, and whatever may follow one may follow the other. [Willard and Louf](https://arxiv.org/abs/2307.09702) made this an index: try the whole vocabulary once in every state, and each step of decoding becomes a lookup.
+[Willard and Louf](https://arxiv.org/abs/2307.09702) turned this into an index: the whole vocabulary is tried once in every state, and each decoding step becomes a lookup.
 
-A JSON object with three fields has 53 states. Most of them allow almost nothing or almost everything, so it is enough to store whichever list is shorter, the allowed or the refused: 96 KB for the 198,427 text tokens of GPT-4o.
+A JSON object with three fields has 53 states. Most of them allow almost nothing or almost everything, so storing the shorter list, of allowed or of disallowed tokens, is enough: 96 KB for the 198,427 text tokens of GPT-4o.
 
-If the format arrives with the request, that request has to wait for the index. [llguidance](https://github.com/guidance-ai/llguidance) therefore keeps none and works out each mask when it is needed, in about 0.05 ms by its authors' account.
+If the format arrives with the request, that request waits for the index. [llguidance](https://github.com/guidance-ai/llguidance) avoids this by computing each mask when it is needed, in about 0.05 ms according to its authors.
 
-A mask can also come out empty before the text is complete. T5 has no token with a `{` in it, so no filter will get an object out of T5. An index shows that before the first answer is begun.
+A mask can also be empty before the text is complete. T5 has no token that contains `{`, so no filter can make it write a JSON object. An index shows this before the first answer is begun.
 
-## Brackets need a memory
+<span id="brackets-need-a-memory"></span>
 
-Two texts stop in a list, after a number. What may follow depends on what was open before the list.
+## Nested formats
 
-| so far | `]]` | `]}` |
+JSON may nest to any depth, and an automaton with a fixed number of states can't track an unlimited number of open brackets. After a number in a list, the tokens allowed next depend on what was open before the list:
+
+| Text so far | `]]` | `]}` |
 | --- | --- | --- |
-| `[1, [2` | allowed | refused |
-| `{"a": [2` | refused | allowed |
+| `[1, [2` | allowed | disallowed |
+| `{"a": [2` | disallowed | allowed |
 
-JSON may nest to any depth, and an automaton with a fixed number of states can't remember an unlimited number of open brackets. A grammar engine keeps them on a stack, and there are endlessly many stacks to make masks for.
+A grammar engine keeps the open brackets on a stack. The number of possible stacks is unlimited, so a mask can't be stored for each.
 
-[XGrammar](https://arxiv.org/abs/2411.15100) gets around this because few tokens do more than continue or close the innermost list. After the 2, another digit or a comma is fine whatever encloses it, so the answer for those can be stored. With a JSON grammar and Llama 3.1's 128,000 tokens, only 1,134 may need the rest of the stack.
+[XGrammar](https://arxiv.org/abs/2411.15100) stores the part of the mask that doesn't depend on the whole stack. After the 2, another digit or a comma is allowed whatever encloses the list. With a JSON grammar and the 128,000 tokens of Llama 3.1, only 1,134 may need the rest of the stack.
 
-In the authors' tests, storing the masks cut the time for one from 38 ms to 0.15 ms. Working out beforehand what can follow a finished list, object or value leaves 120 tokens to check, and with one more change to the automaton a mask takes 0.018 ms.
+In the authors' tests, storing masks cut the time for one from 38 ms to 0.15 ms. Computing in advance what can follow a finished list, object or value leaves 120 tokens to check, and with one more change to the automaton a mask takes 0.018 ms.
 
-## While the GPU is busy
+<span id="while-the-gpu-is-busy"></span>
 
-The next mask depends on the token just chosen, but not on what the GPU is computing from that token. So the CPU can prepare the mask in the meantime.
+## Computing masks during the GPU pass
 
-With XGrammar this added at most 0.2 ms to the 9 ms that Llama 3.1 8B took per token, [16 requests at a time](/ml/serving-systems/batching), each with a mask of its own.
+The next mask depends on the token just chosen, but not on what the GPU computes from that token, so the CPU can prepare it in the meantime. With XGrammar this added at most 0.2 ms to the 9 ms that Llama 3.1 8B took per token, [16 requests at a time](/ml/serving-systems/batching), each with its own mask.
 
-Sometimes the mask leaves a single way forward. After `{"na` in the pattern above, only `me": "` can come, and nobody has to ask the model. [SGLang](https://www.lmsys.org/blog/2024-02-05-compressed-fsm) adds such a stretch at once, as if it had been in the prompt.<Side>[Speculative decoding](/ml/serving-systems/speculative-decoding) needs the opposite move: when the model rejects drafted tokens, the grammar has to step back.</Side>
+## Forced text and token boundaries
 
-But the text now holds `na` and `me`, where the model would have written the one token `name`. SGLang's 2024 design therefore tokenizes the text anew after each jump.
+Some masks leave only one continuation. After `{"na` in the pattern above, only `me": "` can follow, and the model doesn't have to run. [SGLang](https://www.lmsys.org/blog/2024-02-05-compressed-fsm) adds such a stretch at once, as if it had been in the prompt.<Side>[Speculative decoding](/ml/serving-systems/speculative-decoding) needs the reverse: when the model rejects draft tokens, the grammar has to step back.</Side>
 
-Token borders also matter where a format ends. A pattern that stops right at a closing quote refuses `",`, the token with which the model would have closed the string. The model may then write on inside the string, valid at every step, until it runs into the token limit.
+The text then holds `na` and `me`, where the model would have written the one token `name`. SGLang's 2024 design therefore tokenizes the text again after each jump.
+
+Token boundaries also matter where a format ends. A pattern that stops at a closing quote disallows `",`, the token with which the model would have closed the string. The model may then continue inside the string, valid at every step, until it reaches the token limit.
 
 <details>
-<summary>The index in numbers</summary>
+<summary>Index sizes for T5 and GPT-4o</summary>
 
-A JSON object with a string, an integer and a list of strings, as one regular expression. Built with interegular 0.3.3, the automaton library Outlines used, on the vocabulary files of T5 and gpt-tokenizer 4.1.2. The 1,571 tokens of GPT-4o that aren't text by themselves are left out.
+The format is a JSON object with a string, an integer and a list of strings, as one regular expression. The index was built with interegular 0.3.3, the automaton library Outlines used, on the vocabulary files of T5 and gpt-tokenizer 4.1.2. The 1,571 tokens of GPT-4o that aren't text by themselves are left out.
 
 | | T5 | GPT-4o (o200k_base) |
 | --- | ---: | ---: |
@@ -165,15 +175,15 @@ A JSON object with a string, an integer and a list of strings, as one regular ex
 </details>
 
 <details>
-<summary>How this was measured</summary>
+<summary>How the shares were measured</summary>
 
 **A place** is one of the eighteen words after a space and before a character that can't continue a word.
 
 **The model** is T5 v1.1 base, trained further as a language model (`t5.1.1.lm100k.base`), run in NumPy with the code of the [quantization](/ml/serving-systems/quantization) note. It read up to 127 tokens before each place in the Go blog (`golang/website` at `01ab0ed`).
 
-**The tree** holds every sequence of tokens that spells the beginning of an allowed name, 183 in all. The model ran on each of them, so both distributions are sums, not samples. Its probabilities agree with ordinary decoding to $7 \times 10^{-7}$. The first three places in the figure are the most distorted of 200 picked by hash, the fourth is the least.
+**The tree** holds every sequence of tokens that spells the beginning of an allowed name, 183 in all. The model ran on each of them, so both distributions are sums, not samples. Its probabilities match ordinary decoding to $7 \times 10^{-7}$. The first three places in the figure are the most distorted of 200 picked by hash, the fourth is the least.
 
-**Taking the likeliest token each time**, instead of the likeliest word, costs the filter a little more: it is right at 63% of all places, against 67% for its likeliest word and 75% for that of exact conditioning.
+**Taking the likeliest token each time**, instead of the likeliest word, makes the filter slightly less accurate: it is right at 63% of all places, against 67% for its likeliest word and 75% for that of exact conditioning.
 
 **Scoring a list** was checked on random models against a sum over every string, and on T5's recorded probabilities against the exact answer.
 
