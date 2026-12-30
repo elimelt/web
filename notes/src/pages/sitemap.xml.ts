@@ -1,12 +1,12 @@
-import { ORIGIN, corpus, newest } from "#site/corpus.ts";
+import { ORIGIN, hiddenFolder, listed, newest } from "#site/corpus.ts";
 import { folders, tags } from "#site/site.ts";
 
 // Each page's date is that of its content: a note's own, a listing's newest note.
 export const GET = () => {
-  const { notes } = corpus();
+  const notes = listed();
   const last = (list: typeof notes) => list.map(newest).sort().at(-1);
   const pages = new Map<string, string | undefined>();
-  for (const f of folders()) pages.set(`/${f}`, last(notes.filter((n) => n.slug.startsWith(f))));
+  for (const f of folders()) if (!hiddenFolder(f)) pages.set(`/${f}`, last(notes.filter((n) => n.slug.startsWith(f))));
   for (const n of notes) if (n.slug && !n.slug.endsWith("/")) pages.set(`/${n.slug}`, newest(n));
   pages.set("/", last(notes));
   pages.set("/tags/", last(notes));

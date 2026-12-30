@@ -28,6 +28,7 @@ const notes = defineCollection({
     aliases: z.array(text).default([]),
     authors: z.array(text).default([]),
     archive: z.boolean().default(false),
+    hidden: z.boolean().default(false),
     // An older note may list a source as plain text.
     sources: z.array(z.union([z.string(), z.object({ title: text, url: z.string().optional(), type: z.string().optional() })])).default([]),
   }),

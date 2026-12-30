@@ -1,6 +1,6 @@
 // What the site needs besides its pages: redirects from old addresses, each
 // note's source for "Copy as Markdown", and the search index.
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as pagefind from "pagefind";
 import { CONTENT, ORIGIN, corpus } from "../src/site/corpus.ts";
@@ -25,6 +25,8 @@ for (const n of notes) {
   mkdirSync(path.dirname(to), { recursive: true });
   copyFileSync(path.join(CONTENT, n.file), to);
 }
+const sources = notes.filter((n) => n.hidden).map((n) => `/static/markdown/${n.slug.replace(/\/$/, "/index")}.md\n  X-Robots-Tag: noindex\n`);
+if (sources.length) appendFileSync(path.join(out, "_headers"), `\n# Sources of hidden notes, written by scripts/after.mjs\n${sources.join("")}`);
 
 const { index } = await pagefind.createIndex({ excludeSelectors: ["pre.mermaid", ".katex-mathml", "script", "style", "[data-legacy]"] });
 const { page_count } = await index.addDirectory({ path: out, glob: "{*,algorithms/**/*,hardware/**/*,math/**/*,ml/**/*,papers/**/*,reference/**/*,software/**/*,solutions/**/*,systems/**/*,thoughts/**/*}.html" });
