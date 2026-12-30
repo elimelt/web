@@ -31,55 +31,56 @@ sources:
     type: experiment
 ---
 
-The host can read all of a guest's memory and registers from outside, which is called **virtual machine introspection**. What it reads is raw words of [ordinary process memory](/systems/operating-systems/virtualization/memory), so a monitor on the host has to reconstruct the guest kernel's data structures. If the guest's kernel is compromised, those structures can be false.
+**Virtual machine introspection** is the inspection of a running guest from the host, which can read all of its memory and registers. The guest's memory is [ordinary process memory](/systems/operating-systems/virtualization/memory) to the host, so a monitor there has to reconstruct the guest kernel's data structures from raw words.
 
-Malware in a guest can switch off a monitor that runs beside it. It can't reach one on the host unless it breaks out of the virtual machine, but it can change what that monitor reads. The records that are hardest to falsify are those the guest needs in order to run, such as the address of the page table in the CR3 register.
+Malware in a guest can switch off a monitor that runs in the same guest. It can't reach one on the host unless it breaks out of the virtual machine, but if it controls the guest's kernel, it can falsify the structures that the monitor reads. The records that are hardest to falsify are those the guest needs in order to run, such as the address of the page table in the CR3 register.
 
 <span id="what-the-host-reads"></span>
+<span id="reading-the-process-list-from-outside"></span>
 
-## Reading the process list from outside
+## Reading a guest's process list from the host
 
 Linux keeps [a record for each process](/systems/operating-systems/kernels-and-processes/processes), and each record holds the address of the next. This program follows the list from the host:
 
 <Listing id="tool" file="introspection-experiments/outside.py" lines="6-33" name="outside.py" />
 
-`word` returns eight bytes of the guest's physical memory. The walk also depends on three inputs, two of which the guest controls:
+`word` returns eight bytes of the guest's physical memory. The walk depends on three more inputs, two of which the guest controls:
 
-- <Try on="tool" do="29-31">The offsets</Try> give the position of the process number and name in a record. They come from the debug information of the guest's exact kernel build, so the guest can't change them, but they hold only for that build. The number is 1,040 bytes into the record in the kernel used here and 2,488 in Ubuntu's 6.8. Recent kernels [carry the offsets with them](/systems/operating-systems/ebpf/btf-and-core).
-- <Try on="tool" do="8-18">The page tables</Try> are the guest's own. Pointers in the kernel are virtual addresses, and the tool has to [walk the same tables](/systems/operating-systems/memory/paging) as the processor to translate them. The walk starts at CR3, which holds the address of the top table.
-- <Try on="tool" do="33">The links</Try> between records are whatever the guest's kernel last wrote there.
+- <Try on="tool" do="29-31">The offsets</Try> give the position of the process number and name in a record. They come from the debug information of the guest's kernel build, so the guest can't change them, but they hold only for that build. The process number is 1,040 bytes into the record in the kernel used here and 2,488 in Ubuntu's 6.8. Recent kernels [carry the offsets with them](/systems/operating-systems/ebpf/btf-and-core).
+- <Try on="tool" do="8-18">The page tables</Try> are the guest's own. Pointers in the kernel are virtual addresses, and the tool has to [walk the same tables](/systems/operating-systems/memory/paging) as the processor to translate them, starting at the top table, whose address is in CR3.
+- <Try on="tool" do="33">The links</Try> between records are in the guest's memory, where its kernel can write any value.
 
 On this guest the tool finds 46 processes, the same ones as `ps`. Supporting every kernel version is a mostly solved engineering problem, which Jain and others call the [weak semantic gap](https://donporter.github.io/pubs/sok14.pdf). The strong semantic gap is the problem that remains when an attacker controls the guest's kernel.
 
 <details>
 <summary>Finding the kernel's address at each boot</summary>
 
-The walk starts at `init_task`, whose address is in the build's symbol table. At each boot Linux adds [a random multiple of 2 MiB](/systems/security/memory-safety-mitigations#so-is-an-address) to all of those addresses. The tool finds this shift with the version banner, a known text:
+The walk starts at `init_task`, whose address is in the build's symbol table. At each boot Linux adds [a random multiple of 2 MiB](/systems/security/memory-safety-mitigations#so-is-an-address) to all of those addresses. The tool finds this shift with the kernel's version banner, whose text is known:
 
-1. Search physical memory for `Linux version 7.4.0`. There were three copies here, and only one at the right distance from a 2 MiB boundary.
+1. Search physical memory for `Linux version 7.4.0`. There were three copies here, only one of them at the right distance from a 2 MiB boundary.
 2. For each possible shift, translate the banner's shifted address through the page tables, until one arrives at that copy. This took 473 tries.
 3. Add the shift to `init_task`.
 
-Two details affect which tables the tool has to walk. Newer processors have five levels, as in the listing, and a bit in CR4 tells whether they are in use.
+Newer processors have five levels of tables, as in the listing, and a bit in CR4 shows whether they are in use.
 
-Where [page table isolation](/systems/security/speculative-execution#meltdown-and-page-table-isolation) is on, every process has two adjacent top tables, one of them with almost no kernel in it. The `~0x1000` [selects the other](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h#L154-L158). Where isolation is off, as on most recent processors, a process has [only one](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgalloc.h#L39-L44), at any page, and the `~0x1000` must be removed.
+Where [page table isolation](/systems/security/speculative-execution#meltdown-and-page-table-isolation) is on, every process has two adjacent top tables, one of which maps almost none of the kernel. The `~0x1000` [selects the other](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h#L154-L158). Where isolation is off, as on most recent processors, a process has [only one](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgalloc.h#L39-L44), at any page, and the `~0x1000` must be removed.
 
-An older version of the tool did the same with a memory dump of an Ubuntu 6.8 guest: 62 processes, with the shift found on the 147th try ([`vmi.py`](introspection-experiments/vmi.py), [`vmi.json`](introspection-experiments/vmi.json)).
+An older version of the tool found 62 processes in a memory dump of an Ubuntu 6.8 guest, with the shift on the 147th try ([`vmi.py`](introspection-experiments/vmi.py), [`vmi.json`](introspection-experiments/vmi.json)).
 
 </details>
 
 ## Hiding a process
 
-Code that controls the guest's kernel can write to any of its memory, including these records. Two changes hide a process, here number 52, from both the host's walk and the guest's own tools:
+Code that controls the guest's kernel can write to any of the guest's memory. Two changes to these records hide a process, here number 52, from both the host's walk and the guest's own tools:
 
-- <Try on="records" do="12300 111">Unlinking 52 from the task list</Try> hides it from the host, whose walk then goes from 51 back to the start. `ps` still lists it, because `ps` reads `/proc`, and the kernel makes that listing from [the pid table](https://github.com/torvalds/linux/blob/v7.4/fs/proc/base.c), which is indexed by process number.
+- <Try on="records" do="12300 111">Unlinking 52 from the task list</Try> hides it from the host, whose walk then goes from 51 back to the start. `ps` still lists it, because it reads `/proc`, which the kernel generates from [the pid table](https://github.com/torvalds/linux/blob/v7.4/fs/proc/base.c), an index by process number.
 - <Try on="records" do="12300 110">Emptying slot 52 of the pid table</Try> as well hides it from `ps` and `kill`.
 
-The figure shows the recorded words of the guest after both changes. <Try on="records" do="12340 111">Undoing them</Try> restores the original records.
+The figure shows the guest's records after both changes. <Try on="records" do="12340 111">Undoing them</Try> restores the original records.
 
 <Accounts id="records" />
 
-Both changes were made in the running guest, by the host in place of a hostile kernel.<Side>The list also has backward links, so unlinking took two writes and the whole change three.</Side> Process 52 prints a line every second, and it kept running:
+The host made both changes in the running guest, in place of a hostile kernel.<Side>The list also has backward links, so unlinking took two writes and the whole change three.</Side> Process 52, which prints a line every second, kept running:
 
 ```text
 ~ # ps
@@ -94,21 +95,21 @@ hidden pid 52 beat 11
 hidden pid 52 beat 12
 ```
 
-It still runs because the scheduler uses queues of its own to choose the next process. The task list serves code that visits every process, such as `kill -1` or the search for [a process to kill when memory runs out](https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c).
+It still runs because the scheduler chooses the next process from queues of its own. The task list is used by code that visits every process, such as `kill -1` or the search for [a process to kill when memory runs out](https://github.com/torvalds/linux/blob/v7.4/mm/oom_kill.c).
 
-Links can also be changed to add records of processes that never existed, or to form a loop. If <Try on="records" do="12342 111">52 links back to 50</Try>, the program above never finishes. A tool that reads an untrusted guest needs a limit on every loop.
+Changed links can also add records of processes that never existed, or form a loop. If <Try on="records" do="12342 111">52 links back to 50</Try>, the program above never finishes. A tool that reads an untrusted guest must limit every loop.
 
 <span id="the-register-that-has-to-be-right"></span>
 
 ## Detecting the hidden process through CR3
 
-The processor translates every address through CR3. To run 52, the kernel has to load 52's table, since any other would lead to another program's memory. In general, **a record can be false for as long as the guest can work without it being true.**
+The processor translates every address through CR3. To run 52, the kernel has to load 52's table, since any other would lead to another program's memory. In general, an attacker can falsify a record without breaking the guest only if the guest doesn't need its true value.
 
 The host sampled CR3 2,000 times after 52 had left the task list. In 658 samples it held a table that no process on the list owned, so an unlisted process was running.
 
-To identify the process, the host can use the pointer that Linux keeps, for each processor, to the record of the running process. Almost every system call uses it. The host paused the guest 600 times and read the pointer together with CR3. The unknown table was loaded in 213 of the pauses. In 186 of those the pointer led to a record saying `52 hidden`. In the other 27 the processor was idle, with the last table still loaded.
+To identify the process, the host can read the pointer that Linux keeps, for each processor, to the record of the running process. The host paused the guest 600 times and read this pointer together with CR3. The unknown table was loaded in 213 of the pauses. In 186 of those the pointer led to a record with the number 52 and the name `hidden`. In the other 27 the processor was idle, with the last table still loaded.
 
-Other records can be ranked by the same criterion:
+The table ranks records by what a false value breaks in the guest:
 
 | What the host reads | What in the guest uses it | Effect of a false value on the guest |
 | --- | --- | --- |
@@ -122,23 +123,23 @@ CR3 samples can show that a hidden process exists, but they can't show that none
 
 - A process that doesn't run while the host is sampling isn't seen.
 - A kernel thread has no table of its own, and code injected into a listed process runs on that process's table.
-- CR3 doesn't say whose table it holds. The host looks that up in the records of the listed processes, and a false record could claim 52's table for a process that never runs. The pointer to the running process would still lead to 52's own record, which isn't on the list.
+- CR3 doesn't identify the process that owns the table. The host looks that up in the records of the listed processes, and a false record could assign 52's table to a process that never runs. The pointer to the running process would still lead to 52's own record, which isn't on the list.
 
-An unknown table can also be harmless. A process that started after the list was read has one too, so the host should read both again in one pause before it raises an alarm.
+An unknown table can also belong to a process that started after the list was read, so the host should read both again in one pause before it raises an alarm.
 
-To avoid missing short runs, a hypervisor can make every write to CR3 stop the guest, as [Antfarm](https://www.usenix.org/legacy/event/usenix06/tech/full_papers/jones/jones_html/index.html) did in 2006 to track processes. It can also [remove write permission](/systems/operating-systems/virtualization/memory#when-the-host-acts-on-its-own) from the page that holds a record, so that each change to it exits. Each stop has [the cost of an exit](/systems/operating-systems/virtualization/cpu#from-a-rate-to-a-share).<Side>Upstream KVM has no interface for such tools as of Linux 7.4. On KVM they use QEMU's access to guest memory and its debugger port.</Side>
+To avoid missing short runs, a hypervisor can make every write to CR3 stop the guest, as [Antfarm](https://www.usenix.org/legacy/event/usenix06/tech/full_papers/jones/jones_html/index.html) did in 2006 to track processes. It can also [remove write permission](/systems/operating-systems/virtualization/memory#when-the-host-acts-on-its-own) from the page that holds a record, so that each change to it exits. Each time, the guest pays [the cost of an exit](/systems/operating-systems/virtualization/cpu#from-a-rate-to-a-share).<Side>Upstream KVM has no interface for such tools as of Linux 7.4. On KVM they use QEMU's access to guest memory and its debugger port.</Side>
 
 <span id="a-list-from-several-moments"></span>
 
 ## Inconsistent reads of a running guest
 
-Even if the guest isn't compromised, a walk can return a list that never existed, because the list changes while the host reads it. In this test, two shell loops each start a short program, wait for it to end and start the next, so at most two such programs exist at a time. The host's walk returned four: 80, 81, 82 and 83.
+Even if the guest isn't compromised, a walk can return a list that never existed, because the list changes while the host reads it. In this test, two shell loops each start a short program, wait for it to end and start the next. At most two such programs exist at a time, but the host's walk returned four: 80, 81, 82 and 83.
 
 <TornWalk />
 
-New processes join the list at its end, where the walk was heading. Each time it arrived, the programs it had just read were ending and new ones had been added behind them. Every word was correct when it was read, but the four processes were never on the list together.<Side>Counts taken from several machines have the same problem, and there it has [a solution that doesn't stop them](/systems/distributed-systems/foundations/consistent-global-state).</Side>
+New processes are added at the end of the list. Programs 80 and 81 ended soon after they were read, and 82 and 83 were added before the walk reached the end. Every word was correct when it was read, but the four processes were never on the list together.<Side>Counts taken from several machines have the same problem, and there it has [a solution that doesn't stop them](/systems/distributed-systems/foundations/consistent-global-state).</Side>
 
-This walk was slowed on purpose, to 50 ms per process. At full speed the error is rare, and with the guest paused it didn't occur:
+This walk was slowed to 50 ms per process. The error is rare at full speed, and it didn't occur with the guest paused:
 
 | How the host read | Impossible lists |
 | --- | ---: |
@@ -146,7 +147,7 @@ This walk was slowed on purpose, to 50 ms per process. At full speed the error i
 | running guest, full speed | 1 of 6,000 |
 | paused guest | 0 of 1,200 |
 
-An error in one walk of 6,000 is rare enough to be missed in testing and still cause a false alarm in production. Inside the guest, the kernel's own code takes a lock or makes writers wait before they free what it is reading. A reader on the host can do neither, but it can pause the whole guest. Here the pause, the walk and the restart took 1.4 ms together.
+An error this rare can be missed in testing and still cause false alarms in production. Inside the guest, the kernel's own code takes a lock or makes writers wait before they free what it is reading. A reader on the host can do neither, but it can pause the whole guest. Here the pause, the walk and the restart took 1.4 ms together.
 
 A single name can also be read inconsistently. It is 16 bytes and was read as two words, and one earlier walk returned `worker-s`, the first half of a new name and the second half of the old one. Another visited process 86 twice ([`live.json`](introspection-experiments/live.json)).
 
@@ -154,22 +155,22 @@ A single name can also be read inconsistently. It is 16 bytes and was read as tw
 
 ## Confidential virtual machines
 
-In a [confidential virtual machine](/systems/kubernetes/vms-and-sandboxes), such as AMD's SEV-SNP or Intel's TDX, memory is encrypted with a key that the host never has, and the host [can't read the registers either](https://github.com/torvalds/linux/blob/v7.4/Documentation/security/snp-tdx-threat-model.rst). The tool above can't start without CR3.
+In a [confidential virtual machine](/systems/kubernetes/vms-and-sandboxes), such as AMD's SEV-SNP or Intel's TDX, memory is encrypted with a key that the host never has, and the host [can't read the registers either](https://github.com/torvalds/linux/blob/v7.4/Documentation/security/snp-tdx-threat-model.rst). Without CR3, the tool above has no table to start from.
 
-The host still observes what it does for the guest: when it runs, which pages it requests, and what passes through the memory they share for network and disk. This shows activity, but not which process causes it. The exception is a guest whose owner allowed debugging at launch, whose memory the processor's firmware [decrypts at the host's request](https://github.com/torvalds/linux/blob/v7.4/Documentation/virt/kvm/x86/amd-memory-encryption.rst).
+The host still observes what it does for the guest: when it runs, which pages it requests, and what passes through the memory they share for network and disk. This shows activity, but not which process causes it. If the guest's owner allowed debugging at launch, the processor's firmware [decrypts its memory at the host's request](https://github.com/torvalds/linux/blob/v7.4/Documentation/virt/kvm/x86/amd-memory-encryption.rst).
 
-Monitoring a confidential guest therefore has to run inside it. There it [observes much more](/systems/security/runtime-monitoring), but an attacker who controls the kernel can switch it off.
+A confidential guest therefore has to be [monitored from inside](/systems/security/runtime-monitoring), where an attacker who controls its kernel can switch the monitor off.
 
 <details>
 <summary>How this was run</summary>
 
-The guest is Linux 7.4.0 with one processor, 256 MB of memory and page table isolation on, under QEMU without hardware virtualization. Its memory is a file that the host maps. The three programs work in short bursts, and only 52 prints.
+The guest is Linux 7.4.0 with one processor, 256 MB of memory and page table isolation on, under QEMU without hardware virtualization. Its memory is a file that the host maps. The programs `alpha`, `beta` and `hidden` work in short bursts, and only `hidden` prints.
 
 - [`hide.py`](introspection-experiments/hide.py) copies the records, makes the edits and samples CR3, 1,000 times in each of the three states. Four runs, each with a new boot, gave the same outcome: the unknown table was in 298 to 354 of every 1,000 samples. In three of them the process got number 52, and the first of those is used here ([`hide.json`](introspection-experiments/hide.json), [`words.json`](introspection-experiments/words.json)). In the guest `ps` lists itself too, one more than in the figure.
-- [`torn.py`](introspection-experiments/torn.py) does the walks. For the drawing, the guest was paused for an instant after each step to read the whole list ([`torn.json`](introspection-experiments/torn.json)).
+- [`torn.py`](introspection-experiments/torn.py) does the walks. For the figure, the guest was paused briefly after each step to read the whole list ([`torn.json`](introspection-experiments/torn.json)).
 - [`lab.py`](introspection-experiments/lab.py) boots the guest from [`lab.config`](introspection-experiments/lab.config), [`lab-init`](introspection-experiments/lab-init) and [`spin.c`](introspection-experiments/spin.c).
 
-Unlinking 52 and emptying its slot were done in a live guest. For every other state of the figure, the page reruns both readers on the copied words. No real rootkit was run. The names are cut to their first eight bytes.
+Unlinking 52 and emptying its slot were done in a live guest. For every other state of the figure, the page reruns both readers on the copied words. No rootkit was run. The names are cut to their first eight bytes.
 
 The older walks, 24 of them on an Ubuntu 6.8 guest, are from [`live.py`](introspection-experiments/live.py). Two of the 12 with the guest running were impossible, again only with 50 ms per process, and none of the 12 with it paused. Why 86 came up twice wasn't traced.
 

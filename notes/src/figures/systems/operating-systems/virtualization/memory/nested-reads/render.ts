@@ -19,8 +19,8 @@ export function detailHtml(k: number, i: number): string {
   const r = WALKS[k].reads[i];
   const { column } = place(i);
   const n = times(k, i);
-  const aim = r.who === "host" ? (column < 4 ? `finding the guest's level ${4 - column} entry` : "finding the page itself") : "one step of the guest's own walk";
-  const leads = r.who === "guest" ? (r.level > 1 ? "the guest's next table, by the guest's numbering" : "the page, by the guest's numbering") : r.level > 1 ? "the host's next table" : column < 4 ? "the page that holds the guest's entry" : "the page itself";
+  const aim = r.who === "host" ? (column < 4 ? `used to find the guest's level ${4 - column} entry` : "used to find the page itself") : "one step of the guest's walk";
+  const leads = r.who === "guest" ? (r.level > 1 ? "the guest-physical address of the guest's next table" : "the guest-physical address of the page") : r.level > 1 ? "the host's next table" : column < 4 ? "the page that holds the guest's entry" : "the page itself";
   return `Read ${i + 1}: the ${r.who}'s level ${r.level} entry, ${aim}. It holds <code>${hex(r.leads)}</code>, ${leads}. ${n > 1 ? `This address is read <b>${n} times</b> in the walk.` : "This address is read once."}`;
 }
 

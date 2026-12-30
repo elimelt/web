@@ -53,9 +53,9 @@ export function renderTold(report: Run, balloon: Run & { events: (string | numbe
   ], `With free page reporting, the process falls from ${report.levels.held} to ${report.levels.freed} MiB within a few seconds after the guest frees its memory, and rises again when the guest takes it.`);
   const b = plot(balloon, [
     { t: out + 1.2, mib: 470, html: "the host inflates the balloon", c: "host", w: 24 },
-    { t: back, mib: 122, html: "512 MiB refused", c: "guest", right: true, w: 24 },
+    { t: back, mib: 122, html: "512 MiB: ENOMEM", c: "guest", right: true, w: 24 },
     { t: back, mib: 290, html: "the host deflates it", c: "host", right: true, w: 24 },
-  ], `With a balloon, the process stays at ${balloon.levels.held} MiB until the host asks for memory, then falls to ${balloon.levels.freed} MiB. The guest's next request is refused until the host deflates the balloon.`);
+  ], `With a balloon, the process stays at ${balloon.levels.held} MiB until the host asks for memory, then falls to ${balloon.levels.freed} MiB. The guest's next request fails until the host deflates the balloon.`);
   return `<div class="lg-pair"><div><p class="lg-head">Free page reporting</p>${a}</div><div><p class="lg-head">A balloon</p>${b}</div></div>
 <p class="lg-key"><i class="lg-guest"></i> in use, by the guest's count <i class="lg-host"></i> held by its process on the host</p>`;
 }
