@@ -24,7 +24,7 @@ export function verdictHtml(r: Result): string {
     case "right":
       return `<b class="cc-good">Loaded, and right.</b> ${printed}. ${r.hole!.offset === COMPILED.offset ? `${code("utime")} is at the offset the program was compiled with.` : `libbpf found ${code("utime")} at byte ${count(r.hole!.offset)} and wrote that over the ${COMPILED.offset}.`}${r.hole!.right && r.window![1] - r.window![0] === r.hole!.size ? " It also wrote the field’s width." : ""}`;
     case "lucky":
-      return `<b class="cc-good">Loaded, and right only because the padding is zero.</b> ${printed}. ${code("utime")} has ${bits}, and the program read 8 bytes.`;
+      return `<b class="cc-good">Loaded, and right only because the extra bits are zero.</b> ${printed}. ${code("utime")} has ${bits}, and the program read 8 bytes.`;
     case "width":
       return `${bad} ${code("utime")} has ${bits}, but the program read 8 bytes${names.length ? `, including ${list(names)}` : ", past the end of the struct"}${names.length && past ? " and memory past the struct" : ""}.`;
     case "bits":
