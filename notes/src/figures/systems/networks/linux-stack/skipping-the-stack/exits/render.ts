@@ -22,7 +22,7 @@ export const EXIT_NAMES: Record<Exit, string> = {
   recvmmsg: "recvmmsg",
   recv_gro: "recv, merged",
 };
-const PACKET_NAMES: Record<Packets, string> = { plain: "whole", fragments: "in two fragments", badsum: "with a bad checksum" };
+const PACKET_NAMES: Record<Packets, string> = { plain: "whole", fragments: "in two fragments", badsum: "bad checksum" };
 
 const PATH: { station: Station; name: string; exits: Exit[] }[] = [
   { station: "card", name: "The driver has the frame", exits: ["xdp_drop", "xsk"] },
@@ -49,12 +49,12 @@ export function stateHtml(exit: Exit, packets: Packets, live = false): string {
   const width = (n: number, station: Station) => `${((n * each(station)) / N) * 100}%`;
   return PATH.map(({ station, name, exits }) => {
     const n = w.at[station];
-    const note = station === "whole" && w.waiting ? `<em>${w.waiting} second halves wait for a first</em>` : station === "udp" && w.damaged ? `<em>${w.damaged} thrown out</em>` : "";
+    const note = station === "whole" && w.waiting ? `<em class="se-note">${w.waiting} second halves wait for a first</em>` : station === "udp" && w.damaged ? `<em class="se-note">${w.damaged} thrown out</em>` : "";
     let below = station === "queue" ? 0 : n - (station === "udp" ? w.damaged : 0);
     const rows = exits.map((e) => {
       const on = e === exit;
       if (on) below = Math.max(0, below - w.left);
-      return `<li class="se-exit${on ? " se-on" : ""}"><span class="se-pipe" aria-hidden="true"><i style="width:${width(below, station)}"></i></span><div><span class="se-door"><button type="button" data-exit="${e}" aria-pressed="${on}"${live ? "" : " disabled"}>${EXIT_NAMES[e]}</button></span>${bar(e)}</div></li>`;
+      return `<li class="se-exit${on ? " se-on" : ""}"><span class="se-pipe" aria-hidden="true"><i style="width:${width(below, station)}"></i></span><div><span class="se-door"><button class="se-button" type="button" data-exit="${e}" aria-pressed="${on}"${live ? "" : " disabled"}>${EXIT_NAMES[e]}</button></span>${bar(e)}</div></li>`;
     });
     const unit = packets === "fragments" && inPieces(station) ? "halves" : glues(exit, packets) && station !== "card" ? "glued" : "";
     const pieces = unit && ` <span class="se-unit">${unit}</span>`;
@@ -82,8 +82,8 @@ export function verdict(exit: Exit, packets: Packets): string {
 }
 
 export function render(exit: Exit = "tc_drop", packets: Packets = "plain"): string {
-  const pick = (Object.keys(PACKET_NAMES) as Packets[]).map((p) => `<label><input type="radio" name="packets" value="${p}"${p === packets ? " checked" : ""} disabled> ${PACKET_NAMES[p]}</label>`).join("");
-  return `<fieldset class="se-pick"><legend>${N} packets</legend>${pick}</fieldset>
+  const pick = (Object.keys(PACKET_NAMES) as Packets[]).map((p) => `<label class="se-kind"><input class="se-radio" type="radio" name="packets" value="${p}"${p === packets ? " checked" : ""} disabled> ${PACKET_NAMES[p]}</label>`).join("");
+  return `<fieldset class="se-pick"><legend class="se-count">${N} packets</legend>${pick}</fieldset>
 <div class="se-head"><span>how many got here</span><span>CPU time per <b>whole</b> packet, ns: <span><i class="se-kernel"></i> kernel’s thread</span> <span><i class="se-program"></i> program and its calls</span></span></div>
 <ol class="se-path${packets === "plain" ? "" : " se-other"}" data-part="path">${stateHtml(exit, packets)}</ol>
 <p class="se-budget"><span class="se-what">time for one at 100 Gbit/s</span><span class="se-bar"><i style="width:${pct(BUDGET)}"></i></span><span class="se-ns">6.7</span></p>
