@@ -52,7 +52,7 @@ The figure shows the files that a node writes for a pod with two containers, and
 
 <PodFiles id="pod" />
 
-Without web's CPU limit, `cpu.max` reads `max` for web and for the whole pod.
+Without web's CPU limit, `cpu.max` reads `max 100000` for web and for the whole pod, which means no cap.
 
 <span id="what-each-line-becomes"></span>
 
@@ -64,9 +64,9 @@ A <Key c="blue">CPU request</Key> becomes `cpu.weight`. A <Key c="orange">CPU li
 
 If a container has a limit and no request, the API server sets the request to the limit. <Try on="pod" do="opening web.requests.cpu">Without its CPU request</Try>, web therefore gets a weight of 100 instead of 35, and the scheduler reserves 1050m for the pod instead of 300m.
 
-The pod's own cgroup gets the sum of its containers' values. A limit is summed only if every container has one. <Try on="pod" do="opening -logger.limits.cpu">Without logger's CPU limit</Try>, the pod has no cap either, and logger may use every CPU of the node. A <Try on="pod" do="shared pod.limits.cpu">pod-level limit</Try>, stable since v1.38, caps the two containers together.
+The pod's own files are computed from the summed requests and limits of its containers. A limit is summed only if every container has one. <Try on="pod" do="opening -logger.limits.cpu">Without logger's CPU limit</Try>, the pod has no cap either, and logger may use every CPU of the node. A <Try on="pod" do="shared pod.limits.cpu">pod-level limit</Try>, stable since v1.38, caps the two containers together.
 
-The kubelet and runc convert an older unit, <Try on="code" do="2-3">shares</Try>, to a weight with different formulas.<Side>The kubelet's linear formula gives a 1-CPU pod the weight 39, and runc's curve gives 100, the kernel's default. Weights are compared only between siblings, so pods still share in proportion to their requests.</Side>
+The kubelet and runc convert an older unit, <Try on="code" do="2-3">shares</Try>, to a weight with different formulas.<Side>The kubelet's linear formula gives a 1-CPU pod the weight 39, and runc's curve gives 100, the kernel's default. Weights are compared only between siblings, so pods still share in proportion to their requests. All pods together, however, compete with the system's services, and on a 4-CPU node they do so with a weight of 157, where runc's curve would give 303.</Side>
 
 <Listing id="code" file="resources-and-cgroups-experiments/convert.ts" name="convert.ts, tested against the kubelet's and runc's own functions" />
 
@@ -119,9 +119,9 @@ nr_throttled 71
 throttled_usec 9402341
 ```
 
-`throttled_usec` sums the waiting time on all four CPUs. The numbers are from the 90 bursts in the figure, which ran outside Kubernetes.
+The quota ran out in 71 of 234 periods, and `throttled_usec` sums the waiting time on all four CPUs. The numbers are from the 90 bursts in the figure, which ran outside Kubernetes.
 
-Throttling is common with thread pools, because many runtimes start one thread per CPU of the node. Each CPU [takes quota in slices of 5 ms](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/fair.c#L131). With a limit of 1 on a 64-CPU node, the first 20 busy threads take the entire quota and the other 44 wait for the refill. Go sizes its pool from the limit [since version 1.25](https://pkg.go.dev/runtime#GOMAXPROCS).
+Throttling is common with thread pools, because many runtimes start one thread per CPU of the node. Each CPU [takes quota in slices of 5 ms](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/fair.c#L131). With a limit of 1 on a 64-CPU node, the first 20 busy threads take the entire quota and the other 44 wait for the refill. Go sizes its pool from the limit [since version 1.25](https://pkg.go.dev/runtime#GOMAXPROCS), but to no fewer than two threads.
 
 <span id="room-to-burst"></span>
 
@@ -148,7 +148,7 @@ A server with 8 worker threads received requests of 5 ms of CPU each at random t
 | a limit, 10 ms period | 11.1 ms | 34.6 ms |
 | only two CPUs to run on, no limit | 18.8 ms | 42.1 ms |
 
-The last row corresponds to the static CPU manager policy, which gives a Guaranteed container that requests whole CPUs exclusive CPUs and no quota. It had the longest tail, because the other configurations can briefly use four CPUs, and [fewer servers have a longer tail](/systems/scheduling/0-foundations/queueing-models-and-tail-latency) at the same load. The benefit of exclusive CPUs, [undisturbed caches and local memory](/systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality), was not measured.
+The last row corresponds to the static CPU manager policy, under which a Guaranteed container that requests a whole number of CPUs gets CPUs of its own and no quota. This row has the longest tail, because the other configurations can briefly use four CPUs, and [fewer servers have a longer tail](/systems/scheduling/0-foundations/queueing-models-and-tail-latency) at the same load. The benefit of exclusive CPUs, [undisturbed caches and local memory](/systems/scheduling/2-parallel-and-multiprocessor/numa-aware-scheduling-and-locality), was not measured.
 
 </details>
 
@@ -158,7 +158,7 @@ The last row corresponds to the static CPU manager policy, which gives a Guarant
 
 When a container reaches `memory.max`, the kernel first [reclaims pages that it can read from disk again](/systems/operating-systems/memory/reclaim). If that isn't enough, its [out-of-memory (OOM) killer](/systems/operating-systems/memory/limits-and-oom) kills every process in the container. The kubelet then restarts the container if the pod's restart policy allows it.
 
-Memory limits above the requests overcommit the node: its pods may together use more than it has.
+Memory limits above the requests can overcommit the node: its pods may together try to use more than it has.
 
 <span id="two-judges-two-verdicts"></span>
 
