@@ -87,13 +87,10 @@ export function rowsHtml(v2: Field[]): string {
     .join("");
 }
 
-export function tallyHtml(fooled: Set<string>): string {
-  const names = READERS.filter((r) => fooled.has(r.id)).map((r) => r.label);
-  return `Found so far: ${fooled.size} of 4 readers that go wrong without an error${names.length ? ` (${names.join("; ")})` : ""}.`;
-}
-
-export function fooledBy(v2: Field[]): ReaderId[] {
-  return READERS.filter((r) => (["newReadsOld", "oldReadsNew"] as const).some((way) => verdict(v2, { reader: r.id, way }).state === "wrong")).map((r) => r.id);
+/** Which readers return a wrong value with this schema, in either direction. */
+export function tallyHtml(v2: Field[]): string {
+  const names = READERS.filter((r) => (["newReadsOld", "oldReadsNew"] as const).some((way) => verdict(v2, { reader: r.id, way }).state === "wrong")).map((r) => r.label);
+  return `With this schema, ${names.length} of 4 readers ${names.length === 1 ? "returns" : "return"} a wrong value without an error${names.length ? ` (${names.join("; ")})` : ""}.`;
 }
 
 export const OPENING: Pick = { reader: "alone", way: "newReadsOld" };
@@ -105,7 +102,7 @@ export function render(): string {
     `<div class="ev-new"><p class="ev-title">New schema</p><ol data-part="rows">${rowsHtml(v2)}</ol>` +
     `<p class="ev-actions"><button type="button" name="add" disabled>Add a field</button> <button type="button" name="same" disabled>Copy the old schema</button></p></div></div>` +
     `<table class="ev-grid"><thead><tr><td></td><th scope="col">New program, old record</th><th scope="col">Old program, new record</th></tr></thead><tbody data-part="grid">${gridHtml(v2, OPENING)}</tbody></table>` +
-    `<p class="ev-tally" data-part="tally" role="status">${tallyHtml(new Set(fooledBy(v2)))}</p>` +
+    `<p class="ev-tally" data-part="tally" role="status">${tallyHtml(v2)}</p>` +
     `<div class="ev-bytes" data-part="bytes">${bytesHtml(v2, OPENING)}</div>`
   );
 }
