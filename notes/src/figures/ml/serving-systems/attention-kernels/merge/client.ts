@@ -1,5 +1,5 @@
 // Browser side of the cutting figure: drag a cut or move it with the arrow
-// keys, add and remove cuts, or deal the keys out in turn.
+// keys, add and remove cuts, or assign the keys to the pieces in turn.
 
 import { define, eachFrame, enable, part } from "#lib/figure.ts";
 import { addCut, moveCut, run } from "./model.ts";

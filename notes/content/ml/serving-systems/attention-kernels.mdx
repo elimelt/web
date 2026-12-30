@@ -12,7 +12,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: A piece of an attention sum can be merged exactly with any other if it brings one extra number, the logarithm of its total weight. FlashAttention, Flash-Decoding, Hydragen and ring attention each use that to cut the keys in a different place, and no cut lowers the number of bytes a single query has to read.
+description: How attention computed over separate pieces of the keys is merged exactly, how FlashAttention, Flash-Decoding, Hydragen and ring attention divide the keys, and why memory bandwidth limits attention during decoding unless several queries share each key.
 sources:
   - title: "Milakov and Gimelshein (2018), Online normalizer calculation for softmax"
     url: https://arxiv.org/abs/1805.02867
@@ -52,113 +52,136 @@ sources:
     type: dataset
 ---
 
-One class averaged 60 and another 80. The average over both is 70 only if the classes are the same size. Attention is a weighted average too, and a fast attention kernel, the program that computes it on a GPU, works in pieces without losing the sizes.
+Attention over many keys can be computed in pieces and merged exactly, provided that each piece also returns the logarithm of its softmax denominator. FlashAttention, Flash-Decoding, Hydragen and ring attention all use this merge, and divide the keys to address different hardware limits.
 
-## The missing number
+No division reduces the number of bytes that a single query has to read. While a model generates text, those reads determine how long attention takes.
 
-For each query, [attention](/ml/serving-systems/transformers#self-attention) gives every key $j$ a score $s_j$, turns the scores into weights, and averages the values $v_j$ by those weights:
+<span id="the-missing-number"></span>
+
+## Merging partial attention outputs
+
+For each query, [attention](/ml/serving-systems/transformers#self-attention) gives every key $j$ a score $s_j$ and averages the values $v_j$ with weights proportional to $e^{s_j}$:
 
 $$
 \text{output} = \frac{\sum_j e^{s_j}\, v_j}{\sum_j e^{s_j}}
 $$
 
-Suppose two GPUs hold half of the keys each. Each can evaluate this and get a correct average over its own half. What the average no longer shows is how much that half should count: that was its total weight, the denominator, and the division removed it.
-
-So each piece should send its output together with its total weight. The outputs, weighted by the totals, then average to the output over all the keys:
+If two GPUs each compute the average over half of the keys, combining the averages also requires each half's total weight, the denominator, which the division removes. Each piece therefore returns its output and its total. The average of the outputs, weighted by the totals, equals the output over all the keys:<Side>[Milakov and Gimelshein](https://arxiv.org/abs/1805.02867) (2018) did this for the denominator alone and called it online softmax. [FlashInfer](https://arxiv.org/abs/2501.01005), a library of attention kernels, calls the pair an attention state.</Side>
 
 <Listing id="code" file="attention-kernels/merge.py" name="merge.py, tested on the recorded row below" />
 
-The total travels as a logarithm because $e^{s}$ itself can be too large to store: it overflows a 32-bit float for a score above 88.7, and a 16-bit one above 11.1. For the same reason, <Try on="code" do="4-5">`part` subtracts the largest score</Try> before it exponentiates, so that no weight is above 1. The output stays the same, since numerator and denominator shrink by the same factor, and <Try on="code" do="8">line 8</Try> adds the largest score back to the logarithm of the total.<Side>Any number near the maximum would do as well, since it cancels out.</Side>
+The total is stored as a logarithm because $e^{s}$ overflows a 32-bit float for a score above 88.7, and a 16-bit float above 11.1. For the same reason, <Try on="code" do="4-5">`part` subtracts the largest score</Try> before it exponentiates, which keeps every weight at 1 or below. The output doesn't change, since numerator and denominator shrink by the same factor. <Try on="code" do="8">Line 8</Try> adds the largest score back to the logarithm of the total.
 
-## Cut anywhere
+<span id="cut-anywhere"></span>
 
-Below is one query of a real model, T5, scoring 256 keys. The output is a vector of 64 numbers. Move the cuts and try to make the plain mean of the pieces come out right.
+## Any partition of the keys
+
+A piece's output times its total is the sum $\sum e^{s_j} v_j$ over that piece. Merging adds these sums and the totals, so neither the order nor the choice of pieces affects the result.
+
+The figure shows one query of the T5 model scoring 256 keys, with an output of 64 numbers. For four equal pieces, the merged output is exact to 14 digits or more, and the plain mean of the four outputs is off by 141%. The pieces need not be contiguous: the merged output is just as close when <Try on="cuts" do="dealt">every fourth key goes to the same piece</Try>.
 
 <AttnCuts id="cuts" />
 
-With this row it can't. The first bar is only 4.7 points higher than the next highest, but its weight is 108 times as large, and this one key holds 75% of the total. In a plain mean no piece counts for more than half. The closest you can get with one cut is 54% off, by <Try on="cuts" do="1">cutting right after that key</Try>.
+The plain mean fails because one key holds 75% of the total weight, and no piece counts for more than half in a mean. This key scores only 4.7 points above the next highest, but its weight is 108 times as large. The smallest error with a single cut is 54%, <Try on="cuts" do="1">with the cut right after that key</Try>.
 
-The merge is right wherever the cuts are. A piece needn't even be a run of neighbors: <Try on="cuts" do="dealt">deal the keys out like cards</Try>, and it still agrees to 14 digits or more. That is because an output times its total is the plain sum $\sum e^{s_j} v_j$ over the piece. Merging adds the sums and adds the totals, in any order and as often as needed.<Side>[Milakov and Gimelshein](https://arxiv.org/abs/1805.02867) (2018) did this for the denominator alone and called it online softmax. [FlashInfer](https://arxiv.org/abs/2501.01005), a library of attention kernels, calls the pair an attention state.</Side>
+Merging doesn't reduce accuracy if the totals are kept in 32 bits. With only weights and values in 16 bits, 16 pieces came as close to the exact answer as one. On the row above, rounding the totals too made the error [nine times larger](#accuracy-in-16-bit-arithmetic).
 
-It costs no accuracy either, as long as the totals are kept in 32 bits. With weights and values in 16 bits, 16 pieces came as close to the exact answer as one. On the row above, rounding the totals as well made that error [nine times larger](#accuracy-in-16-bit-arithmetic).
+<span id="four-places-to-cut"></span>
 
-## Four places to cut
+## How kernels divide the keys
 
-A kernel can therefore put its cuts wherever the hardware wants them. An H100 GPU has 132 [multiprocessors](/ml/gpu-programming/gpu-basics) (SMs), each with a couple of hundred kilobytes of its own fast memory. The keys, the values and the model are in high-bandwidth memory (HBM), which all the SMs share and often wait for.
+An H100 GPU has 132 [multiprocessors](/ml/gpu-programming/gpu-basics) (SMs), each with a couple of hundred kilobytes of fast memory of its own. The keys, values and model weights are in high-bandwidth memory (HBM), which all the SMs share and often wait for.
 
 <a id="flashattention-tiling-for-hbm-traffic"></a>
+<span id="flashattention-tiles-that-fit-on-the-chip"></span>
 
-### FlashAttention: tiles that fit on the chip
+### FlashAttention: tiles in on-chip memory
+
+Computed step by step, attention over $N$ tokens writes $N^2$ scores to HBM, reads them back to compute the weights, writes those, and reads them again for the average.
+
+[FlashAttention](https://arxiv.org/abs/2205.14135) divides queries and keys into blocks, so that the scores between two blocks fit in an SM's own memory. It computes them there, merges the result into the output so far, and writes no scores or weights to HBM.
 
 <AttnCutAt at="tiles" />
 
-Done step by step, attention over $N$ tokens writes $N^2$ scores to HBM, reads them back to make the weights, writes those, and reads them again for the average. All of that traffic is for $N$ averages.
+In one training pass through the attention of GPT-2 medium, traffic fell from 40.3 GB to 4.4 GB, and the time on an A100 from 41.7 ms to 7.3 ms.
 
-[FlashAttention](https://arxiv.org/abs/2205.14135) cuts queries and keys into blocks, so that the scores between two blocks fit in an SM's own memory. It computes those scores, merges the result into the output so far, and forgets them. No score or weight is ever written to HBM. In one training pass through the attention of GPT-2 medium, that cut the traffic from 40.3 GB to 4.4, and the time on an A100 from 41.7 ms to 7.3.
+<span id="flash-decoding-a-piece-for-every-sm"></span>
 
-### Flash-Decoding: a piece for every SM
+### Flash-Decoding: one piece per SM
+
+During decoding, each request adds one new query per step. [FlashAttention-2](https://arxiv.org/abs/2307.08691) divides its work by request, attention head and block of queries. A single request to a model with 32 heads makes 32 jobs, which leaves 100 SMs of an H100 idle.
+
+[Flash-Decoding](https://crfm.stanford.edu/2023/10/12/flashdecoding.html) also divides the keys, one piece per SM, and merges the outputs in a second small kernel.
 
 <AttnCutAt at="blocks" />
 
-When a model writes, each request asks one new query per step. The model runs many small attentions side by side, called heads, and [FlashAttention-2](https://arxiv.org/abs/2307.08691) divides its work by request, by head and by block of queries. A lone request to a model with 32 heads therefore makes 32 jobs. That leaves 100 SMs of an H100 idle.
+With very long prompts, its authors measured up to 8 times the decoding speed of older kernels, including FlashAttention-2. With many requests in the batch the SMs are already busy, and dividing the keys only adds traffic for the partial outputs and a second kernel launch.
 
-[Flash-Decoding](https://crfm.stanford.edu/2023/10/12/flashdecoding.html) cuts the row too, and gives every piece to a different SM. A second small kernel merges what they return. With very long prompts, its authors measured up to 8 times the decoding speed of older kernels, FlashAttention-2 among them.
+<span id="hydragen-where-the-prompts-part-ways"></span>
 
-With many requests at once the SMs are busy already. Cutting further then only adds outputs to write and read back, and a second kernel to launch.
+### Hydragen: a shared prefix read once
 
-### Hydragen: where the prompts part ways
+If 32 requests begin with the same system prompt, [prefix caching](/ml/serving-systems/prefix-caching) avoids computing its keys and values again, but at every step each of the 32 queries still reads the shared copy separately.
+
+[Hydragen](https://arxiv.org/abs/2402.05099) divides each row where the shared prefix ends. One matrix product applies all 32 queries to the shared keys, which are read once. Each request's own keys are processed separately.
 
 <AttnCutAt at="prompt" />
 
-If 32 requests begin with the same system prompt, [prefix caching](/ml/serving-systems/prefix-caching) saves computing its keys and values again. It doesn't save reading them: at every step, each of the 32 queries still goes through the shared copy by itself.
+With 1,024 requests, going from 1K to 16K shared tokens lowered Hydragen's throughput by less than 15%. The baselines, including vLLM with prefix caching, lost over 90%.
 
-[Hydragen](https://arxiv.org/abs/2402.05099) cuts each row at the point where the shared part ends. All 32 queries then go over the shared keys together, in one matrix product that reads them once. Each request's own keys are done separately and merged in. A longer shared prompt therefore costs little. With 1,024 requests, going from 1K to 16K shared tokens lowered Hydragen's throughput by less than 15%. The baselines, vLLM with prefix caching among them, lost over 90%.
+<span id="ring-attention-a-piece-per-gpu"></span>
 
-### Ring attention: a piece per GPU
+### Ring attention: one piece per GPU
+
+[Ring attention](https://arxiv.org/abs/2310.01889) spreads a sequence that is too long for one GPU over several. Each GPU keeps its queries, attends to the keys and values that arrive from its neighbor, and merges the result.
 
 <AttnCutAt at="gpus" />
 
-A sequence too long for one GPU can be spread over several. In [ring attention](https://arxiv.org/abs/2310.01889) each GPU keeps its queries, while the keys and values travel from GPU to GPU. It attends to whichever piece has just arrived, and merges. After a full round every query has seen every key, and no GPU ever held more than a small share of them. [[ml/training-systems/distributed/context-parallelism|Context parallelism]] shows how to divide the sequence so that no GPU has to wait.
+After a full round, every query has attended to every key, and no GPU has held more than a small share of them. [[ml/training-systems/distributed/context-parallelism|Context parallelism]] shows how to divide the sequence so that no GPU has to wait.
 
-## When every piece waits for memory
+<span id="when-every-piece-waits-for-memory"></span>
 
-With Flash-Decoding every SM has work, but now all of them wait for HBM. Count what one query head does with one key. If key and value are $d$ numbers each, the score takes $2d$ operations, a multiplication and an addition per number, and adding the weighted value takes another $2d$. In 16-bit numbers, the two occupy $4d$ bytes.
+## Memory bandwidth limits decoding
 
-That is one operation per byte, and an H100 could do 295 in the time it takes to read one. The bytes therefore set the time, and only a cut like Hydragen's, which lets several queries share one reading, makes them fewer.<Side>989 TFLOP/s of 16-bit matrix products over 3.35 TB/s of HBM. [[ml/serving-systems/performance-modeling|Performance modeling]] derives such floors for whole models.</Side>
+Once every SM has work, all of them wait for HBM. For one query head and one key, with $d$ numbers each in the key and the value, the score takes $2d$ operations, a multiplication and an addition per number. Adding the weighted value takes another $2d$. In 16 bits, key and value occupy $4d$ bytes.
 
-The usual answer on a GPU is [[ml/serving-systems/batching|a bigger batch]]. Here is what that does for Llama 3 8B, when every request has 8,192 tokens of shared prompt and 1,024 of its own.<Side>Computed from the model's sizes, as if every read went to HBM. An H100's [50 MB cache](/hardware/gpu-architecture) may catch some of the repeated reads of the shared prompt.</Side>
+That is one operation per byte, and an H100 can do 295 in the time it takes to read one, so the number of bytes determines the time. Of the four methods, only Hydragen reduces these reads, by letting several queries share one.<Side>989 TFLOP/s of 16-bit matrix products over 3.35 TB/s of HBM. [[ml/serving-systems/performance-modeling|Performance modeling]] derives such floors for whole models.</Side>
+
+[[ml/serving-systems/batching|A larger batch]] reduces only the reads of the model's weights, as the figure shows for Llama 3 8B, with 8,192 tokens of shared prompt and 1,024 of its own in every request.<Side>Computed from the model's sizes, as if every read went to HBM. An H100's [50 MB cache](/hardware/gpu-architecture) may serve some of the repeated reads of the shared prompt.</Side>
 
 <AttnBytes id="bytes" />
 
-The model's weights are read once per step for the whole batch, so each request's part of them shrinks. The keys and values (K,V) don't shrink, because every request goes through all of its keys, shared or not. With 128 requests, <Try on="bytes" do="once">reading the shared prompt once</Try> takes the 1.33 GB down to 0.26.
+The weights are read once per step for the whole batch, but every request reads all of its keys and values (K,V), shared or not. With 128 requests, <Try on="bytes" do="once">reading the shared prompt once</Try> lowers the total from 1.33 GB to 0.26 GB.
 
-## Reading each byte more often
+<span id="reading-each-byte-more-often"></span>
 
-Hydragen gains because many queries use each byte while it is on the chip. Models can be built for the same effect, by having [[ml/serving-systems/memory-management#KV cache sizing|several query heads share one head of keys and values]].
+## Heads that share keys and values
 
-| Who shares the keys and values | Operations per byte read |
+A model can also be designed so that [[ml/serving-systems/memory-management#KV cache sizing|several query heads share one head of keys and values]], which raises the operations per byte read.
+
+| Queries that share the keys and values | Operations per byte read |
 | --- | ---: |
-| nobody (Llama 2 7B) | 1 |
+| 1 query head (Llama 2 7B) | 1 |
 | 4 query heads (Llama 3 8B) | 4 |
 | 8 query heads (Llama 3 70B) | 8 |
 | 4 query heads of 32 requests, on their shared prompt | 128 |
 | all 128 query heads (DeepSeek-V2) | 242 |
 | the same, spread over 8 GPUs | 30 |
 
-These counts assume that the kernel loads a key once for all the heads that share it. One that loads it again for each head is back at 1 operation per byte.
+These counts assume that the kernel loads a key once for all the heads that share it, instead of once per head.
 
-DeepSeek-V2 gets to 242 with [multi-head latent attention](https://arxiv.org/abs/2405.04434). In each layer it keeps 576 numbers per token in place of keys and values, and all 128 heads read the same 576.<Side>Of these, 64 carry the position and are used only for the score. A head therefore spends 2 × 576 operations on the score and 2 × 512 on the average. For 128 heads that is 278,528 operations on 1,152 bytes.</Side> At 55% of its peak, a more realistic pace, an H100 has only 162 operations per byte to give, so this attention no longer waits for memory.
+DeepSeek-V2 reaches 242 with [multi-head latent attention](https://arxiv.org/abs/2405.04434). In each layer it keeps 576 numbers per token in place of keys and values, and all 128 heads read the same 576.<Side>Of these, 64 carry the position and are used only for the score. A head therefore performs 2 × 576 operations for the score and 2 × 512 for the average. For 128 heads that is 278,528 operations on 1,152 bytes.</Side> At 55% of its peak, a more realistic rate, an H100 performs 162 operations in the time it takes to read one byte, so memory bandwidth no longer limits this attention.
 
-Splitting those heads over 8 GPUs undoes most of it, because every head needs all 576 numbers, and each GPU then reads them for only 16 heads. In ordinary attention, where each head has keys of its own, the same split loses nothing.
+Over 8 GPUs the ratio falls to 30, because every head needs all 576 numbers and each GPU reads them for only 16 heads. For heads with keys of their own, the split doesn't change the ratio.
 
 <details>
-<summary>What FlashAttention-3 and 4 changed</summary>
+<summary>Exponentials in FlashAttention-3 and 4</summary>
 
-In training and in reading prompts, many queries use each key, so matrix products should be the limit. But every score also needs an exponential. For heads of 128 numbers, one query and one key take 512 operations of matrix product and one exponential. An H100 does 989 trillion of those operations per second and only 3.9 trillion exponentials, so the one exponential takes half as long as all 512 operations.
+In training and in reading prompts, many queries use each key, so arithmetic limits the speed instead of memory. Every score also needs an exponential. For heads of 128 numbers, one query and one key take 512 operations of matrix product and one exponential. An H100 does 989 trillion of those operations per second and only 3.9 trillion exponentials, so one exponential takes half as long as the 512 operations.
 
-Done in turn, the two hold a kernel to two thirds of the H100's peak. <span class="whole">[FlashAttention-3](https://arxiv.org/abs/2407.08608)</span> overlaps them: while one group of threads takes its exponentials, another has its products computed. It reaches 740 TFLOP/s, 75% of peak.
+Running the two in turn limits a kernel to two thirds of the H100's peak. <span class="whole">[FlashAttention-3](https://arxiv.org/abs/2407.08608)</span> overlaps them: while one group of threads computes its exponentials, the matrix products of another are computed. It reaches 740 TFLOP/s, 75% of peak.
 
-The next GPU, the B200, doubled the matrix units and not the exponential ones, so one exponential now takes as long as the 512 operations. [FlashAttention-4](https://arxiv.org/abs/2603.05451) therefore computes 10 to 25% of the exponentials as polynomials on the ordinary arithmetic units, and reaches 1,613 TFLOP/s, 71% of peak. The later B300 has twice the exponential units, which brings back the H100's ratio.
+The next GPU, the B200, doubled the matrix units but not the exponential ones, so one exponential takes as long as the 512 operations. [FlashAttention-4](https://arxiv.org/abs/2603.05451) therefore computes 10 to 25% of the exponentials as polynomials on the ordinary arithmetic units, and reaches 1,613 TFLOP/s, 71% of peak. The later B300 has twice the exponential units, which restores the H100's ratio.
 
 </details>
 
@@ -173,28 +196,28 @@ Attention was computed for 1,152 recorded rows of 512 keys: in one go, in tiles 
 | FP16 | <span class="whole">1.6e-4</span> | <span class="whole">1.4e-4</span> | <span class="whole">1.4e-4</span> | <span class="whole">1.3e-4</span> |
 | BF16 | <span class="whole">1.3e-3</span> | <span class="whole">1.1e-3</span> | <span class="whole">1.1e-3</span> | <span class="whole">1.0e-3</span> |
 
-The format decides the error, and the number of pieces doesn't. That holds for the largest errors too.
+The format determines the error, and the number of pieces doesn't. The same holds for the largest errors.
 
-The totals need their 32 bits. For the row in the figure, in 16 random pieces with outputs rounded to BF16, the median error was 0.0015, and 0.014 with the logarithms of the totals in BF16 too. Between 16 and 32, BF16 only has steps of 0.125, and half a step changes a piece's weight by 6%.
+For the row in the figure, in 16 random pieces with outputs rounded to BF16, the median error was 0.0015. With the logarithms of the totals in BF16 too, it was 0.014. Between 16 and 32, BF16 only has steps of 0.125, and half a step changes a piece's weight by 6%.
 
 </details>
 
 <details>
-<summary>When an engine cuts the row</summary>
+<summary>When vLLM divides the keys</summary>
 
-vLLM 0.6.0 [decided it with one line](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/attention/ops/paged_attn.py#L126). It cuts every row into pieces of 512 keys and merges, except in two cases: every request fits in one piece, or there are more than 512 rows (requests times heads), which are enough parallel work by themselves. A request of more than 8,192 tokens is always cut, because the one-pass kernel would run short of shared memory.
+vLLM 0.6.0 [decides in one line](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/attention/ops/paged_attn.py#L126). It cuts every row into pieces of 512 keys and merges, except in two cases: every request fits in one piece, or there are more than 512 rows (requests times heads), which are enough parallel work by themselves. If a request has more than 8,192 tokens, the rows are always cut, because the one-pass kernel would run short of shared memory.
 
 </details>
 
 <details>
 <summary>How the T5 rows were recorded</summary>
 
-The model is the released [T5 v1.1 base, LM-adapted](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md), 12 decoder layers of 12 heads. It read eight Go blog posts in December 2026, 64 tokens in the encoder and 512 in the decoder, and all 589,824 rows of decoder self-attention were recorded. The figure shows layer 12, head 7, at position 256.
+The model is the released [T5 v1.1 base, LM-adapted](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md), with 12 decoder layers of 12 heads. It read eight Go blog posts in December 2026, 64 tokens in the encoder and 512 in the decoder, and all 589,824 rows of decoder self-attention were recorded. The figure shows layer 12, head 7, at position 256.
 
 In 15% of the rows some score is above 11.1, where an FP16 exponential would overflow without the subtraction.
 
-A kernel that goes tile by tile subtracts the largest score so far, and has to rescale what it has collected when a later tile raises it. With tiles of 64 keys, 15% of the later tiles did. FlashAttention-4 rescales only when weights would exceed 256, which happened in 2%. It saves less than these shares suggest, because it rescales 32 rows together whenever one of them needs it.
+A kernel that goes tile by tile subtracts the largest score so far, and has to rescale its accumulated sums when a later tile raises it. With tiles of 64 keys, 15% of the later tiles did. FlashAttention-4 rescales only when weights would exceed 256, which happened in 2%. The actual saving is smaller, because it rescales 32 rows together whenever one of them needs it.
 
-[`measure.py`](attention-kernels/measure.py) runs the model and writes [`results.json`](attention-kernels/results.json) and the rows in [`figure.json`](attention-kernels/figure.json). It needs the checkpoint and wasn't rerun for this version of the page. [`check_merge.py`](attention-kernels/check_merge.py) needs only the recorded rows: it tests the listing, rounds the totals, and works out the numbers for DeepSeek-V2 and Llama 3 8B. No GPU was used for anything measured here. GPU speeds are the cited authors' own.
+[`measure.py`](attention-kernels/measure.py) runs the model and writes [`results.json`](attention-kernels/results.json) and the rows in [`figure.json`](attention-kernels/figure.json). It needs the checkpoint and wasn't rerun after the first recording. [`check_merge.py`](attention-kernels/check_merge.py) needs only the recorded rows: it tests the listing, rounds the totals, and computes the numbers for DeepSeek-V2 and Llama 3 8B. No GPU was used for anything measured here. GPU speeds are the cited authors' own.
 
 </details>
