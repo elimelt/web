@@ -10,6 +10,8 @@ for cut in rows[0]["cuts"]:
         n = sum(w for w, _ in c)
         out["cuts"].setdefault(cut, {})[way] = {"clips": len(c), "ran_on": sum(x["hyp"] > 2 * w for w, x in c), "wer": round(100 * sum(x["errors"] for _, x in c) / n, 1),
                                                 "tokens": round(sum(x["wrote"] for _, x in c) / len(c), 1)}
+    kept = [(r["words"], r["cuts"][cut]["greedy"]) for r in rows if "retry" in r["cuts"][cut]]
+    out["cuts"][cut]["retry"]["ran_on_without"] = sum(x["hyp"] > 2 * w for w, x in kept)
 json.dump(out, open(sys.argv[1], "w"), indent=1)
 for k, v in out["cuts"].items():
     print(k, v)

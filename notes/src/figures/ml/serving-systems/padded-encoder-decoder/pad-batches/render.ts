@@ -11,8 +11,8 @@ function lane(clip: number, length: number, held: number | null): string {
   const n = sound(s);
   const k = kept(s);
   const refill = length > k ? `<i class="pb-refill" style="left:${pct(k)};width:${pct(length - k)}"></i>` : "";
-  const label = `${say(s)} clip, ${k === WINDOW ? "too long to cut" : `cut to ${k} positions`}${length > k ? `, padded back to ${length}` : ""}`;
-  return `<button type="button" class="pb-clip" data-clip="${clip}" aria-pressed="${clip === held}" aria-label="${label}" disabled><i class="pb-sound" style="width:${pct(n)}"></i><i class="pb-margin" style="left:${pct(n)};width:${pct(k - n)}"></i>${refill}<b>${say(s)}</b></button>`;
+  const label = `${say(s)} clip, ${k === WINDOW ? "too long to cut" : `cut to ${k} positions`}${length > k ? `, with more padding kept, up to ${length}` : ""}`;
+  return `<button type="button" class="pb-clip" data-clip="${clip}" aria-pressed="${clip === held}" aria-label="${label}" disabled><b>${say(s)}</b><span class="pb-lane"><i class="pb-sound" style="width:${pct(n)}"></i><i class="pb-margin" style="left:${pct(n)};width:${pct(k - n)}"></i>${refill}</span></button>`;
 }
 
 export function batchesHtml(batches: number[][], held: number | null = null): string {
@@ -30,6 +30,6 @@ export function scoreHtml(batches: number[][]): string {
   return `<b>${count(n)}</b> positions computed. Uncut, the twelve windows are ${count(CLIPS.length * WINDOW)}.${best}`;
 }
 
-export const render = (): string => `<p class="pb-key"><span><i class="pb-sound"></i>sound</span><span><i class="pb-margin"></i>kept padding</span><span><i class="pb-refill"></i>padded back to match the batch</span></p>
+export const render = (): string => `<p class="pb-key"><span><i class="pb-sound"></i>sound</span><span><i class="pb-margin"></i>padding the rule keeps</span><span><i class="pb-refill"></i>more padding, to match the longest</span></p>
 <div class="pb-batches" data-part="batches">${batchesHtml(arrival())}</div>
 <p class="pb-score" data-part="score" aria-live="polite">${scoreHtml(arrival())}</p>`;

@@ -27,9 +27,9 @@ export function textHtml(s: State): string {
 
 export function countHtml(s: State): string {
   const { times } = split(transcript(s));
-  const own = times > 1 ? `Written ${times} times. ` : "Written once. ";
+  const own = times > 1 ? `Written ${times} times, of which the first few show. ` : "Written once. ";
   const n = ranOn(s);
-  return `<span>${own}</span><span><b>${count(keptPositions(s))}</b> positions encoded</span><span><b class="${n ? "cw-bad" : ""}">${n}</b> of ${data.sentences} sentences ran on</span>`;
+  return `<span>${own}</span><span><b>${count(keptPositions(s))}</b> positions encoded</span><span>${s.whole ? "Uncut" : "With this cut"}, <b class="${n ? "cw-bad" : ""}">${n}</b> of ${data.sentences} sentences ran on</span>`;
 }
 
 const choice = (group: string, value: string, label: string, on: boolean): string =>
