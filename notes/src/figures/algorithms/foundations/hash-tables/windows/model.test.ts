@@ -27,7 +27,7 @@ test("the strip: 35 of 40 slots taken, and marks only in the run of 18", () => {
   const marked = STRIP.flatMap((t, i) => (t && !mayBeBlank(STRIP, i) ? [i] : []));
   assert.equal(marked.length, 18);
   assert.equal(run(STRIP, START)[1] - run(STRIP, START)[0] + 1, 18);
-  assert.match(statusText(START), /mark/);
+  assert.match(statusText(START), /tombstone/);
 });
 
 // A whole table of 64 slots: does the rule keep every key within reach?

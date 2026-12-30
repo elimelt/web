@@ -20,7 +20,7 @@ export function sheetsHtml(gone: string, live: boolean): string {
     const kind = to.has(i) ? "hm-moved" : stayed.includes(i) ? "hm-stayed" : "hm-far";
     return [`<path class="${kind}" d="M2 ${middle(i)}L${WIDE - 2} ${middle(to.get(i) ?? i)}"/>`];
   });
-  const before = sheet(FULL, (n) => `<button type="button" class="hm-name${n === gone ? " hm-gone" : ""}" data-name="${esc(n)}" aria-pressed="${n === gone}" aria-label="Erase ${esc(n)}"${live ? "" : " disabled"}>${esc(n)}</button>`);
+  const before = sheet(FULL, (n) => `<button type="button" class="hm-name${n === gone ? " hm-gone" : ""}" data-name="${esc(n)}" aria-pressed="${n === gone}" aria-label="Delete ${esc(n)}"${live ? "" : " disabled"}>${esc(n)}</button>`);
   const landed = new Set(moves.map((m) => m.to));
   const after = sheet(book, (n, i) => `<span class="hm-name${landed.has(i) ? " hm-new" : ""}">${esc(n)}</span>`);
   return `${before}<svg class="hm-joins" fill="none" stroke="currentColor" viewBox="0 0 ${WIDE} ${HEIGHT}" preserveAspectRatio="none" aria-hidden="true">${joins.join("")}</svg>${after}`;
@@ -29,9 +29,9 @@ export function sheetsHtml(gone: string, live: boolean): string {
 export function statusText(gone: string): string {
   const { moves, stayed } = moveUp(FULL, FULL.indexOf(gone));
   const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : xs[0]);
-  if (!moves.length) return `Without ${gone}, no name has to move${stayed.length ? `: ${list(stayed.map((i) => FULL[i]!))} stay` : ""}.`;
-  const moved = moves.length === 1 ? `${moves[0].name} moves up` : `${moves.length} names move up`;
-  return `Without ${gone}, ${moved}${stayed.length ? ` and ${list(stayed.map((i) => FULL[i]!))} ${stayed.length > 1 ? "stay" : "stays"}` : ""}.`;
+  if (!moves.length) return `When ${gone} is deleted, no key has to move.`;
+  const moved = moves.length === 1 ? `${moves[0].name} moves back` : `${moves.length} keys move back`;
+  return `When ${gone} is deleted, ${moved}${stayed.length ? ` and ${list(stayed.map((i) => FULL[i]!))} ${stayed.length > 1 ? "stay" : "stays"}` : ""}.`;
 }
 
 export function render(): string {
