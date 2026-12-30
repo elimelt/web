@@ -33,7 +33,7 @@ export function listedHtml(s: States, m: number): string {
 
 export function sayHtml(s: States, m: number): string {
   const r = report(s.sizes[m], SHARE * s.views);
-  return `<b>${m} counters list ${r.listed} pages.</b> Of the ${s.heavy} pages with at least 1% of the views, ${r.found === s.heavy ? "all" : r.found} are listed and ${r.certain} are certain. The shortest bar stands at ${count(r.floor)}, ${r.floor < SHARE * s.views ? "below" : "above"} the line.`;
+  return `<b>${m} counters list ${r.listed} pages.</b> Of the ${s.heavy} pages with at least 1% of the views, ${r.found === s.heavy ? "all" : r.found} are listed and ${r.certain} are certain. The shortest bar is at ${count(r.floor)}, ${r.floor < SHARE * s.views ? "below" : "above"} the line.`;
 }
 
 export function render(s: States): string {

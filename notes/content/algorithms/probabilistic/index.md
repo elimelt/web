@@ -16,9 +16,9 @@ sources:
     type: docs
 ---
 
-On 4 March 2026, 61 million different pages were viewed on Wikipedia and its sister sites, with a page's mobile and desktop versions counted as two. Counting them exactly takes 488 MB, at eight bytes of hash to recognize each page already seen. A HyperLogLog sketch of 12 KiB gives the count, usually to within 1%, but can't list the pages.
+On 4 March 2026, 61 million different pages of Wikipedia and its sister sites were viewed, counting mobile and desktop versions separately. An exact count that stores an eight-byte hash of each page takes 488 MB. A 12 KiB HyperLogLog sketch gives the count, usually to within 1%, but can't list the pages.
 
-The sketches and filters in these notes are small because each supports only one kind of question. A sample keeps a few records whole instead, so it can also answer questions chosen after it was taken.
+Sketches and filters are small because each supports only one kind of question. A sample keeps a few whole records, so it can also answer questions chosen later.
 
 <span id="pick-by-question"></span>
 
@@ -28,44 +28,44 @@ The sketches and filters in these notes are small because each supports only one
 | --- | --- | --- |
 | Skip the read if a key is not [[systems/databases/foundations/ch3-storage-and-retrieval\|on disk]] | [[algorithms/probabilistic/bloom-filters\|Bloom filters]] | Sometimes "maybe" for an absent key, never "no" for a present one |
 | Test whether a key is present, with deletions | [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters\|Cuckoo and quotient filters]] | The same, as long as only keys that were added are deleted |
-| Test whether a key is present in a set that never changes, with a smaller filter | [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters\|Xor and ribbon filters]], in the same note | The same |
-| Count the different users of a day | [[algorithms/probabilistic/hyperloglog-count-min\|HyperLogLog]] | Too high or too low. With 12 KiB, two answers in three are within 0.8% |
+| Test whether a key is in a set that never changes, in less memory | [[algorithms/probabilistic/cuckoo-quotient-xor-ribbon-filters\|Xor and ribbon filters]], in the same note | The same |
+| Count the different users of a day | [[algorithms/probabilistic/hyperloglog-count-min\|HyperLogLog]] | Too high or too low; with 12 KiB, two answers in three are within 0.8% |
 | Count how often one item occurred | [[algorithms/probabilistic/hyperloglog-count-min#Add instead\|Count-Min]], in the same note | Sometimes too high, never too low |
 | Find the few senders that cause most of a router's traffic | [[algorithms/probabilistic/heavy-hitters\|Heavy hitters]] | With enough counters, no sender above the threshold is missed, but a smaller one can be listed |
 | Compute the 99th percentile latency across all servers | [[algorithms/probabilistic/quantile-sketches\|Quantile sketches]] | Depends on the sketch: a value up to 1% off, for example, or one that may really be the 98th percentile |
 | Find pages that are near copies of each other | [[algorithms/probabilistic/minhash-lsh\|MinHash]] | Some similar pairs are missed, and some proposed pairs aren't similar |
 | Estimate the total for a group that is chosen later | [[algorithms/probabilistic/stream-sampling\|Sampling from streams]] | Right on average, unreliable for a group with few records in the sample |
-| Keep keys in order as they arrive, without rebalancing a tree | [[algorithms/probabilistic/skip-lists-treaps\|Skip lists and treaps]] | None. Every key is kept, and randomness affects only how the keys are linked, and with it the search time |
+| Keep keys in order as they arrive, without rebalancing a tree | [[algorithms/probabilistic/skip-lists-treaps\|Skip lists and treaps]] | None. Randomness affects only how the keys are linked, and with it the search time |
 
-Read Bloom filters before the other filters. The other notes stand alone. Before you implement a filter, HyperLogLog, Count-Min or MinHash, read [[algorithms/probabilistic/hashing-for-sketches|Hashing for sketches]]: they all hash the key first, and a weak hash function can make the results wrong.
+Read Bloom filters before the other filters. The other notes stand alone. Filters, HyperLogLog, Count-Min and MinHash all hash the key first, and a weak hash function can make their results wrong. [[algorithms/probabilistic/hashing-for-sketches|Hashing for sketches]] covers how to choose one.
 
 <span id="what-probably-refers-to"></span>
 
 ## Error guarantees
 
-A typical guarantee has two numbers: the answer is off by more than $\varepsilon$ with probability at most $\delta$. The error is a share of some quantity, often the true value or the total count, so check which before comparing two sketches. For a filter, $\varepsilon$ is the probability that an absent key gets a "maybe".
+A typical guarantee has two numbers: the answer is off by more than $\varepsilon$ with probability at most $\delta$. The error is a share of some quantity, often the true value or the total count, and two sketches can be compared only if that quantity is the same. For a filter, $\varepsilon$ is the probability that an absent key gets a "maybe".
 
-The probability is over the hash functions or samples that the structure draws. The guarantee therefore holds for any input that was fixed before the draw, if the hash function is as random as the proof assumes. It does not cover keys chosen by someone who knows the hash function, or who observes the count and sends only keys that don't raise it. Most of these proofs use [[math/probability/probability-expectation-concentration|concentration bounds]].
+The probability is over the hash functions or samples that the structure draws. The guarantee holds for any input that was fixed before the draw, if the hash function is as random as the proof assumes. It does not cover an attacker who knows the hash function, or who observes the count and sends only keys that don't raise it. Most of the proofs use [[math/probability/probability-expectation-concentration|concentration bounds]].
 
 Misra–Gries, Space-Saving, Greenwald–Khanna and DDSketch are deterministic, and their error bounds have no $\delta$. The t-digest has no worst-case bound.
 
 ### Merging
 
-Most of the sketches can be merged. If each server builds one with the same settings and the same hash functions, the combined sketch has the same guarantee for all the data. Greenwald–Khanna has no known way to do this without growing, and the t-digest has no guarantee to preserve.
+Most of the sketches can be merged: if each server builds one with the same settings and hash functions, the combined sketch has the same guarantee for all the data. Greenwald–Khanna has no known way to do this without growing, and the t-digest has no guarantee to preserve.
 
-Bloom filters can be merged only if each has room for all the servers' keys from the start. If two are filled at 10 bits per key, joining them raises the share of absent keys let through from 0.8% to [14%](sketch-experiments/bloom_merge.txt) ([script](sketch-experiments/bloom_merge.py)). Xor and ribbon filters can't be merged, because a new one is built from the whole set of keys, and the keys can't be recovered from a finished one.
+Bloom filters can be merged only if each is sized for all the servers' keys from the start. Joining two that are filled at 10 bits per key raises the share of absent keys let through from 0.8% to [14%](sketch-experiments/bloom_merge.txt) ([script](sketch-experiments/bloom_merge.py)). Xor and ribbon filters can't be merged, because building one requires the whole set of keys, which can't be recovered from finished filters.
 
 ## The shared benchmark
 
-Most measurements use one day of [Wikimedia page views](https://wikitech.wikimedia.org/wiki/Analytics/Data_Lake/Traffic/Pageviews): the 24 hourly files dated 4 March 2026, from a [public mirror](https://clickhouse-public-datasets.s3.amazonaws.com/wikistat/original/). A file's name gives the end of its hour in UTC, so the day starts at 23:00 on 3 March. MinHash uses crawled web pages instead, and the quantile sketches use web timings.
+Most measurements use the 24 hourly files of [Wikimedia page views](https://wikitech.wikimedia.org/wiki/Analytics/Data_Lake/Traffic/Pageviews) dated 4 March 2026, from a [public mirror](https://clickhouse-public-datasets.s3.amazonaws.com/wikistat/original/). A file's name gives the end of its hour in UTC, so the day starts at 23:00 on 3 March. The MinHash note uses crawled web pages instead, and the one on quantile sketches uses web timings.
 
-Each record is one page in one hour. This one records three views of the page on the river Adige on the mobile site of the Italian Wikipedia:
+Each record is one page in one hour. This one holds three views of the page Adige on the mobile site of the Italian Wikipedia:
 
 ```text
 it.m Adige 3 0
 ```
 
-The last field once held the response size. A key is the site and the title together, here `it.m Adige`. Wikimedia removes the spiders and bots that it can detect.
+The last field formerly held the response size. A key is the site and the title together, here `it.m Adige`. Wikimedia removes the bots that it can detect.
 
 | Quantity | Value |
 | --- | ---: |
@@ -81,7 +81,7 @@ These figures come from [`shares.c`](sketch-experiments/shares.c) ([output](sket
 
 ## Notation
 
-The notes on HyperLogLog, Count-Min and heavy hitters use these symbols, and the others use some of them. In the others $n$ is usually the number of keys or values stored, and the $\delta$ of a t-digest is a size setting.
+The notes on HyperLogLog, Count-Min and heavy hitters use these symbols. In the others, which use some of them, $n$ is usually the number of keys or values stored, and the $\delta$ of a t-digest is a size setting.
 
 | Symbol | Meaning |
 | --- | --- |
