@@ -2,6 +2,7 @@
 
     python3 measure.py [cosine|walks|ease ...]     writes results-<name>.json
 
+Each book votes for its 100 nearest, as on the page's shelf; neighbours.py tunes that.
 10,000 readers are reported on. Half-lives are chosen on 10,000 others.
 """
 import json

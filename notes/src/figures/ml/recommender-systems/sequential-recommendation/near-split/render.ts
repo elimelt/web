@@ -1,5 +1,5 @@
 // 100 readers as two bands, each as tall as its group is large and filled as
-// far as its hit rate. Area is hits, from data.json (measure.py).
+// far as its hit rate. Area is hits, from data.json (figures.py).
 
 import data from "./data.json" with { type: "json" };
 
@@ -31,7 +31,7 @@ export function render(): string {
   const value = (x: number, y: number, g: Group) =>
     `<text class="ns-value" x="${f(x)}" y="${f(y)}">${pc(g.flat)} <tspan class="ns-more">to</tspan> <tspan class="ns-blue">${pc(g.fade)}</tspan></text>`;
   return `<p class="ns-title">Readers whose next book is in the top ten</p>
-<p class="ns-key"><span><i class="ns-grey"></i> every book alike</span><span><i></i> added by the fade</span></p>
+<p class="ns-key"><span><i class="ns-grey"></i> every book alike</span><span><i></i> added by the fade</span><span>height: how many readers</span></p>
 <svg viewBox="0 0 ${W} ${f(H)}" role="img" aria-label="Of 100 readers, ${Math.round(100 * near.share)} go on with the same author or series. For them the fade lifts the hit rate from ${pc(near.flat)} to ${pc(near.fade)}, for the others from ${pc(other.flat)} to ${pc(other.fade)}.">
 ${band(NEAR, nearH, near, "Same author or series")}
 ${band(otherY, otherH, other, "Something else")}
