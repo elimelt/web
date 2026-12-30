@@ -13,4 +13,6 @@ python3 mesh_layout.py --out runs/mesh-layout.json > /dev/null
 flock $LOCK $RUN measure_mesh.py --config tp2_fsdp2 --micro 2 --out runs/tp2_fsdp2.json
 flock $LOCK $RUN measure_mesh.py --config pp2_dp2 --micro 4 --out runs/pp2_dp2.json
 python3 compare.py
+python3 test_planner.py
+python3 divisions.py > /dev/null
 python3 make_fixtures.py

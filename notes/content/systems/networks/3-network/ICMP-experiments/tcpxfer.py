@@ -3,7 +3,7 @@
     server (in h2):  python3 tcpxfer.py server --port 5001
     client (in h1):  python3 tcpxfer.py client --dst 10.0.3.1 --bytes 4000000 --limit 20
 
-The client samples the sending socket's tcp_info every 5 ms: bytes acknowledged,
+The client samples the sending socket's tcp_info every 0.1 ms: bytes acknowledged,
 the current MSS, the path MTU the socket uses and the retransmission count. It
 prints one JSON object with the samples and the completion time, or how far it
 got when the time limit ran out.
@@ -58,7 +58,7 @@ def client(dst, port, nbytes, limit):
             except OSError:
                 break
             samples.append((round(time.monotonic() - t0, 4), acked, mss, pmtu, retr))
-            time.sleep(0.005)
+            time.sleep(0.0001)
 
     th = threading.Thread(target=sample, daemon=True)
     th.start()
