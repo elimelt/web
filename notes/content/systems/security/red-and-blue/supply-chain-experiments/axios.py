@@ -10,7 +10,7 @@ import urllib.request
 with urllib.request.urlopen("https://registry.npmjs.org/axios") as answer:
     about = json.load(answer)
 print("asked", dt.datetime.now(dt.UTC).isoformat(timespec="minutes"))
-for v in ["1.13.6", "1.14.0", "1.14.1", "1.15.0", "0.30.3", "0.30.4"]:
+for v in ["1.13.6", "1.14.0", "1.14.1", "1.15.0", "0.30.2", "0.30.3", "0.30.4"]:
     release = about["versions"].get(v)
     said = ("taken down" if release is None else "statement"
             if "provenance" in release["dist"].get("attestations", {})

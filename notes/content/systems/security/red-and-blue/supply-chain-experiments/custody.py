@@ -2,7 +2,8 @@
 
 Five places where a change can be made, five checks, and a record of
 which check notices which change. The packages are short texts. The
-signatures are keyed hashes that only stand in for real ones.
+signatures are keyed hashes that only stand in for real ones; as on npm,
+the registry signs what was uploaded to it.
 """
 import hashlib
 import hmac
@@ -10,7 +11,7 @@ import json
 import pathlib
 
 SOURCE = "add up the prices"
-PLACES = ["source", "build", "upload", "registry", "later"]
+PLACES = ["source", "build", "upload", "mirror", "later"]
 
 
 def h(text):
@@ -35,8 +36,8 @@ def road(change):
     # The builder states: this output came from that source.
     statement = sign(b"builder", h(source) + h(built))
     uploaded = pass_on("upload", built)
-    signature = sign(b"publisher", h(uploaded))
-    served = pass_on("registry", uploaded)
+    signature = sign(b"registry", h(uploaded))
+    served = pass_on("mirror", uploaded)
     locked = h(served)
     received = pass_on("later", served)
     return locals()
@@ -47,9 +48,10 @@ def checks(r):
     got = r["received"]
     return {
         "lock": h(got) == r["locked"],
-        "signature": sign(b"publisher", h(got)) == r["signature"],
+        "signature": sign(b"registry", h(got)) == r["signature"],
         "statement": sign(b"builder", h(r["source"]) + h(got))
         == r["statement"],
+        # Starts from the public source, not from anything uploaded.
         "rebuild": build(r["source"]) == got,
         # A reader who knows what the project is meant to do.
         "reading": r["source"] == SOURCE,
