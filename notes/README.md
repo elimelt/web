@@ -111,6 +111,10 @@ worked out from the notes on every build. There is no list to keep.
   in it gives way to the note.
 - **Map** (`src/site/map.ts`): a region for each `subject/section`, with notes that
   link to each other placed close together. `src/client/atlas.ts` draws it.
+- **Hidden notes**: `hidden: true` in a note's frontmatter, or a file named
+  `.hidden` in a folder, takes notes out of the tree, map, search, tags, feed,
+  sitemap and folder pages, and asks search engines not to index them. Their
+  addresses still work.
 - **Colours**: `ARC` in `site.ts` gives each subject its stretch of the colour circle.
 
 ## Notebooks

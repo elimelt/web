@@ -22,6 +22,7 @@ export interface Front {
   updated?: string;
   aliases?: string[];
   archive?: boolean;
+  hidden?: boolean;
   [key: string]: unknown;
 }
 
@@ -34,6 +35,8 @@ export interface Note {
   body: string;
   /** Line of the file the body starts on. */
   line: number;
+  /** It has its page, and no list, map, search or feed names it. */
+  hidden: boolean;
 }
 
 /** One path segment as it appears in an address. */
@@ -61,6 +64,14 @@ export function split(source: string): { front: Front; body: string; line: numbe
   return { front: plain as Front, body: source.slice(m[0].length), line: m[0].split("\n").length };
 }
 
+/** The file that hides a folder and all that is under it. */
+const HIDE = ".hidden";
+const veiled = (dir: string): boolean => existsSync(path.join(CONTENT, dir, HIDE)) || (dir !== "" && dir !== "." && veiled(path.dirname(dir)));
+/** Whether a folder, "a/b/", is hidden as a whole. */
+export const hiddenFolder = (f: string): boolean => corpus().notes.some((n) => n.slug.startsWith(f)) && corpus().notes.every((n) => n.hidden || !n.slug.startsWith(f));
+/** The notes a reader can come across: all but the hidden ones. */
+export const listed = (): Note[] => corpus().notes.filter((n) => !n.hidden);
+
 let cache: { notes: Note[]; files: string[] } | undefined;
 const kept: string[] = [];
 /** Notes marked `archive: true` or `draft: true`: in the repository, never published. */
@@ -80,7 +91,7 @@ export function corpus(fresh = false): { notes: Note[]; files: string[] } {
         const parts = split(readFileSync(path.join(CONTENT, rel), "utf8"));
         if (!parts) throw new Error(`content/${rel} has no frontmatter`);
         if (parts.front.archive === true || parts.front.draft === true) kept.push(rel);
-        else notes.push({ file: rel, slug: noteSlug(rel), ...parts });
+        else notes.push({ file: rel, slug: noteSlug(rel), ...parts, hidden: parts.front.hidden === true || veiled(dir) });
       } else files.push(rel);
     }
   };

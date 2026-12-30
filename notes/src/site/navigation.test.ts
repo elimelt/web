@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { corpus } from "./corpus.ts";
+import { corpus, listed, resolve } from "./corpus.ts";
 import { notesMap } from "./map.ts";
 import { area, nearby } from "./nearby.ts";
-import { beside, tree, type Branch } from "./site.ts";
+import { beside, folders, inside, linksOf, tags, tree, type Branch } from "./site.ts";
 
-const notes = corpus().notes.filter((n) => n.slug && !n.slug.endsWith("/")).map((n) => `/${n.slug}`);
+const notes = listed().filter((n) => n.slug && !n.slug.endsWith("/")).map((n) => `/${n.slug}`);
 const leaves = (list: Branch[]): string[] => list.flatMap((b) => (b.folder ? leaves(b.children) : [b.url]));
 
 test("the tree holds every note once", () => {
   assert.deepEqual(leaves(tree()).sort(), [...notes].sort());
+});
+
+test("no list, map or listed note leads to a hidden one, and its own folder still does", () => {
+  const hidden = new Set(corpus().notes.filter((n) => n.hidden).map((n) => `/${n.slug}`));
+  const all = (list: Branch[]): string[] => list.flatMap((b) => [b.url, ...all(b.children)]);
+  const lists = [...all(tree()), ...notesMap().places.map((p) => p.url), ...[...tags().values()].flat().map((n) => `/${n.slug}`), ...listed().flatMap((n) => linksOf(n, resolve))];
+  assert.deepEqual(lists.filter((u) => hidden.has(u)), []);
+  for (const u of hidden) assert.ok(folders().some((f) => inside(f).notes.some((n) => n.url === u)), u);
 });
 
 test("next and previous undo each other", () => {

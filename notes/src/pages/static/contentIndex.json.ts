@@ -1,9 +1,9 @@
-import { corpus, resolve } from "#site/corpus.ts";
+import { listed, resolve } from "#site/corpus.ts";
 import { linksOf } from "#site/site.ts";
 
 // The graph page's nodes and links. A folder's index links to what it holds.
 export const GET = () => {
-  const { notes } = corpus();
+  const notes = listed();
   const id = (slug: string) => (slug === "" ? "index" : slug.endsWith("/") ? `${slug}index` : slug);
   const known = new Map(notes.map((n) => [`/${n.slug}`, id(n.slug)]));
   const out: Record<string, { title: string; links: string[]; tags: string[] }> = {};

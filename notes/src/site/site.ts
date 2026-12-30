@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { ROOT, corpus, newest, resolve, tagSlug, type Note } from "./corpus.ts";
+import { ROOT, corpus, hiddenFolder, listed, newest, resolve, tagSlug, type Note } from "./corpus.ts";
 
 export const NAME = "Elijah's Notes";
 
@@ -35,15 +35,16 @@ export interface Entry { url: string; title: string; description?: string; date?
 
 const entry = (n: Note): Entry => ({ url: url(n), title: n.front.title, description: n.front.description, date: newest(n) });
 
-/** What lies directly in a folder: folders first, then notes. */
+/** What lies directly in a folder: folders first, then notes. Only a hidden folder's own page lists what is hidden. */
 export function inside(folder: string): { folders: Entry[]; notes: Entry[] } {
+  const notes = folder && hiddenFolder(folder) ? corpus().notes : listed();
   const direct = (p: string): boolean => p.startsWith(folder) && p !== folder && !p.slice(folder.length).replace(/\/$/, "").includes("/");
   return {
-    folders: folders().filter(direct).map((f) => {
+    folders: folders().filter((f) => direct(f) && notes.some((n) => n.slug.startsWith(f))).map((f) => {
       const index = at(f);
-      return { url: `/${f}`, title: folderName(f), description: index?.front.description, count: corpus().notes.filter((n) => n.slug.startsWith(f) && n.slug !== f).length };
+      return { url: `/${f}`, title: folderName(f), description: index?.front.description, count: notes.filter((n) => n.slug.startsWith(f) && n.slug !== f).length };
     }),
-    notes: corpus().notes.filter((n) => !n.slug.endsWith("/") && direct(n.slug)).map(entry),
+    notes: notes.filter((n) => !n.slug.endsWith("/") && direct(n.slug)).map(entry),
   };
 }
 
@@ -121,7 +122,7 @@ export function trail(slug: string): { url: string; title: string }[] {
 
 export function tags(): Map<string, Note[]> {
   const all = new Map<string, Note[]>();
-  for (const n of corpus().notes) {
+  for (const n of listed()) {
     for (const t of new Set((n.front.tags ?? []).map((t) => tagSlug(String(t))))) {
       if (!all.has(t)) all.set(t, []);
       all.get(t)!.push(n);

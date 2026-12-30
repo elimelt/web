@@ -3,7 +3,7 @@
 // the notes of one section lie together, so a section is a region with a border.
 // The same notes always give the same map: nothing here is random, and new notes
 // leave the others about where they were.
-import { corpus, resolve, type Note } from "./corpus.ts";
+import { listed, resolve, type Note } from "./corpus.ts";
 import { hue, linksOf, shortName, tree, type Branch } from "./site.ts";
 
 /** `name` is the title as the tree has it, without what its region says already. */
@@ -15,9 +15,9 @@ export interface NotesMap { width: number; height: number; places: Place[]; regi
 
 type Body = { x: number; y: number; vx: number; vy: number };
 
-/** What each published note links to among the notes, section pages left out. */
+/** What each listed note links to among them, section pages left out. */
 export function noteLinks(): Map<string, string[]> {
-  const notes = corpus().notes.filter(isNote);
+  const notes = listed().filter(isNote);
   const known = new Set(notes.map((n) => `/${n.slug}`));
   return new Map(notes.map((n) => [`/${n.slug}`, linksOf(n, resolve).filter((u) => known.has(u) && u !== `/${n.slug}`)]));
 }
@@ -54,7 +54,7 @@ function build(): NotesMap {
   const short = new Map<string, string>();
   const walk = (list: Branch[]) => list.forEach((b) => (short.set(b.url, b.title), walk(b.children)));
   walk(tree());
-  const notes = corpus().notes.filter(isNote);
+  const notes = listed().filter(isNote);
   const at = new Map(notes.map((n, i) => [`/${n.slug}`, i]));
   const links: [number, number][] = [];
   const linked = noteLinks();

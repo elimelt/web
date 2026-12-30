@@ -6,7 +6,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Cheatsheets by subject, for things you once knew, with the site's slide decks and one recipe."
+description: "Cheatsheets by subject, for things you once knew."
 ---
 
 Pages for looking things up. They remind you of what you once learned, and link to the notes that teach it.
@@ -22,12 +22,3 @@ Pages for looking things up. They remind you of what you once learned, and link 
 - **Linear algebra**: [[math/linear-algebra/cheatsheet|definitions and theorems]], and [[math/linear-algebra/python-cheatsheet|the operations in NumPy]]
 - **Model serving**: [[ml/serving-systems/roofline-reference|roofline formulas]], for a quick limit on throughput
 - **Papers**: a [[systems/research/methods/paper-review-template|review form]] to copy
-
-## Slides
-
-- [[reference/slides/system-design-interviews|System design interviews]]: the stages of the interview, played through on a URL shortener
-- [[reference/slides/system-design|Patterns for scalability and reliability]]: part two, which stands alone, on what to add when one server and one database are no longer enough
-
-## And one recipe
-
-- [[thoughts/recipe/smore-brownie|S'more blondies]]
