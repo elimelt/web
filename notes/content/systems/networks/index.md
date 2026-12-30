@@ -12,6 +12,8 @@ description: "Notes on computer networks by layer, from signals on a cable to HT
 
 These notes cover computer networks from the physical layer to applications, and the network stack of the Linux kernel. The six notes for beginners assume that you can program, but no knowledge of networks.
 
+<span id="if-networks-are-new-to-you"></span>
+
 ## Reading order for beginners
 
 The other notes use the terms and mechanisms that these six introduce.
@@ -22,6 +24,8 @@ The other notes use the terms and mechanisms that these six introduce.
 4. [Internetworking](/systems/networks/3-network/internetworking): IP addresses, prefixes, longest-prefix matching and fragmentation.
 5. [Transport layer overview](/systems/networks/4-transport/transport-overview): ports, sockets, and what TCP and UDP add to IP.
 6. [TCP](/systems/networks/4-transport/TCP): connection setup, acknowledgements and retransmission in a recorded connection, and congestion control.
+
+<span id="how-do-bits-get-across-one-link"></span>
 
 ## Physical and link layers
 
@@ -34,6 +38,8 @@ The other notes use the terms and mechanisms that these six introduce.
 - [Multiple access](/systems/networks/2-direct-links/multiple-access): ALOHA, CSMA and exponential backoff on a shared channel.
 - [Switched Ethernet](/systems/networks/2-direct-links/switching): MAC learning, broadcast storms and the spanning tree protocol.
 - [Wireless](/systems/networks/2-direct-links/wireless): hidden terminals, RTS/CTS and link-layer acknowledgements.
+
+<span id="who-decides-where-a-packet-goes"></span>
 
 ## Network layer
 
@@ -57,10 +63,18 @@ The other notes use the terms and mechanisms that these six introduce.
 - [QUIC, HTTP/2 and HTTP/3](/systems/networks/5-application/quic-http2-http3): multiplexed streams and head-of-line blocking.
 - [CDNs](/systems/networks/5-application/CDNs): edge caches, request routing and cache invalidation.
 
+<span id="inside-the-linux-kernel"></span>
+
 ## Linux and sockets
 
 - [Socket reference](/systems/networks/sockets): every sockets call in C and Python, what it waits for, and its errors.
 - [A packet through the Linux network stack](/systems/networks/linux-stack): seven notes on interrupts, segment merging, `epoll` wakeups, multicore receive, transmit queues and kernel bypass. They assume the protocols above.
+
+<span id="its-slow"></span>
+
+<span id="something-never-arrived"></span>
+
+<span id="machines-cant-find-each-other"></span>
 
 ## Common problems
 
@@ -84,6 +98,8 @@ The other notes use the terms and mechanisms that these six introduce.
 | Hosts lose their addresses one after another | The DHCP server is down and leases expire | [DHCP](/systems/networks/3-network/DHCP) |
 | Packets for the router go to another host | A wrong or forged ARP entry | [ARP](/systems/networks/3-network/ARP#nothing-checks-the-claim) |
 | A LAN is flooded after a cable was added | A loop between switches without a spanning tree | [Switched Ethernet](/systems/networks/2-direct-links/switching) |
+
+<span id="where-the-ideas-come-from"></span>
 
 ## Papers and textbook
 
