@@ -1,9 +1,8 @@
 """Prompt templates from the prompting note.
 
-They only build text. `generate` and `search` stand for a
-model call and a search call and are passed in.
+Most of them only build text. `generate` and `search` stand
+for a model call and a search call and are passed in.
 """
-from math import comb
 
 
 def few_shot(instruction, examples, query):
@@ -107,6 +106,9 @@ It produced these incorrect outputs:
 List the weaknesses of the prompt that
 could explain these errors. Then write an
 improved prompt that fixes them."""
+
+
+from math import comb
 
 
 def luck(fixed, broke):

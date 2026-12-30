@@ -44,7 +44,7 @@ export function dotsHtml(fixed: number, broke: number): string {
   const left = x(net - 1);
   const side = net > 9 ? "pl-flip" : "";
   return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="pl-zero" d="M${x(0)} 0V${H}"/><path class="pl-mark" d="M${left} 0V${H}"/><path class="pl-base" d="M0 ${H - 0.5}H${W}"/>${dots}</svg>
-<span class="pl-here ${side}" style="left:${((left / W) * 100).toFixed(2)}%">${signed(net)} like yours, or better</span>`;
+<span class="pl-here ${side}" style="left:${((left / W) * 100).toFixed(2)}%">${signed(net)} or better</span>`;
 }
 
 export function verdict(fixed: number, broke: number): string {
