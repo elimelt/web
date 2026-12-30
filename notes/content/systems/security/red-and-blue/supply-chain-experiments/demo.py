@@ -1,7 +1,7 @@
 """A toy package is locked, damaged, and replaced by a worse version.
 
 The package is one file that adds up prices. Its next version adds one
-to every sum. Nothing here leaves a temporary folder.
+to every sum. All files are written to a temporary folder.
 """
 import pathlib
 import tempfile

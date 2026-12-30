@@ -1,4 +1,4 @@
-"""Is one of these versions in this repository, or was it ever?
+"""Search a repository, present and past, for given package versions.
 
 Reads every npm lockfile as it is now, then every version of every
 lockfile that the repository's history holds. A package installed under

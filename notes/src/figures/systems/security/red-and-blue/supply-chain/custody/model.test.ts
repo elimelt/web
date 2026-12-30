@@ -6,17 +6,17 @@ import { render, rows } from "./render.ts";
 
 const recorded = JSON.parse(readFileSync(new URL("../../../../../../../content/systems/security/red-and-blue/supply-chain-experiments/custody.json", import.meta.url), "utf8"));
 
-test("the bars agree with the toy road in custody.py", () => {
+test("the bars agree with the toy distribution path in custody.py", () => {
   assert.deepEqual(Object.keys(recorded), [...PLACES]);
   for (const p of PLACES)
     assert.deepEqual(Object.fromEntries(CHECKS.map((c) => [c.id, notices(c, p)])), recorded[p]);
 });
 
-test("a change in the source is noticed by reading alone", () => {
+test("a change in the source is detected by review alone", () => {
   assert.deepEqual(CHECKS.filter((c) => notices(c, "source")).map((c) => c.id), ["reading"]);
 });
 
-test("every state draws five rows, a band in each, and has a story", () => {
+test("every state draws five rows, a band in each, and has a description", () => {
   for (const p of PLACES) {
     const html = rows(p);
     assert.equal(html.match(/class="band"/g)?.length, 5);

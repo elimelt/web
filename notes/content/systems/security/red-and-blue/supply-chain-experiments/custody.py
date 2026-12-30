@@ -1,8 +1,8 @@
-"""A toy road from source to machine, changed at one place at a time.
+"""A toy distribution path from source to user, changed at one point at a time.
 
-Five places where a change can be made, five checks, and a record of
-which check notices which change. The packages are short texts. The
-signatures are keyed hashes that only stand in for real ones; as on npm,
+Five points where a change can be made, five checks, and a record of
+which check detects which change. The packages are short texts. The
+signatures are keyed hashes that stand in for real ones; as on npm,
 the registry signs what was uploaded to it.
 """
 import hashlib
@@ -26,8 +26,8 @@ def build(source):
     return f"program that does this: {source}"
 
 
-def road(change):
-    """What each place holds if the text is changed at `change`."""
+def distribute(change):
+    """What each point holds if the text is changed at `change`."""
     def pass_on(place, text):
         return text + ", and one more" if place == change else text
 
@@ -44,7 +44,7 @@ def road(change):
 
 
 def checks(r):
-    """True where the check has nothing to object to."""
+    """True where the check passes."""
     got = r["received"]
     return {
         "lock": h(got) == r["locked"],
@@ -53,14 +53,15 @@ def checks(r):
         == r["statement"],
         # Starts from the public source, not from anything uploaded.
         "rebuild": build(r["source"]) == got,
-        # A reader who knows what the project is meant to do.
+        # A reviewer who knows what the project is meant to do.
         "reading": r["source"] == SOURCE,
     }
 
 
 if __name__ == "__main__":
-    assert all(checks(road(None)).values())
-    table = {place: {name: not ok for name, ok in checks(road(place)).items()}
+    assert all(checks(distribute(None)).values())
+    table = {place: {name: not ok
+                     for name, ok in checks(distribute(place)).items()}
              for place in PLACES}
     here = pathlib.Path(__file__).parent
     (here / "custody.json").write_text(json.dumps(table, indent=1) + "\n")
@@ -68,4 +69,4 @@ if __name__ == "__main__":
     print("changed at".ljust(12) + "".join(n.ljust(11) for n in names))
     for place, row in table.items():
         print(place.ljust(12) + "".join(
-            ("notices" if row[n] else "-").ljust(11) for n in names).rstrip())
+            ("detects" if row[n] else "-").ljust(11) for n in names).rstrip())
