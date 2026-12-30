@@ -12,7 +12,9 @@ fake_node.py        private control plane check: a Node with no kubelet, the kub
 audit-policy.yaml   RequestResponse audit policy used for that check
 check_audit.py      joins watch events with audit records by resourceVersion (output: audit-check.txt)
 trim_audit.py       one line per audited write (audit-cp9.jsonl); cascade-cp9.json is that run's write sequence
-figure_data.py      writes the rollout-replay figure's data.ts from cascade-3.json
+rollout_timeline.py what the rollout figure draws, from one cascade-N.json
+just-patched.yaml   the Deployment as recorded right after the rollout's first write, shortened (tested against cascade-3.json)
+figure_data.py      writes the data.ts of the earlier rollout-replay figure from cascade-3.json
 
 The raw watch streams (about 0.5 MB per cascade run, 1 MB per startup run) and log excerpts are not committed;
-the derived JSON files hold every number the note uses. Run commands are in the note's "How this was measured".
+the derived JSON files hold every number the note uses. The setup is in the note, under "How the writes were recorded, and who made them".

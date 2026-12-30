@@ -6,7 +6,6 @@ aliases:
 category: Distributed Systems
 tags:
   - clocks-and-ordering
-  - leases
   - fault-tolerance
 date: 2024-04-24
 updated: 2026-12-22
@@ -14,7 +13,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How processes without shared memory take turns in a critical section, from Lamport's timestamped queue to Maekawa's quorums, and the leases and fencing tokens that real lock services rely on."
+description: "How machines that can only send messages take turns. Choose whom each one has to ask, watch their votes end in a circle, and see what the answers of Lamport, Ricart and Agrawala, and Maekawa cost in messages, waiting and failures."
 sources:
   - title: "Lamport (1978), Time, Clocks, and the Ordering of Events in a Distributed System, CACM 21(7)"
     url: https://lamport.azurewebsites.net/pubs/time-clocks.pdf
@@ -25,111 +24,140 @@ sources:
   - title: "Maekawa (1985), A √N Algorithm for Mutual Exclusion in Decentralized Systems, ACM TOCS 3(2)"
     url: https://courses.grainger.illinois.edu/CS425/fa2023/p145-maekawa.pdf
     type: paper
-  - title: "Kleppmann (2016), How to do distributed locking"
-    url: https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
-    type: article
+  - title: "Sanders (1987), The Information Structure of Distributed Mutual Exclusion Algorithms, ACM TOCS 5(3)"
+    url: https://www.dcc.fc.up.pt/~ines/aulas/1314/SDM/papers/InfoStructDMEsanders.pdf
+    type: paper
+  - title: "etcd documentation, etcd versus other key-value stores: notes on the usage of lock and lease"
+    url: https://etcd.io/docs/v3.5/learning/why/
+    type: docs
 ---
 
-**Distributed mutual exclusion** requires that at most one of a set of processes is in a **critical section** at any time, and that every process that asks to enter eventually does. The first requirement is **safety**. The second is **liveness**, and it assumes that every holder eventually exits. A solution is a distributed lock.
+Twenty-five machines share one file, and only one of them may write to it at a time. They can't see what the others are doing, only send messages and wait for answers. Keeping all but one out is called mutual exclusion.
 
-The processes share no memory, so none of them can read a variable to see whether the lock is free. Every decision is made from messages, and messages take time to arrive and can cross in flight.
+The easy way is to let one machine decide. A write then costs three messages: a request, a permission, and word that the writer is done. But when that machine stops, so do all the others.
 
-Let $D$ be the one-way delay of a message. Algorithms are compared by their **messages per entry** and by their **synchronization delay**, the time from one process leaving the critical section to the next waiting process entering it. The synchronization delay bounds throughput under contention.
+## How few can you ask?
 
-## One process decides: a coordinator
+To share the job, give every machine a list of machines to ask, itself included. A machine that has given its permission to someone gives it to nobody else until it gets it back.
 
-One process acts as coordinator. A process sends it *request*. The coordinator replies *grant* if the lock is free and otherwise queues the requester. On exit the holder sends *release*, and the coordinator grants the head of the queue.
+Tap a square to put it on A's list or take it off. Every other machine asks the same shape around itself, and a shape that leaves the grid at one edge comes back in at the opposite one. B is the machine that shares least with A. Look for the shortest list with which no two can write at once.
 
-Each entry takes three messages, and the synchronization delay is $2D$: a release, then a grant. With $D = 1$ ms and a 1 ms critical section, at most one entry completes every 3 ms. The coordinator is also a single point of failure.
+<Voters id="voters" />
 
-## Every process decides: Lamport's algorithm
+<Try on="voters" do="cross">A whole row and a whole column</Try> work, because any row crosses any column. That list has nine machines, and <Try on="voters" do="six">six are enough</Try>.
 
-In [Lamport's algorithm](https://lamport.azurewebsites.net/pubs/time-clocks.pdf) (1978), every process keeps its own copy of a waiting line. Requests are stamped with the requester's [[systems/distributed-systems/foundations/clocks#Lamport Clocks|logical clock]], with ties broken by process number, and every process orders any two requests the same way. A process may enter when its own request is first in line.
+Five can't be, as long as every machine does the same share of the work. If every list has $K$ machines and every machine is on equally many lists, each is on $K$. Then each machine on A's list is on $K - 1$ others, so A's list meets at most $K(K-1)$ other lists. For five that is 20, and A's list has to meet all 24. In general, with $N$ machines:
 
-The difficulty is knowing that the line is complete, since an earlier request might still be in transit. Lamport's answer is to wait for a later-timestamped message from every other process. Links deliver in the order sent, so any earlier request from that process has already arrived.
+$$
+N \le K(K-1) + 1
+$$
 
-No process grants the lock. Each computes locally, by the same rule, who holds it. The copies of the line can differ while messages are in flight, but the processes agree on the order of the requests.
+So with equal shares no list can be much shorter than $\sqrt{N}$. A machine that decides for everybody escapes the limit only by being on all 25 lists. [Mamoru Maekawa showed in 1985](https://courses.grainger.illinois.edu/CS425/fa2023/p145-maekawa.pdf) that some lists reach it exactly: five are enough for 21 machines, and six for 31. Lists that always overlap are called quorums.
 
-### Rules
+## First come, first served
 
-Links are FIFO and reliable. Each message carries its sender's logical timestamp, and each process keeps a request queue ordered by timestamp.
+A machine on two lists has one vote to give. The obvious rule is to give it to whoever asks first, and to make the other wait until it comes back.
 
-1. **Request.** $P_i$ puts the request $T_m{:}P_i$ in its own queue and sends it to every other process.
-2. **Receive a request.** $P_j$ queues it and sends a timestamped *acknowledgment* to $P_i$.
-3. **Release.** On exit, $P_i$ removes its request and sends a timestamped *release* to every other process, which removes the request too.
-4. **Enter.** $P_i$ enters when (i) its request is ahead of every other in its queue and (ii) it has received a message from every other process timestamped later than $T_m$.
+Below, nine machines each ask their row and column. A, B and C have all just asked, and six voters are on two of their lists. Tap a voter to change whose request got there first, until all three get to write.
 
-### Example
+<Arrivals id="arrivals" />
 
-P1 asks at time 0, and P2 asks at time 0.5, before P1's request reaches it. Both requests carry timestamp 1, so the process number decides, and $(1, P1)$ comes first.
+Two machines never write together, but usually nobody writes at all, which is a deadlock. Of the 64 ways the requests can arrive, <Try on="arrivals" do="AAABAB">only six</Try> let all three through. In another six one machine writes before the other two block each other, and in the remaining 52 nobody does.
 
-<DmeSpacetime algo="lamport" preset="tie" />
+The six that work are those in which all the voters agree on one order of A, B and C. In the rest some machines wait for each other in a circle, as at the start, where <Try on="arrivals" do="ACABCB">A waits for C, C for B, and B for A</Try>. Each voter receives the requests in its own order, so an order that all of them agree on has to come with the request.
 
-P2 has both acknowledgments by $t = 4.9$. P1's request is ahead of its own, though, so P2 waits for P1's release at $t = 9.3$. Two entries cost 12 messages, $3(N - 1)$ per entry. The synchronization delay is $D$, since the release is the only message between one holder and the next.
+## An order that travels with the request
 
-> [!note]- Why two processes cannot both enter
-> Suppose $P_i$ and $P_j$ are both in the critical section, and $(T_i, i)$ comes before $(T_j, j)$. By condition (ii), $P_j$ has received a message from $P_i$ timestamped later than $T_j$, and so later than $T_i$. The clock of $P_i$ only increases, so $P_i$ sent its request before that message, and FIFO delivery put the request in the queue of $P_j$ first. $P_i$ has not released, so its request is still in the queue of $P_j$, ahead of the request from $P_j$ itself. That contradicts condition (i) at $P_j$.
->
-> The argument depends on FIFO links. Lamport notes that the assumption can be removed by numbering and acknowledging messages, which is what TCP does.
+Every machine keeps a counter, adds one to it before it asks, and puts its number on every message it sends. When a message arrives, the machine sets its counter to one more than the larger of its own number and the message's. This is a [[systems/distributed-systems/foundations/clocks|Lamport clock]]. A request sent after seeing another always gets the higher number, and equal numbers are settled by the machines' names. The lower number needn't have been sent first, but everyone who compares two requests picks the same one, and that is all the voters need.
 
-A single crash stops the algorithm. Condition (ii) needs a message from every process, and without physical time a failed process cannot be told apart from a slow one.
+With numbers, a voter can correct a vote. At the start of the last figure, the voter at the top right gave its vote to C. Then A's request arrives with a lower number, and the voter asks C for the vote back. C returns it, the voter gives it to A, and C gets it again once A has written.
 
-## Fewer messages: Ricart and Agrawala
+C can't always return a vote, because once it has all five it is writing. So a voter whose vote is already with an earlier request tells the later one that it is behind. Only a machine that has been told so, and therefore can't start yet, gives back the votes it is asked for. That is Maekawa's algorithm.
 
-[Ricart and Agrawala (1981)](https://www.cs.mcgill.ca/~carl/ricartagrawala.pdf) merged Lamport's acknowledgment and release. A process replies to a request at once, unless it is in the critical section or is waiting with an earlier request. In those cases it **defers** the reply until it exits. A process enters once all $N - 1$ replies are in.
+Here are the same arrivals under his rules, with A's request numbered lowest and C's highest. All three now write, whatever you change. Find an arrival order that still lets C write first.
 
-<DmeSpacetime algo="ra" preset="tie" />
+<Arrivals id="back" back />
 
-In the same tie, P2 replies to P1 at once, but P1 defers its reply to P2 (the red ring) until it exits. The deferred reply does the job of Lamport's release and goes only to the process that needs it. Two entries now cost 8 messages, $2(N - 1)$ per entry.
+C goes first when <Try on="back" do="ACACCC">its request is first at all four voters it shares</Try>. No voter then tells it that it is behind, so it keeps every vote it is given, even one that it is asked to return.
 
-The paper calls this optimal, but only "if parallel, distributed, symmetric control is used", meaning every process takes part in every decision. Algorithms that consult a subset send fewer messages. A single crash still blocks everyone.
+With five on each list, a write takes four requests, four votes and four returns, so three writes take 36 messages. <Try on="back" do="ACABCB">The figure's first state</Try> has ten more. Four voters each send one, to tell the later request that it is behind. The two voters that take a vote back cause three each: asking C, C's return, and the vote C gets a second time.
 
-## Fewer voters: Maekawa's quorums
+In general a write costs $3(K-1)$ messages when nobody else is asking, and about $4(K-1)$ when everyone keeps asking, because then nearly every request meets another one at each voter.<Side>Maekawa put the worst case at $5(K-1)$. His rules lacked one message, without which the machines can still deadlock, as [Beverly Sanders](https://www.dcc.fc.up.pt/~ines/aulas/1314/SDM/papers/InfoStructDMEsanders.pdf) showed in 1987. With that message, some simulated runs of 31 machines went slightly over his worst case.</Side>
 
-[Maekawa (1985)](https://courses.grainger.illinois.edu/CS425/fa2023/p145-maekawa.pdf) has each process ask only a **quorum** of $K \approx \sqrt{N}$ processes. Each process gives its one vote to one requester at a time. If every two quorums overlap, any two requesters share a voter, and that voter can vote for only one of them. With $N = 7$, the quorums $\{i, i + 1, i + 3\} \bmod 7$ pairwise share exactly one process.
+## Asking everyone
 
-Simple voting is safe but can deadlock, with three requesters each holding one contested vote while waiting for another. In all 20 runs where every process asked at once, it deadlocked before a single entry.
+If every machine sees every request, each can work out for itself whose turn it is, and no votes are needed. In Leslie Lamport's algorithm, from [the 1978 paper](https://lamport.azurewebsites.net/pubs/time-clocks.pdf) that introduced the clock, every machine keeps its own copy of the waiting line, sorted by number and name:
 
-In the matrix below, row $i$ lists the voters process $i$ asks, starting from the $N = 7$ quorums above. Editing a row flags every pair of quorums that no longer meets, and a search over all orders in which the requests can arrive looks for a deadlock of simple voting and draws the cycle of processes waiting on one another. The grid construction, in which a process asks its row and its column of a $\sqrt{N} \times \sqrt{N}$ grid, gives quorums of $2\sqrt{N} - 1$.
+1. To ask, <Try on="lamport" do="12-15">put your request in your line</Try> and send it to everyone.
+2. When a request arrives, <Try on="lamport" do="20-22">put it in your line and acknowledge it</Try>, with your own counter on the answer.
+3. When you have written, <Try on="lamport" do="33-36">take your request out</Try> and tell everyone to do the same.
+4. Write when <Try on="lamport" do="27-30">your request is first in your line, and every other machine has sent you something with a later number</Try>.
 
-<MaekawaGrid />
+An acknowledgment always has a later number than the request, because receiving the request moved the counter past it.
 
-Maekawa's full algorithm lets a voter take its vote back from a lower-ranked request (*inquire*, *relinquish*). [Sanders (1987)](https://www.dcc.fc.up.pt/~ines/aulas/1314/SDM/papers/InfoStructDMEsanders.pdf) found that the published version "neglects to send a FAIL message" in one case and can still deadlock. With the fix, it never deadlocked in 30 runs.
+Below, B has asked, with number 4, and is alone in its line, yet A is writing. Deliver the messages on their way to B until it may write too.
 
-## Comparison
+<Inbox id="inbox" />
 
-| Algorithm | Messages per entry | Sync delay |
-|---|---|---|
-| Coordinator | 3 | $2D$ |
-| Lamport | $3(N - 1)$ | $D$ |
-| Ricart and Agrawala | $2(N - 1)$ | $D$ |
-| Maekawa | $3(K - 1)$ to $5(K - 1)$ | $2D$ |
+B never needs C's acknowledgment. <Try on="inbox" do="AAfACD">C's own request, number 6</Try>, already shows that C has nothing earlier to send, because C's numbers only go up. In the same way B's request, a 4, was all that A needed from B to start writing with its 3.
 
-Each algorithm stops when a process it depends on crashes. For the coordinator algorithm that is the coordinator, for Lamport and for Ricart and Agrawala it is any process, and for Maekawa it is a quorum member.
+This needs links that keep their messages in order. Let <Try on="inbox" do="xCD">A's acknowledgment overtake its request</Try>, and B sees a later number from A, finds no request of A's in its line, and writes beside it. On an ordered link, any earlier request of A's would have arrived before the later number did.
 
-## Lock services in practice
+<Listing id="lamport" file="mutual-exclusion-experiments/lamport.py" lines="1-36" name="lamport.py, run through every order of events for three machines" />
 
-Lock services such as Chubby, ZooKeeper and etcd go back to a coordinator and replicate it with consensus (see [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]]). The remaining problem is a *client* that stops while it holds the lock.
+A write takes a request, an acknowledgment and a release for each of the other 24 machines, 72 messages in all. One silent machine stops everybody, since rule 4 waits for word from all.
 
-The service grants a **lease** that expires unless renewed. A lease protects the lock, not the resource. A client can check its lease and then freeze in a garbage-collection pause that outlasts it. The service rightly grants the lock to someone else. The first client wakes and writes, and two clients have each written as the holder.
+## Two messages in one
 
-A **fencing token** fixes this at the resource ([Kleppmann](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)). The service hands out a number that grows with every grant, and storage rejects a write whose token is lower than the highest it has seen. If the stalled client holds token 33 and the new holder 34, the late write carrying 33 is refused.
+In the figure, A was ahead of B and sent it an acknowledgment and later a release. The first is of no use to B, which can't write before the second comes. Glenn Ricart and Ashok Agrawala [merged the two in 1981](https://www.cs.mcgill.ca/~carl/ricartagrawala.pdf) into one reply that means “go ahead”. A machine that is ahead of you sends it once it has written, and any other machine sends it at once. With a reply from everybody you may write.
 
-In a run with real processes, four clients incremented a shared counter under 100 ms leases while a random one was frozen for 200 ms about every 250 ms. Without fencing, 108 of 3,073 acknowledged increments were lost (3.5%). With storage checking tokens, none were lost. With 50 ms pauses, half the lease, nothing was lost even without fencing, but no lease can be made longer than every pause.
+<Listing id="ra" file="mutual-exclusion-experiments/ricart_agrawala.py" lines="10-33" name="ricart_agrawala.py, checked the same way" />
 
-[Jepsen's analysis of etcd 3.4.3](https://jepsen.io/analyses/etcd-3.4.3) found that its locks "do not provide mutual exclusion" under process pauses, and recommends the lock key's revision as a fencing token.
+Nobody keeps a line any more: <Try on="ra" do="21-22">comparing the request with your own</Try> decides whether to reply now or later. Requests and replies make 48 messages for 25 machines. The links needn't keep their order either, because a machine with an earlier claim sends no reply until it has written.
 
-> [!note]- How this was measured
-> Code: [mutual-exclusion-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/foundations/mutual-exclusion-experiments). Machine: a shared 4-vCPU cloud VM (Intel Xeon, Linux, Python 3.13), not the author's machine, pinned to two busy cores.
->
-> - **Algorithms.** Each process is a separate OS process, connected to every other by TCP on loopback. The receiver holds each message for 20 ms plus 0 to 5 ms of jitter and keeps each link FIFO, so message delay dominates scheduler noise. Messages per entry matched the papers' counts for $N = 3$ to 31, and the three runs of each configuration agreed within 0.6%. A run counts as deadlocked when no process enters for 3 s. Run `sh run_all.sh`, then `python3 summarize.py raw`.
-> - **Fencing.** A lock server (100 ms leases, increasing tokens), a storage server holding one counter, and four clients that read, work 10 ms, check the lease and write; `SIGSTOP` freezes them. Each figure sums three 20-second runs. Run `sh run_fencing.sh > fencing.jsonl`, then `python3 summarize_fencing.py < fencing.jsonl`.
-> - **Figure.** The stepper's model is tested against the same Python classes, replayed with fixed link delays by `reference.py`.
+## What the short list costs
 
-## Related notes
+| Whom a writer asks | Messages per write, for 25 | Trips from one write to the next | Fewest dead machines that stop everyone |
+| --- | --- | --- | --- |
+| One machine | 3 | 2 | 1 |
+| Everyone, Lamport | 72 | 1 | 1 |
+| Everyone, Ricart and Agrawala | 48 | 1 | 1 |
+| Everyone, but any 13 votes will do | 72 or more | 2, sometimes 1 | 13 |
+| Row and column, nine | 24 or more | 2 | 5 |
+| A list of six | 15 to about 20 | 2, sometimes 1 | 6 |
 
-- [[systems/distributed-systems/foundations/clocks|Clocks]]
-- [[systems/distributed-systems/foundations/ordering-events-in-distributed-systems|Ordering events in distributed systems]]
-- [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|Failure detectors, leases and leader election]]
-- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]]
-- [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|Synchronizing access to shared objects]]
+Handing over takes two trips with voters, one for a vote to go back and one for it to be given out again.
+
+Thirteen votes are more than half, so no two writers can both have them, and twelve machines may be down. With a fixed list, one dead machine already stops every writer that has it on its list. With row and column nobody can write once every row, or every column, has a dead machine in it, and five on a diagonal are enough for that. A test of all 53,130 ways to pick five dead machines found none that stops the lists of six.
+
+One machine that decides still needs the fewest messages, but it handles all three for every write. With lists of six, each of the 25 sends or receives only 1.2 to 1.6 per write on average, which is what the short list is for. With Ricart and Agrawala every machine handles almost four, more than the single machine's three.
+
+No list helps when a writer dies, because its permissions never come back. A lock service such as etcd takes a lock back when its holder has been silent for too long. It also lets one machine decide after all, with [[systems/distributed-systems/consensus-and-commit/paxos-intro|a majority of a few replicas]] keeping its record so that another can take over.
+
+But a silent writer may only be paused. It can wake up and write beside the next, and [etcd's documentation warns](https://etcd.io/docs/v3.5/learning/why/) that its lock alone can't protect anything outside etcd. So the file has to make the last check: every lock comes with a higher number than the one before, [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|a fencing token]], and the file refuses any write whose number is lower than one it has already seen.
+
+<details>
+<summary>How this was checked and measured</summary>
+
+**The figures.** A test tries all 10,626 lists of five on the square and finds none that works, and 960 lists of six that do. Another tries every four and every five dead machines, against row and column and against the lists of six. The runs with votes taken back were recorded from the Maekawa class in `dme_bench.py`, in simulated time. In 20,000 more with random delays nobody waited forever and no two wrote together. The messages to B come from one run of `lamport.py`.
+
+**The two listings.** A search went through every order of events for three machines that each write once: 949,199 states for Lamport, 10,484 for Ricart and Agrawala. No two machines wrote together, no run got stuck, and every run used the same number of messages. With links that let messages overtake, Lamport's algorithm fails and the other passes.
+
+**The table.** The six voters' messages were counted in simulated runs of 25 machines: 15 when one asks, 19.8 when all ask again and again. Counts marked “or more” are for one writer alone, and leave out what contested votes add. A handover takes one trip when one of the two writers is itself the only voter that they share, because it then passes the vote on directly.
+
+**Real processes.** Each machine is a process, and all are connected by TCP on one computer, a shared cloud machine with 4 virtual CPUs (Intel Xeon, Python 3.13, December 2026). The receiver holds every message for 20 to 25 ms. All machines ask again and again. Messages per write, median of three runs:
+
+| Machines | 7 | 13 | 21 | 31 |
+| --- | --- | --- | --- | --- |
+| One machine decides | 3 | 3 | 3 | 3 |
+| Lamport | 18 | 36 | 60 | 90 |
+| Ricart and Agrawala | 12 | 24 | 40 | 60 |
+| Maekawa | 7.9 | 11.8 | 15.8 | 19.8 |
+
+Maekawa's lists had 3, 4, 5 and 6 machines. His algorithm never stopped, in these twelve runs or in 18 more with three machines or with the first requests spread over a second. Plain voting, first come, first served, stopped before the first write in all 20 runs where everyone asked at about the same moment, and within 12 writes in 13 of 15 where the first requests were spread out.
+
+With Maekawa's lists the next write came about 1.1 trips after the last in the runs of the table, where the next writer was usually on the last one's list or the other way round. With 31 machines and the first requests spread out it took 2.1, because the two then mostly shared some third machine.
+
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/foundations/mutual-exclusion-experiments)
+
+</details>

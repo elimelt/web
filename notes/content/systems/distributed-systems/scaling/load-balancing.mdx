@@ -15,10 +15,13 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Balls into bins and request dispatch: the effect of a second random choice, four dispatch policies measured on a real HTTP balancer, herding when load information is stale, and hot keys."
+description: "How many servers should a balancer compare before it sends a request, and whose counts should it go by? Two, once the counts are old. And a balancer's own count beats the servers' reports until many balancers share the traffic. Simulated, and measured on a real HTTP balancer."
 sources:
   - title: "Azar, Broder, Karlin and Upfal (1999), Balanced Allocations, SIAM Journal on Computing 29(1)"
     url: https://homes.cs.washington.edu/~karlin/papers/AzarBKU99.pdf
+    type: paper
+  - title: "Talwar and Wieder (2013), Balanced Allocations: A Simple Proof for the Heavily Loaded Case"
+    url: https://arxiv.org/abs/1310.5367
     type: paper
   - title: "Mitzenmacher (2001), The Power of Two Choices in Randomized Load Balancing, IEEE TPDS 12(10)"
     url: https://www.eecs.harvard.edu/~michaelm/postscripts/tpds2001.pdf
@@ -26,131 +29,128 @@ sources:
   - title: "Mitzenmacher (2000), How Useful Is Old Information?, IEEE TPDS 11(1)"
     url: https://www.eecs.harvard.edu/~michaelm/NEWWORK/postscripts/oldinfo-jver-submit.pdf
     type: paper
+  - title: Envoy, supported load balancers
+    url: https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers
+    type: docs
+  - title: NGINX and the "Power of Two Choices" Load-Balancing Algorithm
+    url: https://www.f5.com/company/blog/nginx/nginx-power-of-two-choices-load-balancing-algorithm
+    type: article
 ---
 
-How evenly does a random choice of server spread load? When 1,000 requests each go to one of 1,000 servers chosen uniformly at random, about 37% of the servers receive nothing. In simulation the busiest server received 5.5 requests on average.
 
-The aim of **load balancing**, the assignment of units of work (requests, keys or jobs) to servers, is that no server receives much more than its share. Its quality is measured by the load on the busiest server, or by the tail of the response time. A random choice of server needs no information about the servers. Consulting their load evens it out, provided the load information is fresh.
 
-## Requirements
+Picking a server at random is fair in the long run. At any one moment it isn't, because some servers get a second request while others are still waiting for their first. Below, 1,000 requests go to 100 servers in two ways and stay where they land.
 
-A load balancing scheme should satisfy these properties.
+<Piles id="piles" />
 
-1. All clients compute the same assignment.
-2. Load is evenly distributed, as measured by the busiest server.
-3. Adding or removing a server moves only a few keys.
-4. Tail latency stays low.
-5. Moving keys during rebalancing does not overload any single server.
-6. Load stays even when some keys are far more popular than others.
+An even share would be ten each. The fullest random pile is nine above that. If each request first looks at two servers and joins the one with fewer, the fullest is two above.
 
-Properties 1, 3 and 5 concern placing long-lived keys on servers, the problem of [[systems/distributed-systems/scaling/sharding|sharding]]. Properties 2, 4 and 6 concern dispatch and skewed popularity.
+Drag the slider back to <Try on="piles" do="100">100 requests</Try> and there is less to see: the fullest server holds 4 in the first case and 3 in the second. The gap opens as more arrive. With two choices the fullest server stays about two above an even share [however many requests arrive](https://arxiv.org/abs/1310.5367). With one the distance keeps growing, roughly as the square root of the number sent. It still shrinks as a share of the total, and that is the long run in which random is fair.
 
-## One random choice leaves hot spots
+## What a second server changes
 
-The 37% is the probability that a given server receives none of the 1,000 requests, $(1 - 1/1000)^{1000} \approx 1/e$.
+A request joins a crowded server only if both of the servers it looked at were crowded. When a tenth of them are, that happens one time in a hundred instead of one in ten.
 
-This is the **balls-into-bins** model: $m$ balls, each placed in one of $n$ bins chosen uniformly at random. For $m = n$ the **maximum load**, the number of balls in the fullest bin, is $(1 + o(1)) \ln n / \ln \ln n$ with high probability.
+The effect compounds. A server gets its fourth request only when a request finds two servers that both hold at least three. Those are rare, and were rarer still while requests were arriving, so each share in the second row is less than the square of the one before it. The table is for one request per server and very many servers:
 
-## Two random choices
+| Holding at least | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| Random server | 63% | 26% | 8% | 2% |
+| Emptier of two | 76% | 23% | 0.9% | 0.0006% |
+| Emptiest of three | 82% | 18% | 0.05% | almost none |
 
-Now let each request sample two servers and join the one with fewer requests. A bin reaches a high load only if both samples land on bins that are already loaded. If a fraction $\beta$ of bins hold at least $i$ balls, a new ball reaches level $i+1$ with probability about $\beta^2$. Each level is therefore roughly the square of the one below.
+With a million servers and a million requests, the fullest server held 8 to 10 requests when the choice was random, 4 when it was between two, and 3 when it was between three. This is known as the power of two choices. A third adds little because the second has left so little to do: only six servers in a million hold four requests. [Azar and others](https://homes.cs.washington.edu/~karlin/papers/AzarBKU99.pdf) proved that more servers hardly change this. From two choices on, the fullest pile grows only like the logarithm of the logarithm of the number of servers.
 
-[Azar, Broder, Karlin and Upfal (1999)](https://homes.cs.washington.edu/~karlin/papers/AzarBKU99.pdf) proved that with $d \ge 2$ choices the maximum load for $m = n$ is
+<span id="skewed-key-popularity"></span><span id="scaling-paxos-with-sharding"></span><span id="edge-caching"></span>All of this needs requests that any server can take. If `logo.png` is kept on one server, chosen by hashing its name, then a popular `logo.png` makes a busy server and there is no second one to look at. What to do then, and how Paxos groups can share out the data between them, is in the note on [[systems/distributed-systems/scaling/sharding|sharding]].
 
-$$
-\frac{\ln \ln n}{\ln d} + \Theta(1)
-$$
+## When requests finish
 
-with high probability. The step from one choice to two is an exponential improvement, while more choices beyond two gain only a constant factor. With a million balls and bins, the fullest bin held 8.75 balls on average with one choice and 4 with two.
+Real servers answer their requests, so what matters is no longer the height of a pile but the time a request spends in it. The table comes from a balancer written in Go, in front of eight servers that take one request at a time and are busy 73 to 80% of the time. In the first column the work varies around a mean of 4.6 ms. In the second, one request in a hundred takes 200 ms and all others 2 ms.
 
-## Dispatching requests
+| Mean time | Varied work | A few very long |
+| --- | --- | --- |
+| Random server | 22 ms | 139 ms |
+| Round robin | 13.3 ms | 133 ms |
+| Emptier of two | 10.0 ms | 31 ms |
+| Least connections | 7.4 ms | 12.5 ms |
 
-In dispatch, requests also leave. Each server is a queue, and the quantity of interest is **response time**, waiting plus service.
+*Least connections* compares all eight servers and takes the one with the fewest unanswered requests, which queueing theory calls joining the shortest queue.<Side>The name is from a time when a connection carried one request. With HTTP/2 it carries many, and the thing to count is requests.</Side>
 
-### Utilization sets the tail
+Round robin gives every server the same number of requests, and when a few are very long, that is the wrong thing to make equal. It goes on sending to a server that is stuck on 200 ms of work, so half of all requests take about 55 ms or more, though nearly all need only 2.
 
-With Poisson arrivals and exponential service times at one server (the M/M/1 queue), the mean response time is
+The two policies that count unanswered requests don't know how long a request will take either. They don't have to, because the count at the stuck server grows while the others' shrink.
 
-$$
-R = \frac{S}{1 - U}
-$$
+## When the counts are old
 
-where $S$ is the mean service time and $U$ the **utilization**, the fraction of time the server is busy. The response time is itself exponentially distributed, so its 99th percentile is $R \ln 100 \approx 4.6 R$. With $S = 4$ ms, the p99 is 37 ms at 50% utilization, 92 ms at 80% and 368 ms at 95%. Real traffic is burstier than Poisson, so services keep spare capacity.
+So far, the more servers a balancer compared the better. Its counts were also free and always right: it had sent every request itself, so what it was waiting for at a server was exactly what that server held.
 
-> [!warning] Utilization drives tail latency
-> As $U \to 1$, both the mean response time and its standard deviation grow as $S / (1 - U)$. A server run near full utilization has a high tail latency even when its average load looks efficient.
+A large service has several balancers in front of the same servers, and each knows only what it has sent itself. To learn the rest it has to ask the servers, and between two reports the answer gets old.
 
-### Dispatch policies on a real balancer
+In the next figure the counts of 100 servers are copied at the purple lines, and until the next line every request, from whichever balancer, goes by that copy. Time is measured in service times, the average time a server works on one request. The dot marks balancers that compare all 100. Move it to the lowest point of its curve, then change how often the counts are copied and look for the lowest point again.
 
-Under random dispatch every server sees Poisson arrivals and behaves as its own M/M/1 queue, as if there were no balancer. Better policies use more information. **Round robin** uses a counter. **Two choices** uses the in-flight counts (requests sent and not yet answered) at two random servers, and **least connections** uses the counts at every server.
+<Ages id="ages" />
 
-With a Go HTTP balancer in front of eight backends that each serve one request at a time, at 80% utilization with exponential service of mean about 4 ms, the p99 was 96 ms for random, 56 ms for round robin, 35 ms for two choices and 27 ms for least connections.
+With <Try on="ages" do="100,10,servers">all 100 compared</Try> and a copy every ten service times, look at the line at time 30. That copy shows 15 of the 100 servers empty, eight of them in the picture. Every request of the next ten service times goes to one of those 15. By the next copy each holds between 34 and 57, and 28 other servers have run out of work.
 
-Round robin stops helping when service times vary widely. With 99% of requests taking 2 ms and 1% taking 200 ms, the median request took 62 ms under random and 55 ms under round robin, stuck behind long requests. Least connections avoids a server that holds a long request, because that server's in-flight count grows while the request runs. Its median stayed at 3.2 ms.
+This is called *herding*, and it makes looking at every server worse than looking at none.
 
-## Stale load information
+Comparing fewer servers puts a limit on the herd. When each request draws $d$ of $n$ servers, a given server is in about $d/n$ of the draws, so even the one that looks emptiest gets at most $d$ times its even share. Here an even share is 0.9 requests per service time. With <Try on="ages" do="2,10,servers">two compared</Try>, the favourite gets at most 1.8 and finishes 1, so it gains about 8 before the next copy. With all compared it can get all 90 in each service time.
 
-Least connections needs current queue lengths, but often they come from periodic reports. Picture a board listing every server's queue length, rewritten once per second. Right after an update, every dispatcher sends to the server listed as shortest. By the next update that server has the longest queue. This is **herd behavior**.
+So every further server in the comparison brings a smaller chance of a crowded one, a gain that shrinks quickly, and a bigger herd, a price that grows with the time between copies:
 
-[Mitzenmacher (2000)](https://www.eecs.harvard.edu/~michaelm/NEWWORK/postscripts/oldinfo-jver-submit.pdf) analyzed it as the **periodic update model**: servers with Poisson arrivals and service of mean 1, and a board refreshed every $T$ time units. The figure runs that model with ten servers, all three rows fed the same requests. At $T = 2$ the shortest-on-board row grows one tall column at a time. Moving the slider to "always current" reverses the ranking.
+| Service times between copies | always current | 0.5 | 1 | 2 | 5 to 20 | 50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Best number to compare | all 100 | 5 to 7 | 4 | 3 | 2 | 1 |
 
-<StaleBoard T={2} rho={0.9} />
+From 0.5 to 20 service times, comparing two is at most a third slower than the best number, while comparing all gets nearly eight times slower. [Mitzenmacher](https://www.eecs.harvard.edu/~michaelm/NEWWORK/postscripts/oldinfo-jver-submit.pdf), who studied this model with the same load and number of servers, also found two the best choice over a wide range.
 
-In a simulation with 100 servers at 90% load and a current board, the shortest queue gives a mean response time of 1.07 service times, compared with 2.67 for two choices and 9.86 for random. A board one service time old makes the shortest queue (3.99) worse than two choices (2.98). At ten service times it reaches 23.9, while two choices is at 5.11.
+At <Try on="ages" do="2,50,curves">50 service times</Try>, a random server beats any number. That is soon reached: if a request takes 5 ms, copies once a second are 200 service times apart. Old counts still help if few requests act on them. When one in five compares two servers and the rest go anywhere, the mean falls from 10 service times to 7.7.<Side>These servers are 90% busy. At 50%, comparing two is no better than a random server from about 10 service times on.</Side>
 
-On the real balancer, with queue lengths polled every 100 ms, the shortest reported queue averaged 136 ms, six times random's 21.8 ms. Two choices on the same reports averaged 27.7 ms.
+## Counting what you have sent
 
-Sampling limits the herd, because only requests whose sample includes the apparently shortest server go there. Envoy's least-request balancer samples instead of scanning for this reason ([Envoy](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers)). A balancer can also add the requests it has itself sent since the last report to each server's count, which brought the 136 ms back to 11.7 ms.
+A report covers everybody's requests but is old. A balancer's own count is current but covers only its own. The two can be added: start from the last report, and count one more for every request <Try on="code" do="23">sent to a server</Try> since.<Side>Mitzenmacher tries this too, as a shared board on which every placement is noted at once. It can beat comparing two there, because a shared board hides nobody's requests.</Side>
 
-> [!note]- Deep dive: why two choices keeps queues short
-> With a current board and $d \ge 2$ choices, the fraction of servers holding at least $i$ requests as $n \to \infty$ is $\rho^{(d^i - 1)/(d - 1)}$, where $\rho$ is the load ([Mitzenmacher, 2001](https://www.eecs.harvard.edu/~michaelm/postscripts/tpds2001.pdf)). With one choice it is $\rho^i$. Long queues are doubly exponentially rare, the queueing analogue of the balls-into-bins result.
->
-> Summing these fractions and applying Little's law gives the mean response time. For two choices at load 0.9 the limit is 2.61, against 2.67 simulated with 100 servers. The figure's simulator is tested against these values.
+<Listing id="code" file="load-balancing-experiments/balancer.py" name="balancer.py, tested against the simulation on this page" />
 
-## Skewed key popularity
+The Go balancer, alone in front of its eight servers, ran with and without this at three intervals. The last two rows use no reports, so for them the interval makes no difference.
 
-When each key lives on a fixed server, a uniform hash spreads keys evenly but not requests. Key popularity is often approximately **Zipf-like**: the $k$-th most popular key gets a share proportional to $1 / k^{\alpha}$, with $\alpha$ varying by workload ([Breslau et al., 1999](https://pages.cs.wisc.edu/~cao/papers/zipf-implications.html)).
+| Mean time, with a report every | 4 ms | 20 ms | 100 ms |
+| --- | --- | --- | --- |
+| All eight, report only | 13.0 ms | 32 ms | 136 ms |
+| Two, report only | 11.2 ms | 14.6 ms | 28 ms |
+| All eight, report and requests sent | 8.6 ms | 10.1 ms | 11.7 ms |
+| Round robin | 13.3 ms | 13.3 ms | 13.3 ms |
+| All eight, own unanswered requests | 7.4 ms | 7.4 ms | 7.4 ms |
 
-The two-choices result is about independent requests and does not cover this case. A key with a fraction $p$ of all requests overloads its server whenever $p > 1/n$. With 32 servers, a key with 6% of requests needs at least two.
+The addition stops the herd, because each request sees a fuller server where the last one went. But with a report every 100 ms it is only a little better than round robin, which knows nothing, and the plain count of unanswered requests beats both. That count falls when a request is answered, while the sum only rises until the next report, so a server that has long finished its work still looks full. A balancer that sends all the traffic has no use for reports.
 
-- **Two choices per key.** Partial key grouping hashes each key to two servers and splits its requests between them ([Nasir et al., 2015](https://arxiv.org/abs/1504.00788)). Both must be able to serve the key, and two suffice only while $p \le 2/n$.
-- **A small front-end cache.** [Fan et al. (2011)](https://www.pdl.cmu.edu/PDL-FTP/HECStorage/socc11_caching_abs.shtml) proved that caching $O(n \log n)$ of the hottest keys balances $n$ servers, however many keys there are.
+## When to ask the servers
 
-## Scaling Paxos with sharding
+Reports were meant for a balancer that can't count what others have sent. Suppose ten balancers share the traffic. Would you have each go by the tenth it can count, or ask the servers every ten service times and add what it has sent since? Choose first, then see what more frequent reports change.
 
-One design combines [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] with sharding. The key space is split into shards. Each shard is served by its own Paxos group, which runs the state machine for its keys, and a dedicated Paxos group, the **shard master**, owns the assignment of shards to groups.
+<Balancers id="balancers" />
 
-```mermaid
-flowchart TD
-    Client[Client] -->|where does key k live?| SM[Shard master<br/>Paxos group]
-    Client -->|request for key k| S2
+The tenth is better: 3.6 service times, against 5.0 for the reports with two servers compared. With all compared, the reports do worse than a random server. Every balancer gets the same report, sees the same empty servers, and can't see the other nine sending there too.<Side>Subtracting its own answered requests as well hardly helps, because the other nine still go unseen.</Side> Own counts are incomplete in a different way at each balancer, so their mistakes don't all fall on the same servers.
 
-    subgraph Shards
-        S1[Shard 1<br/>Paxos group<br/>keys a–h]
-        S2[Shard 2<br/>Paxos group<br/>keys i–p]
-        S3[Shard 3<br/>Paxos group<br/>keys q–z]
-    end
+This ends when each balancer sees too little. If a hundred share the traffic, each is waiting for about six requests at a hundred servers. Nearly every count it compares is zero, so even an old report tells it something. In this model, with 100 servers that are 90% busy, reports every ten service times are worth having from about 25 balancers, and more frequent ones sooner.
 
-    SM -.assigns key ranges.-> S1
-    SM -.-> S2
-    SM -.-> S3
-```
+## How many, and by which count
 
-Requests and data both spread across the groups, and the shard master can move shards to rebalance load.
+So with a few balancers, let each count its own unanswered requests, and don't ask the servers. With so many that most of their counts are zero, add what the balancer has sent to the last report, and compare two.
 
-## Edge caching
+By its own count, a balancer can compare two or all. Envoy's [least-request policy](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers) compares two unless told otherwise. NGINX [recommends](https://www.f5.com/company/blog/nginx/nginx-power-of-two-choices-load-balancing-algorithm) two, with `random two`, when there are several balancers, because it expects those that compare all to herd on their own counts as well. In the simulation they don't: with ten balancers, comparing all takes 3.6 service times and comparing two 4.2. But its servers are all equally fast, and real ones may not be.
 
-Content specific to one user can be cached on that user's machine. Shared content, such as `logo.png`, can be cached on one server chosen by hashing its name, so each object occupies memory on one server instead of every server. An object hotter than one server can handle is the hot-key problem again, and it must be spread across several servers.
+A broken server is a better reason for two. It often fails fast: it returns an error at once, never has an unanswered request, and so looks as empty as a server can. In the simulation, a lone balancer compared all 100 servers, and one of them answered at once. It had to share with whichever others were idle, and still got 8% of the requests, eight times its even share. With two compared it got 2%, because the limit that held back the herd holds here too: no server gets more than $d$ times its even share, however good it looks.
 
-> [!note]- How the numbers were measured
-> Code and raw results are in [load-balancing-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/scaling/load-balancing-experiments). Everything ran on a shared 4-vCPU cloud VM (Intel Xeon, Linux 6.18, Go 1.24.7), not dedicated hardware.
->
-> - **Simulations.** `lbsim` (Go) places balls one at a time, each joining the least loaded of $d$ sampled bins (20 trials at $n = 10^6$), and simulates the periodic update model (five runs of 400,000 requests). `check.py` checks them against the Poisson approximation, the fluid limit and the fixed point above.
-> - **Balancer.** `lbbench` runs eight backends that each serve one request at a time by sleeping, a balancer tracking in-flight counts, and an open-loop generator sending 1,400 Poisson requests per second, timed from each scheduled send time. Values are medians of three 20 s runs pinned to two vCPUs. Simulating the same eight queues gave nearly the same numbers, and the polled runs were within 10% of the periodic update model.
+<details>
+<summary>How this was made</summary>
 
-## Related notes
+**Simulated.** The figure with old counts and the plot with several balancers use one model of 100 servers: requests arrive at random (Poisson), servers are 90% busy, work first come first served, and take an exponential time with mean 1. Servers to compare are drawn with replacement, except that "all" looks at each once, and equal counts are settled at random. Each mean is over five runs of 400,000 requests, or 4 million at 50 service times between copies. A Go program agrees within 3%, and the Python class above, driven by a third simulator, within 3.5%. The runs with a million servers were made 20 times for each number of choices.
 
-- [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|Queueing models and tail latency]], for least work left and shared queues
-- [[systems/performance/tail-latency-percentiles|Tail latency and percentiles]]
-- [[systems/distributed-systems/scaling/sharding|Sharding]]
-- [[systems/networks/5-application/CDNs|Content delivery networks]]
+**Measured.** The balancer, its eight servers and the sender of requests ran on one shared cloud machine with 4 virtual CPUs (Intel Xeon, Linux 6.18, Go 1.24.7), by December 22, 2026. A server works by sleeping, so 4 ms asked for became 4.6 ms, and a load meant to be 70% became 80% (73% where a few requests were very long). 1,400 requests a second arrived at random times, and each was timed from the moment it should have been sent. Numbers are medians of three runs of 20 seconds.
+
+**Not measured.** Several balancers at once, more than eight servers, servers of unequal speed, or a broken server.
+
+[Scripts, results and tests](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/scaling/load-balancing-experiments)
+
+</details>
