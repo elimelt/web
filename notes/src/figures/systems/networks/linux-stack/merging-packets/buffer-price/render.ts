@@ -20,7 +20,7 @@ export function render(): string {
   /** Pairs exchanged, for the orange points. n pairs far enough apart make 1 + 3n buffers, 15 leave nothing merged. */
   const pairs = of("swapped")
     .map((p) => ({ ...p, n: p.buffers === 45 ? 15 : (p.buffers - 1) / 3 }))
-    .map((p) => (p.n === 15 ? "" : `<span class="bp-pairs" style="left:${left(p.buffers)}%;top:${top(p.us)}%">${p.n}</span>`))
+    .map((p) => (p.n === 15 ? "" : `<span class="bp-pairs" style="left:${left(p.buffers)}%;top:${top(p.us)}%">${p.n === 1 ? "1 pair" : p.n}</span>`))
     .join("");
   const last = (kind: Point["kind"]) => of(kind).find((p) => p.buffers === 45)!.us;
   return `<p class="bp-title">CPU time to receive the same 45 packets</p>
