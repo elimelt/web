@@ -92,9 +92,9 @@ export function render(): string {
 <div class="ps-plot ps-top"><svg viewBox="0 0 ${SIZE} ${SIZE}" preserveAspectRatio="none" aria-hidden="true"><path class="ps-all" d="${stairs(SIZE)}"/><path class="ps-taken" data-part="taken" d="${v.taken}"/><path class="ps-later" data-part="later" d="${v.later}"/><path class="ps-here" data-part="here" d="${v.here}"/></svg>
 <dl class="ps-count"><div><dt data-part="commits">${v.commits}</dt><dd>make <b data-part="pairs">${v.pairs}</b></dd></div>
 <div><dt>equal pairs</dt><dd><b data-part="average">${v.average}</b> on average, <b class="ps-found"><i></i><span data-part="found">${v.found}</span></b> here</dd></div></dl></div>
+<p class="ps-chance">Chance that some two are equal: <output name="chance">${v.chance}</output></p>
 <div class="ps-plot ps-low" role="img" aria-label="Chance that some two of the commits so far share a name"><svg viewBox="0 0 ${SIZE} 100" preserveAspectRatio="none" aria-hidden="true"><path class="ps-half" d="M0 50H${SIZE}"/><path class="ps-curve" data-part="curve" d="${v.curve}"/></svg>
-<i class="ps-at" data-part="at" style="left:${v.at}%;bottom:${v.height}%"></i><span class="ps-half-name">50%</span>
-<p class="ps-chance">chance that some two are equal: <output name="chance">${v.chance}</output></p></div>
+<i class="ps-at" data-part="at" style="left:${v.at}%;bottom:${v.height}%"></i><span class="ps-half-name">50%</span></div>
 <div class="ps-ticks" aria-hidden="true">${ticks}</div>
 <div class="ps-dots" data-part="dots" role="img" aria-label="Where the first equal pair came in each batch">${v.dots}</div>
 <p class="ps-under">First equal pair in each of ${BATCHES.length} batches of ${SIZE} commits <span data-part="none">${v.none}</span></p>

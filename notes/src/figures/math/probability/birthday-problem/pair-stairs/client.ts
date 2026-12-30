@@ -16,6 +16,7 @@ define("pb-pair-stairs", (root) => {
     const v = view(state);
     for (const name of ["taken", "here", "later", "curve"] as const) part(root, name).setAttribute("d", v[name]);
     for (const name of ["commits", "pairs", "average", "found", "chance", "none"] as const) put(name, v[name]);
+    root.dataset.digits = `${state.digits}`;
     const at = part(root, "at");
     at.style.left = `${v.at}%`;
     at.style.bottom = `${v.height}%`;
