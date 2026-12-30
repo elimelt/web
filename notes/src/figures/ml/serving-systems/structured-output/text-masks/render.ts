@@ -27,7 +27,7 @@ export function saysHtml(s: Shown, at: number): string {
   const state = s.states[at];
   const m = s.masks[state] as Mask | undefined;
   if (!m) return "Loading the vocabulary…";
-  const head = `State ${state} allows <b>${count(m.count)}</b> of ${count(TOKENS)} tokens`;
+  const head = `State ${state} allows <b>${count(m.count)}</b> of GPT-2’s ${count(TOKENS)} tokens`;
   const end = s.ends.includes(state) ? (m.count ? " The text may also end here." : " The text ends here.") : "";
   return `${head}${m.sample.length ? `${m.count > m.sample.length ? ", among them" : ":"} ${m.sample.map((t) => `<code>${[...t].map(glyph).join("")}</code>`).join(" ")}` : "."}${m.sample.length && end ? "." : ""}${end}`;
 }

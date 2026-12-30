@@ -6,7 +6,7 @@ def choose(next_probs, prompt, options, encode, ends):
 
     next_probs(tokens): the model's next-token probabilities.
     encode(option): its tokens, as they follow the prompt.
-    ends: ids of the tokens that can only follow a whole word.
+    ends: ids of the tokens that show an option has ended.
     """
     tree = {}
     for option in options:
