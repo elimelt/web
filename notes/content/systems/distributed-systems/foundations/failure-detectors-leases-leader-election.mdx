@@ -13,16 +13,19 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How a process decides that a peer has crashed, how long a grant of authority lasts, and how a group picks one process to act, from the Chandra-Toueg hierarchy and the quality-of-service metrics of heartbeat detectors to leader election in Chubby, ZooKeeper, etcd and Raft. The phi accrual detector and its Akka and Cassandra variants are replayed on heartbeats recorded from a JVM under garbage-collection load, and leases are analyzed under bounded clock drift together with the fencing tokens that stop a stalled holder."
+description: "How long to wait before calling a silent process dead, why every answer is sometimes wrong, and how leases and fencing tokens keep a wrong answer from doing harm. With ten recorded minutes of heartbeats to set a timeout on."
 sources:
+  - title: Fischer, Lynch and Paterson (1985), Impossibility of Distributed Consensus with One Faulty Process
+    url: https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf
+    type: paper
   - title: Chandra and Toueg (1996), Unreliable Failure Detectors for Reliable Distributed Systems
-    url: https://dl.acm.org/doi/10.1145/226643.226647
+    url: https://cs.nyu.edu/~apanda/classes/sp25/papers/chandra-toueg.pdf
     type: paper
   - title: Chandra, Hadzilacos and Toueg (1996), The Weakest Failure Detector for Solving Consensus
     url: https://courses.csail.mit.edu/6.895/fall02/papers/Chandra/jacm96.pdf
     type: paper
-  - title: Chen, Toueg and Aguilera (2002), On the Quality of Service of Failure Detectors
-    url: https://doi.org/10.1109/12.980014
+  - title: Chen, Toueg and Aguilera (2000), On the Quality of Service of Failure Detectors
+    url: https://www.microsoft.com/en-us/research/uploads/prod/2000/06/dsn00_fdqos.pdf
     type: paper
   - title: Hayashibara, Défago, Yared and Katayama (2004), The φ Accrual Failure Detector
     url: https://dspace02.jaist.ac.jp/dspace/bitstream/10119/4784/1/IS-RR-2004-010.pdf
@@ -30,236 +33,158 @@ sources:
   - title: Das, Gupta and Motivala (2002), SWIM, Scalable Weakly-consistent Infection-style Process Group Membership Protocol
     url: https://courses.grainger.illinois.edu/cs425/fa2022/dsn02-SWIM.pdf
     type: paper
-  - title: Burrows (2006), The Chubby Lock Service for Loosely-Coupled Distributed Systems
-    url: https://static.googleusercontent.com/media/research.google.com/en//archive/chubby-osdi06.pdf
-    type: paper
   - title: Gray and Cheriton (1989), Leases - An Efficient Fault-Tolerant Mechanism for Distributed File Cache Consistency
-    url: https://dl.acm.org/doi/10.1145/74850.74870
+    url: https://courses.cs.duke.edu/spring15/cps210/readings/leases-sosp89.pdf
     type: paper
   - title: Kleppmann (2016), How to Do Distributed Locking
     url: https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
     type: blog
+  - title: Burrows (2006), The Chubby Lock Service for Loosely-Coupled Distributed Systems
+    url: https://static.googleusercontent.com/media/research.google.com/en//archive/chubby-osdi06.pdf
+    type: paper
   - title: Ongaro and Ousterhout (2014), In Search of an Understandable Consensus Algorithm
     url: https://raft.github.io/raft.pdf
     type: paper
-  - title: Apache Cassandra, FailureDetector.java
-    url: https://github.com/apache/cassandra/blob/trunk/src/java/org/apache/cassandra/gms/FailureDetector.java
+  - title: Apache Pekko 1.1.3, PhiAccrualFailureDetector.scala
+    url: https://github.com/apache/pekko/blob/v1.1.3/remote/src/main/scala/org/apache/pekko/remote/PhiAccrualFailureDetector.scala
     type: code
-  - title: Apache Pekko, PhiAccrualFailureDetector.scala
-    url: https://github.com/apache/pekko/blob/main/remote/src/main/scala/org/apache/pekko/remote/PhiAccrualFailureDetector.scala
+  - title: Apache Cassandra 5.0.2, FailureDetector.java
+    url: https://github.com/apache/cassandra/blob/cassandra-5.0.2/src/java/org/apache/cassandra/gms/FailureDetector.java
+    type: code
+  - title: Amazon S3 User Guide, How to prevent object overwrites with conditional writes
+    url: https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html
+    type: docs
+  - title: Kubernetes client-go 0.35.0, leaderelection.go
+    url: https://github.com/kubernetes/client-go/blob/v0.35.0/tools/leaderelection/leaderelection.go
     type: code
 ---
 
-A JVM that sent a UDP heartbeat every 100 ms never crashed during a 10-minute recording. Under garbage-collection load, though, the longest gap between its heartbeats in each run was 336 to 577 ms, and a monitor that suspected it after 300 ms of silence did so 2 to 4 times per run.
+The process recorded below never crashed. It sent a heartbeat every 100 ms for ten minutes, and you are the machine that listens. Your only rule is a timeout: how long a silence may last before you declare the process dead. Drag the line.
 
-A monitor of this kind is a **failure detector**, which outputs at each process the set of processes it currently suspects to have crashed. Every implementable failure detector makes mistakes like these, and practical designs bound the cost of a mistake. Together with leases and leader election, failure detectors determine when a node is treated as failed, which node may act, and for how long. All three underlie [[systems/distributed-systems/consensus-and-commit/paxos-intro|consensus]] and [[systems/distributed-systems/consensus-and-commit/managing-critical-state|the management of critical state]].
+<Silences id="silences" />
 
-## Failure detection in asynchronous systems
+At <Try on="silences" do="300">300 ms</Try> you declare a live process dead four times. At <Try on="silences" do="580">580 ms</Try> you never do, but a process that really dies can go unnoticed for more than half a second. Moving the line trades [mistakes against detection time](https://www.microsoft.com/en-us/research/uploads/prod/2000/06/dsn00_fdqos.pdf).
 
-In an asynchronous system, message delay and processing time have no upper bound. No finite observation then distinguishes a crashed process from a slow one. The FLP result ([Fischer, Lynch and Paterson 1985](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf)) shows that no deterministic protocol solves consensus in this model if even one process may crash. A failure detector isolates the missing timing information. Consensus algorithms are written against a detector with stated properties, and implementing the detector becomes a separate question.
+Even 580 ms is safe only in hindsight. The longest silence, 577 ms, came from a [garbage collection](/software/java/garbage-collection) that stopped every thread of the process, including the one that sends heartbeats. Nothing bounds the next one: collections have been known to last [several minutes](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html).
 
-[Chandra and Toueg (1996)](https://dl.acm.org/doi/10.1145/226643.226647) classify detectors by completeness and accuracy. **Completeness** requires that every crashed process is eventually suspected, by every correct process (strong) or by some correct process (weak). **Accuracy** restricts wrong suspicions. Strong accuracy forbids suspecting any correct process, and weak accuracy requires that some correct process is never suspected. The *eventual* variants require these only after some unknown time.
+From outside, “it is impossible for one process to tell whether another has died (stopped entirely) or is just running very slowly” ([Fischer, Lynch and Paterson](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf)). So a **failure detector** never reports a crash. It reports a suspicion, and takes it back if the process speaks again.
 
-The perfect detector $P$ (strong completeness, strong accuracy) requires bounds on delay that an asynchronous network does not provide. The eventually strong detector $\Diamond S$ combines strong completeness with eventual weak accuracy. Its suspicions may be arbitrarily wrong for an arbitrary prefix of the execution, provided that eventually some correct process is suspected by no correct process. Chandra and Toueg give a consensus algorithm that uses $\Diamond S$ and tolerates $f < n/2$ crashes.
+## A timeout that learns
 
-How weak can a detector be and still solve consensus? [Chandra, Hadzilacos and Toueg (1996)](https://courses.csail.mit.edu/6.895/fall02/papers/Chandra/jacm96.pdf) answer for the case where a majority of processes is correct: the weakest is $\Diamond W$, the eventually weak detector. The proof goes through $\Omega$, a detector that outputs one trusted process. After some time, all correct processes trust the same correct process. Any detector that solves consensus can be transformed into $\Omega$, and $\Omega$ can be obtained from $\Diamond W$.
+While the process was quiet, no silence lasted longer than 111 ms, and a line at 500 ms wastes most of its wait. The [φ accrual detector](https://dspace02.jaist.ac.jp/dspace/bitstream/10119/4784/1/IS-RR-2004-010.pdf) learns from the last thousand gaps instead, which it takes for a sample of a normal distribution. Its suspicion φ grows with the silence, and reaches 8 when a silence this long or longer has one chance in 10<sup>8</sup>. You choose the threshold Φ that raises the alarm, and that comes to a timeout:
 
-Consensus thus requires an eventually stable leader hint and majority quorums, and does not require accurate failure detection. Paxos and Raft have this structure. Their leader hint can be wrong for any length of time without violating safety, and progress resumes once it stabilizes.
+<Listing id="accrual" file="failure-detector-experiments/accrual.py" />
 
-## Heartbeat detectors
+At Φ = 8, a common default, ten heartbeats a second should give one false alarm in about four months. Here is the same recording around minute 3, when the process begins to allocate memory.
 
-Implementations approximate an eventually accurate detector with **heartbeats**. The monitored process $p$ sends a message every $\Delta_i$ (the heartbeat period), and the monitor $q$ suspects $p$ when no heartbeat has arrived for longer than a timeout. Under partial synchrony, delays are bounded after an unknown time. A timeout that grows after each wrong suspicion eventually exceeds the bound and stops producing mistakes. Chandra and Toueg implement $\Diamond P$, and hence $\Diamond S$, this way in that model.
+<Chase id="chase" />
 
-[Chen, Toueg and Aguilera (2002)](https://doi.org/10.1109/12.980014) define the **quality of service** of a detector by metrics that apply to any implementation:
+In the quiet the detector waits 104 ms. Then comes a silence of 283 ms, to which the window gives a chance of one in 10<sup>12,600</sup>. The arithmetic is right, but all the gaps in the window came from a process that wasn't collecting garbage. Each long gap raises the line, and ten more outrun it on the way up. Nor is the normal curve right in the quiet: the three alarms not drawn were raised there, by gaps of 104 to 107 ms.
 
-- **detection time** $T_D$: the time from a crash to the start of permanent suspicion;
-- **mistake rate** $\lambda_M$: wrong suspicions per unit time, whose reciprocal is the mistake recurrence time $T_{MR}$;
-- **mistake duration** $T_M$: how long a wrong suspicion lasts before the next heartbeat corrects it;
-- **query accuracy probability** $P_A$: the probability that the detector's output is correct at a random time while $p$ is alive.
+<Try on="chase" do="16">Φ = 16</Try> promises one mistake in thirty million years and makes seven in eight minutes. What does help is to <Try on="chase" do="8 floor">assume a spread of at least 50 ms</Try>, whatever the window says. One false alarm is left, for a quiet wait of 381 ms.
 
-The timeout trades detection time against the other metrics. With a timeout $\tau$ after the last heartbeat, detection takes at most $\tau$ plus one heartbeat's transit time. A mistake occurs whenever an inter-arrival interval exceeds $\tau$, so the mistake rate is the tail of the inter-arrival distribution evaluated at $\tau$.
+A fixed line at 381 ms would have done as well here. What learning still buys is the mean: one setting works for a heartbeat every 100 ms and for one every 5 s. The systems that ship this detector use the mean, and don't rely on the measured spread alone:
 
-Choosing $\tau$ requires knowing that distribution. It changes with network load, scheduling and, in garbage-collected runtimes, collector pauses. Chen et al. estimate the expected arrival time of the next heartbeat from the last $n$ arrivals and add a fixed safety margin $\alpha$. Accrual detectors also adapt the timeout to the observed variance.
+- **Pekko**, the open-source fork of Akka, [adds 3 s to the mean](https://github.com/apache/pekko/blob/v1.1.3/cluster/src/main/resources/reference.conf) and assumes a spread of at least 100 ms.
+- **Cassandra** treats the gaps as [exponentially distributed](https://github.com/apache/cassandra/blob/cassandra-5.0.2/src/java/org/apache/cassandra/gms/FailureDetector.java), which turns Φ = 8 into 18.4 times the mean gap. A node that was itself paused for more than 5 s marks nobody down for a while, since it heard nobody in that time.
 
-### The phi accrual detector
+In [SWIM](https://courses.grainger.illinois.edu/cs425/fa2022/dsn02-SWIM.pdf), a machine that gets no answer first asks a few others to try, in case only its own path is broken.
 
-The **φ accrual detector** ([Hayashibara et al. 2004](https://dspace02.jaist.ac.jp/dspace/bitstream/10119/4784/1/IS-RR-2004-010.pdf)) outputs a continuous suspicion level instead of a binary verdict. It keeps the last $W$ inter-arrival intervals (the paper uses $W = 1000$), fits a distribution to them, and reports
+## Two leaders at once
 
-$$
-\varphi(t) = -\log_{10} P_{\text{later}}(t - T_{\text{last}}),
-$$
+The process that does the work is the **leader**, and an alarm is raised so that another can take over. If the old leader wasn't dead, there are now two, and the first can't be told to stop, because it is paused or unreachable.
 
-where $T_{\text{last}}$ is the arrival time of the most recent heartbeat and $P_{\text{later}}(x) = 1 - F(x)$ is the fitted probability that the next heartbeat arrives more than $x$ after the previous one.
+A [lease](https://courses.cs.duke.edu/spring15/cps210/readings/leases-sosp89.pdf) settles this in advance, by making the right to lead run out. The holder keeps renewing it and stops by its own clock when it can't. Whoever grants it, such as the master of [Google's file system](/systems/distributed-systems/case-studies/google-file-system), waits out the term before naming another leader. The term is a timeout too, but one that both sides know.<Side>The two clocks need only run at nearly [the same rate](/systems/distributed-systems/foundations/clocks). The holder counts from when it asked and the grantor from when it answered, so with a small margin for drift the holder stops first.</Side>
 
-An application that suspects $p$ when $\varphi \geq \Phi$ accepts a mistake probability of about $10^{-\Phi}$ per interval, if the fitted model is correct. $\Phi = 1$ gives about 10%, and $\Phi = 2$ about 1%. Applications with different requirements can apply different thresholds to the same $\varphi$ value; the accrual design exists for that purpose.
+That covers a holder that is cut off but running. Now let it pause:
 
-Since $\varphi$ increases monotonically in $t$, a threshold is equivalent to a timeout recomputed after every heartbeat. With a normal model of mean $\mu$ and standard deviation $\sigma$ over the window,
-
-$$
-\tau = \mu + \sigma \, z_\Phi, \qquad z_\Phi = Q^{-1}(10^{-\Phi}),
-$$
-
-where $Q$ is the standard normal tail function. $\Phi = 8$ gives $z_\Phi = 5.61$, and the timeout is the mean interval plus 5.6 standard deviations of the recent history. With an exponential model, $P_{\text{later}}(x) = e^{-x/\mu}$, and
-
-$$
-\varphi(t) = \frac{t - T_{\text{last}}}{\mu \ln 10}, \qquad \tau = \Phi \, \mu \ln 10.
-$$
-
-Under this model $\Phi = 8$ gives a timeout of $18.4\mu$ regardless of the variance.
-
-Deployed detectors differ from the paper, and the differences matter when tuning them.
-
-- **Akka and Apache Pekko** use the normal model ([`PhiAccrualFailureDetector.scala`](https://github.com/apache/pekko/blob/main/remote/src/main/scala/org/apache/pekko/remote/PhiAccrualFailureDetector.scala)). They increase the mean by `acceptable-heartbeat-pause`, floor the standard deviation at `min-std-deviation`, and replace the normal tail with the logistic approximation $1/(1 + e^{-y(1.5976 + 0.070566 y^2)})$. The [cluster defaults](https://github.com/apache/pekko/blob/main/cluster/src/main/resources/reference.conf) are a 1 s heartbeat, a 3 s acceptable pause, a 100 ms minimum standard deviation, 1000 samples and $\Phi = 8$. Under the approximation, $\Phi = 8$ corresponds to $y = 5.23$ standard deviations rather than 5.61. With a steady 1 s heartbeat the default timeout is about $1 + 3 + 0.1 \times 5.23 \approx 4.5$ s.
-- **Apache Cassandra** uses the exponential model ([`FailureDetector.java`](https://github.com/apache/cassandra/blob/trunk/src/java/org/apache/cassandra/gms/FailureDetector.java), following [CASSANDRA-2597](https://issues.apache.org/jira/browse/CASSANDRA-2597)) with 1000 samples and `phi_convict_threshold` = 8. A node is convicted after about 18.4 mean gossip intervals without a heartbeat.
-
-The exponential model ignores the variance of the intervals and sets a timeout proportional to the mean. The normal model scales the timeout with the observed spread. It also assigns a very small probability to an interval far outside the window's history, such as the first long pause after a quiet period.
-
-### Heartbeats from a JVM under GC load
-
-The three detectors were replayed on heartbeats recorded from a real sender. A JVM (OpenJDK 21, Parallel GC, 2 GB heap) sent a UDP heartbeat every 100 ms for 10 minutes to a receiver process on the same 4-vCPU cloud VM. From minute 3 to minute 7, two threads in the sender's JVM ran an allocation workload that retained about 800 MB. Each stop-the-world collection also stopped the heartbeat thread.
-
-The [Pekko configuration](https://github.com/apache/pekko/blob/main/cluster/src/main/resources/reference.conf) names garbage collection as a reason for `acceptable-heartbeat-pause`, and the same pause undermines the leaseholder described in [[#Leases]]. The run was repeated three times with different workload seeds. Transit time over the loopback interface was 0.19 to 0.20 ms at the median and at most 12 ms, so the variation in arrival times comes from the sender.
-
-Outside the workload the intervals stayed near the period. In each run 99% of them were at most 101.9 ms, and the longest was 110 to 115 ms. During the workload the JVM logged 283 to 293 collection pauses per run. Between 200 and 245 intervals exceeded 150 ms, and the 99th percentile was 234 to 265 ms.
-
-Heartbeats are scheduled at fixed times, so a heartbeat delayed by a pause is followed immediately by the next one. The mean interval stayed at 100 ms in both phases while the variance grew. No heartbeat was lost.
-
-Run 1 is replayed below under a chosen detector and threshold, which set the timeout after every heartbeat. The detail view draws the time since the last heartbeat beside that timeout and shades each wrong suspicion, with a strip above it marking every wrong suspicion in the trace. The lower chart traces each detector's mean timeout and mistake rate as the threshold varies.
-
-<PhiDetector />
-
-| Detector and setting | Mean timeout | Wrong suspicions | In the first minute of the workload |
-|---|---|---|---|
-| Fixed timeout, 300 ms | 300 ms | 2 to 4 | 2 to 4 |
-| Fixed timeout, 500 ms | 500 ms | 0 to 1 | 0 to 1 |
-| φ exponential (Cassandra), $\Phi = 2$ | 461 ms | 0 to 1 | 0 to 1 |
-| φ exponential (Cassandra), $\Phi = 8$ | 1842 ms | 0 | 0 |
-| φ normal, $W = 1000$, $\Phi = 3$ | 169 to 190 ms | 71 to 79 | 40 to 46 |
-| φ normal, $W = 1000$, $\Phi = 8$ | 226 to 263 ms | 14 to 20 | 11 to 17 |
-| φ normal, $W = 100$, $\Phi = 8$ | 211 to 243 ms | 10 to 29 | 2 to 5 |
-| φ normal, $W = 1000$, $\Phi = 8$, $\sigma \geq 50$ ms | 381 to 383 ms | 0 to 1 | 0 to 1 |
-
-Ranges are over the three runs. Each run is judged on 5,000 intervals (8.3 minutes), of which 4 minutes fall in the workload.
-
-During the quiet first three minutes, the standard deviation of the normal model's window fell below 1 ms, and at $\Phi = 8$ its median timeout was 101 to 104 ms. The collection pauses then lengthened intervals to between 150 and 580 ms. Of each run's wrong suspicions, 11 to 17 occurred in the first minute of the workload, before the 1000-interval window held enough pauses to raise $\sigma$. For the rest of the workload the median timeout was 324 to 380 ms, and no further mistakes occurred.
-
-The nominal mistake probability of $10^{-8}$ per interval assumes that the next interval comes from the distribution the window describes, and at a change of regime that assumption fails.
-
-At equal mean timeout, the normal model made more mistakes on these traces than a fixed timeout. Interpolated to a mean timeout of 300 ms, it made 65 to 119 wrong suspicions per hour, compared with 14 to 39 for the fixed timeout and 14 to 48 for the exponential model. That mean, however, averages a short timeout during quiet periods with a long one during the workload. While the sender was quiet, it would have detected a crash about 104 ms after the last heartbeat, where the 300 ms fixed timeout always waits 300 ms.
-
-A smaller window ($W = 100$) adapted faster at the onset, with 2 to 5 mistakes in the first minute. It also forgot the pauses faster. After the workload stopped, its timeout shrank toward 100 ms, and it made 3 to 18 more mistakes on the residual jitter.
-
-A floor on the standard deviation, which Akka sets with `min-std-deviation`, addresses both problems: with $\sigma \geq 50$ ms the normal model made 0 or 1 mistakes at a mean timeout of 382 ms. Cassandra's exponential model at its default threshold made no mistakes, with a timeout of 18.4 periods.
-
-> [!note]- How the heartbeats were recorded and replayed
-> [`Sender.java`](failure-detector-experiments/Sender.java) schedules heartbeat $k$ at $t_0 + 100k$ ms and sends it as soon as possible after that time; none are skipped. Each datagram carries a sequence number and the sender's `System.nanoTime()`. [`receiver.py`](failure-detector-experiments/receiver.py) records the receiver's `CLOCK_MONOTONIC` arrival time. Both read the same clock, so arrival minus send time is the transit time. [`run.sh`](failure-detector-experiments/run.sh) records the three runs with `java -Xms2g -Xmx2g -XX:+UseParallelGC` (400,000 retained arrays of 1 to 3 KB, two allocating threads, workload from 180 s to 420 s after the JVM starts). The traces are kept with their GC logs in [`traces/`](failure-detector-experiments/traces/run1.csv.gz), gzip-compressed, to be decompressed before analysis. [`analyze.mjs`](failure-detector-experiments/analyze.mjs) replays the traces through the same detector code the figure runs and writes [`results.json`](failure-detector-experiments/results.json). The detectors are judged from heartbeat 1000 onward, after the window has filled. Every suspicion counts as a mistake, since the sender never crashed. The reported detection time is the mean timeout after a heartbeat: the detection time for a crash immediately after a heartbeat is sent, less that heartbeat's transit time. [`reference.py`](failure-detector-experiments/reference.py) is an independent implementation of the three detectors (bisection on $\varphi$, with the normal tail from `math.erfc`), and the figure's tests check the TypeScript model against it. Environment: OpenJDK 21.0.12.1, Node.js 22.23.4 and Python 3.13 on Linux 6.18, a 4-vCPU Intel Xeon VM at 2.1 GHz with 16 GB of memory. The receiver and the analysis ran on the same VM, and nothing else ran during the recordings.
-
-### SWIM
-
-Heartbeating every member from every other member costs $O(n^2)$ messages per period. **SWIM** ([Das, Gupta and Motivala 2002](https://courses.grainger.illinois.edu/cs425/fa2022/dsn02-SWIM.pdf)) separates detection from dissemination. In each protocol period a member pings one randomly chosen member. If no acknowledgment arrives, it asks $k$ other members to ping the target on its behalf (`ping-req`), so that a single lossy link does not produce a suspicion.
-
-In the figure below, links between members can be made lossy or cut, and members crashed. A simulation of the probes reports how often live members are falsely suspected with direct pings only and with `ping-req`, and how many periods pass before a crash is detected.
-
-<SwimIndirectProbe />
-
-Membership changes, including suspicions, travel piggybacked on these messages in an infection-style (gossip) pattern. The expected detection time and the expected message load per member do not vary with group size. A suspected member can refute the suspicion before it is declared failed, and the diagram shows this as the reversible Suspected state.
-
-```mermaid
-stateDiagram-v2
-    [*] --> Alive
-    Alive --> Suspected: missed heartbeats or phi above threshold
-    Suspected --> Alive: heartbeat, indirect ack or refutation arrives
-    Suspected --> Declared_Dead: suspicion timeout, disseminate
-    Declared_Dead --> [*]
+```python
+if lease.valid():    # 10 s left
+    # every thread stops for 12 s
+    store.write(value)
 ```
 
-## Leases
+While no thread runs, the process can't send a heartbeat, and it can't look at its lease either. The pause that makes everyone suspect it is the pause that keeps it from finding out. When it wakes, the check is behind it and the write goes ahead.
 
-A **lease** ([Gray and Cheriton 1989](https://dl.acm.org/doi/10.1145/74850.74870)) is a grant of authority, such as cache validity, lock ownership or leadership, valid for a bounded term and renewable by communication. Expiry requires no communication. If the holder crashes or is partitioned, the grantor waits until the term ends and then reassigns the grant. A lock with a timeout is a lease.
+A holder that stops a second before its lease runs out is safe from every pause recorded above, but not from one of several minutes. Since the holder can't be relied on to stop, [whatever it writes to has to refuse it](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html).
 
-Correctness requires a **bounded drift rate** $\rho$ rather than synchronized clocks. Suppose the term is $L$ and every clock runs at a rate within a factor $1 \pm \rho$ of real time. The holder starts its timer before it sends the request. It stops using the lease when its local clock has advanced by $L(1 - \rho)$, at most $L$ of real time after the request was sent. The grantor starts its timer when it receives the request, which is later. It reassigns the lease only after its local clock has advanced by $L(1 + \rho)$, at least $L$ of real time. The holder's authority therefore ends before the grantor reassigns it, without any agreement on the time of day (see [[systems/distributed-systems/foundations/clocks|Clocks]]).
+## Refusing a late write
 
-> [!warning] The stalled leaseholder
-> The drift argument assumes that the holder checks its timer before every use of the lease. [Kleppmann (2016)](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html) describes a client that checks its lease and then stops for longer than the term, in a garbage-collection pause, a VM migration or a page fault on a swapped-out page. It then writes to shared storage. The lease service has correctly reassigned the lease during the pause, and two clients write to the same data. The heartbeats recorded above show the same pause from the other side. During a collection none of the sender's threads run, so the JVM can neither send a heartbeat nor recheck a lease. No choice of term prevents this, because the pause can exceed any term.
+Let the [lock service](/systems/distributed-systems/foundations/mutual-exclusion) that grants the lease number its grants. A leads with number 33, and the next leader, B, gets 34. Every write carries its number, called a **fencing token**, and the store refuses any token lower than the highest it has seen.
 
-A **fencing token** prevents it. The lease service issues a monotonically increasing number with each grant, and every write to the protected resource carries the number. The resource rejects any number lower than the highest it has accepted. In Kleppmann's example the stalled client holds token 33 and the new holder 34, and the storage service rejects the write that carries 33.
+Below, A read a counter and stalled before writing back what it read plus one. A store that <Try on="late" do="nothing 2">compares nothing</Try> lets A's late write undo B's. One that <Try on="late" do="writes 2">compares tokens on writes</Try> refuses it. Now move A's write up: is there a place where it still does harm?
 
-```mermaid
-sequenceDiagram
-    participant C1 as Client 1
-    participant L as Lease service
-    participant S as Storage
+<LateWrite id="late" />
 
-    C1->>L: Acquire lease
-    L-->>C1: Granted, token 33
-    Note over C1: GC pause exceeds lease term
-    L->>L: Lease 33 expires
-    participant C2 as Client 2
-    C2->>L: Acquire lease
-    L-->>C2: Granted, token 34
-    C2->>S: Write (token 34)
-    S-->>C2: OK
-    Note over C1: Pause ends, still believes it holds the lease
-    C1->>S: Write (token 33)
-    S--xC1: Rejected: 33 < 34
-```
+There is one, <Try on="late" do="writes 1">between B's read and B's write</Try>. The store hasn't seen 34 yet and accepts A's 6. B read 5, so it writes 6 as well, and one of two accepted additions has vanished.
 
-The same mechanism appears as Raft's term numbers, ZooKeeper's epochs (the high 32 bits of a zxid) and Chubby's lock sequencers. In each, authority carries a version number that is checked where the effect takes place. The check stops a former leader that was wrongly suspected from acting after its replacement.
+B's token has to reach the store before B relies on anything it read there. <Try on="late" do="both 1">Comparing tokens on reads as well</Try> does that. Of the 2,520 orders in which the reads and writes of four leaders can arrive, comparing on writes alone loses an accepted addition in 1,368, and comparing on both in none.
 
-> [!tip] Safety and liveness
-> Timeouts and elections provide liveness, since a crashed leader is eventually replaced. Safety comes from quorums and fencing, which keep a leader that was wrongly suspected from corrupting state. In a correct design a wrong suspicion reduces availability for the duration of an election and cannot violate safety.
+In a database, the token can be a column. As in [Paxos](/systems/distributed-systems/consensus-and-commit/paxos-intro), a new leader announces its number before it reads:
 
-## Leader election in practice
+<Listing id="fence" file="failure-detector-experiments/fence.sql" />
 
-Leader election selects one process to act on behalf of a group. **Chubby** ([Burrows 2006](https://static.googleusercontent.com/media/research.google.com/en//archive/chubby-osdi06.pdf)) is a lock service replicated with Paxos. A cell usually has five replicas, of which three must be running for the cell to be available. Chubby exposes a small file system with advisory locks. It was designed for coarse-grained use, with locks held for hours or days, so that the cost of a failover is amortized.
+If either statement finds no row, a later leader has been here, and this one has to stop. The token survives a restart as the data does, and nothing can come between the comparison and the write.
 
-Clients hold **sessions** maintained by KeepAlive RPCs, with a default lease of 12 s. When a client's local lease timer expires, the client enters *jeopardy*. It disables its cache and waits a further grace period (45 s by default) for the master to respond, which hides a master failover from applications.
+For work on other rows, begin each transaction with the first statement. It locks the token's row until the commit, so a later leader's claim has to wait. A plain `SELECT` of the token locks nothing.
 
-Applications elect a leader by acquiring a lock on a file and writing their identity into it; GFS and Bigtable elect their masters this way. The lock holder can obtain a *sequencer*, a byte string that names the lock and its generation number, and pass it to servers that check it before acting. A sequencer is a fencing token. Burrows reports that the most popular use of Chubby was as a name server rather than as a lock service.
+## How wrong a detector may be
 
-In **ZooKeeper**'s [election recipe](https://zookeeper.apache.org/doc/current/recipes.html), every candidate creates a sequential ephemeral znode. The candidate with the lowest sequence number is the leader, and each other candidate watches only its immediate predecessor. When the leader's session expires, its znode is deleted and exactly one successor is notified. The recipe avoids the herd effect of every candidate competing again.
+With every read and write compared, a false alarm costs a change of leader, and the new one may have to finish or undo what the old one left half done. An email, which nothing can refuse, may be sent twice. How many false alarms can the election itself take?
 
-**etcd** provides election through its [concurrency API](https://github.com/etcd-io/etcd/blob/main/client/v3/concurrency/election.go). A candidate writes a key bound to its session's lease (60 s TTL by default), and leadership lasts while the session keeps the lease alive. Before acting, a transaction can compare the key's creation revision with the one returned at election to test for leadership.
+To elect is to agree on one name. Where nothing bounds how long a message or a step may take, Fischer, Lynch and Paterson showed, no deterministic protocol can guarantee that a group ever agrees if even one member may crash. [Chandra and Toueg](https://cs.nyu.edu/~apanda/classes/sp25/papers/chandra-toueg.pdf) gave every member a detector and asked how bad it may be. This is good enough:
 
-**Raft** ([Ongaro and Ousterhout 2014](https://raft.github.io/raft.pdf)) integrates election into the replication protocol. A follower that receives no heartbeat (an empty AppendEntries RPC) within its election timeout becomes a candidate, increments the term and requests votes. A candidate with votes from a majority becomes leader.
+- In the end, everyone still running suspects every crashed process.
+- From some moment on, at least one process that never crashes is suspected by nobody.
+- More than half of the processes never crash.
 
-The election timeout is a fixed-timeout failure detector, chosen randomly from an interval such as 150 to 300 ms so that split votes are rare. The authors first planned to assign candidates ranks, and chose randomized timeouts instead because they judged them easier to understand. Raft's timing requirement is $\text{broadcastTime} \ll \text{electionTimeout} \ll \text{MTBF}$. It is the trade-off between detection time and mistake rate from [[#Heartbeat detectors]], stated for one detector: the timeout must exceed the round-trip time by a margin large enough that followers rarely suspect a live leader. The incremented term fences the old leader, because every server rejects RPCs that carry a stale term.
+The other live processes may be suspected wrongly again and again, for ever. If any of the three fails, the protocol may wait without end, but it never decides on two names. That is one name for each election: the previous leader may still think it leads, so its writes still have to be refused.
 
-The systems above share one layered structure:
+A system can reach the second point by lengthening its timeout after each mistake: if delays have any bound, the timeout gets past it.
 
-```text
-suspicion:  heartbeats + timeouts        (approximate an eventual leader hint)
-liveness:   election on suspicion        (randomized or ordered tie-breaking)
-authority:  lease with bounded term      (self-expiring, renewable)
-safety:     epoch/term/fencing token     (checked by every downstream effect)
-```
+So a group doesn't need to know who is dead. It needs to settle, for long enough, on one member who isn't. With a majority alive, [nothing weaker works](https://courses.csail.mit.edu/6.895/fall02/papers/Chandra/jacm96.pdf): any detector that is good enough can be made into one that in the end names the same live process to everyone. The way back is short: suspect all but the one named.<Side>The papers call the detector in the list ◇S, “eventually strong”, and the one that names a process Ω.</Side>
 
-A coordination service provides this stack as a primitive. Applications built on it (masters, shard owners, singleton workers) obtain an elected owner with code no more complex than a lock-acquisition loop.
+## Bringing your own number
 
-The guarantee extends only as far as the fencing check. A leader correctly elected through Chubby can still corrupt a storage system that accepts unfenced writes, since the election determines which process should act but only a token check at the resource stops a former leader that continues to act.
+The usual ways to elect a leader all number their leaders. [Raft](/systems/distributed-systems/consensus-and-commit/raft) also compares the number: an old leader's write needs a majority of the servers, as did the election that replaced it, so it meets a server that knows the newer number and refuses. A leader's reads have to ask a majority too, or an old one would answer with old data.
 
-## Related notes
+The other four systems in the table below leave the comparison to you, or do it only for data that they keep themselves. Kubernetes' client-go says of itself that it “does not guarantee that only one client is acting as a leader (a.k.a. fencing)”. So a [controller](/systems/kubernetes/controllers) elected with it has to bring the token to its database itself. The Lease's `leaseTransitions` will do, if it was read while the Lease still named this controller as its holder.
 
-- [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos Intro]]
-- [[systems/distributed-systems/consensus-and-commit/managing-critical-state|Managing Critical State]]
-- [[systems/distributed-systems/foundations/mutual-exclusion|Mutual Exclusion]]
-- [[systems/distributed-systems/foundations/clocks|Clocks]]
-- [[systems/distributed-systems/case-studies/google-file-system|Google File System]]
-- [[systems/distributed-systems/case-studies/bigtable|Bigtable]]
+A bucket in S3 can't compare numbers. It can [refuse a write unless the object is still the one you read](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html), which it tells by a tag of the content. If B wrote first, A's late write is refused, because the object has changed. If A gets in first, B's write is refused, and B reads again. No token is compared, so an old leader's write still goes in while the object is unchanged.
 
-## Sources
+This guards one object. To change several, write them under new names, then replace the one object that lists which of them count.
 
-- [Fischer, Lynch and Paterson (1985), Impossibility of Distributed Consensus with One Faulty Process, JACM 32(2)](https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf)
-- [Chandra and Toueg (1996), Unreliable Failure Detectors for Reliable Distributed Systems, JACM 43(2), 225 to 267](https://dl.acm.org/doi/10.1145/226643.226647)
-- [Chandra, Hadzilacos and Toueg (1996), The Weakest Failure Detector for Solving Consensus, JACM 43(4), 685 to 722](https://courses.csail.mit.edu/6.895/fall02/papers/Chandra/jacm96.pdf)
-- [Chen, Toueg and Aguilera (2002), On the Quality of Service of Failure Detectors, IEEE Transactions on Computers 51(5)](https://doi.org/10.1109/12.980014)
-- [Hayashibara, Défago, Yared and Katayama (2004), The φ Accrual Failure Detector, SRDS (JAIST research report IS-RR-2004-010)](https://dspace02.jaist.ac.jp/dspace/bitstream/10119/4784/1/IS-RR-2004-010.pdf)
-- [Das, Gupta and Motivala (2002), SWIM: Scalable Weakly-consistent Infection-style Process Group Membership Protocol, DSN](https://courses.grainger.illinois.edu/cs425/fa2022/dsn02-SWIM.pdf)
-- [Burrows (2006), The Chubby Lock Service for Loosely-Coupled Distributed Systems, OSDI](https://static.googleusercontent.com/media/research.google.com/en//archive/chubby-osdi06.pdf)
-- [Gray and Cheriton (1989), Leases: An Efficient Fault-Tolerant Mechanism for Distributed File Cache Consistency, SOSP](https://dl.acm.org/doi/10.1145/74850.74870)
-- [Kleppmann (2016), How to Do Distributed Locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)
-- [Ongaro and Ousterhout (2014), In Search of an Understandable Consensus Algorithm (Raft), USENIX ATC](https://raft.github.io/raft.pdf)
-- [ZooKeeper recipes: leader election](https://zookeeper.apache.org/doc/current/recipes.html)
-- [Apache Cassandra, `FailureDetector.java`](https://github.com/apache/cassandra/blob/trunk/src/java/org/apache/cassandra/gms/FailureDetector.java) and [CASSANDRA-2597](https://issues.apache.org/jira/browse/CASSANDRA-2597)
-- [Apache Pekko, `PhiAccrualFailureDetector.scala`](https://github.com/apache/pekko/blob/main/remote/src/main/scala/org/apache/pekko/remote/PhiAccrualFailureDetector.scala) and the [cluster `reference.conf`](https://github.com/apache/pekko/blob/main/cluster/src/main/resources/reference.conf)
-- [etcd `client/v3/concurrency/election.go`](https://github.com/etcd-io/etcd/blob/main/client/v3/concurrency/election.go)
+<details>
+<summary>Timeouts and numbers in five systems</summary>
+
+| | Suspects after | Number | Compared by |
+| --- | --- | --- | --- |
+| [Raft](/systems/distributed-systems/consensus-and-commit/raft) | [150 to 300 ms](https://raft.github.io/raft.pdf), chosen at random | term | every server, on every message |
+| [Chubby](https://static.googleusercontent.com/media/research.google.com/en//archive/chubby-osdi06.pdf) | 12 s session lease | lock generation | servers that the holder hands it to |
+| [etcd's Go client](https://github.com/etcd-io/etcd/blob/v3.6.0/client/v3/concurrency/election.go) | [60 s lease](https://github.com/etcd-io/etcd/blob/v3.6.0/client/v3/concurrency/session.go) | creation revision of the leader's key | etcd, for writes to etcd that ask for it |
+| [ZooKeeper recipe](https://github.com/apache/zookeeper/blob/release-3.9.3/zookeeper-docs/src/main/resources/markdown/recipes.md) | the session timeout you set | sequence number in the name of the leader's entry | nobody, unless a write to ZooKeeper [asks for a check](https://github.com/apache/zookeeper/blob/release-3.9.3/zookeeper-server/src/main/java/org/apache/zookeeper/Op.java) |
+| [Kubernetes client-go](https://github.com/kubernetes/client-go/blob/v0.35.0/tools/leaderelection/leaderelection.go) | 15 s lease | `leaseTransitions` | nobody |
+
+</details>
+
+<details>
+<summary>How the heartbeats were recorded</summary>
+
+The [sender](failure-detector-experiments/Sender.java) is a JVM (OpenJDK 21, Parallel GC, 2 GB heap) that schedules a UDP heartbeat every 100 ms. A [receiver](failure-detector-experiments/receiver.py) on the same machine, a cloud VM with 4 virtual CPUs, stamps each arrival. From minute 3 to minute 7, two more threads in the JVM allocate memory and between them keep about 1.6 GB of the 2 GB alive, so most collections are full ones. A heap with more room would pause less. Outside those minutes the longest collection took about 17 ms.
+
+No heartbeat was lost, and the transit took 0.2 ms at the median and 12 ms at most, so nearly all of each silence was made in the sender. Heartbeats that a pause held up are sent straight after it, which makes the short gaps in the second figure. The 577 ms silence contains a collection that the JVM's own log puts at 491 ms.
+
+The page shows the first of three runs, which differ in the seed of the workload. A detector is judged on the 4,999 gaps after its window has filled.
+
+| | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- |
+| Longest silence | 577 ms | 342 ms | 336 ms |
+| False alarms, fixed 300 ms | 4 | 4 | 2 |
+| False alarms, Φ = 8 | 14 | 20 | 20 |
+| False alarms, Φ = 8 and a spread of 50 ms or more | 1 | 0 | 0 |
+
+This is one machine and one kind of pause. A real network adds delays and losses of its own.
+
+[Trace files](failure-detector-experiments/traces/run1.csv.gz), [replay](failure-detector-experiments/analyze.mjs), [the listings' tests](failure-detector-experiments/test_accrual.py) and [every order of the late writes](failure-detector-experiments/test_store.py), with the SQL run on SQLite, and [the transactions](failure-detector-experiments/test_fence_pg.sh) on PostgreSQL 16.
+
+</details>
