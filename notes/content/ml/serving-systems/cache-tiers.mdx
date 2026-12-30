@@ -29,21 +29,21 @@ sources:
     type: docs
 ---
 
-When a prompt returns after its keys and values (K,V) were [evicted from GPU memory](/ml/serving-systems/cache-eviction), a server can load a copy from host memory, an SSD or [another machine](/ml/serving-systems/cache-transfer), or run the tokens through the model again. Which is faster depends on the model and the length of the prompt.
+When a prompt returns after its keys and values (K,V) were [evicted from GPU memory](/ml/serving-systems/cache-eviction), a server can load a copy from host memory, an SSD or [another machine](/ml/serving-systems/cache-transfer), or compute them again. Which is faster depends on the model and the prompt's length.
 
-Eight H200 GPUs reading a 32,000-token prompt for Ring-2.5-1T, a model with a trillion parameters, produce K,V at [0.3 GB/s](https://arxiv.org/abs/2604.15039), and an SSD reads almost twenty times as fast. For 1,000 tokens of Llama 3.2 3B on an H100, a disk would have to deliver [23 GB/s](https://arxiv.org/abs/2609.11744) to be faster than computing. The fastest SSD in the same paper reads 13.5.
+Eight H200 GPUs reading a 32,000-token prompt for Ring-2.5-1T, a model with a trillion parameters, produce K,V at [0.3 GB/s](https://arxiv.org/abs/2604.15039), and an SSD reads almost twenty times as fast. For 1,000 tokens of Llama 3.2 3B on an H100, a disk would need [23 GB/s](https://arxiv.org/abs/2609.11744) to be faster than computing, and the fastest SSD in the same paper reads 13.5.
 
 <span id="a-gpu-as-a-source-of-kv"></span>
 
 ## Rate at which GPUs produce K,V
 
-Both methods put the same bytes into GPU memory. A GPU that reads a prompt produces them at
+A GPU that reads a prompt produces K,V at
 
 $$
 \text{tokens/s} \times \text{bytes of K,V per token.}
 $$
 
-Loading can be faster only if the store delivers at a higher rate. In the figure, each dot is a measured prompt and the line is the speed of the store. The fixed costs of loading (finding the blocks, setting space aside, running the last token) are left out and matter most at 1K tokens.
+Loading can be faster only if the store delivers the same bytes at a higher rate. In the figure, each dot is a measured prompt and the line is the store's speed. Loading's fixed costs (finding the blocks, setting space aside, running the last token) are left out and matter most at 1K tokens.
 
 <TierRuler id="ruler" />
 
@@ -51,7 +51,7 @@ Four of the models are hybrids: [[ml/serving-systems/hybrid-model-caches#What ea
 
 The other three models produce K,V faster than that card from 8K tokens on, and at 32K two of them are faster than <Try on="ruler" do="ssd4">an SSD</Try>. <Try on="ruler" do="host5">Host memory</Try> is much faster than all seven.
 
-Six of the seven rates rise up to 32K tokens, as a request's fixed costs are spread over more of them. Past 32K, MiniMax-M2.5 and Qwen3-235B slow down, probably because every token attends to all earlier ones. The hybrids differ.<Side>Ring's rate falls from the start. The paper doesn't say why.</Side>
+Six of the seven rates rise up to 32K tokens, because longer prompts spread out a request's fixed costs. Past 32K, MiniMax-M2.5 and Qwen3-235B slow down, probably because every token attends to all earlier ones. The hybrids differ.<Side>Ring's rate falls from the start. The paper doesn't say why.</Side>
 
 <span id="what-peak-speeds-leave-out"></span>
 
@@ -69,7 +69,7 @@ This leaves out attention, whose work per token grows with the prompt. For the s
 
 Most of the gap is attention, which also makes 12.6 too low for a long prompt.<Side>3.5 GB/s is where loading breaks even, fixed costs included. The GPU's own rate is a little lower.</Side>
 
-For a short prompt, the fixed costs of loading decide. Subtracting them from the H100's time for 1,000 tokens leaves 5 ms to move 115 MB, which requires 23 GB/s. An SSD at 13.5 GB/s takes 8.5 ms, so computing is faster. Host memory takes 2 ms, so loading is faster, but by less than 3.6 times.
+For a short prompt, the fixed costs of loading decide. Subtracting them from the H100's time for 1,000 tokens leaves 5 ms to move 115 MB, which requires 23 GB/s. An SSD at 13.5 GB/s takes 8.5 ms, and host memory 2. Loading from host memory is therefore faster, but by less than 3.6 times.
 
 <span id="why-small-pieces-are-slow"></span>
 
@@ -79,7 +79,7 @@ Until version 0.12, vLLM stored each layer's K and V separately, and a 16-token 
 
 <PieceSize />
 
-A read takes about 50 µs before any data arrives and then delivers 2.5 GB/s, at which 32 KiB takes only 13 µs. Reading the 64 pieces one after another takes 4 ms, and one piece of 2 MiB takes 0.8 ms.
+A read takes about 50 µs before any data arrives and then delivers 2.5 GB/s, at which 32 KiB takes only 13 µs. The 64 pieces take 4 ms one after another, and one piece of 2 MiB takes 0.8 ms.
 
 The waits overlap if the server [[systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage#35 microseconds: ask for more at once|requests many pieces at once]]. Samsung [rates](https://download.semiconductor.samsung.com/resources/white-paper/PM9A3_SSD_Whitepaper_230327_2.pdf) its PM9A3 at 4.5 GB/s in pieces of 4 KiB, two thirds of its speed in long reads.
 
@@ -87,9 +87,9 @@ The waits overlap if the server [[systems/operating-systems/storage-and-file-sys
 
 ## Loading and computing at the same time
 
-A server can also [compute from the front of the prompt and load from the back](https://arxiv.org/abs/2410.03065) until the two meet. Only loading can go in any order, because computing a token needs the K,V of every token before it.
+A server can also [compute from the front of the prompt and load from the back](https://arxiv.org/abs/2410.03065) until the two meet. Computing has to begin at the front, because a token needs the K,V of all earlier ones.
 
-On one CPU core, a small model reads a prompt of 4,096 tokens in 7.7 seconds. In chunks of 512 tokens, which let it stop in between, it needs 8.9. The figure starts with a store that also takes 8.9 seconds; both together take 4.2.
+On one CPU core, a small model reads 4,096 tokens in 7.7 seconds, or in 8.9 with chunks of 512 that let it stop in between. With a store that also takes 8.9 seconds, both together take 4.2.
 
 <TierRace id="race" />
 
@@ -101,9 +101,9 @@ A store at <Try on="race" do="0.25">a quarter of the speed</Try> is slower than 
 
 ## SSD writes and wear
 
-An SSD has far more room than memory, but writes wear it out. Two hours of a [chat trace](/ml/serving-systems/prefix-caching#what-real-traffic-reuses) were replayed through one server with 64 GiB of memory for K,V, and every evicted block was written to an SSD, 5.5 TB in all. At that rate a 7.68 TB drive is overwritten more than eight times a day. The PM9A3 is rated for [one full write a day for five years](https://download.semiconductor.samsung.com/resources/white-paper/PM9A3_SSD_Whitepaper_230327_2.pdf), which this would use up in seven months.
+An SSD has far more room than memory, but writes wear it out. In a replay of two hours of a [chat trace](/ml/serving-systems/prefix-caching#what-real-traffic-reuses) on one server with 64 GiB for K,V, the evicted blocks came to 5.5 TB. Writing them all overwrites a 7.68 TB drive more than eight times a day. The PM9A3 is rated for [one full write a day for five years](https://download.semiconductor.samsung.com/resources/white-paper/PM9A3_SSD_Whitepaper_230327_2.pdf), which this would use up in seven months.
 
-Writing only blocks that at least two prompts have used reduces the wear. The simulated SSD never has to delete a block, so its shares are upper limits:
+Writing only blocks that at least two prompts have used reduces the wear. The shares are upper limits, because this SSD never has to delete a block:
 
 | | Written in two hours | Prompt tokens served from the SSD |
 | --- | --- | --- |
@@ -112,15 +112,15 @@ Writing only blocks that at least two prompts have used reduces the wear. The si
 | API calls, every block | 9.4 TB | 8.4% |
 | API calls, blocks used twice | 0.27 TB | 7.6% |
 
-For API calls, this costs less than a point of reuse and keeps the drive within its rating. What returns there is mostly templates, which several prompts have used before memory evicts them.
+For API calls, this costs less than a point of reuse and keeps the drive within its rating. What returns there is mostly templates, which several prompts use before memory evicts them.
 
 In chat, almost half of the reuse is lost, because the next message needs the whole conversation so far and its latest part has been used only once. The drive is still overwritten almost four times a day.
 
 SGLang [can filter](https://github.com/sgl-project/sglang/blob/v0.5.11/docs/advanced_features/hicache_design.md) by use. vLLM v0.35.0 can too, but [not once an SSD sits behind host memory](https://docs.vllm.ai/en/v0.35.0/features/kv_offloading_usage/), where every block of a prompt is written.
 
-For Qwen3-8B, prompts of 32K tokens and one PM9A3, the GPUs produce 6.7 GB/s and the drive reads 6. Loading alone is slower, but both at once would need little more than half the time. With chat traffic like the trace's, writing blocks used twice would wear the drive out in 14 months.
+For Qwen3-8B, prompts of 32K tokens and one PM9A3, the GPUs produce 6.7 GB/s and the drive reads 6. Loading alone is slower, but both at once would take little more than half the time. With chat traffic like the trace's, writing blocks used twice would wear the drive out in 14 months.
 
-Host memory is faster than the GPUs by itself and doesn't wear out, so it should be filled first. A drive helps if enough prompts return after leaving it.
+Host memory is faster than the GPUs and doesn't wear out, so it should be filled first. A drive helps if enough prompts return after leaving it.
 
 <details>
 <summary>How this was measured</summary>
