@@ -32,7 +32,7 @@ export function match(query: string, list: Known[], some = false): Known[] {
   const asked = words(query);
   if (!asked.length) return [];
   const phrase = asked.join(" ");
-  return list
+  const found = list
     .map((n) => {
       const title = words(n.title), other = words(n.other), where = words(n.where), about = words(n.about);
       let score = 0;
@@ -49,6 +49,7 @@ export function match(query: string, list: Known[], some = false): Known[] {
       return { n, score };
     })
     .filter((f) => f.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .map((f) => f.n);
+    .sort((a, b) => b.score - a.score);
+  // Among notes that hold only some of the words, those far behind the best are chance.
+  return found.filter((f) => !some || f.score > found[0].score * 0.45).map((f) => f.n);
 }

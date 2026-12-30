@@ -94,7 +94,7 @@ async function start(): Promise<void> {
   const by = new Map(list.map((n) => [n.url, n]));
   const last = read().filter((url) => url !== location.pathname && by.has(url)).slice(0, 5).map((url) => ({ ...byName(by.get(url)!), words: undefined }));
   const parts = list.filter((n) => /^\/[^/]+\/$/.test(n.url)).map((n) => ({ ...byName(n), where: undefined }));
-  hits.replaceChildren(...(last.length ? [group("Read lately", last)] : []), ...(last.length ? [] : [group("Subjects", parts)]));
+  hits.replaceChildren(...(last.length ? [group("Read lately", last)] : []), group("Subjects", parts));
   told.textContent = "";
   select(0);
 }
