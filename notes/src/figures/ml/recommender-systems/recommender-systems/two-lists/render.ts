@@ -20,5 +20,5 @@ const list = (name: string, offers: Offer[]): string =>
 
 export const render = (): string =>
   readers
-    .map((r, n) => `<section class="rl-reader"><p class="rl-who"><strong>Reader ${n + 1}</strong> last liked ${r.recent.map((t) => `<cite>${esc(short(t))}</cite>`).join(', ')}</p><div class="rl-pair">${list('A', r.filled)}${list('B', r.every)}</div></section>`)
+    .map((r, n) => `<section class="rl-reader"><p class="rl-who"><strong>Reader ${n + 1}</strong> last liked ${r.recent.map((t) => `<cite>${esc(short(t))}</cite>`).join(', ')}</p><div class="rl-pair">${list('A: stars', r.filled)}${list('B: rated or not', r.every)}</div></section>`)
     .join('');

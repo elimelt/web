@@ -70,8 +70,8 @@ export function rankings(s: State): string {
   const over = r.some((x) => x.output > x.average * 1.001);
   return (
     ranking("By clicks per impression", r.map((x) => x.rate), (x) => `${Math.round(x * 100)}%`, (v) => piece("ym-solid", 100 * r[v].rate)) +
-    ranking("By watch time per impression, the truth", r.map((x) => x.average), duration, (v) => time(v, r[v].average)) +
-    ranking(`By what the classifier says${over ? '<span class="ym-key"> (pale: too much)</span>' : ""}`, r.map((x) => x.output), duration, (v) => time(v, r[v].output))
+    ranking("By average watch time per impression", r.map((x) => x.average), duration, (v) => time(v, r[v].average)) +
+    ranking(`By the classifier's odds${over ? '<span class="ym-key"> (pale: overestimate)</span>' : ""}`, r.map((x) => x.output), duration, (v) => time(v, r[v].output))
   );
 }
 
@@ -86,8 +86,8 @@ export function render(): string {
 </div>`,
     )
     .join("");
-  return `<p class="ym-note">Each square is one time the video was shown. The bar above a click is the time watched.</p>
+  return `<p class="ym-note">Each square is one impression. The bar above a click is the time watched.</p>
 <div class="ym-videos">${videos}</div>
 <div class="ym-ranks" data-part="ranks" aria-live="polite">${rankings(OPENING)}</div>
-<label class="ym-second"><input type="checkbox" name="second" disabled> Count every click once more, as a non-click</label>`;
+<label class="ym-second"><input type="checkbox" name="second" disabled> Also count every click once as a non-click</label>`;
 }
