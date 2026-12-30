@@ -41,6 +41,21 @@ test("what the note says about runs of one letter", () => {
   assert.equal(share(at(space, "lstm")), "4 × 10⁻⁶");
 });
 
+test("13 of the LSTM's gates stay open over the opening line, and most of the rest let go", () => {
+  const { ids } = encode(nets.chars, cases[0].text);
+  const steps = forward(nets.lstm, ids).slice(-BACK);
+  const H = nets.lstm.H;
+  const mean = Array.from({ length: H }, (_, j) => steps.reduce((s, t) => s + t.gates![H + j], 0) / steps.length);
+  assert.equal(H, 128);
+  assert.equal(mean.filter((f) => f > 0.95).length, 13);
+  // Both curves lose more over the last 25 letters than over the 25 before.
+  for (const net of ["vanilla", "lstm"] as const) {
+    const r = cases[0][net];
+    const at = (k: number) => r[r.length - 1 - k];
+    assert.ok(at(25) < 0.005 && at(50) / at(25) > 0.3, net);
+  }
+});
+
 test("any text can be drawn", () => {
   assert.equal(encode(nets.chars, "aé1b").kept, "ab");
   assert.equal(depth(0), 1);
