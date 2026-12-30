@@ -1,8 +1,8 @@
-// Browser side: press two slices to trade their GPUs, or move the boundary
-// between two documents and choose a deal.
+// Browser side: press two slices to exchange their GPUs, or move the boundary
+// between two documents and choose an assignment.
 
 import { define, enable, part } from "#lib/figure.ts";
-import { QUARTERS, S, dealt, outcome, ownersOf, trade, type Deal, type Outcome } from "./model.ts";
+import { FAIR, S, dealt, outcome, ownersOf, trade, type Deal, type Outcome } from "./model.ts";
 import { bars, docsLabel, rowLabels, sliceLabel, triangle, verdict } from "./render.ts";
 
 define("cp-deal", (root) => {
@@ -38,7 +38,7 @@ define("cp-deal", (root) => {
     };
   }
 
-  let slices = QUARTERS;
+  let slices = FAIR;
   let held: number | null = null;
   const buttons = [...root.querySelectorAll<HTMLButtonElement>("[data-slice]")];
   const draw = () => {

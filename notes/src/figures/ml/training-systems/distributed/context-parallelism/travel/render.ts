@@ -15,8 +15,8 @@ const WIDTH = 4 * SLOT + 3 * GAP;
 const H = 5;
 
 const TITLES: Record<Scheme, string> = {
-  keys: "Ring or gather: keys and values come to B",
-  heads: "Ulysses: B gets every token for its heads",
+  keys: "Ring or all-gather: B receives keys and values",
+  heads: "Ulysses: B receives all tokens for its heads",
 };
 
 function drawing(scheme: Scheme, sharing: number): string {

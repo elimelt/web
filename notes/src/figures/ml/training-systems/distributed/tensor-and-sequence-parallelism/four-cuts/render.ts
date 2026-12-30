@@ -3,10 +3,11 @@
 
 import { CUTS, WIDTH, run, type Cut, type Held, type Message, type Pass, type Tile } from "./model.ts";
 
-export interface State { a: Cut; b: Cut; pass: Pass; tried: string[] }
-export const OPENING: State = { a: "columns", b: "columns", pass: "forward", tried: ["columns columns"] };
+export interface State { a: Cut; b: Cut; pass: Pass }
+/** Opens on the cut that sends the least. */
+export const OPENING: State = { a: "columns", b: "rows", pass: "forward" };
 
-const WORDS: Record<Held, string> = { copy: "copy", slice: "slice", sum: "part of a sum" };
+const WORDS: Record<Held, string> = { copy: "replicated", slice: "sharded", sum: "partial sum" };
 const units = (n: number): string => `${n} unit${n === 1 ? "" : "s"}`;
 
 function tileHtml(t: Tile, gpu: number, top: number): string {
@@ -39,7 +40,7 @@ function cutHtml(m: "A" | "B", cut: Cut, pass: Pass): string {
 /** A message between two tiles, or why there is none. */
 function messageHtml(m: Message, pass: Pass, cuts = false): string {
   const arrow = pass === "forward" ? "↓" : "↑";
-  if (!m.op) return `<p class="fc-message fc-none">${arrow} nothing sent${cuts ? ", each keeps its half" : ""}</p>`;
+  if (!m.op) return `<p class="fc-message fc-none">${arrow} nothing sent${cuts ? ", each GPU keeps its half" : ""}</p>`;
   return `<p class="fc-message">${arrow} <b>${m.op}</b><span class="fc-units" aria-hidden="true">${"<i></i>".repeat(m.units)}</span>${units(m.units)}</p>`;
 }
 
@@ -67,11 +68,11 @@ export function scoreHtml(s: State): string {
   return `${line}, ${r.units + run(s.a, s.b, "forward").units} with the forward pass.`;
 }
 
-export const answer = (s: State, a: Cut, b: Cut): string => (s.tried.includes(`${a} ${b}`) ? units(run(a, b, s.pass).units) : "?");
+export const sent = (s: State, a: Cut, b: Cut): string => units(run(a, b, s.pass).units);
 
 export function render(): string {
   const s = OPENING;
-  const button = ([a, b]: [Cut, Cut]) => `<td><button type="button" value="${a} ${b}" aria-pressed="${a === s.a && b === s.b}" aria-label="A by ${a}, B by ${b}" disabled>${answer(s, a, b)}</button></td>`;
+  const button = ([a, b]: [Cut, Cut]) => `<td><button type="button" value="${a} ${b}" aria-pressed="${a === s.a && b === s.b}" aria-label="A by ${a}, B by ${b}" disabled>${sent(s, a, b)}</button></td>`;
   const row = (a: Cut) => `<tr><th scope="row">A by ${a}</th>${CUTS.filter((c) => c[0] === a).map(button).join("")}</tr>`;
   const pass = (p: Pass) => `<label><input type="radio" name="pass" value="${p}"${p === s.pass ? " checked" : ""} disabled> ${p}</label>`;
   return `<div class="fc-body"><div class="fc-side"><table class="fc-pick"><thead><tr><td data-part="corner">${s.pass}</td><th scope="col">B by columns</th><th scope="col">B by rows</th></tr></thead><tbody>${row("columns")}${row("rows")}</tbody></table>
