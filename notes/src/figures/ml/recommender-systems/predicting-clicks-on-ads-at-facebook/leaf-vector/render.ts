@@ -43,5 +43,5 @@ export function render(): string {
   ).join("");
   const cells = LEAVES.map(([x, , on], i) => `<rect class="${on ? "lv-one" : "lv-zero"}" x="${x - 17}" y="${CELL - 17}" width="34" height="28" rx="3"/><text class="lv-bit" x="${x}" y="${CELL + 2.5}" text-anchor="middle">${TAKEN[i] ? 1 : 0}</text>`).join("");
   return `<svg viewBox="0 0 390 262" role="img" aria-label="An impression reaches the second of three leaves in one tree and the first of two in the other, which makes the vector 0, 1, 0, 1, 0">${edges}${questions}${leaves}${cells}
-<text class="lv-note" x="195" y="${CELL + 34}" text-anchor="middle">what the linear model is given: a 1 for each leaf reached</text></svg>`;
+<text class="lv-note" x="195" y="${CELL + 34}" text-anchor="middle">input of the linear model: a 1 for each leaf reached</text></svg>`;
 }
