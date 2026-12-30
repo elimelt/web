@@ -91,10 +91,13 @@ test("factors are written as people would", () => {
   assert.equal(times(Math.log(2.5)), "2.5");
   assert.equal(times(-Math.log(1234)), "1,234");
   assert.equal(times(-Math.log(3.2e8)), "3.2 × 10<sup>8</sup>");
-  assert.match(tried({ a: 1, b: 2, change: -Math.log(30), taken: true }, false, new Set([1])), /30 times less likely, so a chance of 1 in 30. Taken/);
+  assert.match(tried({ a: 1, b: 2, change: -Math.log(30), taken: true }, false, new Set([1])), /30 times less likely, so accepted with probability 1\/30. Accepted/);
 });
 
-test("the numbers beside the figure: 68 better and 9 worse keys, and 8 of the next 20 walks read the text", () => {
+test("the numbers beside the figure: 72% right as drawn, 68 better and 9 worse keys, and 8 of the next 20 walks read the text", () => {
+  const drawn = begin(PASSAGE, START.seed, false);
+  advance(drawn, START.tries);
+  assert.equal(readRight(drawn).toFixed(2), "0.72");
   const run = begin(PASSAGE, START.seed, false);
   advance(run, LAST, (r) => r.walk.score >= r.goal - 1e-6);
   assert.deepEqual([run.walk.tries, run.better, run.same, run.worse, readRight(run)], [2435, 68, 42, 9, 1]);
@@ -103,6 +106,6 @@ test("the numbers beside the figure: 68 better and 9 worse keys, and 8 of the ne
     advance(other, LAST);
     return readRight(other) >= 0.9;
   });
-  assert.equal(tally(read, []), "Runs to the end that read the text: walk 8 of 20.");
+  assert.equal(tally(read, []), "Finished runs that read the text: Metropolis 8 of 20.");
   assert.match(tried({ a: 1, b: 2, change: 0, taken: true }, false, new Set([3])), /neither occurs/);
 });

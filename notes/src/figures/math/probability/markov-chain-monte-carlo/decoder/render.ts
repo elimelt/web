@@ -1,5 +1,5 @@
 // Markup: the cipher text with the current reading under each word, the key, and the score over the tries.
-// Letters that are read right are dark, the others pale. Blue is the walk, orange a climb.
+// Letters that are read right are dark, the others pale. Blue is the Metropolis walk, orange hill climbing.
 
 import { LAST, EVERY, PASSAGE, advance, begin, letters, type Run, type Try } from "./model.ts";
 
@@ -52,37 +52,37 @@ export function tried(t: Try | null, climb: boolean, used: Set<number>): string 
   if (t.a === t.b) return `${caps(t.a)} was picked twice, so nothing changes.`;
   const swap = `Swap ${caps(t.a)} and ${caps(t.b)}: `;
   if (!used.has(t.a) && !used.has(t.b)) return `${swap}neither occurs in the text, so nothing changes.`;
-  if (t.change === 0) return `${swap}the text stays as likely. ${t.taken ? "Taken." : "Refused."}`;
+  if (t.change === 0) return `${swap}the text stays as likely. ${t.taken ? "Accepted." : "Rejected."}`;
   const by = times(t.change);
-  if (t.change > 0) return `${swap}${by} times likelier. Taken.`;
-  if (climb) return `${swap}${by} times less likely. Refused.`;
-  return `${swap}${by} times less likely, so a chance of 1 in ${by}. ${t.taken ? "Taken." : "Refused."}`;
+  if (t.change > 0) return `${swap}${by} times likelier. Accepted.`;
+  if (climb) return `${swap}${by} times less likely. Rejected.`;
+  return `${swap}${by} times less likely, so accepted with probability 1/${by}. ${t.taken ? "Accepted." : "Rejected."}`;
 }
 
 export const count = (run: Run): string => run.walk.tries.toLocaleString("en-US");
-export const taken = (run: Run): string => `${run.better.toLocaleString("en-US")} better and ${run.worse.toLocaleString("en-US")} worse keys taken`;
+export const taken = (run: Run): string => `${run.better.toLocaleString("en-US")} better and ${run.worse.toLocaleString("en-US")} worse keys accepted`;
 
 const part = (runs: boolean[], name: string): string => (runs.length ? `${name} ${runs.filter(Boolean).length} of ${runs.length}` : "");
 export function tally(walks: boolean[], climbs: boolean[]): string {
-  const parts = [part(walks, "walk"), part(climbs, "climb")].filter(Boolean);
-  return parts.length ? `Runs to the end that read the text: ${parts.join(", ")}.` : "No run has reached its end yet.";
+  const parts = [part(walks, "Metropolis"), part(climbs, "hill climbing")].filter(Boolean);
+  return parts.length ? `Finished runs that read the text: ${parts.join(", ")}.` : "No finished runs yet.";
 }
 
 export function render(): string {
   const run = begin(PASSAGE, START.seed, false);
   advance(run, START.tries);
-  return `<p class="cw-legend">Strong letters are read right, pale ones wrong. The program can't tell them apart.</p>
+  return `<p class="cw-legend">Strong letters are read right, pale ones wrong. The program doesn't have this information.</p>
 <div class="cw-text" data-part="text" aria-hidden="true">${words(run)}</div>
-<p class="cw-spoken" data-part="spoken" aria-live="polite">Reading after ${count(run)} tries: ${letters(run.cipher.map((s) => run.walk.key[s]))}</p>
+<p class="cw-spoken" data-part="spoken" aria-live="polite">Reading after ${count(run)} steps: ${letters(run.cipher.map((s) => run.walk.key[s]))}</p>
 <div class="cw-key" data-part="key" role="img" aria-label="The current key: what each letter of the cipher is taken to mean">${key(run)}</div>
 <p class="cw-last" data-part="last">${tried(run.last, false, new Set(run.cipher))}</p>
-<div class="cw-buttons"><button type="button" name="run" disabled>Run</button><button type="button" name="one" disabled>One try</button><button type="button" name="fresh" disabled>New random key</button> <button type="button" name="many" disabled>${BATCH} random keys</button>
-<label><input type="checkbox" name="climb" disabled> Take only better keys</label></div>
-<div class="cw-chart" role="img" aria-label="Score of the current key over the tries. It rises in steps toward the score of the right key.">
+<div class="cw-buttons"><button type="button" name="run" disabled>Run</button><button type="button" name="one" disabled>One step</button><button type="button" name="fresh" disabled>New random key</button> <button type="button" name="many" disabled>Run ${BATCH} random keys</button>
+<label><input type="checkbox" name="climb" disabled> Accept only better keys (hill climbing)</label></div>
+<div class="cw-chart" role="img" aria-label="Score of the current key over the steps. It rises in steps toward the score of the right key.">
 <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><g data-part="old"></g><line class="cw-goal" data-part="goal" x2="1000" y1="${goal(run)}" y2="${goal(run)}"/><path class="cw-walk" data-part="curve" d="${path(run)}"/></svg>
 <span class="cw-goal-name" data-part="goal-name" style="top:${goal(run)}%">score of the right key</span>
 </div>
-<div class="cw-axis"><span>0</span><span><b data-part="count">${count(run)}</b> tries, <span data-part="taken">${taken(run)}</span></span><span>${LAST.toLocaleString("en-US")}</span></div>
+<div class="cw-axis"><span>0</span><span><b data-part="count">${count(run)}</b> steps, <span data-part="taken">${taken(run)}</span></span><span>${LAST.toLocaleString("en-US")}</span></div>
 <p class="cw-tally" data-part="tally" aria-live="polite">${tally([], [])}</p>
-<details class="cw-own"><summary>Try a text of your own</summary><label>English text to encipher, from one word to 1,500 characters<textarea name="own" rows="3" maxlength="1500" spellcheck="false" disabled></textarea></label></details>`;
+<details class="cw-own"><summary>Use another text</summary><label>English text to encipher, from one word to 1,500 characters<textarea name="own" rows="3" maxlength="1500" spellcheck="false" disabled></textarea></label></details>`;
 }
