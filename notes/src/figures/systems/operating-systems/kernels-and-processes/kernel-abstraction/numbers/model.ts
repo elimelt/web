@@ -19,15 +19,15 @@ export const GROUPS: Group[] = [
   { name: "Level of gate 14", where: "entry 14 of the interrupt table", dial: "gate14", cases: ["int14"] },
   { name: "User bit of the page", where: "the page table; clear counts as 0, set as 3", dial: "page", cases: ["load_kernel"] },
   { name: "Mode to return to", where: "the program's own stack", cases: ["iretq_0", "iretq_3"] },
-  { name: "No number", where: "nothing is compared", cases: ["read_cs", "cpuid"] },
+  { name: "No check", where: "nothing is compared", cases: ["read_cs", "cpuid"] },
 ];
 
 export const SHORT: Record<string, string> = {
   hlt: "hlt",
   rdmsr: "rdmsr",
-  popf_iopl: "popfq, new I/O level",
+  popf_iopl: "popfq, I/O level 3",
   cli: "cli",
-  popf_if: "popfq, interrupts off",
+  popf_if: "popfq, disable interrupts",
   int3: "int3",
   int14: "int $14",
   load_kernel: "read a kernel byte",
@@ -55,12 +55,12 @@ export function line(id: string, s: Setup): Line {
 
 /** What each departure from Linux's numbers would mean. */
 export function meaning(s: Setup): string[] {
-  if (s.mode === 0) return ["All twelve run. This is kernel mode: 0 is no greater than any of the numbers."];
+  if (s.mode === 0) return ["In kernel mode all twelve run, because 0 is no greater than any of the numbers."];
   const out: string[] = [];
-  if (s.iopl === 3) out.push("A program can turn interrupts off and loop. The timer can't interrupt it, and the kernel never gets the processor back.");
-  if (s.gate3 === 0) out.push("Debuggers lose their breakpoints: `int3` now raises a general protection fault.");
-  if (s.gate14 === 3) out.push("A program can fake a page fault. The processor pushes an error code for a real one and none for `int $14`, so the kernel's handler would read the wrong words from its stack.");
-  if (s.page === 3) out.push("The program reads the kernel's memory.");
+  if (s.iopl === 3) out.push("A program can disable interrupts and loop. The timer interrupt is then blocked, and the kernel cannot take the processor back.");
+  if (s.gate3 === 0) out.push("`int3` raises a general protection fault, so debuggers cannot use it for breakpoints.");
+  if (s.gate14 === 3) out.push("A program can raise exception 14 without a page fault. The processor pushes an error code for a real one and none for `int $14`, so the kernel's page fault handler would read the wrong words from its stack.");
+  if (s.page === 3) out.push("Programs can read the kernel's memory.");
   return out.length ? out : ["These are the numbers Linux sets for an ordinary program."];
 }
 

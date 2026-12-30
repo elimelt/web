@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { blocking } from "./render.ts";
 import { fewest, NAMES, run, SPARES, type Pipeline, type Row, type Spare } from "./model.ts";
 
 const dir = new URL("../../../../../../../content/systems/operating-systems/kernels-and-processes/3-the-programming-interface-experiments/", import.meta.url);
@@ -35,6 +36,8 @@ test("one forgotten close: two hang each pipeline, two do no harm", () => {
   assert.deepEqual(hangs("ls"), ["shell-write", "right-write"]);
   assert.deepEqual(hangs("yes"), ["shell-read", "left-read"]);
   assert.equal(fewest(), 4);
+  // The figure opens with every spare open and exactly those four marked.
+  assert.deepEqual([...blocking(new Set(SPARES))].sort(), ["left-read", "right-write", "shell-read", "shell-write"]);
 });
 
 test("the printed pipeline is the recorded one", () => {

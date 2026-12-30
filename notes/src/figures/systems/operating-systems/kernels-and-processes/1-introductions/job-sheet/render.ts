@@ -39,5 +39,5 @@ export function render(): string {
   ).join("\n");
   return `<div class="js-jobs">${sliders}</div>
 <div data-part="rows">${rowsHtml(START)}</div>
-<p class="js-key">Each strip is time on one processor, from left to right. A thick edge marks the unit in which a job finishes, and the triangle marks the average.</p>`;
+<p class="js-key">Each strip shows time on one processor, from left to right. A thick edge marks the unit in which a job finishes, and the triangle marks the average finish time. The sliders set the length of each job.</p>`;
 }

@@ -1,10 +1,10 @@
 // Markup for the wall map: the parts in two rows, the disk under its driver,
-// and the road that one read takes through them.
+// and the path that one read takes through them.
 
 import { MOVABLE, PARTS, START, entries, reach, read, switches, type Part, type Reach, type Region, type Space, type State } from "./model.ts";
 
 export const NAME: Record<Region | "kernel", string> = {
-  program: "Your program",
+  program: "Program",
   fs: "File system",
   driver: "Disk driver",
   net: "Network",
@@ -31,7 +31,7 @@ export function readout(s: State): string {
   const hit = Object.values(reach(s)).filter(Boolean).length;
   const n = switches(steps);
   const cost = `This read enters the kernel ${times(entries(steps))} and ${n ? `switches to another process ${times(n)}` : "never switches to another process"}.`;
-  const harm = hit === 1 ? `The bug can overwrite only ${s.bug === "program" ? "" : "the "}${lower(s.bug)}.` : `The bug can overwrite ${hit === 5 ? "everything" : `${hit} of the 5 parts`}.`;
+  const harm = hit === 1 ? `The bug can overwrite only the ${lower(s.bug)}.` : `The bug can overwrite ${hit === 5 ? "everything" : `${hit} of the 5 parts`}.`;
   return `${cost} ${harm}`;
 }
 

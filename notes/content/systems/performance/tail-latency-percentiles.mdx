@@ -10,7 +10,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "How many pages a slow server call spoils depends on whether slow calls come scattered or together. A formula for the scattered case, 64 Redis servers that contradict it twice, percentiles that can't be averaged, load tests that miss a stall, and when a second request helps."
+description: "How fan-out turns rare slow server calls into frequent slow pages, measured on 64 Redis servers, and why correlated slow calls change the result. Also why percentiles cannot be averaged, coordinated omission in load tests, and hedged and tied requests."
 sources:
   - title: Dean and Barroso (2013), The Tail at Scale
     url: https://cacm.acm.org/research/the-tail-at-scale/
@@ -23,133 +23,129 @@ sources:
     type: documentation
 ---
 
-A page put together from dozens of servers is ready when the last one answers. If one server call in a hundred is slow, how many pages does that spoil? The servers' own dashboards can't tell you.
+A request that calls many servers and waits for all of them finishes when the slowest call returns. The number of calls is the request's **fan-out**. The larger it is, the more likely at least one of the calls is slow. A server's own latency percentiles therefore understate how often such requests are slow.
 
-Each brick below is one call to a server, and 64 of the 6,400 are slow. A page here makes 16 calls and waits for all of them. Guess how many pages are slow when each makes 64 calls, then pull the blue edge out to 64.
+The figure shows 6,400 server calls, 64 of them slow. A page is a group of calls that are made together, and it is slow if any of its calls is. With 64 calls per page and the slow calls <Try on="wall" do="scattered 64">scattered at random</Try>, 1% of slow calls makes 47% of the pages slow. If the same slow calls are <Try on="wall" do="together 64">clustered</Try>, only 6% of the pages are slow.
 
 <SlowWall id="wall" />
 
-At <Try on="wall" do="scattered 64">64 calls a page</Try>, one slow call in a hundred spoils nearly half the pages. Now press the button under the wall. There are as many slow calls as before, and they spoil 6 pages instead of 47.
+Per-server metrics report 1% in both cases, because they don't record which calls belonged to the same page.
 
-They could have been spread to spoil 64 pages of the 100, one each, or packed into a single one. A dashboard that counts slow calls shows the same 1% every time.
+<span id="the-last-answer-sets-the-time"></span>
 
-## The last answer sets the time
+## How fan-out increases the share of slow pages
 
-A page of 64 calls is on time only if all 64 calls are. Suppose each is on time with probability 0.99, whatever happens to the others. Then the page is on time with probability $0.99^{64} = 0.53$, and 47% of pages are late. With $k$ calls a page and a fraction $p$ of them slow,
+If each call is on time with probability 0.99, independently of the others, a page of 64 calls is on time with probability $0.99^{64} = 0.53$. In general, with $k$ calls per page and a fraction $p$ of slow calls,
 
 $$
 \text{slow pages} = 1 - (1-p)^k .
 $$
 
-A server's p99 is the time that 99 in 100 of its calls stay within. It sounds like a number about one unlucky user in a hundred.
+A server's 99th percentile (p99) is the time within which 99% of its calls finish. For a page of 100 independent calls, 63% of pages take longer than the server's p99. Half of the pages finish within a time that each call meets with probability $0.5^{1/100} = 0.993$, so the median page takes as long as the server's 99.3rd percentile.
 
-Take pages of 100 calls. Half of them are ready by the time at which each call is ready with probability $0.5^{1/100} = 0.993$. The median page therefore takes as long as a server's 99.3rd percentile, and 63% of pages take longer than its p99.
+Very rare slow calls still matter when the fan-out is large. [Dean and Barroso](https://cacm.acm.org/research/the-tail-at-scale/) give the example of a request to 2,000 servers, each of which takes over a second once in 10,000 calls. Almost one request in five takes over a second.
 
-Rarer slow calls help less than you'd hope. [Dean and Barroso](https://cacm.acm.org/research/the-tail-at-scale/) give the example of a request that needs 2,000 servers, each of which takes over a second once in 10,000 calls. Almost one request in five still takes over a second.
+Some slow calls remain in any system. A call may [[systems/scheduling/0-foundations/queueing-theory|wait in the server's queue]] behind a long request, or arrive during a [[software/java/garbage-collection|garbage collection]] or a log compaction. The formula assumes that these delays are independent across calls, and that $p$ does not depend on $k$. Neither assumption held in the measurement below.
 
-No server gets rid of its slow calls altogether. Some land behind a long request and [[systems/scheduling/0-foundations/queueing-theory|wait in its queue]], others arrive during a [[software/java/garbage-collection|garbage collection]] or while a log is being compacted. What the formula takes for granted is that each call has its bad luck alone.
+<span id="sixty-four-redis-servers-disagree"></span>
 
-## Sixty-four Redis servers disagree
+## Measured fan-out on 64 Redis servers
 
-To test that, 64 Redis servers ran on one virtual machine with four CPUs. A client asked 1, 4, 16 or 64 of them at once for a small value and waited for every reply, 60,000 times for each number. A server asked on its own answered 99% of calls within 135 µs, so call anything longer *slow*.
+The test ran 64 Redis servers on one virtual machine with four CPUs. A client requested a small value from 1, 4, 16 or 64 of them at once and waited for every reply, 60,000 times for each fan-out. A server queried on its own answered 99% of calls within 135 µs, so a call or a page is counted as slow if it takes longer.
 
-Before you look at the last column, decide which way the formula will miss.
-
-| Calls a page | Formula: slow pages | Measured |
+| Calls per page | Formula: slow pages | Measured |
 | ---: | ---: | ---: |
 | 1 | 1.0% | 1.9% |
 | 4 | 3.9% | 23% |
 | 16 | 15% | 99.9% |
 | 64 | 47% | 100% |
 
-The formula was given the wrong $p$. The 1% comes from a server asked on its own, but a page of 64 calls wakes 64 processes at once, on four CPUs, and most of them have to wait their turn. The median call took 453 µs instead of 51, and 96% of calls were over the line.<Side>With one call a page the formula should be exact. The page takes about 10 µs longer than its call because of the client's own work, and that carries a few more pages over 135 µs.</Side>
+The formula underestimates because $p$ was measured at a fan-out of 1. A page of 64 calls wakes 64 processes on four CPUs, and most of them wait for a CPU. At that fan-out the median call took 453 µs instead of 51 µs, and 96% of calls exceeded 135 µs.<Side>With one call per page the formula should be exact. The client's own work adds about 10 µs to each page, which moves a few more pages over 135 µs.</Side>
 
-Sixty-four servers on four CPUs is an extreme case. Servers that share a disk, a switch or the client's network link hold each other up in the same way, so $p$ has to be measured on calls made the way real pages make them.
+Servers that share a disk, a switch or the client's network link also slow each other down, though less than 64 servers on four CPUs. $p$ has to be measured at the fan-out that real pages use.
 
-## Slow together, slow once
+<span id="slow-together-slow-once"></span>
 
-So give the formula what it asked for. For each number of calls, take the p99 that the servers had at that load, and call anything longer slow. One call in a hundred is slow again, by definition.
+## Correlated slow calls
 
-| Calls a page | Slow means over | Formula: slow pages | Measured |
+To remove the effect of load, the next comparison uses a separate threshold for each fan-out: the servers' p99 at that fan-out. By definition, 1% of calls are then slow.
+
+| Calls per page | Slow means over | Formula: slow pages | Measured |
 | ---: | ---: | ---: | ---: |
 | 4 | 190 µs | 3.9% | 3.7% |
 | 16 | 352 µs | 15% | 7.2% |
 | 64 | 1,036 µs | 47% | 6.2% |
 
-At 4 calls the formula is close, and at 64 its guess is nearly eight times too high. What must have been true of the slow calls?
+The formula is accurate at 4 calls and overestimates by a factor of nearly eight at 64, because slow calls occur in the same pages. The test did not record which calls were slow together, but the averages give a lower bound. At $p = 1\%$, a page of 64 calls has 0.64 slow calls on average. Any page with a slow call is itself slow, so all slow calls are in the 6.2% of pages that were slow. Those pages had at least $0.64 / 0.062 = 10.3$ slow calls each on average.
 
-Which slow calls shared a page wasn't kept, but the averages are enough.
+Slow calls cluster when one pause delays everything in flight, such as a garbage collection in the client or another process taking the machine's CPUs. The test did not record the cause.
 
-At 1%, a page of 64 calls has 0.64 slow ones on average. A page is never faster than its slowest call, so all of them fell on the 6.2% of pages that were over the line. That makes at least ten to each such page: $0.64 / 0.062 = 10.3$. This is the wall with its slow calls <Try on="wall" do="together 64">put together</Try>.
+Slow periods can also be scheduled to coincide. Suppose each of 64 servers needs 36 seconds of housekeeping every hour (1% of the time) and answers slowly meanwhile, and every page calls all 64. If the servers take turns, some server is slow for 64% of the hour, and every page in that time is slow. If they all run housekeeping at the same time, 1% of pages are slow. Dean and Barroso call this synchronized disruption and recommend it for services with a large fan-out.
 
-Slow calls bunch like this when one pause holds up everything in flight, for instance when the client stops for its own garbage collection or the machine gives its CPUs to something else. The test didn't record the cause.
+<span id="two-p99s-dont-make-a-third"></span>
 
-Bunching is also something you can arrange. Say each of 64 servers has to spend 36 seconds of every hour on housekeeping, during which it answers slowly, and every page asks all of them. Should they take turns, or all do it at once?
+## Percentiles cannot be averaged
 
-Taking turns looks considerate, but then one server or another is slow for 64 times 36 seconds, which is 64% of the hour, and every page waits for it. Done all at once, the housekeeping spoils 1% of the pages. Dean and Barroso suggest this for services with a large fan-out, and call it synchronized disruption.
+The p99 of a fleet cannot be computed from the p99s of its hosts. Suppose one host answered 995 requests in 10 ms each and another answered 5 requests in 1,000 ms each. The p99s are 10 ms and 1,000 ms, and the p99 of all 1,000 requests is 10 ms. If the request counts are swapped, each host's p99 is unchanged and the p99 of all requests becomes 1,000 ms.
 
-## Two p99s don't make a third
+The average of the two p99s is 505 ms in both cases, which is wrong in both. Weighting by request count gives 15 ms in the first case, which is also wrong. Hosts have to report something that can be merged: a histogram, or a [[algorithms/probabilistic/quantile-sketches|quantile sketch]], which takes less space.
 
-Host A answered 995 requests in 10 ms each. Host B answered 5 requests in 1,000 ms each. Their p99s are 10 and 1,000 ms, and a dashboard that averages the hosts shows 505. What is the p99 of all 1,000 requests?
+<span id="a-clock-that-starts-too-late"></span>
 
-It is 10 ms, since 995 of the 1,000 took no longer. Now let B answer the 995 and A the 5. Each host's p99 stays what it was, and the p99 of all the requests becomes 1,000 ms.
+## Coordinated omission in load tests
 
-One pair of p99s goes with two different answers, so no rule that sees only the p99s can be right. Weighting them by traffic doesn't help: that gives 15 ms for the first case. The hosts have to send something that can be added up: a histogram each, or a [[algorithms/probabilistic/quantile-sketches|quantile sketch]], which takes less room and still merges.
-
-## A clock that starts too late
-
-A percentile can also be wrong before anyone combines it. The server below needs 1 ms for a request, and once it freezes for a full second. A load tester has 1,000 requests to send, one every 10 ms, and sends each only after the last has been answered.
+A load tester that waits for each reply before it sends the next request underreports stalls. In the simulation below, a server takes 1 ms per request and freezes once for a full second. The tester has 1,000 requests to send, one every 10 ms.
 
 <Listing id="freeze" file="tail-latency-percentiles-experiments/freeze.py" lines="6-19" name="freeze.py" />
 
-Each request is served only once, and both lists get an entry for it. What is the p99 of each?
+`waited` <Try on="freeze" do="18">measures each request from when it was sent</Try>, and its p99 is 1 ms. The tester sends nothing during the freeze, so only one request in 1,000 is recorded as delayed.
 
-It is 1 ms for `waited` and 911 ms for `late`. The first list <Try on="freeze" do="18">starts the clock when a request is sent</Try>. The tester sent nothing while it waited for the frozen server, so only one request of the 1,000 met the freeze.
+`late` <Try on="freeze" do="19">measures from when the request was due</Try>, and its p99 is 911 ms. This corresponds to users who arrive independently of each other. By this measure 112 requests were delayed: 100 that were due during the freeze and 12 after it, while [[systems/performance/latency-throughput-and-utilization|the queue drained]].
 
-The second <Try on="freeze" do="19">starts it when the request was due</Try>. That is when a real user would have clicked, without knowing that somebody else was still waiting.
+Gil Tene named this error coordinated omission. Tene's load generator [wrk2](https://github.com/giltene/wrk2) sends at a constant rate and measures each request from its scheduled time.
 
-By that clock the freeze made 112 requests late. A hundred were due during the freeze and twelve after it, because [[systems/performance/latency-throughput-and-utilization|a freeze outlasts itself]] while the queue drains. Gil Tene calls the mistake coordinated omission, and his tester [wrk2](https://github.com/giltene/wrk2) times each request from when it should have been sent.
+<span id="ask-a-second-server"></span>
 
-## Ask a second server
+## Hedged and tied requests
 
-When slow calls are scattered there is a cheap way out. Wait for as long as 95% of calls take, and if there's no answer by then, send the same request to another server and use whichever reply comes first. This is a *hedged request*, and it [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|adds about 5% load]].
+A **hedged request** is a second copy, sent to another server when the first has not been answered within a set delay, such as the time that 95% of calls take. The client uses the first reply. With a 95th-percentile delay this [[systems/scheduling/4-cluster-and-datacenter/stragglers-speculation-and-overload|adds about 5% load]].
 
-A call now stays slow only if both servers are slow. If each is slow 1% of the time, independently of the other, that is one call in 10,000. Not counting the wait before the second copy, slow pages of 64 calls fall from 47% to 0.6%.
+If two servers are each slow 1% of the time, independently, both are slow for one call in 10,000. If the wait before the second copy is ignored, the share of slow 64-call pages falls from 47% to 0.6%.
 
-In a Google test that read 1,000 keys from 100 servers, hedging after 10 ms cut the p99.9 from 1,800 to 74 ms and sent 2% more requests. Would it do the same for the wall with its slow calls together?
+In a Google test that read 1,000 keys from 100 servers, hedging after 10 ms reduced the p99.9 from 1,800 ms to 74 ms and sent 2% more requests.
 
-That depends on what the ten slow calls have in common. If it is a rack of servers, a copy sent outside the rack gets away. If it is the client that has stopped, the second request waits in the same place as the first.
+Hedging helps only if the second copy avoids the cause of the delay. If a rack is slow, a copy sent to another rack avoids it. If the client is paused, both copies wait.
 
-The Redis test tried hedging too, at 16 calls a page, with a second copy due after 280 µs:
+The Redis test also measured hedging, at 16 calls per page, with the second copy due after 280 µs:
 
 | Page time in µs | Median | p99 | p99.9 |
 | --- | ---: | ---: | ---: |
 | One copy | 248 | 480 | 1,872 |
 | Hedged, 2% more calls | 287 | 509 | 841 |
 
-The rarest pages gained and the rest paid. Is it the extra copies that cost so much?
+The p99.9 fell by more than half, while the median and the p99 rose. With one call per page and a copy due after 106 µs, the median also rose, from 61 µs to 89 µs. Half of those pages finished before any copy was due, so extra copies can't explain their increase.
 
-With one call a page, a copy due after 106 µs raised the median too, from 61 to 89 µs. Half of those pages were finished before any copy was due, so they paid for the waiting alone.
+The timer is the likely cause. Go's timers can fire [a millisecond late](https://github.com/golang/go/issues/44343), which is longer than a page takes here, so the client used a sleeping thread for each page and had to hand work to a second thread. That cost was not measured separately.
 
-Go's own timers can fire a millisecond late ([explained in this thread](https://github.com/golang/go/issues/44343)), longer than a whole page takes. The client therefore put a thread to sleep for each page, and handing work to a second thread is probably what cost the time. That cost wasn't measured on its own.
+Hedging therefore suits calls that are long compared with the cost of a timer, services with spare capacity, and operations that can safely run twice. On busy servers the copies [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|lengthen the queues]].
 
-So hedge where a timer is cheap beside the calls it watches, where there is capacity to spare, and where doing the work twice does no harm. On busy servers the copies [[systems/scheduling/0-foundations/queueing-models-and-tail-latency|lengthen the queues]] they were sent to avoid.
+A **tied request** is placed in the queues of two servers almost at once, and the server that starts it first cancels the other copy. In a Google test on an otherwise idle cluster, this reduced the median by 16% and the p99.9 by nearly 40%.
 
-A *tied request* doesn't wait to see what is late. It joins the queues of two servers almost at once, and the server that starts it first cancels the other copy. In a Google test with nothing else running, that took 16% off the median and nearly 40% off the p99.9.
+Other methods reduce tail latency without a second copy:
 
-A [[systems/distributed-systems/scaling/load-balancing|load balancer]] can pick the shorter queue before anything is late, and data cut into [[systems/distributed-systems/scaling/sharding|many more partitions than machines]] can be moved off a slow one.
-
-And some pages can go out incomplete. In one Google service the p99 was 140 ms for all the servers to answer and 70 ms for 95% of them. Waiting for the last twentieth of the servers took as long as all the rest.
+- A [[systems/distributed-systems/scaling/load-balancing|load balancer]] can choose the shorter queue.
+- Data split into [[systems/distributed-systems/scaling/sharding|many more partitions than machines]] can be moved off a slow machine.
+- A service can return incomplete results. In one Google service the p99 was 140 ms when waiting for all servers and 70 ms when waiting for the fastest 95% of them.
 
 <details>
 <summary>How the Redis test was run</summary>
 
 - **Machine**: Intel Xeon at 2.10 GHz, 4 vCPUs, Linux 6.18, Redis 7.0.15, Go 1.24.7, nothing pinned, nothing else running.
-- **Method**: [`fanout.go`](tail-latency-fanout/fanout.go) asks $k$ different servers, chosen at random, for a 100-byte value and waits for all of them before it starts the next page. Three runs of 20,000 pages for each $k$, after 2,000 that aren't counted. [`run.sh`](tail-latency-fanout/run.sh) does everything in two minutes, with the servers from [`servers.sh`](tail-latency-fanout/servers.sh).
-- **One page at a time**, so nothing here includes waiting behind other pages. It is the tester of the freeze above, used on purpose.
-- **Shares** come from the [histograms](tail-latency-fanout/fanout-figure.json) of all three runs together, by [`slow_pages.py`](tail-latency-percentiles-experiments/slow_pages.py). A page can be over the line without a slow call, because of the client's 10 µs, so ten slow calls to a slow page is the least the average can be. Each run on its own shows the same bunching, with 6 to 8% of its 64-call pages over the line. In the 4-call row that extra time hides some bunching.
+- **Method**: [`fanout.go`](tail-latency-fanout/fanout.go) requests a 100-byte value from $k$ different servers, chosen at random, and waits for all of them before it starts the next page. Each $k$ had three runs of 20,000 pages, after 2,000 that aren't counted. [`run.sh`](tail-latency-fanout/run.sh) does everything in two minutes, with the servers from [`servers.sh`](tail-latency-fanout/servers.sh).
+- **Load**: one page at a time, so no measurement includes waiting behind other pages. This is the design that causes coordinated omission; it is used here on purpose, to measure fan-out without a queue of pages.
+- **Shares** come from the [histograms](tail-latency-fanout/fanout-figure.json) of all three runs together, by [`slow_pages.py`](tail-latency-percentiles-experiments/slow_pages.py). A page can exceed the threshold without a slow call, because of the client's 10 µs, so ten slow calls per slow page is a lower bound on the average. Each run on its own shows the same clustering, with 6 to 8% of its 64-call pages over the threshold.
 - **Hedging figures** are means of three runs, from [`results.json`](tail-latency-fanout/results.json). The p99.9 varied by 250 µs between runs without hedging and by 119 µs with it. It rests on 20 pages a run.
-- **Timers**: a Go timer set for 115 µs fired after a median of 1.1 ms, in three sets of 2,000. The sleeping thread woke late too, by less: in the runs with one call a page more than 10% of calls outlasted 106 µs, and 1.3% were sent a copy.
-- **Bunching, measured another way**: of the variance in the logarithm of a call's latency, 23 to 30% was between pages.
+- **Timers**: a Go timer set for 115 µs fired after a median of 1.1 ms, in three sets of 2,000. The sleeping thread also woke late, but by less: in the runs with one call a page more than 10% of calls outlasted 106 µs, and 1.3% were sent a copy.
+- **Clustering, measured another way**: of the variance in the logarithm of a call's latency, 23 to 30% was between pages.
 
 </details>

@@ -102,7 +102,7 @@ test("drag keeps a span inside the plot and a step long", () => {
 test("the page has a finished picture before any script", () => {
   const html = render();
   assert.equal(html.match(/role="slider"/g)!.length, 6);
-  assert.match(html, /name gone/);
+  assert.match(html, /name removed/);
   assert.match(html, /memory freed/);
   assert.match(html, /second event/);
 });

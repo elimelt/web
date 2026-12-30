@@ -1,5 +1,5 @@
-// Markup for the breakable kernel: its source with five parts that come out,
-// and five hostile programs with what the recorded kernel printed.
+// Markup for the breakable kernel: its source with five removable parts,
+// and five attacking programs with what the recorded kernel printed.
 
 import { esc } from "#lib/format.ts";
 import { ALL, NAMES, PROGRAMS, bit, has, outcome, program, runs, sections, why, type Defence, type State } from "./model.ts";
@@ -42,7 +42,7 @@ function source(kernel: string, mask: number): string {
 
 export function countText(all: string[]): string {
   const n = all.slice(1).filter((s) => outcome(s).won).length;
-  return n ? `${n} of 5 programs break${n === 1 ? "s" : ""} in` : "All five programs are stopped";
+  return n ? `${n} of 5 attacks succeed${n === 1 ? "s" : ""}` : "All five attacks are stopped";
 }
 
 export function detailHtml(row: string[], state: State): string {
@@ -58,12 +58,12 @@ export function render(kernel: string, tsv: string): string {
   }).join("");
   const codes = PROGRAMS.map((_, i) => `<div class="kb-code" data-code="${i + 1}"${i + 1 === START.program ? "" : " hidden"}>${lines(program(kernel, i + 1))}</div>`).join("");
   return `<div class="kb-cols">
-<div class="kb-source" role="group" aria-label="The kernel. Untick a part to take it out.">${source(kernel, START.mask)}</div>
+<div class="kb-source" role="group" aria-label="The kernel. Untick a part to remove it.">${source(kernel, START.mask)}</div>
 <div class="kb-side">
-<div class="kb-programs" role="radiogroup" aria-label="Hostile programs"><p class="kb-title" data-part="count" aria-live="polite">${countText(row)}</p>${programs}</div>
+<div class="kb-programs" role="radiogroup" aria-label="Attacking programs"><p class="kb-title" data-part="count" aria-live="polite">${countText(row)}</p>${programs}</div>
 <div class="kb-detail">${codes}<div data-part="detail">${detailHtml(row, START)}</div></div>
 </div>
 </div>
-<p class="kb-foot">A small teaching kernel, not Linux. In its code, <code>mov a, b</code> copies a into b. Every outcome replays a recorded boot in QEMU.</p>
+<p class="kb-foot">A small teaching kernel, not Linux. In its code, <code>mov a, b</code> copies a into b. Every outcome is from a recorded boot in QEMU.</p>
 <script type="application/json" data-runs>${JSON.stringify(all).replace(/</g, "\\u003c")}</script>`;
 }

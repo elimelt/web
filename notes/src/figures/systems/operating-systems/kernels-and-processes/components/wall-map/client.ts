@@ -1,4 +1,4 @@
-// Browser side: press a part to move it across the kernel's wall.
+// Browser side: press a part to move it into or out of the kernel.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { MOVABLE, REGIONS, START, parse, reach, type Movable, type Part, type State } from "./model.ts";

@@ -8,37 +8,45 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Three chapter notes to read in order, on what an operating system is for, how a program enters the kernel and what it can ask for there, and seven notes that go further into one of them."
+description: "Notes on the roles of an operating system, user and kernel mode, system calls, processes, handles, and preemption and scheduling in Linux. They follow chapters 1 to 3 of Operating Systems: Principles and Practice."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-A program runs directly on the processor, and yet it can't touch a disk, another program or the kernel unless the kernel lets it. These notes say why that is wanted, how it is enforced, and what a program can ask for instead.
+These notes follow chapters 1 to 3 of [*Operating Systems: Principles and Practice*](/systems/operating-systems/reference), on how a kernel isolates programs and the interface through which programs request its services. The first note under each chapter covers the chapter itself, and the others build on it.
 
-They follow chapters 1 to 3 of [*Operating Systems: Principles and Practice*](/systems/operating-systems/reference). Read the three chapter notes, in bold, in order. The notes listed under a chapter build on it.
+<span id="1-what-the-system-is-for"></span>
 
-## 1. What the system is for
+## Chapter 1: roles of an operating system
 
-**[What Is an Operating System?](/systems/operating-systems/kernels-and-processes/1-introductions)** How much of one could you delete if every program were correct and every user honest? With my answers from 2023 to the chapter's exercises.
+- [What Is an Operating System?](/systems/operating-systems/kernels-and-processes/1-introductions): its three roles, a Linux kernel built without optional protection, scheduling policies, availability, and my 2023 answers to the chapter's exercises.
 
-## 2. Crossing into the kernel
+<span id="2-crossing-into-the-kernel"></span>
 
-**[The Kernel Abstraction](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction)**. Take lines out of a small kernel and see which hostile programs get in. Afterwards you know what each step of a system call protects.
+## Chapter 2: isolation and entry into the kernel
 
-- [Hardware Modes](/systems/operating-systems/kernels-and-processes/kernel-abstraction) is the processor's side: which instructions it refuses to a program, and the one comparison that decides.
-- [Components of an OS](/systems/operating-systems/kernels-and-processes/components) asks whether a driver or a file system belongs inside at all, and measures what keeping it out costs.
+- [The Kernel Abstraction](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction): what the kernel must replace, check, copy and restore at a system call, in a small kernel and in Linux, and the measured cost of a mode transfer.
+- [Hardware Modes](/systems/operating-systems/kernels-and-processes/kernel-abstraction): the privilege check in x86 processors, and which instructions run, fault or are ignored in user mode.
+- [Components of an OS](/systems/operating-systems/kernels-and-processes/components): monolithic kernels and microkernels, the measured cost of a file system that runs in a process, and recovery after a crash.
 
-## 3. Asking it for things
+<span id="3-asking-it-for-things"></span>
 
-**[The Programming Interface](/systems/operating-systems/kernels-and-processes/3-the-programming-interface)**. On Unix a new process starts as a copy of its parent. That explains pipelines that hang and lines that print twice.
+## Chapter 3: processes, system calls and handles
 
-- [Processes](/systems/operating-systems/kernels-and-processes/processes): what `kill -9` can't remove, and what survives `fork` and `exec`.
-- [Handle Tables](/systems/operating-systems/kernels-and-processes/handle-tables): why `>log 2>log` loses words. Then [Objects, Handles and Reference Counts](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts): why a Windows object can lose its name while it still exists.
+- [The Programming Interface](/systems/operating-systems/kernels-and-processes/3-the-programming-interface): `fork`, `exec`, pipes and `posix_spawn`, compared with `CreateProcess` on Windows.
+- [Processes](/systems/operating-systems/kernels-and-processes/processes): the kernel's record of a process, zombies, what `fork` and `exec` preserve, and the reuse of process IDs.
+- [Handle Tables](/systems/operating-systems/kernels-and-processes/handle-tables): file descriptors, the open file descriptions they point to, the order of shell redirections, and inheritance across `fork`.
+- [Objects, Handles and Reference Counts](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts): when a Windows kernel object's name is removed, and when its memory is freed.
 
-## Once you want Linux itself
+<span id="once-you-want-linux-itself"></span>
 
-- [Kernel Preemption](/systems/operating-systems/kernels-and-processes/kernel-preemption): how long a woken task waits while the CPU is busy inside the kernel. It needs chapter 2.
-- [Linux Scheduler Internals](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals): choose the next task yourself eight times, then see the rule the kernel used. Read [uniprocessor scheduling](/systems/scheduling/1-single-resource/uniprocessor-scheduling) first.
+## Preemption and scheduling in Linux
 
-Chapter 4 is about [threads](/systems/operating-systems/concurrency/4-concurrency-and-threads). Four [papers](/systems/research/os-and-virtualization), from Unix to the multikernel, each take something else out of the kernel.
+- [Kernel Preemption in Linux](/systems/operating-systems/kernels-and-processes/kernel-preemption): where Linux can switch away from a task inside a system call, and how long a woken task waits. Read the chapter 2 note first.
+- [Linux Scheduler Internals](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals): how EEVDF chooses the next task, the effect of a shorter time slice, CPU limits, load balancing and `sched_ext`. Read [uniprocessor scheduling](/systems/scheduling/1-single-resource/uniprocessor-scheduling) first.
+
+## Related notes
+
+- [Threads](/systems/operating-systems/concurrency/4-concurrency-and-threads): chapter 4 of the book.
+- [Operating systems papers](/systems/research/os-and-virtualization): Unix, the exokernel, Xen and the multikernel.
