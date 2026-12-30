@@ -80,7 +80,7 @@ In a service oriented architecture, each team exposes its data and functionality
 
 A microservice architecture organizes a complex application as a large number of services that communicate through [[systems/distributed-systems/foundations/RPC|RPC]]. A stateless service scales by adding instances behind a load balancer. A stateful one replicates its own storage with primary/backup or Paxos. Components can then be developed and scaled independently.
 
-One user request becomes many RPCs, and the slowest of its parallel calls sets the response time. Suppose a request waits on 100 calls, each of which independently takes over a second 1% of the time. Then $1 - 0.99^{100} \approx 63\%$ of requests take over a second ([Dean and Barroso 2013](https://cacm.acm.org/research/the-tail-at-scale/); see [[systems/performance/tail-latency-percentiles#Fan-out amplification|fan-out amplification]]).
+One user request becomes many RPCs, and the slowest of its parallel calls sets the response time. Suppose a request waits on 100 calls, each of which independently takes over a second 1% of the time. Then $1 - 0.99^{100} \approx 63\%$ of requests take over a second ([Dean and Barroso 2013](https://cacm.acm.org/research/the-tail-at-scale/); see [[systems/performance/tail-latency-percentiles#The last answer sets the time|fan-out amplification]]).
 
 ## Related notes
 
