@@ -14,7 +14,7 @@ sources:
     type: paper
 ---
 
-Before any heading, open with whatever leads into the paper fastest: the
+Before any heading, open with a direct statement about the paper: the
 problem it addresses, its main result, the earlier work it responds to or its
 central mechanism. Keep only the sections below that this paper needs, in the
 order that suits it. Do not outline the note or refer to it as "this note";
