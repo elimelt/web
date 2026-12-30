@@ -6,7 +6,7 @@ import data from "./data.json" with { type: "json" };
 
 export const RUNS = data.runs;
 export const LONGEST = 12;
-export const OPENING = 1;
+export const OPENING = 2;
 
 export interface Pile {
   /** T and N, newest outcome first. */

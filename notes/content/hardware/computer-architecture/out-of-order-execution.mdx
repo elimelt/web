@@ -12,7 +12,7 @@ authors:
   - gpt-6
   - claude-opus-5-5
 status: draft
-description: "One loop read three ways: by its listing, by its register names and by its values. How a core renames registers, puts order back at the exit and lets loads overtake stores, what fills its window first on a Granite Rapids cloud VM, and how to tell whether a bigger or a wider core would help a loop."
+description: "Register renaming, in-order commit, precise exceptions and speculative loads in an out-of-order core, with the capacity of each window structure measured on a Granite Rapids cloud VM. Also a lower bound on cycles per iteration from the dependence chain, the core's width and its window."
 sources:
   - title: An Efficient Algorithm for Exploiting Multiple Arithmetic Units (R. M. Tomasulo, IBM J. R&D, 1967)
     url: https://www.cs.virginia.edu/evans/greatworks/tomasulo.pdf
@@ -46,7 +46,9 @@ sources:
     type: article
 ---
 
-A loop that adds up an array loads into the same register on every turn, and each addition needs the sum before it. Read as a list of steps, every turn has to wait for the last one. Read as a graph of values, no load is waiting for another load.
+Register renaming lets an **out-of-order** core start an instruction as soon as its input values are ready, even if earlier instructions are still waiting. A loop's speed is then limited by its chain of data dependences, by how many instructions the core handles per cycle, and by how many it can hold at once.
+
+The loop below sums one field over an array of records. Every iteration loads into the same register, `x1`, but no load uses the result of another load.
 
 ```text
 loop: ld   x1, 0(x2)    # a field
@@ -55,27 +57,27 @@ loop: ld   x1, 0(x2)    # a field
       bne  x2, x4, loop
 ```
 
-Say that every load misses the cache and takes ten cycles. A core that keeps to the order of the listing [[hardware/computer-architecture/pipelining-hazards-branch-prediction|stalls]] at the `add` of each turn, and needs 46 cycles for four turns. An **out-of-order** core, which may start an instruction before the ones above it, needs 19.
+Suppose every load misses the cache and takes ten cycles. A core that starts instructions in program order [[hardware/computer-architecture/pipelining-hazards-branch-prediction|stalls]] at the `add` of each iteration and needs 46 cycles for four iterations. An out-of-order core needs 19, because the misses overlap.
 
-## Three readings of one loop
+<span id="three-readings-of-one-loop"></span>
 
-The figure runs those four turns on a small model core. It is **superscalar**: in each cycle up to two instructions come in, two start and two leave.<Side>Manuals say *dispatch* or *allocate* for coming in, *issue* for starting, and *commit* or *retire* for leaving.</Side> Up to 16 can be inside at once, and that is its **window**. Every `bne` is [[hardware/computer-architecture/pipelining-hazards-branch-prediction|guessed]] right, or turn two couldn't come in before turn one was decided. The empty outlines are the 46-cycle run.
+## True and false dependences
 
-Where do the 27 saved cycles come from? Suppose instructions may overtake each other, but `x1` is a single register, and nobody may overwrite it while an older instruction still needs it. Guess how many of the 27 are left, then choose *registers in use*.
+The figure runs the four iterations on a small model of a **superscalar** core, one that handles several instructions per cycle: here up to two enter, two start and two leave.<Side>Manuals say *dispatch* or *allocate* for entering, *issue* for starting, and *commit* or *retire* for leaving.</Side> Its **window** holds up to 16 instructions at once. Every `bne` is [[hardware/computer-architecture/pipelining-hazards-branch-prediction|predicted]] correctly, so later iterations can enter before earlier ones finish. The empty outlines show the in-order run.
 
 <ThreeReadings id="loop" />
 
-Three. The second load <Try on="loop" do="names window 16">would overwrite `x1`</Try>, and the first `add` is still waiting to read there what the first load brings. Every load is held up by the turn before it, so no two misses overlap.
+Out-of-order execution <Try on="loop" do="names window 16">without renaming</Try> still takes 43 cycles. The second load must not overwrite `x1` before the first `add` has read it. Each load therefore waits for the previous iteration, and no two misses overlap. This wait is a **false dependence**: the instructions share a register name (write after read, or write after write) but pass no value.
 
-The other 24 come from noticing that the `x1` of turn one and the `x1` of turn two <Try on="loop" do="values window 16">have nothing to do with each other</Try>. They are two values, and they share a name only because the same line of code made them both.<Side>Textbooks call a wait for a value a true dependence, or read after write. A wait for a register name is a false one: write after read, or write after write.</Side>
+<Try on="loop" do="values window 16">Renaming</Try> gives the `x1` of each iteration its own storage, which shortens the run to 19 cycles. The waits that remain are **true dependences** (read after write): each `add` needs its load's value and the sum so far.
 
-The blue waits stay. An `add` needs its load and the sum so far, and a core that ignored either would be running a different program.
+<span id="every-write-gets-a-new-name"></span>
 
-## Every write gets a new name
+## Register renaming
 
-The core can ignore register names because it has far more registers than there are names. A **map table** says which physical register holds each name at the moment, and a **free list** holds the spare ones.
+The core has more physical registers than register names. A **map table** records which physical register currently holds each name, and a **free list** holds the unused ones.
 
-Instructions come in one after the other, in program order. Each looks up its inputs in the table, takes a spare register for its result, and enters that in the table for those behind it. If `x1` to `x4` start out in `p1` to `p4`, two turns come out like this:
+Instructions are renamed in program order. Each one looks up its inputs in the table, takes a free register for its result, and enters that register in the table. If `x1` to `x4` start in `p1` to `p4`, the first two iterations are renamed as follows:
 
 ```text
 listing           the core runs     new entry
@@ -90,85 +92,86 @@ add x3, x1, x3    add p10, p8, p7   x3: p10
 bne x2, x4, loop  bne p9, p4, loop
 ```
 
-The second load writes `p8` while the first `add` is still waiting for `p5`, and neither can disturb the other.
+The second load can write `p8` while the first `add` still waits for `p5`.
 
-<details>
-<summary>What does the <code>add</code> of turn three become?</summary>
+Instructions after the second load read `p8` for `x1`, but the first `add` entered earlier and may not have read `p5` yet. The core frees `p5` when the second load has finished and left the window. Instructions leave in program order, so every reader of `p5` has left by then.
 
-`add p13, p11, p10`. Its load took `p11`, the `addi` took `p12`, and the sum so far is in `p10`.
+The [MIPS R10000](https://www.csa.iisc.ac.in/~arkapravab/courses/paper_reading/p4_mips_r10k.pdf) (1996) works this way. No readers have to be counted, but a register stays allocated long after its last read.
 
-</details>
+<span id="leaving-in-order"></span>
 
-When may `p5` go back to the free list? Nothing that comes in after the second load can ask for it, because by then the table says `p8`. But the first `add` came in earlier and may not have read it yet.
+## In-order commit and precise exceptions
 
-The core doesn't keep track of readers. It waits until the second load is finished and has left the window. Instructions leave in program order, so by then everything that could have read `p5` has left too. The [MIPS R10000](https://www.csa.iisc.ac.in/~arkapravab/courses/paper_reading/p4_mips_r10k.pdf) of 1996 works this way. That needs no counting, but it keeps a register taken long after its last reader is done.
+Suppose the load of iteration three causes a page fault, because its page is not in memory. The operating system [[systems/operating-systems/memory/page-faults|fetches the page]] and then runs the load again. The model core detects the fault in cycle 15, after the `addi` of iterations three and four have finished.
 
-## Leaving in order
+If each `addi` had written its result directly over `x2`, the repeated load would read record five. The sum would miss two records, and no error would be reported.
 
-Why should instructions leave in order, if they may run in any? Let the load of turn three touch a page that isn't in memory. The operating system [[systems/operating-systems/memory/page-faults|fetches the page]] and then runs that load again. The model core learns of the fault in cycle 15, when the `addi` of turn three and that of turn four have long been done.
+The **reorder buffer** prevents this. It lists every instruction in the core in program order, and only the oldest may leave, once it has finished. Leaving is called **committing**, and it makes the result part of the program's state. In the figure, the pale stretch after a bar is the wait to commit.
 
-Suppose each of them had written its result straight over `x2`. Which record would the load read the second time?
+A fault is recorded when it occurs and handled when its instruction is the oldest. By then everything before it has committed. Everything after it is discarded, and the map table is restored to its state at the load, where `x2` still points to record three.<Side>[[hardware/computer-architecture/rtl-reading-lab|BOOM keeps copies]] of the table for this.</Side>
 
-It would read record five, and the sum would silently miss two records. Finished instructions therefore wait. The **reorder buffer** lists everything inside the core in program order, and only the oldest instruction may leave, once it is done. Leaving, or *committing*, is what makes its result part of the program's state. In the figure, the pale stretch after a bar is this wait.
+The program is then in a state that in-order execution could have produced. Such an exception is called **precise**.<Side>IBM's [360/91](https://www.cs.virginia.edu/evans/greatworks/tomasulo.pdf) (1967) renamed its floating-point registers but had no reorder buffer. After some faults its registers [matched no point](https://www.cs.virginia.edu/~evans/greatworks/smith.pdf) in the program.</Side>
 
-A fault is written down when it happens and acted on when its instruction is the oldest. By then everything before it has left. Everything after it is thrown away, and the map table is put back to what it was at the load, where `x2` still means record three.<Side>[[hardware/computer-architecture/rtl-reading-lab|BOOM keeps copies]] of the table to go back to. After a fault the R10000 walks backwards through its list and undoes four instructions a cycle.</Side> The program is then in a state that running the listing line by line could have produced, which is called a **precise** exception.<Side>IBM's [360/91](https://www.cs.virginia.edu/evans/greatworks/tomasulo.pdf) (1967) renamed its floating-point registers but had no reorder buffer. After some faults its registers [matched no point](https://www.cs.virginia.edu/~evans/greatworks/smith.pdf) in the program.</Side>
+A mispredicted branch is undone in the same way, but immediately, without waiting to become the oldest. The registers are restored, though the caches [[systems/security/speculative-execution|keep traces]] of the discarded work.
 
-A branch that was guessed wrong is undone the same way, but at once, without waiting to become the oldest. The registers come back clean, though the caches [[systems/security/speculative-execution|keep traces]] of the work that was thrown away.
+Registers can be restored because the old values are still in registers that have not been freed. Memory has no such second copy, so a store holds its data in a queue and [writes it to the cache only after committing](https://docs.boom-core.org/en/latest/sections/load-store-unit.html).
 
-All of this works because the old values are still there, in registers nobody has freed. Memory has no such second copy, so a store keeps its data in a queue and [writes it to the cache only after leaving](https://docs.boom-core.org/en/latest/sections/load-store-unit.html).
+<span id="a-load-that-jumps-the-queue"></span>
 
-## A load that jumps the queue
+## Speculative loads and memory dependences
 
-A register's name is written in the instruction. A memory address is a name too, but something has to compute it first:
+A memory address, unlike a register name, has to be computed. Here the store's address is still unknown when the load could run:
 
 ```text
 sd x5, 0(x6)   # x6: still loading
 ld x7, 0(x8)   # x8: known
 ```
 
-If `x6` and `x8` turn out equal, the load must return what is in `x5`, [[systems/performance/microbenchmarks/store_fwd|straight from the store queue]]. If they differ, it could run now. A core that always waited to find out would hold back every load behind the slowest pointer.
+If `x6` and `x8` are equal, the load must return the value in `x5`, [[systems/performance/microbenchmarks/store_fwd|forwarded from the store queue]]. If they differ, the load could run at once. Always waiting for the store's address would also delay the loads that have no conflict.
 
-So it guesses that they differ and lets the load go. Loads have a queue of their own, and when the store's address arrives it is compared with the loads that went ahead. On a match, the load and everything after it are thrown away and run again, as after a wrong branch.
+The core therefore predicts that the addresses differ and runs the load early. Loads have a queue of their own, and when the store's address arrives, it is compared with the loads that ran ahead. On a match, the load and everything after it are discarded and run again.
 
-Pairs that collide once tend to collide again, so cores learn to hold such a load back. [Store sets](https://acg.cis.upenn.edu/milom/cis501-Fall10/papers/store-sets.pdf) do it by remembering, for each load, the stores it has clashed with.
+Pairs that conflict once tend to conflict again, so cores hold such loads back. [Store sets](https://acg.cis.upenn.edu/milom/cis501-Fall10/papers/store-sets.pdf) record, for each load, the stores it has conflicted with.
 
-## One entry short
+<span id="one-entry-short"></span>
 
-The model core's window of 16 holds all four turns. Shrink it one entry at a time. Where does it start to hurt?
+## Window size and overlapping misses
+
+A larger window shortens the run when it admits one more miss. The four iterations take 19 cycles at every window size <Try on="short" do="window 13">down to 13</Try>, and 24 cycles <Try on="short" do="window 12">at 12</Try>. The load of iteration four is the thirteenth instruction. With 12 entries it cannot enter until the first load leaves, so it starts in cycle 12 instead of cycle 7.
 
 <OneShort id="short" />
 
-Nothing happens <Try on="short" do="window 13">down to 13</Try>, and <Try on="short" do="window 12">at 12</Try> the loop is suddenly five cycles slower. The load of turn four is the thirteenth instruction. With 12 entries it can't come in until the first load leaves, so it starts in cycle 12 and not in cycle 7. A larger window pays off when it lets in one more miss.
+[Henry Wong](https://blog.stuffedcow.net/2013/05/measuring-rob-capacity/) used that step to measure real cores. The test loop has two independent loads that miss, with filler instructions between them. While both loads fit in the window, their misses overlap and an iteration costs one miss. Beyond that it costs two.
 
-[Henry Wong](https://blog.stuffedcow.net/2013/05/measuring-rob-capacity/) used that step to measure real cores from outside. His loop has two loads that miss and don't depend on each other, with more and more filler between them. While both fit in the window, their misses overlap and a turn costs one miss. As soon as they don't, it costs two.
+## Measured window capacity on Granite Rapids
 
-Intel gives [512 entries](https://cdrdv2-public.intel.com/824430/2024_Intel_Tech%20Tour%20TW_Next%20Gen%20P-core%20The%20Lion%20Cove%20Architecture-4.pdf) for the reorder buffer of the core measured here. How many no-ops fit between the loads, and how many additions?
+Intel gives [512 entries](https://cdrdv2-public.intel.com/824430/2024_Intel_Tech%20Tour%20TW_Next%20Gen%20P-core%20The%20Lion%20Cove%20Architecture-4.pdf) for the reorder buffer of Redwood Cove, the core measured here. The number of fillers that fit depends on which structure they fill first.
 
 <FiveFillers />
 
-A no-op needs an entry in the reorder buffer and nothing else. It gets to 496.<Side>The last 16 are unexplained. [Jiajie Chen](https://jia.je/hardware/2025/04/23/intel-redwood-cove/) gets all 512 with the same method on another cloud machine with this core, so the shortfall isn't the core's.</Side> An addition also needs a register for its result, and holds it until a later write to the same name has left. At 250 the spare registers are gone, with half the reorder buffer empty.<Side>`lea 1(%rbx), %rax` is an addition too, and it gets to 496. [Anton Ertl](https://www.complang.tuwien.ac.at/anton/additions), who timed chains of such additions on a related core, believes that the renamer adds small constants itself. Then they need no register.</Side>
+A no-op needs only a reorder buffer entry, and its step comes at 496.<Side>[Jiajie Chen](https://jia.je/hardware/2025/04/23/intel-redwood-cove/) gets 512 with the same method on another cloud machine with this core. The cause of the difference is unknown.</Side>
 
-The store queue has about 112 places and the load queue about 190. An instruction that can't start yet sits in the **scheduler**, also called the issue queue, and about 100 waiting additions fill it. It is small because every entry has to listen for finished results in every cycle, and [each one more](https://ftp1.cs.wisc.edu/sohi/talks/1997/isca.complexity.pdf) makes that slower.
+An addition also needs a register for its result, and the free registers run out at 250 additions.<Side>`lea 1(%rbx), %rax` is also an addition, and its step comes at 496. [Anton Ertl](https://www.complang.tuwien.ac.at/anton/additions), who timed chains of such additions on a related core, believes that the renamer adds small constants itself. They would then need no register.</Side>
 
-The window ends where the first of these runs out. Real code writes registers, loads and stores, so 512 is only the best case.
+An instruction that cannot start yet waits in the **scheduler**, also called the issue queue. About 100 waiting additions fill it. The scheduler is small because every entry is compared with finished results in every cycle, and [each additional entry](https://ftp1.cs.wisc.edu/sohi/talks/1997/isca.complexity.pdf) makes that slower.
 
-## Bigger, wider, or neither
+The window ends where the first of these structures is full. Real code also writes registers, loads and stores, so its window can end before 512 entries.
 
-This loop walks a linked list and counts the nodes. Bring its 43 cycles down.
+<span id="bigger-wider-or-neither"></span>
+
+## Bounds on cycles per iteration
+
+If every iteration of a loop misses, an iteration costs at least the largest of three numbers:
+
+- **the chain**: the cycles along the values that each iteration passes to the next;
+- **the width**: instructions per iteration, divided by the width of the core;
+- **the window**: the duration of a miss, divided by the iterations that fit in the window.
+
+A linked-list walk is limited by the chain. Each node's address is stored in the node before it, so every load has a true dependence on the previous one. Four iterations take 43 cycles on both <Try on="cores" do="list width 2 window 4">the smallest core</Try> in the figure and <Try on="cores" do="list width 4 window 16">the largest</Try>. Walking <Try on="cores" do="lists width 2 window 16">two lists at once</Try> visits twice as many nodes in one more cycle.
 
 <WhichCore id="cores" />
 
-No core here will do it. The list takes 43 cycles <Try on="cores" do="list width 2 window 4">on the smallest</Try> and 43 <Try on="cores" do="list width 4 window 16">on the largest</Try>. The address of each node is stored in the node before, so the misses form a chain of values, and there is no false name left to remove.
-
-Another program does better. Walk <Try on="cores" do="lists width 2 window 16">two lists at once</Try>, and twice as many nodes take one cycle more.
-
-For any loop in which every turn misses, a turn costs at least the largest of three numbers:
-
-- **the chain**: the cycles along the values that each turn hands to the next;
-- **the width**: instructions in a turn, divided by the width of the core;
-- **the window**: the length of a miss, divided by the turns that fit in the window.
-
-Back to the array of records, on the core of width 2 with a window of 16. Four turns fit in the window, so its third number is 10/4. Would you double the width, or make the window four times as long?
+For the loop over records, the chain is one addition. Four iterations fit in a window of 16, so the window bound is 10/4.
 
 | Core | Chain | Width | Window | Model |
 | --- | ---: | ---: | ---: | ---: |
@@ -177,23 +180,25 @@ Back to the array of records, on the core of width 2 with a window of 16. Four t
 | width 2, window 64 | 1 | **2** | 0.6 | 2 |
 | width 4, window 64 | **1** | **1** | 0.6 | 1 |
 
-The largest number of each row is in bold, and the model's cycles for a turn stay close to it. More width gains nothing until the window is longer. After both, the chain of additions stands in the way of any further width. For the list, the chain is the miss itself, 10 in every row.
+The model's cycles per iteration stay close to the largest bound, in bold. Doubling the width gains nothing at a window of 16. At width 4 and window 64, the chain of additions rules out any gain from further width. For the list, the chain is the miss itself, 10 in every row.
 
-Real misses are much longer. On the machine measured above, a load from memory takes about 190 ns, or 700 cycles, and at six instructions a cycle the 512 entries are full after 85. Intel's next core, Lion Cove, has 576 entries and takes in eight a cycle. A list walk will notice neither.
+Real misses are much longer. On the machine measured above, a load from memory takes about 190 ns, or 700 cycles. At six instructions per cycle, the 512 entries are full after 85 cycles.
 
-With misses that long, real cores meet a fourth number: the length of a miss, divided by the misses that may be under way at once. Each needs a [[systems/performance/microbenchmarks/mlp|fill buffer]], and Intel's Golden Cove has [16](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf). In the records loop, 16 misses are only 64 instructions, so entries beyond those gain it nothing.<Side>If the prefetcher stays out of it. Records in a row are easy to foresee, and a real core would have [[systems/performance/microbenchmarks/prefetch|fetched them early]]. With lists, which it can't foresee, walking more of them at once stops paying at about 15 misses under way, on a closely related core.</Side>
+Real cores also have a fourth bound: the duration of a miss, divided by the number of misses that can be in flight at once. Each miss needs a [[systems/performance/microbenchmarks/mlp|fill buffer]], and Intel's Golden Cove has [16](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf). In the records loop, 16 misses span only 64 instructions, so window entries beyond those gain nothing.<Side>This assumes no prefetching. Consecutive records are predictable, and a real core would have [[systems/performance/microbenchmarks/prefetch|fetched them early]].</Side>
 
-What is left is to change the graph, and only the program can do that. Walk several lists together, or keep the nodes in an array. When the data is already in the L1 cache and the chain of additions is the limit, split the chain: a loop that keeps [[systems/performance/microbenchmarks/reductions|eight sums]] and adds them up at the end gets through 2.61 elements a cycle, where a single sum gets 0.91.
+When the chain is the limit, only a change to the program helps. A list walk can follow several lists together, or the nodes can be kept in an array.
+
+If the data is already in the L1 cache and the chain of additions is the limit, the sum can be split. A loop that keeps [[systems/performance/microbenchmarks/reductions|eight sums]] and adds them at the end processes 2.61 elements per cycle, against 0.91 for a single sum.
 
 <details>
 <summary>How the model and the measurements were made</summary>
 
-**Model.** In each cycle, as many instructions as the core is wide may come in, start and leave, oldest first. A missing load takes 10 cycles, everything else 1, and branches are always guessed right. Nothing limits the number of misses in flight. [`three_orders.py`](ooo-lab/three_orders.py) is a separate version in Python; the two agree on random programs and on every setting of the figures. The table compares runs of 200 and 400 turns.
+**Model.** In each cycle, as many instructions as the core is wide may enter, start and leave, oldest first. A missing load takes 10 cycles, everything else 1, and the number of misses in flight is unlimited. [`three_orders.py`](ooo-lab/three_orders.py) is a separate version in Python; the two give the same results on random programs and on every setting of the figures. The table compares runs of 200 and 400 iterations.
 
 **Machine.** A shared cloud virtual machine with 4 CPUs, family 6, model 0xAD, which Linux lists as Granite Rapids (Redwood Cove cores). It has no performance counters, so cycles are counted against a chain of dependent additions, at 3.70 to 3.74 GHz.
 
-**Window.** The loop is `mov (%rdi), %rdi`, *n* fillers, `mov (%rsi), %rsi`, *n* fillers, and a counter. [`gen_kernels.py`](ooo-lab/gen_kernels.py) writes one for each *n* and [`ooo_bench.c`](ooo-lab/ooo_bench.c) times them, pinned to one CPU. The loads walk a random cycle through 1 GiB in 4 KiB steps. Each point is the median of 7 runs, and a step is the first of three points in a row past the middle between the low and the high level ([`analyze.py`](ooo-lab/analyze.py)).
+**Window.** The loop is `mov (%rdi), %rdi`, *n* fillers, `mov (%rsi), %rsi`, *n* fillers, and a counter. [`gen_kernels.py`](ooo-lab/gen_kernels.py) writes one for each *n* and [`ooo_bench.c`](ooo-lab/ooo_bench.c) times them, pinned to one CPU. The loads follow a random cycle through 1 GiB in 4 KiB steps. Each point is the median of 7 runs, and a step is the first of three consecutive points above the midpoint between the low and the high level ([`analyze.py`](ooo-lab/analyze.py)).
 
-**Two passes** ([`summary.json`](ooo-lab/summary.json)). The figure shows the second. No-ops stepped at 496 in both, stores at 112 in both, loads at 192 and 190. The additions, with and without waiting, were run only in the second, and `lea` had no step in the first, which stopped at 480. One miss took 208 ns in the first pass and 190 ns in the second. The curve for loads lies higher than the rest in the second pass, as the one for stores did in the first, for a reason that wasn't found.
+**Two passes** ([`summary.json`](ooo-lab/summary.json)). The figure shows the second. No-ops stepped at 496 in both, stores at 112 in both, loads at 192 and 190. The additions, with and without waiting, were run only in the second, and `lea` had no step in the first, which stopped at 480. One miss took 208 ns in the first pass and 190 ns in the second. The curves for stores in the first pass and for loads in the second are higher than the rest, for an unknown reason.
 
 </details>
