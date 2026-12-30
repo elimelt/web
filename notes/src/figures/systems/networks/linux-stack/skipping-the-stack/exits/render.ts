@@ -22,7 +22,7 @@ export const EXIT_NAMES: Record<Exit, string> = {
   recvmmsg: "recvmmsg",
   recv_gro: "recv, merged",
 };
-const PACKET_NAMES: Record<Packets, string> = { plain: "whole", fragments: "in two fragments", badsum: "with a bad checksum" };
+const PACKET_NAMES: Record<Packets, string> = { plain: "whole", fragments: "in two fragments", badsum: "bad checksum" };
 
 const PATH: { station: Station; name: string; exits: Exit[] }[] = [
   { station: "card", name: "The driver has the frame", exits: ["xdp_drop", "xsk"] },
