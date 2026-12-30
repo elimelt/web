@@ -2,10 +2,10 @@
 import { define, enable, part } from "#lib/figure.ts";
 import { improve, inTurn, type Kind } from "../moves.ts";
 import { short } from "../draw.ts";
-import { plotHtml, start, tableHtml, type Row } from "./render.ts";
+import { OPEN, plotHtml, start, tableHtml, type Row } from "./render.ts";
 
 define("lsq-turns", (root) => {
-  let rows: Row[] = start(inTurn(0, 2));
+  let rows: Row[] = start(inTurn(0, OPEN));
   const say = part(root, "say");
   const usual = say.textContent!;
 
@@ -17,7 +17,7 @@ define("lsq-turns", (root) => {
     const last = rows[rows.length - 1];
     const line = improve(last.line, kind);
     if (Math.abs(line.h - last.line.h) + Math.abs(line.s - last.line.s) < 1e-9) {
-      say.textContent = kind === "height" ? `With slope ${short(line.s)}, no height does better than ${short(line.h)}.` : `With height ${short(line.h)}, no slope does better than ${short(line.s)}.`;
+      say.textContent = kind === "height" ? `With slope ${short(line.s)}, ${short(line.h)} is already the best height.` : `With height ${short(line.h)}, ${short(line.s)} is already the best slope.`;
       return;
     }
     rows.push({ line, kind, n: last.n + 1 });
