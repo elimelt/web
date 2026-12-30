@@ -14,11 +14,11 @@ export const DRAFTS: Record<string, number[]> = {
 
 export type Rule = "again" | "favourite" | "left";
 export const RULES: { id: Rule; label: string }[] = [
-  { id: "again", label: "draws a word from its own chances" },
-  { id: "favourite", label: "says its likeliest word" },
-  { id: "left", label: "fills what the kept guesses leave short" },
+  { id: "left", label: "drawn from the residual distribution" },
+  { id: "again", label: "drawn from the target’s full distribution" },
+  { id: "favourite", label: "the target’s most likely word" },
 ];
-export const START = { draft: DRAFTS.poor, rule: "again" as Rule };
+export const START = { draft: DRAFTS.poor, rule: "left" as Rule };
 export const DRAWS = 20_000;
 /** Picked so that the shares round to the exact chances in the states the text names. */
 const SEED = 1;

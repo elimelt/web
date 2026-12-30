@@ -36,8 +36,8 @@ export function tallyHtml(s: Shown): string {
   const chars = [...s.text].length;
   const taken = s.states.length - 1;
   const used = new Set(s.states).size;
-  const wrong = taken < chars ? `<span class="tm-wrong">The pattern has no place for “${glyph([...s.text][taken])}” after character ${taken}, so no token could have written it.</span> ` : "";
-  return `${wrong}${count(taken)} character${taken === 1 ? "" : "s"}, <b>${used} state${used === 1 ? "" : "s"}</b>, each with one mask. The pattern has ${s.size} states, so no text will ever need more masks than that.`;
+  const wrong = taken < chars ? `<span class="tm-wrong">The pattern does not allow “${glyph([...s.text][taken])}” after character ${taken}.</span> ` : "";
+  return `${wrong}${count(taken)} character${taken === 1 ? "" : "s"}, <b>${used} state${used === 1 ? "" : "s"}</b>, each with one mask. The pattern has ${s.size} states, which is the largest number of masks any text can need.`;
 }
 
 export function render(s: Shown, at: number): string {
