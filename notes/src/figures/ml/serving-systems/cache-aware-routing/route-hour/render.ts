@@ -8,9 +8,9 @@ export type Rule = keyof typeof data.rules;
 export const RULES: [Rule, string][] = [
   ["longest", "the longest match"],
   ["turns", "each server in turn"],
-  ["home2", "a home, by its first 2 blocks"],
-  ["home8", "by its first 8"],
-  ["home32", "by its first 32"],
+  ["home2", "a home by 2 blocks"],
+  ["home8", "a home by 8 blocks"],
+  ["home32", "a home by 32 blocks"],
 ];
 export const START: Rule = "longest";
 /** The longest day of reading any rule gives one server sets the scale. */
@@ -63,8 +63,9 @@ export function render(): string {
     `<label><input type="radio" name="route-hour-rule" value="${key}"${key === START ? " checked" : ""} disabled><span>${text}</span></label>`;
   return `<fieldset class="rh-rules"><legend>Send each prompt to</legend>${RULES.map(radio).join("")}</fieldset>
 <div data-part="meters">${meters(START)}</div>
-<div class="rh-row rh-head"><span class="rh-name">Server</span><span>Hours of reading</span><span>Ten messages of one conversation, ${count(data.sizes[0])} to ${count(LONGEST)} tokens</span></div>
+<div class="rh-row rh-head"><span class="rh-name">Server</span><span>Hours of reading</span><span>Ten messages of one conversation</span></div>
 <div data-part="rows">${rows(START)}</div>
 <p class="rh-key"><span><i class="rh-reused"></i>reused</span> <span><i class="rh-computed"></i>computed</span></p>
+<p class="rh-foot">Each row is a server. On the right, each column is one message, in the row of the server that got it and as tall as its prompt is long, up to ${count(LONGEST)} tokens. Simulated.</p>
 <output class="sr-only" data-part="summary" aria-live="polite">${summary(START)}</output>`;
 }

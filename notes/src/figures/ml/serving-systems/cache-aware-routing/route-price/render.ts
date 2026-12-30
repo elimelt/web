@@ -24,7 +24,7 @@ const name = (load: number, wait: number, text: string, kind: string, anchor = "
 export const price = (k: number): string => (String(PRICES[k].price));
 export const state = (k: number): string => `In the recorded hour: <b>${(PRICES[k].reuse * 100).toFixed(0)}%</b> reused, mean wait <b>${PRICES[k].mean.toFixed(1)} s</b>`;
 export const moving = (k: number): string =>
-  `<polyline class="rp-line rp-priced" fill="none" points="${line(PRICES[k].waits)}"/><circle class="rp-dot" cx="${x(data.load).toFixed(1)}" cy="${y(PRICES[k].mean).toFixed(1)}" r="5"/>`;
+  `<text class="rp-text rp-name rp-mine" x="${x(0.42).toFixed(1)}" y="${y(1.2).toFixed(1)}">match \u2212 ${price(k)} × queue</text><polyline class="rp-line rp-priced" fill="none" points="${line(PRICES[k].waits)}"/><circle class="rp-dot" cx="${x(data.load).toFixed(1)}" cy="${y(PRICES[k].mean).toFixed(1)}" r="5"/>`;
 
 export function render(): string {
   const rows = [1, 2, 5, 10, 20, 50, 100, 200, 500].map((w) => `<line class="rp-grid" x1="${BOX.left}" x2="${W - BOX.right}" y1="${y(w).toFixed(1)}" y2="${y(w).toFixed(1)}"/><text class="rp-text" x="${BOX.left - 7}" y="${(y(w) + 4).toFixed(1)}" text-anchor="end">${w}${w === 500 ? " s" : ""}</text>`).join("");
@@ -35,8 +35,8 @@ export function render(): string {
 ${rows}${columns}<line class="rp-here" x1="${x(data.load).toFixed(1)}" x2="${x(data.load).toFixed(1)}" y1="${BOX.top}" y2="${H - BOX.bottom}"/>
 ${still(data.turns, "rp-turns")}${still(QUEUE.waits, "rp-queue")}${still(data.home, "rp-home")}
 <g data-part="moving">${moving(START)}</g>
-${name(0.78, 10, "in turn", "", "end")}${name(1.225, 100, "shortest", "rp-by-queue")}${name(1.225, 68, "queue", "rp-by-queue")}${name(0.905, 3.4, "homes", "rp-by-home", "end")}<text class="rp-text rp-name rp-mine" x="${x(0.42).toFixed(1)}" y="${y(1.2).toFixed(1)}">match \u2212 price × queue</text>
+${name(0.78, 10, "in turn", "", "end")}${name(1.225, 100, "shortest", "rp-by-queue")}${name(1.225, 68, "queue", "rp-by-queue")}${name(0.905, 3.4, "homes", "rp-by-home", "end")}
 <text class="rp-text" x="${(x(data.load) - 5).toFixed(1)}" y="${BOX.top + 26}" text-anchor="end">the recorded hour</text>
 <text class="rp-text" x="${((BOX.left + W - BOX.right) / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle">Load</text></svg>
-<p class="rp-foot">Mean wait until a prompt has been read. Load is all tokens that arrive, as a share of what the eight servers could read with nothing reused; it is changed by playing the hour slower or faster. Simulated.</p>`;
+<p class="rp-foot">Mean wait until a prompt has been read, on a logarithmic scale. Load is all tokens that arrive, as a share of what the eight servers could read with nothing reused; it is changed by playing the hour slower or faster. Simulated.</p>`;
 }
