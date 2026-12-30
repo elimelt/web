@@ -37,7 +37,7 @@ function tokenize(source: string): string[] {
   while (at < text.trimEnd().length) {
     pattern.lastIndex = at;
     const m = pattern.exec(text);
-    if (!m) throw new ReadError(`I can’t read “${text.slice(at).trim().slice(0, 12)}”`);
+    if (!m) throw new ReadError(`can’t read “${text.slice(at).trim().slice(0, 12)}”`);
     at = pattern.lastIndex;
     out.push(/^(log|lg|ln)/.test(m[1]) ? "log" : m[1] === "t" ? "T" : m[1]);
   }
@@ -59,7 +59,7 @@ export function read(source: string): Recurrence {
   let at = 0;
   let depth = 0;
   const eat = (t: string) => {
-    if (tokens[at] !== t) throw new ReadError(at < tokens.length ? `I expected “${t}” before “${tokens[at]}”` : `a “${t}” is missing at the end`);
+    if (tokens[at] !== t) throw new ReadError(at < tokens.length ? `expected “${t}” before “${tokens[at]}”` : `a “${t}” is missing at the end`);
     at++;
   };
   const value = (): number => {
@@ -112,7 +112,7 @@ export function read(source: string): Recurrence {
       if (x.call) throw new ReadError(`T can’t be inside ${t}`);
       if (t === "sqrt") return { coef: Math.sqrt(x.coef), k: x.k / 2, j: x.j / 2, upper };
       if (upper && power < 0) throw new ReadError("O can’t be in a denominator");
-      if (x.j) throw new ReadError("log log n is more than this can take");
+      if (x.j) throw new ReadError("log log n is not supported");
       // log of a constant is a constant, and log of c·n^k is about k log n
       if (!x.k) return { coef: Math.log2(x.coef) ** power, k: 0, j: 0, upper };
       return { coef: x.k ** power, k: 0, j: power, upper };
@@ -126,7 +126,7 @@ export function read(source: string): Recurrence {
       eat(")");
       return { coef: 1, k: 0, j: 0, call: callOn(inside) };
     }
-    throw new ReadError(`I didn’t expect “${t}”`);
+    throw new ReadError(`unexpected “${t}”`);
   };
   const product = (): Product => {
     let p = factor();
@@ -150,7 +150,7 @@ export function read(source: string): Recurrence {
 
   if (!tokens.length) throw new ReadError("type a recurrence, such as 2T(n/2) + n");
   const terms = sum();
-  if (at < tokens.length) throw new ReadError(`I didn’t expect “${tokens[at]}”`);
+  if (at < tokens.length) throw new ReadError(`unexpected “${tokens[at]}”`);
   const calls = terms.filter((t) => t.call);
   const work = terms.filter((t) => !t.call);
   if (!calls.length) throw new ReadError("there is no call yet, such as 2T(n/2)");
@@ -179,7 +179,7 @@ function callOn(terms: Product[]): Call {
   let root = 0;
   for (const t of terms) {
     if (t.upper) throw new ReadError("T can’t be called on an O");
-    if (t.j) throw new ReadError("T(log n) is more than this can take");
+    if (t.j) throw new ReadError("T(log n) is not supported");
     if (near(t.k, 1)) c += t.coef;
     else if (t.k === 0) constant += t.coef;
     else if (near(t.k, 0.5)) root += t.coef;

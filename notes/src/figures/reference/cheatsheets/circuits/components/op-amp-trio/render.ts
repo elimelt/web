@@ -61,9 +61,9 @@ const ratio = `${i("R", "f")}/${i("R", "in")}`;
 const lines = (...facts: string[]): string => facts.map((f) => `<span>${f}</span>`).join("");
 export const render = (): string =>
   [
-    [inverting(), "Inverting", lines(`Gain −${ratio} = −10`, `Input sees ${i("R", "in")}`, "Bandwidth GBW/11")],
-    [plain(false), "Non-inverting", lines(`Gain 1 + ${ratio} = 11`, "Input sees almost an open circuit", "Bandwidth GBW/11")],
-    [plain(true), "Follower", lines("Gain 1, to drive a heavy load", "Input sees almost an open circuit", "Bandwidth GBW")],
+    [inverting(), "Inverting", lines(`Gain −${ratio} = −10`, `Input resistance ${i("R", "in")}`, "Bandwidth GBW/11")],
+    [plain(false), "Non-inverting", lines(`Gain 1 + ${ratio} = 11`, "Input resistance almost infinite", "Bandwidth GBW/11")],
+    [plain(true), "Follower", lines("Gain 1, to drive a heavy load", "Input resistance almost infinite", "Bandwidth GBW")],
   ]
     .map(([svg, name, words]) => `<div>${svg}<p><b>${name}</b>${words}</p></div>`)
     .join("");

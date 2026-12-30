@@ -3,7 +3,7 @@ import { NMOS, NPN, SUPPLY, drain, loadLine, nmos, npn, type Point } from "./mod
 
 export const START = 3.3;
 type Kind = "npn" | "nmos";
-const TITLE: Record<Kind, string> = { npn: "NPN, through 1 kΩ", nmos: "NMOS, straight from the pin" };
+const TITLE: Record<Kind, string> = { npn: "NPN, through 1 kΩ", nmos: "NMOS, directly from the pin" };
 const fixed = (x: number, n: number): string => String(Number(x.toFixed(n)));
 const V = (x: number): string => `${x < 1 ? fixed(x, 2) : fixed(x, 1)} V`;
 export const answer = (kind: Kind, pin: number): Point => (kind === "npn" ? npn(pin) : nmos(pin));
