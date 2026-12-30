@@ -39,7 +39,7 @@ define("open-row", (root) => {
   });
   enable(root);
   return {
-    /** The whole story from an idle bank: "2 3, 2 6, 4 5". */
+    /** All loads from an idle bank on: "2 3, 2 6, 4 5". */
     apply(state) {
       asked = state.split(",").map((s) => s.trim().split(" ").map(Number) as [number, number]);
       draw();
