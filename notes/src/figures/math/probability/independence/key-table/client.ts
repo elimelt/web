@@ -1,4 +1,4 @@
-// Browser side: choose the cipher that was seen, and strike keys out.
+// Browser side: choose the cipher that was seen, and remove keys.
 
 import { define, enable, part } from "#lib/figure.ts";
 import { WORDS, cipher } from "./model.ts";
@@ -16,7 +16,7 @@ define("pb-key-table", (root) => {
       const k = Number(b.dataset.key);
       const used = keys.includes(k);
       b.setAttribute("aria-pressed", `${used}`);
-      b.setAttribute("aria-label", `Key ${WORDS[k]} ${used ? "in use" : "struck out"}`);
+      b.setAttribute("aria-label", `Key ${WORDS[k]} ${used ? "in use" : "removed"}`);
       // Someone has to hold a key: the last one stays.
       b.disabled = used && keys.length === 1;
     }

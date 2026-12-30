@@ -21,7 +21,7 @@ export function render(): string {
   const rule = (at: number, cls: string, text: string) => `<i class="cp-rule" style="top:${Y(at)}%"></i><span class="${cls}" style="top:${Y(at)}%">${text}</span>`;
   const share = (cut: number) => `${Math.round((cut / data.links) * 100)}%`;
   const ticks = [0.45, 0.5, 0.55, 0.6, 0.65, 0.7].map((f) => `<span class="cp-tick" style="top:${Y(f * data.links).toFixed(2)}%">${Math.round(f * 100)}%</span>`).join("");
-  return `<p class="cp-title">Share of the ${data.links.toLocaleString("en-US")} links that run across, on average, if every note still to come is tossed</p>
+  return `<p class="cp-title">Share of the ${data.links.toLocaleString("en-US")} links that run between the groups, on average, if each remaining note is placed by a coin toss</p>
 <div class="cp-plot" role="img" aria-label="All lines start at ${half} links. Twelve tossed runs wander and end between ${Math.min(...data.tossed.map((t) => t[last])) / 2} and ${Math.max(...data.tossed.map((t) => t[last])) / 2}. The run that picks the better side never goes down and ends at ${end}.">
 ${ticks}${rule(half, "cp-under", `half, ${half}`)}${rule(MOST, "cp-over", `best of a million tossed splits, ${MOST}`)}${rule(BEST, "cp-over", `best split found, ${BEST}`)}
 <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${data.tossed.map((t) => `<path class="cp-tossed" d="${line(t)}"/>`).join("")}<path class="cp-chosen" d="${line(data.greedy)}"/></svg>

@@ -26,7 +26,7 @@ export function render(): string {
   }).join("");
   const radios = WORDS.map((w, c) => `<label><input type="radio" name="pb-seen" value="${c}"${c === seen ? " checked" : ""} disabled><span>${w}</span></label>`).join("");
   return `<fieldset class="kt-seen"><legend>Cipher seen</legend>${radios}</fieldset>
-<table><thead><tr><td></td><th colspan="4" scope="colgroup">key (press to strike out)</th><th colspan="2" scope="colgroup">chance of the message</th></tr>
+<table><thead><tr><td></td><th colspan="4" scope="colgroup">key (press to remove)</th><th colspan="2" scope="colgroup">probability of the message</th></tr>
 <tr><th scope="col">message</th>${head}<th scope="col">before</th><th scope="col">after</th></tr></thead><tbody>${body}</tbody></table>
 <p class="kt-sum" role="status" data-part="summary">${summary(seen, keys)}</p>`;
 }
