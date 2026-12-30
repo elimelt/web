@@ -70,7 +70,7 @@ function curve(): string {
 
 export function render(): string {
   const panels = ends(START)
-    .map((end, i) => `<div><p class="dst-name"><span>${WHO[i][0]}</span> <output data-part="tally${i}">${tally(end)}</output></p>${plane(`${cloud(EIGHT_ALL.slice(0, 600), "dst-data", LIM)}<g data-part="end${i}">${samples(end)}</g>`, `${WHO[i][0]}: the clusters, and where 300 walks end`)}</div>`)
+    .map((end, i) => `<div><p class="dst-name"><span>${WHO[i][0]}</span> <output data-part="tally${i}">${tally(end)}</output></p>${plane(`${cloud(EIGHT_ALL.slice(0, 600), "dst-data", LIM)}<g data-part="end${i}">${samples(end)}</g>`, `${WHO[i][0]}: the clusters, and where 300 sampling runs end`)}</div>`)
     .join("");
   return `<p class="dst-title"><span data-part="title">${title(START)}</span> <button type="button" name="again" disabled hidden>Start again</button></p>
 <div class="dst-axis" data-part="axis">${curve()}<span class="dst-low">best guess in the middle</span><span class="dst-high">at a cluster</span><div data-part="handles">${handles(START)}</div></div>

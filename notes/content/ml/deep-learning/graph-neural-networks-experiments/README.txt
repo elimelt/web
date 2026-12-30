@@ -22,7 +22,6 @@ Where the note's numbers are:
   its classifier for 100 steps, too few after hundreds of rounds: see `results_edges_rounds.json`)
 - eight layers for 1,000 epochs: `results_edges_eight.json`
 - 81.6%, 55.6% and 18.8% with the paper's stopping rule: `results_main.json`
-- 0.41 and 0.14: paper 2378 and its neighbours 1018 and 2001 in `gcn_cora_figure.json`
 
 `gcn_cora_figure.json` fed the note's first figure and is kept for that.
 
