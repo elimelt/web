@@ -47,7 +47,7 @@ sources:
     type: documentation
 ---
 
-More running sums, wider registers and more threads speed up an array sum at different sizes. In the L1 cache, four sums in 512-bit registers were 3.2 times as fast as the loop that GCC generates with `-O3`; in memory they were 1.4 times as fast. Four threads were 4 times as fast in memory, but creating them for each call made a 32 KiB sum take about 190 times as long.
+More running sums, wider registers and more threads speed up an array sum at different sizes. On a 32 KiB array, which fits in the L1 cache, four sums in 512-bit registers were 3.2 times as fast as the loop that GCC generates with `-O3`; on 2 GiB in memory they were 1.4 times as fast. Four threads were 4 times as fast in memory, but creating them for each call made a 32 KiB sum take about 190 times as long.
 
 The gain depends on what limits the sum. In the L1 cache the additions or the loads do, and in memory the arrival of cache lines. With threads it can be the time to start them.
 
@@ -109,9 +109,9 @@ With `-O3`, GCC and Clang both split the chain themselves. GCC keeps one `ymm` s
 
 <Listing id="clang" file="reductions-experiments/clang_loop.s" lang="asm" name="Clang 18.1, -O3 -march=native" />
 
-Writing GCC's loop by hand with AVX2 intrinsics gains nothing. GCC produces four sums if [the C code has four](reductions-experiments/four_sums.c).
+Writing GCC's loop by hand with AVX2 intrinsics gains nothing. GCC produces four `ymm` sums if [the C code has four vector sums](reductions-experiments/four_sums.c).
 
-For `double` elements both compilers generate one scalar chain, because rounding makes the order matter: (0.1 + 0.2) + 0.3 and 0.1 + (0.2 + 0.3) differ in the last digit. If that is acceptable, [`#pragma omp simd reduction(+:s)`](reductions-experiments/double_sum.c) above the loop and the flag `-fopenmp-simd` allow the reordering.
+For `double` elements both compilers generate one scalar chain, because rounding makes the order matter: (0.1 + 0.2) + 0.3 and 0.1 + (0.2 + 0.3) differ in the last digit. If that is acceptable, [`#pragma omp simd reduction(+:s)`](reductions-experiments/double_sum.c) above the loop and the flag `-fopenmp-simd` allow the reordering. GCC then keeps one `ymm` sum and Clang four.
 
 For `double`, four sums keep the adders busy, because an add [takes two cycles](https://uops.info/html-instr/VADDPD_YMM_YMM_YMM.html) and this core can start two in a cycle.
 
@@ -121,7 +121,7 @@ For `double`, four sums keep the adders busy, because an add [takes two cycles](
 
 The loop with one scalar sum runs at 23 GB/s from 16 KiB to 64 MiB, because every cache supplies data faster than one chain can add it. In memory it drops to 6.7 GB/s. The additions are not the limit there, since eight scalar sums reach only 7.2.
 
-The next test goes through 2 GiB on one core with one sum. It loads only some of the eight elements in each cache line, so it still needs every line. The rates count the skipped elements too.
+The next test goes through 2 GiB on one core with one sum. The scalar loop loads eight, four, two or one of the eight elements in each cache line, so it still needs every line. The `ymm` and `zmm` loops load all eight. The rates count the skipped elements too.
 
 | Loads per line | 8 | 4 | 2 | 1 |
 | --- | ---: | ---: | ---: | ---: |
@@ -205,7 +205,7 @@ At 1 MB a call with threads took about 220 µs, most of it probably starting the
 - **Machine:** a KVM guest with 4 virtual CPUs, family 6 model 207, 2.1 GHz nominal. A chain of dependent register adds showed a clock of 3.24 GHz. 48 KiB of L1 and 2 MiB of L2 per core, 260 MiB of L3, 16 GB of memory. Linux 6.18.44, 18 November 2026 ([record](reductions_bench-machine.txt)).
 - **Compilers:** gcc 13.3.0 and clang 18.1.3, `-O3 -march=native`. The scalar loops add `-fno-tree-vectorize`. [`check_loops.py`](reductions-experiments/check_loops.py) compiles the loops again and compares them with the page. Neither compiler uses `zmm` registers here without `-mprefer-vector-width=512`.
 - **Sweep:** prefixes of one array of random numbers in 2 MiB pages, 16 KiB to 4 GiB. All twelve variants ran at each size in a new random order, and every sum matched the scalar one. Each number is the median of 5 runs, and each run the median of 5 or 9 samples of at least 2 ms.
-- **Lines in flight:** seven loops over 2 GiB, 5 runs. The 118 ns are from 20 million dependent loads of random lines.
+- **Lines in flight:** seven loops over 2 GiB, 5 runs. The 118 ns are from 20 million dependent loads of random lines. At one load per line, scalar runs gave 14.4 to 15.9 GB/s and vector runs 15.7 to 16.9.
 - **Starting:** 1,000 empty calls of each kind with four threads. Before each call to a sleeping pool, the caller itself slept for 5 ms. Median and middle 80%: created 65.7 µs (60.7 to 88.3), spinning 0.69 (0.56 to 0.83), sleeping 88.3 (57.3 to 136.5).
 - **The orange line:** the pool's time less 0.69 µs, plus the slider. Set to 65.7 it is within 17% of the runs that did create threads, at every size shown. Threads count as faster where they lead by at least 5%.
 - **CPU affinity:** a new thread [inherits the CPU mask](https://man7.org/linux/man-pages/man3/pthread_create.3.html) of the one that creates it. In the first version of the benchmark the main thread was pinned to CPU 0, so all four threads started there. A 64 MiB call took 1.33 ms instead of 0.6. The benchmark now sets the mask in the attributes passed to `pthread_create`.
