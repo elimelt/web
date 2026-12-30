@@ -43,7 +43,7 @@ export function score(open: ReadonlySet<Spare>): string {
   const closes = SPARES.length - open.size;
   const count = `${WORDS[closes][0].toUpperCase()}${WORDS[closes].slice(1)} close${closes === 1 ? "" : "s"}.`;
   if (run("ls", open).hung || run("yes", open).hung) return `${count} The ends in red keep a pipeline from finishing.`;
-  return `${count} Both pipelines finish. ${closes > LEAST ? `${WORDS[LEAST][0].toUpperCase()}${WORDS[LEAST].slice(1)} closes are enough.` : "That is the fewest closes for which they do."}`;
+  return `${count} Both pipelines finish. ${closes > LEAST ? `${WORDS[LEAST][0].toUpperCase()}${WORDS[LEAST].slice(1)} closes are enough.` : "That is the minimum."}`;
 }
 
 export function render(): string {

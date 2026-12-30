@@ -103,7 +103,7 @@ const quote = (bytes: Byte[]) => `“${esc(text(bytes).trimEnd().replaceAll("\n"
 export function verdict(s: State, steps: number): string {
   if (!steps) return "The shell has set up the slots. <code>both</code> has not written anything yet.";
   const how = steps === WRITES.length ? answer(s) : null;
-  const lead = how === "shared" ? "<b>All three words,</b> through one description." : how === "append" ? "<b>All three words,</b> through two descriptions that append." : "";
+  const lead = how === "shared" ? "<code>log</code> holds <b>all three words</b>, because both slots point to one description." : how === "append" ? "<code>log</code> holds <b>all three words</b>, because both descriptions append." : "";
   const failed = [1, 2].filter((fd) => WRITES.slice(0, steps).some((w) => w.fd === fd) && refused(s.slots[fd]));
   const why = failed.map((fd) => `Writes to ${fd} fail with <code>EBADF</code>, because ${s.slots[fd] ? "its description was opened for reading" : "its slot is empty"}.`);
   const holds = [...s.files].filter(([f, b]) => f !== NULL && (b.length || f === "log")).map(([f, b]) => (f === TERMINAL ? `The terminal shows ${quote(b)}.` : b.length ? `<code>${esc(f)}</code> holds ${quote(b)}.` : `<code>${esc(f)}</code> is empty.`));
