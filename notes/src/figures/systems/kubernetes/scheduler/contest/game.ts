@@ -1,5 +1,5 @@
-// What the reader's contest and the replays can show, without a page: whose
-// board it is, which pod is next, and what a press does.
+// What the replays and the boards filled by hand can show, without a page:
+// which board is up, which pod is next, and what a press does.
 
 import { ARRIVAL, PODS, RECORDED, before, decide, fits, hugeAt, node, refusals, run, type Places, type Reason, type Strategy } from "./model.ts";
 

@@ -7,7 +7,7 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "Which program is stuck when nothing happens after kubectl apply. Four loops, each reading some stored records and writing others, carry a Deployment to running pods: a model to stop and edit, and a rolling update recorded on a v1.38.0 cluster."
+description: "How a Deployment becomes running pods: four components that communicate only through records in the API server. Covers reconciliation, spec and status, level-triggered control, rolling updates recorded on a v1.38.0 cluster, and how to find the component that is stuck."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -47,107 +47,124 @@ sources:
     type: source
 ---
 
-Stop the scheduler of a Kubernetes cluster, then ask for three copies of a web server. `kubectl` answers `deployment.apps/web created`. Three pods appear in the API almost at once, and there they stay. Nothing reports an error.
+The components of Kubernetes pass work to each other only through records in the API server. None calls the next one directly.
 
-All that `kubectl` did was store a record, a Deployment that asks for three replicas. Four other programs carry it from there to running containers, each by reading some of the stored records and writing others. Here three of them have done their part. Switch on the fourth.
+`kubectl apply` therefore only stores a record, such as a Deployment that asks for three replicas of a web server. Four programs turn it into running containers: the Deployment controller, the ReplicaSet controller, the scheduler and the kubelet on each node. If one of them is down, the work stops at the record it should have written.
+
+In the figure the scheduler is switched off. The three pods exist without a node, and nothing reports an error. Switch the scheduler on to let the rest proceed.
 
 <FourLoops id="loops" />
 
-## No loop calls the next
+<span id="no-loop-calls-the-next"></span>
 
-The scheduler wrote a node into each pod, and its work was over. The kubelet on that node looks for pods that name it, so it started the three and reported them Ready. The ReplicaSet controller counted the Ready pods into its ReplicaSet, and the Deployment controller copied that number up into the Deployment.
+## Watching and reconciling
 
-None of them was told that the scheduler was back. Each keeps a *watch* on certain records, which means that the API server notifies it when they change. Then it looks again, compares what is asked for with what is there, and writes whatever closes the gap. Doing this is called **reconciling**, and a program that does it is a **controller**.<Side>Only state travels this way. For `kubectl logs` and `kubectl exec`, the API server [does call the kubelet](https://github.com/kubernetes/website/blob/main/content/en/docs/concepts/architecture/control-plane-node-communication.md).</Side>
+Once the scheduler runs, it writes a node into each pod. The kubelet on that node starts the pods and reports them Ready. The ReplicaSet controller writes the number of Ready pods into its ReplicaSet, and the Deployment controller copies it into the Deployment.
 
-Now <Try on="loops" do="on running off:deployment">stop the Deployment controller</Try> while the application runs, and guess before you click. What happens if you delete a pod? And if you pick v2?
+Each component keeps a *watch* on certain records, and the API server notifies it when they change. The component then **reconciles**: it compares what is asked for with what exists and writes the difference. A program that does this is a **controller**.<Side>Only state is passed on this way. For `kubectl logs` and `kubectl exec`, the API server [does call the kubelet](https://github.com/kubernetes/website/blob/main/content/en/docs/concepts/architecture/control-plane-node-communication.md).</Side> The authors of Kubernetes call this ["control through choreography"](https://doi.org/10.1145/2898442.2898444).
 
-The <Try on="loops" do="on running off:deployment delete">deleted pod is replaced</Try>, because the ReplicaSet still asks for three and its controller is up. But <Try on="loops" do="on running off:deployment image:v2">v2 never arrives</Try>. The Deployment asks for it, and no ReplicaSet for it is ever created. An application can go on healing itself for days before anyone finds out that it can't be updated.
+A stopped component blocks only the changes that need its writes:
 
-A stopped kubelet blocks the update as well, but later: <Try on="loops" do="on running off:kubelet image:v2">one new pod waits</Try> and three old ones stay Ready. An image name with a typo has the same effect.
+- With the <Try on="loops" do="on running off:deployment">Deployment controller stopped</Try>, a <Try on="loops" do="on running off:deployment delete">deleted pod is still replaced</Try>, because that is the ReplicaSet controller's work. A <Try on="loops" do="on running off:deployment image:v2">new image has no effect</Try>, because no ReplicaSet is created for it.
+- With the kubelet stopped, an update <Try on="loops" do="on running off:kubelet image:v2">stops at the first new pod</Try>, and the three old pods stay Ready. A mistyped image name has the same effect.
 
-Finally, switch all four off, change what you like, and start them in any order. They always end at what the Deployment asks for.<Side>Tested on the model in all 24 orders and with 20,000 random sequences of edits and stops. In a real cluster both controllers run in one process, kube-controller-manager, and normally stop together. Another loop in it marks a node's pods not Ready once its kubelet has been [silent for 50 seconds](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/nodelifecycle/config/v1alpha1/defaults.go).</Side>
+The order in which the four are started doesn't affect the final state.<Side>Tested on the figure's model in all 24 orders and with 20,000 random sequences of edits and stops. In a real cluster both controllers run in one process, kube-controller-manager, and normally stop together. Another loop there marks a node's pods not Ready once its kubelet has been [silent for 50 seconds](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/nodelifecycle/config/v1alpha1/defaults.go).</Side>
 
-The authors of Kubernetes call this ["control through choreography"](https://doi.org/10.1145/2898442.2898444), as opposed to an orchestrator that directs every step.
+<span id="the-missing-write-names-the-program"></span>
 
-## The missing write names the program
+## Finding the component that is stuck
 
-When nothing happens after `apply`, find the first record or field that should be there and isn't. The program that should have written it is the one to look at.
+When nothing happens after `apply`, find the first missing record or field and check the component that writes it.
 
-| What you see | What is missing | Whose write |
+| Symptom | What is missing | Written by |
 | --- | --- | --- |
 | A new image in the Deployment, and no ReplicaSet for it | the ReplicaSet | Deployment controller |
-| A ReplicaSet that wants 3 and has 0 | the pods | ReplicaSet controller |
+| A ReplicaSet that asks for 3 pods and has 0 | the pods | ReplicaSet controller |
 | A pod `Pending`, with no node in `kubectl get pods -o wide` | its node, called a *binding* | scheduler |
 | A pod `Pending`, with a node | its first status | that node's kubelet |
-| A pod `Terminating` for minutes | the final delete | that node's kubelet, or whoever owns a [finalizer](/systems/kubernetes/controllers#finalizers) on it |
+| A pod `Terminating` for minutes | the final delete | that node's kubelet, or the owner of a [finalizer](/systems/kubernetes/controllers#finalizers) on it |
 
-A program that looked and couldn't go on usually says so, in an event or a status. If `kubectl describe pod` shows `FailedScheduling`, the scheduler is running and has found no node that fits. If a new pod shows no events at all, probably nobody has looked. (An old one may have had some: they are deleted after [an hour](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/apiserver/options/options.go).)
+A component that ran and couldn't proceed usually reports it in an event or a status:
 
-`FailedCreate` on a ReplicaSet means that the API server turned its pods away, over a quota for instance, and `ImagePullBackOff` comes from a kubelet that is running and can't fetch the image.<Side>Ten minutes without progress and the Deployment controller does add a condition, [`ProgressDeadlineExceeded`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/util/deployment_util.go). `kubectl rollout status` reports it, and `kubectl get` doesn't.</Side>
+- `FailedScheduling` in `kubectl describe pod`: the scheduler found no node that fits.
+- `FailedCreate` on a ReplicaSet: the API server rejected its pods, for example because of a quota.
+- `ImagePullBackOff`: the kubelet can't fetch the image.
 
-## Three replicas ready, of the wrong version
+If a new pod has no events, probably no component has processed it. Events are deleted after [an hour](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/apiserver/options/options.go).<Side>After ten minutes without progress the Deployment controller adds the condition [`ProgressDeadlineExceeded`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/util/deployment_util.go). `kubectl rollout status` reports it, and `kubectl get` doesn't.</Side>
 
-You change the Deployment to v2, and a script asks at once whether three updated replicas are ready. This is what it reads, from a real cluster at the moment the change was stored:
+<span id="three-replicas-ready-of-the-wrong-version"></span>
+
+## Spec, status and `observedGeneration`
+
+Users write a Deployment's `spec`, and the Deployment controller writes its `status`. After a change the status is out of date until the controller has run. This Deployment was recorded just after its change to v2 was stored:
 
 <Listing id="yaml" file="overview-experiments/just-patched.yaml" name="A Deployment one write after the change, recorded and shortened" />
 
-The answer is <Try on="yaml" do="14-15">yes</Try>, and all three run v1. You write the `spec`, but the `status` is a report by the Deployment controller, which hasn't looked since the change. When it wrote `updatedReplicas`, v1 was the newest version.
+The status reports <Try on="yaml" do="14-15">three updated and ready replicas</Try>, but all three run v1. When the controller wrote `updatedReplicas`, v1 was the newest version.
 
-The two generation numbers show it. The API server raises <Try on="yaml" do="3">`generation`</Try> whenever the spec changes, and the controller puts the generation it has acted on into <Try on="yaml" do="12">`observedGeneration`</Try>. Until they agree, the status describes an earlier request.
+The generation numbers show that the status is out of date. The API server raises <Try on="yaml" do="3">`generation`</Try> whenever the spec changes, and the controller copies the generation it has acted on into <Try on="yaml" do="12">`observedGeneration`</Try>. While they differ, the status describes an earlier spec: for 16, 88 and 89 ms in three recorded updates.
 
-In three recorded updates they disagreed for 16, 88 and 89 ms. With the controller down, they disagree until it is back. `kubectl rollout status` [compares the two](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/kubectl/pkg/polymorphichelpers/rollout_status.go) before it looks at any count, and so should a script.
+A script that waits for an update should compare them before it reads any count, as [`kubectl rollout status` does](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/kubectl/pkg/polymorphichelpers/rollout_status.go).
 
-You and the controller can't overwrite each other's half. An update of the Deployment ignores anything it says under `status`. Controllers report to a separate address, `.../web/status`, where [changes to the spec are ignored](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/apps/deployment/strategy.go).
+Equal generations don't guarantee that the counts are current. With the <Try on="loops" do="on running off:replicaset delete">ReplicaSet controller stopped and a pod deleted</Try>, the Deployment still reports three ready.
 
-A status is still no more than the last thing somebody wrote. <Try on="loops" do="on running off:replicaset delete">Stop the ReplicaSet controller and delete a pod</Try>, and the Deployment goes on reporting three ready.
+Users and controllers can't overwrite each other's half. An update of the Deployment ignores changes under `status`. Controllers write to a separate address, `.../web/status`, where [changes to the spec are ignored](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/apps/deployment/strategy.go).
 
-## Five replicas that never existed
+<span id="five-replicas-that-never-existed"></span>
 
-With the Deployment controller stopped, <Try on="loops" do="on running off:deployment replicas:5 replicas:2">ask for five replicas and then change your mind to two</Try>. Then <Try on="loops" do="on">start the controller</Try>.
+## Level-triggered control
 
-One pod is deleted, and none was ever made for the five. The controller doesn't work through a list of changes. It compares what is asked for now with what is there now. The API conventions say so with almost the same numbers: if a value goes from 2 to 5 and back to 3, ["the system is not required to 'touch base' at 5"](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md).
+A **level-triggered** controller compares what is asked for now with what exists now. An **edge-triggered** one acts on the changes themselves, such as *add two*, and has to receive each of them exactly once, including those sent while it was down. Kubernetes [requires](https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md) controllers to be level-triggered.
 
-The other way to build it would act on the changes themselves: *add two*, *remove three*. Such a program has to receive every one of them exactly once, including those sent while it was down. That design is called **edge-triggered**, and the one Kubernetes [requires](https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md) is **level-triggered**.
+Suppose the Deployment controller is stopped while the replica count is <Try on="loops" do="on running off:deployment replicas:5 replicas:2">set to five and then to two</Try>. When the <Try on="loops" do="on">controller starts</Try>, one of the three pods is deleted, and none is created for the five. The API conventions say that if a value goes from 2 to 5 and back to 3, ["the system is not required to 'touch base' at 5"](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md).
 
-A watch does deliver changes one by one, but a controller takes each only as a reason to look, so a lost or repeated one does no lasting harm. Part 3 [builds such a loop](/systems/kubernetes/controllers).
+A watch delivers changes one by one, but [a controller's reconcile loop](/systems/kubernetes/controllers) uses each only as a signal to compare again. A repeated notification only causes another comparison. After a lost one, the difference is still there at the next comparison.
 
-What happens in between can go unseen, so work that must be done once per change needs a record per change. A CronJob, for example, creates a new Job for every run.
+Because intermediate states can be missed, work that must be done once per change needs a record per change. A CronJob, for example, creates a new Job for every run.
 
-## A rollout nobody directs
+<span id="a-rollout-nobody-directs"></span>
 
-No program holds the plan of a rolling update either. When the image changes, the Deployment controller applies two limits each time it looks. With three replicas and the default settings it asks for at most four pods in all, and keeps at least three available.<Side>Both settings are 25%. Of three replicas, `maxSurge` rounds up to one extra and `maxUnavailable` down to none missing. If both came to zero nothing could move, so the controller then [allows one missing](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/util/deployment_util.go).</Side>
+## Rolling updates
 
-Three old pods are running. Work out how the two ReplicaSets change size, step by step, before you look.
+No component stores a plan for a rolling update. The Deployment controller applies two limits each time it runs. With three replicas and the default settings, it asks for at most four pods in all and keeps at least three available.<Side>Both limits are 25%. Of three replicas, `maxSurge` rounds up to one extra and `maxUnavailable` down to none missing. If both came to zero nothing could change, so the controller then [allows one missing](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/util/deployment_util.go).</Side>
+
+The new ReplicaSet therefore first gets one pod, the fourth in all. The limits allow no further step until that pod is Ready. An old pod is then removed, which makes room for the next new one. The figure shows a recorded update.
 
 <RecordedRollout />
 
-There is only one way through. A fourth pod is allowed, so the new ReplicaSet gets one. Now neither limit leaves any room until that pod is Ready. Then an old pod may go, which makes room for the next new one, and so on.
+In three recorded runs the controller responded to each Ready pod within 10 ms, while a pod took about half a second to become Ready. Because the new pods start one after another, three replicas of an application that needs a minute to become ready take three minutes. With `maxSurge: 3` they start at once, if there is room for six pods.
 
-In all three recorded runs the controller answered each Ready within 10 ms, while a pod took about half a second to get there. The waiting is all for the pods, which start one after another. If your application needs a minute to become ready, three replicas need three minutes. With `maxSurge: 3` all of them start at once, if there is room for six pods.
+For two seconds, the recorded update had six pods on the node. A stopping pod still holds its memory but doesn't count towards the limit of four. The grace period before a stopping pod is killed was 1 s here, and the default is 30 s.
 
-The recorded rollout needed that room as well, despite its limit of four. The limits count the pods that are asked for, and a pod that is being stopped no longer is, though it still holds its memory. All six were on the node for two seconds, with a grace period of 1 s before a stopping pod is killed. The default is 30.
+<span id="when-the-api-server-stops"></span>
 
-## When the API server stops
+## When the API server is down
 
-Every write so far went through one server. Without it no record can be read or changed, `kubectl` is refused, and the controllers and the scheduler stand still.
+Without the API server, `kubectl` fails, and the controllers and the scheduler make no progress.
 
-The containers run on. Each kubelet keeps to the pods it last heard of, and still restarts a container that exits. The [design principles](https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md) ask for exactly this: components "should continue to do what they were last told". But if a node dies in the meantime, nobody replaces its pods, which is one reason to run several API servers.
+Running containers continue, because each kubelet keeps the pods it was last given. It still restarts a container that exits, as the [design principles](https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md) require: components "should continue to do what they were last told". If a node fails in the meantime, its pods aren't replaced, which is one reason to run several API servers.
 
-Creating three pods took 27 or 28 writes, and `kubectl` made one of them. Each is a [commit in etcd](/systems/kubernetes/api-server-and-etcd), copied to a majority of its members by [Raft](/systems/distributed-systems/consensus-and-commit/raft), and then a notice to every program that watches records of that kind. That is the price of talking only through records.
+## The cost of communicating through records
 
-In return, every write is checked in one place, and a loop can be replaced or added without a change to the others.<Side>In Omega, an earlier system at Google, trusted components [used the store directly](https://doi.org/10.1145/2898442.2898444). Kubernetes lets only the API server do that.</Side> To add your own, describe a new type of record in a CustomResourceDefinition and run a program that watches it. Such a program is called an *operator*, and it goes through the same API as the four above.
+Creating three pods took 27 or 28 writes, of which `kubectl` made one. Each is a [commit in etcd](/systems/kubernetes/api-server-and-etcd), copied to a majority of its members by [Raft](/systems/distributed-systems/consensus-and-commit/raft), and causes a notification to every program that watches records of that kind.
 
-## What each write hides
+In return, every write is checked in one place, and a component can be replaced or added without changing the others. An *operator* is such an addition: a CustomResourceDefinition describes a new type of record, and a program watches it through the same API.
 
-- *A pod gets a node.* The scheduler [rules out nodes that can't take the pod and scores the rest](/systems/kubernetes/scheduler): part 4.
-- *A pod starts.* The kubelet [has a container runtime build it](/systems/kubernetes/kubelet-and-runtimes#who-does-the-work-in-between), through an interface called CRI: part 5. Its CPU and memory limits become [cgroup settings](/systems/kubernetes/resources-and-cgroups), and the runtime may put it in [a sandbox or a virtual machine](/systems/kubernetes/vms-and-sandboxes).
-- *It has an address.* The runtime calls a network plugin (CNI) that connects the pod's [network namespace](/systems/security/namespaces-and-containers). A Service, one lasting address in front of several pods, needs two more loops: one lists its Ready pods, and one on every node [routes to them](/systems/kubernetes/networking). That is part 7.
-- *One scheduler decides.* Several copies may run, and they agree on the active one through a [lease](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election), which is one more record.
+<span id="what-each-write-hides"></span>
+
+<span id="inside-each-step"></span>
+
+## Scheduling, starting and connecting a pod
+
+- *Scheduling.* The scheduler [rules out nodes that can't take the pod and scores the rest](/systems/kubernetes/scheduler).
+- *Starting a pod.* The kubelet [has a container runtime build it](/systems/kubernetes/kubelet-and-runtimes#the-cri-the-shim-and-the-pause-container), through an interface called CRI. The pod's CPU and memory limits become [cgroup settings](/systems/kubernetes/resources-and-cgroups), and the runtime may run it in [a sandbox or a virtual machine](/systems/kubernetes/vms-and-sandboxes).
+- *Networking.* The runtime calls a network plugin (CNI) that connects the pod's [network namespace](/systems/security/namespaces-and-containers). A Service, one lasting address in front of several pods, needs two more controllers. One lists its Ready pods, and one on every node [routes to them](/systems/kubernetes/networking).
+- *Choosing the active scheduler.* Of several running copies, the active one holds a [lease](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election), another stored record.
 
 <details>
 <summary>How the writes were recorded, and who made them</summary>
 
-Three times on 21 December 2026, a script created a Deployment of three pods on an empty one-node cluster and then changed an environment variable in it. It watched Deployments, ReplicaSets, Pods and Events, and put every write in the order in which etcd committed it.
+Three times on 21 December 2026, a script created a Deployment of three pods on an empty one-node cluster and then changed an environment variable in it.
 
 | Writer | Writes to create | Writes to update |
 | --- | ---: | ---: |
@@ -158,11 +175,13 @@ Three times on 21 December 2026, a script created a Deployment of three pods on 
 | kubelet | 9 | 21 |
 | all | 27 to 28 | 67 to 69 |
 
-Events are records too, and come on top: 16 for each creation.
+The counts leave out Events, 16 for each creation.
 
-The writer comes from the object's `managedFields`, which hold the [name the client gave](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go). Two cases need more. All controllers share one name there, so they are told apart by what they wrote. The scheduler leaves no name, because a [binding bypasses that bookkeeping](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/core/pod/storage/storage.go), so it is recognized by the node appearing. On a second control plane with an audit log, 71 of 74 changes could be matched to a logged request, and in all 71 this method had named the right writer. The other three were the first halves of final deletions.
+The writer comes from the object's `managedFields`, which hold the [name the client gave](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go), with two exceptions. All controllers share one name there, and are told apart by what they wrote. A scheduler's [binding isn't entered there](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/core/pod/storage/storage.go), and is recognized by the node appearing.
 
-The machine was a virtual one with 4 vCPUs of a 2.3 GHz Xeon, running Linux 6.18.44, Kubernetes v1.38.0, etcd 3.7.3 and containerd 2.4.2. Images were already there. The pods ignore SIGTERM and had a grace period of 1 s. The switches in the first figure drive a model: no component of the real cluster was stopped. Its resizing steps match all three recordings.
+On a second control plane with an audit log, 71 of 74 changes could be matched to a logged request, and this method named the right writer for all 71.
+
+The virtual machine had 4 vCPUs of a 2.3 GHz Xeon and ran Linux 6.18.44, Kubernetes v1.38.0, etcd 3.7.3 and containerd 2.4.2. Images were already present, and the pods ignore SIGTERM. The first figure runs a model, whose resizing steps match all three recordings.
 
 Scripts and data: [README](overview-experiments/README.txt), [run_cascade.py](overview-experiments/run_cascade.py), [attribute.py](overview-experiments/attribute.py), [cascade-3.json](overview-experiments/cascade-3.json).
 

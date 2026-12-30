@@ -11,7 +11,7 @@ export interface Exchange {
   body?: string;
   via?: Server;
   answer?: Answer;
-  /** What the page adds. `loss` marks a change of Mira's that a save undid. */
+  /** What the page adds. `loss` marks a change of client B's that a save undid. */
   note?: string;
   loss?: boolean;
   fixes: string[];
@@ -31,7 +31,7 @@ export class Session {
   server: Server;
   copies = new Map<string, { rev: number; data: Data }>();
   past: Exchange[] = [];
-  /** Fields of Mira's that a save put back, by the revision that did it. */
+  /** Fields of client B's that a save put back, by the revision that did it. */
   losses = new Map<number, string[]>();
   /** The last list or watch, which can be put to the other server too. */
   lastRead: Request | null = null;
@@ -107,7 +107,7 @@ export class Session {
     c.pass(STEP);
     if (r.verb === "mira") {
       const now = c.objects.get("demo");
-      if (!now) return { error: "demo is gone, so Mira has nothing to change.", suggest: ["post demo log=info limit=10"] };
+      if (!now) return { error: "demo has been deleted, so client B can’t change it.", suggest: ["post demo log=info limit=10"] };
       const data = { ...now.data, ...r.set };
       return say({ who: "mira", head: "PUT /configmaps/demo", body: `${show(data)}  resourceVersion=${now.rev}`, answer: c.update("mira", "demo", data, now.rev) });
     }
@@ -148,13 +148,13 @@ export class Session {
       if (undone.length) {
         loss = true;
         this.losses.set(c.rev, undone);
-        note = undone.map((k) => (k in data ? `${k} went back from ${stored!.data[k]} to ${data[k]}.` : `${k} is gone.`)).join(" ") + " The answer doesn’t mention it.";
+        note = undone.map((k) => (k in data ? `${k} went back from ${stored!.data[k]} to ${data[k]}.` : `${k} is gone.`)).join(" ") + " The answer doesn’t report this.";
       } else if (c.rev === rev) {
         note = NOTHING_NEW;
       }
       this.keep(r.name);
     } else if (answer.code === 409) {
-      note = `demo is at ${stored!.rev} and this save asked for ${rv}. Nothing was written.`.replace("demo", r.name);
+      note = `demo is at ${stored!.rev} and this update names ${rv}. Nothing was written.`.replace("demo", r.name);
     }
     return say({ who: "you", head: `PUT ${path}`, body: `${show(data)}${rv === null ? "" : `  resourceVersion=${rv}`}`, answer, note, loss });
   }
@@ -163,7 +163,7 @@ export class Session {
     const c = this.cluster;
     const { server } = this;
     if (r.rv !== undefined && r.rv > c.rev) {
-      return { error: `The log ends at ${c.rev}, so nothing is known about ${r.rv} yet.`, suggest: [`${r.verb} rv=${c.rev}`] };
+      return { error: `The log ends at ${c.rev}, and ${r.rv} hasn’t been written yet.`, suggest: [`${r.verb} rv=${c.rev}`] };
     }
     this.lastRead = r;
     if (r.verb === "list") {
@@ -175,7 +175,7 @@ export class Session {
     if (!r.rv) {
       const { rv, items } = c.list(server);
       const events = items!.map((o) => ({ type: "ADDED" as const, name: o.name, rev: o.rev, data: o.data }));
-      this.past.push({ who: "you", head: `GET /configmaps?watch=1${r.rv === 0 ? "&resourceVersion=0" : ""}`, via: server, answer: { code: 200, rv, events }, note: "With no position to go on from, the watch starts by sending what exists.", fixes });
+      this.past.push({ who: "you", head: `GET /configmaps?watch=1${r.rv === 0 ? "&resourceVersion=0" : ""}`, via: server, answer: { code: 200, rv, events }, note: "Without a position, the watch first sends every object that exists.", fixes });
       return null;
     }
     const answer = c.watch(server, r.rv);
@@ -183,10 +183,10 @@ export class Session {
       ? `The refusal came inside a 200 response. ${server === "cache" ? `The cache’s oldest event is ${c.history.oldest}.` : `etcd has cut everything before ${c.compacted}.`}`
       : answer.events!.length
         ? undefined
-        : "Nothing has changed here since. The connection stays open for what comes next.";
+        : "No changes since then. The connection stays open for later events.";
     this.past.push({ who: "you", head: `GET /configmaps?watch=1&resourceVersion=${r.rv}`, via: server, answer, note, fixes });
     return null;
   }
 }
 
-const NOTHING_NEW = "This is what was stored already, so nothing was written and the number stays.";
+const NOTHING_NEW = "The stored object is identical, so nothing was written and the number stays the same.";

@@ -77,7 +77,7 @@ function history(seed: number): { test: Test; lag: number; cost: number } {
   return { test: { id: "random", title: "", before, asked: before, script }, lag: int(60), cost: int(3) };
 }
 
-test("both repairs survive 2,000 random histories, and the others don’t", () => {
+test("both repairs hold in 2,000 random histories, and the others don’t", () => {
   const broken: Record<string, number> = {};
   const wrong: Record<string, number> = {};
   for (const [name, source] of Object.entries({ COUNT, NAMES, WAIT, EVENTS })) {
@@ -122,6 +122,6 @@ test("the markup shows what the model says", () => {
   assert.equal(html.match(/name="test"/g)!.length, 6);
   const [r] = runAll(COUNT, 50);
   assert.equal(verdict(r), "15 on the way to 5");
-  assert.match(log(r), /<td>1 of 5<\/td><td>starts 4<\/td>/);
+  assert.match(log(r), /<td>1 of 5<\/td><td>creates 4<\/td>/);
   assert.equal(paint('a < "b" // for').trim(), "a &lt; <u>&quot;b&quot;</u> <i>// for</i>");
 });

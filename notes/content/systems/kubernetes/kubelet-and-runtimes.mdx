@@ -7,7 +7,7 @@ tags:
 date: 2026-12-19
 updated: 2026-12-22
 status: evergreen
-description: "Where the time goes when a pod starts, crashes or is deleted. The kubelet acts on its last look at the node, so much of a delay is waiting and not work, as the logs of 120 pods show."
+description: "How the kubelet starts, monitors and deletes pods, measured on 120 pods. Covers exit detection by the PLEG, volume polling, the CRI, shims and the pause container, and what happens to SIGTERM in PID 1."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -56,48 +56,49 @@ sources:
     type: documentation
 ---
 
-A container exits. The kubelet, the agent that runs a node's pods, typically finds out half a second later, and a faster machine wouldn't help. Nothing tells it that a process has died. Once a second it asks for the state of every container on the node and compares the answer with the one before.
+The kubelet, the agent that runs a node's pods, learns the state of containers and volumes by polling. Much of the delay in starting and deleting a pod is waiting for the next poll, and a faster machine would not shorten it. In 120 recorded pods the kubelet detected a container's exit after a median of 521 ms, because it lists the node's containers once per second. In a pod start of 469 ms, 306 ms were spent waiting for a volume check. Deleting a pod whose container had just exited took 2 s, for two polls.
 
-Between two answers it goes by the last one. Much of what looks slow in a pod's life is the kubelet waiting for its next look.
-
-Kill this container, and try to be noticed quickly.
+In the figure, the delays of the 120 exits are spread evenly over the second between two polls. The button ends a simulated container and marks its delay below the axis.
 
 <KillClock id="clock" />
 
-## A death is noticed at the next look
+<span id="a-death-is-noticed-at-the-next-look"></span>
 
-No moment is better than another, because you can't see when the last look was. The recorded exits are spread evenly over the second, and with enough kills yours will be too. Once you can see <Try on="clock" do="looks">the time to its next look</Try>, any delay is yours to choose.
+## Exit detection by relisting
 
-Until that look, the pod's status says that the container is running, and a crashed one isn't restarted.
+Once per second, the kubelet queries the container runtime for the state of every container on the node and compares the answer with the previous one. Each such query is a **relist**, and the component that runs it is the pod lifecycle event generator (PLEG). Until the next relist, the pod's status says that an exited container is running, and a crashed container is not restarted. The delay is <Try on="clock" do="looks">the time that remains until the next relist</Try>.
 
-The kubelet calls such a look a *relist*. The code that does it is the pod lifecycle event generator, or PLEG, and you meet that name when a node turns `NotReady` with "PLEG is not healthy": [no look has succeeded for three minutes](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kubelet.go#L224), for instance because the container runtime has stopped answering.<Side>Looking more often would shorten the wait. It would also ask the runtime about every container on the node more often, and the [comment beside the constant](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kubelet.go#L217) gives CPU use as the reason not to.</Side>
+A node turns `NotReady` with "PLEG is not healthy" when [no relist has succeeded for three minutes](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kubelet.go#L224), for instance because the runtime has stopped answering.<Side>The [comment beside the constant](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kubelet.go#L217) gives CPU use as the reason against a period shorter than 1 s.</Side>
 
-A start is seen at once. When the kubelet has just started a container, it [looks at that pod straight away](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kubelet.go#L2542), so a start typically shows up in about 3 ms. A container that exits by itself gets no such look. Neither does one that the kubelet stops because its pod is being deleted, and that will matter below.
+After the kubelet starts a container, it [relists that pod immediately](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kubelet.go#L2542), and a start is typically recorded in about 3 ms. There is no such relist when a container exits by itself, or when the kubelet stops it because its pod is being deleted.
 
 <span id="anatomy-of-a-pod-start"></span>
+<span id="three-tenths-of-a-second-of-nothing"></span>
 
-## Three tenths of a second of nothing
+## Volume polling during a pod start
 
-The start of a pod is something the kubelet does itself, so it should be all work. Here is one, as the kubelet and containerd logged it. The image was already on the node and the pod already assigned to it. For each long gap, decide whether something is being done or something is being waited for.
+In the pod start logged below, waiting took twice as long as everything the runtime did. The image was already on the node and the pod already assigned to it.
 
 <StartLog id="start" />
 
-The two gaps before `RunPodSandbox` are one wait of 306 ms, twice as long as everything the runtime does. The kubelet goes by a second clock here: it [checks a pod's volumes at once and then every 300 ms](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go#L84). The first check, right after `SyncLoop ADD`, came too early. The volume was mounted 231 ms later, and nothing more happened until the second check found it.
+The kubelet [checks a pod's volumes at once and then every 300 ms](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go#L84). The first check, right after `SyncLoop ADD`, came before the volume was mounted. The mount finished 231 ms later, and the second check found it.
 
-You can recognise such a wait in a log without knowing its cause, because it hardly varies. In 120 recorded pods it took 304 to 319 ms, while `RunPodSandbox`, which is work, took 97 to 192. Every volume missed the first check and made the second. One that took 310 ms to mount would have cost 600.
+A polling wait varies little: in 120 recorded pods this one took 304 to 319 ms, while `RunPodSandbox` took 97 to 192 ms. Every volume was ready by the second check. A mount that took 310 ms would have delayed the pod by 600 ms.
 
-The volume here is a token for calling the API server. Every pod gets one unless its spec or its service account says otherwise, and many never use it:
+The volume here holds a token for the API server. Every pod gets one unless its spec or its service account disables it, and many pods never use it:
 
 ```yaml
 spec:
   automountServiceAccountToken: false
 ```
 
-A pod with no volumes has nothing to check. Thirty pods with this line were ready 202 ms after they were created, at the median, and thirty without it after 525 ms.<Side>These are the runc pods of [a comparison with gVisor](/systems/kubernetes/vms-and-sandboxes) on the same cluster.</Side>
+A pod with no volumes skips the wait. Thirty pods with this line were ready 202 ms after creation at the median, and thirty without it after 525 ms.<Side>These are the runc pods of [a comparison with gVisor](/systems/kubernetes/vms-and-sandboxes) on the same cluster.</Side>
 
-## Who does the work in between
+<span id="who-does-the-work-in-between"></span>
 
-The kubelet starts no process itself. It asks a container runtime, here containerd, through a small gRPC interface called the CRI: `RunPodSandbox` once for the pod, then `CreateContainer` and `StartContainer` for each container. This is what a pod with two containers looks like on the node afterwards:
+## The CRI, the shim and the pause container
+
+The kubelet starts containers through a container runtime, here containerd, which it calls over a gRPC interface, the Container Runtime Interface (CRI). It calls `RunPodSandbox` once for the pod, then `CreateContainer` and `StartContainer` for each container. A pod with two containers then has these processes on the node:
 
 ```text
                                 net ns       ipc ns       pid ns
@@ -107,18 +108,18 @@ containerd-shim-runc-v2
 └─ /bin/tools sleep 1e9         4026532301   4026532800   4026532805
 ```
 
-The parent is neither containerd nor runc. runc builds a container out of [namespaces, cgroups and mounts](/systems/security/namespaces-and-containers), starts its program and exits. The *shim*, one per pod, stays as the parent of the pod's processes, holds their output and collects their exit status. Because of it, containerd can be restarted without killing a single container.
+runc builds a container out of [namespaces, cgroups and mounts](/systems/security/namespaces-and-containers), starts its program and exits. The parent of the pod's processes is the **shim**, one per pod, which holds their output and collects their exit status. containerd can therefore restart without killing containers.
 
-The numbers show what makes these processes a pod. They share a network namespace, so they reach each other on `localhost`, and an IPC namespace, for shared memory. Each has a PID namespace to itself, so each is process 1 in its own view.
+The processes share a network namespace, so they reach each other on `localhost`, and an IPC namespace, for shared memory. Each container's first process is PID 1 in a PID namespace of its own.
 
-Nobody asked for `/pause`. It is [a program that sleeps](https://github.com/kubernetes/kubernetes/blob/v1.38.0/build/pause/linux/pause.c) until it is told to exit, and it is there so that the shared namespaces have a member that doesn't crash when an application does. Should `pause` itself die, the kubelet [gives the pod a new sandbox](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/util/util.go) and starts its containers again there. If a pod sets `shareProcessNamespace`, `pause` is also PID 1 for all its containers and [reaps their orphans](/systems/operating-systems/kernels-and-processes/processes#what-is-left-of-a-dead-process).
+`/pause` is [a program that sleeps](https://github.com/kubernetes/kubernetes/blob/v1.38.0/build/pause/linux/pause.c) until it is told to exit. It keeps a process in the shared namespaces when an application crashes. If `pause` itself exits, the kubelet [creates a new sandbox](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/util/util.go) and starts the pod's containers again there. In a pod that sets `shareProcessNamespace`, `pause` is also PID 1 for all containers and [reaps orphaned processes](/systems/operating-systems/kernels-and-processes/processes#what-is-left-of-a-dead-process).
 
-`pause` is often said to hold the pod's network as well. Under containerd it doesn't: containerd [creates the network namespace first](https://github.com/containerd/containerd/blob/v2.4.2/internal/cri/server/sandbox_run.go#L209), pins it with a mount, has a [network plugin](/systems/kubernetes/networking#where-pod-addresses-come-from) set it up, and only then starts `pause` inside it. CRI-O, another runtime, goes further and by default [runs most pods without `pause`](https://github.com/cri-o/cri-o/blob/main/docs/crio.conf.5.md).
+`pause` is often described as holding the pod's network, but containerd [creates the network namespace first](https://github.com/containerd/containerd/blob/v2.4.2/internal/cri/server/sandbox_run.go#L209), pins it with a mount, has a [network plugin](/systems/kubernetes/networking#where-pod-addresses-come-from) set it up, and then starts `pause` inside it. CRI-O, another runtime, by default [runs most pods without `pause`](https://github.com/cri-o/cri-o/blob/main/docs/crio.conf.5.md).
 
 <details>
-<summary>What each call costs</summary>
+<summary>Measured cost of each CRI call</summary>
 
-Medians from a client that called containerd directly, with no kubelet involved, for 83 sandboxes with a pod network and 86 on the host's network.
+Medians from a client that called containerd directly, not through the kubelet, for 83 sandboxes with a pod network and 86 on the host's network.
 
 | Call | Pod network | Host network | What containerd does |
 | --- | --- | --- | --- |
@@ -128,35 +129,38 @@ Medians from a client that called containerd directly, with no kubelet involved,
 | `StopContainer`, no grace | 54 ms | 36 ms | `SIGKILL`, and waits for the exit |
 | `StopPodSandbox` | 164 ms | 28 ms | stops `pause`, takes the network down |
 
-Run by hand on a minimal container, `runc create` took 19 ms and `runc start` 5 ms. What fills the rest of a `StartContainer` wasn't separated. `create` does nearly all of the setup and then [blocks on a FIFO](https://github.com/opencontainers/runc/blob/v1.5.3/libcontainer/standard_init_linux.go#L264) just before it executes the program; `start` opens the other end.
+On a minimal container, `runc create` took 19 ms and `runc start` 5 ms. `create` does nearly all of the setup and then [blocks on a FIFO](https://github.com/opencontainers/runc/blob/v1.5.3/libcontainer/standard_init_linux.go#L264) just before it executes the program; `start` opens the other end.
 
-If you try this on a node, the kubelet will interfere. Every 2 s it looks for pods it doesn't know and stops them, and it stopped 11 of these 180 sandboxes in the middle of a measurement. They are left out above.
+The table excludes 11 of 180 sandboxes, which the node's kubelet stopped during the measurement. Every 2 s it stops pods that it did not create.
 
 </details>
 
-## Why a delete can take two looks
+<span id="why-a-delete-can-take-two-looks"></span>
 
-Three pods are deleted. One has a container that has just exited and won't be restarted, so there is nothing left in it to stop. The other two are running. Which is gone first?
+## Relists during pod deletion
+
+Deleting a pod whose container had just exited took four times as long as deleting a running pod that exits on `SIGTERM`. The third pod in the figure ignored the signal and used its whole grace period of 3 s.
 
 <Endings id="endings" />
 
-The pod with nothing to stop takes four times as long as the first running one. The reason is a rule about old information. Each pod has a worker in the kubelet that takes it from step to step, and the worker [won't take a step on a look older than its last step](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pod_workers.go#L1303). Otherwise it could act on a state that it has itself just changed.
+Each pod has a worker in the kubelet that moves it from step to step. The worker [does not take a step based on a relist older than its last step](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pod_workers.go#L1303), because that relist may predate a change that the worker itself made.
 
-A running pod's worker last did something a while ago, and there has usually been a look since. It can stop the container at once, and then waits for one look that shows it stopped. How long that takes is luck again: 18 such pods were gone after anything from 0.4 to 1.2 s.
+- **Running pod.** The worker's last step is usually older than the latest relist, so it stops the container at once. It then waits for one relist that shows the container stopped. Eighteen such pods were gone after 0.4 to 1.2 s, depending mostly on when the relist came.<Side>Cleaning up includes another poll: the kubelet checks every 300 ms that the pod's volumes are unmounted. Of 36 running pods, 5 missed the first check and were gone 300 ms later.</Side>
+- **Exited pod.** The worker recorded the exit just before the delete. It waits for one relist before it stops the sandbox, which still holds `pause`, and for another before it cleans up.
 
-The exited pod's worker acted a moment before the delete, when it recorded the exit. It has to wait for the next look before it stops the sandbox, which is still there with `pause` in it, and for another before it cleans up.
+The 2 s are close to the worst case, because the test deleted each pod as soon as it saw the exit, just after a relist. All 120 took between 2.00 and 2.04 s. A pod that finished a minute earlier waits for neither relist.
 
-These 2 s are close to the worst case. The test deleted each pod as soon as it saw the exit, which is always just after a look, and all 120 took between 2.00 and 2.04 s. A pod that finished a minute ago has both looks behind it.<Side>Cleaning up includes one more poll. The kubelet checks every 300 ms that the pod's volumes are unmounted, and 5 of 36 running pods were gone 300 ms late, which is what missing the first check costs.</Side>
+<span id="thirty-seconds-for-a-program-that-ignores-sigterm"></span>
 
-## Thirty seconds for a program that ignores SIGTERM
+## SIGTERM and PID 1
 
-The third pod lost its time to its own program. To stop a container, the runtime sends `SIGTERM` to its first process. If that process is still there when the grace period ends, after 30 s unless the pod sets another, it gets `SIGKILL`.<Side>A `preStop` hook runs first and uses up the same grace period, though the container [always gets at least 2 s](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/kuberuntime_container.go#L983) after it. An image can name another signal than `SIGTERM` with `STOPSIGNAL`.</Side>
+To stop a container, the runtime sends `SIGTERM` to its first process. If the process has not exited when the grace period ends, after 30 s unless the pod sets another value, it receives `SIGKILL`.<Side>A `preStop` hook runs first and uses the same grace period, though the container [always gets at least 2 s](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/kuberuntime_container.go#L983) after it. An image can name a signal other than `SIGTERM` with `STOPSIGNAL`.</Side>
 
-In your shell, `sleep` dies on `SIGTERM`. In a container it doesn't, because there it is PID 1, and [the kernel drops a signal to a namespace's PID 1](https://github.com/torvalds/linux/blob/v7.4/kernel/signal.c#L94) unless the program has installed a handler for it or it is a `SIGKILL` or `SIGSTOP` from outside. You can watch that without a cluster:
+`sleep` exits on `SIGTERM` in a shell but not as the first process of a container, where it is PID 1. [The kernel drops a signal to a namespace's PID 1](https://github.com/torvalds/linux/blob/v7.4/kernel/signal.c#L94) unless the program has installed a handler for it, or it is a `SIGKILL` or `SIGSTOP` from outside. This script reproduces the behaviour without a cluster:
 
 <Listing id="stop" file="kubelet-and-runtimes-experiments/pid1/pid1.sh" name="pid1.sh, needs root" />
 
-Here is what it says about some common first processes. `./server` stands for a program that exits on `SIGTERM`.
+The table lists its results for common first processes. `./server` stands for a program that exits on `SIGTERM`.
 
 | PID 1 | On `SIGTERM` |
 | --- | --- |
@@ -168,17 +172,19 @@ Here is what it says about some common first processes. `./server` stands for a 
 | `bash -c "trap 'exit 0' TERM; sleep 1000"` | ignored |
 | `bash -c "trap 'exit 0' TERM; sleep 1000 & wait"` | exits |
 
-The third row is why a server that handles `SIGTERM` correctly can still take 30 s to stop. `CMD ./server` in a Dockerfile [runs it through `/bin/sh -c`](https://github.com/moby/buildkit/blob/master/frontend/dockerfile/docs/reference.md#shell-form), and on Debian and Ubuntu that is dash. It stays as PID 1, ignores the signal and doesn't pass it on.
+A server that handles `SIGTERM` correctly can still take 30 s to stop if a shell is PID 1. `CMD ./server` in a Dockerfile [runs it through `/bin/sh -c`](https://github.com/moby/buildkit/blob/master/frontend/dockerfile/docs/reference.md#shell-form), and on Debian and Ubuntu `sh` is dash. dash remains as PID 1 and doesn't pass the signal on.
 
-There are two ways out. `CMD ["./server"]` starts the program without a shell, and `exec` makes any shell replace itself with the program. bash does that unasked for the last command of the string, unless a trap is set.
+`CMD ["./server"]` avoids this by starting the program without a shell. `exec` makes any shell replace itself with the program. bash does so automatically for the last command of the string, unless a trap is set.
 
-With a trap, bash stays as PID 1, but it runs the trap only when the command in the foreground has ended. For `sleep 1000` that is too late. `wait` is the exception, because a signal interrupts it.
+With a trap, bash stays as PID 1 and runs the trap only after the foreground command has ended, which for `sleep 1000` is after the grace period. `wait` is the exception, because a signal interrupts it.
 
-## An event is only a reason to look
+<span id="an-event-is-only-a-reason-to-look"></span>
 
-The runtime does know about an exit at once, since the shim is the parent. The CRI has a stream for such events, and with the feature gate `EventedPLEG` the kubelet listens to it. In v1.38 the gate is [still alpha and off](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/features/kube_features.go#L1639), and it wasn't measured here.
+## Evented PLEG
 
-Even with the gate on, the kubelet doesn't take the event's word for what happened. An event that a container stopped [only makes it look at that pod now](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pleg/evented.go), and the look every second goes on as before. A kubelet that relied on events could be wrong for good after losing one. This one would only be a second late. [Controllers](/systems/kubernetes/controllers#what-a-key-leaves-out) use the API server's events in the same way: an event says that it's time to look, and what they act on is the state they find.
+The runtime is notified of an exit at once, because the shim is the parent process. The CRI has a stream for such events, and the kubelet subscribes to it if the feature gate `EventedPLEG` is on. In v1.38 the gate is [still alpha and off](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/features/kube_features.go#L1639), and it was not measured here.
+
+An event that a container stopped [only triggers a relist of that pod](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/pleg/evented.go), and the relist every second continues. A lost event therefore delays detection by at most a second, where it could leave the state wrong permanently if the kubelet relied on events alone. [Controllers](/systems/kubernetes/controllers#the-queue-holds-only-keys) also treat an event as a trigger and act on the state that they then read.
 
 <details>
 <summary>How this was measured</summary>
@@ -186,11 +192,10 @@ Even with the gate on, the kubelet doesn't take the event's word for what happen
 One node with Kubernetes v1.38.0, containerd 2.4.2, runc 1.5.3 and the bridge network plugin, on a virtual machine with 4 vCPUs (Intel Xeon, 2.1 GHz), 15 GB and Linux 6.18, in December 2026. The control plane shared the node.
 
 - **Starts and exits**: 3 runs of 40 pods, one at a time, each assigned to the node at creation. Each ran one program that slept for 1.5 to 2.5 s, chosen at random, and exited. The logs of the kubelet and containerd were joined with the client's own times. At the median a pod was seen running after 485 ms.
-- **Looks**: the kubelet doesn't log them, so they are inferred. Its 328 distinct reports of a death lie on one grid with a period of 1.0033 s: from one report the next is predicted to within 11 ms, 1.2 ms at the median. The timer is set for 1 s after each look ends.
-- **The token**: 30 pods with and 30 without, taken from the measurements for [the note on sandboxes](/systems/kubernetes/vms-and-sandboxes).
-- **Deletes of running pods**: 18 with a handler for `SIGTERM` and 18 without, with a grace period of 3 s, deleted 0.5 to 1 s after they were seen running. They were gone after 574 ms and 3591 ms at the median. The figure shows one of each.
+- **Relists**: inferred, because the kubelet doesn't log them. Its 328 distinct reports of an exit lie on one grid with a period of 1.0033 s: from one report the next is predicted to within 11 ms, 1.2 ms at the median. The timer is set for 1 s after each relist ends.
+- **Deletes of running pods**: 18 with a handler for `SIGTERM` and 18 without, with a grace period of 3 s, deleted 0.5 to 1 s after they were seen running. They were gone after 574 ms and 3591 ms at the median.
 - **PID 1**: `pid1/table.sh` on Linux 6.18 with dash 0.5.12, bash 5.2, Python 3.13, Node.js 22, Go 1.27, Java 21 and Ruby 3.3.
 
-`analyze.py` and `looks.py` print the numbers for pods and CRI calls. The `runc` and PID 1 results have files of their own. The [scripts and raw logs](/systems/kubernetes/kubelet-and-runtimes-experiments/README.txt) are in one folder.
+The [scripts and raw logs](/systems/kubernetes/kubelet-and-runtimes-experiments/README.txt) are in one folder.
 
 </details>

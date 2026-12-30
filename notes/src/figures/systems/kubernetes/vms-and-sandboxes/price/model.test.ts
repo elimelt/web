@@ -54,8 +54,8 @@ test("every answer fits on the scale", () => {
   assert.ok(place(1) > 0.3 && place(1) < 0.4);
 });
 
-test("without scripts every answer is on the page", () => {
-  assert.equal(render().match(/class="sp-shown"/g)?.length, OPS.length);
+test("every operation is on the page with its result", () => {
+  assert.equal(render().match(/class="sp-answer"/g)?.length, OPS.length);
 });
 
 test("the printed RuntimeClass is the one that was applied", () => {

@@ -25,7 +25,7 @@ export function markedHtml(text: string, leaves: Leaf[], on: Leaf | null): strin
 }
 
 const says = (f: FileName, g: Group): string => {
-  if (f === "cpu.weight") return g.from.cpu ? `${cores(g.from.cpu)} requested` : "the least there is";
+  if (f === "cpu.weight") return g.from.cpu ? `${cores(g.from.cpu)} requested` : "the minimum";
   if (f === "cpu.max") return g.from.cpuLimit ? `at most ${cpus(g.from.cpuLimit)}` : "no cap";
   if (f === "memory.max") return g.from.memoryLimit ? `at most ${size(g.from.memoryLimit)}` : "no cap";
   if (f === "memory.min") return "protects nothing";
@@ -47,17 +47,17 @@ const PLACE = { Guaranteed: "kubepods.slice", Burstable: "kubepods-burstable.sli
 
 export function filesHtml(now: Written, then: Written | null): string {
   const swap = (a: string, b: string | undefined): string => (b === undefined || a === b ? a : `<s>${a}</s> <span class="pf-new">${b}</span>`);
-  return `<p class="pf-node"><span>Scheduler sets aside</span> ${swap(reserved(now), then ? reserved(then) : undefined)}</p>
-<p class="pf-node"><span>${swap(now.qos, then?.qos)}, so under</span> ${swap(PLACE[now.qos], then ? PLACE[then.qos] : undefined)}</p>
+  return `<p class="pf-node"><span>Scheduler reserves</span> ${swap(reserved(now), then ? reserved(then) : undefined)}</p>
+<p class="pf-node"><span>${swap(now.qos, then?.qos)}, placed under</span> ${swap(PLACE[now.qos], then ? PLACE[then.qos] : undefined)}</p>
 ${groupHtml(now.pod, then?.pod)}<div class="pf-inside">${now.containers.map((c, i) => groupHtml(c, then?.containers[i])).join("")}</div>`;
 }
 
 export function wordsHtml(pod: Pod, now: Written, leaf: Leaf | null, e: Effect | null, deleted = false): string {
   const over = now.reserved.cpu > NODE.cpu || now.reserved.memory > NODE.memory;
-  if (over) return `This pod asks for more than the node has (4 CPUs, 16 GiB). The scheduler would leave it Pending, and nothing would be written.`;
-  if (!leaf || !e) return "Put the cursor on a quantity to see what goes with it.";
+  if (over) return `This pod requests more than the node has (4 CPUs, 16 GiB). The scheduler would leave it Pending, and nothing would be written.`;
+  if (!leaf || !e) return "Put the cursor on a quantity to see which files change without it.";
   const head = `<b>${deleted ? "Deleted" : "Without"} ${esc(nameOf(leaf))}:</b>`;
-  if (!e.after) return `${head} refused. ${esc(e.why!)}.`;
+  if (!e.after) return `${head} rejected. ${esc(e.why!)}.`;
   const r = leaf.of < 0 ? pod.resources! : pod.containers[leaf.of].resources;
   const filled = leaf.kind === "requests" && r.limits[leaf.what] !== undefined ? ` The API server puts the limit, ${esc(leaf.what === "cpu" ? cores(r.limits.cpu!) : size(r.limits.memory!))}, in its place.` : "";
   const n = e.cgroup.length;
@@ -78,7 +78,7 @@ export function render(): string {
   const e = effect(pod, leaf);
   return `<div class="pf-left"><div class="pf-edit" data-part="edit" style="--lines:${text.split("\n").length}"><div class="pf-scale"><pre data-part="marked" aria-hidden="true">${markedHtml(text, leaves, leaf)}</pre><textarea name="yaml" aria-label="A pod’s resources, as YAML" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" maxlength="4000" disabled>${esc(text)}</textarea></div></div>
 <p class="pf-words" data-part="words" aria-live="polite">${wordsHtml(pod, now, leaf, e)}</p>
-<p class="pf-do"><button type="button" name="delete" disabled>${esc(deleteText(leaf))}</button><button type="button" name="type" class="pf-touch" aria-pressed="false" disabled>Type</button><button type="button" name="again" disabled hidden>Put it all back</button></p></div>
+<p class="pf-do"><button type="button" name="delete" disabled>${esc(deleteText(leaf))}</button><button type="button" name="type" class="pf-touch" aria-pressed="false" disabled>Type</button><button type="button" name="again" disabled hidden>Reset</button></p></div>
 <div class="pf-files" data-part="files">${filesHtml(now, e.after)}</div>`;
 }
 export { PODS };

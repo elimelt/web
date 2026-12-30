@@ -1,4 +1,4 @@
-// Three deletions on one time axis, with the kubelet's looks as lines.
+// Three deletions on one time axis, with the kubelet's relists as lines.
 
 import { ENDINGS, FROM, TO, spans } from "./model.ts";
 
@@ -19,5 +19,5 @@ export function render(): string {
   }).join("");
   const ticks = [0, 1000, 2000, 3000].map((t) => `<span style="left:${x(t)}">${t ? `${t / 1000} s` : "delete"}</span>`).join("");
   return `${rows}<div class="en-ticks">${ticks}</div>
-<p class="en-key"><span><b></b>the kubelet looks</span><span><i class="en-waiting"></i>waiting for a look</span><span><i class="en-work"></i>stopping or cleaning up</span><span><i class="en-grace"></i>waiting for the program</span></p>`;
+<p class="en-key"><span><b></b>relist</span><span><i class="en-waiting"></i>waiting for a relist</span><span><i class="en-work"></i>stopping or cleaning up</span><span><i class="en-grace"></i>grace period</span></p>`;
 }

@@ -13,7 +13,7 @@ export interface Op {
 
 export const OPS: Op[] = [
   { id: "clock_gettime", what: "Read the clock", calls: 0 },
-  { id: "getpid", what: "Ask for its own process ID", calls: 1 },
+  { id: "getpid", what: "Get its own process ID", calls: 1 },
   { id: "read_dev_zero_64B", what: "Read 64 bytes from /dev/zero", calls: 1 },
   { id: "open_read_close_image", what: "Open, read, close a 1 KiB file", calls: 3 },
   { id: "creat_close_unlink_volume", what: "Create and delete a file on a volume", calls: 3 },

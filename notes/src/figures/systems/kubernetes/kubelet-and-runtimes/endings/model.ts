@@ -1,4 +1,4 @@
-// Three recorded deletions on the kubelet's grid of looks. Times are ms after
+// Three recorded deletions on the kubelet's grid of relists. Times are ms after
 // the delete request; the looks are counted back from the logged one that saw
 // the sandbox dead. recorded.json comes from kubelet-and-runtimes-experiments/looks.py.
 
