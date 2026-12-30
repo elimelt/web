@@ -41,7 +41,7 @@ export function calendar(s: State): string {
     marks.push(age ? mark(cls, x + C / 2, y + C / 2) : `<circle class="now" cx="${x + C / 2}" cy="${y + C / 2}" r="3.6"/>`);
     if (age === s.stay) over.push(`<rect class="entry" x="${x + 0.75}" y="${y + 0.75}" width="${C - 1.5}" height="${C - 1.5}"/>`);
     if (age === o.last) over.push(`<rect class="last" x="${x}" y="${y}" width="${C}" height="${C}" rx="1.5"/>`);
-    hits.push(`<rect class="hit" data-age="${age}" x="${x}" y="${y}" width="${C}" height="${C}"><title>${words(age)}</title></rect>`);
+    hits.push(`<rect class="hit" data-age="${age}" x="${x}" y="${y}" width="${C}" height="${C}">${cls ? `<title>${words(age)}</title>` : ""}</rect>`);
   }
   const w = Math.floor((OLDEST - s.stay) / 7);
   const first = w < WEEKS / 2 ? `left:${pc(w, WEEKS)}` : `right:${pc(WEEKS - 1 - w, WEEKS)}`;
