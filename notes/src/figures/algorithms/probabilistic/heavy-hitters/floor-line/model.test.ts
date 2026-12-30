@@ -33,7 +33,7 @@ test("the numbers in the text", () => {
   assert.ok(states.sizes[FEWEST].at(-1)![0] < TOP);
   assert.match(listedHtml(states, 68), /width:11%.*11 listed/);
   assert.match(sayHtml(states, 64), /64 counters list 64 pages/);
-  assert.match(sayHtml(states, 67), /stands at 1,476, above the line/);
-  assert.match(sayHtml(states, 68), /list 11 pages.*stands at 1,453, below the line/);
+  assert.match(sayHtml(states, 67), /is at 1,476, above the line/);
+  assert.match(sayHtml(states, 68), /list 11 pages.*is at 1,453, below the line/);
   assert.equal(barsHtml(states, MOST).match(/<i/g)!.length, MOST);
 });

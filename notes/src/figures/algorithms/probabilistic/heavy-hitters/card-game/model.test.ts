@@ -50,9 +50,11 @@ test("the states the text names", () => {
   assert.deepEqual(left(HAND, TWINS), [0, 0, 0, 0]);
   assert.equal(play("ABCABCABDACD").places.join(), ",");
   assert.deepEqual(left("4332", "ABCABCABDACD"), [0, 0, 0, 0]);
-  assert.equal(play(OPENING).thrown.length, 1);
-  assert.match(sayHtml(HAND, OPENING), /A found both places taken/);
-  assert.match(sameHtml(TWINS), /3 throws, the table holds <b>A 2<\/b> and <b>D 2/);
+  assert.equal(play(OPENING).thrown.length, 4);
+  assert.deepEqual([...table(OPENING)], [["A", 1]]);
+  assert.match(sayHtml(HAND, OPENING), /A has a counter/);
+  assert.match(sayHtml(HAND, "BBCA"), /A, B and C are discarded/);
+  assert.match(sameHtml(TWINS), /3 decrement steps, holds <b>A 2<\/b> and <b>D 2/);
   assert.match(barsHtml(TWINS), /5, of which 3 taken over/);
   assert.match(barsHtml(""), /floor 0/);
   // The ninth card raises the last counter on the floor, which is a throw.

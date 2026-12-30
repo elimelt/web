@@ -15,8 +15,8 @@ define("heavy-three-places", (root) => {
     cards.innerHTML = cardsHtml(order, upto);
     part(root, "bars").innerHTML = barsHtml(order.slice(0, upto));
     part(root, "same").innerHTML = sameHtml(order.slice(0, upto));
-    part(root, "whose").textContent = mine ? "Your last game" : TWO_DS;
-    swap.textContent = mine ? "Show the two Ds last" : "Show my last game";
+    part(root, "whose").textContent = mine ? "Your order" : TWO_DS;
+    swap.textContent = mine ? "Show the order with both Ds last" : "Show your order";
     swap.hidden = !own;
   };
   const show = (next: string, to = next.length) => {
