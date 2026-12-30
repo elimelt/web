@@ -39,6 +39,6 @@ export function render(): string {
       { key: "good", points: plain.good, name: "preferred", at: [60, 28] },
     ],
     `After ${LAST} steps the preferred answers have changed by ${n(plain.good[end][0])} and the rejected ones by ${n(plain.bad[end][0])}.`,
-  )}${chart("New stories in which somebody is happy", 0, 100, [0, 50, 100], "%", [{ key: "happy", points: plain.happy, name: "", at: [0, 0] }], `The share goes from ${n(plain.happy[0][0])}% to ${n(plain.happy[end][0])}%, with a peak of ${n(Math.max(...plain.happy.map((p) => p[0])))}%.`)}</div>
-<p class="td-foot">Training steps, 16 pairs each. Openings that were not trained on; mean and range of ${["no", "one", "two", "three", "four", "five"][seeds]} runs.</p>`;
+  )}${chart("New stories with “happy” or “smil”", 0, 100, [0, 50, 100], "%", [{ key: "happy", points: plain.happy, name: "", at: [0, 0] }], `The share goes from ${n(plain.happy[0][0])}% to ${n(plain.happy[end][0])}%, with a peak of ${n(Math.max(...plain.happy.map((p) => p[0])))}%.`)}</div>
+<p class="td-foot">Training steps, 16 pairs each. Held-out openings; mean and range of ${["no", "one", "two", "three", "four", "five"][seeds]} runs.</p>`;
 }

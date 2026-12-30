@@ -6,24 +6,33 @@ tags:
 date: 2026-12-06
 updated: 2026-12-22
 status: evergreen
-description: "Which note answers which question about training a large model: how to divide a step among GPUs, where the GPU-hours go, what a slow or dead machine costs, and how to adapt a model without keeping a second copy."
+description: "Notes on training large models across many GPUs: ways to divide a training step, long runs and their failures, runtime architectures, and fine-tuning with adapters and preference data."
 authors:
   - elimelt
   - claude-opus-5-5
 ---
 
-Training a large model takes many GPUs that all wait for one another. These notes ask what to divide among them, what the waiting costs, and what it takes to change the model afterwards.
+These notes cover how one training step is divided among many GPUs, how much time communication and failures take, and how a trained model is fine-tuned.
 
-**How can one training step be divided?** Start with [[ml/training-systems/parallelism|Parallelism in Large-Model Training]]. It names five things to cut and compares what each cut sends with how long a GPU waits for it.
+## Dividing a training step
 
-**I've chosen a cut. How does it work inside?** [[ml/training-systems/distributed/index|Distributed Training, One Cut at a Time]] has a note for each, sorted by what goes wrong.
+- [[ml/training-systems/parallelism|Parallelism in large-model training]]: five ways to divide a step, compared by the bytes sent and the time GPUs wait. Start here.
+- [[ml/training-systems/distributed/index|Distributed training]]: seven notes on the memory of a step, each kind of parallelism, and combining them.
 
-**Where do the GPU-hours of a long run go?** [[ml/training-systems/distributed-training|Distributed Training of Large Language Models]] accounts for Llama 3.1 405B's 31 million. You can work out how often to save a checkpoint and how long a run of your own would take.
+## Long runs and failures
 
-**What if one machine is slow, or dies?** That depends on where the weights are kept. [[ml/training-systems/distributed-ml-runtimes|Distributed Machine Learning Runtime Architecture]] compares the designs, and shows when a late gradient is better than waiting.
+- [[ml/training-systems/distributed-training|Distributed training of large language models]]: how the 31 million GPU-hours of Llama 3.1 405B were spent, AllReduce, slow GPUs, checkpoint intervals, and estimating a run's length.
+- [[ml/training-systems/distributed-ml-runtimes|Distributed machine learning runtime architecture]]: parameter servers and their alternatives, synchronous and asynchronous updates, late gradients, and recovery from a machine failure.
 
-**How do I teach a trained model something new without storing a second one?** With an adapter that can be switched off. [[ml/training-systems/peft-and-preference-optimization|PEFT and Preference Optimization]] counts the memory that saves, and shows what DPO's training loss hides. It needs none of the notes above.
+## Fine-tuning
 
-Three notes elsewhere help. [[ml/gpu-programming/gpu-interconnects|GPU Interconnects]] explains what the messages cost, [[ml/serving-systems/performance-modeling|Performance Modeling]] how to find the least time a computation can take, and [[ml/serving-systems/attention-kernels|Attention Kernels]] why attention can be computed in pieces, which splitting a sequence relies on. Running the finished model is the subject of [[ml/serving-systems/index|Serving Systems]].
+- [[ml/training-systems/peft-and-preference-optimization|PEFT and preference optimization]]: LoRA, QLoRA and DPO, their memory use, and how DPO can make preferred answers less likely.
 
-The experiments ran on CPUs, with small models and at most six processes. What is said about GPUs is calculated or comes from the sources cited.
+## Related notes
+
+- [[ml/gpu-programming/gpu-interconnects|GPU interconnects]]: the cost of the messages that GPUs exchange.
+- [[ml/serving-systems/performance-modeling|Performance modeling]]: lower bounds on the time of a computation.
+- [[ml/serving-systems/attention-kernels|Attention kernels]]: computing attention in pieces, as when a sequence is split over GPUs.
+- [[ml/serving-systems/index|Serving systems]]: running the trained model.
+
+The experiments ran on CPUs, with small models and at most six processes. Statements about GPUs are calculated or come from the sources cited.

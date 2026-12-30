@@ -20,6 +20,6 @@ export function render(): string {
 ${rows.map(line).join("\n")}
 <div class="tr-lines"><div><u style="left:${x(head.mean)}"></u><u class="tr-full" style="left:${x(full.mean)}"></u></div></div>
 </div>
-<p class="tr-key"><span><i class="tr-dot tr-lora"></i> LoRA trained at this rank</span> <span><i class="tr-dot tr-cut"></i> full fine-tune, cut to this rank</span></p>
+<p class="tr-key"><span><i class="tr-dot tr-lora"></i> LoRA trained at this rank</span> <span><i class="tr-dot tr-cut"></i> full fine-tune, truncated (cut) to this rank</span></p>
 <p class="tr-key">Accuracy in %, mean and range of five seeds. A small image classifier, not a language model.</p>`;
 }
