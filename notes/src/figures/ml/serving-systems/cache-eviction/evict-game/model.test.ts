@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import data from "./data.json" with { type: "json" };
 import { BEST, REQUESTS, ROOM, board, by, ideal, longestSilent, reused, total } from "./model.ts";
-import { LRU, render } from "./render.ts";
+import { LRU, render, rowsHtml, statusHtml } from "./render.ts";
 
 /** Plays every possible game. */
 function everyGame(drops: string[] = []): number[] {
@@ -35,8 +35,14 @@ test("memory is never overfull after a drop, and a hit needs an unbroken stay", 
 
 test("a drop that isn't on offer changes nothing", () => assert.deepEqual(board(["nobody"]), board([])));
 
-test("the first board offers a choice", () => {
-  assert.ok(board([]).choices.length > 1);
-  assert.match(render(), /Drop one/);
-  assert.match(render(), /11 more prompts to come/);
+test("the figure starts on the finished LRU replay", () => {
+  assert.match(render(), /LRU: 2k of 25k tokens reused.*The optimal choice reuses 8k/);
+  assert.ok(!render().includes("more prompts to come"));
+});
+
+test("the first board of your own offers a choice", () => {
+  const b = board([]);
+  assert.ok(b.choices.length > 1);
+  assert.match(statusHtml(b, "own"), /Choose one to evict/);
+  assert.match(rowsHtml(b), /11 more prompts to come/);
 });

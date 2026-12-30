@@ -1,4 +1,4 @@
-// Markup for the game: a row per conversation and a column per request. A box
+// Markup for the replay: a row per conversation and a column per request. A box
 // is a prompt, with its size in thousand tokens. The band after it lasts for as
 // long as the conversation is held, and is as thick as the conversation is long.
 
@@ -12,11 +12,15 @@ const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).pad
 const spoken = (s: number): string => (s < 60 ? `${s} seconds` : `${Math.floor(s / 60)} minutes ${s % 60} seconds`);
 const col = (k: number): string => `${k + 2}`; // column 1 holds the names
 
-export function statusHtml(b: Board): string {
+export const NAME = { silent: "LRU", best: "Optimal", own: "Your evictions" };
+export type By = keyof typeof NAME;
+
+export function statusHtml(b: Board, who: By): string {
   const r = REQUESTS[b.now];
   const mine = reused(b);
-  if (!b.over) return `<b>${r.who}</b> sends ${r.size}k tokens. That makes ${total(b)}k, and ${ROOM}k fit. <b>Drop one.</b> Reused so far: ${mine}k.`;
-  return `${mine}k of ${SENT}k reused. Always dropping the longest silent reuses ${LRU}k, and the best possible is ${BEST}k.`;
+  if (!b.over) return `<b>${r.who}</b> sends ${r.size}k tokens. That makes ${total(b)}k, and ${ROOM}k fit. <b>Choose one to evict.</b> Reused so far: ${mine}k.`;
+  const others = { silent: `The optimal choice reuses ${BEST}k.`, best: `LRU reuses ${LRU}k.`, own: `LRU reuses ${LRU}k, and the optimal choice ${BEST}k.` };
+  return `<b>${NAME[who]}: ${mine}k of ${SENT}k tokens reused.</b> ${others[who]}`;
 }
 
 /** A conversation's length at the end of a stay. */
@@ -34,7 +38,7 @@ export function rowsHtml(b: Board): string {
     const held = b.held.get(who);
     const can = b.choices.includes(who);
     const silence = held && !b.over ? now - REQUESTS[held.last].at : 0;
-    const label = can ? `Drop ${who}: ${held!.size} thousand tokens, ${held!.uses === 1 ? "one prompt" : `${held!.uses} prompts`}, silent for ${spoken(silence)}` : "";
+    const label = can ? `Evict ${who}: ${held!.size} thousand tokens, ${held!.uses === 1 ? "one prompt" : `${held!.uses} prompts`}, silent for ${spoken(silence)}` : "";
     const name = can
       ? `<button type="button" class="eg-name" data-drop="${who}" aria-label="${label}"><b>${who}</b><small>${held!.size}k</small><small>${clock(silence)}</small><i>×</i></button>`
       : `<span class="eg-name"><b>${who}</b>${!b.over && held ? "<small>now</small>" : ""}</span>`;
@@ -53,9 +57,9 @@ export function rowsHtml(b: Board): string {
 }
 
 export function render(): string {
-  const b = board([]);
-  return `<p class="eg-status" data-part="status" aria-live="polite">${statusHtml(b)}</p>
+  const b = board(by(longestSilent));
+  return `<p class="eg-status" data-part="status" aria-live="polite">${statusHtml(b, "silent")}</p>
 <p class="eg-head" aria-hidden="true"><span>size, silent for</span><span>prompts in order, in thousand tokens</span></p>
 <div class="eg-board" data-part="rows" style="--n:${N}">${rowsHtml(b)}</div>
-<p class="eg-foot"><span class="eg-key"><i class="eg-computed"></i> computed <i class="eg-reused"></i> reused <i class="eg-held"></i> in memory, thicker for more tokens <i class="eg-x">×</i> dropped</span><button type="button" name="again" hidden>Start over</button></p>`;
+<p class="eg-foot"><span class="eg-key"><i class="eg-computed"></i> computed <i class="eg-reused"></i> reused <i class="eg-held"></i> in memory, thicker for more tokens <i class="eg-x">×</i> evicted</span><button type="button" name="again" hidden>Choose the evictions</button></p>`;
 }
