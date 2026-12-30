@@ -5,6 +5,7 @@ has to be trained again.
 
   python cover.py table       # 3,000 unseen dates per seed -> cover.json
   python cover.py subsets     # every way to cover 1, 2 or 3 letters -> subsets.json
+  python cover.py controls    # is the table's comparison fair? -> controls.json
   python cover.py examples    # the single dates quoted in the note -> examples.json,
                               # which the page's own model is tested against
 
@@ -183,6 +184,77 @@ def subsets(s="8. Dezember 2026", most=3):
     json.dump(dict(source=s, output=want, covers=res), open(os.path.join(HERE, "subsets.json"), "w"), indent=1)
 
 
+def controls(n=3000):
+    """The month again, with the comparison kept inside its name, where other letters
+    can stand in; what the marks behind a day are worth; and the wrong days."""
+    import datetime as dt
+
+    res = {}
+    for seed in (0, 1, 2):
+        p, cfg, vocab = load(os.path.join(HERE, WEIGHTS[seed]))
+        index = {c: i for i, c in enumerate(vocab)}
+        _, test = X.split_dates()
+        pairs = X.make_pairs(test, X.cldr_locales(), np.random.default_rng(7), n)
+        rng = np.random.default_rng(5)
+        hits, wrong = {}, []
+
+        def add(name, ok, keep):
+            hits.setdefault(name, []).extend(np.asarray(ok)[keep].tolist())
+
+        for i in range(0, len(pairs), 250):
+            chunk = pairs[i : i + 250]
+            src, _, dout = X.encode_batch(chunk, index)
+            spans = [X.field_spans(s, dt.date.fromisoformat(iso), loc, f) for s, iso, loc, f in chunk]
+            none = np.zeros(src.shape, bool)
+            base, _, maps = write(p, cfg, vocab, src)
+            for (s, iso, *_), o in zip(chunk, base):
+                got = text(vocab, o)
+                if got[8:10] != iso[8:10]:
+                    wrong.append([s, iso, got])
+
+            rank = maps[:, 1, :, 5:7].mean((1, 2))
+            masks = {k: none.copy() for k in ("most", "random", "least", "name", "name and neighbours", "marks", "day")}
+            size = []
+            for r, ((s, *_), sp) in enumerate(zip(chunk, spans)):
+                name = [j for j in sp["month"] if s[j].isalpha()]
+                size.append(len(name))
+                name.sort(key=lambda j: -rank[r, j])
+                masks["most"][r, name[:3]] = True
+                masks["least"][r, name[-3:]] = True
+                masks["random"][r, rng.choice(name, 3, replace=False)] = True
+                masks["name"][r, sp["month"]] = True
+                a, b = sp["month"][0] - 1, sp["month"][-1] + 1
+                masks["name and neighbours"][r, [j for j in range(a, b + 1) if 0 <= j < len(s)]] = True
+                masks["day"][r, sp["day"]] = True
+                j = sp["day"][-1] + 1
+                while j < len(s) and not s[j].isalnum():
+                    masks["marks"][r, j] = True
+                    j += 1
+            size = np.array(size)
+            for k in ("most", "random", "least", "name", "name and neighbours"):
+                out = write(p, cfg, vocab, src, cross=masks[k])[0]
+                ok = np.all(out[:, 5:7] == dout[:, 5:7], axis=1)
+                add(f"month right, {k}, all names", ok, size > 0)
+                add(f"month right, {k}, names of 6 or more letters", ok, size >= 6)
+            out = write(p, cfg, vocab, src, both=masks["name"])[0]
+            add("month right, name from the encoder too, names of 6 or more letters", np.all(out[:, 5:7] == dout[:, 5:7], axis=1), size >= 6)
+            add("month right, nothing, names of 6 or more letters", np.all(base[:, 5:7] == dout[:, 5:7], axis=1), size >= 6)
+            one = np.array([len(sp["day"]) == 1 for sp in spans])
+            two = np.array([len(sp["day"]) == 2 and iso[8] != "0" for sp, (_, iso, *_) in zip(spans, chunk)])
+            for k in ("marks", "day"):
+                zero = write(p, cfg, vocab, src, cross=masks[k])[0][:, 8] == index["0"]
+                add(f"one-digit day starts with 0, {k} covered", zero, one)
+                add(f"two-digit day starts with 0, {k} covered", zero, two)
+        kinds = {"digit lost": 0, "digits swapped": 0, "other": 0}
+        for s, iso, got in wrong:
+            a, b = iso[8:10], got[8:10]
+            lost = a[0] != "0" and b[0] == "0" and b[1] in a
+            kinds["digit lost" if lost else "digits swapped" if b == a[::-1] else "other"] += 1
+        res[f"seed {seed}"] = dict(share={k: [round(100 * float(np.mean(v)), 2), len(v)] for k, v in hits.items()}, wrong_days=kinds, wrong=wrong)
+        print(seed, json.dumps(res[f"seed {seed}"], indent=1, ensure_ascii=False), flush=True)
+    json.dump(res, open(os.path.join(HERE, "controls.json"), "w"), indent=1, ensure_ascii=False)
+
+
 EXAMPLES = [
     ("8. Dezember 2026", ()), ("8. Dezember 2026", range(3, 11)), ("8. Dezember 2026", range(12, 16)),
     ("8. Dezember 2026", [0]), ("8. Dezember 2026", [0, 2]), ("8. Dezember 2026", [12]), ("8. Dezember 2026", [14]),
@@ -203,4 +275,4 @@ def examples():
 
 
 if __name__ == "__main__":
-    {"table": table, "examples": examples, "subsets": subsets}[sys.argv[1]]()
+    {"table": table, "examples": examples, "subsets": subsets, "controls": controls}[sys.argv[1]]()

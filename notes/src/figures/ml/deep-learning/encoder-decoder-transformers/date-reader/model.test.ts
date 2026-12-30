@@ -46,11 +46,38 @@ test("the text's claims about single dates", () => {
   assert.equal(writes(OPENING), "2026-12-08");
   assert.equal(writes(OPENING, [12]), "2026-12-08");
   assert.equal(writes(OPENING, [14]), "2006-12-08");
+  assert.equal(writes(OPENING, [13]), "2026-12-08");
+  assert.equal(writes(OPENING, [2]), "2026-12-08");
+  assert.equal(writes(OPENING, [0]), "2026-12-02");
+  assert.equal(writes(OPENING, [0, 2]), "2026-12-20");
+  assert.equal(writes(OPENING, [3, 4, 5, 6, 7]), "2026-12-08");
   assert.equal(writes(OPENING, month), "2026-04-08");
   assert.equal(writes("31 Feb 2026"), "2026-02-31");
   assert.equal(writes("December 2026 8"), "2068-12-20");
   assert.equal(writes("July 13, 2017"), "2017-07-13");
   assert.equal(writes("Thursday, July 13, 2017"), "2017-07-31");
+});
+
+test("the shares and the table in the text are the recorded ones", () => {
+  const note = readFileSync(new URL("../encoder-decoder-transformers.mdx", dir), "utf8");
+  const { weights } = read(model, OPENING);
+  assert.deepEqual([12, 13, 14].map((j) => Math.round(100 * weights[0][j])), [19, 30, 45]);
+  assert.deepEqual([0, 2, 13].map((j) => Math.round(100 * weights[8][j])), [33, 31, 22]);
+  type Seed = { share: Record<string, [number, number]>; wrong_days: Record<string, number> };
+  const seeds = Object.values(json("controls.json")) as Seed[];
+  const row = (label: string, key: string, digits: number) => {
+    const mean = seeds.reduce((s, x) => s + x.share[`month right, ${key}, names of 6 or more letters`][0], 0) / 3;
+    assert.ok(note.includes(`| ${label} | ${mean.toFixed(digits)}% |`), `${label}: ${mean}`);
+  };
+  row("Nothing", "nothing", 1);
+  row("The three letters of the name that it looks at least", "least", 0);
+  row("Three letters of the name at random", "random", 0);
+  row("The three letters that it looks at most", "most", 0);
+  row("The whole name", "name", 0);
+  row("The whole name, hidden from the encoder too", "name from the encoder too", 0);
+  const days = (k: string) => seeds.map((s) => s.wrong_days[k]);
+  assert.deepEqual([days("digit lost"), days("digits swapped"), days("other")], [[21, 0, 0], [0, 4, 9], [2, 5, 1]]);
+  assert.ok(note.includes("in 42 of 9,000 tests. One of them dropped a digit 21 times") && note.includes("swapped the digits 13 times"));
 });
 
 test("two letters never change the month, and three do in two ways", () => {

@@ -34,11 +34,13 @@ const name = (c: string) => (c === " " ? "space" : c);
 
 export function sourceHtml(view: View, at: number, focus: number, live: boolean): string {
   const row = view.weights[at] ?? [];
+  // One per cent sign says what the numbers are; long dates have no room for it.
+  const unit = view.src.length > 20 ? -1 : row.indexOf(Math.max(...row));
   return view.src
     .map((c, j) => {
       const covered = view.covered.includes(j);
       const share = Math.round(100 * (row[j] ?? 0));
-      return `<button type="button" class="dr-src" value="${j}" aria-pressed="${covered}" aria-label="${esc(name(c))}${covered ? ", covered" : ""}" tabindex="${j === focus ? 0 : -1}"${live ? "" : " disabled"}><i>${share >= 5 ? share : ""}</i>${c === " " ? '<b class="dr-space"></b>' : `<b>${esc(c)}</b>`}</button>`;
+      return `<button type="button" class="dr-src" value="${j}" aria-pressed="${covered}" aria-label="${esc(name(c))}${covered ? ", covered" : ""}" tabindex="${j === focus ? 0 : -1}"${live ? "" : " disabled"}><i>${share >= 5 ? `${share}${j === unit ? "%" : ""}` : ""}</i>${c === " " ? '<b class="dr-space"></b>' : `<b>${esc(c)}</b>`}</button>`;
     })
     .join("");
 }
@@ -91,5 +93,5 @@ export function render(): string {
 <div class="dr-row dr-target" data-part="target" role="group" aria-label="Letters written. Press one to see where it looks.">${outputHtml(view, 0, false)}</div>
 </div>
 <p class="dr-readout" data-part="readout" aria-live="polite">${readout(view, 0)}</p>
-<div class="dr-foot"><span>Tap below to see where a letter looks. Tap or drag above to cover letters.</span><label>Date <input name="text" value="${esc(OPENING)}" maxlength="${MAX}" size="28" spellcheck="false" autocomplete="off" disabled></label></div>`;
+<div class="dr-foot"><span>Tap a letter of the answer to see where it looked. Tap letters of the date, or drag across them, to cover them.</span><label>Another date <input name="text" value="${esc(OPENING)}" maxlength="${MAX}" size="28" spellcheck="false" autocomplete="off" disabled></label></div>`;
 }

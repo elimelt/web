@@ -116,7 +116,7 @@ define("date-reader", (root) => {
       enable(root);
       draw();
     },
-    () => (part(root, "readout").textContent = "The model did not load, so this shows one recorded answer."),
+    () => part(root, "readout").append(" The model did not load, so the figure shows this one answer only."),
   );
 
   return {

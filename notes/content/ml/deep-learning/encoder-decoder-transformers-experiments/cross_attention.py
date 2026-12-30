@@ -7,8 +7,8 @@ def softmax(x):
 
 
 def attend(writing, reading, Wq, Wk, Wv):
-    # writing: (11, d), one row per letter of the answer
-    # reading: (16, d), one row per letter of the source
+    # writing: (11, d), ten letters and the end mark
+    # reading: (16, d), the letters of the source
     q = writing @ Wq
     k = reading @ Wk
     v = reading @ Wv

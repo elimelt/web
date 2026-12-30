@@ -19,8 +19,8 @@ class Attention(nn.Module):
         v = self.split(self.wv(reading))
         scores = q @ k.transpose(-1, -2) / q.shape[-1] ** 0.5
         if causal:
-            later = torch.ones_like(scores).triu(1).bool()
-            scores = scores.masked_fill(later, -torch.inf)
+            hide = torch.ones_like(scores).triu(1) > 0
+            scores = scores.masked_fill(hide, -torch.inf)
         y = scores.softmax(-1) @ v
         return self.wo(rearrange(y, "b h n d -> b n (h d)"))
 
