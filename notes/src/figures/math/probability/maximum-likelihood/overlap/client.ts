@@ -25,6 +25,7 @@ define("pb-ml-overlap", (root) => {
     peak.style.left = `${v.peak}%`;
     peak.style.top = `${v.peakTop}%`;
     peak.toggleAttribute("data-edge", v.best === "none");
+    peak.toggleAttribute("data-start", v.peak < 5);
     text("peak", v.peakText);
     text("bothText", input.value);
     text("found", v.found);

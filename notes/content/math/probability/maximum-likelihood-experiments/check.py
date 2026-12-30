@@ -73,10 +73,11 @@ print(f"large-sample standard error sqrt(n1 n2 (n1-m)(n2-m)/m^3) = {approx:.2f}"
 
 SPANS = {m: span(10, 12, m) for m in range(0, 11)}
 cover = []
-for n in range(16, 201):
+for n in range(12, 4001):
     hit = sum(likelihood(n, 10, 12, m) for m, (lo, hi) in SPANS.items() if m >= 22 - n and lo <= n and (hi is None or n <= hi))
     cover.append((float(hit), n))
-print(f"the 1/7 range holds the true total with probability {min(cover)[0]:.3f} (at {min(cover)[1]}) to {max(cover)[0]:.3f}; mean over totals 16..200 {np.mean([c for c, _ in cover]):.3f}")
+print(f"the 1/7 range holds the true total with probability {min(cover)[0]:.3f} (at {min(cover)[1]}) or more, for every total from 12 to 4,000")
+print("above 4,000 at least one shared bug has probability below 120/N < 0.03, and with none the range is 73 up")
 print(f"e^(1.96^2/2) = {DROP:.2f}")
 
 # ------------------------------------------------- estimates and information
@@ -112,11 +113,6 @@ for n in (10, 25, 100):
     r = 1 / draws
     inside = np.exp(n * (np.log(r) + 1 - r)) * 7 >= 1
     print(f"n={n}: mean {n / (n - 1):.4f} (simulated {draws.mean():.4f}), sd {n / ((n - 1) * sqrt(n - 2)):.4f} (simulated {draws.std():.4f}), rule 1/sqrt(n) {1 / sqrt(n):.4f}, in the 1/7 range {inside.mean():.4f} +- {sqrt(inside.mean() * (1 - inside.mean()) / 400_000):.4f}")
-
-title("Median is the maximum likelihood centre for density exp(-|x-c|/b)/2b")
-sample = [1, 2, 4, 9, 30]
-grid = np.linspace(0, 31, 3101)
-print("sample", sample, "best centre", round(grid[np.argmin([sum(abs(s - c) for s in sample) for c in grid])], 2))
 
 title("Average log-likelihood = -entropy - relative entropy")
 q = np.array([0.5, 0.3, 0.2])
@@ -200,3 +196,50 @@ only2 = rng.binomial(500 - n1[0], 0.8), rng.binomial(500 - n1[1], 0.1)
 N1, N2, B = sum(n1), sum(b1) + sum(only2), sum(b1)
 est = N1 * N2 // B
 print(f"1,000 bugs: median {np.median(est):.0f}, middle 90% {np.percentile(est, 5):.0f} to {np.percentile(est, 95):.0f}")
+
+title("Two lists: Chapman's (n1+1)(n2+1)/(m+1) - 1")
+print(f"for 10, 12, 6: {float(F(11 * 13, 7) - 1):.1f}; for 10, 12, 0: {11 * 13 - 1}")
+for n in (16, 20, 22, 23, 30, 40, 100):
+    mean = sum(likelihood(n, 10, 12, m) * (F(11 * 13, m + 1) - 1) for m in range(max(0, 22 - n), 11))
+    none = likelihood(n + 1, 11, 13, 0)
+    assert mean == (n + 1) * (1 - none) - 1 and (none == 0) == (n <= 22)
+    print(f"total {n}: exact mean {float(mean):.3f}")
+
+title("Serial numbers: only one function of the largest is unbiased for every N")
+for k in (1, 3, 6):
+    g = {}
+    for N in range(k, 40):
+        known = sum(g[m] * comb(m - 1, k - 1) for m in range(k, N))
+        g[N] = (F(N) * comb(N, k) - known) / comb(N - 1, k - 1)
+        assert g[N] == F(N * (k + 1), k) - 1
+print("solved one N at a time for k = 1, 3, 6 up to 39: always M + M/k - 1")
+for k in (1, 3, 5, 10, 100):
+    print(f"k={k}: standard deviation / (N/k) for large N {sqrt(k / (k + 2)):.2f}")
+
+title("Mixture of N(0,1) and N(c,s^2), half each; data from N(0,1)")
+sample = rng.normal(size=200)
+c = sample[0]
+for power in (0, 1, 10, 100, 1000):
+    # log density of the narrow half; at the point c itself it is ln(1/s) - ln(2 pi)/2
+    wide = -(sample**2) / 2
+    with np.errstate(over="ignore"):
+        narrow = power * log(10) - 0.5 * np.where(sample == c, 0.0, ((sample - c) / 10.0 ** -min(power, 150)) ** 2)
+    rel = np.logaddexp(wide, narrow) - log(2) - wide
+    print(f"s = 1e-{power}: log-likelihood against the truth {rel.sum():.1f}")
+
+title("Three reviewers, 100 bugs, half found 80% of the time and half 10%, by all")
+n = np.zeros((3, RUNS), int)
+seen = np.zeros(RUNS, int)
+for chance in (0.8, 0.1):
+    hits = rng.random((3, RUNS, 50)) < chance
+    n += hits.sum(2)
+    seen += hits.any(0).sum(1)
+best = np.empty(RUNS)
+for i in range(RUNS):
+    # three independent lists of these lengths: L(N)/L(N-1) = prod(N - n_i) / (N^2 (N - seen))
+    a, b, c_ = (int(v) for v in n[:, i])
+    total = f = int(seen[i])
+    while (total + 1 - a) * (total + 1 - b) * (total + 1 - c_) >= (total + 1) ** 2 * (total + 1 - f):
+        total += 1
+    best[i] = total
+print(f"found by any {seen.mean():.1f}; median estimate {np.median(best):.0f}, middle 90% {np.percentile(best, 5):.0f} to {np.percentile(best, 95):.0f}; at least 100 in {(best >= 100).sum()} of {RUNS}")

@@ -18,7 +18,7 @@ test("the hill is the likelihood of exponential times", () => {
   for (const r of [0.5, 0.9, 1.4]) assert.ok(Math.abs(at(r * rate) / at(rate) - hill(r, n)) < 1e-12);
 });
 
-test("the cliff is the likelihood of serial numbers out of a large total", () => {
+test("the cliff is the likelihood of order numbers out of a large total", () => {
   // C(m, k) / C(rm, k) for m far above k
   const m = 1e7;
   const k = 5;
