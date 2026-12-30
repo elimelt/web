@@ -5,7 +5,7 @@ export const CURVATURES = [1, 100];
 export const GOAL = 1e-6;
 
 export interface State { size: number; keep: number }
-export const OPENING: State = { size: 0.02, keep: 0.4 };
+export const OPENING: State = { size: 0.033, keep: 0.67 };
 /** The best single step to repeat without a memory. */
 export const PLAIN: State = { size: 2 / 101, keep: 0 };
 

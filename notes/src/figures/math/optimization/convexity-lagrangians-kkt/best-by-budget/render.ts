@@ -33,7 +33,7 @@ export function moving(of: Kind, price: number): string {
   const best = curve.best(1);
   const gap = y(best) - y(top) > 5;
   const dots = curve.touches(price).filter((b) => b <= wide).map((b) => `<circle class="bb-touch" cx="${x(b)}" cy="${y(at(b))}" r="4"/>`);
-  return `${gap ? `<path class="bb-gap" d="M${x(1)} ${y(top)}V${y(best)}"/>` : ""}<path class="bb-line" d="M${x(from)} ${y(at(from))}L${x(to)} ${y(at(to))}"/>${dots.join("")}<circle class="bb-read" cx="${x(1)}" cy="${y(top)}" r="4.5"/><text class="bb-top" x="${x(1) - 9}" y="${y(top) - 9}" text-anchor="end">ceiling ${top.toFixed(digits)}</text>${of === "jobs" ? `<text class="bb-text" x="${x(1) + 7}" y="${(y(top) + y(best)) / 2 + 9}">${(top - best).toFixed(digits)}</text>` : ""}`;
+  return `${gap ? `<path class="bb-gap" d="M${x(1)} ${y(top)}V${y(best)}"/>` : ""}<path class="bb-line" d="M${x(from)} ${y(at(from))}L${x(to)} ${y(at(to))}"/>${dots.join("")}<circle class="bb-read" cx="${x(1)}" cy="${y(top)}" r="4.5"/><text class="bb-top" x="${x(1) - 9}" y="${y(top) - 9}" text-anchor="end">bound ${top.toFixed(digits)}</text>${of === "jobs" ? `<text class="bb-text" x="${x(1) + 7}" y="${(y(top) + y(best)) / 2 + 9}">${(top - best).toFixed(digits)}</text>` : ""}`;
 }
 
 const units = (n: number): string => `${n.toFixed(2)} ${Math.abs(n - 1) < 0.005 ? "unit" : "units"}`;
@@ -42,11 +42,11 @@ export function reading(of: Kind, price: number): string {
   const { ceiling, best, touches } = CURVES[of];
   const { digits } = PLOTS[of];
   const above = ceiling(price) - best(1);
-  const over = above < 0.0005 ? "exactly the best that one unit can do" : `${above.toFixed(digits)} above the best`;
-  if (of === "power") return `At this price the channels buy ${units(touches(price)[0])}, and the line touches the curve there. Over our one unit it is ${ceiling(price).toFixed(digits)} high, ${over}.`;
+  const over = above < 0.0005 ? "equal to the best" : `${above.toFixed(digits)} above the best`;
+  if (of === "power") return `At this price the Lagrangian is largest with ${units(touches(price)[0])} of power, and the line touches the curve at that budget. At a budget of 1 the bound is ${ceiling(price).toFixed(digits)}, ${over}.`;
   const jobs = touches(price).map((b) => ["no job", "one job", "both jobs"][Math.round(b / 0.6)]);
-  const rests = jobs.length > 1 ? "whether a job runs or not makes no difference, and the line touches all three corners" : `the best score comes from running ${jobs[0]}, and the line touches that corner`;
-  return `At this price ${rests}. Over our one machine it is ${ceiling(price).toFixed(digits)} high, ${over}.`;
+  const rests = jobs.length > 1 ? "the Lagrangian is the same with no job, one or both, and the line touches all three corners" : `the Lagrangian is largest with ${jobs[0]}, and the line touches that corner`;
+  return `At this price ${rests}. At a machine size of 1 the bound is ${ceiling(price).toFixed(digits)}, ${over}.`;
 }
 
 export const LABEL: Record<Kind, string> = { power: "Price of a unit of power", jobs: "Price of the whole machine" };
