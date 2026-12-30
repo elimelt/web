@@ -33,10 +33,10 @@ test("what the text says of the first state: one number is left in 22 words", ()
   let left = 0;
   v.rounded.forEach((q, i) => (left += q !== 0 && !LOUD.includes(Math.floor(i / layer.N)) ? 1 : 0));
   assert.equal(left, 1);
-  assert.equal(readout(v).replace(/<[^>]+>/g, ""), "1 scale, 8 bits a number. The 22 quiet words are 99% wrong on average, “the” 41% and the comma 30%.");
+  assert.equal(readout(v).replace(/<[^>]+>/g, ""), "1 scale, 8 bits a number. The 22 other words are 99% wrong on average, “the” 41% and the comma 30%.");
 });
 
-test("the fewest scales that bring every word under 10%", () => {
+test("the fewest scales that bring every word under 10%, in INT8 with every number in the grid", () => {
   let best = Infinity;
   let at = "";
   for (const words of WORDS)
@@ -45,4 +45,10 @@ test("the fewest scales that bring every word under 10%", () => {
       if (Math.max(...v.error) < 0.1 && v.scales < best) [best, at] = [v.scales, `${words} ${channels}`];
     }
   assert.deepEqual([best, at], [512, "24 4"]);
+});
+
+test("what is said of the eight largest: all are at the two words", () => {
+  const eight = view(layer, { ...START, out: 8 }).taken;
+  assert.ok(eight.every((i) => LOUD.includes(Math.floor(i / layer.N))));
+  assert.deepEqual(eight.map((i) => Math.round(Math.abs(layer.X[i]))), [7784, 2164, 169, 162, 58, 43, 35, 32]);
 });

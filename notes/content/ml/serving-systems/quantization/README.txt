@@ -21,5 +21,7 @@ Text: 210 posts, 41 for calibration and 169 for evaluation; 256 windows of 128 e
 bootstraps over windows. Calibrated methods use three sets of 64 windows. GPTQ: 1% damping, blocks of 128, no `--act-order`. AWQ: 21
 values of the exponent, groups of 128 with a zero point.
 
-Whole-model runs: 13 November 2026, Python 3.13.18, numpy 2.5.3, 4 cores of an Intel Xeon at 2.1 GHz. `shared_scales.py`: 29
+Whole-model runs: 13 November 2026, Python 3.13.18, numpy 2.5.3, 4 cores of an Intel Xeon at 2.1 GHz. `run.py blocks` (INT3 in blocks of 16):
+30 December 2026, numpy 2.5.5; its other run, INT4 in blocks of 128, repeats November's result to the last digit. The tokenizer is
+`gs://t5-data/vocabs/cc_all.32000/sentencepiece.model`. `shared_scales.py`: 29
 December 2026, the same Python, numpy 2.5.5. No timing and no GPU in either.

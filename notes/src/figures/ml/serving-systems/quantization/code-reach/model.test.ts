@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { loadLayer, nearestE4M3 } from "../shared-scale/model.ts";
-import { CODES, histogram, lost, reach } from "./model.ts";
+import { BINS, render } from "./render.ts";
+import { CODES, FROM, TO, histogram, lost, reach } from "./model.ts";
 
 const dir = new URL("../../../../../../content/ml/serving-systems/quantization/", import.meta.url);
 const json = (name: string) => JSON.parse(readFileSync(new URL(name, dir), "utf8"));
@@ -26,6 +27,17 @@ test("the share that rounds to zero agrees with numpy", () => {
 
 test("the histogram counts every number of at least 0.001", () => {
   const n = X.filter((v) => Math.abs(v) >= 0.001).length;
-  assert.equal(histogram(X, 72).reduce((a, b) => a + b, 0), n);
+  assert.equal(histogram(X, BINS).reduce((a, b) => a + b, 0), n);
   assert.ok(n / X.length > 0.99, `${n / X.length}`);
+});
+
+test("a bar stands over the numbers it counts", () => {
+  const svg = render(X).match(/cr-hist.*?<\/svg>/s)![0];
+  const bars = [...svg.matchAll(/<rect x="([\d.]+)" width="([\d.]+)" y="([\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+  const [left, width] = bars.find((b) => b[2] === 0)!;
+  const from = FROM * (TO / FROM) ** ((left - 1) / 1000);
+  const to = FROM * (TO / FROM) ** ((left + width + 1) / 1000);
+  const under = X.filter((v) => Math.abs(v) >= from * 0.9999 && Math.abs(v) < to * 0.9999).length;
+  const most = Math.max(...histogram(X, BINS));
+  assert.ok(Math.abs(under - most) < most * 0.02, `${under} numbers under a bar for ${most}`);
 });
