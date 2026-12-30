@@ -20,7 +20,7 @@ export const LIE = market("123 123 213", "312 132 123");
 /** The company that student s has in m. */
 export const companyOf = (m: number[], s: number): number => m.indexOf(s);
 
-/** Pairs who would rather have each other than the partners they have. */
+/** The blocking pairs: they prefer each other to the partners they have. */
 export function unhappy({ companies, students }: Market, m: number[]): Pair[] {
   const out: Pair[] = [];
   companies.forEach((list, c) => {

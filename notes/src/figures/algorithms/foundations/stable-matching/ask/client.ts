@@ -1,14 +1,16 @@
-// The reader decides which waiting company asks next.
+// The reader decides which unmatched company proposes next.
 
 import { define, part } from "#lib/figure.ts";
-import { NINE, ask, begin, waiting } from "../market.ts";
+import { NINE, ask, begin, finish, waiting } from "../market.ts";
 import { lightLines } from "../sides.ts";
 import { AFTER_THREE, actions, sides, status } from "./render.ts";
 
 define("match-ask", (root) => {
-  let run = AFTER_THREE;
-  let order = "012";
+  let run = finish(NINE);
+  let order = "";
   let before = "";
+  // The order in which finish() lets the companies propose.
+  for (let r = begin(NINE); waiting(r).length; r = ask(NINE, r, waiting(r)[0])) order += waiting(r)[0];
   const draw = () => {
     const done = !waiting(run).length;
     part(root, "sides").innerHTML = sides(run);
@@ -32,5 +34,12 @@ define("match-ask", (root) => {
   });
   lightLines(root);
   draw();
-  return {};
+  return {
+    /** "three": after three proposals, with two companies unmatched. */
+    apply() {
+      run = AFTER_THREE;
+      order = "012";
+      draw();
+    },
+  };
 });
