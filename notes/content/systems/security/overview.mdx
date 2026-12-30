@@ -7,7 +7,7 @@ tags:
 date: 2026-12-15
 updated: 2026-12-22
 status: evergreen
-description: "What a reference monitor must guarantee and how far the Linux kernel meets it, from Lampson's access matrix, threat models and Saltzer and Schroeder's principles to the order of checks in one openat call. That order was recorded for 144 combinations of seccomp, credentials, file modes and Landlock on Linux 6.18."
+description: "Which of the kernel's checks refused to open a file, and how to find out: five suspects replayed from 72 recorded setups, why they stand in that order, what an open descriptor escapes, and what all of them depend on."
 authors:
   - elimelt
   - claude-opus-5-5
@@ -15,136 +15,179 @@ sources:
   - title: "Anderson (1972), Computer Security Technology Planning Study, ESD-TR-73-51"
     url: https://csrc.nist.gov/files/pubs/conference/1998/10/08/proceedings-of-the-21st-nissc-1998/final/docs/early-cs-papers/ande72.pdf
     type: report
-  - title: "Lampson (1974), Protection, ACM SIGOPS Operating Systems Review"
-    url: https://www.microsoft.com/en-us/research/publication/protection/
+  - title: "Lampson (1971, reprinted 1974), Protection"
+    url: https://www.bwlampson.site/08-Protection/WebPage.html
     type: paper
-  - title: "Saltzer and Schroeder (1975), The Protection of Information in Computer Systems, Proceedings of the IEEE"
+  - title: "Hardy (1988), The Confused Deputy (or why capabilities might have been invented)"
+    url: https://css.csail.mit.edu/6.566/2011/readings/confused-deputy.html
+    type: paper
+  - title: "Saltzer and Schroeder (1975), The Protection of Information in Computer Systems"
     url: https://www.cs.virginia.edu/~evans/cs551/saltzer/
     type: paper
-  - title: "Hardy (1988), The Confused Deputy (or why capabilities might have been invented), ACM SIGOPS Operating Systems Review"
-    url: https://dl.acm.org/doi/10.1145/54289.871709
-    type: paper
-  - title: "Watson (2013), A Decade of OS Access-control Extensibility, ACM Queue"
-    url: https://queue.acm.org/detail.cfm?id=2430732
-    type: article
   - title: "Agache et al. (2020), Firecracker: Lightweight Virtualization for Serverless Applications, NSDI"
     url: https://www.usenix.org/conference/nsdi20/presentation/agache
     type: paper
-  - title: "Crusaders of Rust (2022), CVE-2022-0185: Winning a $31337 Bounty after Pwning Ubuntu and Escaping Google's KCTF Containers"
-    url: https://www.willsroot.io/2022/01/cve-2022-0185.html
-    type: article
-  - title: "path_resolution(7), Linux manual page"
-    url: https://man7.org/linux/man-pages/man7/path_resolution.7.html
+  - title: "Firecracker design document"
+    url: https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md
     type: documentation
-  - title: "Linux kernel source, fs/namei.c (v6.18)"
-    url: https://github.com/torvalds/linux/blob/v6.18/fs/namei.c
+  - title: "Linux kernel source, fs/namei.c (v7.4)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/namei.c
     type: source
-  - title: "Linux kernel source, include/linux/lsm_hook_defs.h (v6.18)"
-    url: https://github.com/torvalds/linux/blob/v6.18/include/linux/lsm_hook_defs.h
+  - title: "Linux kernel source, fs/open.c (v7.4)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/open.c
+    type: source
+  - title: "Linux kernel source, security/landlock/fs.c (v7.4)"
+    url: https://github.com/torvalds/linux/blob/v7.4/security/landlock/fs.c
     type: source
 ---
 
-Which part of the Linux kernel decides whether a process may open a file? Several pieces of code can refuse an `openat` call: a seccomp filter, the permission bits, a capability check, a Linux Security Module. Each one runs at a different point of the call, sees different information and returns its own error.
+`cat: d/f: Permission denied`. Five separate pieces of the kernel can cause that message or one like it, and none of them signs it.
 
-Together they fill the role that Anderson's 1972 report for the US Air Force called a reference monitor. A reference monitor decides every request by a subject (an active entity such as a process) to perform an operation on an object (a passive entity such as a file, socket or memory page). The report set requirements for its implementation, the reference validation mechanism:
+## Five suspects
 
-- it is invoked on every access (complete mediation);
-- it cannot be modified by the subjects it controls (tamperproof);
-- it is small and simple enough to be analyzed and tested completely (verifiable).
+- A **filter**, attached to the process with [seccomp](/systems/security/seccomp), may refuse the system call itself.
+- A **directory** on the way to the file may be closed to you.
+- The directory may hold **no such name**.
+- The file's **mode** may not let you read it.
+- A security module may refuse on top of all that. Here it is [**Landlock**](/systems/security/lsm-and-landlock), which boxes a program into the folders it was given.
 
-In a Unix system the kernel is the reference monitor for processes. A process can name an object only through a system call. The kernel checks the request against the process's credentials and the object's metadata before acting, and the process cannot write kernel memory.
+Below, `cat d/f` has just been refused. Both `d` and `f` belong to root. The process may be an ordinary user, a user with the right to read any file, or root itself. It may have a filter, a Landlock box, both or neither, and `d` and `f` can be in six states. That makes 72 setups. Each square is one, blue while it still fits every answer.
 
-Each requirement then becomes a concrete question about the kernel. Complete mediation asks whether every path to an object passes a check. A file opened before a privilege drop, or a page shared with another process, is reached without a new check. Tamperproofness asks whether any code path lets a process alter the kernel's state or code, and any memory-safety bug in the kernel is a counterexample.
+Get it to print *hello*, with as few repairs as you can. Lines with `$` run in the refused process. Lines with `#` are root's, from another terminal.
 
-Verifiability is out of reach. Linux 6.18 is tens of millions of lines of C, and its security-relevant part is not separable from the rest. The mechanisms in the later parts are partial answers to the first two questions, in a system where the third cannot be met.
+<LineUp id="lineup" />
 
-## The access matrix
+In the first case, `stat` shows mode 600 and the process is plain uid 1000, so <Try on="lineup" do="0:stat_f,status">the mode refused it</Try>. Change the mode, and `cat` prints <Try on="lineup" do="0:stat_f,status,mode">the same message again</Try>. The repair worked. This time the refusal is Landlock's, and it couldn't show before, because the first refusal had ended the call. Only <Try on="lineup" do="0:stat_f,status,readme">`cat readme`</Try> could have given it away: that file is open to everyone, so nothing but a module or a filter would refuse it.
 
-Lampson's 1971 model, published in 1974, describes protection state as a matrix. It has a row per subject (a domain, in his terms) and a column per object, and each cell holds the set of rights the subject has over the object. A concrete system stores the matrix sparsely, either by column or by row.
+The third case has <Try on="lineup" do="2:filter,dir,name">three different messages</Try>, one after another. Each tells you how far the call got, and nothing about what stands further on:
 
-An access control list stores a column. Each object carries the list of subjects allowed to use it and the rights of each. Unix permission bits are a compressed access control list with three entries (owner, group, everyone else), and POSIX ACLs extend it to arbitrary users and groups. The check happens when the object is named. Revocation then means editing the list, and the question "who can read this file?" is answered by looking at the file.
-
-A capability list stores a row. Each subject holds unforgeable tokens, each naming an object and a set of rights, and presenting a token is the authorization. A Unix file descriptor is a capability in this sense. After `open` succeeds, `read` on the descriptor checks only the rights recorded in the open file description, not the file's current mode. Changing a file's permissions therefore does not revoke access through descriptors that are already open. Descriptors can also be passed between processes over Unix sockets, which delegates the right without any check on the receiver.
-
-Linux "capabilities" (`CAP_NET_ADMIN` and the others) are not capabilities in Lampson's sense. They are named privileges attached to a process, the subject of [[systems/security/identity-and-capabilities|part 2]].
-
-The difference shows in the confused deputy problem that Hardy described in 1988. A compiler on a time-sharing system was allowed to write a billing file. A user asked it to write its debugging output to a path that named the billing file. The compiler held the right to write there for its own purposes and used it on the user's behalf, because an access control list checks the identity of the process making the request and not the purpose for which the right was granted.
-
-Set-user-ID programs on Linux face the same problem whenever they open a path supplied by their caller. If the caller passes an open descriptor (a capability) instead of a path, the problem does not arise. That is why `openat` with a directory descriptor, `O_PATH` descriptors and Landlock's rules, all expressed in terms of opened directories, appear throughout modern Linux sandboxing.
-
-## Threat models and the trusted computing base
-
-A threat model states what an adversary controls and what the system must still guarantee. The same kernel mechanism can be adequate against one adversary and irrelevant against another. Most of what Linux defends against is one of these adversaries.
-
-- **An unprivileged local process.** It can make any system call and supply any argument, including pointers to memory that another of its threads is modifying. Discretionary access control, capabilities and seccomp are designed against this adversary.
-- **A process compromised after start-up.** An attacker who exploited a bug in a web server controls code running with the server's credentials. Least-privilege mechanisms (dropping capabilities, seccomp filters, Landlock rulesets) limit what such code can reach, and memory-safety mitigations make the initial exploitation harder.
-- **A tenant on shared hardware**, such as a container or virtual machine running on the same physical cores, caches and memory controller as the victim. Namespaces and hypervisors separate names and address spaces, but caches and branch predictors are shared. This is the setting of [[systems/security/speculative-execution|part 7]].
-- **An administrator with root in the initial namespace.** Linux does not defend against this principal in its default configuration, since root can load kernel modules. Mandatory access control (SELinux), kernel lockdown and measured boot narrow what such a principal can do, and only some deployments use them.
-
-The trusted computing base (TCB) of a guarantee is the set of components whose correct behavior the guarantee depends on. Consider the guarantee that one container cannot read another's files. It depends on the whole kernel, since a bug in any syscall handler can corrupt the data structures that the access checks read.
-
-Between two virtual machines, the same guarantee depends on the hypervisor and the processor and not on either guest kernel. In Firecracker's case that means the host's KVM module and a user-space monitor of about 50,000 lines of Rust. Systems that run mutually distrusting code (serverless platforms, browsers, CI runners) wrap each workload in a virtual machine or in a process with a minimal set of permitted system calls. The main reason is to move the boundary to a component with a smaller TCB.
-
-## Design principles
-
-Saltzer and Schroeder's 1975 paper lists eight design principles for protection mechanisms. Several of them correspond directly to mechanisms in the later parts.
-
-| Principle | Statement | Linux mechanisms |
-| --- | --- | --- |
-| Economy of mechanism | Keep the design small, so it can be inspected | seccomp reuses classic BPF and its existing checker instead of adding a new filter language |
-| Fail-safe defaults | Base decisions on permission; the default is denial | seccomp's default action; Landlock denies every handled right not granted by a rule |
-| Complete mediation | Check every access to every object | LSM hooks placed at each object access; the gaps are file descriptors and shared memory |
-| Open design | Security must not depend on secrecy of the mechanism | the whole kernel; ASLR is the exception, since it depends on secret addresses |
-| Separation of privilege | Require two independent conditions where practical | not part of the kernel's checks; built above them, for example approval workflows for privileged commands |
-| Least privilege | Run with the minimum rights the task requires | capabilities, ambient and bounding sets, `no_new_privs`, seccomp, Landlock |
-| Least common mechanism | Minimize mechanisms shared between users | namespaces partition names, but all containers still share one kernel |
-| Psychological acceptability | The interface must make correct use easy | AppArmor profiles are written in path names; SELinux policy is compiled from a reference policy by dedicated tools |
-
-On Linux, least privilege, with its fine-grained restrictions on each process, pulls against economy of mechanism and its few, small checks. Each new least-privilege mechanism (capabilities in 1999, seccomp filters in 2012, Landlock in 2021) added code to the kernel's TCB, in order to let a program remove itself from the reach of much larger parts of that same TCB.
-
-## The order of checks for one system call
-
-The kernel's checks are spread along the path a system call takes. Their order determines which error a caller sees, and what each mechanism is able to observe. For `openat(AT_FDCWD, "/tmp/ap/d/f", O_RDONLY)` on Linux 6.18 the order is as follows.
-
-1. **Syscall entry.** If the thread has a seccomp filter, it runs on the syscall number, the architecture and the six raw register arguments. The path is a pointer, and the filter cannot read the string it points to. A filter that returns `ERRNO(EPERM)` ends the call here.
-2. **Path walk.** `path_lookupat` in `fs/namei.c` resolves each component. Before descending into each directory it calls `may_lookup`, which calls `inode_permission(MAY_EXEC)`. That checks the permission bits that apply to the caller (owner, group or other), then `CAP_DAC_READ_SEARCH` or `CAP_DAC_OVERRIDE`, then the LSM hook `security_inode_permission`. A caller without search permission on `/tmp/ap/d` gets `EACCES` without learning whether `f` exists.
-3. **Final component.** If `f` does not exist and `O_CREAT` was not given, the call fails with `ENOENT`.
-4. **Open permission.** `may_open` calls `inode_permission(MAY_READ)` or `MAY_WRITE` on the file. The order is the same: the bits, then capabilities (`CAP_DAC_OVERRIDE` for any access, `CAP_DAC_READ_SEARCH` for reads only), then the LSM hook.
-5. **File open hook.** `vfs_open` calls `security_file_open`, where SELinux, AppArmor and Landlock check the now-resolved file. Landlock enforces its file rules here, so a sandboxed root process with every capability is still refused.
-
-The figure runs these stages as the kernel does, for a fixed file, `/tmp/ap/d/f`, owned by root. Its controls are 2 seccomp settings, 3 callers, 2 directory modes, 3 file states, 2 Landlock settings and 2 access modes. All 144 combinations were run on Linux 6.18, and the figure's model returns the same errno for every one.
-
-<AccessPath preset="search" caption="The stages an openat call passes through, computed from the kernel's rules for the chosen credentials, modes and policies. The errno is compared with the result Linux 6.18 returned for the same combination." />
-
-With the seccomp filter enabled, all 72 combinations return `EPERM`, whatever the credentials, modes and Landlock policy. The filter runs before anything reads the path.
-
-A process with uid 1000 and no capabilities receives `EACCES` for a file in a mode-0700 directory owned by root, whether or not the file exists. Directory search permission therefore also hides the existence of names. `CAP_DAC_READ_SEARCH` opens a root-owned mode-0600 file through that directory for reading, but not for writing.
-
-Root passes both permission checks and is still refused by Landlock in all 8 combinations in which the file exists. In the 4 in which it does not, root receives `ENOENT`, because the lookup fails before the file-open hook runs.
-
-<AccessPath preset="landlock" caption="Root with every capability, Landlock enabled with a rule only beneath /tmp/ap/other: the permission checks pass and security_file_open denies the open." />
-
-## What each mechanism can see
-
-Where a check runs bounds the information available to it. That bound limits which policies can be written in a given mechanism.
-
-| Mechanism | Runs at | Sees | Cannot see |
+| Message | Refused by | Got past | Not asked |
 | --- | --- | --- | --- |
-| seccomp | syscall entry, before argument copying | syscall number, architecture, six register values, instruction pointer | memory that pointer arguments refer to; the object eventually used |
-| DAC and capabilities | permission checks on each inode | caller's credentials, inode owner, group and mode | the path used to reach the inode; why the access is requested |
-| Namespaces | name resolution and capability checks | which namespace instance the caller is in | nothing is decided here; namespaces change what other checks see |
-| LSM hooks | 273 hooks in 6.18, at each object operation | kernel objects after resolution: inodes, files, sockets, tasks, credentials | user-space memory, unless the module copies it itself |
-| Tracing (audit, tracepoints, kprobes) | wherever the probe is placed | arguments and kernel state at that point | anything that changes after the probe point, which is the subject of [[systems/security/runtime-monitoring\|part 8]] |
+| Operation not permitted | the filter | nothing | all the others |
+| No such file or directory | the lookup | the filter, every directory | mode, Landlock |
+| Permission denied | directory, mode or Landlock | the filter | whatever comes after |
 
-A seccomp filter can block `openat` entirely. It cannot allow `openat` for some paths and not others, since the path is in user memory and a second thread can change it after the filter reads it. Landlock and the other LSMs can decide by path or label because they run after the kernel has resolved the path into an inode and a mount. At that point the object is fixed.
+The messages are conventions. A filter returns any error its author picks, and “Operation not permitted” is what [Docker's profile](https://github.com/moby/moby/blob/v28.0.0/profiles/seccomp/default.json) picks.<Side>The same message has other causes when you write: a file marked immutable gives it even to root.</Side>
 
-## Where the boundary is
+“Permission denied” is the vague one, and `stat d/f` splits it. It walks the same path but never opens the file:
 
-The mechanisms of parts 2 to 5 are all checks inside one kernel, and their guarantees end at the kernel's own bugs. Suppose an unprivileged syscall can reach a use-after-free. An attacker can then write kernel memory, and the credentials, the seccomp filter and the LSM state are all data the attacker can overwrite.
+- `stat` is refused too. Then it was a directory.
+- It shows a mode that lets you read. Then it was a module, since Landlock doesn't restrict `stat`.<Side>Or an access control list, which can shut out single users whatever the mode says. `ls -l` marks such a file with a plus.</Side>
+- It shows a mode that shuts you out. Then look at `CapEff` in `/proc/PID/status`. If it is 0, the mode stopped you. The mode doesn't bind a process that holds [the capability](/systems/security/identity-and-capabilities) `CAP_DAC_OVERRIDE` or `CAP_DAC_READ_SEARCH`, the bits worth 2 and 4 in that number. Root has both. For such a process it was a module.
 
-CVE-2022-0185, an integer underflow in the filesystem context code, could be reached by an unprivileged user who first created a user namespace. It was used to escape containers on Kubernetes hosts.
+The same file has a `Seccomp` line, which reads 2 when a filter is attached, but [no line for Landlock](https://github.com/torvalds/linux/blob/v7.4/fs/proc/array.c).
 
-One defense against this class of failure is to reduce the attack surface the kernel exposes to a process, with seccomp or by disabling unprivileged user namespaces. Another is to make kernel bugs harder to exploit, with the hardening in [[systems/security/memory-safety-mitigations|part 6]]. A third places the boundary in a smaller TCB, a hypervisor. Speculative execution (part 7) and the time between a monitor's observation and the kernel's use of an argument (part 8) leave gaps even in a bug-free kernel.
+The audit log sometimes names the culprit. SELinux and AppArmor, which can refuse `stat` as well, usually leave a record there. A filter leaves one only if whoever attached it asked for that. Landlock stops leaving them once the boxed process [starts another program](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/landlock.h#L157-L173), unless the box was set up to go on.
 
-> [!note]- How the access-path matrix was recorded
-> `ap.c` in `overview-experiments/` creates `/tmp/ap/d` and `/tmp/ap/other` owned by root and, for each of the 144 combinations, recreates `/tmp/ap/d/f` with the chosen mode (or removes it), sets the directory mode, and forks a child. The child sets its credentials (`setresuid(1000)` with `PR_SET_KEEPCAPS` and then `capset` for the two non-root callers), sets `no_new_privs`, applies a Landlock ruleset handling `LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE` with one rule beneath `/tmp/ap/other` when enabled, installs a four-instruction seccomp filter returning `ERRNO(EPERM)` for `openat` when enabled, then calls `openat` and exits with the errno. The results are in `matrix.jsonl`. Kernel: Linux 6.18.44, active LSMs `lockdown,capability,landlock,bpf`. Run as root: `gcc -O2 -o ap ap.c && ./ap > matrix.jsonl`.
+## Why they stand in this order
+
+Each check needs to know something, and runs about as soon as the kernel knows it.
+
+<OpenLanes />
+
+The filter can come first because it judges only what arrives with the call. That is also why it can't go by file name: the registers hold [the address of the name](/systems/security/seccomp), not the name. Coming first has a use of its own. A call refused there never reaches the code behind it, including any bug in that code.
+
+A closed directory stops the walk before the name is looked up. The answer is therefore the same <Try on="lineup" do="1:stat_d,stat_f,readme,status">whether `f` exists or not</Try>, and none of these commands lets an ordinary user find out.
+
+Landlock comes last because its rules are about places, such as “everything below `/srv`”. A file doesn't know its place, since it can have several names. The mode check doesn't mind, because the mode is stored with the file. Landlock needs [the path that led there](https://github.com/torvalds/linux/blob/v7.4/security/landlock/fs.c#L1856-L1890), and is given it in the last step, as the file is opened.<Side>SELinux goes by a label stored with the file, so it can also check right behind the directory and the mode, and does.</Side>
+
+One result looks like a mistake until you know the order. In the fourth case, root sits in a Landlock box that wouldn't let it read `f`. It is still told <Try on="lineup" do="3">that `f` doesn't exist</Try>.
+
+## After open, nobody reads the mode again
+
+<Listing id="reopen" file="overview-experiments/reopen.sh" lang="bash" name="reopen.sh" />
+
+An ordinary user runs this in a directory of their own. Which of the three `cat` commands still print *hello*?
+
+```text
+hello
+cat: f: Permission denied
+cat: /dev/fd/3: Permission denied
+```
+
+Only <Try on="reopen" do="5">the first</Try>. It reads descriptor 3, which the shell opened while the mode allowed it. `read` finds the open file in the process's [table of descriptors](/systems/operating-systems/kernels-and-processes/handle-tables) and checks that [it was opened for reading](https://github.com/torvalds/linux/blob/v7.4/fs/read_write.c#L534-L541). The file's mode isn't consulted.<Side>SELinux and AppArmor are the exceptions. They check again on a read if the policy or a label has changed since the open.</Side>
+
+<Try on="reopen" do="7">The third</Try> looks like the same descriptor but is a name. `cat` opens it, the kernel follows it to `f`, and checks the mode as in any other open.
+
+An open file therefore outlives the right to open it, for better and worse:
+
+- `chmod` takes nothing from a program that already has the file open. To take it back, stop the program.
+- A server can open its private key and then shut itself in a box where the key is out of reach. It keeps the one descriptor it needs.
+- A box closed too late leaves everything opened before it usable.
+- A file [mapped into memory](/systems/operating-systems/memory/page-faults) is then read without system calls, so not even a filter sees it.
+
+## A right you hold, a list you're on
+
+You may have been caught by this:
+
+```sh
+sudo echo hello > /etc/motd        # Permission denied
+echo hello | sudo tee /etc/motd    # works
+```
+
+In the first line your own shell opens the file, as you, before `sudo` starts. In the second, `tee` is given a name, and opens it as root.
+
+A mode is a short list kept with the file: the owner may do this, everyone else that. A descriptor is more like a ticket. The process holds it, and it works for whoever has it. Both are cut from one table, which [Butler Lampson](https://www.bwlampson.site/08-Protection/WebPage.html) described in 1971:
+
+| | `/etc/motd` | `/etc/shadow` | `notes` |
+| --- | --- | --- | --- |
+| Noor | read | | read, write |
+| Ivo | read | | |
+| root | read, write | read, write | read, write |
+
+A list is one column, kept with its file. Tickets are entries from one row, kept by whoever holds them. The list answers “who can read this?” and can be edited in one place. A ticket can be handed on, to a child process or through a Unix socket, and is hard to take back.
+
+Tickets have one more advantage, which shows when a program has more rights than the person using it. Norm Hardy told of [a compiler](https://css.csail.mit.edu/6.566/2011/readings/confused-deputy.html) that was allowed to write in its own directory, where it kept statistics. The billing records were in the same directory. A user asked for debugging output, gave the name of the billing file for it, and the compiler wrote over the bills.
+
+The system had asked whether the compiler may write there, and it may. It couldn't ask for whom the compiler was writing. Hardy called such a program a confused deputy, and `sudo tee` becomes one as soon as someone else picks the file name.
+
+Had the user opened the output file and passed the descriptor, the open would have failed, because it would have been made with the user's rights. That is what `>` does. It is also why a sandboxed program is often [handed descriptors](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md) instead of names.<Side>What Linux calls capabilities, such as `CAP_NET_ADMIN`, are not such tickets. They are [pieces of root's power](/systems/security/identity-and-capabilities) and name no object.</Side>
+
+## What all five rest on
+
+In 1972 [James Anderson](https://csrc.nist.gov/files/pubs/conference/1998/10/08/proceedings-of-the-21st-nissc-1998/final/docs/early-cs-papers/ande72.pdf) wrote down what such checks must be to be worth trusting. They must always be invoked. They must be tamper-proof. And they must be small enough to be analysed and tested.
+
+**Always invoked.** Nearly. As `cat <&3` showed, the checks guard the opening and not the use.
+
+**Tamper-proof.** Only while the kernel has no bug that lets a process write its memory. Your user ID, the filter and Landlock's rules are all data in there, and an attacker who can write there [changes them](/systems/security/memory-safety-mitigations). The bug may be in any code that a system call can reach.
+
+**Small.** Far from it. A pared-down kernel, built only to run in a virtual machine, still took 1.1 million lines of C.
+
+So “this container can't read that one's files” is a statement about the whole kernel they share. [Namespaces](/systems/security/namespaces-and-containers) change which names a container sees, but the same code looks them up. A filter helps by shrinking the part that can be reached.
+
+A [virtual machine around each container](/systems/kubernetes/vms-and-sandboxes) moves the line. The guest has a kernel of its own, and an attacker who takes that over is still inside. The way out is to break the processor, KVM or the program that plays its devices. The [Firecracker paper](https://www.usenix.org/conference/nsdi20/presentation/agache) counts 120,000 lines for KVM and 50,000 for Firecracker, and Firecracker itself [runs behind a filter](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md), in case it is broken too.
+
+Even checks without a bug leave two gaps. A processor can [run ahead of a check](/systems/security/speculative-execution) and leave traces of what it read. And the monitor that should tell you afterwards what happened [may have logged another name](/systems/security/runtime-monitoring) than the one the kernel used.
+
+That leaves an odd bargain. Capabilities, filters and Landlock let a program give up rights it doesn't need, and each of them is more code in the one thing everybody has to trust. Landlock alone is 10,000 lines, added to the kernel so that a program can put things out of its own reach.
+
+<details>
+<summary>Eight principles from 1975, and where Linux stands</summary>
+
+[Saltzer and Schroeder](https://www.cs.virginia.edu/~evans/cs551/saltzer/) named both sides of that bargain, least privilege and economy of mechanism, and six more.
+
+| Principle | In their sense | In Linux |
+| --- | --- | --- |
+| Economy of mechanism | keep it small and simple | the kernel isn't; seccomp at least reused an existing filter language |
+| Fail-safe defaults | refuse unless allowed | a filter that lists allowed calls; Landlock, for the rights it handles |
+| Complete mediation | check every access | hooks at each operation; hardly for open descriptors, not at all for mapped memory |
+| Open design | no secrets in the design | the source is public; address randomization does rely on a secret |
+| Separation of privilege | ask for two keys | not in these checks; built above them, as when a second person approves |
+| Least privilege | only the rights the job needs | capabilities, `no_new_privs`, seccomp, Landlock |
+| Least common mechanism | share as little as possible | namespaces split the names, but containers share a kernel |
+| Psychological acceptability | easy to use correctly | AppArmor rules are written as path names |
+
+</details>
+
+<details>
+<summary>How the answers were recorded</summary>
+
+[probe.c](overview-experiments/probe.c) builds each of the 72 setups under `/tmp`, starts the commands in it with a static BusyBox, and keeps [what they print](overview-experiments/answers.jsonl). `d` has mode 700 or 755, and `f` is missing or has mode 600 or 644. The filter answers “Operation not permitted” to `openat`. The Landlock box allows reading only in the directory that holds BusyBox. An ordinary, dynamically linked `cat` wouldn't get as far as `d/f` behind such a filter, because it couldn't open the C library.
+
+The kernel was Linux 6.18 on x86-64. The order of the checks was also read in the source of 7.4 and is the same. A test compares the figure's rules with all 72 recorded answers. The repairs aren't recorded as a sequence: each leads to another of the 72 setups.
+
+[deputy.sh](overview-experiments/deputy.sh) repeats the two `sudo` lines with a set-user-ID copy of `tee`: root's file is overwritten when `tee` gets its name, and the shell is refused when it redirects.
+
+The 1.1 million lines are the 1,206 C files behind the object files of a 6.18 build with 680 options switched on, without headers. Landlock's lines are those of `security/landlock` in 7.4, with headers and comments.
+
+</details>
