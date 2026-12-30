@@ -39,13 +39,13 @@ export function parts(s: State): Record<string, string> {
   const o = run(s);
   const cost = COST[s.price];
   const other: Method = o.pick === "loop" ? "hash" : "loop";
-  const verdict = o.pick === o.best ? `The ${NAME[other]} would have taken ${about(o.other)}.` : `The ${NAME[other]} would have taken <b>${about(o.other)}</b>.`;
+  const verdict = o.pick === o.best ? `The ${NAME[other]} takes ${about(o.other)}.` : `The ${NAME[other]} takes <b>${about(o.other)}</b>.`;
   return {
     cost: plot(cost, COST_AXIS, COST_MARKS) + dots(cost, s.guess, COST_AXIS, o.pick),
     ms: plot(MS, MS_AXIS, MS_MARKS) + dots(MS, s.truth, MS_AXIS, o.pick),
     guess: count(s.guess),
     truth: count(s.truth),
-    pick: `The planner picks the <b class="gt-${o.pick}">${NAME[o.pick]}</b>.`,
+    pick: `The planner chooses the <b class="gt-${o.pick}">${NAME[o.pick]}</b>.`,
     paid: `It takes <b>${about(o.ms)}</b>. ${verdict}`,
   };
 }
@@ -59,13 +59,13 @@ export function render(): string {
   const s = OPENING;
   const p = parts(s);
   const price = (v: Price, words: string) => `<label><input type="radio" name="price" value="${v}"${v === s.price ? " checked" : ""} disabled><span>${words}</span></label>`;
-  return `<div class="gt-head"><span>What the planner expects each join to cost</span></div>
-<div class="gt-box gt-top"><div class="gt-plot" data-part="cost">${p.cost}</div>${slider("guess", s.guess, "Customers the planner guesses")}</div>
-<p class="gt-line"><span class="gt-guess">Guessed: <b data-part="guess">${p.guess}</b> customers.</span> <span data-part="pick">${p.pick}</span></p>
-<div class="gt-head gt-second"><span>How long each join took</span></div>
-<div class="gt-box"><div class="gt-plot" data-part="ms">${p.ms}</div>${slider("truth", s.truth, "Customers there really are")}
+  return `<div class="gt-head"><span>Estimated cost of each join</span></div>
+<div class="gt-box gt-top"><div class="gt-plot" data-part="cost">${p.cost}</div>${slider("guess", s.guess, "Estimated number of customers")}</div>
+<p class="gt-line"><span class="gt-guess">Estimated: <b data-part="guess">${p.guess}</b> customers.</span> <span data-part="pick">${p.pick}</span></p>
+<div class="gt-head gt-second"><span>Measured time of each join</span></div>
+<div class="gt-box"><div class="gt-plot" data-part="ms">${p.ms}</div>${slider("truth", s.truth, "Actual number of customers")}
 <div class="gt-ticks" aria-hidden="true">${TICKS.map((t) => `<span style="left:${pct(xOf(t))}">${count(t)}</span>`).join("")}</div></div>
 <p class="gt-axis">customers that pass the filter</p>
-<p class="gt-line gt-paid"><span>Really: <b data-part="truth">${p.truth}</b> customers.</span> <span data-part="paid" aria-live="polite">${p.paid}</span></p>
-<fieldset class="gt-price"><legend>Price of a random page</legend>${price("4", "4, the default")}${price("1.1", "1.1")}</fieldset>`;
+<p class="gt-line gt-paid"><span>Actual: <b data-part="truth">${p.truth}</b> customers.</span> <span data-part="paid" aria-live="polite">${p.paid}</span></p>
+<fieldset class="gt-price"><legend>Cost of a random page</legend>${price("4", "4, the default")}${price("1.1", "1.1")}</fieldset>`;
 }

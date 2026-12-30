@@ -5,7 +5,7 @@
 import { count } from "#lib/format.ts";
 import { BORN, CITIES, CROWDS, LEVELS, PLANS, crowd, walk, width, type Born, type Person, type Plan } from "./model.ts";
 
-export const START: { plan: Plan; step: number; from: Born } = { plan: "down", step: 3, from: "us" };
+export const START: { plan: Plan; step: number; from: Born } = { plan: "both", step: 3, from: "us" };
 const ROW = 20;
 
 const rects = (cells: Iterable<number>, w: number, gap: number): string => {

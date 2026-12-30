@@ -15,15 +15,15 @@ export interface State {
 export const OPENING: State = { writes: [0, 0, 0, 1, 0, 0], at: 5, rules: { logFirst: true, commitFlushes: true, compares: true } };
 
 export const RULES: { id: keyof Rules; label: string }[] = [
-  { id: "logFirst", label: "Flush the log, then write a page" },
-  { id: "commitFlushes", label: "Flush the log, then say “done”" },
-  { id: "compares", label: "Redo only what a page hasn’t seen" },
+  { id: "logFirst", label: "Flush the log before writing a page" },
+  { id: "commitFlushes", label: "Flush the log before acknowledging a commit" },
+  { id: "compares", label: "Redo only the records that a page is missing" },
 ];
 
 const signed = (d: number): string => (d < 0 ? `−${-d}` : `+${d}`);
 const stepText = (i: number): string => {
   const { tx, page, delta } = STEPS[i];
-  return page ? `${tx}: ${page} ${signed(delta!)}` : `${tx} commits, “done”`;
+  return page ? `${tx}: ${page} ${signed(delta!)}` : `${tx} commits`;
 };
 
 export const alive = (s: State): Writes => s.writes.slice(0, s.at);
@@ -38,7 +38,7 @@ function cell(s: State, o: Outcome, i: number, p: PageId, live: boolean): string
 }
 
 function line(at: number): string {
-  const text = at ? `after “${stepText(at - 1)}”` : "before anything happens";
+  const text = at ? `after “${stepText(at - 1)}”` : "before the first step";
   return `<tr class="ct-line"><td colspan="4"><span class="ct-handle" data-key="line" role="slider" tabindex="0" aria-label="Where the power fails" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="${STEPS.length}" aria-valuenow="${at}" aria-valuetext="${text}">power fails <span aria-hidden="true">↕</span></span></td></tr>`;
 }
 
@@ -55,15 +55,15 @@ export function stepsHtml(s: State, o: Outcome, live: boolean): string {
 }
 
 const upTo = (lsn: number): string => (lsn > 1 ? `1–${lsn}` : "1");
-// What the page has seen already is skipped.
+// Records that the page contains already are skipped.
 const act = (a: Act): string => `<span class="ct-act ct-${a.kind}">${a.kind === "has" ? "skip" : a.kind} ${signed(a.delta)}</span>`;
 
 export function afterHtml(o: Outcome): string {
   const log = o.flushed ? upTo(o.flushed) : "empty";
-  const disk = PAGES.map((p) => `<td><span class="ct-page ct-on">${o.disk[p].n}</span><small>${o.disk[p].lsn ? `has seen ${upTo(o.disk[p].lsn)}` : "has seen none"}</small></td>`).join("");
+  const disk = PAGES.map((p) => `<td><span class="ct-page ct-on">${o.disk[p].n}</span><small>LSN ${o.disk[p].lsn}</small></td>`).join("");
   const work = PAGES.map((p) => `<td>${o.acts[p].map(act).join("") || "–"}</td>`).join("");
   const end = PAGES.map((p) => `<td class="ct-final">${o.final[p]}</td>`).join("");
-  return `<tr class="ct-found"><th scope="row">Found on disk</th><td>${o.flushed ? `<span class="ct-rec ct-kept">${log}</span>` : `<small>${log}</small>`}</td>${disk}</tr>
+  return `<tr class="ct-found"><th scope="row">On disk after the crash</th><td>${o.flushed ? `<span class="ct-rec ct-kept">${log}</span>` : `<small>${log}</small>`}</td>${disk}</tr>
 <tr><th scope="row">Recovery</th><td></td>${work}</tr>
 <tr class="ct-end"><th scope="row">After recovery</th><td></td>${end}</tr>`;
 }
@@ -71,24 +71,24 @@ export function afterHtml(o: Outcome): string {
 export function verdict(s: State, o: Outcome): string {
   if (o.lost) {
     const gone = o.told.filter((t) => !o.kept.includes(t));
-    return gone.length > 1 ? "Noor and Leo were told “done”, and both sales are gone." : `${gone[0]} was told “done”, and the sale is gone.`;
+    return gone.length > 1 ? "T1 and T2 were acknowledged, but both are lost." : `${gone[0]} was acknowledged, but it is lost.`;
   }
   if (o.mixed) {
     const { stock, sold } = o.final;
-    if (stock + sold !== 10) return `${stock} in stock and ${sold} sold make ${stock + sold}. There were 10 mugs.`;
-    const want = { none: 0, Noor: 2, "Noor,Leo": 5 }[o.kept.join() || "none"];
-    return `The pages say ${sold} were sold. The sales that committed come to ${want}.`;
+    if (stock + sold !== 10) return `${stock} in stock and ${sold} sold add up to ${stock + sold} mugs instead of 10.`;
+    const want = { none: 0, T1: 2, "T1,T2": 5 }[o.kept.join() || "none"];
+    return `The pages show ${sold} sold, but the committed transactions sold ${want}.`;
   }
-  if (o.kept.length === 2) return "Both sales are whole.";
-  if (o.kept.length === 1) return s.at > 3 ? "Noor’s sale is whole. Leo’s is gone, and nobody had told him “done”." : "Noor’s sale is whole.";
-  return "Everything is as it was before, and nobody had been told “done”.";
+  if (o.kept.length === 2) return "Both transactions are complete.";
+  if (o.kept.length === 1) return s.at > 3 ? "T1 is complete. T2 did not commit and has no effect." : "T1 is complete.";
+  return "No transaction had committed, and the pages are as they were at the start.";
 }
 
 export function tallyHtml(t: Tally, rules: Rules, live: boolean): string {
-  if (!t.wrong) return `All ${count(t.ways)} ways to write these pages and lose power end right.`;
-  const parts = [t.lost ? `${count(t.lost)} lose a sale` : "", t.mixed ? `${count(t.mixed)} leave wrong pages` : ""].filter(Boolean);
-  const none = !t.mixed ? ". No page is ever wrong" : !t.lost && !rules.logFirst && rules.compares ? ". No sale that was “done” is ever lost" : "";
-  return `Of ${count(t.ways)} ways to write these pages and lose power, ${parts.join(" and ")}${none}. <button type="button" class="ct-show" data-key="show"${live ? "" : " disabled"}>Show one</button>`;
+  if (!t.wrong) return `All ${count(t.ways)} combinations of page writes and power failure recover correctly.`;
+  const parts = [t.lost ? `${count(t.lost)} lose an acknowledged transaction` : "", t.mixed ? `${count(t.mixed)} leave wrong pages` : ""].filter(Boolean);
+  const none = !t.mixed ? ". None leaves a wrong page" : !t.lost && !rules.logFirst && rules.compares ? ". None loses an acknowledged transaction" : "";
+  return `Of ${count(t.ways)} combinations of page writes and power failure, ${parts.join(" and ")}${none}. <button type="button" class="ct-show" data-key="show"${live ? "" : " disabled"}>Show an example</button>`;
 }
 
 export function render(): string {

@@ -13,7 +13,7 @@ export function saysHtml(order: string, w: Who): string {
 export const endLabel = (end: string): string => `${cap(full[end.toUpperCase() as Who])}: ${end === end.toUpperCase() ? "first query" : "commit"}`;
 export const placeText = (order: string, end: string): string => {
   const i = order.indexOf(end);
-  return i ? `after ${endLabel(order[i - 1]).toLowerCase()}` : "first of all";
+  return i ? `after ${endLabel(order[i - 1]).toLowerCase()}` : "first of the six";
 };
 
 const at: Record<Who, [number, number]> = { R: [130, 20], W: [204, 128], D: [56, 128] };
@@ -38,7 +38,7 @@ export function graphHtml(order: string): string {
 export function verdictHtml(order: string): string {
   const e = explained(order);
   const { fails } = answers(order);
-  const first = e ? `One at a time, <b>${e.map((w) => full[w]).join(", ")}</b> gives the same.` : `The arrows go round. <b>No order gives this.</b>`;
+  const first = e ? `Equivalent serial order: <b>${e.map((w) => full[w]).join(", ")}</b>.` : `The dependencies form a cycle. <b>No serial order gives this result.</b>`;
   return `<p>${first}</p><p>At serializable, ${fails ? `PostgreSQL <b>fails the ${full[fails as Who]}</b>.` : "all three commit."}</p>`;
 }
 

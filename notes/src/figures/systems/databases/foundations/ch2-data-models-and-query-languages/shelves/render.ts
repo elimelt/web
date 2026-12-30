@@ -11,12 +11,12 @@ const records = (n: number) => `${n} record${n === 1 ? "" : "s"}`;
 export const tally = (o: Outcome): string => (o.possible ? `${o.write ? "writes" : "reads"} ${o.touched}` : "no place");
 
 export function says(s: State, o: Outcome): string {
-  if (!o.possible) return "A group exists only inside its members, so one without members can’t be stored.";
+  if (!o.possible) return "Groups are stored only inside users, so a group without members can’t be stored.";
   const did = `${records(o.touched)} ${o.write ? "written" : "read"}`;
   const unused = o.shelves.flatMap((x) => x.records).filter((r) => r.touch).flatMap((r) => r.lines).filter((l) => !l.used).length;
   const extra = o.write
     ? (o.touched > 1 ? ", because each member’s record has its own copy of the name" : "")
-    : unused ? `, with ${unused} line${unused === 1 ? "" : "s"} nobody asked for` : "";
+    : unused ? `, with ${unused} line${unused === 1 ? "" : "s"} that the task doesn’t use` : "";
   return `${did}${extra}.`;
 }
 
@@ -37,7 +37,7 @@ export function shelvesHtml(o: Outcome): string {
 
 const place = (name: "orders" | "groups", label: string, off: string): string =>
   `<fieldset><legend>${label}</legend>${(["inside", "apart"] as const)
-    .map((p) => `<label><input type="radio" name="${name}" value="${p}"${START[name] === p ? " checked" : ""}${off}><span>${p === "inside" ? "inside the user" : "on their own"}</span></label>`)
+    .map((p) => `<label><input type="radio" name="${name}" value="${p}"${START[name] === p ? " checked" : ""}${off}><span>${p === "inside" ? "inside the user" : "separately"}</span></label>`)
     .join("")}</fieldset>`;
 
 export function render(): string {
@@ -49,5 +49,5 @@ export function render(): string {
 <div class="sh-body"><fieldset class="sh-tasks"><legend>Records touched</legend>${tasks}</fieldset>
 <div class="sh-shelves" data-part="shelves">${shelvesHtml(o)}</div></div>
 <p class="sh-says" data-part="says" aria-live="polite">${says(START, o)}</p>
-<p class="sh-key">In a record that is read or written, the faded lines are of no use to the task. The search for the records is left to an index and not counted.</p>`;
+<p class="sh-key">In a record that is read or written, the task doesn’t use the faded lines. Index lookups that find the records are not counted.</p>`;
 }

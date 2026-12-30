@@ -58,7 +58,7 @@ export function parse(text: string): Pattern[] {
     if (isVar(p)) return { s, o, path: p };
     const path = p.split("/").map((part) => {
       const m = /^(\^?)([^*+?^()|!]+)([*+?]?)$/.exec(part);
-      if (!m) throw new QueryError(`“${p.slice(0, 40)}” isn’t a path this store can follow.`);
+      if (!m) throw new QueryError(`“${p.slice(0, 40)}” isn’t a supported path.`);
       return { name: m[2], back: m[1] === "^", times: m[3] as Step["times"] };
     });
     return { s, o, path };

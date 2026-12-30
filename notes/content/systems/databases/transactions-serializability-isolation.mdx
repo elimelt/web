@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Two transactions that are each correct can break a rule when their statements interleave. Four small programs run in all twenty orders on every isolation level of PostgreSQL and MySQL, to see which orders each level refuses, how it refuses them, and when a weaker level will do.
+description: "Serializability and the dependency graph, and what each isolation level of PostgreSQL and MySQL permits, recorded for four small programs in all twenty orders of their statements. Also two-phase locking, gap locks, retries, and when a weaker level is sufficient."
 sources:
   - title: Berenson et al. (1995), A Critique of ANSI SQL Isolation Levels
     url: https://arxiv.org/abs/cs/0701157
@@ -36,7 +36,9 @@ sources:
     type: docs
 ---
 
-A hospital needs at least one doctor on call at all times. Tonight it has two, Alice and Bob, and both would like the evening off. When either of them asks, the hospital's app runs this:
+An execution of overlapping transactions is **serializable** if some order of running them one at a time gives the same result. A rule that every transaction preserves on its own then also holds when they overlap. SQL's weaker isolation levels permit other results, and PostgreSQL, MySQL, Oracle and SQL Server default to one of these levels.
+
+Suppose a hospital needs at least one doctor on call. Alice and Bob are both on call, and both ask to go off. The application runs one transaction for each request, here Alice's:
 
 ```sql
 BEGIN;
@@ -46,95 +48,113 @@ UPDATE doctors SET on_call = false WHERE name = 'Alice';
 COMMIT;
 ```
 
-`BEGIN` and `COMMIT` make this one transaction, so [[systems/databases/write-ahead-logging-and-recovery|even a crash]] leaves either all of it or none.<Side>Over several machines, that takes [[systems/distributed-systems/consensus-and-commit/two-phase-commit|a protocol of its own]].</Side> They don't keep Bob's statements from running between Alice's. Swap neighbouring statements below and see who is left on call. PostgreSQL ran every order you can make, at its default settings.
+`BEGIN` and `COMMIT` make the transaction atomic: all of it takes effect or none, [[systems/databases/write-ahead-logging-and-recovery|even after a crash]].<Side>Across several machines, atomicity needs [[systems/distributed-systems/consensus-and-commit/two-phase-commit|a separate commit protocol]].</Side> Atomicity does not keep Bob's statements from running between Alice's.
+
+The figure shows both transactions on PostgreSQL at its default level, read committed. In the initial order, both `SELECT`s return two names and nobody is left on call. The round buttons swap neighboring statements.
 
 <Interleave id="shift" />
 
-Of the 20 orders, 18 leave nobody on call. The other two are those where one transaction ends before the other begins.<Side>Two requests sent at the same moment left nobody on call in [97% of 3,000 trials](/systems/databases/isolation-experiments/write_skew.json).</Side>
+Of the 20 possible orders, 18 leave nobody on call. In the other two, one transaction ends before the other begins. When the two requests were sent at the same moment, [97% of 3,000 trials](/systems/databases/isolation-experiments/write_skew.json) left nobody on call.
 
-## Which came first?
+<span id="which-came-first"></span>
 
-The program has no bug. Run alone it keeps the rule, and so would Alice's run followed by Bob's, or Bob's followed by Alice's. A database may let transactions overlap, then, but the result has to be one that some order without overlap would have given. Such a run is called **serializable**.
+## Serializability and the dependency graph
 
-What each `SELECT` saw tells you which order that could be. If Bob's `SELECT` saw Alice's update, she came first. If it missed the update, he did, because otherwise he would have seen it.
+In an equivalent serial order, Alice's transaction precedes Bob's if Bob's `SELECT` saw Alice's update, and follows it if the `SELECT` missed the update.
 
-PostgreSQL normally shows a `SELECT` only what has been committed when it runs, so each misses the other's update unless the other has finished. When both miss, each has to come before the other, which no order allows.
+At read committed, a `SELECT` sees only what has been committed when it runs. In the 18 overlapping orders, each `SELECT` misses the other transaction's update. Each transaction would have to precede the other, which no serial order allows.
 
-For more transactions, draw an arrow from each one to those it must precede. If the arrows never lead back to where they started, following them [[algorithms/graphs/DAGs|gives an order]] that explains everything anyone read, unless someone read a value that was later rolled back.<Side>Two writes to one row give an arrow as well, from the earlier to the later. [Adya et al.](https://pmg.csail.mit.edu/papers/icde00.pdf) define isolation levels mostly by which circles of arrows they rule out.</Side>
+In general, a **dependency graph** has an edge from each transaction to those it must precede. If the graph has no cycle, a [[algorithms/graphs/DAGs|topological order]] of it is a serial order that explains every read, unless a transaction read a value that was later rolled back.<Side>Two writes to one row also give an edge, from the earlier to the later.</Side>
 
-That order may contradict the clock, which [[systems/distributed-systems/replication-and-consistency/consistency|linearizability]] forbids.
+The serial order can differ from the order in real time, which [[systems/distributed-systems/replication-and-consistency/consistency|linearizability]] forbids.
 
-## What each level lets through
+<span id="what-each-level-lets-through"></span>
 
-A database can promise serializable runs only by making some transactions wait or start again. SQL's weaker levels interfere less and mostly let more through. Below, each column is one of the 20 orders and each row an isolation level of a real server.
+## What each isolation level permits
+
+Weaker levels generally make fewer transactions wait or fail, and permit more wrong results. For each of four programs, the figure has a column for each of the 20 orders and a row for each isolation level.
 
 <Orders id="orders" />
 
-For the doctors, only `SERIALIZABLE` is enough.<Side>MySQL's read uncommitted gets <Try on="orders" do="oncall 3 AABABB">six more orders right</Try> than read committed, but by luck: Bob sees Alice's update before she commits, and would have seen it even if she had then rolled back.</Side> A counter is different: each program reads *n*, adds one and writes the result, so both update the same row. Here PostgreSQL's `REPEATABLE READ` <Try on="orders" do="counter 1 ABABAB">refuses all 18 orders</Try> that would lose an increment, and MySQL's level of the same name <Try on="orders" do="counter 5 ABABAB">lets all 18 through</Try>.
+For the doctors, only `SERIALIZABLE` excludes every wrong result.<Side>MySQL's read uncommitted gets <Try on="orders" do="oncall 3 AABABB">six more orders right</Try> than read committed, because one `SELECT` sees the other transaction's update before it is committed. It would see the update even if that transaction then rolled back.</Side>
 
-On both servers the `SELECT` reads a snapshot, the rows as they were when the transaction first read. At the `UPDATE` they part ways. PostgreSQL fails it if the row has changed since the snapshot. MySQL [applies it to the newest row](https://dev.mysql.com/doc/refman/8.4/en/innodb-consistent-read.html), and so overwrites an increment that the program never saw. The doctors get past PostgreSQL's check because each updates a row that nobody else has changed.
+In the counter program, both transactions update the same row. PostgreSQL's `REPEATABLE READ` <Try on="orders" do="counter 1 ABABAB">fails one transaction in all 18 overlapping orders</Try>. MySQL's <Try on="orders" do="counter 5 ABABAB">loses an increment in all 18</Try>.
 
-In the transfer, Alice moves 40 from account *a* to *b* while Bob adds the two up. At read committed every statement sees what is committed when it runs, so he can <Try on="orders" do="transfer 0 BAAABB">read *a* before the transfer and *b* after it</Try> and get a total that never existed. A snapshot cures that, since both reads then come from the same instant.
+On both servers, a `SELECT` at repeatable read uses a snapshot: the rows as they were when the transaction first read. The servers differ at the `UPDATE`. PostgreSQL's fails if the row has changed since the snapshot. MySQL [applies it to the newest version of the row](https://dev.mysql.com/doc/refman/8.4/en/innodb-consistent-read.html) and overwrites an increment that the program never read.
 
-These mistakes have names. In the booking, the last one, each program checks that a room is free and then takes it.
+PostgreSQL's check does not catch the doctors, because each transaction updates a row that the other has not changed.
 
-| Name | What went wrong | Where to see it | First level that stops it |
+In the transfer, Alice's transaction moves money from account *a* to account *b* while Bob's adds up the two. At read committed, Bob's can <Try on="orders" do="transfer 0 BAAABB">read *a* before the transfer and *b* after it</Try> and get a total that never existed. On a snapshot, both reads reflect the same instant.
+
+In the booking, each transaction checks that a room is free and then books it. The errors in the four programs have standard names:
+
+| Anomaly | Definition | Example | First level that prevents it |
 | --- | --- | --- | --- |
-| Dirty read | A read returned a value that could still be rolled back | <Try on="orders" do="transfer 3 ABBABA">transfer, MySQL read uncommitted</Try> | read committed |
-| Read skew | Two reads came from different moments | <Try on="orders" do="transfer 0 BAAABB">transfer, read committed</Try> | repeatable read |
-| Lost update | A write was computed from a value that had since changed | <Try on="orders" do="counter 0 ABABAB">counter, read committed</Try> | repeatable read on PostgreSQL, serializable on MySQL |
-| Write skew | Each wrote a row the other's decision rested on | <Try on="orders" do="oncall 1 ABABAB">doctors, repeatable read</Try> | serializable |
-| Phantom | A row appeared that would have changed an earlier search | <Try on="orders" do="booking 1 ABABAB">booking, repeatable read</Try> | serializable |
+| Dirty read | A read returns a value that can still be rolled back | <Try on="orders" do="transfer 3 ABBABA">transfer, MySQL read uncommitted</Try> | read committed |
+| Read skew | Two reads reflect different moments | <Try on="orders" do="transfer 0 BAAABB">transfer, read committed</Try> | repeatable read |
+| Lost update | A write is computed from a value that has since changed | <Try on="orders" do="counter 0 ABABAB">counter, read committed</Try> | repeatable read on PostgreSQL, serializable on MySQL |
+| Write skew | Each transaction writes a row that the other's decision depended on | <Try on="orders" do="oncall 1 ABABAB">doctors, repeatable read</Try> | serializable |
+| Phantom | A row appears that would have changed an earlier search | <Try on="orders" do="booking 1 ABABAB">booking, repeatable read</Try> | serializable |
 
-The SQL standard describes the levels below serializable by three mistakes only, and ruling those out isn't enough. They are a dirty read, a row that differs when it is read again, and a search that finds other rows when it is run again, a narrower phantom than the one above.
+The SQL standard defines the levels below serializable by three anomalies only: a dirty read, a row that differs when read again, and a search that finds other rows when repeated (narrower than the phantom in the table). Excluding these is not enough for serializability, as [Berenson et al.](https://arxiv.org/abs/cs/0701157) showed.
 
-PostgreSQL's `REPEATABLE READ`, which is [[systems/databases/mvcc-snapshot-isolation|snapshot isolation]], makes none of the three, because on a snapshot nothing changes when you look again. It still loses both doctors and books the room twice, as [Berenson et al.](https://arxiv.org/abs/cs/0701157) warned in 1995.
+PostgreSQL's `REPEATABLE READ` is [[systems/databases/mvcc-snapshot-isolation|snapshot isolation]]. It permits none of the three, because a snapshot does not change between reads, but it still takes both doctors off call and books the room twice.
 
-## Waiting for each other
+<span id="waiting-for-each-other"></span>
 
-A server can refuse an order in two ways. It can make one transaction wait, so that its statements run later and the order becomes a harmless one, or it can fail one, for the program to run again.
+## How servers enforce serializability
 
-The classic scheme starts with waiting. Take a read lock on a row before reading it and a write lock before writing it. Many transactions may share a read lock, but a write lock excludes all others. Keep every lock until the transaction ends. This is *two-phase locking*.<Side>The [two phases](https://www.csd.uoc.gr/~hy460/pdf/p624-eswaran.pdf) are taking locks and releasing them. To be serializable it is enough to take none after the first release.</Side>
+A server can make a transaction wait, so that its statements run in a safe order, or fail it, so that the program has to run it again.
+
+### Two-phase locking
+
+Under **two-phase locking**, a transaction takes a read lock on a row before reading it and a write lock before writing it. Many transactions can share a read lock, while a write lock excludes all others. Here every lock is held until the transaction ends.<Side>Serializability only requires [two phases](https://www.csd.uoc.gr/~hy460/pdf/p624-eswaran.pdf): a transaction acquires no lock after its first release.</Side>
 
 <Listing id="locks" file="isolation-experiments/two_phase.py" lines="1-31" />
 
-Why does it work? An arrow from Alice to Bob means that they touched the same row, one of them to write, and that he got his lock only when she had <Try on="locks" do="23-29">finished</Try>. A circle of arrows would need each to finish before the other.
+The dependency graph then has no cycle. An edge from Alice's transaction to Bob's means that both used a row and at least one wrote it. Bob's got its lock only after Alice's had <Try on="locks" do="23-29">finished</Try>. In a cycle, each would have to finish before the other.
 
-Now take two doctors who have both read. Alice's update needs a write lock on her row, which Bob holds a read lock on, and his needs the same of her. The circle of arrows has become <Try on="locks" do="14-17">a circle of waiting</Try>, which the lock manager breaks by <Try on="orders" do="oncall 6 ABABAB">failing one of them</Try>. That happens in 12 orders. In the other six that overlap, one has written before the other reads, so <Try on="orders" do="oncall 6 AABABB">the reader waits</Try> and nobody fails.
+If both doctors' transactions read before either writes, each needs a write lock on a row that the other has read-locked. This is a **deadlock**. The lock manager <Try on="locks" do="14-17">detects the cycle of waits</Try> and <Try on="orders" do="oncall 6 ABABAB">fails one transaction</Try>. If one transaction has written but not finished when the other reads, <Try on="orders" do="oncall 6 AABABB">the reader waits</Try> and neither fails.
 
-MySQL's `SERIALIZABLE` [works like this](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html). Replaying all four programs with the class above, in every order, gives the same reads, waits and failures as MySQL, provided the booking locks the hour, since it has no row yet.
+MySQL's `SERIALIZABLE` [uses this scheme](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html). In [a test](/systems/databases/isolation-experiments/two_phase_test.py), the class above gave the same reads, waits and failures as MySQL for all four programs in every order. For the booking it has to lock the hour, because there is no row yet.
 
-In PostgreSQL's `SERIALIZABLE` nobody waits for a reader. Everyone reads from a snapshot, the server tracks which reads missed whose writes, and it fails a transaction when [[systems/databases/mvcc-snapshot-isolation#The first to commit|those arrows could close a circle]]. It doesn't check that they do, so a harmless one can fail too.
+### Conflict detection on snapshots
 
-## A lock on nothing
+In PostgreSQL's `SERIALIZABLE`, no write waits for a reader. Transactions read from snapshots, and the server tracks which reads missed which writes. It fails a transaction when [[systems/databases/mvcc-snapshot-isolation#The dangerous structure|those dependencies could be part of a cycle]], without checking that they are, so some harmless transactions fail too.
 
-`SELECT … FOR UPDATE` lets a program ask for write locks itself, at any level. Tick the box above, and <Try on="orders" do="oncall+lock 0 ABABAB">the doctors</Try> and <Try on="orders" do="counter+lock 5 ABABAB">the counter</Try> have no red left. On PostgreSQL, use it at read committed, where the second one only waits. From repeatable read up <Try on="orders" do="oncall+lock 1 ABABAB">it fails after waiting</Try>, because the row has changed since its snapshot.
+<span id="a-lock-on-nothing"></span>
 
-Then try <Try on="orders" do="booking+lock 0 ABABAB">the booking</Try>. PostgreSQL's read committed still books the room twice in 18 orders. The search found no row, so there was no row to lock.
+## Locking reads and gap locks
 
-What needs a lock is the *absence* of a row. From repeatable read up, MySQL locks the gap in the index where such a row would go. A gap lock keeps others from inserting there, but [not from locking the same gap](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking.html). Two programs that have both searched both hold it, so each insert waits for the other, and <Try on="orders" do="booking+lock 5 ABABAB">one of them is failed</Try>.
+`SELECT … FOR UPDATE` takes write locks on the rows it returns, at any isolation level. With the box ticked in the figure, <Try on="orders" do="oncall+lock 0 ABABAB">the doctors</Try> and <Try on="orders" do="counter+lock 5 ABABAB">the counter</Try> have no wrong result at any level. On PostgreSQL at read committed, the second transaction only waits. From repeatable read up <Try on="orders" do="oncall+lock 1 ABABAB">it fails after waiting</Try>, because the row has changed since its snapshot.
 
-## When a weaker level will do
+At read committed, and at PostgreSQL's repeatable read, `FOR UPDATE` does not protect <Try on="orders" do="booking+lock 0 ABABAB">the booking</Try>, because the search finds no row to lock.
 
-At `SERIALIZABLE` you can stop thinking about interleavings, on two conditions. Every transaction that touches the data has to run at that level: with only Alice's at `SERIALIZABLE`, PostgreSQL [let both doctors leave](/systems/databases/isolation-experiments/mixed_levels.txt) in the same 18 orders. And whatever fails has to be run again, which is your job:
+From repeatable read up, MySQL locks the gap in the index where such a row would go. This **gap lock** blocks inserts by others, but [not locks on the same gap](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking.html). When both transactions have searched, both hold it and each insert waits for the other, so <Try on="orders" do="booking+lock 5 ABABAB">one of them fails</Try>.
+
+<span id="when-a-weaker-level-will-do"></span>
+
+## When a weaker level is sufficient
+
+`SERIALIZABLE` prevents these errors only if every transaction that touches the data runs at that level. With only Alice's at `SERIALIZABLE`, PostgreSQL [left nobody on call](/systems/databases/isolation-experiments/mixed_levels.txt) in the same 18 orders. The application also has to run failed transactions again:
 
 <Listing id="retry" file="isolation-experiments/retry.py" lines="1-19" />
 
-<Try on="retry" do="15">All of the work</Try> runs again, `SELECT` and `UPDATE`, because what it read the first time was out of date. Keep out of it whatever must not happen twice, like sending mail.<Side>On MySQL, set the level before the transaction starts and catch error 1213, a deadlock.</Side>
+<Try on="retry" do="15">All of the work</Try> runs again, including the `SELECT`, because what it read the first time is out of date. Steps that must not happen twice, such as sending mail, belong outside it.<Side>On MySQL, set the level before the transaction starts and catch error 1213, a deadlock.</Side>
 
-The level itself can be cheap. In [a benchmark](/systems/databases/mvcc-experiments/pgbench.txt) of small bank transactions, three updates each, PostgreSQL's serializable ran 4% slower than repeatable read as long as it used indexes. Where it scanned the small tables instead, it ran 77% slower, because [[systems/databases/mvcc-snapshot-isolation#What PostgreSQL checks|a scan counts as reading every row]].
+In [a benchmark](/systems/databases/mvcc-experiments/pgbench.txt) of bank transactions, PostgreSQL's serializable ran 4% slower than repeatable read with index lookups and 77% slower with scans of the small tables, because [[systems/databases/mvcc-snapshot-isolation#Conflict detection in PostgreSQL|a scan counts as reading every row]].
 
-What costs more, waiting or running again? Let [eight clients](/systems/databases/isolation-experiments/summary.txt) add to one counter. At serializable, retrying at once, they made 263 commits a second, with four retries for each. With `FOR UPDATE` at read committed they wait for the row instead, and made 1,832. `n = n + 1` made 2,337: it waits too, then goes on with the row's new value.
+Waiting was faster than retrying when [eight clients](/systems/databases/isolation-experiments/summary.txt) incremented one counter. At serializable, they made 263 commits a second, with four retries for each. With `FOR UPDATE` at read committed, they made 1,832. The single statement `n = n + 1`, which waits and then uses the row's new value, made 2,337.
 
-Whether less will do depends on the decision:
+The level needed depends on the decision:
 
-| The decision rests on | Use |
+| The decision depends on | Use |
 | --- | --- |
-| The old value of the row you write | One `UPDATE`, at read committed |
+| The old value of the row being written | One `UPDATE`, at read committed |
 | Other rows, which exist | `SELECT … FOR UPDATE` on all of them, at read committed |
 | A row that must not exist | A constraint |
 | Several reads that have to agree, with no write | Repeatable read, on PostgreSQL and MySQL |
-| Anything else, or you can't tell | Serializable, with the retry loop |
+| Anything else | Serializable, with the retry loop |
 
 ```sql
 -- doctors: the second SELECT waits, then finds one name
@@ -152,23 +172,25 @@ ALTER TABLE bookings ADD EXCLUDE
   USING gist (room WITH =, during WITH &&);
 ```
 
-One statement protects only the row it writes. An `UPDATE` that counts the doctors in a subquery still [sends both home](/systems/databases/isolation-experiments/mixed_levels.txt) at read committed, because counting Bob's row doesn't lock it. And when a constraint refuses a booking, don't retry: the room is taken.
+A single `UPDATE` protects only the row it writes. At read committed, one that counts the doctors in a subquery still [takes both off call](/systems/databases/isolation-experiments/mixed_levels.txt), because counting Bob's row does not lock it. An `INSERT` that checks `WHERE NOT EXISTS` also books the room twice at that level. A booking that violates the constraint should not be retried, because the room is taken.
 
-## The same name, other promises
+<span id="the-same-name-other-promises"></span>
 
-None of these servers gives you `SERIALIZABLE` unless you ask, and a level's name doesn't tell you what it does.
+## Isolation levels by database
+
+Levels with the same name behave differently from one database to another:
 
 | | Default | Repeatable read is | Serializable is |
 | --- | --- | --- | --- |
-| PostgreSQL | read committed | snapshot isolation | snapshot, failing what could close a circle |
+| PostgreSQL | read committed | snapshot isolation | snapshot isolation with conflict detection |
 | MySQL (InnoDB) | repeatable read | snapshot for reads, newest row for writes | two-phase locking |
 | [Oracle](https://docs.oracle.com/database/122/CNCPT/data-concurrency-and-consistency.htm) | read committed | not offered | snapshot isolation |
 | [SQL Server](https://learn.microsoft.com/en-us/sql/t-sql/statements/set-transaction-isolation-level-transact-sql) | read committed | locks on the rows read | locks on the rows and the ranges read |
 
-The counter that was safe at PostgreSQL's repeatable read loses increments at MySQL's, as [Jepsen's testers](https://jepsen.io/analyses/mysql-8.0.34) found too. By this table, the two doctors can both leave at Oracle's `SERIALIZABLE`.
+[Jepsen's tests](https://jepsen.io/analyses/mysql-8.0.34) also found lost updates at MySQL's repeatable read. By this table, Oracle's `SERIALIZABLE` lets both doctors go off call.
 
 <details>
-<summary>The notation in papers</summary>
+<summary>Anomalies as histories</summary>
 
 [Berenson et al.](https://arxiv.org/abs/cs/0701157) write a run as a history: $r_1[x]$ is a read of $x$ by transaction 1, $w_1[x]$ a write, $c_1$ a commit and $a_1$ a rollback. $P$ is a search condition.
 
@@ -182,7 +204,7 @@ The counter that was safe at PostgreSQL's repeatable read loses increments at My
 | A5A | Read skew | $r_1[x] \ldots w_2[x] \ldots w_2[y] \ldots c_2 \ldots r_1[y] \ldots (c_1 \text{ or } a_1)$ |
 | A5B | Write skew | $r_1[x] \ldots r_2[y] \ldots w_1[y] \ldots w_2[x] \ldots (c_1 \text{ and } c_2)$ |
 
-The levels allow them as follows (their table 4, without cursor stability). No level allows P0, because rolling back transaction 1 could then erase what transaction 2 wrote.
+Their table 4, here without cursor stability, gives the patterns that each level allows. No level allows P0, because rolling back transaction 1 could then erase what transaction 2 wrote.
 
 | Level | P1 | P2 | P3 | P4 | A5A | A5B |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -192,32 +214,27 @@ The levels allow them as follows (their table 4, without cursor stability). No l
 | Snapshot isolation | no | no | sometimes | no | no | yes |
 | Serializable | no | no | no | no | no | no |
 
-P3 is wider than the standard's phantom: it counts any matching row written before transaction 1 ends, even if 1 never searches again. That is why snapshot isolation has "sometimes" there. Its "no" under P2 means only that a second read of a row finds the same value: taken literally, P2 is part of every write skew. Snapshot isolation is neither above nor below repeatable read by locking: one allows write skew, the other phantoms.
+P3 counts any matching row written before transaction 1 ends, even if 1 never searches again, so snapshot isolation has "sometimes" there. Its "no" under P2 means only that a second read of a row finds the same value.
 
-These patterns describe locking. A server with several versions of a row can let a pattern happen and still give a serializable result, which is why Adya et al. define levels mostly by circles of arrows.
+Snapshot isolation is neither stronger nor weaker than repeatable read by locking, since the first allows write skew and the second allows phantoms.
+
+With several versions of a row, a pattern can happen in an execution that is still serializable. [Adya et al.](https://pmg.csail.mit.edu/papers/icde00.pdf) therefore define levels mostly by the cycles they exclude from the dependency graph.
 
 </details>
 
 <details>
 <summary>How this was made</summary>
 
-**All orders.** [`orders.py`](/systems/databases/isolation-experiments/orders.py) opens one connection per transaction and sends the next statement when the server has answered the last one or reports that it is waiting for a lock. The servers were PostgreSQL 16.16 and MySQL 8.0.46. Two complete recordings came out [the same](/systems/databases/isolation-experiments/orders.json), waits and failures included. In all 1,120 runs shown, a wrong result and a circle of arrows occur together or not at all. An order in the figure is the order in which statements were sent, and a statement that waits runs later. The table there stores `on_call` as 0 or 1 and carries other names than the SQL printed above.
+**All orders.** [`orders.py`](/systems/databases/isolation-experiments/orders.py) opens one connection per transaction and sends the next statement when the server has answered the last one or reports that it is waiting for a lock. The servers were PostgreSQL 16.16 and MySQL 8.0.46. An order in the figure is the order in which statements were sent.
 
-**The lock manager** is compared with MySQL by [`two_phase_test.py`](/systems/databases/isolation-experiments/two_phase_test.py). For the booking it locks the hour rather than a row. Made to lock only rows that exist, it books the room twice in the same 12 orders as MySQL's read committed with `FOR UPDATE`.
+Two complete recordings were [identical](/systems/databases/isolation-experiments/orders.json), waits and failures included. In all 1,120 runs shown, the result is wrong exactly when the dependency graph has a cycle.
 
-**The retry loop** is run by [`retry_test.py`](/systems/databases/isolation-experiments/retry_test.py): three doctors ask at once, 200 times, and one always stays.
+**The retry loop** is run by [`retry_test.py`](/systems/databases/isolation-experiments/retry_test.py): three doctors ask at the same time, and in all 200 trials one is left on call.
 
-**One statement, and mixed levels.** [`mixed_levels.py`](/systems/databases/isolation-experiments/mixed_levels.py) ran on PostgreSQL 16.16. An `INSERT` that checks `WHERE NOT EXISTS` in the same statement books the room twice as well.
+**The single statements and mixed levels** ran on PostgreSQL 16.16 ([`mixed_levels.py`](/systems/databases/isolation-experiments/mixed_levels.py)).
 
-**Under load.** Eight clients add to one counter on PostgreSQL. A failed transaction is retried at once, without the pause of the loop above.
+**The eight clients** retried a failed transaction at once, without the pause of the loop above. With a plain `SELECT` at read committed they made 2,457 commits a second and lost 86% of the increments. The other methods lost none.
 
-| How n is raised | Level | Increments lost | Retries per commit | Commits per second |
-| --- | --- | --- | --- | --- |
-| Read, add, write | read committed | 86% | 0 | 2,457 |
-| Read, add, write | serializable | none | 4.03 | 263 |
-| Read with `FOR UPDATE`, add, write | read committed | none | 0 | 1,832 |
-| `n = n + 1` | read committed | none | 0 | 2,337 |
-
-[`lost_update.py`](/systems/databases/isolation-experiments/lost_update.py) and [`write_skew.py`](/systems/databases/isolation-experiments/write_skew.py) ran on PostgreSQL 16.15 on a 4 vCPU Intel Xeon at 2.10 GHz with 15 GB of RAM, clients on the same machine, Python 3.13 and psycopg 3.3.9, `shared_buffers = 512MB`, otherwise default settings with `fsync` on. Each figure in the table is the mean of three runs of 4,000 commits, eight clients with 500 each. The doctors ran 1,000 trials in each of three runs. [All results](/systems/databases/isolation-experiments/summary.txt), with their spread and with MySQL's numbers.
+[`lost_update.py`](/systems/databases/isolation-experiments/lost_update.py) and [`write_skew.py`](/systems/databases/isolation-experiments/write_skew.py) ran on PostgreSQL 16.15 on a 4 vCPU Intel Xeon at 2.10 GHz with 15 GB of RAM, with clients on the same machine, Python 3.13, psycopg 3.3.9, `shared_buffers = 512MB` and other settings at their defaults. Each rate is the mean of three runs of 4,000 commits. [All results](/systems/databases/isolation-experiments/summary.txt) include their spread and MySQL's numbers.
 
 </details>

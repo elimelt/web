@@ -1,5 +1,5 @@
 // Markup for the failover: two logs side by side, position by position, and
-// what a browser that carries position 9 gets from the new leader.
+// what a client that carries position 9 gets from the new leader.
 
 import { esc } from "#lib/format.ts";
 import { THREAD, quoted } from "../thread.ts";
@@ -7,6 +7,8 @@ import { ARRIVE, TOKEN, type Follower, after } from "./model.ts";
 
 const FIRST = 5;
 const LAST = 11;
+/** Messages the new leader has taken at first: enough for its log to reach the old position. */
+export const START = 1;
 /** Messages the figure has room for after promoting this one. */
 export const room = (f: Follower): number => Math.min(ARRIVE.length, LAST - after(f, 0).shared);
 
@@ -25,15 +27,15 @@ export function logsHtml(f: Follower, k: number): string {
 export function answersHtml(f: Follower, k: number): string {
   const s = after(f, k);
   const end = s.log[s.log.length - 1];
-  const bare = s.bare === "waits" ? `waits, because the log ends at ${s.log.length}.` : `gets a page that ends with ${esc(quoted(end))} <b>“${esc(THREAD[TOKEN - 1].text)}” is gone, and nothing says so.</b>`;
-  return `<p><span><code>${TOKEN}</code></span><span>${bare}</span></p><p><span><code>${TOKEN}, timeline 1</code></span><span>is told that timeline 1 ended at ${s.shared}, so what it saw at ${TOKEN} is lost.</span></p>`;
+  const bare = s.bare === "waits" ? `waits, because the log ends at ${s.log.length}.` : `gets a thread that ends with ${esc(quoted(end))} <b>“${esc(THREAD[TOKEN - 1].text)}” is missing, and no error is reported.</b>`;
+  return `<p><span><code>${TOKEN}</code></span><span>${bare}</span></p><p><span><code>${TOKEN}, timeline 1</code></span><span>gets an error: timeline 1 ended at ${s.shared}, so entry ${TOKEN} is lost.</span></p>`;
 }
 
 const pick = (f: Follower, on: boolean): string => `<label><input type="radio" name="promoted" value="${f}"${on ? " checked" : ""} disabled><span>${f}, at ${after(f, 0).shared}</span></label>`;
 
 export function render(): string {
-  return `<div class="rs-bar"><span role="radiogroup" aria-label="Follower to promote" class="rs-pick">Promote ${pick("near", true)}${pick("far", false)}</span><button type="button" data-part="arrive" disabled>A message arrives</button></div>
-<div data-part="logs">${logsHtml("near", 0)}</div>
-<div class="rs-asks">A browser that has seen “${esc(THREAD[TOKEN - 1].text)}” asks a follower of the new leader for the page and sends
-<div data-part="answers" aria-live="polite">${answersHtml("near", 0)}</div></div>`;
+  return `<div class="rs-bar"><span role="radiogroup" aria-label="Follower to promote" class="rs-pick">Promote ${pick("near", true)}${pick("far", false)}</span><button type="button" data-part="arrive" disabled>Add a message</button></div>
+<div data-part="logs">${logsHtml("near", START)}</div>
+<div class="rs-asks">A client that has read “${esc(THREAD[TOKEN - 1].text)}” asks a follower of the new leader for the thread and sends
+<div data-part="answers" aria-live="polite">${answersHtml("near", START)}</div></div>`;
 }

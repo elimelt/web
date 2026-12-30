@@ -11,7 +11,7 @@ const STAGES = ["", "sort", "uniq -c", "sort -r -n", "head -n 5"];
 export const START: Setup = { field: 7, out: [] };
 
 const stage = (i: number): string =>
-  `<span class="bp-pipe">| <button type="button" class="bp-stage" data-stage="${i}" aria-pressed="true" title="Take ${STAGES[i]} out, or put it back" disabled>${STAGES[i]}</button></span>`;
+  `<span class="bp-pipe">| <button type="button" class="bp-stage" data-stage="${i}" aria-pressed="true" title="Remove or restore ${STAGES[i]}" disabled>${STAGES[i]}</button></span>`;
 
 const classes = (hide: boolean, lit: boolean): string => (hide ? ' class="bp-rare"' : lit ? ' class="bp-lit"' : "");
 

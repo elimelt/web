@@ -1,8 +1,10 @@
 import { ORDERS, edges, ending, reason, run, verdict } from "../Orders/model.ts";
 import { heads, transcript } from "../Orders/transcript.ts";
-import { START, canSwap } from "./model.ts";
+import { START, canSwap, swap } from "./model.ts";
 
 const LEVEL = "pg/READ COMMITTED";
+/** Shown first: one swap from a serial order, and nobody is left on call. */
+export const OPENING = swap(START, 2);
 const at = (order: string) => run("oncall", false, LEVEL, ORDERS.indexOf(order));
 
 export const wrongOrder = (order: string): boolean => verdict("oncall", at(order)) === "wrong";
@@ -20,10 +22,10 @@ export function endHtml(order: string): string {
 
 export function triedHtml(tried: Set<string>): string {
   const wrong = [...tried].filter(wrongOrder).length;
-  return `Orders tried: ${tried.size} of ${ORDERS.length}. ${wrong ? `${wrong} left nobody on call.` : ""}`;
+  return `Orders shown so far: ${tried.size} of ${ORDERS.length}, ${wrong} with nobody left on call.`;
 }
 
-export const render = (order = START): string => `<div class="tx-heads">${heads()}</div>
+export const render = (order = OPENING): string => `<div class="tx-heads">${heads()}</div>
 <ol class="tx" data-part="steps">${stepsHtml(order)}</ol>
 <p class="il-end" data-part="end" aria-live="polite">${endHtml(order)}</p>
 <p class="il-tried" data-part="tried">${triedHtml(new Set([order]))}</p>`;

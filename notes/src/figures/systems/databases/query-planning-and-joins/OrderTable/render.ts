@@ -1,6 +1,6 @@
 // Markup: one row for every way to make a set, drawn as two blocks under the
 // four tables. The row kept for each set is ringed. Below, how many rows the
-// plan for all four makes, by the guesses and by count.
+// plan for all four produces, estimated and actual.
 
 import { count } from "#lib/format.ts";
 import { CHAIN, SETS, SIZE, cheapest, cost, splits, steps, type Picks, type Sizes } from "./model.ts";
@@ -29,7 +29,7 @@ function rowHtml(set: string, left: string, right: string, s: State, live: boole
   const only = set.length === 2;
   const sum = before ? `<small>${count(before)} + ${count(SIZE[set][s.by])}</small>` : "";
   const inside = `<span class="ot-chain" aria-hidden="true">${block(left)}${block(right)}</span><span class="ot-sum">${sum}<b>${count(total)}</b></span>`;
-  const name = `Join ${words(left)} with ${words(right)}: ${count(total)} rows made`;
+  const name = `Join ${words(left)} with ${words(right)}: ${count(total)} rows produced`;
   if (only) return `<div class="ot-row ot-only" role="img" aria-label="${name}">${inside}</div>`;
   return `<button type="button" class="ot-row" aria-pressed="${kept}" aria-label="${name}" data-set="${set}" data-cut="${left.length}"${live ? "" : " disabled"}>${inside}</button>`;
 }
@@ -37,7 +37,7 @@ function rowHtml(set: string, left: string, right: string, s: State, live: boole
 export function rowsHtml(s: State, live: boolean): string {
   return GROUPS.map(
     (g) =>
-      `<div class="ot-group"><p><span>${g.title}</span><span>rows made</span></p>${SETS.filter((x) => x.length === g.size)
+      `<div class="ot-group"><p><span>${g.title}</span><span>rows produced</span></p>${SETS.filter((x) => x.length === g.size)
         .map((set) => `<div class="ot-set">${splits(set).map((c) => rowHtml(set, c.left, c.right, s, live)).join("")}</div>`)
         .join("")}</div>`,
   ).join("");
@@ -52,12 +52,12 @@ export function resultHtml(s: State): string {
   const first = steps(CHAIN, s.picks)[0];
   const bar = (cls: string, n: number, label: string) =>
     `<div class="ot-bar ${cls}"><span>${label} <b>${count(n)}</b></span><i style="width:${((n / MOST) * 100).toFixed(2)}%"></i></div>`;
-  return `<p>The plan for all four starts with ${words(first)}.</p>${bar("ot-guess", expected, "By the guesses it makes")}${bar("ot-true", made, "By count it makes")}`;
+  return `<p>The selected plan for all four tables starts by joining ${words(first)}.</p>${bar("ot-guess", expected, "Estimated rows produced:")}${bar("ot-true", made, "Actual rows produced:")}`;
 }
 
 export function render(): string {
   const s = opening();
-  return `<fieldset class="ot-by"><legend>Row counts from</legend><label><input type="radio" name="by" value="guess" checked disabled><span>the planner's guesses</span></label><label><input type="radio" name="by" value="true" disabled><span>counting</span></label></fieldset>
+  return `<fieldset class="ot-by"><legend>Row counts from</legend><label><input type="radio" name="by" value="guess" checked disabled><span>the planner's estimates</span></label><label><input type="radio" name="by" value="true" disabled><span>actual counts</span></label></fieldset>
 <div class="ot-rows" data-part="rows" data-by="guess">${rowsHtml(s, false)}</div>
 <div class="ot-result" data-part="result" aria-live="polite">${resultHtml(s)}</div>`;
 }
