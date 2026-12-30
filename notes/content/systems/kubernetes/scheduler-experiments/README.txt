@@ -1,26 +1,32 @@
 Scheduler experiments for "Kubernetes Internals, Part 4: The Scheduler".
 
-All runs use the Kubernetes v1.38.0 release binaries on a private control plane
-(/opt/k8s/cluster/start-cp.sh 4: etcd and kube-apiserver on 127.0.0.1:6447, no
-controller-manager, no kubelet). Nodes are Node objects created through the API.
+Recorded: Kubernetes v1.38.0 release binaries on a private control plane (etcd
+and kube-apiserver on 127.0.0.1:6447, no controller-manager, no kubelet).
+Nodes are Node objects created through the API.
 
-kapi.py               stdlib-only API client (bearer token, one HTTPS connection per thread)
-throughput.py         throughput and per-pod latency vs node count, percentageOfNodesToScore,
-                      opportunistic batching and client QPS; writes throughput.jsonl
-placement.py          records where kube-scheduler places a 14-pod sequence on an 8-node
-                      heterogeneous cluster under LeastAllocated and MostAllocated, with every
-                      plugin score parsed from its -v=10 log; writes placements.json
-make_figure_data.py   writes the SchedulePod figure's data.ts from placements.json
-throughput.jsonl      one JSON line per run (3 repetitions per configuration)
-placements.json       recorded placements and per-plugin, per-node scores
+kapi.py               API client in the standard library (bearer token)
+throughput.py         throughput and time per pod against node count,
+                      percentageOfNodesToScore, batching and client QPS
+throughput.jsonl      one line per run, 3 repetitions per configuration
+placement.py          where kube-scheduler places 14 pods on 8 nodes under
+                      LeastAllocated and MostAllocated, with every plugin
+                      score parsed from its -v=10 log
+placements.json       the recorded placements and scores
+make_figure_data.py   writes the contest figure's data.json from placements.json
+
+Recomputed: no scheduler was run for these.
+
+score.js              the two resource scores, as printed on the page and as
+                      used by the figure
+orders.ts             the same 14 pods in other orders, with the figure's model
+orders.json           its output
 
 Run:
-  /opt/k8s/cluster/start-cp.sh 4
   python3 throughput.py throughput.jsonl --pods 1000
   python3 placement.py placements.json
   python3 make_figure_data.py placements.json \
-      ../../../../quartz-site/plugins/mdx/src/components/schedule-pod/data.ts
-  /opt/k8s/cluster/stop-cp.sh 4 wipe
+      ../../../../src/figures/systems/kubernetes/scheduler/contest/data.json
+  node orders.ts > orders.json
 
-The figure's test (notes/quartz-site/plugins/mdx/test/schedule-pod.test.mjs) reads
-placements.json and checks every plugin score the figure computes against the log.
+The figure's tests (src/figures/systems/kubernetes/scheduler/contest) check
+every score the model computes against placements.json.
