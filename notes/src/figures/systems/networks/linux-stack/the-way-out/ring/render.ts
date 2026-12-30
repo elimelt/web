@@ -46,7 +46,7 @@ export function ringSvg(r: Result): string {
 
 /** The middle of the ring: how long the small packet needs, and how much of that is over before it is in the ring. */
 export function centreSvg(r: Result): string {
-  return `<text class="wr-big" x="${C}" y="152">${time(r.wait)}</text><text x="${C}" y="174">until your packet is out</text><text class="wr-less" x="${C}" y="199">${time(r.above)} of it in the scheduler</text>`;
+  return `<text class="wr-big" x="${C}" y="152">${time(r.wait)}</text><text x="${C}" y="174">until the packet is out</text><text class="wr-less" x="${C}" y="199">${time(r.above)} of it in the qdisc</text>`;
 }
 
 const W = 1000;
@@ -82,7 +82,7 @@ export const flagStyle = (r: Result): string => {
 };
 
 export function markHtml(r: Result): string {
-  return r.wait > WINDOW ? `your packet leaves at ${time(r.wait)} <span aria-hidden="true">→</span>` : `your packet`;
+  return r.wait > WINDOW ? `small packet leaves at ${time(r.wait)} <span aria-hidden="true">→</span>` : `small packet`;
 }
 
 const list = (r: Result): string => {
@@ -91,18 +91,18 @@ const list = (r: Result): string => {
 };
 
 export function saysHtml(s: State, r: Result): string {
-  const idle = r.idle >= 0.005 ? `The wire stands idle for <b>${percent(r.idle)}</b> of the time.` : "The wire is never idle.";
+  const idle = r.idle >= 0.005 ? `The link is idle for <b>${percent(r.idle)}</b> of the time.` : "The link is never idle.";
   if (s.limit !== "linux") return idle;
-  const beyond = r.limit > SLOTS * FRAME ? ", more than the slots hold," : "";
+  const beyond = r.limit > SLOTS * FRAME ? " (more than the slots hold)" : "";
   const end = r.path.at(-1);
-  if (!s.from) return `Linux started at nothing, tried ${list(r)}${beyond} and stayed there after ${time(end!.at)}. ${idle}`;
-  if (!end) return `Linux stayed at ${kb(r.began)}. ${idle}`;
-  const how = end.at < 1e8 ? `within ${time(end.at)}` : "but took a second or two";
-  return `Linux went from ${kb(r.began)} to ${kb(r.limit)}${beyond} ${how}. ${idle}`;
+  if (!s.from) return `BQL started at 0 and set the limit to ${list(r)}${beyond} within ${time(end!.at)}. ${idle}`;
+  if (!end) return `BQL kept the limit at ${kb(r.began)}. ${idle}`;
+  const how = end.at < 1e8 ? `within ${time(end.at)}` : "over a second or two";
+  return `BQL changed the limit from ${kb(r.began)} to ${kb(r.limit)}${beyond} ${how}. ${idle}`;
 }
 
 /** The slider's value in words, with what it leads to. */
-export const speak = (s: State, r: Result): string => `${limitText(s, r)}: your packet is out after ${time(r.wait)}, the wire idle for ${percent(r.idle)} of the time`;
+export const speak = (s: State, r: Result): string => `${limitText(s, r)}: the small packet is out after ${time(r.wait)}, the link idle for ${percent(r.idle)} of the time`;
 
 export const limitText = (s: State, r: Result): string => (s.limit === "ring" ? "no limit but the 256 slots" : kb(r.limit));
 
@@ -118,11 +118,11 @@ export function render(s: State = START): string {
 <p class="wr-limit"><label for="wr-limit">Bytes allowed in the ring</label> <output data-part="amount">${limitText(s, r)}</output></p>
 <input id="wr-limit" name="limit" type="range" min="0" max="${STEPS}" step="1" value="${s.limit === "ring" ? STEPS : stepOf(r.limit)}" aria-valuetext="${speak(s, r)}" disabled>
 <p class="wr-ends" aria-hidden="true"><span>one frame</span><span>256 frames</span></p>
-<p><button type="button" name="linux" aria-pressed="false" disabled>Let Linux find it</button></p>
-<p class="wr-kinds">${choice("rate", "Link", RATES, s.rate, rate)} ${choice("report", "Card reports after", REPORTS, s.report, (v) => `${v / 1e3} µs`)}</p>
+<p><button type="button" name="linux" aria-pressed="false" disabled>Use byte queue limits (BQL)</button></p>
+<p class="wr-kinds">${choice("rate", "Link", RATES, s.rate, rate)} ${choice("report", "Completion after", REPORTS, s.report, (v) => `${v / 1e3} µs`)}</p>
 <p class="wr-says"><span data-part="says" aria-live="polite">${saysHtml(s, r)}</span></p>
 </div></div>
 <div class="wr-wire"><p class="wr-flag"><span data-part="flag" style="${flagStyle(r)}"${r.wait > WINDOW ? ' class="wr-off"' : ""}>${markHtml(r)}</span></p>
-<svg viewBox="0 0 ${W} 36" preserveAspectRatio="none" role="img" aria-label="The wire in the 500 microseconds after your packet asks: frames, and gaps where it is idle" data-part="wire">${wireSvg(r)}</svg>
-<p class="wr-axis" aria-hidden="true">${ticks}</p><p class="wr-key"><span class="wr-name">The wire after your packet asks:</span> <span><i class="wr-b"></i> the backup’s frames</span> <span><i class="wr-i"></i> idle</span></p><p class="wr-key"><span>Your packet:</span> <span><i class="wr-a"></i> in the scheduler</span> <span><i class="wr-r"></i> in the ring</span></p></div>`;
+<svg viewBox="0 0 ${W} 36" preserveAspectRatio="none" role="img" aria-label="The link in the 500 microseconds after the small packet is queued: frames, and gaps where it is idle" data-part="wire">${wireSvg(r)}</svg>
+<p class="wr-axis" aria-hidden="true">${ticks}</p><p class="wr-key"><span class="wr-name">The link after the small packet is queued:</span> <span><i class="wr-b"></i> bulk frames</span> <span><i class="wr-i"></i> idle</span></p><p class="wr-key"><span>Small packet:</span> <span><i class="wr-a"></i> in the qdisc</span> <span><i class="wr-r"></i> in the ring</span></p></div>`;
 }

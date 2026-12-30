@@ -39,7 +39,7 @@ ${names}
 
 export function render(): string {
   const [half, over] = data.shown;
-  return `${panel(half, "The flow needs half of a CPU.", "CPU 1 has nothing left when CPU 2 takes over.", [
+  return `${panel(half, "The flow needs half of a CPU.", "CPU 1’s queue is empty when CPU 2 takes over.", [
     { cpu: 0, at: -560, text: "CPU 1", dx: 0, dy: -32, anchor: "start", cls: "cm-old" },
     { cpu: 1, at: 650, text: "CPU 2", dx: -8, dy: -8, anchor: "end", cls: "cm-next" },
   ])}

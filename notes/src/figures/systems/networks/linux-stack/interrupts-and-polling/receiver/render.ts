@@ -13,12 +13,12 @@ export const TOP = 440000;
 
 export const NAMES: Record<Mode, string> = {
   each: "one interrupt per packet",
-  poll: "interrupts off while the kernel works",
-  hold: "the same, and the card waits 50 µs",
-  ask: "interrupts off while the program works",
+  poll: "NAPI: interrupts off while the kernel polls",
+  hold: "NAPI, and the card waits 50 µs",
+  ask: "interrupts suspended while the program works",
 };
 /** For the ends of the lines in the drawing, and the columns of the table. */
-export const SHORT: Record<Mode, string> = { each: "one per packet", poll: "off for the kernel", hold: "card waits 50 µs", ask: "off for the program" };
+export const SHORT: Record<Mode, string> = { each: "one per packet", poll: "NAPI", hold: "card waits 50 µs", ask: "suspended" };
 /** The rule that another one changes, for comparison. */
 export const BEFORE: Partial<Record<Mode, Mode>> = { poll: "each", hold: "poll", ask: "poll" };
 export const DOINGS: [Doing | "idle", string][] = [
@@ -95,8 +95,8 @@ export function places(mode: Mode, step: number): string {
   const r = at(mode, step);
   const scale = rateAt(step) / Math.max(r.offered, 1);
   const place = (name: string, size: number, holds: number, lost: number, cost: string) =>
-    `<div class="iq-place${lost ? " iq-full" : ""}"><p class="iq-where">${name}, ${size} places</p><div class="iq-fill"><i class="iq-level" style="width:${f((100 * holds) / size)}%"></i></div><p class="iq-lost">${lost ? `<b class="iq-count">${round(lost * scale)}</b> a second dropped, ${cost}` : "every packet finds room"}</p></div>`;
-  return place("the card’s ring", RING, r.ring, r.atCard, "before any work") + place("the program’s socket", SOCKET, r.socket, r.atSocket, "after the work");
+    `<div class="iq-place${lost ? " iq-full" : ""}"><p class="iq-where">${name}, ${size} entries</p><div class="iq-fill"><i class="iq-level" style="width:${f((100 * holds) / size)}%"></i></div><p class="iq-lost">${lost ? `<b class="iq-count">${round(lost * scale)}</b> a second dropped, ${cost}` : "no packets dropped"}</p></div>`;
+  return place("the card’s ring", RING, r.ring, r.atCard, "before any kernel work") + place("the program’s socket", SOCKET, r.socket, r.atSocket, "after the kernel’s work");
 }
 /** Three numbers under this rule, beside the same under the rule it changes. */
 export function table(mode: Mode, step: number): string {

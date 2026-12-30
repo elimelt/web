@@ -74,5 +74,5 @@ test("a mark inside the row draws the end of both batches", () => {
   const lines = (state: string) => barsHtml(read(state), 5).match(/gl-poll/g)!.length;
   assert.equal(lines(OPENING), 1);
   assert.equal(lines("1 2 3 4 | 5 6 7 8"), 2);
-  assert.deepEqual(bars(read("1 2 3 4 | 5 6 7 8")).map((b) => [b.why, b.closed]), [["batch is over", 4], ["batch is over", 9]]);
+  assert.deepEqual(bars(read("1 2 3 4 | 5 6 7 8")).map((b) => [b.why, b.closed]), [["the poll ends", 4], ["the poll ends", 9]]);
 });

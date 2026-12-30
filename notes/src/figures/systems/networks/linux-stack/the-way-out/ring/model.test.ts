@@ -136,16 +136,16 @@ test("Linux goes on from the limit it had: up within milliseconds, down after a 
 
 test("what the text says of the figure's states", () => {
   const at = (words: string) => result(state(words));
-  assert.match(centreSvg(at("limit=8000")), />74 µs<.*>62 µs of it in the scheduler</);
+  assert.match(centreSvg(at("limit=8000")), />74 µs<.*>62 µs of it in the qdisc</);
   assert.match(centreSvg(at("limit=ring")), />3\.1 ms</);
   assert.equal(at("limit=8000").idle, 0);
-  assert.match(centreSvg(at("limit=5000")), />63 µs<.*>62 µs of it in the scheduler</);
+  assert.match(centreSvg(at("limit=5000")), />63 µs<.*>62 µs of it in the qdisc</);
   near(at("limit=5000").idle, 0.2, 0.1, "a fifth");
   near(at("limit=8000 rate=10").idle, 0.86, 0.01, "86%");
   const say = (words: string) => saysHtml(state(words), at(words));
-  assert.match(say("limit=linux"), /tried 1\.5 KB, 4\.5 KB, 11 KB, 15 KB and stayed there after 310 µs/);
+  assert.match(say("limit=linux"), /set the limit to 1\.5 KB, 4\.5 KB, 11 KB, 15 KB within 310 µs/);
   assert.match(say("limit=linux report=100 was=50"), /from 15 KB to 27 KB within 330 µs/);
-  assert.match(say("limit=linux report=50 was=100"), /from 27 KB to 15 KB but took a second or two/);
+  assert.match(say("limit=linux report=50 was=100"), /from 27 KB to 15 KB over a second or two/);
 });
 
 test("the packet's bar ends where its mark stands, and at the edge if it leaves later", () => {

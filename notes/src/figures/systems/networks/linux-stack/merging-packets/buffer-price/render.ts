@@ -31,5 +31,5 @@ ${lines}${ticks}${dots}${pairs}
 <span class="bp-label" style="right:${(100 - +left(27)).toFixed(2)}%;top:${top(22)}%"><b></b>in order</span>
 <span class="bp-label" style="right:${(100 - +left(43.5)).toFixed(2)}%;top:${top(last("off") - 5)}%"><b class="bp-off"></b>GRO switched off</span>
 </div>
-<p class="bp-axis">buffers they reach IP in</p>`;
+<p class="bp-axis">buffers passed up to IP</p>`;
 }

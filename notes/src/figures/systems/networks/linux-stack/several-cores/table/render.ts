@@ -51,18 +51,18 @@ export function sumHtml(s: State): string {
   const total = load.reduce((a, b) => a + b, 0);
   const done = handled(load);
   const top = best(s.flows);
-  if (done === total) return `<b class="co-good">Nothing is dropped.</b> The flows bring ${cores(total)} cores’ worth of work, and it all gets done.`;
+  if (done === total) return `<b class="co-good">Nothing is dropped.</b> The flows bring ${cores(total)} cores’ worth of work, and all of it is processed.`;
   const big = s.flows.filter((f) => f.load > 100).map((f) => f.name);
-  const lead = `<b class="co-bad">${Math.round((1 - done / total) * 100)}% is dropped.</b> The flows bring ${cores(total)} cores’ worth of work, and ${cores(done)} gets done.`;
-  if (top > done) return `${lead} The best table for these flows would do ${top === total ? "all of it" : cores(top)}.`;
+  const lead = `<b class="co-bad">${Math.round((1 - done / total) * 100)}% is dropped.</b> The flows bring ${cores(total)} cores’ worth of work, and ${cores(done)} is processed.`;
+  if (top > done) return `${lead} The best table for these flows would process ${top === total ? "all of it" : cores(top)}.`;
   const shared = s.flows.length - new Set(s.flows.map(entryOf)).size > 0;
-  const why = big.length ? `${big.join(" and ")} alone need${big.length > 1 ? "" : "s"} more than a core.` : total > CORES * 100 ? "There is more work than cores." : shared ? "Flows in the same entry can’t be parted." : "";
-  return `${lead} No table does better. ${why}`;
+  const why = big.length ? `${big.join(" and ")} alone need${big.length > 1 ? "" : "s"} more than a core.` : total > CORES * 100 ? "There is more work than cores." : shared ? "Flows in the same entry can’t be separated." : "";
+  return `${lead} No other table does better. ${why}`;
 }
 
 export function moveHtml(m: Move | null): string {
   if (!m) return "Press an entry of the table to send its flows to the next core.";
-  const along = m.flows.length ? `and ${m.flows.length > 1 ? "flows" : "flow"} ${m.flows.join(" and ")} went along` : "but no flow of this list has that digit";
+  const along = m.flows.length ? `and ${m.flows.length > 1 ? "flows" : "flow"} ${m.flows.join(" and ")} moved with it` : "but no flow of this list has that digit";
   return `Entry ${hex(m.entry)} now names core ${m.to} instead of ${m.from}, ${along}.`;
 }
 

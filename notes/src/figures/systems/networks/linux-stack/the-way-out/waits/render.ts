@@ -4,8 +4,8 @@ import waits from "../../../../../../../content/systems/networks/linux-stack/the
 
 export const ROWS = [
   { key: "fifo", name: "First come, first served" },
-  { key: "priority", name: "The small packet goes first" },
-  { key: "shaped", name: "It goes first, and the card’s own queue is kept short" },
+  { key: "priority", name: "Priority in the qdisc" },
+  { key: "shaped", name: "Priority, with bulk data limited to 95% of the link’s rate" },
 ] as const;
 export const END = 12e3; // µs, the right edge
 

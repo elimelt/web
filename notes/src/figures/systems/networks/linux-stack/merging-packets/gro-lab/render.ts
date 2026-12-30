@@ -17,7 +17,7 @@ export function rowHtml(row: Row, chosen: number, live: boolean): string {
   return row
     .map((t, i) => {
       const place = `place ${i + 1} of ${row.length}. Arrow keys move it.`;
-      if (t === "end") return `<li><button type="button" class="gl-end" data-id="end" aria-label="End of the batch, ${place}"${off}><span>batch<br>ends</span></button></li>`;
+      if (t === "end") return `<li><button type="button" class="gl-end" data-id="end" aria-label="End of the poll, ${place}"${off}><span>poll<br>ends</span></button></li>`;
       const about = [t.other && "other connection", t.half && "half size", t.push && "push flag"].filter(Boolean).join(", ");
       return `<li><button type="button" class="gl-tile${kind(t)}" data-id="${t.sent}" aria-pressed="${t.sent === chosen}" aria-label="Packet ${name.get(t.sent)}${about && `, ${about}`}, ${place}"${off}><i>${name.get(t.sent)}</i></button></li>`;
     })

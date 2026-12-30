@@ -10,7 +10,7 @@ date: 2026-12-29
 authors:
   - elimelt
 status: evergreen
-description: Take apart a server that sleeps beside data it hasn't read, replay its calls under level, edge and one-shot triggering, and see which arrivals wake nobody and which of eight sleeping workers gets a connection.
+description: "How epoll reports a readable socket under level, edge and one-shot triggering, why an edge-triggered server that stops reading early can hang, which arrivals cause no wakeup, and which of eight sleeping workers wake for a new connection."
 sources:
   - title: "Linux v6.18, fs/eventpoll.c"
     url: https://github.com/torvalds/linux/blob/v6.18/fs/eventpoll.c
@@ -35,40 +35,42 @@ sources:
     type: source
 ---
 
-A client sends a request of 3,000 bytes to a server on the same machine, and no answer ever comes. On the server, `ss -tn` shows what is wrong:
+With the `EPOLLET` flag, `epoll_wait` reports a socket only after something new has arrived on it. A server that reads part of a request and then waits again can therefore sleep while the rest stays unread in the kernel.
+
+This server registers each connection with `EPOLLIN` and `EPOLLET`, and calls `read_once` whenever `epoll_wait` reports it:
+
+<Listing id="once" file="tcp-receive-and-wakeups-experiments/server.c" lines="34-39" name="server.c" />
+
+When a client on the same machine sends a request of 3,000 bytes, `read` takes 2,000 of them, and the next `epoll_wait` doesn't return. The client gets no answer. `ss -tn` shows the unread bytes:
 
 ```text
 Recv-Q  Send-Q  Local Address:Port
 1000    0       127.0.0.1:7000
 ```
 
-`Recv-Q` counts the bytes that have arrived and that the program hasn't read. So the end of the request lies in the server's own kernel, while the server sleeps in `epoll_wait`. It registered the connection with the flags `EPOLLIN` and `EPOLLET`, and runs this whenever `epoll_wait` names it:
+<span id="who-was-told"></span>
 
-<Listing id="once" file="tcp-receive-and-wakeups-experiments/server.c" lines="34-39" name="server.c" />
+## The ready list
 
-One call takes at most 2,000 bytes. The server then went back to `epoll_wait` and trusted it to name the connection again for the rest. Why didn't it?
+The kernel looks up a segment's two addresses and two ports in [a hash table of connections](https://github.com/torvalds/linux/blob/v6.18/include/net/inet_hashtables.h#L395-L413), and appends the data to that socket's receive queue. `Recv-Q` is the number of bytes in this queue.
 
-## Who was told
+A program registers its sockets with an epoll instance, a kernel object on which a thread can wait for all of them at once. When bytes arrive at a socket, the kernel puts the socket on the instance's <Key c="orange">ready list</Key> and wakes a thread that sleeps in `epoll_wait`. The thread takes the socket off the list and returns an event for it. Neither the list nor the event says how many bytes are waiting.
 
-**The bytes found their socket.** The kernel looks up a segment's two addresses and two ports in [a hash table of connections](https://github.com/torvalds/linux/blob/v6.18/include/net/inet_hashtables.h#L395-L413), and puts the data at the end of that socket's receive queue. `Recv-Q` is the length of this queue, so nothing was lost on the way.
-
-**The program was told.** A program registers its sockets with an epoll instance, an object in the kernel, so that it can sleep on all of them at once. When bytes arrive at one, the kernel puts that socket on the instance's <Key c="orange">ready list</Key> and wakes a thread that sleeps in `epoll_wait`. The thread takes the socket off the list and returns with its name.
-
-The list says which sockets, not how many bytes each one has. Here is the hang move by move, with time running down. Undo the last move, and find one that the server should have made instead.
+The figure shows the hang from top to bottom. The second `epoll_wait` finds the list empty, and <Try on="lab" do="edge:awrw">the server sleeps</Try> with 1,000 bytes in the queue.
 
 <ReadyListLab id="lab" />
 
-Another `read` would have done, or a loop of them. Once <Try on="lab" do="edge:awrw">the server sleeps</Try>, only the network can end this.
+Only another arrival can wake the server. If <Try on="lab" do="edge:awrwa">3,000 more bytes arrive</Try>, `epoll_wait` returns, because Linux reports every arrival in this mode, called edge-triggered, even if the queue wasn't empty. A client that repeats its request then gets the answer to the first one.
 
-If <Try on="lab" do="edge:awrwa">another 3,000 bytes arrive</Try>, `epoll_wait` returns, although the queue was never empty. This mode is called edge-triggered, which suggests a change from empty to not empty, but Linux counts every arrival. So a client that loses patience and sends its request again gets the answer to the first one, and 2,000 bytes are left behind.
+Over loopback the request arrives as a single segment, and the server hangs every time. Over a network it arrives as three, and the request succeeds if the server has time to read between them. On an emulated link of 10 Gbit/s, 504 of 600 requests hung, and at 100 Mbit/s 27 did.
 
-The client is on the same machine, so its request arrives as a single segment and the server fails every time. Over a network it comes in three. If the server has time to read between them, each brings an event of its own, and the request gets through. Of 600 requests over an emulated link of 10 Gbit/s, 504 hung. At 100 Mbit/s only 27 did, and most tests would pass.
+<Try on="lab" do="level:awrw">Without `EPOLLET`</Try>, epoll is level-triggered. The second `epoll_wait` returns at once, and the server reads the last 1,000 bytes.
 
-Now <Try on="lab" do="level:awrw">play the same four moves without `EPOLLET`</Try>. In this mode, called level-triggered, the second `epoll_wait` returns at once, and the server gets its last 1,000 bytes.
+<span id="the-step-that-differs"></span>
 
-## The step that differs
+## Level, edge and one-shot triggering
 
-`epoll_wait` doesn't trust its own list. It takes each socket off, asks the socket whether there is anything to read now, and reports it only if there is. The rest depends on the flags:
+`epoll_wait` takes each socket off the ready list, and reports it only if there is something to read now. What happens next depends on the flags:
 
 ```c
 /* ep_send_events, Linux 6.18, trimmed.
@@ -86,41 +88,43 @@ else if (!(epi->event.events & EPOLLET))
                   &ep->rdllist);
 ```
 
-That [last branch](https://github.com/torvalds/linux/blob/v6.18/fs/eventpoll.c#L1833-L1845) is the whole difference between the two modes. A level-triggered socket goes straight back on the list, before the program has read anything, and the next `epoll_wait` asks it again. If the program has emptied the queue by then, the socket drops off the list. An edge-triggered socket stays off until something else arrives.
+The [last branch](https://github.com/torvalds/linux/blob/v6.18/fs/eventpoll.c#L1833-L1845) is the only difference between level and edge triggering. A level-triggered socket goes back on the list before the program has read anything, and drops off when a later `epoll_wait` finds its queue empty. An edge-triggered socket stays off until something else arrives.
 
-A wakeup says that something has happened, and never how much there is, so somebody has to look at the socket again. With level triggering the kernel does it. `EPOLLET` leaves it to the program.
+`EPOLLONESHOT` is for threads that share an epoll instance. It ensures that a second segment doesn't give a connection to another thread while one is still working on it. The first event switches the registration off, and <Try on="lab" do="oneshot:awdwa">new bytes</Try> no longer put the socket on the list.
 
-`EPOLLONESHOT` is for threads that share an epoll instance. While one of them works on a connection, a second segment mustn't hand it to another. So the first event switches the registration off, and <Try on="lab" do="oneshot:awdwa">not even new bytes</Try> put the socket on the list. When the thread is done, it calls `epoll_ctl` with `EPOLL_CTL_MOD`. That switches the registration on and <Try on="lab" do="oneshot:awdamw">looks at the socket once</Try>, so it misses nothing that came in the meantime.
+When the thread is done, it calls `epoll_ctl` with `EPOLL_CTL_MOD`. This switches the registration on again and <Try on="lab" do="oneshot:awdamw">checks the socket once</Try>, so anything that arrived in the meantime is reported.
 
-## An empty queue is not the end
+<span id="an-empty-queue-is-not-the-end"></span>
 
-With `EPOLLET`, the program has to read until the kernel tells it that there is nothing left:
+## Reading until `EAGAIN` or 0
+
+With `EPOLLET`, the program has to read until `read` reports that the queue is empty (`EAGAIN`) or that the peer has closed its side (0):
 
 <Listing id="drain" file="tcp-receive-and-wakeups-experiments/server.c" lines="55-65" name="server.c" />
 
-The socket has to be non-blocking, so that a `read` that finds the queue empty fails at once with `EAGAIN`. On a blocking socket it would fall asleep, and the server with it.
+The socket has to be non-blocking, because a blocking `read` of an empty queue puts the whole server to sleep.
 
-That last call looks like a waste. The request comes out as 2,000 bytes and then 1,000, and a `read` that returns fewer bytes than it asked for has emptied the queue. The [manual](https://man7.org/linux/man-pages/man7/epoll.7.html) lets a program stop there.
+A `read` that returns fewer bytes than requested has also emptied the queue, and the [manual](https://man7.org/linux/man-pages/man7/epoll.7.html) lets a program stop there. It can then miss a close.
 
-Suppose, though, that <Try on="lab" do="edge:afw">the client closes its side right after the request</Try>. Programs do that with [`shutdown`](/systems/networks/sockets#close-and-shutdown) when all they still want is the answer. If the close arrives before the server looks, one event stands for both. The server <Try on="lab" do="edge:afwrrw">stops at the short read</Try>, answers and goes to sleep. But the close is still waiting, as a `read` that returns 0, and the only event that told of it has been used up.
+Suppose <Try on="lab" do="edge:afw">the client closes its side right after the request</Try>, as programs do with [`shutdown`](/systems/networks/sockets#close-and-shutdown) when they have nothing more to send and only wait for the answer. If the close arrives before the server calls `epoll_wait`, one event reports both. A server that <Try on="lab" do="edge:afwrrw">stops at the short read</Try> answers and goes to sleep. No other event reports the close, and the server keeps a socket in `CLOSE_WAIT` until it exits. This happened with 40 of 200 such clients.
 
-The client gets its answer and leaves, and the server keeps a socket in `CLOSE_WAIT` until it exits. Of 200 such clients, 40 left one behind.
+<Try on="lab" do="edge:afwd">Reading until 0 or `EAGAIN`</Try> prevents it. The program can also register for `EPOLLRDHUP`, which marks an event if the peer has closed, and stop at a short read only when that mark is absent, [as nginx does](https://github.com/nginx/nginx/blob/release-1.29.4/src/os/unix/ngx_recv.c#L160-L163).
 
-So <Try on="lab" do="edge:afwd">read until 0 or `EAGAIN`</Try>. Or register for `EPOLLRDHUP` too, which marks an event if the other side has closed, and stop at a short read unless you have seen that mark, [as nginx does](https://github.com/nginx/nginx/blob/release-1.29.4/src/os/unix/ngx_recv.c#L160-L163).
+If a fast sender keeps the queue from running empty, other connections wait for the loop to end. The program can stop the loop early if it returns to that socket before it sleeps.
 
-A fast sender may never let the queue run empty, and while the program reads on, its other connections wait. It can stop early, as long as it comes back to that socket before it sleeps.
+With level triggering, an unhandled close causes a busy loop. A socket whose peer has closed counts as readable until the program closes it. If the program reads the 0 and leaves the socket open, <Try on="lab" do="level:afwdww">every `epoll_wait` returns at once</Try>. Without `EPOLLET`, `read_once` answers the request but keeps a CPU 100% busy after the client has closed the connection.
 
-With level triggering, a missed close has the opposite effect. A closed side counts as something to read for as long as the socket is open. If the program reads the 0 and doesn't close the socket, <Try on="lab" do="level:afwdww">every `epoll_wait` returns at once</Try>. `read_once` at the top does just that: without `EPOLLET` it answers the request, and when the client leaves, it keeps a CPU 100% busy.
+<span id="arrivals-that-wake-nobody"></span>
 
-## Arrivals that wake nobody
+## Arrivals that cause no wakeup
 
-A wakeup can cost more than the work it announces. Here, 64 bytes took 10 µs to reach a reader that [never sleeps](/systems/networks/linux-stack/skipping-the-stack), and 36 µs to reach one that [slept on another, idle CPU](/systems/networks/linux-stack/one-packet). So it helps that many arrivals wake nobody.
+Waking a thread adds latency. In one test, 64 bytes took 10 µs to reach a reader that [never sleeps](/systems/networks/linux-stack/skipping-the-stack), and 36 µs to reach one that [slept on another, idle CPU](/systems/networks/linux-stack/one-packet).
 
-While the program is busy with one event, further segments only make the queue longer, and the next `epoll_wait` reports them all as one.
+If several segments arrive on a connection while the program is busy, the next `epoll_wait` reports them all as one event.
 
-Other segments come too early. One that arrives after a gap goes into [a queue of its own](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c#L5132). `read` can't return bytes with a hole before them, so the program hears nothing until the missing segment has come, and then one wakeup covers everything.<Side>A segment can also arrive while a thread is running inside `read` or `send` on the same socket. It is [set aside](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_ipv4.c#L2373-L2378), and that thread processes it before its call returns. The wakeup comes late, but it comes.</Side>
+A segment that arrives after a gap in the sequence goes into [the out-of-order queue](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c#L5132). `read` can't return bytes beyond the gap, so there is one wakeup for all the data, when the missing segment arrives.<Side>A segment that arrives while a thread is inside `read` or `send` on the same socket goes to [the backlog](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_ipv4.c#L2373-L2378). That thread processes it, and causes the wakeup, before its call returns.</Side>
 
-And some wakeups you can decline. A program that needs a whole message of 64 KiB can't use the first 1,448 bytes, which is what one Ethernet packet brings. With `SO_RCVLOWAT` it sets the number of bytes below which the socket doesn't count as readable. Here such a message arrives in 46 pieces, 12 µs apart:
+With `SO_RCVLOWAT`, a program that can only use whole messages sets the number of bytes below which the socket doesn't count as readable. In the table, a message of 64 KiB arrives in 46 pieces of up to 1,448 bytes (one Ethernet packet), 12 µs apart:
 
 | `SO_RCVLOWAT` | `epoll_wait` returns | Reader's CPU time | Complete, after the last piece |
 | --- | --- | --- | --- |
@@ -129,41 +133,43 @@ And some wakeups you can decline. A program that needs a whole message of 64 KiB
 | 32 KiB | 2 | 33 µs | 13 µs |
 | the whole message | 1 | 23 µs | 21 µs |
 
-Each step down the table saves CPU time and finishes a little later, mainly because more has piled up that must be copied after the last piece. In the last row that copy takes 14 of the 21 µs.
+A higher limit saves CPU time but completes the message later, mainly because more is left to copy after the last piece. In the last row, the copy takes 14 of the 21 µs.
 
-The limit has its own way to hang. If the peer sends less than that and then waits for you, both sides sleep. Never set it to more than what is still missing from the current message. The kernel [ignores the limit](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L1692-L1702) only when the peer closes, when the [window](/systems/networks/4-transport/flow-control) is nearly used up or when memory runs short.
+The limit must not exceed what is still missing from the current message. Otherwise the peer sends the rest and waits for a reply, and both sides sleep. The kernel [ignores the limit](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L1692-L1702) only when the peer closes, when the [window](/systems/networks/4-transport/flow-control) is nearly used up or when memory runs short.
 
-## One connection, eight sleepers
+<span id="one-connection-eight-sleepers"></span>
 
-Eight workers of a server share one listening socket, and all of them sleep. One client connects, which is work for one. How many wake?
+## The thundering herd on a listening socket
+
+When several workers wait on one listening socket, only one of them can accept a new connection. Waking the others too is called the thundering herd problem. Of eight sleeping workers, between one and eight wake for each connection, depending on how they wait:
 
 <SleepersWoken id="sleepers" />
 
-**An epoll instance each.** The socket has a queue with an entry for every instance that it is registered with, and a wakeup goes through the whole queue. Eight threads run, and one gets the connection. It is mostly worker 8, because the newest entry stands in front.
+**An epoll instance each.** The listening socket's wait queue has an entry for every instance, and a wakeup goes through the whole queue. All eight threads wake. Worker 8 gets most of the connections, because the newest entry stands in front.
 
-The others usually don't even return from `epoll_wait`. It asks the socket, finds nothing and sleeps again, so the program never sees what it pays. With 64 workers, each connection cost 398 µs of their CPU time, against 10 µs when only one woke.
+In the other threads, `epoll_wait` usually finds nothing to report and sleeps again without returning. With 64 workers, each connection cost 398 µs of their CPU time, against 10 µs when only one woke.
 
-**`EPOLLEXCLUSIVE`** ends the walk at the first entry whose instance has a sleeping thread, and these entries stand in the order in which they were made. Worker 1 gets everything until it is busy.
+**`EPOLLEXCLUSIVE`** ends the wakeup at the first entry whose instance has a sleeping thread. These entries are in order of creation, so worker 1 gets every connection until it is busy.
 
-**One instance for all.** Epoll wakes one thread, the one that fell asleep last. With level triggering, that thread puts the socket back on the list on its way out of `epoll_wait`, before it has called `accept`, and a list that isn't empty [wakes the next thread](https://github.com/torvalds/linux/blob/v6.18/fs/eventpoll.c#L789-L792). Which two wake depends on the order in which they last fell asleep, so here three workers shared the work.
+**One instance for all, level-triggered.** Epoll wakes the thread that fell asleep last. Before `epoll_wait` returns in that thread, it puts the socket back on the list, and a list that isn't empty [wakes the next thread](https://github.com/torvalds/linux/blob/v6.18/fs/eventpoll.c#L789-L792). Two threads therefore wake for each connection. Which two depends on the order in which they last fell asleep.
 
-With `EPOLLET` the socket stays off the list, and one thread wakes. But this server can hang like the one at the top, because an event doesn't say how many clients have come. With three connecting at a time and one `accept` for each event, all ten runs soon left a client in the queue and all eight workers asleep. The remedy is the same: call `accept` until it returns `EAGAIN`.
+**One instance for all, edge-triggered.** The socket stays off the list, and one thread wakes. One event can stand for several clients, so the thread has to call `accept` until it returns `EAGAIN`. When three clients connected at a time and the thread called `accept` once for each event, all ten runs soon had a client in the queue and all eight workers asleep.
 
-**No epoll.** Threads that sleep in `accept` itself wake one at a time, and take turns.
+**No epoll.** Threads that sleep in `accept` itself wake one at a time, in turn.
 
-Or the workers share nothing. With `SO_REUSEPORT` each has a listening socket of its own on the same port, and the kernel [picks one by a hash](/systems/networks/linux-stack/several-cores#the-last-table-is-made-of-servers) of the connection's addresses and ports. A hash doesn't know who is busy, so a connection can wait for a busy worker while the others sleep.
+**`SO_REUSEPORT`** gives each worker its own listening socket on the same port, and the kernel [picks one by a hash](/systems/networks/linux-stack/several-cores#so_reuseport-a-socket-for-each-server) of the connection's addresses and ports. The hash ignores load, so a connection can wait for a busy worker while others sleep.
 
 <details>
 <summary>How this was measured</summary>
 
-Everything ran on Linux 6.18.44, in a virtual machine with 4 CPUs (Intel Xeon, 2.3 GHz) and, unless the text says otherwise, over the loopback device. There the sender's own `write` carries a segment to the receiver's queue, [without an interrupt or merging](/systems/networks/linux-stack/merging-packets). Other machines should wake the same workers, but the microseconds will differ.
+Everything ran on Linux 6.18.44, in a virtual machine with 4 CPUs (Intel Xeon, 2.3 GHz), over loopback unless the text says otherwise. On loopback, the sender's `write` carries a segment to the receiver's queue, [without an interrupt or merging](/systems/networks/linux-stack/merging-packets). Other machines should wake the same workers, but the times will differ.
 
-- The first figure is a model of the kernel's rules. Its test replays [1,200 random orders](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/moves.txt) of moves [recorded on real sockets](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/moves.c), with the same results.
+- The first figure is a model of the kernel's rules. It gives the same results as [1,200 random sequences](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/moves.txt) of moves [recorded on real sockets](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/moves.c).
 - The [test](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/test_server.py) of server.c reproduces the hang, the missed closes, the busy loop and the `ss` output, which is trimmed here. [link.py](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/link.py) sends the request over a veth pair with 1,500-byte packets, slowed down by `tbf`.
 - [wake.c](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/wake.c): medians of 2,500 messages, one every 3 ms, from the start of the sender's `write` to the end of the reader's `read`.
 - [lowat.c](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/lowat.c): 5 rounds of 400 messages.
-- [herd.c](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/herd.c): woken is counted by voluntary context switches. The times for 64 workers are the medians of 3 rounds of 200 connections, and leave out the CPU that does the waking.
+- [herd.c](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/herd.c): wakeups are counted as voluntary context switches. The times for 64 workers are the medians of 3 rounds of 200 connections, and leave out the CPU that does the waking.
 
-[results.json](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/results.json) holds the timed results. The gap, the socket in use and `SO_REUSEPORT` weren't measured.
+[results.json](/systems/networks/linux-stack/tcp-receive-and-wakeups-experiments/results.json) holds the timed results. The out-of-order queue, the backlog and `SO_REUSEPORT` weren't measured.
 
 </details>
