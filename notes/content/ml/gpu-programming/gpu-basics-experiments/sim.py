@@ -13,6 +13,7 @@ per-pipe throughput limits beyond the shared issue slot and the byte pipe.
 Usage: python3 sim.py sweep > results/sweep.txt
        python3 sim.py fixture > fixture.json   (reference values for the JS test)
        python3 sim.py jitter > results/jitter.txt
+       python3 sim.py other > results/other.txt
 """
 import json
 import math
@@ -44,8 +45,10 @@ def simulate(prog, W, L, warm=5000, measure=10000, latency=None, policy="lrr"):
     for t in range(warm + measure):
         pick = -1
         # lrr: first ready warp after the last issuer; gto: the last issuer
-        # again if ready, otherwise the oldest (lowest-numbered) ready warp
-        order = [(last + 1 + k) % W for k in range(W)] if policy == "lrr" else [last] + [w for w in range(W) if w != last]
+        # again if ready, otherwise the oldest (lowest-numbered) ready warp;
+        # oldest and stay are the two halves of gto, one at a time
+        turns = [(last + 1 + k) % W for k in range(W)]
+        order = {"lrr": turns, "gto": [last, *range(W)], "oldest": range(W), "stay": [last, *turns]}[policy]
         for w in order:
             ins = prog[pc[w]]
             if all(ready[w].get(r, (0, ""))[0] <= t for r in ins["src"] + ins["dst"]):
@@ -135,7 +138,7 @@ def jitter():
     print("kernel policy W fixed_L650 seed0 seed1 seed2 seed3 seed4 min max")
     for name in PROGRAMS:
         for policy in ("gto", "lrr"):
-            for W in (2, 4, 8, 10, 12, 16):
+            for W in (2, 4, 8, 9, 10, 12, 16):
                 fixed = simulate(PROGRAMS[name], W, 650, policy=policy)[0] / 10000
                 vals = []
                 for seed in range(5):
@@ -145,5 +148,32 @@ def jitter():
                 print(name, policy, W, f"{fixed:.4f}", " ".join(f"{v:.4f}" for v in vals), f"{min(vals):.4f} {max(vals):.4f}")
 
 
+def other():
+    # Checks on the note's text. (1) L = 699 cycles is 353 ns, the plateau that
+    # Manjunath and Ramachandra (2026) measured on an H100 SXM5, at 1.98 GHz.
+    # (2) The add loop with its arrays in shared memory: 29 cycles (Luo et al.
+    # 2025, Table 3), 128 bytes per cycle per SM, a quarter for each scheduler.
+    # (3) The same with the arrays in L2: 258 cycles, 4,472 bytes per cycle for
+    # 528 schedulers. (4) Which half of gto keeps nine multiply-add warps busy.
+    global BETA
+    print("case kernel policy W issue_util mem_util")
+    for name, warps in (("add", (1, 5, 6, 7)), ("add_v4", (1, 2, 3)), ("poly", (4, 9, 10, 14))):
+        for policy in ("gto", "lrr"):
+            for W in warps:
+                iss, busy, _, _ = simulate(PROGRAMS[name], W, 699, policy=policy)
+                print(f"L699 {name} {policy} {W} {iss/10000:.4f} {busy/10000:.4f}")
+    for policy in ("gto", "oldest", "stay", "lrr"):
+        iss, busy, _, _ = simulate(PROGRAMS["poly"], 9, 656, policy=policy)
+        print(f"rules poly {policy} 9 {iss/10000:.4f} {busy/10000:.4f}")
+    BETA = 4472 / 528
+    for W in (1, 6, 7):
+        iss, busy, _, _ = simulate(PROGRAMS["add"], W, 258, policy="gto")
+        print(f"L2 add gto {W} {iss/10000:.4f} {busy/10000:.4f}")
+    BETA = 32
+    for W in range(1, 9):
+        iss, busy, _, _ = simulate(PROGRAMS["add"], W, 29, policy="gto")
+        print(f"shared add gto {W} {iss/10000:.4f} {busy/10000:.4f}")
+
+
 if __name__ == "__main__":
-    {"sweep": sweep, "fixture": fixture, "jitter": jitter}[sys.argv[1]]()
+    {"sweep": sweep, "fixture": fixture, "jitter": jitter, "other": other}[sys.argv[1]]()

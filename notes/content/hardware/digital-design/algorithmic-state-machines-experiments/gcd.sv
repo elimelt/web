@@ -15,7 +15,7 @@ module gcd_controller(
 
   // next-state logic
   always_comb begin
-    ns = ps;                             // default: stay
+    ns = ps;  // default: stay
     case (ps)
       S_idle: if (start)  ns = S_calc;
       S_calc: if (a_eq_b) ns = S_idle;
@@ -23,8 +23,8 @@ module gcd_controller(
   end
 
   // output assignment
-  assign ready = (ps == S_idle);                    // Moore
-  assign load  = (ps == S_idle) & start;            // Mealy
+  assign ready = (ps == S_idle);
+  assign load  = (ps == S_idle) & start;
   assign sub_a = (ps == S_calc) & ~a_eq_b &  a_gt_b;
   assign sub_b = (ps == S_calc) & ~a_eq_b & ~a_gt_b;
 endmodule
