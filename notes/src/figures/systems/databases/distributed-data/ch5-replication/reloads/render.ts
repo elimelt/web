@@ -1,4 +1,4 @@
-// Markup for the reloads: one row per page load, with the log as a row of
+// Markup for the reloads: one row per read, with the log as a row of
 // numbered cells filled up to the position that answered.
 
 import { esc } from "#lib/format.ts";
@@ -8,14 +8,10 @@ import { type Load, OPENING, last, session } from "./model.ts";
 const list = (ns: number[]): string => (ns.length < 2 ? `${ns[0]}` : `${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`);
 const seconds = (s: number): string => `${s.toFixed(1)} s`;
 
-/** What is wrong with a page, in words. */
+/** What is wrong with a read, in words. */
 export function verdict(l: Load): string {
   if (!l.missing.length) return "";
-  const read = l.missing.filter((n) => n !== YOURS);
-  if (!read.length) return "Your message isn’t there.";
-  const were = `${list(read)} ${read.length > 1 ? "have" : "has"}`;
-  // Before the second page the only thing you know of beyond your own message is what stood above it.
-  return l.missing.includes(YOURS) ? `Yours isn’t there, and ${were} gone.` : `Message ${were} gone again.`;
+  return l.missing.length > 1 ? `Messages ${list(l.missing)} are missing.` : `Message ${l.missing[0]} is missing.`;
 }
 
 function tape(written: number, read: number, missing: number[]): string {
@@ -38,8 +34,8 @@ const row = (i: number, l: Load, carry: boolean): string => {
   const waited = carry && wait > 0.001 ? `<span class="rr-wait">Waits ${seconds(wait)} to reach ${l.floor}.</span> ` : "";
   const wrong = verdict(l);
   return `<div class="rr-row" data-row="${i}">
-<span class="rr-when">Page at ${seconds(l.asked)}</span>
-<span class="rr-pick" role="radiogroup" aria-label="Who answers the page at ${seconds(l.asked)}">${chips(i, l, true)}</span>
+<span class="rr-when">Read at ${seconds(l.asked)}</span>
+<span class="rr-pick" role="radiogroup" aria-label="Server for the read at ${seconds(l.asked)}">${chips(i, l, true)}</span>
 ${tape(l.written, l.read, l.missing)}
 <span class="rr-says">${waited}Ends with ${esc(quoted(last(l.read)))}${wrong ? ` <b>${wrong}</b>` : ""}</span>
 </div>`;
@@ -50,12 +46,12 @@ export const rowsHtml = (loads: Load[], carry: boolean): string => loads.map((l,
 export function render(): string {
   const rows = rowsHtml(session(OPENING, false), false).replaceAll('type="radio"', 'type="radio" disabled');
   return `<div class="rr-row rr-post">
-<span class="rr-when">You post at 0.0 s</span>
+<span class="rr-when">Write at 0.0 s</span>
 <span class="rr-pick">to the leader</span>
 ${tape(YOURS, YOURS, [])}
-<span class="rr-says">“${esc(last(YOURS))}” is message ${YOURS}.</span>
+<span class="rr-says">“${esc(last(YOURS))}” is message ${YOURS}, the client’s own.</span>
 </div>
 <div data-part="rows">${rows}</div>
-<p class="rr-key" aria-hidden="true"><span><span class="rr-tape"><i class="rr-read"></i></span>on the page</span> <span><span class="rr-tape"><i class="rr-gone"></i></span>seen before, missing now</span> <span><span class="rr-tape"><i class="rr-behind"></i></span>on the leader, new to you</span></p>
-<label class="rr-carry"><input type="checkbox" name="carry" disabled> Send along the furthest position this browser has seen, and have the machine wait until it is there</label>`;
+<p class="rr-key" aria-hidden="true"><span><span class="rr-tape"><i class="rr-read"></i></span>returned</span> <span><span class="rr-tape"><i class="rr-gone"></i></span>written or read before, now missing</span> <span><span class="rr-tape"><i class="rr-behind"></i></span>on the leader, not yet read</span></p>
+<label class="rr-carry"><input type="checkbox" name="carry" disabled> Send the furthest position seen with each read, and have the server wait until it has reached it</label>`;
 }
