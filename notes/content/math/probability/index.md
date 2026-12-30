@@ -50,7 +50,7 @@ The prerequisites are sums, logarithms and, from part 9 on, basic calculus. Code
 
 17. [[math/probability/markov-chains|Markov chains and mixing]]: stationary distributions, coupling, and mixing times for card shuffles, caches and PageRank.
 18. [[math/probability/markov-chain-monte-carlo|Markov chain Monte Carlo]]: the Metropolis algorithm, applied to a substitution cipher, and convergence diagnostics.
-19. [[math/probability/differential-privacy|Differential privacy]]: the Laplace mechanism, composition, and privacy budgets.
+19. [[math/probability/differential-privacy|Differential privacy]]: randomized response, the geometric mechanism, composition, and privacy budgets.
 
 ## Reference
 

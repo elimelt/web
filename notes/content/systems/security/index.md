@@ -26,3 +26,5 @@ Start from what worries you. Of the eight notes, most are about a single defence
 | If someone got in, would I know? | [Part 8, runtime monitoring](/systems/security/runtime-monitoring), shows which sensors see a file being opened, which can be fooled, and what an empty log is worth |
 
 If you want all eight, begin with part 1. Take 2 before 3, which asks over what a capability counts, and 5 before 8, whose best sensor sits where the security modules do. Parts 4, 6 and 7 stand alone. The sensors in part 8 are [eBPF programs](/systems/operating-systems/ebpf), which have six notes of their own.
+
+The series on [[systems/security/red-and-blue/index|red and blue teaming]] covers attacks on services, accounts and networks, and how defenders prevent, detect and respond to them.

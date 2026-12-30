@@ -1,0 +1,166 @@
+---
+title: "Log analysis and correlation"
+category: Security
+tags:
+  - incident-response
+  - observability
+date: 2026-12-30
+authors:
+  - elimelt
+status: evergreen
+description: "Reconstructing an intrusion from the logs of several services: joining lines on shared identifiers, correcting a wrong clock, separating recorded from inferred steps, and what a log line should contain. The worked example uses four recorded logs from a toy network."
+sources:
+  - title: "Cyber Safety Review Board (2024), Review of the Summer 2023 Microsoft Exchange Online Intrusion"
+    url: https://www.cisa.gov/sites/default/files/2024-04/CSRB_Review_of_the_Summer_2023_MEO_Intrusion_Final_508c.pdf
+    type: report
+  - title: "ASD's ACSC, CISA, NCSC and others (August 2024), Best practices for event logging and threat detection"
+    url: https://www.ic3.gov/CSA/2024/240822.pdf
+    type: documentation
+  - title: "NIST SP 800-92, Guide to Computer Security Log Management, 2006"
+    url: https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-92.pdf
+    type: documentation
+  - title: "OWASP, Logging Cheat Sheet"
+    url: https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
+    type: documentation
+  - title: "Microsoft, Use MailItemsAccessed to investigate compromised accounts (June 2026)"
+    url: https://learn.microsoft.com/en-us/purview/audit-log-investigate-accounts
+    type: documentation
+---
+
+A service logs only the part of an event that it handles. A web server records the address a request came from, and the login service behind it records the account. Neither line alone shows which account was used from which address.
+
+*Log correlation* joins lines from different logs on a value they share, such as a request number, a session or an address. Incident responders use it to establish which account an intruder used, where they connected from, what they read and what left the network. It requires that the logs share such values and that their clocks can be compared.
+
+## Example network and its logs
+
+The example is the toy network of a map archive, with eight staff accounts and an office computer for each. It has a login service, a file server and a proxy that forwards every connection from the office computers to the internet. Its website serves pages and files, and gives staff remote access to their office computer, which the logs call `open-desk`.
+
+A script simulated one evening of ordinary use and one intruder, and the services recorded it. The intruder's activity caused these four lines:
+
+```text
+login 20:13:42Z req=r-a72367 by=10.20.0.5
+  user=tove ok=yes ses=s-552285
+web   20:13:42Z req=r-a72367
+  from=203.0.113.58 do=sign-in status=200
+files 20:08:49Z client=10.20.0.17
+  read=/survey/sheet-001.tif bytes=608323
+proxy 20:22:50Z client=10.20.0.17
+  to=tallow.example up=221 down=870 secs=1
+```
+
+The first two lines share the request `r-a72367`, which connects the account `tove` to the outside address 203.0.113.58. The last two share the client 10.20.0.17, an office computer. No single log covers the whole intrusion:
+
+| Log | Records | Does not record |
+| --- | --- | --- |
+| login | the account, and whether the password was right | the client's address, because every request arrives through the web server |
+| web | the client's address and what was requested | the account behind a session, and what is done over remote access once it is open |
+| files | the file, its size and the computer that read it | who was using that computer, and where a copy went |
+| proxy | the computer, the destination, the time and the bytes sent | the program that connected, and the content if the connection is encrypted |
+
+The example lacks two other common sources. Endpoint logs, kept by each computer, can record who signs in, which programs run and what started them. DNS logs show which names a computer looked up, including destinations that the proxy never handles.
+
+## Correlating on shared identifiers
+
+The investigation starts from the evening's largest uploads. The first, 73 MB, is the file server's nightly backup. The second is 61 MB to `tallow.example`, a destination that no one at the archive recognizes.
+
+The figure holds all 547 lines. It opens with the 20 lines that contain `tallow.example`. The seven kept lines below them mark the steps of the intrusion, with the file server's clock corrected. Pressing a value shows every line that contains it.
+
+<Evening id="evening" />
+
+The findings, with the lines that support them:
+
+1. **One computer contacted the destination.** All 20 connections to `tallow.example` come from 10.20.0.17: 19 small ones, five minutes apart, and the upload. Regular connections alone aren't unusual, because every office computer fetches mail every 15 minutes. No other computer contacts this destination, and this one does so only from 20:22 on.
+2. **The computer is the one used by the account `tove`.** Among the lines with <Try on="evening" do="10.20.0.17">10.20.0.17</Try>, the web log has a sign-in from it at 18:31. The login log has the same request number with `user=tove`.
+3. **An outside address opened remote access to it.** At 20:14:24 the web log has `do=open-desk desk=10.20.0.17` from 203.0.113.58, in <Try on="evening" do="s-552285">session s-552285</Try>. The login log shows that this session began at 20:13:42 with the account `tove` and the right password.
+4. **The same address had failed 64 times before.** The web log has 64 rejected sign-ins from <Try on="evening" do="203.0.113.58">203.0.113.58</Try> between 19:48 and 20:13. Their request numbers lead to 64 lines in the login log, all for `tove`.
+5. **The computer read 96 survey sheets.** The file server's log lists them with `client=10.20.0.17`, 61.4 MB in total. The upload to `tallow.example` is larger by less than 0.1%.
+
+## Clock offset between logs
+
+The logs as written give the wrong order of events. The file server dates <Try on="evening" do="10.20.0.17">the first of the 96 reads</Try> at 20:08:49, and the successful sign-in is at 20:13:42. <Try on="evening" do="story">In that order</Try> the files were read before the intruder had access, which would implicate the account's owner.
+
+Requests that appear in both logs allow the two clocks to be compared. When a file is downloaded from the website, the web server fetches it from the file server and passes the request number on. In each of the 28 such pairs, the file server's time is 7 minutes and 11 or 12 seconds behind.
+
+<Try on="evening" do="10.20.0.17 right">On the web server's clock</Try> the sheets were read from 20:16 to 20:20, after remote access was opened. This order holds whichever clock is right. The file server's is probably the wrong one, because the web server and the login service agree to within a second on all 82 requests they share.
+
+A single correction is enough because the pairs span the evening, from 18:36 to 21:43, with the same offset. A clock that drifts or is reset needs pairs from before and after the time in question.
+
+Investigators measure the offset before anyone corrects the clock, because the correction removes the best evidence of it. The log stays as written, and the offset is recorded beside it with the method used to measure it. The proxy's clock has to be checked directly, because its log shares no request number with the others.
+
+NIST's [2006 guide to log management](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-92.pdf) gives an example of two events whose order is reversed by a wrong clock. The defense is to [[systems/distributed-systems/foundations/clocks|synchronize machines to one time source]] and raise an alert when one drifts.
+
+## Timeline of recorded and inferred steps
+
+A timeline states whether each step was recorded or inferred. The <Try on="evening" do="story right">kept lines in the figure</Try> are in this order:
+
+| Time | Event | Evidence |
+| --- | --- | --- |
+| 19:48 to 20:13 | 64 wrong passwords for `tove` from 203.0.113.58, then the right one | Recorded by web and login. Whether the password was guessed or already known is not recorded |
+| 20:14 | Remote access to 10.20.0.17 is opened from that address | Recorded by web |
+| 20:16 to 20:20, corrected | The computer reads 96 sheets, 61.4 MB | Recorded by files. That the intruder caused the reads is inferred from the open remote access |
+| unknown | A program is started on the computer | Not recorded |
+| 20:22 to 21:52, clock unchecked | A connection to `tallow.example` every five minutes | Recorded by proxy |
+| 21:29, clock unchecked | 61.4 MB are sent to the same destination | Recorded by proxy. That these are the sheets is inferred from the matching size |
+
+No log shows which program made the connections or who started it, because the archive keeps no log of started programs. [[systems/security/runtime-monitoring|A log without an entry]] can mean that nothing happened or that nothing was recording, so the gap is listed as a step of its own.
+
+## Response and preventive controls
+
+Responders treat the sheets as disclosed, although that step is only inferred, and assume that the intruder may have further access.
+
+- The incident lead is told before anyone touches the computer, because its memory may hold evidence of the missing step. The lead decides [[systems/security/red-and-blue/containment-and-eviction|when to contain and what to revoke]].
+- The logs are copied before their retention period ends.
+- Earlier logs are searched for `tallow.example` and 203.0.113.58, in case the intrusion began before this evening.
+
+Three controls would have stopped part of this intrusion:
+
+- **A [[systems/security/red-and-blue/password-storage|sign-in limit]]** of ten failures per address would have blocked 203.0.113.58 at 19:52. An attacker with many addresses gets ten attempts from each, so failures are counted per account too.
+- **[[systems/security/red-and-blue/phishing-and-passkeys|Passkeys]]**, with password sign-in switched off, would have left no password to guess.
+- **A [[systems/security/red-and-blue/lateral-movement|list of allowed destinations]]** at the proxy would have blocked the connections and the upload. The intruder, signed in as `tove`, could still have downloaded each sheet from the website.
+
+## Missing logs: Microsoft Exchange Online, 2023
+
+In June 2023 the US State Department detected that an intruder was reading its mail hosted by Microsoft. A rule of its own had found unusual activity in `MailItemsAccessed`, a log of access to mailboxes that Microsoft provided only with a more expensive license. The Cyber Safety Review Board's [report of March 2024](https://www.cisa.gov/sites/default/files/2024-04/CSRB_Review_of_the_Summer_2023_MEO_Intrusion_Final_508c.pdf) counts 22 organizations and more than 500 people whose mailboxes were accessed.
+
+Microsoft then enabled the log for victims without that license. They could see activity from that day on, but not the earlier intrusion. By June 2026 the log was [on by default](https://learn.microsoft.com/en-us/purview/audit-log-investigate-accounts) for users with an E3 license as well as the more expensive E5.
+
+The log also has to be searched. The Board heard that few organizations analyzed the log in detail.
+
+## Contents of a log line
+
+For security-relevant events, a line should record:
+
+- **Time**, in UTC, with the year first, and to the millisecond if possible.
+- **Account and source address.** A service behind another one receives only its neighbor's address: `by=10.20.0.5` in the login log is the web server. The front server has to pass the client's address on and overwrite any that the client supplied, because otherwise clients can choose the address that is logged.
+- **Action and object**, such as the name of the file or page.
+- **Result**, including rejected attempts.
+- **A correlation identifier.** The first service assigns each request a number, and every service passes it to the next. Programs on office computers don't pass one on, so the file server and the proxy should at least require the caller to identify its account.
+
+To test the logs, pick a download or sign-in from last week and determine the account, the source address and what the account did next. A step that fails shows which field is missing.
+
+## Data to exclude or escape
+
+OWASP's [list of data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) includes passwords and session identifiers. Anyone who can read the log could use them to act as the user. A hash of the session identifier still allows correlation, and `s-552285` is such a hash. This is safe because the identifier is long and random. A hashed customer number can be recovered by hashing every possible number.
+
+Users sometimes type a password into the name field, as happened at 18:36 in the example. The login service therefore writes `(unknown)` for any name that isn't an account. An address that tries hundreds of names is then harder to detect, so the number of different names has to be counted separately.
+
+Text supplied by a client needs every character escaped that the log format uses itself, here the line break, the space and `=`. Otherwise a client can [[systems/security/red-and-blue/injection|inject lines or fields]] into the log. A format that quotes its values, such as JSON, does this.
+
+## Storage and retention
+
+Each line should be sent to a separate machine as it is written. The web server's accounts must not be able to change or delete lines there, because an intruder who [[systems/security/red-and-blue/trust-boundaries|compromises the server]] gains their rights. [Joint guidance of 2024](https://www.ic3.gov/CSA/2024/240822.pdf) from Australian, American, British and other agencies recommends placing that store on a separate part of the network.
+
+The retention period depends on how long an intrusion may go undetected. The same guidance calls default periods "often insufficient", since discovery can in some cases take up to 18 months. Where storage is limited, it gives priority to the logs that would confirm an intrusion and show its extent. The law may also limit retention, because names and addresses are personal data.
+
+<details>
+<summary>How the logs were recorded</summary>
+
+[`evening.py`](log-analysis-experiments/evening.py) runs the four services and their users in one process, inside a network namespace that contains only a loopback device, so no packet could leave. The addresses in the logs are the ones the connections used, taken from [ranges reserved for examples](https://www.rfc-editor.org/rfc/rfc5737) and for private networks. The services speak a one-line protocol of their own, and their log format escapes nothing. `tallow.example` is a listener that counts bytes and discards them, the files contain only zeros, and the intruder is a script that sends the word "wrong" 64 times and is then given the right password. The clocks ran 180 times faster than real time: 18:30 to 22:00 took 70 seconds.
+
+The file server's clock was set 432 seconds behind. The others were exact, including the proxy's, which the logs alone can't show.
+
+The recorded files are [`login.txt`](log-analysis-experiments/evening/login.txt), [`web.txt`](log-analysis-experiments/evening/web.txt), [`files.txt`](log-analysis-experiments/evening/files.txt) and [`proxy.txt`](log-analysis-experiments/evening/proxy.txt), 547 lines with the arbitrary date November 19, 2026. The figure omits the date. The four lines quoted above show the log's name in its place and are broken in two. [`read_logs.py`](log-analysis-experiments/read_logs.py) computes [the numbers](log-analysis-experiments/facts.json) used here. A new run gives new identifiers and times that can differ by half a minute.
+
+The figure groups lines that differ only in time, request, file name and size and follow each other within half an hour. In the proxy's row the height of a tick is the logarithm of the bytes sent.
+
+</details>

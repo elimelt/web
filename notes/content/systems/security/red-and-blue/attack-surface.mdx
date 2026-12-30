@@ -1,0 +1,197 @@
+---
+title: "Attack surface and information disclosure"
+category: Security
+tags:
+  - attacks
+date: 2026-12-30
+authors:
+  - elimelt
+status: evergreen
+description: "An inventory of listening services, what open ports, public records and error messages disclose, and how response times reveal which accounts exist, measured on a toy login server before and after two fixes."
+sources:
+  - title: "Crosby, Wallach and Riedi (2009), Opportunities and Limits of Remote Timing Attacks, ACM TISSEC 12(3)"
+    url: https://doi.org/10.1145/1455526.1455530
+    type: paper
+  - title: "Van Goethem et al. (2020), Timeless Timing Attacks: Exploiting Concurrency to Leak Secrets over Remote Connections, USENIX Security"
+    url: https://www.usenix.org/conference/usenixsecurity20/presentation/van-goethem
+    type: paper
+  - title: "OWASP, Authentication Cheat Sheet"
+    url: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
+    type: documentation
+  - title: "NIST SP 800-63B-4, Digital Identity Guidelines: Authentication, 2025"
+    url: https://pages.nist.gov/800-63-4/sp800-63b/authenticators
+    type: documentation
+  - title: "RFC 9293, Transmission Control Protocol (TCP), 2022"
+    url: https://www.rfc-editor.org/rfc/rfc9293
+    type: standard
+  - title: "Durumeric, Wustrow and Halderman (2013), ZMap: Fast Internet-Wide Scanning and its Security Applications, USENIX Security"
+    url: https://www.usenix.org/conference/usenixsecurity13/zmap-fast-internet-wide-scanning-and-its-security-applications
+    type: paper
+  - title: "RFC 6962, Certificate Transparency, 2013 (experimental)"
+    url: https://www.rfc-editor.org/rfc/rfc6962.html
+    type: rfc
+  - title: "Chrome, Certificate Transparency for site operators"
+    url: https://googlechrome.github.io/CertificateTransparency/site_operators.html
+    type: documentation
+  - title: "MITRE ATT&CK v20, Reconnaissance"
+    url: https://attack.mitre.org/tactics/TA0043
+    type: documentation
+  - title: "NIST SP 800-123, Guide to General Server Security, 2008"
+    url: https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-123.pdf
+    type: documentation
+---
+
+A system on the internet can be probed by anyone, including attackers who have never heard of its owner. Everything in it that responds to requests from outside, such as open ports, web pages, forms and mailboxes, is its *attack surface*. At Equifax, [[systems/security/red-and-blue/stages-of-an-intrusion|attackers found the unpatched portal]] three days after the flaw was made public.
+
+*Information disclosure* is the release of facts to someone who isn't supposed to have them. A difference between two responses can disclose a fact through its wording, its status code or its timing. For example, a login server that rejects one name after 183 ms and another after 0.1 ms reveals which of them has an account, even if both error messages are the same.
+
+The first defense is to close services that nobody needs. The remaining ones should give uniform responses and limit repeated requests. Hiding details such as version numbers comes last, because it leaves the flaws in place.
+
+## Inventory of listening services
+
+On Linux, `ss -ltn` lists the TCP ports on which a program listens, and `ss -lun` does the same for UDP. A [short script](attack-surface-experiments/inventory.py) compares them with a list of intended services. This is its output for four example services:
+
+```text
+tcp *:443            the shop
+tcp *:9100           not on the list
+tcp 127.0.0.1:5432   its database
+udp *:161            not on the list
+```
+
+The star stands for every address of the machine. The database listens on 127.0.0.1, so it [[systems/networks/sockets#bind-claims-a-port|accepts connections only from programs on the same machine]].
+
+The treatment of an unlisted service depends on who needs it:
+
+- **Nobody:** switch it off.
+- **Programs on the same machine:** make it listen on 127.0.0.1.
+- **Colleagues:** configure the firewall to admit them and nobody else.
+
+The ports also need a check from a second machine on another network, after the owners of all systems involved [[systems/security/red-and-blue/authorization-and-scope|have agreed]]. The machine's own list doesn't show what a router or a cloud provider's firewall lets through, and the host's firewall may not apply to every port. Docker, for example, [diverts the traffic of published ports](https://docs.docker.com/engine/network/packet-filtering-firewalls/) before it reaches the rules of ufw, a common firewall tool.
+
+The comparison should run daily and report differences to the machine's administrator, because a port opened temporarily is easily left open.
+
+## Responses to a connection attempt
+
+A [[systems/networks/4-transport/TCP|TCP]] connection request discloses something before any application reads data. These responses were recorded on a private network inside one Linux machine:
+
+| State of the port | Response | What it discloses |
+| --- | --- | --- |
+| Open: a program listens | SYN-ACK | a service is available |
+| Closed: no program listens | [reset](https://www.rfc-editor.org/rfc/rfc9293) (RST) | a machine exists at this address |
+| Rejected by a firewall | an ICMP error message or an RST, depending on its settings | with ICMP, that there is a firewall; with an RST, no more than a closed port |
+| Dropped by a firewall | none; the client sent its request seven times in ten seconds | a firewall is in the way, or there is no machine |
+
+If another port of the same machine answers, silence indicates a firewall.
+
+Dropping packets doesn't slow down a scanner that doesn't wait for each answer. In 2013 one computer could [scan the whole IPv4 address space](https://www.usenix.org/conference/usenixsecurity13/zmap-fast-internet-wide-scanning-and-its-security-applications) in under 45 minutes. Dropping does delay ordinary clients, which wait until [[systems/networks/sockets#connect-finds-the-server|the connection attempt times out]]. Rejecting therefore suits internal networks, where an immediate error helps to diagnose faults. Dropping suits the internet side, where it discloses slightly less.
+
+## Public records
+
+Some facts about a system are public, and finding them sends it no packet:
+
+- **Certificates.** Chrome expects [every publicly trusted certificate](https://googlechrome.github.io/CertificateTransparency/site_operators.html) to be recorded in [public logs](https://www.rfc-editor.org/rfc/rfc6962.html), which exist so that falsely issued certificates are noticed. The logs contain the names that each certificate covers. A certificate for `payroll-test.example.com` therefore publishes that name, while one for `*.example.com` doesn't.
+- **DNS records and job advertisements.** They can name [the services a company rents](https://attack.mitre.org/techniques/T1590/002/) and [the software it runs](https://attack.mitre.org/techniques/T1592/002/). When a flaw in one of these is published, attackers can tell that the company may be affected.
+- **Code repositories.** They contain host names and sometimes keys. A key that has been public has to be [revoked first](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository), because deleting it from the repository doesn't remove the copies that others have made.
+
+Because these records disclose addresses, an unannounced address doesn't protect a machine. A test system needs the same login as the production system, or a firewall that admits only colleagues, from the day its certificate is issued.
+
+## Differences in response content
+
+*Account enumeration* means finding out which names have accounts by comparing responses. Attackers use the resulting list for [[systems/security/red-and-blue/password-storage|password guessing]] and to address [[systems/security/red-and-blue/phishing-and-passkeys|phishing messages]]. Sign-up and recovery forms can disclose the same fact as the login page, and other pages disclose further facts:
+
+| Where | Responses that differ | Uniform response |
+| --- | --- | --- |
+| Login | “no such user”, “wrong password” | “wrong name or password” |
+| Sign-up | “that address is taken”, “welcome” | “we've sent a link to that address”; if an account already exists, the mail tells its owner |
+| Password recovery | “link sent”, “unknown address” | “if there's an account, we've sent a link”, shown without waiting for the mail to be sent |
+| A page the user may not see | 403 if forbidden, 404 if it doesn't exist | 404 for both, as GitHub does for [private repositories](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api) |
+| Internal error | an apology, or the database's error message | the same apology, with a reference number for the details in the server's log |
+
+Uniform messages [make a site harder to use](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), for example for someone who has forgotten which address they signed up with. A shop may accept the disclosure for that reason. A clinic shouldn't, because having an account there is itself private.
+
+## Differences in response time
+
+A *timing side channel* discloses information through how long an operation takes. The example is a toy login server that stores passwords as [[systems/security/red-and-blue/password-storage|slow hashes]]. Its first version returns the same message for every failed login:
+
+<Listing id="first" file="attack-surface-experiments/server.py" lines="39-46" name="server.py" />
+
+For a name with an account, the server <Try on="first" do="43">computes a hash</Try>, which takes about 180 ms at the recommended setting. For any other name it <Try on="first" do="41-42">returns without computing one</Try>.
+
+The common fix is to compute a hash for every name. If there is no account, the second version compares the result with a random value:
+
+<Listing id="second" file="attack-surface-experiments/server.py" lines="50-66" name="server.py" />
+
+### Measured differences
+
+The server was tested with 40 names, of which 20 had accounts. Each of seven runs sent every name 500 times with a wrong password and assigned the accounts to different names. The machine was also running other programs. The hash was reduced to about 1.2 ms to keep a run under two minutes.
+
+With the second version, the names with an account still took longer as a group in every run, by 7 to 23 µs. The figure shows the median response time of each name in each run.
+
+<Answers id="answers" />
+
+The number of tries needed to distinguish the two groups depends on the version:
+
+- **First version:** <Try on="answers" do="first 3">three tries</Try> per name separate all names with an account from all names without one, in every run.
+- **Second version:** the groups differ by more than chance in all seven runs with <Try on="answers" do="second 500">500 tries</Try>, in two runs with <Try on="answers" do="second 100">100</Try>, and in none with <Try on="answers" do="second 10">10</Try>.
+
+### Remaining data dependence
+
+The second version runs the same code for every name, but on different data. `count_failure` <Try on="second" do="63-65">updates a row</Try> if the account exists, and otherwise has nothing to change or save. Timed alone, it took 4 to 5 µs longer for a name with an account. The account lookup added another 1.2 µs. The rest of the measured difference wasn't traced.
+
+The third version inserts one row for every failure, whether or not the name has an account:
+
+<Listing id="third" file="attack-surface-experiments/server.py" lines="78-82" name="server.py" />
+
+Recording a failure then takes the same time for both groups to within 0.2 µs. After 500 tries the groups differ by more than chance in <Try on="answers" do="third 500">one run of seven</Try>, for an unknown reason. This is the version to use, together with a rate limit, because exactly equal times can't be guaranteed.
+
+Work that doesn't affect the response, such as writing a log entry or sending mail, is best done after the response has been sent.
+
+## Rate limits
+
+Detecting a small time difference takes many tries, so a limit on failed logins also limits timing measurements. At ten tries per name, the second version's difference wasn't detectable in the test.
+
+NIST's guidelines [allow at most 100 consecutive failures](https://pages.nist.gov/800-63-4/sp800-63b/authenticators) on an account before that login method is disabled, and permit a wait that grows with each failure before then. The growing wait should come first, because an attacker can use a lockout to [[systems/security/red-and-blue/password-storage|deny access to the owner]].
+
+A rate limit needs these properties:
+
+- **It applies to every name typed.** If only existing accounts can be locked, the message “this account is locked” discloses that the account exists.
+- **Its counters expire.** Otherwise an attacker can fill the table with invented names.
+- **It also counts failures per source address,** because one source can try many names.
+
+A limit slows measurement without preventing it, because measurements from many hours can be combined. Random delays have the same weakness: enough tries still reveal the difference. Neither replaces uniform work.
+
+Network distance adds noise. A [2009 study](https://doi.org/10.1145/1455526.1455530) could time events to within 15 to 100 µs across the internet and 0.1 µs on a local network. A [2020 study](https://www.usenix.org/conference/usenixsecurity20/presentation/van-goethem) avoided network noise by sending two requests that arrive together and observing which response came back first. Where the server handles both at once, about 40,000 pairs were enough to detect a difference of 0.1 µs over the internet.
+
+## Version banners
+
+NIST's [server security guide](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-123.pdf) recommends removing the software version from the greeting that a server sends, and notes that this deters novices and some malware but not skilled attackers. An attacker can try an exploit without checking the version, so [[systems/security/red-and-blue/vulnerability-prioritization|installing the update]] takes priority over hiding it.
+
+## Evidence in logs
+
+Probing typically appears in logs as a series of failures across many names, pages or ports. Each test run left about 20,000 lines in each server's log, from one source, with 40 names and no successful login. Requests to closed or dropped ports are recorded only if the firewall logs them, because no application receives them.
+
+On an internet-facing server such series are routine. Two checks identify the ones that need a response:
+
+- **The share of names that exist.** If nearly all of them do, the attacker has a list of accounts, and its origin should be investigated.
+- **A successful login afterwards,** from the same source or soon after for one of the same names. Responders then [[systems/security/red-and-blue/log-analysis|trace what that account did]].
+
+A series from inside the network should be investigated, since a desktop computer has no reason to contact every port of a file server. Responders identify the machine's owner and the program responsible, and prepare to treat the machine as [[systems/security/red-and-blue/containment-and-eviction|compromised]].
+
+<details>
+<summary>Measurement method</summary>
+
+**Response times.** [`server.py`](attack-surface-experiments/server.py) uses its own protocol, with one line in and one line out, and keeps accounts in SQLite. [`record.py`](attack-surface-experiments/record.py) starts all three versions and connects over the loopback device, with a new connection for each try. A time runs from sending the line to receiving the response. The network adds almost nothing here, so a remote client would need more tries for each version.
+
+Each round asks all three versions about all 40 names in a new random order, so that other load on the machine affects them equally. Within a run, the medians of a name's five blocks of 100 tries differed by 22 µs to 2.3 ms. The groups can be compared only because their medians moved together.
+
+The number of runs, the number of tries and the use of the median were fixed before the first run. All [seven runs](attack-surface-experiments/runs.jsonl) and [every count](attack-surface-experiments/counts.txt) are published. Builds of the site were held back during the runs, but other work wasn't, and the load on the four processors was between 1 and 11. An earlier test ran one version at a time, and its results differed widely between runs, so the design was changed to interleave the versions.
+
+**Parts of a check** were [timed inside one program](attack-surface-experiments/parts.py) without a network, 200 times for each name, also [in seven runs](attack-surface-experiments/parts.jsonl).
+
+**Hash settings.** The hash is PBKDF2 with SHA-256, because Python includes it. The 183 ms and 0.1 ms in the introduction used 600,000 rounds, [OWASP's figure](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) for PBKDF2 (its first choice is Argon2id), and are one of [five similar pairs](attack-surface-experiments/opening.json), rounded. The figure used 4,000 rounds. The time of a longer hash varies more, so the same difference would take more tries to detect.
+
+**Port responses** were recorded in a Linux network namespace that contains only a loopback device ([`port_answers.py`](attack-surface-experiments/port_answers.py), [the packets](attack-surface-experiments/port_answers.jsonl)). The inventory ran [in another](attack-surface-experiments/inventory_demo.py).
+
+Everything ran on one virtual machine with 4 vCPUs of an Intel Xeon at 2.10 GHz, Linux 6.18.44 and Python 3.13.
+
+</details>
