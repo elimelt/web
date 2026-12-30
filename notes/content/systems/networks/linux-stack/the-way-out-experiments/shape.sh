@@ -1,18 +1,9 @@
 #!/bin/sh
-# shape.sh <device> <link rate in Mbit/s> <port that goes first>
-dev=$1 most=$(($2 * 95 / 100))mbit
-size="burst 3k cburst 3k overhead 24"
+# shape.sh <device> <rate, 95% of the link's>
+dev=$1 rate=$2 burst=${BURST:-15k}
 
-tc qdisc add dev $dev root handle 1: \
-  htb default 20 r2q 1000
-tc class add dev $dev parent 1: \
-  classid 1:1 htb $size rate $most
-tc class add dev $dev parent 1:1 \
-  classid 1:10 htb $size prio 0 \
-  rate $(($2 / 10))mbit ceil $most
-tc class add dev $dev parent 1:1 \
-  classid 1:20 htb $size prio 1 \
-  rate $(($2 * 85 / 100))mbit ceil $most
-tc filter add dev $dev parent 1: \
-  protocol ip u32 \
-  match ip dport $3 0xffff flowid 1:10
+tc qdisc add dev $dev root \
+  handle 1: tbf rate $rate \
+  burst $burst limit 20m
+tc qdisc add dev $dev parent 1: \
+  handle 2: pfifo_fast

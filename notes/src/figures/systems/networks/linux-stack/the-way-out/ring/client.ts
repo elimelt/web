@@ -29,7 +29,10 @@ define("way-out-ring", (root) => {
     report.value = String(now.report);
   });
   const set = (next: Partial<State>) => {
-    now = { ...now, ...next };
+    const { rate, report, limit } = now;
+    now = { from: undefined, ...now, ...next };
+    // Linux goes on from the limit it had; anything else forgets it.
+    if (!("from" in next)) now.from = limit === "linux" && now.limit === "linux" ? { rate, report } : undefined;
     draw();
   };
 
@@ -40,5 +43,5 @@ define("way-out-ring", (root) => {
 
   enable(root);
   rate.disabled = report.disabled = false;
-  return { apply: (words) => set(state(words)), target: () => part(root, "ring").closest("svg") };
+  return { apply: (words) => set({ from: undefined, ...state(words) }), target: () => part(root, "ring").closest("svg") };
 });

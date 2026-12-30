@@ -9,7 +9,7 @@ one() {  # name, qdisc, bulk command, probe priority
   case $2 in
     fifo)  tcA qdisc add dev wa root pfifo limit 1000 ;;
     bands) tcA qdisc add dev wa root pfifo_fast ;;
-    shaped) inA ./shape.sh wa $rate 7001 ;;
+    shaped) inA ./shape.sh wa $((rate * 95 / 100))mbit ;;
   esac
   ./link clear
   [ -n "$3" ] && { inA taskset -c 0 ./send $3 > /dev/null & sleep .3; }
@@ -23,18 +23,16 @@ one() {  # name, qdisc, bulk command, probe priority
 up $rate
 nsenter --net=/run/netns/$B taskset -c 2 ./send sink 3>&- 4>&- & sink=$!
 trap 'kill $sink; down' EXIT
-TCP="tcp 10.77.0.2 $secs"
-BULK="bulk 10.77.0.2 $secs"
-for r in $(seq ${1:-1}); do for c in $(shuf -e ${CFG:-alone fifo priority shaped tcp1 tcp32}); do
+tcp() { echo "tcp 10.77.0.2 $secs $1 cubic"; }
+for r in $(seq ${1:-1}); do for c in $(shuf -e ${CFG:-alone fifo priority shaped whole one many many-shaped}); do
   case $c in
-    alone)    one $c bands  ""               6 ;;
-    fifo)     one $c fifo   "$BULK 2400000"  6 ;;
-    priority) one $c bands  "$BULK 2400000"  6 ;;
-    shaped)   one $c shaped "$BULK 2400000"  6 ;;
-    crowded)  # the same, while three programs compute on the CPUs that send
-      for u in 0 1 2; do timeout 2 taskset -c $u sh -c 'while :; do :; done' & done
-      one $c shaped "$BULK 2400000"  6; sleep 1 ;;
-    tcp1)     one $c fifo   "$TCP 1 cubic"   6 ;;
-    tcp32)    one $c fifo   "$TCP 32 cubic"  6 ;;
+    alone)        one $c bands  ""          6 ;;
+    fifo)         one $c fifo   "$(tcp 8)"  6 ;;
+    priority)     one $c bands  "$(tcp 8)"  6 ;;
+    shaped)       one $c shaped "$(tcp 8)"  6 ;;
+    whole)        BURST=100k one $c shaped "$(tcp 8)" 6 ;;   # a burst that lets buffers of 64 KB pass uncut
+    one)          one $c fifo   "$(tcp 1)"  6 ;;
+    many)         one $c fifo   "$(tcp 32)" 6 ;;
+    many-shaped)  one $c shaped "$(tcp 32)" 6 ;;
   esac
 done; done

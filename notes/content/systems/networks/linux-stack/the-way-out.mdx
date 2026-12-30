@@ -26,24 +26,27 @@ sources:
   - title: "Tom Herbert (2011), bql: Byte Queue Limits"
     url: https://lists.openwall.net/netdev/2011/11/29/20
     type: patch
+  - title: "Linux 6.18, net/sched/sch_tbf.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_tbf.c
+    type: source
   - title: "Eric Dumazet (2012), tcp: TCP Small Queues"
     url: https://github.com/torvalds/linux/commit/46d3ceabd8d98ed0ad10f20c595ca784e34786c5
     type: patch
 ---
 
-One program on a machine sends a backup over a link of 1 Gbit/s, as fast as it can. Another sends a packet of 60 bytes. The wire needs less than a microsecond for it. This is how long it took to get out, 1,800 times, under three schedulers.
+A machine sends a backup over a link of 1 Gbit/s, on eight TCP connections, as fast as they will go. Another program on it sends a packet of 60 bytes now and then, for which the wire needs less than a microsecond. This is how long those packets took to get out:
 
 <WayOutWaits />
 
-The 120 dots of a row stand for all its packets, and the line is the median. In the first two rows the backup used the whole link, and in the third 95% of it.<Side>Recorded on Linux 6.18, over an emulated link. [How](#how-the-waits-were-recorded) is at the end.</Side>
+Each row shows 3,000 packets, 120 dots for all of them, and the line is the median. The backup filled the link in the first two rows and was held to 95% of it in the third.<Side>Recorded on Linux 6.18, over an emulated link. [The end](#how-the-waits-were-recorded) says how, and why a few packets of the third row still waited for milliseconds.</Side>
 
-The first row is what you'd expect: more than a megabyte stood in line, and the small packet joined at the end. In the second row the scheduler sent it ahead of everything. It still waited 2.6 ms, because about 200 frames of the backup had already left the scheduler, and a scheduler can only choose among the packets it still holds.
+The first row is what you'd expect: more than a megabyte stood in line, and the small packet joined at the end. In the second row the scheduler sent it ahead of everything, and it still waited 2.9 ms. By then some 240 frames of the backup had left the scheduler for the network card, and a scheduler can only choose among the packets it still holds.
 
-So at every place where a packet can wait on its way out, one question matters: who can still overtake here?
+In the third row the scheduler is the same. The difference is that it kept the packets until the wire was nearly ready for them.
 
 ## Down in the caller's own time
 
-When nothing is in the way, nobody waits. The thread that calls `send` takes the packet all the way down to the card itself, inside that one system call. Here is a small UDP packet leaving through this machine's network card, median of 300:
+When nothing is in the way, nobody waits. The thread that calls `send` takes the packet all the way down to the card, inside that one system call. Here is a small UDP packet leaving through this machine's own network card, median of 300:
 
 | µs since the call | |
 | ---: | --- |
@@ -51,85 +54,58 @@ When nothing is in the way, nobody waits. The thread that calls `send` takes the
 | 3.0 | UDP and IP have built the packet, and it reaches the scheduler |
 | 3.7 | the driver gets it |
 | 24.8 | the driver has put it into the ring and told the card |
-| 25.3 | `send` returns |
-| 74.2 | the card has reported the packet as sent, and its buffer is freed |
+| 25.2 | `send` returns |
+| 74.1 | the card has reported the packet as sent, and its buffer is freed |
 
-The longest step is telling the card. This is a virtual machine, where the card is a program outside, and it takes a call to the hypervisor to wake it. A real card needs only one write to its registers. Either way the kernel tells it as seldom as it can: when several packets go down together, it does so after the last.
+The ring is a circle of slots that the driver shares with the card. The driver writes the packet's address into the next slot and doesn't wait for the card. Later the card reports, usually with an interrupt, which slots it has finished with. Until then they can't be used again, and the kernel doesn't know how far the card has got.
 
-Linux calls its schedulers queueing disciplines, or qdiscs. An empty one is usually [passed by](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L4134-L4155). If another CPU is sending through it at the moment, the thread leaves its packet there and returns, and that CPU sends it too.
-
-With TCP the program's `send` may have to leave the data in the socket, until an [ACK makes room](/systems/networks/4-transport/ack-clocking) for it. Then the kernel makes the same trip while it handles the ACK.
-
-The driver writes the packet's address into the ring, a circle of slots that it shares with the card, and does not wait for the card. `send` returns while the packet is still on the machine. Some time later the card reports, usually with an interrupt, which slots it has finished with, and only then can they be used again.
-
-That report is the only news the kernel gets from below. The rest of this note depends on how rarely it comes.
+The thread doesn't always make the whole trip itself. If another CPU is already sending through the same scheduler, the thread [leaves its packet there](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L4124) for that CPU to take along. And if TCP has to keep the data until an [ACK makes room](/systems/networks/4-transport/ack-clocking), the kernel makes the trip while it handles the ACK.
 
 ## Nobody overtakes in the ring
 
-The card empties the ring in the order in which it was filled. Once the slots are full, the driver stops the queue, and further packets collect in the qdisc. With each report a few slots come free, the queue opens, and the qdisc hands down the next packets. Only at that moment does it choose.
+The card empties the ring in the order in which it was filled. When the slots are full, further packets collect in the scheduler, which Linux calls a queueing discipline, or qdisc. Each report frees some slots, and only then does the qdisc choose what goes down next.
 
-How it chooses is a [subject of its own](/systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr). The kernel's default, `pfifo_fast`, has three bands and looks into the second only when the first is empty.<Side>Where [systemd sets the default](https://third-party-mirror.googlesource.com/systemd/+/refs/heads/master/sysctl.d/50-default.conf), it is `fq_codel`, which lets connections that send little go first without being told.</Side> Our small packets got into the first with one call, which needs no privileges:
+It has [many ways to choose](/systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr). The one used here, `pfifo_fast`, has three bands and looks into the second only when the first is empty.<Side>Many systems use `fq_codel` instead, since [systemd sets it](https://github.com/systemd/systemd/blob/main/sysctl.d/50-default.conf). It lets connections that send little go first without being told, and ignores this option.</Side> A program gets into the first without any privileges, and if it sends a lot there, it can shut out all the others:
 
 ```c
 int prio = 6;     // TC_PRIO_INTERACTIVE
-setsockopt(s, SOL_SOCKET, SO_PRIORITY, &prio, sizeof prio);
+setsockopt(s, SOL_SOCKET, SO_PRIORITY,
+           &prio, sizeof prio);
 ```
 
-In the ring that counts for nothing. The one in the recording has 256 slots and is refilled after at most 64 frames, so between 192 and 256 frames were ahead. At 1 Gbit/s they take 2.4 to 3.1 ms, and that is the second row.
+In the ring that counts for nothing. The one in the recording has 256 slots and is refilled when up to 64 of them have come free, so about 192 to 256 frames were ahead, and sometimes a few more that had [come down already and not fitted in](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_generic.c#L237).<Side>Fast cards have several rings, and a packet in another one doesn't stand behind these frames. But often the [sending CPU](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/scaling.rst#xps-transmit-packet-steering) decides on the ring, not the priority.</Side> At 1 Gbit/s, 256 full frames take 3.1 ms.
 
-A shorter ring would help, but slots are a poor measure. A slot may hold a 60-byte ACK or a buffer of several kilobytes, so 256 of them can be gone in 0.2 ms or last for many. What counts for the wait is the bytes ahead, divided by the link's rate.
-
-Fast cards have several rings, each with a qdisc of its own, and take from them in turn. A packet in another ring doesn't stand behind these frames. But it is often the [sending CPU](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/scaling.rst#xps-transmit-packet-steering) that decides on the ring, and not the priority.
+Slots are a poor measure of that wait, though. One may hold a 60-byte ACK and the next a buffer of 64 KB, so 256 of them can be gone in 0.2 ms or last for 130. What counts is the bytes ahead, divided by the link's rate.
 
 ## Enough to last until the next report
 
-So let's limit the bytes. Below is a ring at the moment when your small packet has just got in, behind the backup's frames that were there first. Allow fewer bytes, and find the least that still keeps the wire busy.
+So let's limit the bytes. Below, your small packet is first in line in the scheduler, the backup's frames are in the ring, and the card reports 50 µs after a frame has left. Find the lowest limit that still keeps the wire busy.
 
 <WayOutRing id="ring" />
 
-<Try on="ring" do="limit=8000">With 8 KB</Try> the packet is out after 74 µs instead of 3.1 ms, and the wire carries as much as before. <Try on="ring" do="limit=5000">With 5 KB</Try> it stands idle for a fifth of the time.<Side>The figure is a simulation. Frames have 1,514 bytes, and a report comes a fixed time after the first unreported frame is out.</Side>
+<Try on="ring" do="limit=8000">With 8 KB</Try> the packet is out after 74 µs instead of 3.1 ms, and the wire carries as much as before. But 62 of the 74 µs are the wait for the next report, because only then may the scheduler hand anything down. No limit makes that shorter, so <Try on="ring" do="limit=5000">with 5 KB</Try> the packet gains only 11 µs more. The wire, though, now stands idle for a fifth of the time, because the card has sent all it had before the kernel hears that there's room.<Side>The figure is a simulation, with frames of 1,514 bytes. The delay of a report counts from the first frame that hasn't been reported yet.</Side>
 
-The gaps come from the reports. Until the next one arrives, the kernel doesn't know that there is room, and the card lives on what it has. The ring has to hold what the wire carries in that time, which is the link's rate times the delay of the report: 6 KB at 1 Gbit/s and 50 µs, and one frame more. Whatever is above that makes every packet wait longer and the wire no busier.
+The ring has to hold what the wire carries from one report to the next. At 1 Gbit/s and 50 µs that's 6 KB and one frame. Whatever is above that makes every packet wait longer and the wire no busier.
 
-<Try on="ring" do="limit=8000 rate=10">Make the link ten times faster</Try>, and with the same 8 KB it's idle for 86% of the time. The right limit depends on the link, on how long the card saves up its reports, and on how soon a busy CPU gets to them. No fixed number fits them all.
+No fixed number will do for that. <Try on="ring" do="limit=8000 rate=10">On a link ten times as fast</Try>, the same 8 KB leave the wire idle for 86% of the time, and the reports come later whenever the card saves up more of them or the CPU that handles them is busy.
 
 ## How Linux finds the number
 
-The kernel finds it from two counts. The driver tells it how many bytes went into the ring, and how many the card has reported. When more than the limit is in there, the kernel stops the queue as if the slots were full. This is called byte queue limits, or BQL, and Tom Herbert added it in 2011.
+The kernel can't see the wire. It knows only how many bytes went into the ring and how many the card has reported. Since 2011 it sets the limit from these two counts, which is called byte queue limits, or BQL.
 
-<Try on="ring" do="limit=linux">Let Linux find it.</Try> The figure runs a port of the kernel's code, which asks one question at every report: may the card have run dry while packets were being held back?
+At every report the kernel looks at the bytes that were left in the ring [after the last one](https://github.com/torvalds/linux/blob/v6.18/lib/dynamic_queue_limits.c#L104-L126). If some of them are still there, the card can't have run dry in between. If all of them have gone while more packets were held back, it may have, and the limit goes up at once by as much as has gone through since.
 
-```c
-/* lib/dynamic_queue_limits.c, shortened */
-if ((ovlimit && !inprogress) ||
-    (dql->prev_ovlimit && all_prev_completed)) {
-    /* starved */
-    limit += POSDIFF(completed, dql->prev_num_queued) +
-             dql->prev_ovlimit;
-} else if (inprogress && prev_inprogress &&
-           !all_prev_completed) {
-    /* busy all along: slack is what lay unused */
-    if (slack < dql->lowest_slack)
-        dql->lowest_slack = slack;
-    if (time_after(jiffies, dql->slack_start_time +
-                            dql->slack_hold_time))
-        limit = POSDIFF(limit, dql->lowest_slack);
-}
-```
+<Try on="ring" do="limit=linux">Let Linux find it</Try>, and four such steps take the limit from nothing to 15 KB. That's twice what leaves between two reports, and twice what the wire needed here. While one half goes out, the other has to stay behind, or the kernel can't be sure.
 
-If it may have, the limit grows at once, by the bytes that were both handed down and sent since the last report. That roughly doubles it each time, and four reports are enough here. If not, the kernel remembers how much was left over, and lowers the limit by the smallest leftover once a whole second has gone by without a shortage.
+The limit comes down only when bytes were left over at every report [for a whole second](https://github.com/torvalds/linux/blob/v6.18/lib/dynamic_queue_limits.c#L127-L167), and then by the least that was too much. So when the card <Try on="ring" do="limit=linux report=100 was=50">reports half as often</Try>, the limit goes from 15 to 27 KB within a third of a millisecond. <Try on="ring" do="limit=linux report=50 was=100">The way back</Try> takes a second or two. Linux would rather have a few KB too many, which cost each packet some microseconds, than a wire that stands idle.
 
-Up at once and down after a second is the right way round. A wire that stood idle has lost that time for good, while a few kilobytes too many cost each packet some microseconds. If one report in the figure's model comes 0.3 ms late, the limit jumps from 15 to 24 KB and stays there for a second.
+Tom Herbert, who added it, [sent 100 TCP connections](https://lists.openwall.net/netdev/2011/11/29/20) through a card with 1,024 slots. About 3 MB stood in the ring, and a program with high priority got 36 answers a second beside them. With less than 200 KB under BQL, it got 535.
 
-Linux settles above the least you found, because it counts as slack only what goes beyond twice the bytes of one report.<Side>To see it on your machine: `cat /sys/class/net/eth0/queues/tx-0/byte_queue_limits/limit`. Here it said 151,167.</Side> That is still little. Herbert [sent 100 TCP connections](https://lists.openwall.net/netdev/2011/11/29/20) through a card with 1,024 slots, and about 3 MB stood in the ring. A program with high priority got 36 answers a second beside them. With BQL there were 156 to 194 KB in the ring, and it got 535.
-
-It only works if the driver counts. In Linux 6.18 `virtio_net` does and `veth` does not, which is why our second row had to wait.
+The driver has to do the counting. In 6.18 `virtio_net` does it and `veth` doesn't, and since the recording was made with `veth`, its second row shows a ring with no limit but its slots.
 
 ## Cut at the last moment
 
-Most of the work above the ring is done once per buffer, however many bytes are in it. That's why TCP doesn't hand down packets. It builds buffers of up to 64 KB with one header each, and they pass through IP and the qdisc whole.
-
-Many cards can cut such a buffer into packets themselves (TCP segmentation offload, TSO). For the others the kernel does it [just before the driver](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_generic.c#L330-L332), when the qdisc has already chosen (generic segmentation offload, GSO). Here is the same stream, cut in three places:
+TCP doesn't hand down packets but buffers of up to 64 KB with one header each, because most of the work above the ring is done once per buffer, however many bytes are in it. Many cards can cut such a buffer into packets themselves (TCP segmentation offload, TSO). For the others the kernel does it [just before the driver](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_generic.c#L330-L332), when the qdisc has already chosen (generic segmentation offload, GSO).
 
 | Cut into packets by | Buffers through IP and the qdisc, per MB | Buffers to the driver, per MB | Sender's CPU time per GB |
 | --- | ---: | ---: | ---: |
@@ -137,50 +113,50 @@ Many cards can cut such a buffer into packets themselves (TCP segmentation offlo
 | the kernel, before the driver | 19 | 700 | 0.14 s |
 | the card | 21 | 21 | 0.20 s |
 
-Cutting at the top costs about ten times as much CPU time. Between the other two rows the difference is smaller than between two runs of the same one: where the kernel cuts matters far more than whether it has to.<Side>Five runs of two seconds each, medians. The runs gave 1.6 to 1.7, 0.12 to 0.45 and 0.13 to 0.37 s.</Side>
+Cutting at the top costs about ten times as much CPU time. The other two can't be told apart here, because `veth` does almost nothing for a frame.<Side>Medians of five runs, which gave 1.6 to 1.7, 0.12 to 0.45 and 0.13 to 0.37 s.</Side> A real card's driver has work for each of those 700, and that's what TSO saves.
 
-Nobody can overtake inside a buffer, though, and 64 KB keep a 1 Gbit/s wire busy for half a millisecond. So TCP [sizes them](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L2165-L2185) to the connection: about as much as it sends in a millisecond, and more only when the other end is very near.
+But nobody can overtake inside a buffer, and 64 KB keep a 1 Gbit/s wire busy for half a millisecond. That's why TCP [gives a slow connection smaller ones](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L2159-L2185), about what it sends in a millisecond. A connection that fills such a link, or whose other end is very near, still gets the full 64 KB.
 
 ## Senders that hold back
 
-TCP also keeps its own queue short. If about a millisecond's worth of a connection's data is already in the qdisc and the ring, [it stops handing down](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L2759-L2814), and goes on when one of those buffers is freed. The rest waits in the socket, where it stands in nobody's way. This is TCP small queues, or TSQ.
+TCP keeps its own queue short as well. When about a millisecond's worth of a connection's data is in the qdisc and the ring together, [it stops handing down](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L2759-L2814), and goes on when one of those buffers is freed. The rest stays in the socket, where it's in nobody's way. This is TCP small queues, or TSQ. When the backup had only one connection, the small packet waited 1.5 ms, without any priority.
 
-The backup in the first row of the recording used UDP, which has no such rule. With one TCP connection in its place, the small packet waited 1.3 ms instead of 9.6, though it had no priority.
+But every connection has its own allowance, and never less than two buffers. Two for each of the eight connections make the megabyte that stood ahead in the first row. With 32 connections the wait was 34 ms, so many senders need a scheduler after all: with the queues of the third row, the same 32 cost the small packet 31 µs.
 
-But the allowance is for each connection, and never less than two buffers. With 32 connections, each had only those two on the way, though its congestion window allowed nearly twice as much.<Side>About 130 KB each, by `ss -tinm`. The window was 162 packets, and 90 were out.</Side> Together they put 5 MB into the qdisc, and the small packet waited 34 ms. When many hold back a little, it takes a scheduler again.
-
-Pacing goes one step further. A connection that is paced doesn't send its allowance in one go, but spreads the packets at the rate at which it believes the [narrowest link](/systems/networks/4-transport/ack-clocking) passes them on. The `fq` qdisc does this by holding each packet until its time has come. Without `fq`, TCP uses a timer of its own.
+Pacing, which spreads a connection's packets over time, takes out its bursts but not the queue: TCP mostly paces [a little faster](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c#L1110-L1126) than the connection is getting through.
 
 ## When the slow link isn't yours
 
-Often the longest queue stands in a box that you can't configure, such as a cable modem. Your own link is never full then. The qdisc is empty most of the time, and has nothing to choose from.
+Often the longest queue is in a box that you can't configure, such as a cable modem. Your own link is never full then, and your qdisc is mostly empty and has nothing to choose from. Send a little more slowly than the modem does, and the queue moves to you.
 
-What helps is the third row of the recording. The machine sent a little slower than the link, at 95% of its rate, so the ring stayed almost empty and the backup had to wait in the qdisc. That is <Try on="shape" do="8-9">one limit for everything</Try> and two classes below it, and the class of the small packets <Try on="shape" do="10-12">goes first</Try>:
+The third row was made this way. `tbf` lets the packets go at <Try on="shape" do="6">95% of the link's rate</Try>, and <Try on="shape" do="8-9">`pfifo_fast` below it</Try> picks the next one:
 
-<Listing id="shape" file="the-way-out-experiments/shape.sh" lines="3-18" name="shape.sh, run as: shape.sh wa 1000 7001" />
+<Listing id="shape" file="the-way-out-experiments/shape.sh" lines="3-9" name="shape.sh, run as: shape.sh wa 950mbit" />
 
-The median wait fell from 2.6 ms to 15 µs. The price is 5% of the link, and it only works while the slow link really has the rate that you wrote down.
+The burst is small for a reason. `tbf` [cuts every buffer that is larger](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_tbf.c#L252-L255) into packets before it queues them. With a burst of 100 KB the buffers went down whole, and the median wait was 330 µs instead of 28.
 
-An almost empty ring also has nothing in reserve. With three other programs computing on the CPUs that send, the link carried only about half its rate: whenever the next frame was released late, the wire had nothing left to carry. That is what the bytes in a ring are for.
+This costs 5% of the link, and when the modem's link gets slower than the rate you wrote down, the queue moves back. It works only for what you send, because the queue for your downloads stands at the provider's end. If you want it for daily use, [`cake`](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_cake.c#L14-L43) has the rate limit and a fair share for every connection in one qdisc.
 
 To find out where your packets wait, look at each place in turn:
 
 | Place | Who can overtake there | What keeps it short | What's in it now |
 | --- | --- | --- | --- |
 | socket | nobody in the same connection | the program | `ss -tin`: `notsent` |
-| qdisc | whoever its rules prefer | TSQ, or a limit in packets | `tc -s qdisc`: `backlog` |
-| ring | nobody | BQL | `inflight`, beside `limit` |
+| qdisc | whoever its rules prefer | TSQ, or its own limit | `tc -s qdisc`: `backlog` |
+| ring | nobody | BQL | `inflight`, in `byte_queue_limits` |
 | next box | up to that box | sending slower than it does | `ping`, with and without load |
+
+The folder `byte_queue_limits` is in `/sys/class/net/eth0/queues/tx-0`. If `limit` is always 0 there, the driver doesn't count.<Side>`backlog` can show too much. While a cut buffer is half sent, [each frame that is left](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_generic.c#L144-L172) counts with the size of the whole buffer.</Side>
 
 <details>
 <summary id="how-the-waits-were-recorded">How the waits were recorded</summary>
 
 The link is a pair of virtual cards (veth) between two network namespaces. At the far end, an XDP program [holds each frame](the-way-out-experiments/link.bpf.c) for as long as its bits would take at 1 Gbit/s, so veth's ring of 256 packets fills like a card's and stops the qdisc above it. The program also times the small packets, from just before `send` to their last bit.
 
-The backup is a UDP socket with a send buffer large enough for about 1,000 full frames. One small packet leaves every millisecond on average, at uneven intervals. There were six rounds of 300 packets for each row, in shuffled order, and the medians of the rounds were 9.5 to 9.8 ms, 2.6 ms, and 13 to 17 µs. With no backup running, the median was 20 µs, most of it for waking the emulated link. The third row needs a quiet machine. In later rounds, with other work going on, its medians lay between 14 and 690 µs, while the second row stayed the same.
+The backup's connections use CUBIC. One small packet leaves every millisecond on average, at uneven intervals. There were ten rounds of 300 packets for each row, in shuffled order. The medians of the rounds were 8.8 to 8.9 ms, 2.8 to 3.0 ms, and 23 to 58 µs. With no backup running the median was 77 µs, more than in the third row, because the program that plays the link then sleeps and has to be woken first. In the third row 4% of the packets took over a millisecond. With no backup it was still 2%, so part of that is the virtual machine itself being held up.
 
-The time line of a single `send` is from the machine's own network card, a virtio device, with kernel tracepoints. The table of cut places is from a veth pair without the link, with everything the sender does on one CPU.
+The time line of a single `send` is from the machine's own network card, a virtio device, with kernel tracepoints. The table of cut places is from a veth pair without the link, with everything the sender does on one CPU. No card with TSO was at hand, but veth passes large buffers on uncut.
 
-It was one virtual machine with 4 CPUs and Linux 6.18.44. The waits follow from bytes and rates and should be the same elsewhere. The microseconds of CPU time will not be. No card with its own TCP segmentation was at hand: veth passes the large buffers on uncut, which costs the sender about as much as handing them to such a card. The [scripts and recordings](the-way-out-experiments/README.txt) are beside the note.
+It was one virtual machine with 4 CPUs and Linux 6.18.44. The milliseconds follow from bytes and rates and should be the same elsewhere, the CPU times won't be. The [scripts and recordings](the-way-out-experiments/README.txt) are beside the note.
 
 </details>

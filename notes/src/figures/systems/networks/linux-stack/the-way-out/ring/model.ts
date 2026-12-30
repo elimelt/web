@@ -7,6 +7,7 @@ export const FRAME = 1514;
 export const SMALL = 60;
 export const FRAMING = 24; // preamble, checksum and gap: bytes the wire carries besides
 export const SLOTS = 256;
+const HOLD = 1e9; // ns without a shortage before Linux lowers its limit
 
 export interface Setup {
   /** bits per nanosecond, so 1 is 1 Gbit/s */
@@ -39,7 +40,7 @@ export class Host {
   constructor(s: Setup) {
     this.s = s;
     const fixed = s.limit === "linux" ? null : s.limit === "ring" ? 1879048192 : s.limit;
-    this.dql = fixed === null ? new Dql(0, 1e9) : new Dql(0, 1e9, fixed, fixed);
+    this.dql = fixed === null ? new Dql(0, HOLD) : new Dql(0, HOLD, fixed, fixed);
     if (fixed !== null) this.dql.adjLimit = fixed;
     this.fill();
   }
@@ -58,6 +59,12 @@ export class Host {
       this.onSend?.({ start, end, small });
       this.dql.queued(bytes);
     }
+  }
+
+  /** The link or the card's reporting changes while frames are on their way. */
+  change(to: { rate: number; report: number }): void {
+    this.s.rate = to.rate;
+    this.s.report = to.report;
   }
 
   /** Runs to the next report: frees what has left the wire, then refills. */
@@ -86,14 +93,16 @@ export interface State {
   rate: number;
   report: number;
   limit: Limit;
+  /** the link and the reports to which Linux's limit had settled before these */
+  from?: { rate: number; report: number };
 }
 export const START: State = { rate: 1, report: 50e3, limit: "ring" };
 export const RATES = [0.1, 1, 10];
-export const REPORTS = [20e3, 50e3, 200e3];
+export const REPORTS = [20e3, 50e3, 100e3, 200e3];
 /** The strip of wire that is drawn, in ns from the moment the small packet asks. */
 export const WINDOW = 500e3;
 
-// The slider: fifty steps on a logarithmic scale from one frame to a full ring.
+// The slider: steps on a logarithmic scale from one frame to a full ring.
 export const STEPS = 36;
 const round = (x: number, unit: number): number => Math.round(x / unit) * unit;
 export function bytesAt(step: number): Limit {
@@ -109,6 +118,8 @@ export interface Result {
   frames: Frame[];
   /** ns from asking until the small packet's last bit is out */
   wait: number;
+  /** ns of that before the packet got into the ring */
+  above: number;
   /** frames before it in the ring once it is in */
   ahead: number;
   /** share of the time in which the wire carries nothing */
@@ -116,18 +127,62 @@ export interface Result {
   /** the limit in force, in bytes; the full ring where there is none */
   limit: number;
   /** the values Linux tried on its way there, with the time of each */
-  path: { at: number; limit: number }[];
+  path: Step[];
+  /** the limit from which it set out */
+  began: number;
+}
+interface Step {
+  at: number;
+  limit: number;
+}
+
+/** Runs until Linux's limit has settled, and returns the values it took. */
+export function settle(h: Host): Step[] {
+  const path: Step[] = [];
+  const start = h.now;
+  let skipped = 0;
+  const go = (): void => {
+    for (let i = 0; i < 80; i++) {
+      const was = h.dql.limit;
+      h.step();
+      if (h.dql.limit !== was) path.push({ at: h.now - start + skipped, limit: h.dql.limit });
+    }
+  };
+  go();
+  // The limit falls only when a second has gone by without a shortage. In
+  // between every report is like the last, so those seconds are skipped.
+  // Two in a row that change nothing but a frame, tried and taken back, are the end.
+  let known = path.length;
+  let was = h.dql.limit;
+  for (let quiet = 0; quiet < 2; ) {
+    h.dql.slackStart -= HOLD;
+    skipped += HOLD;
+    go();
+    if (h.dql.limit > was - 2 * FRAME) quiet++;
+    else {
+      quiet = 0;
+      known = path.length;
+      was = h.dql.limit;
+    }
+  }
+  path.length = known;
+  return path;
 }
 
 export function result(s: State): Result {
-  const h = new Host({ ...s });
-  const path: Result["path"] = [];
-  let last = 0;
-  // Linux settles within a few dozen reports; the rest is the steady state.
-  for (let i = 0; i < 60; i++) {
-    h.step();
-    if (s.limit === "linux" && h.dql.limit !== last) path.push({ at: h.now, limit: (last = h.dql.limit) });
+  const h = new Host({ rate: s.rate, report: s.report, limit: s.limit });
+  let path: Step[] = [];
+  let began = 0;
+  if (s.limit === "linux") {
+    if (s.from) {
+      h.change(s.from);
+      settle(h);
+      began = h.dql.limit;
+      h.change(s);
+    }
+    path = settle(h);
   }
+  for (let i = 0; i < 60; i++) h.step();
   const from = h.wireFree;
   const idle = h.idle;
   for (let i = 0; i < 400; i++) h.step();
@@ -138,17 +193,19 @@ export function result(s: State): Result {
   const t0 = h.now;
   const frames: Frame[] = h.ring.map((f) => ({ start: f.end - airtime(f.bytes, s.rate) - t0, end: f.end - t0, small: false }));
   let wait = 0;
+  let above = 0;
   let ahead = 0;
   h.onSend = (f) => {
     frames.push({ start: f.start - t0, end: f.end - t0, small: f.small });
     if (f.small) {
       wait = f.end - t0;
+      above = h.now - t0;
       ahead = h.ring.length - 1;
     }
   };
   h.asked = true;
   while (!wait || h.wireFree - t0 < WINDOW) h.step();
-  return { frames: frames.filter((f) => f.start < WINDOW), wait, ahead, idle: share, limit, path };
+  return { frames: frames.filter((f) => f.start < WINDOW), wait, above, ahead, idle: share, limit, path, began };
 }
 
 /** What a <Try do="..."> names: "limit=12000", "limit=linux", "rate=10 limit=ring" ... */
@@ -159,5 +216,7 @@ export function state(words: string): State {
     if (key === "rate") s.rate = Number(value);
     if (key === "report") s.report = Number(value) * 1e3;
   }
+  const before = /was=(\d+)/.exec(words); // Linux had settled for reports after that many µs
+  if (before) s.from = { rate: s.rate, report: Number(before[1]) * 1e3 };
   return s;
 }

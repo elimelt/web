@@ -3,7 +3,7 @@ import glob, json, statistics as st
 runs = [json.loads(l) for f in sorted(glob.glob("data/wait-*.jsonl")) for l in open(f)]
 for r in runs: r["ns"] = r["ns"][50:]  # starting the probe program disturbs the first ones
 out = {}
-for cfg in ["alone", "fifo", "priority", "shaped", "tcp1", "tcp32"]:
+for cfg in ["alone", "fifo", "priority", "shaped", "whole", "one", "many", "many-shaped"]:
     mine = [r for r in runs if r["cfg"] == cfg]
     ns = sorted(x for r in mine for x in r["ns"])
     assert ns[0] > 0, "a probe was lost"

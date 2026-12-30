@@ -44,10 +44,9 @@ export function ringSvg(r: Result): string {
   return `${path("wr-held", slots(0, ahead))}<path class="wr-small" d="M${f(x1)} ${f(y1)}L${f(x2)} ${f(y2)}"/><circle class="wr-dot" cx="${f(x2)}" cy="${f(y2)}" r="4.5"/>`;
 }
 
-/** The middle of the ring: how long the small packet needs, and what is before it. */
+/** The middle of the ring: how long the small packet needs, and how much of that is over before it is in the ring. */
 export function centreSvg(r: Result): string {
-  const ahead = r.ahead ? `${r.ahead} ${r.ahead === 1 ? "frame" : "frames"} ahead of it` : "nothing ahead of it";
-  return `<text class="wr-big" x="${C}" y="152">${time(r.wait)}</text><text x="${C}" y="174">until your packet is out</text><text class="wr-less" x="${C}" y="199">${ahead}</text>`;
+  return `<text class="wr-big" x="${C}" y="152">${time(r.wait)}</text><text x="${C}" y="174">until your packet is out</text><text class="wr-less" x="${C}" y="199">${time(r.above)} before it got in</text>`;
 }
 
 const W = 1000;
@@ -71,7 +70,9 @@ export function wireSvg(r: Result): string {
     }
   }
   flush();
-  return `<path class="wr-gaps" d="M0 0H${W}V24H0Z"/>${path("wr-frames", d)}${path("wr-cuts", cuts)}${r.wait > WINDOW ? "" : `<path class="wr-mine" d="M${f(across(r.wait))} -5V24"/>`}`;
+  const left = r.wait > WINDOW ? W : across(r.wait);
+  const mine = `<path class="wr-above" d="M0 29H${f(across(r.above))}V36H0Z"/>${path("wr-inside", left > across(r.above) ? `M${f(across(r.above))} 29H${f(left)}V36H${f(across(r.above))}Z` : "")}`;
+  return `<path class="wr-gaps" d="M0 0H${W}V24H0Z"/>${path("wr-frames", d)}${path("wr-cuts", cuts)}${r.wait > WINDOW ? "" : `<path class="wr-mine" d="M${f(across(r.wait))} -5V36"/>`}${mine}`;
 }
 
 /** The words over the small packet's mark on the wire: moved back by the share of their width at which they start, they stay inside. */
@@ -92,9 +93,12 @@ const list = (r: Result): string => {
 export function saysHtml(s: State, r: Result): string {
   const idle = r.idle >= 0.005 ? `The wire stands idle for <b>${percent(r.idle)}</b> of the time.` : "The wire is never idle.";
   if (s.limit !== "linux") return idle;
-  const end = r.path.at(-1)!;
-  const beyond = end.limit > SLOTS * FRAME ? ", more than the slots hold" : "";
-  return `Linux started at nothing, tried ${list(r)}, and stayed there after ${time(end.at)}${beyond}. ${idle}`;
+  const beyond = r.limit > SLOTS * FRAME ? ", more than the slots hold," : "";
+  const end = r.path.at(-1);
+  if (!s.from) return `Linux started at nothing, tried ${list(r)}${beyond} and stayed there after ${time(end!.at)}. ${idle}`;
+  if (!end) return `Linux stayed at ${kb(r.began)}. ${idle}`;
+  const how = end.at < 1e8 ? `within ${time(end.at)}` : "but took a second or two";
+  return `Linux went from ${kb(r.began)} to ${kb(r.limit)}${beyond} ${how}. ${idle}`;
 }
 
 /** The slider's value in words, with what it leads to. */
@@ -119,6 +123,6 @@ export function render(s: State = START): string {
 <p class="wr-kinds">${choice("rate", "Link", RATES, s.rate, rate)} ${choice("report", "Card reports after", REPORTS, s.report, (v) => `${v / 1e3} µs`)}</p>
 </div></div>
 <div class="wr-wire"><p class="wr-flag"><span data-part="flag" style="${flagStyle(r)}"${r.wait > WINDOW ? ' class="wr-off"' : ""}>${markHtml(r)}</span></p>
-<svg viewBox="0 0 ${W} 24" preserveAspectRatio="none" role="img" aria-label="The wire in the 500 microseconds after your packet asks: frames, and gaps where it is idle" data-part="wire">${wireSvg(r)}</svg>
-<p class="wr-axis" aria-hidden="true">${ticks}</p><p class="wr-key">The wire after your packet asks: <i class="wr-b"></i> the bulk sender’s frames <i class="wr-i"></i> idle</p></div>`;
+<svg viewBox="0 0 ${W} 36" preserveAspectRatio="none" role="img" aria-label="The wire in the 500 microseconds after your packet asks: frames, and gaps where it is idle" data-part="wire">${wireSvg(r)}</svg>
+<p class="wr-axis" aria-hidden="true">${ticks}</p><p class="wr-key">The wire after your packet asks: <span><i class="wr-b"></i> the backup’s frames</span> <span><i class="wr-i"></i> idle</span></p><p class="wr-key">Your packet: <span><i class="wr-a"></i> in the scheduler</span> <span><i class="wr-r"></i> in the ring</span></p></div>`;
 }
