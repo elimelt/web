@@ -27,6 +27,11 @@ LayerNorm and head). The script trains two steps and records the second:
                     backward prefetch of one unit)
 --prefetch explicit set_modules_to_forward_prefetch([next block]) and
                     set_modules_to_backward_prefetch([previous block])
+--prefetch explicit2  the same with lists of two blocks
+--reshard 2         after the forward, keep each block sharded over 2 ranks
+--units split       wrap with shard_units.py, the listing printed in the note:
+                    the embedding and the head are units of their own
+--vocab N           vocabulary size (a large one makes the root the largest unit)
 --mesh hsdp         a 2x2 mesh (replicate, shard): HSDP
 --mp bf16 / bf16r   MixedPrecisionPolicy(param_dtype=bf16) with reduce_dtype
                     None or bf16
@@ -50,6 +55,8 @@ from torch.distributed.fsdp._fully_shard._fsdp_collectives import (
     DefaultReduceScatter,
 )
 from torch.distributed.fsdp._fully_shard._fsdp_param_group import FSDPParamGroup
+
+from shard_units import shard
 
 VOCAB, D, H, L, SEQ, BATCH = 250, 128, 512, 4, 32, 4
 
@@ -108,7 +115,7 @@ def mem():
     gloo's worker thread releases its reference to a collective's tensors
     asynchronously.
     """
-    sharded = unsharded = grads = 0
+    sharded = unsharded = grads = partial = 0
     gathered = []
     ag = {}
     for g in GROUPS:
@@ -117,6 +124,9 @@ def mem():
             sharded += p._sharded_param_data.untyped_storage().nbytes()
             for t in p.all_gather_outputs:
                 u += t.untyped_storage().nbytes()
+            small = getattr(p, "_sharded_post_forward_param_data", None)
+            if small is not None:
+                partial += small.untyped_storage().nbytes()
             gr = p.sharded_param.grad
             if gr is not None:
                 grads += _nbytes(gr._local_tensor)
@@ -140,6 +150,7 @@ def mem():
     return {
         "sharded": sharded,
         "unsharded": unsharded,
+        **({"partial": partial} if CTX.get("reshard_int") else {}),
         "ag_buf": sum(ag.values()),
         "rs_in": rs_in,
         "grad": grads,
@@ -313,12 +324,15 @@ def loss_fn(model, ids):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--reshard", default="true", choices=["true", "false"])
-    ap.add_argument("--prefetch", default="default", choices=["off", "default", "explicit"])
+    ap.add_argument("--reshard", default="true", choices=["true", "false", "2"])
+    ap.add_argument("--prefetch", default="default", choices=["off", "default", "explicit", "explicit2"])
     ap.add_argument("--mesh", default="fsdp", choices=["fsdp", "hsdp"])
     ap.add_argument("--mp", default="fp32", choices=["fp32", "bf16", "bf16r"])
+    ap.add_argument("--units", default="root", choices=["root", "split"])
+    ap.add_argument("--vocab", type=int, default=VOCAB)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
+    globals()["VOCAB"] = args.vocab
     torch.set_num_threads(1)
     dist.init_process_group("gloo")
     rank, world = dist.get_rank(), dist.get_world_size()
@@ -337,12 +351,17 @@ def main():
         "bf16": MixedPrecisionPolicy(param_dtype=torch.bfloat16),
         "bf16r": MixedPrecisionPolicy(param_dtype=torch.bfloat16, reduce_dtype=torch.bfloat16),
     }[args.mp]
-    rafs = args.reshard == "true"
-    for b in model.blocks:
-        fully_shard(b, mesh=mesh, reshard_after_forward=rafs, mp_policy=mp)
-    fully_shard(model, mesh=mesh, mp_policy=mp)  # root: reshard_after_forward defaults to False
-
+    rafs = {"true": True, "false": False, "2": 2}[args.reshard]
+    CTX["reshard_int"] = args.reshard == "2"
     units = [("root", model)] + [(f"blocks.{i}", b) for i, b in enumerate(model.blocks)]
+    if args.units == "split":
+        shard(model, mesh)
+        units += [("emb", model.emb), ("head", model.head)]
+    else:
+        for b in model.blocks:
+            fully_shard(b, mesh=mesh, reshard_after_forward=rafs, mp_policy=mp)
+        fully_shard(model, mesh=mesh, mp_policy=mp)  # root: reshard_after_forward defaults to False
+
     for name, m in units:
         for g in m._get_fsdp_state()._fsdp_param_groups:
             g._trace_name = name
@@ -356,14 +375,15 @@ def main():
         for b in blocks:
             b.set_modules_to_backward_prefetch([b])
         model.set_modules_to_backward_prefetch([model])
-    elif args.prefetch == "explicit":
+    elif args.prefetch.startswith("explicit"):
+        ahead = 2 if args.prefetch == "explicit2" else 1
         for i, b in enumerate(blocks):
             if i + 1 < L:
-                b.set_modules_to_forward_prefetch([blocks[i + 1]])
+                b.set_modules_to_forward_prefetch(blocks[i + 1 : i + 1 + ahead])
             if i > 0:
-                b.set_modules_to_backward_prefetch([blocks[i - 1]])
-        model.set_modules_to_forward_prefetch([blocks[0]])
-        model.set_modules_to_backward_prefetch([blocks[-1]])
+                b.set_modules_to_backward_prefetch(blocks[max(0, i - ahead) : i][::-1])
+        model.set_modules_to_forward_prefetch(blocks[:ahead])
+        model.set_modules_to_backward_prefetch(blocks[::-1][:ahead])
 
     install_patches()
     add_compute_hooks("emb", model.emb, input_grad=False)
