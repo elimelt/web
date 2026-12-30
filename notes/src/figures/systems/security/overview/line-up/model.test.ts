@@ -7,7 +7,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { CASES, COMMANDS, ROWS, SUSPECTS, another, ask, behind, fix, fixed, indexOf, needed, open, refuser, suspects } from "./model.ts";
+import { CASES, COMMANDS, ROWS, SUSPECTS, another, ask, behind, fix, fixed, indexOf, needed, open, refuser, started, suspects } from "./model.ts";
 import { boardHtml, render, verdictHtml } from "./render.ts";
 
 const files = path.resolve(import.meta.dirname, "../../../../../../content/systems/security/overview-experiments");
@@ -58,6 +58,11 @@ test("the first case: the mode, and then the same message from Landlock", () => 
   assert.match(verdictHtml(c), /after 2 repairs/);
 });
 
+test("the figure starts with the second refusal of the first case", () => {
+  assert.deepEqual(suspects(started().possible), ["landlock"]);
+  assert.match(verdictHtml(started()), /Refused by Landlock.*No other check/);
+});
+
 test("the third case goes through three messages", () => {
   let c = open(CASES[2]);
   const said = [c.log[0].answer];
@@ -76,7 +81,7 @@ test("needed is the fewest repairs, tried in every combination", () => {
   }
   let c = open(CASES[0]);
   for (const s of ["dir", "filter", "mode", "landlock"] as const) c = fix(c, s);
-  assert.match(verdictHtml(c), /after 4 repairs. Two would have done/);
+  assert.match(verdictHtml(c), /after 4 repairs. Two would have been enough/);
 });
 
 test("behind a filter no command tells whether there is a Landlock box", () => {

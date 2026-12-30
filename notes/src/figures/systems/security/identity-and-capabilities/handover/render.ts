@@ -1,4 +1,4 @@
-// The marks to set, then the processes as a tree, each with a strip of the 41 capabilities.
+// The settings, then the processes as a tree, each with a strip of the 41 capabilities.
 import { count, family, FILES, key, LAUNCHERS, verdict, type Row, type State } from "./model.ts";
 
 const strip = (mask: bigint): string => {
@@ -7,7 +7,7 @@ const strip = (mask: bigint): string => {
   return `<span class="strip" aria-hidden="true">${cells}</span>`;
 };
 
-const holds = (mask: bigint): string => (mask === 0n ? "nothing" : count(mask) === 1 ? "port 80" : `all ${count(mask)}`);
+const holds = (mask: bigint): string => (mask === 0n ? "none" : count(mask) === 1 ? "port 80" : `all ${count(mask)}`);
 
 const row = (r: Row): string =>
   `<li style="--depth:${r.depth}"><span class="name">${r.name}</span>${strip(r.mask)}<span class="says"><b>${holds(r.mask)}</b> ${r.why}</span></li>`;
