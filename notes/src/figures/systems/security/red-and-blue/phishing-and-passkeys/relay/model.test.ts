@@ -31,10 +31,10 @@ test("the toy signature agrees with proofs.py", () => {
 test("who is signed in", () => {
   const table = Object.keys(PROOFS).map((p) => Object.keys(PLACES).map((w) => at(`${p}/${w}`).winner).join(" "));
   assert.deepEqual(table, [
-    "person intruder intruder",
-    "person intruder nobody",
-    "person intruder intruder",
-    "person intruder nobody",
+    "person attacker attacker",
+    "person attacker nobody",
+    "person attacker attacker",
+    "person attacker nobody",
     "person nobody nobody",
   ]);
   assert.deepEqual(["signs", "edited"].map((b) => [at(`passkey/between/${b}`).winner, at(`passkey/between/${b}`).refused]), [["nobody", "name"], ["nobody", "signature"]]);
@@ -47,7 +47,7 @@ test("the proof is the same as from the person directly, except for the passkey"
   }
 });
 
-test("the page in between only hands on, and the session goes to whoever holds the connection", () => {
+test("the phishing page only forwards, and the session goes to whoever holds the connection", () => {
   for (const s of all) {
     const r = run(s);
     const session = r.messages.filter((m) => m.kind === "session");
@@ -58,12 +58,12 @@ test("the page in between only hands on, and the session goes to whoever holds t
       const heard = r.messages.filter((m) => m.from === 0 && m.to === 1).map((m) => m.text);
       assert.deepEqual(r.messages.filter((m) => m.from === 1 && m.to === 2).map((m) => m.text), heard);
     }
-    const opening = { person: "The person", intruder: "The intruder", nobody: "Nobody" }[r.winner];
+    const opening = { person: "The person", attacker: "The attacker", nobody: "Nobody" }[r.winner];
     assert.ok(verdict(s).startsWith(opening), key(s));
   }
 });
 
-test("only the passkey keeps a stranger out whatever the person is asked", () => {
+test("only the passkey result holds without a condition on the person", () => {
   const away = (Object.keys(PROOFS) as Proof[]).filter((p) => at(`${p}/away`).winner === "nobody");
   assert.deepEqual(away.filter((p) => !CONDITIONS[p]), ["passkey"]);
   assert.deepEqual(away.filter((p) => CONDITIONS[p]?.[0].startsWith("unless")), ["code", "number"]);

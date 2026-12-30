@@ -1,8 +1,8 @@
-// A table of who ends up signed in, whose cells choose the sign-in that is drawn below it.
+// A table of who is signed in at the end, whose cells choose the sign-in that is drawn below it.
 import { BROWSERS, CONDITIONS, key, OTHER, PLACES, PROOFS, REAL, run, verdict, type Browser, type Lane, type Message, type Place, type Proof, type State } from "./model.ts";
 
-const LANE = { direct: "", between: "Page in between", away: "Intruder" };
-const WHO: Record<Lane, string> = { 0: "person", 1: "in between", 2: "real site" };
+const LANE = { direct: "", between: "Phishing page", away: "Attacker" };
+const WHO: Record<Lane, string> = { 0: "person", 1: "attacker", 2: "real site" };
 
 const cell = (proof: Proof, place: Place, now: State): string => {
   const { winner } = run({ proof, place, browser: "strict" });
@@ -13,8 +13,8 @@ const cell = (proof: Proof, place: Place, now: State): string => {
 };
 
 const table = (s: State): string => `<table>
-<caption>Who ends up signed in when the person is …</caption>
-<thead><tr><td></td><th scope="col">on the real site</th><th scope="col">on a page in between</th><th scope="col">not signing in, but the password was stolen</th></tr></thead>
+<caption>Who is signed in when the person is …</caption>
+<thead><tr><td></td><th scope="col">on the real site</th><th scope="col">on a phishing page that relays</th><th scope="col">not signing in, and the password was stolen</th></tr></thead>
 <tbody>${(Object.keys(PROOFS) as Proof[]).map((p) => `<tr><th scope="row"${PROOFS[p].startsWith("+") ? ' class="more"' : ""}>${PROOFS[p]}</th>${(Object.keys(PLACES) as Place[]).map((w) => cell(p, w, s)).join("")}</tr>`).join("")}</tbody>
 </table>`;
 
@@ -43,7 +43,7 @@ export function render(s: State, id: string): string {
   const browsers = (Object.keys(BROWSERS) as Browser[])
     .map((b) => `<label><input type="radio" name="${id}-browser" value="${b}"${b === s.browser ? " checked" : ""} disabled> ${BROWSERS[b]}</label>`).join("");
   return `${table(s)}
-<fieldset data-part="browser"${showsBrowser(s) ? "" : " hidden"}><legend>When ${OTHER} asks for a signature, the person’s device</legend>${browsers}</fieldset>
+<fieldset data-part="browser"${showsBrowser(s) ? "" : " hidden"}><legend>When ${OTHER} requests a signature, the person’s device</legend>${browsers}</fieldset>
 <div class="run" data-part="run" data-state="${key(s)}">${lanes(s)}</div>
 <p class="verdict" data-part="verdict" aria-live="polite">${verdict(s)}</p>`;
 }
