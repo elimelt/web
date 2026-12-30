@@ -37,7 +37,7 @@ function drawing(cls: string, width: number, perRow: number): string {
     if (i === used) {
       const under = y + Math.ceil(boom.copies / perRow) * (TALL + GAP);
       out += `<path class="mc-tick" d="M${x + (b * PITCH) / 2} ${top + TALL + 2}V${r1(under + 3)}"/>`;
-      text(narrow ? 0 : x - 60, under + 16, "this branch's copy goes back in one cycle", 'mc-say');
+      text(narrow ? 0 : x - 60, under + 16, "the branch's copy, restored in one cycle", 'mc-say');
     }
   }
   y += Math.ceil(boom.copies / perRow) * (TALL + GAP) + 46;
@@ -60,7 +60,7 @@ function drawing(cls: string, width: number, perRow: number): string {
     const col = Math.floor(i / xs.redonePerCycle);
     out += `<rect class="mc-redo" x="${r1(left + col * (cell + 3))}" y="${r1(y + (i % xs.redonePerCycle) * cell)}" width="${r1(cell - 1.5)}" height="${r1(cell - 1.5)}"/>`;
   }
-  const say = ['the nearest older copy goes back; if', `${SINCE} renames came after it, they are done`, `again, ${xs.redonePerCycle} a cycle: ${SINCE / xs.redonePerCycle} more cycles`];
+  const say = ['the nearest older copy is restored;', `the ${SINCE} renames since are redone,`, `${xs.redonePerCycle} a cycle: ${SINCE / xs.redonePerCycle} more cycles`];
   if (narrow) say.forEach((s, i) => text(0, y + TALL + 38 + i * 16, s, 'mc-say'));
   else say.forEach((s, i) => text(left + 5 * (cell + 3) + 16, y + TALL / 2 - 12 + i * 17, s, 'mc-say'));
   const height = y + TALL + (narrow ? 76 : 20);
@@ -68,6 +68,6 @@ function drawing(cls: string, width: number, perRow: number): string {
   return `<svg class="mc-${cls}" viewBox="0 0 ${width} ${r1(height)}" role="img" aria-label="${ALT}"><defs>${['kept', 'used', 'arch'].map(pattern).join('')}</defs>${out}</svg>`;
 }
 
-const ALT = `One square per stored bit. BOOM's largest preset keeps 20 copies of its map table, 4,480 bits, and puts one back in a cycle. XiangShan keeps four copies, 1,024 bits, beside its committed table, puts back the nearest older one and redoes the renames since, eight a cycle.`;
+const ALT = `One square per stored bit. BOOM's largest preset keeps 20 copies of its map table, 4,480 bits, and restores one in a cycle. XiangShan keeps four copies, 1,024 bits, beside its committed table, restores the nearest older one and redoes the renames since, eight a cycle.`;
 
 export const render = () => drawing('wide', 612, 20) + drawing('narrow', 330, 10);

@@ -38,7 +38,7 @@ function drawing(g: Geometry, cls: string): string {
 
   const trace = run(RESET);
   y += g.above ? 32 : 18;
-  name('taken?');
+  name('taken');
   wave(trace.map((t) => t.taken), 'fg-wave');
 
   const block = (title: string, t: Trip[]) => {
@@ -54,7 +54,7 @@ function drawing(g: Geometry, cls: string): string {
       out += `<text class="fg-bits" x="${x(i) + g.cell / 2}" y="${y + H - 4}">${s.counter.toString(2).padStart(2, '0')}</text>`;
     }
     y += g.row;
-    name('guess');
+    name('predicted');
     for (const [i, s] of t.entries()) if (wrong(s)) out += `<rect class="fg-miss" x="${x(i)}" y="${y - 3}" width="${g.cell}" height="${H + 6}"/>`;
     wave(t.map((s) => s.guess), 'fg-wave');
     for (const [i, s] of t.entries()) if (wrong(s)) out += `<text class="fg-cross" x="${x(i) + g.cell / 2}" y="${y + H / 2 + 4}">✕</text>`;
@@ -71,6 +71,6 @@ function drawing(g: Geometry, cls: string): string {
   return `<svg class="${cls}" viewBox="0 0 ${width} ${bottom + 2}" role="img" aria-label="${ALT}"><g class="fg-grid">${grid}</g>${out}</svg>`;
 }
 
-const ALT = 'The branch is taken on trips 1 to 7 and not on trip 8, twice over. After reset the counter starts at 00, so the guess is wrong on trips 2, 8 and 16. After a flush it starts at 10, and the guess is wrong only on trips 8 and 16.';
+const ALT = 'The branch is taken on trips 1 to 7 and not on trip 8, in both runs. After reset the counter starts at 00, and trips 2, 8 and 16 are mispredicted. After a flush it starts at 10, and only trips 8 and 16 are mispredicted.';
 
 export const render = () => drawing(WIDE, 'fg-wide') + drawing(NARROW, 'fg-narrow');
