@@ -23,12 +23,12 @@ export const LINES: Line[] = [
 /** What fills the long gaps, by the index of the line before each. */
 export const GAPS: Record<number, Gap> = {
   1: { kind: "waiting", why: "The pod has one volume, a small file with its API token. A loop that runs every 100 ms puts it on a list, and another such loop needs two rounds to mount what is on the list." },
-  2: { kind: "waiting", why: "The volume is ready, but the code that starts the pod checks for it every 300 ms. The last check was about 230 ms ago, so the next is about 70 ms away." },
+  2: { kind: "waiting", why: "The volume is mounted, but the code that starts the pod checks for it only every 300 ms. The last check was about 230 ms ago, so the next is about 70 ms away." },
   3: { kind: "work", why: "containerd makes a network namespace, has a plugin put an interface and an address in it, and starts the pod's first process." },
-  7: { kind: "work", why: "runc is run twice: once to build the container, once to let the program go." },
+  7: { kind: "work", why: "runc is run twice: once to build the container, once to start its program." },
 };
 
-export const LONG = 30; // ms; shorter gaps are not asked about
+export const LONG = 30; // ms; shorter gaps have no explanation
 
 export const length = (i: number): number => LINES[i + 1].at - LINES[i].at;
 export const asked = (): number[] => LINES.slice(0, -1).map((_, i) => i).filter((i) => length(i) > LONG);
