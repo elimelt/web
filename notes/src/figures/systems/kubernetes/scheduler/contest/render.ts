@@ -105,7 +105,7 @@ function replayText(g: Game): string {
     const waits = PODS.filter((_, i) => places[i] === null).map((p) => p.name);
     const at = waits.length ? order.indexOf(HUGE) : -1;
     const room = at < 0 ? 0 : freeCpu(PODS.map((_, i) => (order.indexOf(i) < at ? places[i] : undefined)));
-    return `${source} <b>${placed(places)} of 14</b> placed, on ${nodesUsed(places)} nodes.${waits.length ? ` ${waits[0]} waits: ${cpu(room)} CPUs were free on the six nodes open to it, but on each fewer than the 10 it asks for.` : ""} Press a pod to see its scores.`;
+    return `${source} <b>${placed(places)} of 14</b> placed, on ${nodesUsed(places)} nodes.${waits.length ? ` ${waits[0]} waits: the six nodes that it was allowed to use had ${cpu(room)} CPUs free in total, but none had the 10 it asks for.` : ""} Press a pod to see its scores.`;
   }
   const i = order[g.step];
   const d = decision(g)!;
@@ -130,7 +130,7 @@ export function statusHtml(g: Game): string {
   if (finished(g)) {
     if (!waits.length) return `<b>All 14 placed.</b> ${g.view === "arrive" ? "Given the same order, the real scheduler placed 13." : "The real scheduler, which placed them in arrival order, placed 13."}`;
     const then = freeCpu(before(places, ARRIVAL, waits[0]));
-    return `<b>You placed ${placed(places)} of 14.</b> ${waits.map((k) => PODS[k].name).join(" and ")} fits on no node, although ${cpu(then)} CPUs were free on the six open ones. ${waits.length === 1 && waits[0] === HUGE ? "The real scheduler also left it waiting." : "The real scheduler placed 13."}`;
+    return `<b>You placed ${placed(places)} of 14.</b> ${waits.map((k) => PODS[k].name).join(" and ")} fits on no node, although ${cpu(then)} CPUs were free on the six open nodes. ${waits.length === 1 && waits[0] === HUGE ? "The real scheduler also left it waiting." : "The real scheduler placed 13."}`;
   }
   if (g.refused) {
     const p = PODS[g.refused.pod];
