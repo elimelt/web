@@ -1,6 +1,6 @@
 import { define, part } from "#lib/figure.ts";
 import { FRAMES } from "../frames.ts";
-import { FIRST, hand, parse, settle, type Id, type State } from "./model.ts";
+import { hand, parse, settle, type Id, type State } from "./model.ts";
 import { START, body, layersOf, said } from "./render.ts";
 
 define("frame-open", (root) => {
@@ -17,11 +17,12 @@ define("frame-open", (root) => {
     if (!b) return;
     const { frame, id } = b.dataset;
     const inBody = part(root, "body").contains(b);
-    if (frame) s = { frame: Number(frame), open: FIRST[Number(frame)] };
+    if (frame) s = parse(`${Number(frame) + 1} all`, FRAMES);
+    else if (b.dataset.step !== undefined) s = { frame: s.frame, open: 1 };
     else {
       const layers = layersOf(s);
       const ok = hand(layers, FRAMES[s.frame], s.open - 1, id as Id).ok;
-      s = ok ? { frame: s.frame, open: settle(layers, s.open + 1), right: true } : { ...s, wrong: id as Id };
+      s = ok ? { frame: s.frame, open: settle(layers, s.open + 1) } : { ...s, wrong: id as Id };
     }
     draw();
     // The buttons were drawn anew: keep the keyboard where it was.

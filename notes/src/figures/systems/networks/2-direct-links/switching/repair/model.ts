@@ -69,30 +69,30 @@ export function steps(change: Change): Step[] {
   if (change === "plug") {
     const [shut, learn, open] = [when(run, "s3p3", "blocking"), when(run, "s3p4", "learning"), when(run, "s3p4", "forwarding")];
     return [
-      { at: 0, time: "0 s", said: "The cable goes in. Its two ports listen, and carry no frames yet." },
-      { at: shut, time: s(shut), said: "Port 4 now leads S3 to the root, 1 away. On port 3, S2’s message is lower than its own: S3 blocks the port, and C is cut off." },
-      { at: learn, time: s(learn), said: "The new ports begin to learn addresses. They still pass nothing on." },
-      { at: open, time: s(open), said: "The new ports open, and C is back." },
+      { at: 0, time: "0 s", said: "The cable is plugged in. Its two ports listen and carry no frames yet." },
+      { at: shut, time: s(shut), said: "Port 4 now leads S3 to the root, 1 away. On port 3, S2’s message is lower than its own, so S3 blocks the port. C is cut off." },
+      { at: learn, time: s(learn), said: "The new ports start to learn addresses. They still forward nothing." },
+      { at: open, time: s(open), said: "The new ports open, and C is reachable again." },
     ];
   }
   if (change === "cut12") {
     const drop = when(run, "s3p3", "listening");
     const [learn, open] = [when(run, "s3p3", "learning"), when(run, "s3p3", "forwarding")];
     return [
-      { at: 0, time: "0 s", said: "S2 knows no other way to S1, so it takes itself for the root and tells S3." },
-      { at: drop / 2, time: `to ${s(drop)}`, said: "S3 goes on keeping what S2 said before, because that is lower than what S2 says now." },
-      { at: drop, time: s(drop), said: "The old message has expired. S3 starts to open port 3, and through it S2 hears of S1 again within 2 seconds." },
-      { at: learn, time: s(learn), said: "Port 3 begins to learn addresses." },
-      { at: open, time: s(open), said: "Port 3 opens, and B is back." },
+      { at: 0, time: "0 s", said: "S2 has no other route to S1, so it announces itself to S3 as the root." },
+      { at: drop / 2, time: `to ${s(drop)}`, said: "S3 keeps S2’s old message, because it is lower than the new one." },
+      { at: drop, time: s(drop), said: "The old message has expired. S3 starts to open port 3, and S2 receives S1’s ID over that cable within 2 seconds." },
+      { at: learn, time: s(learn), said: "Port 3 starts to learn addresses." },
+      { at: open, time: s(open), said: "Port 3 opens, and B is reachable again." },
     ];
   }
   if (change === "cut13") {
     const [learn, open] = [when(run, "s3p3", "learning"), when(run, "s3p3", "forwarding")];
     return [
-      { at: 0, time: "0 s", said: "S3 loses its way to the root, but it has kept S2’s message on port 3, which leads there too. It starts to open the port at once." },
-      { at: learn, time: s(learn), said: "Port 3 begins to learn addresses." },
-      { at: open, time: s(open), said: "Port 3 opens, and C is back." },
+      { at: 0, time: "0 s", said: "S3 loses its route to the root. It has kept S2’s message on port 3, which also leads to the root, and starts to open that port at once." },
+      { at: learn, time: s(learn), said: "Port 3 starts to learn addresses." },
+      { at: open, time: s(open), said: "Port 3 opens, and C is reachable again." },
     ];
   }
-  return [{ at: 0, time: "0 s", said: "S3 had blocked its end and used nothing that came over this cable. No host notices." }];
+  return [{ at: 0, time: "0 s", said: "S3 had blocked its end of this cable and forwarded nothing from it. No host is cut off." }];
 }

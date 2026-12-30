@@ -59,12 +59,12 @@ export function render(): string {
       arrow("at-ack", R, L, "ACK", true);
       y += STEP;
     } else {
-      left("hears nothing,", -11);
+      left("timer runs out,", -11);
       left(`sends ${sending} again`);
     }
   });
   const h = y + 14;
-  return `<svg viewBox="0 0 350 ${h}" role="img" aria-label="The sender sends 2, and an ACK comes back. It sends 5, the receiver has PAY25, and the ACK is lost. The sender hears nothing and sends 5 again. The receiver now has PAY255.">
+  return `<svg viewBox="0 0 350 ${h}" role="img" aria-label="The sender sends 2, and an ACK comes back. It sends 5, the receiver has PAY25, and the ACK is lost. The sender’s timer runs out, and it sends 5 again. The receiver now has PAY255.">
 <text class="at-head" x="${L}" y="14" text-anchor="middle">Sender</text><text class="at-head" x="${R}" y="14" text-anchor="middle">Receiver</text>
 <path class="at-axis" d="M${L} 22V${h}M${R} 22V${h}"/>
 ${out.join("\n")}

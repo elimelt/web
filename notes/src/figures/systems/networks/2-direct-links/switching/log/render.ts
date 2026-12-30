@@ -60,7 +60,7 @@ export function controls(rows: Row[]): string {
     spare: row("Spare cable", button("in", "in", "Plug the spare cable in") + button("out", "out", "Pull the spare cable out")),
     wait: "",
   };
-  const last = (rows.includes("wait") ? button("wait", "wait 5 minutes", "Let five quiet minutes pass") : "") + button("again", "start again", "Go back to how this figure began");
+  const last = (rows.includes("wait") ? button("wait", "wait 5 minutes", "Let five minutes pass without frames") : "") + button("again", "start again", "Return to the figure’s first state");
   return send + rows.map((r) => more[r]).join("") + row("Or", last);
 }
 

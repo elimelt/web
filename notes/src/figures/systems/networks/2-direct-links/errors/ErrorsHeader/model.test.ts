@@ -46,7 +46,7 @@ test("sum: every single flip is noticed; a pair passes only in one column, in op
   assert.equal((160 * 159) / 2, 12720);
 });
 
-test("sum: the first challenge has exactly the answers the text gives", () => {
+test("sum: four single flips hide the wrong address", () => {
   const wins = [];
   for (let i = 0; i < 160; i++) if (m.judge("sum", m.toggle(m.state("sum", "astray"), [i])).accepted) wins.push(i);
   assert.deepEqual(wins, [at(9, 0), at(1, 0), at(2, 0), at(7, 0)].sort((a, b) => a - b));
@@ -120,8 +120,8 @@ test("a header that passes the sum but breaks the version or the length is not c
 });
 
 test("the total in the verdict is the damage plus 0xffff, wrapped", () => {
-  assert.match(says("sum", m.state("sum", "astray")), /adds 1 to the total, which comes out as 0x0001 instead of 0xffff/);
-  assert.match(says("sum", new Set([at(0, 8)])), /takes 256 off the total, which comes out as 0xfeff/);
+  assert.match(says("sum", m.state("sum", "astray")), /adds 1 to the total, which is 0x0001 instead of 0xffff/);
+  assert.match(says("sum", new Set([at(0, 8)])), /subtracts 256 from the total, which is 0xfeff/);
 });
 
 test("crc: with damage already there, copies of G never change the remainder, and the figure says so", () => {

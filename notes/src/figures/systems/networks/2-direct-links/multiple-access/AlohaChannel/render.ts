@@ -12,7 +12,7 @@ const MARK = 50;
 
 export const RULES: [Rule, string][] = [
   ["fixed", "fixed chance"],
-  ["you", "you, live"],
+  ["you", "manual"],
   ["estimate", "shared count"],
   ["backoff", "backoff"],
 ];
@@ -54,7 +54,7 @@ export const oddsText = (odds: number): string => `1 in ${odds}`;
 
 export const SAY: Record<Rule, string> = {
   fixed: "The setting holds for all 240 slots.",
-  you: `Slots 1 to ${LIVE_FROM} are over. Move the slider as the rest play: more red than silence means too many are sending.`,
+  you: `Slots 1 to ${LIVE_FROM} are over. The slider sets the chance for the rest. More collisions than silence mean that it is too high.`,
   estimate: "Every station listens to every slot and keeps the same count.",
   backoff: "Each station knows only how often its own frame has collided, so there is no common setting to draw.",
   told: "",

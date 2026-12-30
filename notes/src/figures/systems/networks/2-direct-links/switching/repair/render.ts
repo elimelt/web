@@ -1,5 +1,5 @@
-// Markup of the repair log: the LAN with what every switch believes about the
-// tree, the recorded steps, and which pairs of hosts could hear each other.
+// Markup of the repair log: the LAN with the root and distance that every switch
+// holds, the recorded steps, and which pairs of hosts could hear each other.
 
 import { AT, CABLES, H, HOSTS, NUMBER, SWITCHES, W, box, far, host, line, seat, type End } from "../drawing.ts";
 import { LAST, PAIRS, RUNS, at, message, steps, type Change, type Moment } from "./model.ts";
@@ -27,7 +27,7 @@ const LABEL: Record<string, [number, number, string]> = {
 export function compared(m: Moment): [string, string][] {
   if (m.port["3.3"] !== "blocking") return [];
   const now = message(m.root[2], m.away[2], 2);
-  return m.kept === now ? [["S2 says", now], ["S3 would say", message(m.root[3], m.away[3], 3)]] : [["S2 says now", now], ["S3 has kept", m.kept]];
+  return m.kept === now ? [["S2 sends", now], ["S3 would send", message(m.root[3], m.away[3], 3)]] : [["S2 now sends", now], ["S3 has kept", m.kept]];
 }
 
 export function drawing(change: Change, step: number): string {
@@ -50,9 +50,9 @@ export function drawing(change: Change, step: number): string {
     })
     .join("");
   const ports = (Object.entries(NUMBER) as [End, [number, number]][]).filter(([e]) => Number(e[2]) > 2).map(([e, [x, y]]) => `<text class="lan-port" x="${x}" y="${y}">${e[2]}</text>`).join("");
-  const boxes = SWITCHES.map((sw) => box(sw, m.root[sw] === sw ? ["I am the root"] : [`root: S${m.root[sw]}`, `${m.away[sw]} away`])).join("");
+  const boxes = SWITCHES.map((sw) => box(sw, m.root[sw] === sw ? ["is the root"] : [`root: S${m.root[sw]}`, `${m.away[sw]} away`])).join("");
   const messages = compared(m).map(([who, what], i) => `<text class="sr-who" x="268" y="${34 + i * 38}">${who}</text><text class="sr-says" x="268" y="${50 + i * 38}">${what}</text>`).join("");
-  const say = SWITCHES.map((sw) => (m.root[sw] === sw ? `S${sw} takes itself for the root` : `S${sw} has S${m.root[sw]} as root, ${m.away[sw]} away`)).concat(compared(m).map(([who, what]) => `${who}: ${what}`)).join(". ");
+  const say = SWITCHES.map((sw) => (m.root[sw] === sw ? `S${sw} names itself as the root` : `S${sw} has S${m.root[sw]} as root, ${m.away[sw]} away`)).concat(compared(m).map(([who, what]) => `${who}: ${what}`)).join(". ");
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${say}.">${cables}${leads}${boxes}${ports}${marks}${messages}${HOSTS.map((h) => host(h, HOME[h], "")).join("")}</svg>`;
 }
 

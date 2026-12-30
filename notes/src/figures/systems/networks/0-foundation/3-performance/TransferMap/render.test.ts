@@ -41,7 +41,7 @@ test("a place on the map and its transfer lead back to each other", () => {
   assert.equal(spot(state("5 GB, 1 Gbit/s, 100 ms, new")).off, true);
 });
 
-test("the line runs where both upgrades gain the same", () => {
+test("the line runs where both upgrades save the same", () => {
   for (const fresh of [true, false]) {
     const d = shadesSvg(fresh).match(/class="tm-even" d="([^"]+)"/)![1];
     for (const [, x, y] of d.matchAll(/[ML]([\d.]+) ([\d.]+)/g)) {

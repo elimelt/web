@@ -149,7 +149,7 @@ test("the drawing says what the text says", () => {
   // Only links that can change are buttons, so the best count always belongs to the rates shown.
   assert.doesNotMatch(render("packets"), /data-link/);
   assert.equal(render("upgrade").match(/data-link/g)?.length, 3);
-  assert.match(text(render("upgrade")), /10 Gbit\/s 10 Gbit\/s 1 Gbit\/s .*lands after 6\.27 ms .*At 1 Gbit\/s throughout it takes 6\.29\./);
+  assert.match(text(render("upgrade")), /10 Gbit\/s 10 Gbit\/s 1 Gbit\/s .*arrives after 6\.27 ms .*At 1 Gbit\/s throughout it takes 6\.29\./);
   // Short waits have their number: 54 bytes at 10 Gbit/s, one packet of eight at 1.
   assert.equal(render("building").match(/ls-small[^>]*>0\.04</g)?.length, 2);
   assert.equal(render("packets").match(/ls-small[^>]*>0\.15</g)?.length, 2);

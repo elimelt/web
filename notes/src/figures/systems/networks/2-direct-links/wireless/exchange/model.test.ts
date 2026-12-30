@@ -26,7 +26,7 @@ test("with RTS and CTS, 88 µs are left, and a frame is lost only in the 16 befo
   assert.equal(trouble.at(-1), 44);
   assert.equal(trouble.length, 89);
   for (const t of range(-27, 27)) assert.match(tell(ask, t).text, /two RTS overlap/, String(t));
-  for (const t of range(LONG.RTS, LONG.RTS + SIFS)) assert.match(tell(ask, t).text, /never heard it. It keeps asking into A/, String(t));
+  for (const t of range(LONG.RTS, LONG.RTS + SIFS)) assert.match(tell(ask, t).text, /missed it. C’s next RTS overlaps A/, String(t));
   for (const t of range(45, 400)) assert.match(tell(ask, t).text, /C hears B’s CTS/, String(t));
 });
 
@@ -61,7 +61,7 @@ test("the words say that C or A waits exactly when it does", () => {
       const s = play(r, t);
       const said = tell(r, t).text;
       const who = s.waits.filter((w) => w.from < 400).map((w) => w.who);
-      if (/waits/.test(said)) assert.ok(who.includes(/^C is first|^C asked first/.test(said) ? "A" : "C"), `${JSON.stringify(r)} ${t}`);
+      if (/waits/.test(said)) assert.ok(who.includes(/^C is first|^C’s RTS is first/.test(said) ? "A" : "C"), `${JSON.stringify(r)} ${t}`);
       else if (/starts/.test(said)) assert.equal(who.length, 0);
     }
 });

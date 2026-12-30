@@ -27,19 +27,19 @@ const same = (r: Received): boolean => r.after.every((b, i) => b === r.sent[i]);
 
 export function verdict(r: Received, flips: Set<number>, parity: boolean): string {
   const odd = CHECKS.filter((p) => r.syndrome & p);
-  const sum = odd.length > 1 ? `${odd.join(" + ")} = ${r.syndrome}` : `${r.syndrome}`;
+  const sum = odd.length > 1 ? `The odd groups add up to ${odd.join(" + ")} = ${r.syndrome}.` : `Only group ${r.syndrome} is odd.`;
   const arrived = read(r.word), got = read(r.after);
   const k = [...flips].filter((i) => parity || i).length;
   const total = ones(r.word);
   const all = parity ? ` All 16 places hold ${total} ones, ${total % 2 ? "odd" : "even"}.` : "";
-  if (r.refused) return `The odd groups say ${sum}.${all} One flip would have made that odd, so at least two bits have flipped. <b>The receiver changes nothing and reports an error.</b>`;
+  if (r.refused) return `${sum}${all} One flip would have made that odd, so at least two bits have flipped. <b>The receiver changes nothing and reports an error.</b>`;
   if (r.repair === null) {
     if (!k) return `Every group is even.${all} <b>The receiver reads ${got}</b>, the number that was sent.`;
-    return `Every group is even.${all} The receiver sees nothing wrong and <b class="em-bad">reads ${got}</b>. ${VALUE} was sent.`;
+    return `Every group is even.${all} The receiver detects no error and <b class="em-bad">reads ${got}</b>. ${VALUE} was sent.`;
   }
-  const lead = r.repair === 0 ? `Every group is even.${all} The receiver concludes that place 0 is wrong.` : `The odd groups say ${sum}.${all} The receiver flips place ${r.repair}.`;
+  const lead = r.repair === 0 ? `Every group is even.${all} The receiver flips place 0.` : `${sum}${all} The receiver flips place ${r.repair}.`;
   if (same(r)) return `${lead} That turns ${arrived === got ? "a damaged check bit back, and the number still reads" : `${arrived} back into`} <b>${got}</b>, the number that was sent.`;
-  const hit = flips.has(r.repair) ? "That bit was damaged, but it wasn’t the only one." : "That bit was fine.";
+  const hit = flips.has(r.repair) ? "That bit was damaged, but it wasn’t the only one." : "That bit was correct.";
   return `${lead} ${hit} The receiver now <b class="em-bad">reads ${got}</b>, with ${r.after.filter((b, i) => b !== r.sent[i]).length} bits wrong, and ${VALUE} was sent.`;
 }
 

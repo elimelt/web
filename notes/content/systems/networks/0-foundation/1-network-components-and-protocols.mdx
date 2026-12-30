@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Open five recorded Ethernet frames one header at a time, choosing who reads the rest, and see how each header names the next reader, how far each one travels, and what happens when a number names nobody.
+description: "How packet headers identify the protocol and program that receive the data, shown on five recorded Ethernet frames. Also covers which machines read each header, responses to unregistered numbers, and the names of layers and machines."
 sources:
   - title: "RFC 1122: Requirements for Internet Hosts, Communication Layers"
     url: https://www.rfc-editor.org/rfc/rfc1122.html
@@ -30,25 +30,31 @@ sources:
     type: course
 ---
 
-Seventy-one bytes have just come in on an Ethernet cable. Among them is a question from a program on another machine. The kernel has to [get it to the right program](/systems/networks/linux-stack/one-packet), and these bytes are all it has to go on.
+Programs on different machines exchange data in small units called **packets**. The receiving machine finds the [right program](/systems/networks/linux-stack/one-packet) from **headers**, control information in front of the data. A **protocol** defines the format of its header and what the receiver does with it. Most headers contain a number that identifies the protocol of the bytes that follow.
 
-It is sure of one thing. The bytes came from an Ethernet card, so the first fourteen are an Ethernet header: which card the frame is for, which card sent it, and two bytes, the EtherType, that name the reader of everything after them.
+The unit sent on an Ethernet cable is a **frame**. Its 14-byte Ethernet header holds the addresses of the destination and sending network cards, and the EtherType, two bytes that identify the next protocol.
 
-Here are that frame and four others, as a server received them. At each step, guess who reads the bytes that are left.
+The figure shows five frames recorded at a server. The bytes are in hex, with the identifying numbers highlighted.
+
+In frame 1, 71 bytes long, the EtherType `08 00` stands for IPv4. IP carries packets between networks, and its header holds the addresses of the two machines. Its protocol number, 17 (`11` in hex), stands for UDP.
+
+The UDP header, like that of TCP, holds two **ports**, numbers for the sending and receiving programs. Port 53 (`00 35`) is for the DNS server, which looks up the address for a name.
 
 <FrameOpen id="open" />
 
-A header doesn't say what it is. The one before it does. Nothing comes before the first, so there the kernel goes by the card that the bytes came in on.<Side>An IP header does start with its version, 4 or 6, but other messages can start with the same digit. Linux [goes by it](https://github.com/torvalds/linux/blob/v6.18/drivers/net/tun.c#L1823) only where it knows that the bytes are IP, as when a VPN program hands it bare packets.</Side>
+Each header is identified only by the one before it. The kernel (the core of the operating system) identifies the first by the kind of card that received the frame.
 
-The bytes alone can mislead. <Try on="open" do="1 2 tcp">Give TCP the UDP header</Try>, and it finds both ports, the numbers that stand for the two programs, because the two protocols keep them in the same place. Only at the thirteenth byte, where it looks for the length of its own header, does it find a 0 that belongs to the DNS question. A TCP header is never under 20 bytes.<Side>The checksum would have been wrong too. TCP and UDP both add the protocol number from the IP header to their sums, so that such a mix-up shows.</Side>
+The bytes alone are ambiguous. If the UDP header of frame 1 is <Try on="open" do="1 2 tcp">parsed as TCP</Try>, both ports come out right, because the two protocols store them in the same place. The mismatch shows at the thirteenth byte, which should give the length of the TCP header, at least 20 bytes. Here it is a 0 from the DNS question.
 
-What the bytes of one kind of header mean, and what to do about them, is laid down in a protocol. Some protocols are the kernel's own business. <Try on="open" do="3 all">Frame 3</Try> is a ping, which asks for the same bytes back, and <Try on="open" do="5 all">frame 5</Try> an [ARP request](/systems/networks/3-network/arp), which asks whose card has a certain IP address. The kernel answers both by itself.
+The kernel itself answers some protocols. <Try on="open" do="3 all">Frame 3</Try> is a ping, which requests the same bytes back. <Try on="open" do="5 all">Frame 5</Try> is an [ARP request](/systems/networks/3-network/arp) for the card that has a certain IP address.
 
-<Try on="open" do="4 all">Frame 4</Try> holds a whole second Ethernet frame. The port in its first UDP header stands for VXLAN, which carries the frames of one network inside the [UDP datagrams](/systems/networks/4-transport/udp) of another, so that machines in different racks can behave as if they shared one cable.
+<Try on="open" do="4 all">Frame 4</Try> contains a second Ethernet frame. The port in its first UDP header stands for VXLAN, which carries the frames of one network inside the [UDP packets](/systems/networks/4-transport/udp) of another. Machines in different racks can then communicate as if on one cable.
 
-## A receiver is a loop and four tables
+<span id="a-receiver-is-a-loop-and-four-tables"></span>
 
-The number that names the next reader is called a demultiplexing key. This program looks up one key after another and hands on the bytes that are left, until a reader names nobody. The ones not shown, such as `arp` and `dns_server`, name nobody and keep their bytes. `u16` reads a two-byte number.
+## Demultiplexing with lookup tables
+
+The number that identifies the next protocol or program is a **demultiplexing key**. In the program below, each protocol's function looks up its key and returns the next function with the remaining bytes. Those not shown, such as `arp`, return no next function, which ends the loop. `u16` reads a two-byte number.
 
 <Listing id="code" file="1-network-components-and-protocols-experiments/demux.py" lines="23-49" name="demux.py, run on the five frames" />
 
@@ -61,66 +67,72 @@ The number that names the next reader is called a demultiplexing key. This progr
 5  ethernet arp
 ```
 
-All that `ipv4` knows of the protocols it carries is <Try on="code" do="28">a number to look up</Try>. To add another, you write its reader and give it a line in `PROTOCOLS`, and nothing else changes. That is what layers are for. UDP travels inside IP, and IP inside Ethernet, so UDP is called a layer above IP, and IP a layer above Ethernet.
+The `ipv4` function refers to the protocols it carries only through <Try on="code" do="28">a table lookup</Try>, so a new one needs just its own function and a line in `PROTOCOLS`. Dividing protocols into **layers** gives this independence. UDP travels inside IP, so it is a layer above IP, and IP is likewise a layer above Ethernet.
 
-The order isn't fixed: in frame 4, `vxlan` names Ethernet again, above UDP, and needs no key because it always does. Nor is the separation complete, because TCP and UDP include IP's addresses in their checksums.
+The order can vary: in frame 4, Ethernet comes again above UDP and VXLAN. The `vxlan` function needs no key, because an Ethernet frame always follows. The independence is also incomplete, because the checksums of TCP and UDP include IP's addresses and protocol number.
 
-Linux keeps the same tables. Each protocol [enters itself](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/protocol.c#L32) in one when it is loaded, and a program is entered when it [binds a UDP port or listens on a TCP one](/systems/networks/sockets). Once a TCP connection is open, its segments are matched by [the addresses and ports of both ends](/systems/networks/4-transport/transport-overview), since many clients write to a web server's port 80 at once.
+Linux keeps the same tables. Each protocol [registers itself](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/protocol.c#L32) when it is loaded, and a program is registered when it [binds a UDP port or listens on a TCP one](/systems/networks/sockets). The packets of an open TCP connection are matched by [the addresses and ports of both ends](/systems/networks/4-transport/transport-overview), because many clients send to a web server's port 80 at once.
 
-Linux also checks what this program takes on trust: the card address, the IP address and the [checksums](/systems/networks/2-direct-links/errors). Packets that were [cut into pieces](/systems/networks/3-network/internetworking#when-the-packet-is-too-long-for-the-link) are put together first, because only the first piece has the UDP or TCP header.
+Linux also checks the card address, the IP address and the [checksums](/systems/networks/2-direct-links/errors). Packets [split into fragments](/systems/networks/3-network/internetworking#when-the-packet-is-too-long-for-the-link) are reassembled before the port lookup, because only the first fragment has the UDP or TCP header.
 
-Both ends have to agree that 17 in an IP header means UDP, so such numbers are published. The IEEE hands out EtherTypes, and IANA keeps the lists for [IP](https://www.iana.org/assignments/protocol-numbers) and for well-known ports. The client's own port needs no list, because the server finds it in the header.
+Both ends have to use the same numbers. The IEEE assigns EtherTypes, and IANA keeps the lists for [IP protocols](https://www.iana.org/assignments/protocol-numbers) and well-known ports.
 
-## When a number names nobody
+<span id="when-a-number-names-nobody"></span>
 
-What if a number is in no table? The server got the first two frames again, each time with one number changed to an unclaimed one and the checksums corrected to match.
+## Responses to an unregistered number
 
-| Unclaimed number | What Linux sent back |
+The first two frames were sent to the server again, each time with one number replaced by an unregistered one and the checksums corrected.
+
+| Unregistered number | Response from Linux |
 | :-- | :-- |
-| EtherType | Nothing |
+| EtherType | None |
 | IP protocol | ICMP: protocol unreachable |
 | UDP port | ICMP: port unreachable |
-| TCP port | A TCP reset |
+| TCP port | A TCP reset: no such connection |
 
-An IP header holds the address of the machine that asked, and [ICMP](/systems/networks/3-network/icmp) and TCP have a message to send there. Ethernet has no such message. Even if it had, it could tell only the card that sent the frame, and that is a router's card.
+[ICMP](/systems/networks/3-network/icmp), which carries IP's error messages, and TCP can both reply to the sending machine, because its address is in the IP header. Ethernet has no error message, and one could only reach the card that sent the frame, here a router's.
 
 ## How far each header goes
 
-Frame 1 passed a switch and that router on its way to the server. This is who read which part of it.
+A **switch** joins cables into one network, and a **router** passes packets between networks. Frame 1 crossed one of each, and the figure shows which machines wrote and read its headers.
 
 <FrameReach id="reach" />
 
-UDP on the client writes to its peer, UDP on the server, and nobody in between needs to read it. An Ethernet header goes only as far as the next router or host. Here the router took the first one off and wrote another for the server's card. That changed twelve of the 71 bytes, the two card addresses.
+The UDP header is read only by the server. An Ethernet header goes only as far as the next router or host (a machine that runs programs). The router replaced it with one for the server's card, which changed the two card addresses, twelve of the 71 bytes.
 
-Two more changed in the IP header. [Every router lowers the time to live by one](/systems/networks/3-network/internetworking), so that a packet going round in circles is dropped in the end, and the header's checksum changes with it.
+In the IP header, [every router lowers the time to live by one](/systems/networks/3-network/internetworking), so that a packet in a loop is eventually dropped. This changed two more bytes, one of them in the checksum.
 
-Because each link gets a header of its own, the next link can be of another kind. A laptop's access point swaps the Wi-Fi header for an Ethernet one and leaves the packet inside alone. IP didn't have to change when Wi-Fi came, because all it asks of a link is to take a packet, if it isn't too large, to the next machine.
+Each link has its own header, so consecutive links can be of different kinds. A laptop's access point replaces the Wi-Fi header with an Ethernet one and leaves the packet inside unchanged. IP needed no change for Wi-Fi, because it only requires links to deliver packets up to some size.
 
-## A home router reads the ports too
+<span id="a-home-router-reads-the-ports-too"></span>
 
-A home router lets a whole household share one address, which is called [network address translation, or NAT](/systems/networks/3-network/networking-services#your-home-router-remembers-too). To tell the machines behind it apart, it rewrites ports as well as addresses. For that it has to know the protocol the ports belong to, and many drop packets of any protocol they don't know.
+## Address translation in home routers
 
-So a new protocol above IP needs more than a line in a table at each end. That is one reason why QUIC, a newer transport protocol, has no number of its own in the IP header and [travels inside UDP](/systems/networks/5-application/quic-http2-http3).
+A household shares one address through [network address translation (NAT)](/systems/networks/3-network/networking-services#your-home-router-remembers-too). The home router rewrites ports as well as addresses to distinguish the machines behind it. To find the ports it has to support the protocol, and many routers drop packets of any other.
 
-## The names, for reference
+A new protocol above IP therefore needs support in these routers as well as at both ends. This is one reason why QUIC, a newer transport protocol, has no IP protocol number of its own and [travels inside UDP](/systems/networks/5-application/quic-http2-http3).
+
+<span id="the-names-for-reference"></span>
+
+## Names of machines and layers
 
 **Machines**, by how far into a frame they read:
 
 | Name | Also called | Reads |
 | :-- | :-- | :-- |
 | Host | end system | everything addressed to it |
-| NAT box | home router | up to the ports, to tell the machines behind it apart |
+| NAT box | home router | up to the ports, to distinguish the machines behind it |
 | Router | intermediate system | up to the IP header, to choose the next network |
 | Switch | bridge | the Ethernet header, to choose [the next cable](/systems/networks/2-direct-links/switching) |
-| Access point | | the Wi-Fi header, which it swaps for an Ethernet one |
+| Access point | | the Wi-Fi header, which it replaces with an Ethernet one |
 | Hub, repeater | | nothing: it repeats the bits |
 
-A node is any of these, and a link joins two of them. The box at home is usually a NAT box, a switch and an access point in one.
+A node is any of these, and a link joins two of them. A home router is usually a NAT box, a switch and an access point in one.
 
 <span id="osi-layers"></span>
 <span id="the-internet-protocol-stack"></span>
 
-**Layers**, in the two models that people quote and in CSE 461, the course behind these notes:
+**Layers**, in the OSI model, the Internet model and CSE 461, the course behind these notes:
 
 | OSI | [Internet](https://www.rfc-editor.org/rfc/rfc1122.html#section-1.1.3) | CSE 461 | Examples |
 | :-- | :-- | :-- | :-- |
@@ -132,10 +144,10 @@ A node is any of these, and a link joins two of them. The box at home is usually
 | 2 Data link | Link | Link | Ethernet, Wi-Fi, [framing](/systems/networks/2-direct-links/framing) |
 | 1 Physical | part of Link | Physical | [cables, radio, signals](/systems/networks/0-foundation/2-physical-layer) |
 
-"Layer 7" and "layer 3" in a product's name are OSI's numbers. ARP fits no row well: Ethernet carries it, as it carries IP, but it only works for IP.
+"Layer 7" and "layer 3" in a product's name are OSI's numbers. ARP fits no single row: Ethernet carries it directly, like IP, but it only works for IP.
 
 <details>
-<summary>Words for links, networks and destinations</summary>
+<summary>Terms for links, networks and destinations</summary>
 
 **Links**, by who may send when:
 
@@ -155,7 +167,7 @@ A node is any of these, and a link joins two of them. The box at home is usually
 | WAN, wide area | a country or more | a large provider's network |
 | An internet | several networks joined | the Internet, worldwide |
 
-**Destinations.** A packet is unicast when it is for one machine, multicast for a chosen group and broadcast for everyone in reach. An anycast packet goes to one of several machines with the same address, usually a near one.
+**Destinations.** A unicast packet is for one machine, a multicast packet for a chosen group and a broadcast packet for every machine in reach. An anycast packet goes to one of several machines with the same address, usually a near one.
 
 **Switching.** The telephone network was circuit-switched: a call reserved its share of every link for as long as it lasted. A [packet-switched](/systems/networks/3-network/networking-services) network reserves nothing, and packets take turns on each link.
 
@@ -164,9 +176,9 @@ A node is any of these, and a link joins two of them. The box at home is usually
 <details>
 <summary>How the frames were recorded</summary>
 
-A client, a switch, a router and a server, each a network namespace on Linux 6.18, joined by virtual cables. The card addresses are made up and the IP addresses come from the ranges set aside for examples. All frames were captured at the server, except the first copy of frame 1, captured as it left the client. They lack the 4-byte checksum that ends a real Ethernet frame, and the zeros that would fill up frames 3 and 5.
+The client, switch, router and server were network namespaces on Linux 6.18, joined by virtual cables, with made-up card addresses and IP addresses reserved for examples or private networks. Frames were captured at the server, and frame 1 also at the client. They lack the 4-byte checksum that ends a real Ethernet frame, and the zeros that would pad frames 3 and 5.
 
-What a wrong reader finds is computed in the page, with the checks that Linux makes. When the frames were sent again with one number changed to a wrong reader's, the server refused them all without an answer. IPv6 wasn't in this kernel, so that reader checks only the version. The time, mail and DNS servers are written from their protocols.
+For a wrong protocol, the figure applies the checks that Linux makes, or for a server program those of its protocol. The server also rejected frames sent with a wrong protocol's number, without a reply. IPv6 wasn't in this kernel, so the figure checks only its version.
 
 [Scripts and frames](https://github.com/elimelt/web/tree/main/notes/content/systems/networks/0-foundation/1-network-components-and-protocols-experiments)
 

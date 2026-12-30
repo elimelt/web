@@ -1,7 +1,7 @@
-// The configurations each copy of the game offers, and for those that hold, how many
-// situations a reader can reach. The test counts them again.
+// The configurations each copy of the figure offers, and for those without errors, how
+// many states can be reached. The test counts them again.
 
-import { config } from "./model.ts";
+import { config, type Move } from "./model.ts";
 import type { Choice } from "./render.ts";
 
 const NUMBERS = 4;
@@ -20,5 +20,9 @@ export const overtaking: Choice[] = [{ label: "2 numbers", config: config(2, 1, 
 
 export const SETS = { single, windows, overtaking };
 export type SetName = keyof typeof SETS;
-/** Which one each copy opens on: for the windows, 3 and 2, the pair the text argues from. */
-export const OPENS: Record<SetName, number> = { single: 0, windows: 6, overtaking: 0 };
+/** Which one each copy opens on, and the moves already made: each opens on the error that the text describes. */
+export const OPENS: Record<SetName, { at: number; line: Move[] }> = {
+  single: { at: 0, line: ["frame", "timer", "frame", "ack", "lose frame", "ack"] },
+  windows: { at: 6, line: ["frame", "frame", "frame", "timer", "frame"] },
+  overtaking: { at: 0, line: ["frame", "timer", "ack", "hold frame", "frame", "frame"] },
+};

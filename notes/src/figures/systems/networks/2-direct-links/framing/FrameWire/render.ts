@@ -89,5 +89,5 @@ export const NAME: Record<Scheme, string> = {
   flag: "Flag and escape",
   cobs: "COBS",
   bits: "Bit stuffing",
-  clock: "Clock",
+  clock: "Fixed length",
 };

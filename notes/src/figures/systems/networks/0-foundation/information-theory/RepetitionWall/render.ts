@@ -19,5 +19,5 @@ export function render(): string {
 <ul>${BLOCKS.map((w) => row(`${int(w.length)} bits`, w)).join("")}</ul>
 <div class="tw-wall" aria-hidden="true"><span style="left:${at.toFixed(2)}%"></span></div>
 </div>
-<p class="tw-axis">Bars: data bits delivered each second. The <span class="tw-word">line</span> is Shannon's limit, ${int(limit())}. The right column counts messages of ${int(MESSAGE)} bits that arrive with an error.</p>`;
+<p class="tw-axis">Bars: data bits delivered each second. The <span class="tw-word">line</span> is Shannon's limit, ${int(limit())}. The right column is the share of ${int(MESSAGE)}-bit messages that arrive with an error.</p>`;
 }

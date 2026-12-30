@@ -1,6 +1,6 @@
 // Markup for the map of transfers: size up, bandwidth-delay product across,
 // shaded by the share of the time in which the link carries the transfer.
-// On the line both upgrades gain the same. Dots are transfers timed on Linux,
+// On the line both upgrades save the same. Dots are transfers timed on Linux,
 // shaded by the same scale.
 
 import points from "../../../../../../../content/systems/networks/0-foundation/performance-lab/map-points.json" with { type: "json" };
@@ -44,7 +44,7 @@ function heights(): number[] {
 const along = (product: (size: number) => number): [number, number][] =>
   heights().map((size) => [within(across(Math.max(1, product(size))), PLOT.left, PLOT.left + PLOT.side), up(size)]);
 
-/** The points of the line on which both upgrades gain the same, worked out once for each kind of connection. */
+/** The points of the line on which both upgrades save the same, worked out once for each kind of connection. */
 const evens = new Map<boolean, [number, number][]>();
 function evenLine(fresh: boolean): [number, number][] {
   if (!evens.has(fresh)) evens.set(fresh, along((size) => balanceAt(size, fresh)).filter(([x]) => x > PLOT.left && x < PLOT.left + PLOT.side));
@@ -59,7 +59,7 @@ export function shadesSvg(fresh: boolean): string {
   // The line runs on a little above the map, up to its name: nothing that moves ever gets there.
   const even = evenLine(fresh);
   const end = even.at(-1)![0];
-  const name = `<text class="tm-word" x="${f(within(end, 300, VIEW.width - 98))}" y="${PLOT.top - 15}" text-anchor="middle">both upgrades gain the same</text>`;
+  const name = `<text class="tm-word" x="${f(within(end, 300, VIEW.width - 98))}" y="${PLOT.top - 15}" text-anchor="middle">both upgrades save the same</text>`;
   return `${shades}<path class="tm-even" d="${line(even)}V${PLOT.top - 8}"/>${name}`;
 }
 
@@ -237,10 +237,10 @@ export function render(t: Transfer = START): string {
   const at = spot(t);
   const pc = (x: number, of: number): string => `${((x / of) * 100).toFixed(2)}%`;
   return `<p class="tm-say"><span>${field("size", "Size of the transfer", write(t.size, SIZE))}</span> <span>at ${field("rate", "Rate of the link", write(t.rate, RATE))}</span> <span>with a ${field("rtt", "Round-trip time", write(t.rtt, TIME))} round trip</span> <span>on <select name="kind" aria-label="Connection" disabled><option value="new" selected>a new connection</option><option value="open">an open connection</option></select></span></p>
-<div><div class="tm-map" data-part="map"><svg viewBox="0 0 ${VIEW.width} ${VIEW.height}" role="img" aria-label="Transfer size against the bandwidth-delay product. Transfers far larger than the product keep the link busy; far smaller ones wait.">
+<div><div class="tm-map" data-part="map"><svg viewBox="0 0 ${VIEW.width} ${VIEW.height}" role="img" aria-label="Transfer size against the bandwidth-delay product. Transfers far larger than the product keep the link busy; far smaller ones leave it mostly idle.">
 <rect class="tm-s0" x="${PLOT.left}" y="${PLOT.top}" width="${PLOT.side}" height="${PLOT.side}"/><g data-part="shades">${shadesSvg(t.fresh)}</g>${frameSvg()}<text x="${PLOT.left}" y="${PLOT.top - 15}">size of the transfer</text>
-<g class="tm-dots" data-part="dots">${dotsSvg(t.fresh)}</g><g class="tm-moves" data-part="moves">${movesSvg(t)}</g></svg><div class="tm-here" data-part="here" role="slider" aria-label="Your transfer" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(100 * sending(t.size, t.rate) / trip(t).time)}" aria-valuetext="${speak(t)}" style="left:${pc(at.x, VIEW.width)};top:${pc(at.y, VIEW.height)}"></div></div>
-<p class="tm-key tm-ramp">Link busy <span>${[0, ...EDGES].map((e, i) => `<i class="tm-s${i}"></i><small>${e * 100}</small>`).join("")}</span> % of the time or more. Small dots: timed on Linux, divided where several paths share a spot.</p></div>
+<g class="tm-dots" data-part="dots">${dotsSvg(t.fresh)}</g><g class="tm-moves" data-part="moves">${movesSvg(t)}</g></svg><div class="tm-here" data-part="here" role="slider" aria-label="Transfer" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(100 * sending(t.size, t.rate) / trip(t).time)}" aria-valuetext="${speak(t)}" style="left:${pc(at.x, VIEW.width)};top:${pc(at.y, VIEW.height)}"></div></div>
+<p class="tm-key tm-ramp">Link busy <span>${[0, ...EDGES].map((e, i) => `<i class="tm-s${i}"></i><small>${e * 100}</small>`).join("")}</span> % of the time or more. Small dots: transfers timed on Linux, divided where several paths share a spot.</p></div>
 <div class="tm-beside"><p class="tm-says"><span data-part="says">${saysHtml(t)}</span></p><p class="tm-key"><i class="tm-busy"></i> bytes arriving <i class="tm-idle"></i> waiting <s></s> a round trip</p>
 <div class="tm-strips" data-part="strips" aria-live="polite">${stripsHtml(t)}</div></div>`;
 }
