@@ -26,7 +26,14 @@ test("what the text says of them", () => {
   for (const a of linear) assert.ok(ahead("lgbm/l2", a) === 15, `${a} ${ahead("lgbm/l2", a)}`);
   const trees = by("lgbm/l2", "lgbm/lambdarank");
   assert.equal(mean(trees).toFixed(3), "0.011");
-  assert.ok(mean(trees) < spread(trees));
+  assert.equal(spread(trees).toFixed(3), "0.016");
+  // On average each loss does better with trees than any other model and loss.
+  const net10 = (key: string) => summary.models[key]["ndcg@10"].mean;
+  for (const key of Object.keys(summary.models).filter((k) => /^(linear|mlp)/.test(k)))
+    for (const tree of ["lgbm/l2", "lgbm/lambdarank"]) assert.ok(net10(tree) > net10(key), `${tree} ${key}`);
+  const top3 = summary.lambda_mass_at_trained_linear_ranknet;
+  assert.equal(top3["ranknet/share_pairs_touching_top3"].mean.toFixed(2), "0.33");
+  assert.equal(top3["lambdarank/share_pairs_touching_top3"].mean.toFixed(2), "0.79");
   // The neural net is no better than the linear model with any loss.
   for (const loss of ["pointwise", "ranknet", "lambdarank", "lambdarank10", "listnet"]) {
     const gap = splits.map((s: { models: Record<string, Record<string, number>> }) => s.models[`mlp/${loss}`]["ndcg@10"] - s.models[`linear/${loss}`]["ndcg@10"]);

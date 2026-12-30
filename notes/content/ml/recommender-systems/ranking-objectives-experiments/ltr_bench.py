@@ -1,4 +1,4 @@
-"""Pointwise, pairwise and listwise ranking losses on a real learning-to-rank set.
+"""Pointwise, pairwise and listwise ranking losses on LightGBM's example data.
 
 Data: the LambdaRank example shipped in the LightGBM repository
 (examples/lambdarank: rank.train, rank.test and their .query files), pinned to
