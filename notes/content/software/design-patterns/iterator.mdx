@@ -1,0 +1,179 @@
+---
+title: Iterator
+category: Software Engineering
+tags:
+  - system-design
+  - query-processing
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Visiting the elements of a collection or a stream without depending on how they are stored. Examples: PostgreSQL's executor, LevelDB's merging iterator, Linux list macros, sqlite3_exec and Go's range functions."
+sources:
+  - title: "PostgreSQL 18.7: nested loop join (src/backend/executor/nodeNestloop.c)"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/backend/executor/nodeNestloop.c#L59-L255
+    type: source code
+  - title: "LevelDB 1.23: merging iterator (table/merger.cc)"
+    url: https://github.com/google/leveldb/blob/1.23/table/merger.cc
+    type: source code
+  - title: "Linux v7.4: linked lists (include/linux/list.h)"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/list.h#L834-L925
+    type: source code
+  - title: "SQLite 3.55.0: sqlite3_exec (src/legacy.c)"
+    url: https://github.com/sqlite/sqlite/blob/version-3.55.0/src/legacy.c
+    type: source code
+  - title: "Go 1.27.5: iter, slices and internal/sync"
+    url: https://github.com/golang/go/blob/go1.27.5/src/iter/iter.go
+    type: source code
+---
+
+A loop over an array, a B-tree and the rows of a join has the same shape, although finding the next element is a different computation in each. An iterator puts that computation behind one operation, "give me the next element", and keeps the current position. The code that uses the elements then doesn't depend on how they are stored, and may not even be able to tell whether they are stored at all: an iterator can compute, filter, merge or read them from disk when they are asked for.
+
+## Structure
+
+```c
+struct iter { struct node *next; };
+
+struct iter iter_start(struct list *l)
+{
+	return (struct iter){ .next = l->head };
+}
+
+struct node *iter_next(struct iter *it)
+{
+	struct node *n = it->next;
+
+	if (n)
+		it->next = n->next;
+	return n;                       /* NULL after the last node */
+}
+```
+
+This is an **external** iterator: the caller runs the loop and asks for each element. In an **internal** iterator the collection runs the loop and calls a function with each element.
+
+| Form | Loop runs in | Position is kept in | The caller stops early by |
+| --- | --- | --- | --- |
+| Object with a next function: [PostgreSQL](#a-tree-of-iterators-the-postgresql-executor), [LevelDB](#merging-sorted-iterators-in-leveldb) | the caller | the object | not calling it again |
+| Loop macro: [Linux lists](#loop-macros-linux-lists) | the caller | a loop variable | `break` |
+| Callback: [SQLite](#callback-sqlite3_exec) | the collection | its local variables | returning a special value |
+| Range function: [Go](#range-functions-in-go) | the collection | its local variables | `break`, which the compiler translates |
+
+## A tree of iterators: the PostgreSQL executor
+
+PostgreSQL runs a query as a tree of plan nodes: scans at the leaves and joins, sorts and aggregates above them. Every node is an iterator over rows. `ExecProcNode` returns a node's next row by calling the function that the node's type has stored in it:
+
+<Excerpt file="iterator-code/pg-execprocnode.c" name="PostgreSQL 18.7">
+
+- A `TupleTableSlot` holds one row, called a tuple in PostgreSQL. An empty slot or `NULL` means that there are no more.
+- `chgParam` lists the parameters that changed since the node last ran. If there are any, the node has to start again.
+
+</Excerpt>
+
+A node calls `ExecProcNode` on its children without knowing what they are. The nested loop join combines two of them, and returns to its caller as soon as it has one joined row:
+
+<Excerpt file="iterator-code/pg-nestloop.c" name="PostgreSQL 18.7">
+
+- `outerPlan` and `innerPlan` are the two children. For each outer row, the inner plan runs from its start.
+- `nl_NeedNewOuter` and `nl_MatchedOuter` are the iterator's position, together with the positions of the two children. They are fields of the node because local variables are lost at each `return`.
+- `joinqual` is the join condition and `otherqual` the remaining filter. `ExecQual` evaluates a condition.
+- `ExecProject` builds the output row.
+
+</Excerpt>
+
+Because rows are produced on demand, `LIMIT 10` needs no support from the nodes below it. The limit node stops asking after ten rows, and the rest of the join is never computed. The cost is one indirect call per row and node. Analytical databases reduce it by [[systems/databases/query-planning-and-joins#Choosing a join order|returning a batch of rows per call]].
+
+## Merging sorted iterators in LevelDB
+
+LevelDB's interface separates moving from reading. `Next` and `Prev` move, `Valid` reports whether there is a current entry, and `key` and `value` read it as often as needed. `Seek` jumps to a key, which a sorted structure can do without visiting the entries before it.
+
+<Excerpt file="iterator-code/leveldb-iterator.h" name="LevelDB 1.23">
+
+- A `Slice` is a pointer and a length. It refers to memory that belongs to the iterator and is valid until the iterator moves.
+- `Status` tells the end of the data from an error. `Valid` is false after both.
+
+</Excerpt>
+
+A key can be in the table in memory or in any of several sorted files. `MergingIterator` implements the same interface over an array of iterators and always stands on the child with the smallest key, so a scan reads as if there were one sorted table:
+
+<Excerpt file="iterator-code/leveldb-merger.cc" name="LevelDB 1.23">
+
+- `children_` has an iterator for each table in memory, each file at level 0, and each deeper level.
+- `comparator_` is the ordering of the keys, which the user of the database can replace.
+
+</Excerpt>
+
+`FindSmallest` compares the children one by one. A heap would need fewer comparisons with many children, and [a comment in the class](https://github.com/google/leveldb/blob/1.23/table/merger.cc#L138-L140) gives the reason for the simple scan: their number is expected to be very small.
+
+## Loop macros: Linux lists
+
+The kernel's linked lists have no iterator object. A macro expands to the head of a `for` statement, and the loop variable is the position. The macros compile to the same code as a loop written by hand.
+
+<Excerpt file="iterator-code/list.h" name="Linux 7.4">
+
+- `pos` points to the structure that the loop visits, and `member` is the name of the `struct list_head` inside it.
+- `list_first_entry` and `list_next_entry` follow the links between the `list_head`s and subtract the member's offset to get back to the structure.
+- The list is circular. It ends where the next link leads back to `head`.
+
+</Excerpt>
+
+The first macro reads `pos->member.next` after the loop body, so the body must not free `pos`. The `_safe` variant reads the next element before the body runs and keeps it in a second variable. The body may then remove the current element:
+
+<Excerpt file="iterator-code/cgroup-links.c" name="Linux 7.4">
+
+- `list_del` unlinks an element and overwrites its pointers with addresses that fault when used.
+
+</Excerpt>
+
+"Safe" refers only to removal by the loop body itself. Another thread that changes the list needs to be excluded by a lock or by RCU.
+
+## Callback: `sqlite3_exec`
+
+SQLite offers both forms. `sqlite3_step` is an external iterator over the rows of a statement. `sqlite3_exec` is an internal one built on it: it runs the loop and calls `xCallback` with each row. `pArg` is passed through unchanged, since a C function pointer can't carry data of its own.
+
+<Excerpt file="iterator-code/sqlite-exec.c" name="SQLite 3.55.0">
+
+- `sqlite3_prepare_v2` compiles the first statement of the string and points `zLeftover` at the rest.
+- `sqlite3_step` returns `SQLITE_ROW` while there are rows and `SQLITE_DONE` after the last.
+- `SQLITE_NullCallback` is a setting that asks for one call even if there are no rows.
+
+</Excerpt>
+
+A callback that returns a nonzero value ends the iteration, and `sqlite3_exec` returns `SQLITE_ABORT`. In exchange for this loss of control, the caller can't forget to finalize the statement, because the function that runs the loop also does the cleanup.
+
+## Range functions in Go
+
+Since Go 1.23, `for … range` accepts an internal iterator, a function that takes a callback named `yield` by convention. The compiler turns the loop body into that callback, and `break` makes `yield` return `false`.
+
+<Excerpt file="iterator-code/go-chunk.go" name="Go 1.27.5">
+
+- `iter.Seq[Slice]` is the type `func(yield func(Slice) bool)`.
+- `s[i : i+end : i+end]` limits the capacity of the piece as well as its length, so appending to it can't overwrite the next piece.
+
+</Excerpt>
+
+Internal iteration suits recursive structures. The position in a tree is a whole path, which an external iterator has to store in a stack of its own. Here it is the call stack. This is the traversal behind `sync.Map`, a tree in which each level uses the next few bits of a key's hash:
+
+<Excerpt file="iterator-code/go-hashtrie.go" name="Go 1.27.5">
+
+- An inner node has an array of children. An entry holds a key and a value, and `overflow` links entries whose hashes are equal.
+- `Load` reads a pointer atomically, since other goroutines may change the map during the traversal.
+
+</Excerpt>
+
+An external iterator becomes an internal one with a loop, as in `sqlite3_exec`. The other direction needs two stacks, because the traversal has to pause in the middle of its calls. Go's [`iter.Pull`](https://github.com/golang/go/blob/go1.27.5/src/iter/iter.go#L241-L340) runs the function in a coroutine and switches to it for each element. Merging two sequences requires this form, since it must advance either one.
+
+## Changes during the iteration
+
+An iterator's position can become invalid when the collection changes. Implementations differ in what they promise:
+
+- **Nothing.** With `list_for_each_entry`, removing the current element is a bug that the compiler doesn't detect.
+- **A fixed view.** A LevelDB iterator holds references to the tables and files that existed when it was created. Writes and compactions continue, and the iterator [releases them](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L1065-L1102) when it is destroyed. An iterator that stays open for a long time therefore keeps deleted files on disk.
+- **A weak guarantee.** Go's `sync.Map` visits no key twice but [may or may not show](https://github.com/golang/go/blob/go1.27.5/src/sync/map.go#L105-L109) changes made meanwhile.
+- **An error.** Java's `ArrayList` [counts insertions and removals](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/java.base/share/classes/java/util/ArrayList.java#L1044-L1105), and its iterators throw a `ConcurrentModificationException` when they find that the count has changed.
+
+## Limits
+
+- **Errors.** A `NULL` or `false` that marks the end can also hide a failed read. LevelDB callers have to check `status()` after the loop. PostgreSQL leaves the whole query with a `longjmp` instead.
+- **One pass.** An iterator over a socket or a pipe can't be restarted. PostgreSQL's planner can put a Materialize node, which stores rows, above an input that will be read again.
+- **Random access.** Algorithms that jump between elements, such as binary search, need the underlying structure or a `Seek`.

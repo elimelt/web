@@ -1,0 +1,168 @@
+---
+title: Observer
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Announcing an event to code that registered for it. Examples: Linux notifier chains and wait queues, epoll, and Kubernetes informers, compared by who runs the callbacks and what happens to a slow one."
+sources:
+  - title: "Linux v7.4: notifier chains (kernel/notifier.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/notifier.c
+    type: source code
+  - title: "Linux v7.4: wait queues (kernel/sched/wait.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/sched/wait.c
+    type: source code
+  - title: "Linux v7.4: epoll (fs/eventpoll.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c#L1491-L1633
+    type: source code
+  - title: "Kubernetes client-go 0.37.0: shared informer (tools/cache/shared_informer.go)"
+    url: https://github.com/kubernetes/client-go/blob/v0.37.0/tools/cache/shared_informer.go
+    type: source code
+---
+
+When a network interface goes down, Linux has to remove routes, close tunnels and update bridges. The driver that detects the change can't call all of that code, because much of it is in modules that may not be loaded. Instead the interface's code keeps a list of functions. Each module adds its own function to the list, and the interface's code calls every function on it.
+
+The side that keeps the list is the **subject** and the registered functions are its **observers**. The dependency between them is reversed: observers know the subject, and the subject knows only the type of function it calls.
+
+## Structure
+
+```c
+struct observer {
+	void (*notify)(struct observer *self, int event);
+	struct observer *next;
+};
+
+struct subject { struct observer *observers; };
+
+void subject_register(struct subject *s, struct observer *o)
+{
+	o->next = s->observers;
+	s->observers = o;
+}
+
+void subject_event(struct subject *s, int event)
+{
+	for (struct observer *o = s->observers; o; o = o->next)
+		o->notify(o, event);
+}
+```
+
+Implementations differ mainly in which thread runs the observers and in how much the event itself says.
+
+| Example | Observers run | The event carries |
+| --- | --- | --- |
+| [Notifier chain](#synchronous-calls-linux-notifier-chains) | in the caller, one after another | a number and a pointer to details |
+| [Wait queue](#observers-that-consume-an-event-wait-queues) | in the caller, with a spinlock held | which conditions may now hold |
+| [epoll](#recording-the-event-for-later-epoll) | later, when a thread asks | only that a file may be ready |
+| [Informer](#a-queue-for-each-observer-kubernetes-informers) | each in its own goroutine | the object before and after |
+
+## Synchronous calls: Linux notifier chains
+
+A notifier chain is the sketch above with priorities. An observer embeds or declares a `struct notifier_block`:
+
+<Excerpt file="observer-code/notifier.h" name="Linux 7.4">
+
+- `__rcu` marks a pointer that readers follow without a lock, under the rules of read-copy-update (RCU). The kernel's static checker uses the mark, and the compiler ignores it.
+
+</Excerpt>
+
+Registering inserts the block by descending priority. Notifying walks the list, and any observer can end the walk through its return value:
+
+<Excerpt file="observer-code/notifier.c" name="Linux 7.4">
+
+- `nl` points to the pointer that leads to the current block, so inserting works the same at the head and in the middle.
+- `rcu_assign_pointer` makes the new block visible only after its fields are written.
+- `unlikely` tells the compiler which way a branch usually goes.
+- `NOTIFY_STOP_MASK` is the bit `0x8000`. An observer that vetoes an event returns `NOTIFY_BAD`, which contains it.
+
+</Excerpt>
+
+The IPv4 routing table observes network interfaces this way. When an interface goes down, it disables the routes that use it:
+
+<Excerpt file="observer-code/fib-netdev.c" name="Linux 7.4">
+
+- FIB stands for forwarding information base, the kernel's name for the routing table.
+- `NOTIFY_DONE` means that the observer has no opinion, and the walk continues.
+
+</Excerpt>
+
+A synchronous call has two useful consequences. When the notifying function returns, every observer has finished with the event. An observer can also veto a change before it happens, for example a new packet size (MTU) that it can't support. The costs follow from the same property: the slowest observer delays the subject, and an observer that needs a lock the subject holds will deadlock. The kernel therefore has [four variants of the chain](https://github.com/torvalds/linux/blob/v7.4/include/linux/notifier.h#L18-L46), which differ in the lock that protects the list and in whether observers may sleep.
+
+## Observers that consume an event: wait queues
+
+A thread that waits for data, a lock or a timer puts an entry on a wait queue. The entry holds a function, and waking the queue means calling it:
+
+<Excerpt file="observer-code/wait-entry.c" name="Linux 7.4">
+
+- `private` is the waiting thread for an ordinary entry.
+- `entry` is the link in the queue's [[software/design-patterns/iterator#Loop macros: Linux lists|list]].
+
+</Excerpt>
+
+Here an event can be used up. If one connection arrives and ten threads wait to accept one, waking all of them wastes nine wakeups. Entries marked `WQ_FLAG_EXCLUSIVE` count against a limit, and the walk ends when enough of them have been woken:
+
+<Excerpt file="observer-code/wait.c" name="Linux 7.4">
+
+- `key` says which conditions changed, such as readable or writable.
+- `nr_exclusive` is the number of exclusive waiters to wake, usually 1. Zero wakes all of them.
+- The function returns whether it woke anything. A negative value ends the walk.
+
+</Excerpt>
+
+For most entries the function is `default_wake_function`, which makes the thread runnable:
+
+<Excerpt file="observer-code/wake-function.c" name="Linux 7.4" />
+
+## Recording the event for later: epoll
+
+`epoll` is an observer with a different function on the same queues. Adding a socket to an epoll instance puts an entry with `ep_poll_callback` on the socket's wait queue. The callback adds the socket to a list of ready files and wakes the threads that wait in `epoll_wait`, which report files from that list.
+
+<Excerpt file="observer-code/epoll.c" name="Linux 7.4">
+
+- `epi` is the entry for one watched file, `ep` is the epoll instance, and `rdllist` is its list of ready files.
+- `spin_lock_irqsave` also turns off interrupts on this CPU. The callback often runs while the CPU is handling the arrival of a packet.
+- `ewake` tells the wait queue whether an exclusive wakeup was used.
+
+</Excerpt>
+
+`ep_is_linked` keeps a file from being added twice. A thousand packets on one socket before the next `epoll_wait` leave one entry, so the list can't grow beyond the number of watched files. The notification says only that something happened. The reader then [[systems/networks/linux-stack/tcp-receive-and-wakeups|asks the socket for its current state]].
+
+## A queue for each observer: Kubernetes informers
+
+An informer keeps a local copy of a set of Kubernetes objects and tells handlers about each change. A handler may take seconds, and it must delay neither the copy nor the other handlers. Each listener therefore has two goroutines and a queue. `distribute` hands over an event, `pop` queues it, and `run` calls the handler:
+
+<Excerpt file="observer-code/informer.go" name="client-go 0.37.0">
+
+- `addCh` and `nextCh` are channels without a buffer. Sending on one waits for the receiver.
+- A `select` never chooses a channel that is `nil`. `pop` sets `nextCh` to `nil` while it has nothing to send, so it only waits for additions.
+- `pendingNotifications` is a ring buffer that grows as needed.
+
+</Excerpt>
+
+Events carry the old and the new object, but [[systems/kubernetes/controllers#The queue holds only keys|controllers usually keep only the object's key]] and read the latest state when they process it. Several changes to one object then cost one unit of work, as with epoll's ready list.
+
+## Slow observers
+
+An observer that is slower than the subject forces one of four outcomes:
+
+- **The subject waits.** Notifier chains do this. Nothing is lost, and the subject runs at the speed of the slowest observer.
+- **The queue grows.** The informer's queue has no limit. [A comment in the code](https://github.com/kubernetes/client-go/blob/v0.37.0/tools/cache/shared_informer.go#L1366-L1371) says that a stalled listener will fill it until the process runs out of memory.
+- **The observer is dropped.** Valkey, a fork of Redis, buffers messages to subscribers and [by default disconnects one](https://github.com/valkey-io/valkey/blob/8.1.13/valkey.conf#L2301) whose buffer exceeds 32 MB, or 8 MB for 60 seconds.
+- **Events are merged.** epoll keeps one entry per file. The observer always learns of the latest state, and not how many changes led to it.
+
+## Registration and removal
+
+An observer that registers late has missed earlier events. `register_netdevice_notifier` [replays them](https://github.com/torvalds/linux/blob/v7.4/net/core/dev.c#L2029-L2056): the new observer receives a registration event for each existing interface. A new informer handler likewise receives an `OnAdd` for each object in the local copy. The replay and the registration have to be atomic, or an event between them is lost or delivered twice.
+
+Removal is harder when events arrive concurrently, because the observer's function may be running at that moment on another CPU. Unregistering from a notifier chain waits until no walk can still reach the block, and only then may its module be unloaded. (Raw chains leave this to their callers.) An observer must therefore not unregister from within its own callback, where it would wait for itself. An observer that is never removed keeps receiving events and can't be freed, a common source of memory leaks.
+
+## Limits
+
+- **Control flow.** Reading the subject's code doesn't show what an event causes. The observers have to be found by searching for registrations, and their order may depend on when modules were loaded.
+- **Cycles.** An observer that changes the subject from within its callback causes another event before the current one is finished.
+- **A needed answer.** If the subject depends on a result, or on exactly one receiver being there, a direct call states that better.
