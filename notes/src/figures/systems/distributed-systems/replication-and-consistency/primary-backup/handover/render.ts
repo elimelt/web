@@ -12,11 +12,11 @@ export function verdict(heir: Heir, x: Setting): string {
   const h = handover(heir, x);
   const d = both(h);
   const old = stale(h);
-  const reads = x.alone && old > 0 ? ` S1 answers reads for ${s(old)} after ${heir} has started, without the new writes.` : "";
+  const reads = x.alone && old > 0 ? ` <b class="ho-bad">S1 answers reads for ${s(old)} after ${heir} has started,</b> without the new writes.` : "";
   if (d > 0) return `<b class="ho-bad">For ${s(d)} both S1 and S3 accept writes,</b> and neither has the other’s.${reads}`;
   if (d < 0) return `<b>For ${s(-d)} no server accepts writes.</b>${reads}`;
   if (heir === "S2") return reads ? `<b class="ho-bad">S1 answers reads for ${s(old)} after S2 has started,</b> without the new writes.` : "<b>S1 stops as S2 starts.</b>";
-  return `<b>S1 stops as S3 starts,</b> because S2 and S3 hear of view 2 at the same time.${reads}`;
+  return `<b>${reads ? "S1 accepts no more writes when S3 starts" : "S1 stops as S3 starts"},</b> because S2 and S3 hear of view 2 at the same time.${reads}`;
 }
 
 export function rowsHtml(heir: Heir, x: Setting): string {
