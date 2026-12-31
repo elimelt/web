@@ -1,3 +1,4 @@
+import '../css/live.css';
 import '../css/components/chat.css';
 import {
   getEvents,

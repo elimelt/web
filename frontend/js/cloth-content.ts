@@ -22,6 +22,7 @@ const CLOTH_CONTENT_CONFIG = {
   RESIZE_THRESHOLD: 10,
   DRAG_THRESHOLD: 10,
   CAPTURE_SCALE: 3,
+  ROOM: 96,
 };
 
 class ClothPhysics {
@@ -192,11 +193,23 @@ class ClothRenderer {
     this.scale = window.devicePixelRatio || 2;
 
     this.scene = new THREE.Scene();
+    // The picture is larger than the text, so that the cloth can swing past
+    // its own edges without being cut, but never wider than the window.
+    const host = shadowRoot.host.getBoundingClientRect();
+    const room = Math.max(
+      0,
+      Math.min(
+        CLOTH_CONTENT_CONFIG.ROOM,
+        document.documentElement.clientWidth - host.left - physics.width,
+      ),
+    );
+    const halfWidth = physics.width / 2 + room;
+    const halfHeight = physics.height / 2 + room;
     this.camera = new THREE.OrthographicCamera(
-      -physics.width / 2,
-      physics.width / 2,
-      physics.height / 2,
-      -physics.height / 2,
+      -halfWidth,
+      halfWidth,
+      halfHeight,
+      -halfHeight,
       1,
       2000
     );
@@ -209,9 +222,11 @@ class ClothRenderer {
     });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(this.scale);
-    this.renderer.setSize(physics.width, physics.height);
+    this.renderer.setSize(halfWidth * 2, halfHeight * 2);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.domElement.style.pointerEvents = "auto";
+    this.renderer.domElement.style.display = "block";
+    this.renderer.domElement.style.margin = `-${room}px`;
+    this.renderer.domElement.style.pointerEvents = "none";
     shadowRoot.appendChild(this.renderer.domElement);
 
     this.texture = new THREE.CanvasTexture(texture);
@@ -440,6 +455,7 @@ class ClothContent extends HTMLElement {
       console.error("Cloth failed:", e);
       placeholder.remove();
       this._showHTML();
+      this.dispatchEvent(new Event("clothfail"));
     }
   }
 
@@ -482,6 +498,10 @@ class ClothContent extends HTMLElement {
       height: this.contentHeight,
       useCORS: true,
       logging: false,
+      // Copy the text alone. Reading the page's other canvases would leave
+      // them unusable for WebGL, the dice's among them.
+      ignoreElements: (element) =>
+        element.parentElement === document.body && element !== this.liveContent,
     });
     return canvas;
   }
@@ -596,8 +616,7 @@ class ClothContent extends HTMLElement {
 
   _setupResizeObserver() {
     if (this.resizeObserver) return;
-    const target =
-      document.querySelector(".main-content") || this.parentElement || this;
+    const target = this.parentElement || this;
     this.resizeObserver = new ResizeObserver(() => {
       const newW = this.getBoundingClientRect().width;
       if (
@@ -620,7 +639,7 @@ class ClothContent extends HTMLElement {
         }
       }
     });
-    this.themeObserver.observe(document.body, { attributes: true });
+    this.themeObserver.observe(document.documentElement, { attributes: true });
   }
 
   async _handleThemeChange() {

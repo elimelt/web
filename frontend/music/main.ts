@@ -1,1127 +1,568 @@
-import * as Tone from 'tone';
-import * as VexFlow from 'vexflow';
-import VoiceLeader from './voicing.js';
-import { Chord, getCommonProgressions, getNextChords, getRandomChords, getVariations, detect, analyzeChordChoice, NOTE_NAMES, TONE_NOTE_NAMES } from './chord-theory.js';
+import { Audio } from './audio.js';
+import { Chord, detect, FEELS, homeOf, type Key, keyName, type Mode, type Move, movesFrom, shadesOf, wrap } from './harmony.js';
+import { Piano } from './piano.js';
+import { type Bar, Player, type Sound } from './player.js';
+import { drawStaff } from './staff.js';
+import { Threads } from './threads.js';
+import { bassFor, voice } from './voicing.js';
 
-const midiToFreq = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
-const midiToNote = (midi: number) => `${TONE_NOTE_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
+const $ = <T extends Element>(id: string) => document.getElementById(id) as unknown as T;
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = text;
+  return element;
+};
 
-class VoiceController {
-  declare voiceLeader: VoiceLeader;
-  declare currentVoicing: number[];
-  declare numVoices: number;
+// ---- What the page remembers
 
-  constructor(numVoices = 5) {
-    this.voiceLeader = new VoiceLeader({ octaveRange: 2 });
-    this.currentVoicing = null;
-    this.numVoices = numVoices;
-  }
+const TRAIL = 'voiceLeadingSynth_chordHistory';
+const SETTINGS = 'voiceLeadingSynth_settings';
+const SHOWN = 8;
 
-  buildDefaultVoicing(chord: Chord) {
-    const pcs = chord.pitchClasses;
-    const voicing = [48 + pcs[0]];
-    let baseOctave = 60;
+interface Step { chord: Chord; key: Key }
+const C_MAJOR: Key = { tonic: 0, mode: 'major' };
 
-    for (let i = 1; i < this.numVoices; i++) {
-      const pc = i < pcs.length ? pcs[i] : pcs[(i - pcs.length) % (pcs.length - 1) + 1];
-      let note = baseOctave + pc;
-      if (voicing.length > 0 && note <= voicing[voicing.length - 1]) note += 12;
-      if (note > 84) note -= 12;
-      voicing.push(note);
-    }
+function recall<T>(name: string, otherwise: T): T {
+  try { return JSON.parse(localStorage.getItem(name)!) ?? otherwise; } catch { return otherwise; }
+}
+function keep(name: string, value: unknown) {
+  try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* Private windows may refuse. */ }
+}
 
-    return voicing.sort((a, b) => a - b);
-  }
-
-  getVoicing(chord: Chord) {
-    let pitchClasses = chord.pitchClasses.slice(0, this.numVoices);
-
-    while (pitchClasses.length < this.numVoices) {
-      const doubleIdx = (pitchClasses.length - chord.pitchClasses.length) % (chord.pitchClasses.length - 1) + 1;
-      pitchClasses.push(chord.pitchClasses[doubleIdx]);
-    }
-
-    if (!this.currentVoicing) {
-      this.currentVoicing = this.buildDefaultVoicing(chord);
-    } else {
-      this.currentVoicing = this.voiceLeader.findClosestVoicingGreedy(this.currentVoicing, pitchClasses);
-    }
-    return [...this.currentVoicing];
-  }
-
-  setCustomVoicing(midiNotes: number[]) {
-    this.currentVoicing = [...midiNotes].sort((a, b) => a - b);
-    this.numVoices = midiNotes.length;
-  }
-
-  reset() {
-    this.currentVoicing = null;
+const trail: Step[] = [];
+const savedTrail = recall<{ root: number; quality?: string; bass?: number; key?: Key }[]>(TRAIL, []);
+if (Array.isArray(savedTrail)) {
+  for (const { root, quality, bass, key } of savedTrail) {
+    if (Number.isInteger(root)) trail.push({ chord: new Chord(root, quality ?? '', bass ?? root), key: key ?? C_MAJOR });
   }
 }
 
-class AudioEngine {
-  declare synths: import("tone").Synth[];
-  declare numVoices: number;
-  declare glideTime: number;
-  declare playing: boolean;
-  declare bassSynth: import("tone").Synth;
-  declare bassEnabled: boolean;
-  declare currentBassNote: number;
-  declare currentNotes: number[];
-  declare touchSynths: import("tone").Synth[];
-  declare touchSynthPool: import("tone").Synth[];
-  declare activeTouches: Map<number, import("tone").Synth>;
+const player = new Player();
+const settings = { sound: 'keys' as Sound, motion: 45, color: 60, transpose: 0, key: '', bass: true, tune: true, ...recall(SETTINGS, {}) };
+const save = () => keep(SETTINGS, settings);
 
-  constructor(numVoices: number, glideTime = 0.15) {
-    this.synths = [];
-    this.numVoices = numVoices;
-    this.glideTime = glideTime;
-    this.playing = false;
-    this.bassSynth = null;
-    this.bassEnabled = false;
-    this.currentBassNote = null;
-    this.currentNotes = [];
-    this.touchSynths = [];
-    this.touchSynthPool = [];
-    this.activeTouches = new Map();
-  }
+// ---- The band
 
-  async init() {
-    await Tone.start();
+const audio = new Audio();
+const threads = new Threads($<HTMLCanvasElement>('threads'));
+audio.onSounding = (at, sounding) => threads.hear(at, sounding);
 
-    for (let i = 0; i < this.numVoices; i++) {
-      const synth = new Tone.Synth({
-        oscillator: { type: 'sine' },
-        envelope: { attack: 0.05, decay: 0.1, sustain: 1, release: 0.3 },
-        portamento: this.glideTime
-      }).toDestination();
-      synth.volume.value = -20;
-      this.synths.push(synth);
-    }
+type State = 'idle' | 'playing' | 'hand';
+let state: State = 'idle';
+let timer = 0;
+let shown: Bar | null = null;
+let showing: number[] = [];
+let ending = 0;
+let holding = 0;
+let moves: Move[] = [];
+let arrival = '';
 
-    this.bassSynth = new Tone.Synth({
-      oscillator: { type: 'triangle' },
-      envelope: { attack: 0.02, decay: 0.1, sustain: 0.8, release: 0.1 }
-    }).toDestination();
-    this.bassSynth.volume.value = -16;
-
-    await this.initTouchSynths();
-  }
-
-  async initTouchSynths() {
-    if (this.touchSynths.length > 0) return;
-    await Tone.start();
-
-    for (let i = 0; i < 16; i++) {
-      const synth = new Tone.Synth({
-        oscillator: { type: 'sine' },
-        envelope: { attack: 0.01, decay: 0.1, sustain: 0.8, release: 0.15 }
-      }).toDestination();
-      synth.volume.value = -18;
-      this.touchSynths.push(synth);
-      this.touchSynthPool.push(synth);
-    }
-  }
-
-  touchNoteOn(midi) {
-    if (this.activeTouches.has(midi)) return false;
-    if (this.touchSynthPool.length === 0) return false;
-
-    const synth = this.touchSynthPool.pop();
-    synth.triggerAttack(midiToNote(midi));
-    this.activeTouches.set(midi, synth);
+const problem = $<HTMLElement>('problem');
+async function begin() {
+  try {
+    await audio.start();
+    problem.hidden = true;
     return true;
+  } catch {
+    problem.textContent = 'This browser could not start the sound. A newer version of it should.';
+    problem.hidden = false;
+    return false;
   }
+}
 
-  touchNoteOff(midi) {
-    const synth = this.activeTouches.get(midi);
-    if (!synth) return false;
+/** Puts a bar on the clock, and on the page when it is heard. */
+function perform(bar: Bar) {
+  audio.play(bar.events);
+  ending = bar.at + bar.seconds;
+  const wait = Math.max(0, (bar.at + audio.delay - audio.now) * 1000);
+  showing = [...showing.slice(-3), window.setTimeout(() => show(bar), wait)];
+}
 
-    synth.triggerRelease();
-    this.activeTouches.delete(midi);
-    this.touchSynthPool.push(synth);
-    return true;
+/** Drops what was going to happen after `at`. */
+function cut(at: number) {
+  audio.tell({ forget: at });
+  showing.forEach(clearTimeout);
+  showing = [];
+}
+
+/** Keeps the next bar ready. Bars are laid down whole, so a busy page cannot make them stumble. */
+function follow() {
+  clearTimeout(timer);
+  if (state === 'idle') return;
+  const ahead = document.hidden ? 2.5 : 0.5;
+  if (audio.now > ending - ahead) {
+    if (state === 'playing') perform(player.bar(player.advance(), Math.max(ending, audio.now + 0.02)));
+    else if (holding) perform(player.bar(player.chord!, Math.max(ending, audio.now + 0.02), { by: 'hand' }));
+    else {
+      audio.play(player.rest(ending, 1.1));
+      setState('idle');
+      return;
+    }
   }
+  timer = window.setTimeout(follow, 40);
+}
 
-  isTouchNotePlaying(midi) {
-    return this.activeTouches.has(midi);
+const startButton = $<HTMLButtonElement>('start-btn');
+function setState(next: State) {
+  state = next;
+  const playing = state === 'playing';
+  startButton.textContent = playing ? 'Stop' : 'Play';
+  startButton.classList.toggle('playing', playing);
+  // A screen reader names the chords someone picks, and does not talk over a whole piece.
+  nameEl.setAttribute('aria-live', playing ? 'off' : 'polite');
+  document.querySelector('.synth')!.classList.toggle('sounding', state !== 'idle');
+}
+
+async function toggle() {
+  if (state === 'playing') {
+    const at = audio.now + 0.01;
+    cut(at);
+    audio.play(player.rest(at, 0.9));
+    setState('idle');
+    renderNext();
+    return;
   }
+  setState('playing');
+  if (!(await begin())) { setState('idle'); return; }
+  // Stop may have been pressed while the sound was loading.
+  if ((state as State) !== 'playing') return;
+  cut(audio.now);
+  perform(player.bar(player.advance(), audio.now + 0.06));
+  follow();
+}
 
-  canPlayTouchNote() {
-    return this.touchSynthPool.length > 0;
+/** Someone picked a chord: it sounds now, and the piece goes on from it. */
+async function go(chord: Chord, key = player.key) {
+  const started = begin();
+  player.key = key;
+  player.steer(chord);
+  if (state === 'idle') setState('hand');
+  if (!(await started)) { setState('idle'); return; }
+  const at = audio.now + 0.012;
+  cut(at);
+  perform(player.bar(chord, at, { by: 'hand' }));
+  follow();
+}
+
+// ---- What the page shows
+
+const nameEl = $<HTMLElement>('chord-name');
+const wordsEl = $<HTMLElement>('chord-words');
+const nextEl = $<HTMLElement>('next');
+const shadesEl = $<HTMLElement>('shades');
+const trailEl = $<HTMLElement>('trail');
+const staffEl = $<SVGSVGElement>('staff');
+const named = (chord: Chord, key = player.key) => chord.name(settings.transpose, key);
+
+/** The voices' way from one chord to the next, small enough for a button. */
+function glyph(from: number[], to: number[]) {
+  const all = [...from, ...to];
+  const low = Math.min(...all);
+  const scale = 26 / Math.max(14, Math.max(...all) - low);
+  const y = (midi: number) => (29 - (midi - low) * scale).toFixed(1);
+  const lines = to.map((midi, i) => `<path${midi === from[i] ? '' : ' class="moves"'} d="M1 ${y(from[i])}H12C24 ${y(from[i])} 22 ${y(midi)} 34 ${y(midi)}H45"/>`);
+  return `<svg viewBox="0 0 46 32" aria-hidden="true">${lines.join('')}</svg>`;
+}
+
+function show(bar: Bar) {
+  if (!shown?.chord.same(bar.chord)) arrival = moves.find((move) => move.chord.same(bar.chord))?.words ?? '';
+  shown = bar;
+  player.key = bar.key;
+  threads.mark(bar.at, named(bar.chord, bar.key), [bar.bass, ...bar.notes].map((pitch) => ({ pitch, name: bar.chord.spellNote(wrap(pitch), settings.transpose, bar.key) })));
+  if (!player.loop) {
+    const last = trail[trail.length - 1];
+    if (!last?.chord.same(bar.chord)) {
+      trail.push({ chord: bar.chord, key: bar.key });
+      if (trail.length > 200) trail.shift();
+      keep(TRAIL, trail.map(({ chord, key }) => ({ root: chord.root, quality: chord.type, bass: chord.bass, key })));
+    }
   }
+  render();
+}
 
-  glideTo(midiNotes, rootPitchClass = null) {
-    midiNotes.forEach((midi, i) => {
-      if (i < this.synths.length) {
-        const noteName = midiToNote(midi);
-        if (this.playing) {
-          this.synths[i].setNote(noteName);
-        } else {
-          this.synths[i].triggerAttack(noteName);
-        }
-      }
+/** Everything that follows from the chord that sounds. */
+function render() {
+  const chord = shown?.chord ?? null;
+  const notes = shown ? shown.notes : [];
+  // Before anything sounds, the chord it would start from.
+  nameEl.textContent = named(chord ?? homeOf(player.key, player.color));
+  nameEl.classList.toggle('waiting', !chord);
+  wordsEl.textContent = [chord ? arrival : 'starts here', `in ${keyName(player.key, settings.transpose)}`].filter(Boolean).join(', ');
+  piano.show('active', notes);
+  showFits();
+  drawStaff(staffEl, chord, shown ? [shown.bass, ...notes] : [], settings.transpose, player.key);
+  renderNext();
+  renderTrail();
+}
+
+function renderNext() {
+  const chord = shown?.chord ?? player.chord ?? homeOf(player.key, player.color);
+  moves = movesFrom(chord, player.key, player.color);
+  if (state === 'playing' && !player.plan.length && !player.loop) player.think();
+  const coming = state === 'playing' && !player.loop ? player.plan[0]?.chord : null;
+  const from = shown?.notes.length === 5 ? shown.notes : voice(chord);
+  const focused = document.activeElement?.closest<HTMLElement>('.move')?.dataset.at;
+
+  nextEl.replaceChildren(...FEELS.map((feel) => {
+    const group = make('div', `feel ${feel}`);
+    group.append(make('h2', '', { settle: 'Settle', drift: 'Drift', reach: 'Reach' }[feel]));
+    moves.forEach((move, i) => {
+      if (move.feel !== feel) return;
+      const button = make('button', 'move');
+      button.type = 'button';
+      button.dataset.at = String(i);
+      button.title = `${move.numeral} in ${keyName(player.key, settings.transpose)}`;
+      if (coming?.same(move.chord)) button.classList.add('coming');
+      const label = make('span', 'name', named(move.chord));
+      const words = make('span', 'words', move.words);
+      const key = make('kbd', '', String(i + 1));
+      key.setAttribute('aria-hidden', 'true');
+      button.append(label, words, key);
+      button.insertAdjacentHTML('beforeend', glyph(from, voice(move.chord, { from, bass: bassFor(move.chord, shown?.bass) })));
+      group.append(button);
     });
+    return group;
+  }));
+  if (focused) nextEl.querySelector<HTMLElement>(`[data-at="${focused}"]`)?.focus();
 
-    for (let i = midiNotes.length; i < this.synths.length; i++) {
-      if (this.currentNotes[i]) this.synths[i].triggerRelease();
-    }
-
-    this.currentNotes = midiNotes.slice();
-
-    if (this.bassEnabled && rootPitchClass !== null) {
-      const bassNote = 36 + rootPitchClass;
-      const bassNoteName = midiToNote(bassNote);
-      if (this.currentBassNote !== null) {
-        this.bassSynth.setNote(bassNoteName);
-      } else {
-        this.bassSynth.triggerAttack(bassNoteName);
-      }
-      this.currentBassNote = bassNote;
-    } else if (this.currentBassNote !== null) {
-      this.bassSynth.triggerRelease();
-      this.currentBassNote = null;
-    }
-
-    this.playing = true;
-  }
-
-  setBassEnabled(enabled) {
-    this.bassEnabled = enabled;
-    if (!enabled && this.currentBassNote !== null) {
-      this.bassSynth.triggerRelease();
-      this.currentBassNote = null;
-    }
-  }
-
-  setVoiceCount(count) {
-    while (this.synths.length < count) {
-      const synth = new Tone.Synth({
-        oscillator: { type: 'sine' },
-        envelope: { attack: 0.05, decay: 0.1, sustain: 1, release: 0.3 },
-        portamento: this.glideTime
-      }).toDestination();
-      synth.volume.value = -20;
-      this.synths.push(synth);
-    }
-    this.numVoices = count;
-  }
-
-  stop() {
-    this.synths.forEach(s => s.triggerRelease());
-    if (this.bassSynth && this.currentBassNote !== null) this.bassSynth.triggerRelease();
-    this.currentNotes = [];
-    this.currentBassNote = null;
-    this.playing = false;
-  }
-
-  setChordVolume(percent) {
-    const db = percent === 0 ? -Infinity : (percent / 100) * 55 - 60;
-    this.synths.forEach(synth => synth.volume.value = db);
-  }
-
-  setBassVolume(percent) {
-    const db = percent === 0 ? -Infinity : (percent / 100) * 55 - 60;
-    if (this.bassSynth) this.bassSynth.volume.value = db;
-  }
-
-  setTouchVolume(percent) {
-    const db = percent === 0 ? -Infinity : (percent / 100) * 55 - 60;
-    this.touchSynths.forEach(synth => synth.volume.value = db);
-  }
+  shadesEl.replaceChildren(make('span', 'label', 'Same root'), ...shadesOf(chord).map((shade) => {
+    const button = make('button', 'shade', named(shade));
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(shade.same(chord)));
+    button.addEventListener('click', () => void go(shade));
+    return button;
+  }));
 }
 
-function createPiano(container, startMidi = 48, endMidi = 84) {
-  container.innerHTML = '';
-
-  for (let midi = startMidi; midi <= endMidi; midi++) {
-    const pc = midi % 12;
-    if (![1, 3, 6, 8, 10].includes(pc)) {
-      const key = document.createElement('div');
-      key.className = 'white-key';
-      key.dataset.midi = String(midi);
-      container.appendChild(key);
-    }
-  }
-
-  const whiteKeys = [...container.querySelectorAll('.white-key')];
-  let whiteIndex = 0;
-
-  for (let midi = startMidi; midi <= endMidi; midi++) {
-    const pc = midi % 12;
-    if ([1, 3, 6, 8, 10].includes(pc)) {
-      const key = document.createElement('div');
-      key.className = 'black-key';
-      key.dataset.midi = String(midi);
-      const whiteKey = whiteKeys[whiteIndex - 1];
-      key.style.left = `${whiteKey.offsetLeft + whiteKey.offsetWidth - 9}px`;
-      container.appendChild(key);
-    } else {
-      whiteIndex++;
-    }
-  }
+function renderTrail() {
+  const steps = trail.slice(-SHOWN);
+  trailEl.replaceChildren(...steps.map(({ chord, key }) => {
+    const button = make('button', 'step', chord.name(settings.transpose, key));
+    button.type = 'button';
+    if (shown?.chord.same(chord)) button.classList.add('now');
+    button.addEventListener('click', () => void go(chord, key));
+    return button;
+  }));
+  if (!steps.length) trailEl.append(make('p', '', 'Nothing yet.'));
+  loopButton.disabled = steps.length < 2;
+  loopButton.setAttribute('aria-pressed', String(!!player.loop));
+  loopButton.textContent = player.loop ? 'Looping these' : 'Loop these';
+  clearButton.disabled = !steps.length;
 }
 
-function highlightKeys(container, midiNotes) {
-  container.querySelectorAll('.active').forEach(k => k.classList.remove('active'));
-  midiNotes.forEach(midi => {
-    const key = container.querySelector(`[data-midi="${midi}"]`);
-    if (key) key.classList.add('active');
+// A press on a chord sounds at once; holding it holds the chord.
+// A mouse or pen plays on the way down. Touch waits for the tap, which may be a scroll until then.
+let pressed: number | null = null;
+let already = false;
+nextEl.addEventListener('pointerdown', (event) => {
+  const button = (event.target as Element).closest<HTMLElement>('.move');
+  if (!button || event.button || event.pointerType === 'touch') return;
+  pressed = event.pointerId;
+  already = true;
+  holding++;
+  void go(moves[Number(button.dataset.at)].chord);
+});
+for (const type of ['pointerup', 'pointercancel'] as const) {
+  addEventListener(type, (event) => {
+    if (event.pointerId !== pressed) return;
+    pressed = null;
+    holding = 0;
+    // The click that belongs to this press comes first.
+    setTimeout(() => { already = false; });
   });
 }
+nextEl.addEventListener('click', (event) => {
+  if (already) return;
+  const button = (event.target as Element).closest<HTMLElement>('.move');
+  if (button) void go(moves[Number(button.dataset.at)].chord);
+});
+startButton.addEventListener('click', () => void toggle());
 
-const NUM_VOICES = 5;
-const controller = new VoiceController(NUM_VOICES);
-let audio = null;
-let touchAudio = null;
-let currentKey = 0;
-let currentChord = null;
-let transposeAmount = 0;
-let chordHistory = [];
-let fullHistory = [];
-const MAX_VISIBLE_HISTORY = 4;
-const STORAGE_KEY = 'voiceLeadingSynth_chordHistory';
-let isDragging = false;
-let dragStartVoicing = null;
-let dragStartChord = null;
-let dragNoteIndex = -1;
-let lastDragMidi = -1;
-
-function loadHistory() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      fullHistory = parsed.map(item => new Chord(item.root, item.quality));
-    }
-  } catch (e) {
-    fullHistory = [];
-  }
-}
-
-function saveHistory() {
-  try {
-    const toSave = fullHistory.map(chord => ({ root: chord.root, quality: chord.quality }));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
-  } catch (e) { }
-}
-
-async function ensureTouchAudio() {
-  if (touchAudio) return touchAudio;
-  if (audio) {
-    await audio.initTouchSynths();
-    return audio;
-  }
-  touchAudio = new AudioEngine(0, 0);
-  await touchAudio.initTouchSynths();
-  touchAudio.setTouchVolume(parseInt(volPianoSlider.value));
-  return touchAudio;
-}
-
-const pianoEl = (document.getElementById('piano') as HTMLDivElement);
-const chordDisplayContainerEl = (document.getElementById('chord-display-container') as HTMLDivElement);
-const chordDisplayEl = document.getElementById('chord-display');
-const chordHistoryEl = (document.getElementById('chord-history') as HTMLDivElement);
-const chordNameEl = (document.getElementById('chord-name') as HTMLDivElement);
-const sheetMusicEl = (document.getElementById('sheet-music') as HTMLDivElement);
-const chordButtonsEl = (document.getElementById('chord-buttons') as HTMLDivElement);
-const startBtn = (document.getElementById('start-btn') as HTMLButtonElement);
-const bassToggle = (document.getElementById('bass-toggle') as HTMLButtonElement);
-const volChordSlider = (document.getElementById('vol-chord') as HTMLInputElement);
-const volBassSlider = (document.getElementById('vol-bass') as HTMLInputElement);
-const volPianoSlider = (document.getElementById('vol-piano') as HTMLInputElement);
-const octaveUpBtn = (document.getElementById('octave-up') as HTMLButtonElement);
-const octaveDownBtn = (document.getElementById('octave-down') as HTMLButtonElement);
-const inversionUpBtn = (document.getElementById('inversion-up') as HTMLButtonElement);
-const inversionDownBtn = (document.getElementById('inversion-down') as HTMLButtonElement);
-const keyboardLeftBtn = (document.getElementById('keyboard-left') as HTMLButtonElement);
-const keyboardRightBtn = (document.getElementById('keyboard-right') as HTMLButtonElement);
-const historyModal = (document.getElementById('history-modal') as HTMLDivElement);
-const historyModalList = (document.getElementById('history-modal-list') as HTMLDivElement);
-const historyModalClose = (document.getElementById('history-modal-close') as HTMLButtonElement);
-const transposeSelect = (document.getElementById('transpose-select') as HTMLSelectElement);
-
-function getTransposedSymbol(chord) {
-  if (!chord) return '—';
-  const transposedRoot = (chord.root + transposeAmount) % 12;
-  return NOTE_NAMES[transposedRoot] + chord.typeData.symbol;
-}
-
-function getPianoKeys() {
-  return window.innerWidth < 600 ? 2 * 12 + 1 : 4 * 12 + 1;
-}
-
-let pianoKeys = getPianoKeys();
-let pianoStartMidi = 48;
-const PIANO_MIN_START = 24;
-const PIANO_MAX_START = 84;
-
-loadHistory();
-
-function updateKeyboardButtons() {
-  keyboardLeftBtn.disabled = pianoStartMidi <= PIANO_MIN_START;
-  keyboardRightBtn.disabled = pianoStartMidi + pianoKeys - 1 >= 108;
-}
-
-function rebuildPiano() {
-  pianoKeys = getPianoKeys();
-  createPiano(pianoEl, pianoStartMidi, pianoStartMidi + pianoKeys - 1);
-  if (controller.currentVoicing && controller.currentVoicing.length > 0) {
-    highlightKeys(pianoEl, controller.currentVoicing);
-  }
-  updateKeyboardButtons();
-}
-
-rebuildPiano();
-
-let resizeTimeout;
-window.addEventListener('resize', () => {
-  clearTimeout(resizeTimeout);
-  resizeTimeout = setTimeout(() => {
-    const newKeys = getPianoKeys();
-    if (newKeys !== pianoKeys) rebuildPiano();
-  }, 150);
+const loopButton = $<HTMLButtonElement>('loop');
+loopButton.addEventListener('click', () => {
+  player.loop = player.loop ? null : trail.slice(-SHOWN);
+  if (player.loop) player.steer(shown?.chord ?? player.loop[player.loop.length - 1].chord);
+  else player.rethink();
+  renderNext();
+  renderTrail();
+  if (player.loop && state !== 'playing') void toggle();
+});
+const clearButton = $<HTMLButtonElement>('clear');
+clearButton.addEventListener('click', () => {
+  if (state === 'playing') void toggle();
+  player.loop = null;
+  player.reset();
+  player.key = chosenKey() ?? C_MAJOR;
+  trail.length = 0;
+  keep(TRAIL, []);
+  shown = null;
+  render();
 });
 
-const NOTE_LETTERS = ['c', 'c', 'd', 'd', 'e', 'f', 'f', 'g', 'g', 'a', 'a', 'b'];
-const NOTE_ACCIDENTALS = ['', '#', '', '#', '', '', '#', '', '#', '', '#', ''];
+// ---- The piano, and hands on it
 
-function midiToVexKey(midi) {
-  const pitchClass = midi % 12;
-  const octave = Math.floor(midi / 12) - 1;
-  return { key: `${NOTE_LETTERS[pitchClass]}/${octave}`, accidental: NOTE_ACCIDENTALS[pitchClass] };
-}
+const TOUCH = 1e6;
+const pressedKeys = new Map<number, number>();
+const played = new Set<number>();
 
-function renderSheetMusic(midiNotes: number[], playingNotes = []) {
-  sheetMusicEl.innerHTML = '';
-
-  const chordSet = new Set(midiNotes || []);
-  const playingSet = new Set(playingNotes || []);
-  const allNotesSet = new Set([...chordSet, ...playingSet]);
-
-  if (allNotesSet.size === 0) return;
-
-  try {
-    const VF = VexFlow;
-    const renderer = new VF.Renderer(sheetMusicEl, VF.Renderer.Backends.SVG);
-    renderer.resize(200, 140);
-    const context = renderer.getContext();
-    context.scale(0.8, 0.8);
-
-    let allNotes = [...allNotesSet];
-
-    if (bassToggle.classList.contains('active') && currentChord) {
-      const bassRootMidi = 36 + currentChord.root;
-      if (!allNotes.includes(bassRootMidi)) allNotes.push(bassRootMidi);
-    }
-
-    const sorted = allNotes.sort((a, b) => a - b);
-    const bassNotes = sorted.filter(m => m < 60);
-    const trebleNotes = sorted.filter(m => m >= 60);
-
-    const trebleStave = new VF.Stave(0, 0, 220);
-    trebleStave.addClef('treble');
-    trebleStave.setContext(context).draw();
-
-    const bassStave = new VF.Stave(0, 70, 220);
-    bassStave.addClef('bass');
-    bassStave.setContext(context).draw();
-
-    function drawNotes(notes, clef, stave) {
-      if (notes.length === 0) return;
-
-      const keys = notes.map(m => midiToVexKey(m));
-      const staveNote = new VF.StaveNote({
-        clef: clef,
-        keys: keys.map(k => k.key),
-        duration: 'w'
-      });
-
-      keys.forEach((k, i) => {
-        if (k.accidental) staveNote.addModifier(new VF.Accidental(k.accidental), i);
-        const midi = notes[i];
-        if (playingSet.has(midi) && !chordSet.has(midi)) {
-          staveNote.setKeyStyle(i, { fillStyle: '#2196F3', strokeStyle: '#2196F3' });
-        }
-      });
-
-      const voice = new VF.Voice({ num_beats: 4, beat_value: 4 }).setStrict(false);
-      voice.addTickables([staveNote]);
-      new VF.Formatter().joinVoices([voice]).format([voice], 100);
-      voice.draw(context, stave);
-    }
-
-    drawNotes(trebleNotes, 'treble', trebleStave);
-    drawNotes(bassNotes, 'bass', bassStave);
-  } catch (e) { }
-}
-
-function updateSheetMusic() {
-  const voicing = controller.currentVoicing || [];
-  const playing = [...pressedKeys];
-  renderSheetMusic(voicing, playing);
-
-  const allNotes = [...new Set([...voicing, ...playing])];
-  if (allNotes.length > 0) {
-    updateChordSymbol(allNotes);
-  }
-}
-
-function updateChordSymbol(midiNotes: number[], rebuildUI = true) {
-  if (!midiNotes || midiNotes.length === 0) {
-    chordNameEl.textContent = '—';
-    return null;
-  }
-
-  const pitchClasses = midiNotes.map(m => m % 12);
-  const detectedChord = detect(pitchClasses);
-
-  if (detectedChord) {
-    chordNameEl.textContent = getTransposedSymbol(detectedChord);
-    if (rebuildUI && (!currentChord || detectedChord.symbol !== currentChord.symbol)) {
-      currentChord = detectedChord;
-      buildChordUI();
-    }
-    return detectedChord;
-  } else {
-    const noteNames = [...new Set(pitchClasses)].sort((a, b) => a - b).map(pc => NOTE_NAMES[(pc + transposeAmount) % 12]);
-    chordNameEl.textContent = noteNames.join(' ');
-    return null;
-  }
-}
-
-bassToggle.addEventListener('click', () => {
-  bassToggle.classList.toggle('active');
-  const isEnabled = bassToggle.classList.contains('active');
-  if (audio) {
-    audio.setBassEnabled(isEnabled);
-    if (isEnabled && currentChord) {
-      audio.glideTo(controller.currentVoicing || [], currentChord.root);
-    }
-  }
-  if (controller.currentVoicing && controller.currentVoicing.length > 0) {
-    renderSheetMusic(controller.currentVoicing);
-  }
-});
-
-transposeSelect.addEventListener('change', () => {
-  transposeAmount = parseInt(transposeSelect.value);
-  if (currentChord) chordNameEl.textContent = getTransposedSymbol(currentChord);
-  renderHistory();
-  buildChordUI();
-});
-
-volChordSlider.addEventListener('input', () => { if (audio) audio.setChordVolume(parseInt(volChordSlider.value)); });
-volBassSlider.addEventListener('input', () => { if (audio) audio.setBassVolume(parseInt(volBassSlider.value)); });
-volPianoSlider.addEventListener('input', () => { if (audio) audio.setTouchVolume(parseInt(volPianoSlider.value)); });
-
-function transposeVoicing(semitones) {
-  if (!audio || !controller.currentVoicing || controller.currentVoicing.length === 0) return;
-
-  const newVoicing = controller.currentVoicing.map(midi => midi + semitones);
-  if (newVoicing.some(m => m < 36 || m > 96)) return;
-
-  controller.currentVoicing = newVoicing;
-  const detectedChord = updateChordSymbol(newVoicing);
-  if (detectedChord) currentChord = detectedChord;
-  audio.glideTo(newVoicing, currentChord?.root ?? null);
-  renderSheetMusic(newVoicing);
-  highlightKeys(pianoEl, newVoicing);
-}
-
-octaveUpBtn.addEventListener('click', () => transposeVoicing(12));
-octaveDownBtn.addEventListener('click', () => transposeVoicing(-12));
-
-function shiftInversion(direction) {
-  if (!audio || !controller.currentVoicing || controller.currentVoicing.length === 0 || !currentChord) return;
-
-  const chordTones = currentChord.pitchClasses;
-  const newVoicing = controller.currentVoicing.map(midi => {
-    const pc = midi % 12;
-    const octave = Math.floor(midi / 12);
-    const currentIdx = chordTones.indexOf(pc);
-    if (currentIdx === -1) return midi + direction;
-
-    const nextIdx = (currentIdx + direction + chordTones.length) % chordTones.length;
-    const nextPc = chordTones[nextIdx];
-    let newMidi = octave * 12 + nextPc;
-
-    if (direction > 0 && nextPc <= pc) newMidi += 12;
-    if (direction < 0 && nextPc >= pc) newMidi -= 12;
-
-    return newMidi;
-  });
-
-  if (newVoicing.some(m => m < 36 || m > 96)) return;
-
-  controller.currentVoicing = newVoicing;
-  const detectedChord = updateChordSymbol(newVoicing);
-  if (detectedChord) currentChord = detectedChord;
-  audio.glideTo(newVoicing, currentChord?.root ?? null);
-  renderSheetMusic(newVoicing);
-  highlightKeys(pianoEl, newVoicing);
-}
-
-inversionUpBtn.addEventListener('click', () => shiftInversion(1));
-inversionDownBtn.addEventListener('click', () => shiftInversion(-1));
-
-keyboardLeftBtn.addEventListener('click', () => {
-  if (pianoStartMidi > PIANO_MIN_START) { pianoStartMidi -= 12; rebuildPiano(); }
-});
-keyboardRightBtn.addEventListener('click', () => {
-  if (pianoStartMidi < PIANO_MAX_START) { pianoStartMidi += 12; rebuildPiano(); }
-});
-
-const pressedKeys = new Set<number>();
-
-function getTouchEngine() {
-  if (audio && audio.touchSynths.length > 0) return audio;
-  if (touchAudio && touchAudio.touchSynths.length > 0) return touchAudio;
-  return null;
-}
-
-async function handleKeyDown(midi, keyEl) {
+function noteOn(midi: number, velocity: number) {
+  void begin();
   if (pressedKeys.has(midi)) return;
-
-  const engine = getTouchEngine() || await ensureTouchAudio();
-  if (!engine) return;
-
-  if (engine.touchNoteOn(midi)) {
-    pressedKeys.add(midi);
-    keyEl.classList.add('playing');
-    updateSheetMusic();
-  }
+  const id = TOUCH + 1000 * (performance.now() | 0) + midi;
+  pressedKeys.set(midi, id);
+  audio.play([{ at: 0, do: 'on', id, voice: player.touch, midi, velocity, pan: Math.max(-0.5, Math.min(0.5, (midi - 66) / 40)) }]);
+  played.add(midi);
+  piano.show('playing', played);
+  handChord();
 }
-
-function handleKeyUp(midi, keyEl) {
-  if (!pressedKeys.has(midi)) return;
-
-  const engine = getTouchEngine();
-  if (engine) engine.touchNoteOff(midi);
+function noteOff(midi: number) {
+  const id = pressedKeys.get(midi);
+  if (id === undefined) return;
   pressedKeys.delete(midi);
-  keyEl.classList.remove('playing');
-  updateSheetMusic();
+  // Released notes ring on a little, as with a half-held pedal.
+  audio.play([{ at: 0, do: 'off', id, seconds: 0.32 }]);
+  played.delete(midi);
+  piano.show('playing', played);
 }
 
-function getKeyAndMidi(e) {
-  const key = (e.target as Element).closest<HTMLElement>('[data-midi]');
-  if (!key) return null;
-  return { key, midi: parseInt(key.dataset.midi) };
+/** Three or more notes held by hand make a chord, and the page goes on from it. */
+function handChord() {
+  if (state === 'playing' || played.size < 3) return;
+  const notes = [...played].sort((a, b) => a - b);
+  const chord = detect(notes);
+  if (!chord || shown?.chord.same(chord)) return;
+  const from = voice(chord, { from: player.notes });
+  player.adopt(chord, from);
+  show({ chord, key: player.key, notes: from, bass: bassFor(chord), at: audio.now, seconds: 0, events: [] });
+  drawStaff(staffEl, chord, notes, settings.transpose, player.key);
+  piano.show('active', []);
 }
 
-pianoEl.addEventListener('mousedown', async (e) => {
-  const data = getKeyAndMidi(e);
-  if (data) await handleKeyDown(data.midi, data.key);
+const fitting = () => (shown?.chord ?? homeOf(player.key, player.color)).scale;
+const piano = new Piano($<HTMLElement>('piano'), {
+  down: noteOn,
+  up: noteOff,
+  fits: (midi) => fitting().includes(wrap(midi)),
+  holds: (midi) => state !== 'idle' && !!shown?.notes.includes(midi),
+  drag(from, to) {
+    const index = player.notes.indexOf(from);
+    if (index < 0 || player.notes.includes(to)) return false;
+    audio.play(player.move(index, to, 0));
+    moved();
+    return true;
+  },
+  dropped() { if (state === 'playing') player.rethink(); },
 });
-
-pianoEl.addEventListener('mouseup', (e) => {
-  const data = getKeyAndMidi(e);
-  if (data) handleKeyUp(data.midi, data.key);
-});
-
-document.addEventListener('mouseup', () => {
-  pressedKeys.forEach(midi => {
-    const keyEl = pianoEl.querySelector<HTMLElement>(`[data-midi="${midi}"]`);
-    if (keyEl) handleKeyUp(midi, keyEl);
-  });
-});
-
-pianoEl.addEventListener('mouseleave', () => {
-  pressedKeys.forEach(midi => {
-    const keyEl = pianoEl.querySelector<HTMLElement>(`[data-midi="${midi}"]`);
-    if (keyEl) handleKeyUp(midi, keyEl);
-  });
-});
-
-pianoEl.addEventListener('mouseover', async (e) => {
-  if (e.buttons !== 1) return;
-  const data = getKeyAndMidi(e);
-  if (data) await handleKeyDown(data.midi, data.key);
-});
-
-pianoEl.addEventListener('mouseout', (e) => {
-  if (e.buttons !== 1) return;
-  const data = getKeyAndMidi(e);
-  if (data) handleKeyUp(data.midi, data.key);
-});
-
-pianoEl.addEventListener('touchstart', async (e) => {
-  e.preventDefault();
-  for (const touch of e.changedTouches) {
-    const el = document.elementFromPoint(touch.clientX, touch.clientY);
-    const key = el?.closest<HTMLElement>('[data-midi]');
-    if (key) await handleKeyDown(parseInt(key.dataset.midi), key);
-  }
-}, { passive: false });
-
-pianoEl.addEventListener('touchend', (e) => {
-  e.preventDefault();
-  for (const touch of e.changedTouches) {
-    const el = document.elementFromPoint(touch.clientX, touch.clientY);
-    const key = el?.closest<HTMLElement>('[data-midi]');
-    if (key) handleKeyUp(parseInt(key.dataset.midi), key);
-  }
-}, { passive: false });
-
-pianoEl.addEventListener('touchcancel', () => {
-  pressedKeys.forEach(midi => {
-    const keyEl = pianoEl.querySelector<HTMLElement>(`[data-midi="${midi}"]`);
-    if (keyEl) handleKeyUp(midi, keyEl);
-  });
-}, { passive: false });
-
-const touchMidiMap = new Map();
-
-pianoEl.addEventListener('touchmove', async (e) => {
-  if (isDragging) return;
-  e.preventDefault();
-
-  const currentTouchMidis = new Set();
-
-  for (const touch of e.touches) {
-    const el = document.elementFromPoint(touch.clientX, touch.clientY);
-    const key = el?.closest<HTMLElement>('[data-midi]');
-    if (key) {
-      const midi = parseInt(key.dataset.midi);
-      currentTouchMidis.add(midi);
-
-      const prevMidi = touchMidiMap.get(touch.identifier);
-      if (prevMidi !== midi) {
-        if (prevMidi !== undefined) {
-          const prevKey = pianoEl.querySelector<HTMLElement>(`[data-midi="${prevMidi}"]`);
-          if (prevKey) handleKeyUp(prevMidi, prevKey);
-        }
-        await handleKeyDown(midi, key);
-        touchMidiMap.set(touch.identifier, midi);
-      }
-    }
-  }
-}, { passive: false });
-
-pianoEl.addEventListener('touchstart', (e) => {
-  for (const touch of e.changedTouches) {
-    const el = document.elementFromPoint(touch.clientX, touch.clientY);
-    const key = el?.closest<HTMLElement>('[data-midi]');
-    if (key) touchMidiMap.set(touch.identifier, parseInt(key.dataset.midi));
-  }
-}, { passive: true, capture: true });
-
-pianoEl.addEventListener('touchend', (e) => {
-  for (const touch of e.changedTouches) {
-    touchMidiMap.delete(touch.identifier);
-  }
-}, { passive: true, capture: true });
-
-function startNoteDrag(midi) {
-  if (!audio || !controller.currentVoicing || controller.currentVoicing.length === 0) return false;
-
-  const noteIndex = controller.currentVoicing.indexOf(midi);
-  if (noteIndex === -1) return false;
-
-  isDragging = true;
-  dragStartVoicing = [...controller.currentVoicing];
-  dragStartChord = currentChord;
-  dragNoteIndex = noteIndex;
-  lastDragMidi = midi;
-  document.body.style.cursor = 'ew-resize';
-  return true;
-}
-
-function updateNoteDrag(newMidi) {
-  if (!isDragging || dragNoteIndex === -1) return;
-  if (newMidi === lastDragMidi) return;
-  if (newMidi < 36 || newMidi > 96) return;
-  if (controller.currentVoicing.includes(newMidi) && newMidi !== lastDragMidi) return;
-
-  lastDragMidi = newMidi;
-
-  const newVoicing = [...controller.currentVoicing];
-  newVoicing[dragNoteIndex] = newMidi;
-  newVoicing.sort((a, b) => a - b);
-  dragNoteIndex = newVoicing.indexOf(newMidi);
-
-  controller.currentVoicing = newVoicing;
-
-  const detectedChord = updateChordSymbol(newVoicing);
-  if (detectedChord) currentChord = detectedChord;
-
-  audio.glideTo(newVoicing, currentChord?.root ?? null);
-  renderSheetMusic(newVoicing);
-  highlightKeys(pianoEl, newVoicing);
-}
-
-function endNoteDrag() {
-  if (!isDragging) return;
-
-  const changed = !dragStartVoicing.every(m => controller.currentVoicing.includes(m)) ||
-    !controller.currentVoicing.every(m => dragStartVoicing.includes(m));
-
-  if (changed && dragStartChord) addToHistory(dragStartChord);
-
-  isDragging = false;
-  dragStartVoicing = null;
-  dragStartChord = null;
-  dragNoteIndex = -1;
-  lastDragMidi = -1;
-  document.body.style.cursor = '';
-}
-
-function isInCurrentVoicing(midi) {
-  return controller.currentVoicing && controller.currentVoicing.includes(midi);
-}
-
-function getMidiFromPoint(x, y) {
-  const el = document.elementFromPoint(x, y);
-  const key = el?.closest<HTMLElement>('[data-midi]');
-  return key ? parseInt(key.dataset.midi) : null;
-}
-
-pianoEl.addEventListener('mousedown', (e) => {
-  const key = (e.target as Element).closest<HTMLElement>('[data-midi]');
-  if (!key) return;
-
-  const midi = parseInt(key.dataset.midi);
-  if (isInCurrentVoicing(midi) && audio && startNoteDrag(midi)) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-}, { capture: true });
-
-document.addEventListener('mousemove', (e) => {
-  if (isDragging) {
-    e.preventDefault();
-    const midi = getMidiFromPoint(e.clientX, e.clientY);
-    if (midi !== null) updateNoteDrag(midi);
-  }
-});
-
-document.addEventListener('mouseup', () => endNoteDrag());
-
-pianoEl.addEventListener('touchstart', (e) => {
-  if (e.touches.length !== 1) return;
-
-  const touch = e.touches[0];
-  const midi = getMidiFromPoint(touch.clientX, touch.clientY);
-  if (midi !== null && isInCurrentVoicing(midi) && audio && startNoteDrag(midi)) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-}, { capture: true, passive: false });
-
-document.addEventListener('touchmove', (e) => {
-  if (isDragging && e.touches.length === 1) {
-    e.preventDefault();
-    const midi = getMidiFromPoint(e.touches[0].clientX, e.touches[0].clientY);
-    if (midi !== null) updateNoteDrag(midi);
-  }
-}, { passive: false });
-
-document.addEventListener('touchend', () => endNoteDrag());
-
-function addToHistory(chord) {
-  if (!chord) return;
-  if (fullHistory.length > 0 && fullHistory[fullHistory.length - 1].symbol === chord.symbol) return;
-
-  fullHistory.push(chord);
-  saveHistory();
-
-  chordHistory.push(chord);
-  if (chordHistory.length > MAX_VISIBLE_HISTORY) chordHistory.shift();
-  renderHistory();
-}
-
-function renderHistory() {
-  chordHistoryEl.innerHTML = '';
-
-  if (fullHistory.length > chordHistory.length) {
-    const ellipsis = document.createElement('button');
-    ellipsis.className = 'history-chip';
-    ellipsis.textContent = '|||';
-    ellipsis.title = `View all ${fullHistory.length} chords`;
-    ellipsis.addEventListener('click', openHistoryModal);
-    chordHistoryEl.appendChild(ellipsis);
-  }
-
-  chordHistory.forEach((chord) => {
-    const item = document.createElement('span');
-    item.className = 'history-chip';
-    item.textContent = getTransposedSymbol(chord);
-    item.title = `Click to play ${getTransposedSymbol(chord)}`;
-    item.addEventListener('click', () => playChord(chord));
-    chordHistoryEl.appendChild(item);
-  });
-}
-
-function openHistoryModal() {
-  historyModalList.innerHTML = '';
-
-  [...fullHistory].reverse().forEach((chord) => {
-    const item = document.createElement('button');
-    item.className = 'history-modal-item';
-    item.textContent = getTransposedSymbol(chord);
-    item.addEventListener('click', () => { playChord(chord); closeHistoryModal(); });
-    historyModalList.appendChild(item);
-  });
-
-  historyModal.classList.add('open');
-}
-
-function closeHistoryModal() {
-  historyModal.classList.remove('open');
-}
-
-historyModalClose.addEventListener('click', closeHistoryModal);
-historyModal.addEventListener('click', (e) => { if (e.target === historyModal) closeHistoryModal(); });
-
-async function playChord(chord) {
-  if (!audio) await startAudio();
-  if (!audio) return;
-
-  if (currentChord && currentChord.symbol !== chord.symbol) addToHistory(currentChord);
-
-  currentChord = chord;
-  const voicing = controller.getVoicing(chord);
-  audio.glideTo(voicing, chord.root);
-
-  chordDisplayContainerEl.classList.remove('inactive');
-  chordNameEl.textContent = getTransposedSymbol(chord);
-  renderSheetMusic(voicing);
-  highlightKeys(pianoEl, voicing);
-  buildChordUI();
-}
-
-const SECTION_HINTS = {
-  'Current': 'same root, different color',
-  'Diatonic': 'stay in key',
-  'Resolution': 'resolve tension',
-  'Modal': 'borrow & color',
-  'Substitution': 'reharmonize',
-  'Random': 'explore freely',
+const leftButton = $<HTMLButtonElement>('keyboard-left');
+const rightButton = $<HTMLButtonElement>('keyboard-right');
+piano.onBuild = () => {
+  leftButton.disabled = piano.atStart;
+  rightButton.disabled = piano.atEnd;
+  piano.show('active', shown?.notes ?? []);
+  piano.show('playing', played);
+  showFits();
 };
+leftButton.addEventListener('click', () => piano.shift(-1));
+rightButton.addEventListener('click', () => piano.shift(1));
 
-const HINT_LABELS = {
-  'safe': 'Smooth voice leading',
-  'interesting': 'Adds color/tension',
-  'classic': 'Classic jazz move'
-};
-
-function createChordGroup(label, options, container) {
-  if (!options || options.length === 0) return;
-
-  const row = document.createElement('div');
-  row.className = 'chord-row';
-
-  const labelEl = document.createElement('div');
-  labelEl.className = 'chord-row-label';
-  labelEl.textContent = label;
-  row.appendChild(labelEl);
-
-  const buttons = document.createElement('div');
-  buttons.className = 'chord-row-buttons';
-
-  options.forEach(opt => {
-    const chord = opt.chord || opt;
-    const btn = document.createElement('button');
-    btn.className = 'chord-btn';
-    btn.textContent = getTransposedSymbol(chord);
-
-    if (currentChord) {
-      const hintType = analyzeChordChoice(currentChord, chord, currentKey);
-      if (hintType) {
-        btn.classList.add(`hint-${hintType}`);
-        btn.title = opt.description ? `${opt.description} • ${HINT_LABELS[hintType]}` : HINT_LABELS[hintType];
-      }
-    }
-
-    if (opt.description && !btn.title) btn.title = opt.description;
-    btn.addEventListener('click', () => playChord(chord));
-    buttons.appendChild(btn);
-  });
-
-  row.appendChild(buttons);
-  container.appendChild(row);
+function showFits() {
+  const scale = fitting();
+  const fits: number[] = [];
+  for (let midi = piano.low; midi <= piano.high; midi++) if (scale.includes(wrap(midi))) fits.push(midi);
+  piano.show('fit', shown ? fits : []);
 }
 
-const STABLE_CATEGORIES = [
-  { key: 'current', label: 'Current' },
-  { key: 'diatonic', label: 'Diatonic' },
-  { key: 'resolution', label: 'Resolution' },
-  { key: 'modal', label: 'Modal' },
-  { key: 'substitution', label: 'Substitution' },
-  { key: 'random', label: 'Random' },
-];
-
-function buildChordUI() {
-  chordButtonsEl.innerHTML = '';
-
-  if (!currentChord) {
-    const progressions = getCommonProgressions(currentKey);
-    createChordGroup('Current', [new Chord(currentKey, 'maj7')], chordButtonsEl);
-    createChordGroup('Diatonic', progressions.diatonic, chordButtonsEl);
-    createChordGroup('Resolution', [new Chord(currentKey, 'maj7')], chordButtonsEl);
-    createChordGroup('Modal', progressions.substitutions, chordButtonsEl);
-    createChordGroup('Substitution', progressions.dominants, chordButtonsEl);
-    createChordGroup('Random', getRandomChords(6), chordButtonsEl);
-    return;
+/** The voicing changed under someone's hand: name what it is now. */
+function moved() {
+  if (!shown) return;
+  const notes = [...player.notes];
+  const found = detect([shown.bass, ...notes]);
+  if (found && !found.same(shown.chord)) { player.adopt(found, notes); arrival = ''; }
+  shown = { ...shown, notes, chord: found ?? shown.chord };
+  render();
+  if (!found) {
+    nameEl.textContent = [...new Set(notes.map((midi) => shown!.chord.spellNote(wrap(midi), settings.transpose, player.key)))].join(' ');
+    wordsEl.textContent = 'no name for this one';
   }
-
-  const nextOptions = getNextChords(currentChord, currentKey);
-  const grouped = { current: [], diatonic: [], resolution: [], modal: [], substitution: [] };
-
-  nextOptions.forEach(opt => {
-    const cat = opt.category || 'diatonic';
-    if (cat === 'diatonic' || cat === 'turnaround' || cat === 'secondary') grouped.diatonic.push(opt);
-    else if (cat === 'resolution' || cat === 'plagal' || cat === 'backdoor') grouped.resolution.push(opt);
-    else if (cat === 'modal' || cat === 'deceptive') grouped.modal.push(opt);
-    else if (cat === 'substitution' || cat === 'altered') grouped.substitution.push(opt);
-    else grouped.diatonic.push(opt);
+}
+for (const [id, direction] of [['voicing-down', -1], ['voicing-up', 1]] as const) {
+  $<HTMLButtonElement>(id).addEventListener('click', () => {
+    if (!shown) return;
+    if (state === 'idle') {
+      player.notes = [...shown.notes];
+      player.chord = shown.chord;
+      player.invert(direction, 0);
+      void go(shown.chord);
+      return;
+    }
+    audio.play(player.invert(direction, 0));
+    moved();
   });
-
-  createChordGroup('Current', getVariations(currentChord), chordButtonsEl);
-
-  const progressions = getCommonProgressions(currentKey);
-  if (grouped.diatonic.length === 0) grouped.diatonic = progressions.diatonic.map(c => ({ chord: c }));
-  if (grouped.resolution.length === 0) grouped.resolution = [{ chord: new Chord(currentKey, 'maj7') }, { chord: new Chord(currentKey, '6') }];
-  if (grouped.modal.length === 0) grouped.modal = progressions.substitutions.slice(2).map(c => ({ chord: c }));
-  if (grouped.substitution.length === 0) grouped.substitution = progressions.dominants.map(c => ({ chord: c }));
-
-  createChordGroup('Diatonic', grouped.diatonic, chordButtonsEl);
-  createChordGroup('Resolution', grouped.resolution, chordButtonsEl);
-  createChordGroup('Modal', grouped.modal, chordButtonsEl);
-  createChordGroup('Substitution', grouped.substitution, chordButtonsEl);
-  createChordGroup('Random', getRandomChords(6), chordButtonsEl);
 }
 
-buildChordUI();
+// ---- Computer keys and MIDI
 
-async function startAudio() {
-  if (audio) return;
-
-  startBtn.textContent = '⏳';
-  startBtn.disabled = true;
-
-  audio = new AudioEngine(NUM_VOICES, 0.2);
-  await audio.init();
-
-  audio.setChordVolume(parseInt(volChordSlider.value));
-  audio.setBassVolume(parseInt(volBassSlider.value));
-  audio.setTouchVolume(parseInt(volPianoSlider.value));
-
-  touchAudio = null;
-
-  playChord(new Chord(currentKey, 'maj7'));
-
-  startBtn.textContent = '■';
-  startBtn.classList.add('playing');
-  startBtn.disabled = false;
-}
-
-function stopAudio() {
-  if (!audio) return;
-
-  audio.stop();
-  if (audio.touchSynths.length > 0) touchAudio = audio;
-  audio = null;
-  currentChord = null;
-  chordHistory = [];
-  controller.reset();
-
-  startBtn.textContent = '▶';
-  startBtn.classList.remove('playing');
-  chordDisplayContainerEl.classList.add('inactive');
-  chordNameEl.textContent = '—';
-  sheetMusicEl.innerHTML = '';
-  chordHistoryEl.innerHTML = '';
-  highlightKeys(pianoEl, []);
-  buildChordUI();
-}
-
-function toggleAudio() {
-  audio ? stopAudio() : startAudio();
-}
-
-startBtn.addEventListener('click', toggleAudio);
-
-document.addEventListener('keydown', (e) => {
-  if ((e.target as Element).tagName === 'INPUT' || (e.target as Element).tagName === 'TEXTAREA') return;
-
-  if (e.code === 'Space') {
-    e.preventDefault();
-    toggleAudio();
-  } else if (e.code === 'Escape' && historyModal.classList.contains('open')) {
-    closeHistoryModal();
+const ROW = ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote'];
+const typed = new Map<string, number>();
+addEventListener('keydown', (event) => {
+  const target = event.target as Element;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || target.matches('select, textarea, input:not([type=range], [type=radio], [type=checkbox])')) return;
+  if (event.code === 'Space') {
+    // Someone moving through the page by keyboard presses what is focused.
+    if (target.matches(':is(a, button, input, select):focus-visible')) return;
+    event.preventDefault();
+    void toggle();
+  } else if (/^(Digit|Numpad)[1-9]$/.test(event.code)) {
+    holding++;
+    typed.set(event.code, -1);
+    void go(moves[Number(event.code.slice(-1)) - 1].chord);
+  } else if (ROW.includes(event.code)) {
+    const scale = fitting();
+    let midi = 64;
+    for (let left = ROW.indexOf(event.code) + 1; left; ) if (scale.includes(wrap(++midi))) left--;
+    typed.set(event.code, midi);
+    noteOn(midi, 0.55);
   }
 });
+addEventListener('keyup', (event) => {
+  // Some browsers would also press the button that was clicked last.
+  if (event.code === 'Space' && !(event.target as Element).matches(':is(a, button, input, select):focus-visible')) event.preventDefault();
+  const midi = typed.get(event.code);
+  if (midi === undefined) return;
+  typed.delete(event.code);
+  if (midi === -1) holding = Math.max(0, holding - 1);
+  else noteOff(midi);
+});
+addEventListener('blur', () => {
+  holding = 0;
+  typed.clear();
+  [...pressedKeys.keys()].forEach(noteOff);
+});
 
-// MIDI Support
-async function initMIDI() {
-  if (!navigator.requestMIDIAccess) {
-    console.log('Web MIDI API not supported');
-    return;
-  }
-
+const midiButton = $<HTMLButtonElement>('midi');
+async function connectMidi() {
   try {
-    const midiAccess = await navigator.requestMIDIAccess();
-
-    function onMIDIMessage(e) {
-      const [status, note, velocity] = e.data;
-      const command = status & 0xf0;
-
-      // Note On (0x90) with velocity > 0, or Note Off (0x80)
-      if (command === 0x90 && velocity > 0) {
-        midiNoteOn(note);
-      } else if (command === 0x80 || (command === 0x90 && velocity === 0)) {
-        midiNoteOff(note);
+    const access = await navigator.requestMIDIAccess();
+    const listen = () => {
+      let inputs = 0;
+      for (const input of access.inputs.values()) {
+        inputs++;
+        input.onmidimessage = ({ data }) => {
+          const [status, note, velocity] = data!;
+          if ((status & 0xf0) === 0x90 && velocity) noteOn(note, 0.12 + 0.88 * velocity / 127);
+          else if ((status & 0xe0) === 0x80) noteOff(note);
+        };
       }
-    }
-
-    function connectInputs(midiAccess) {
-      for (const input of midiAccess.inputs.values()) {
-        input.onmidimessage = onMIDIMessage;
-        console.log(`MIDI connected: ${input.name}`);
-      }
-    }
-
-    connectInputs(midiAccess);
-
-    midiAccess.onstatechange = (e) => {
-      if (e.port.type === 'input') {
-        if (e.port.state === 'connected') {
-          (e.port as MIDIInput).onmidimessage = onMIDIMessage;
-          console.log(`MIDI connected: ${e.port.name}`);
-        } else {
-          console.log(`MIDI disconnected: ${e.port.name}`);
-        }
-      }
+      midiButton.textContent = inputs ? 'MIDI keyboard connected' : 'No MIDI keyboard found';
     };
-
-    console.log('MIDI initialized');
-  } catch (err) {
-    console.log('MIDI access denied:', err);
+    listen();
+    access.onstatechange = listen;
+  } catch {
+    midiButton.textContent = 'MIDI is blocked in this browser';
   }
 }
-
-async function midiNoteOn(midi) {
-  const engine = getTouchEngine() || await ensureTouchAudio();
-  if (!engine) return;
-
-  if (engine.touchNoteOn(midi)) {
-    pressedKeys.add(midi);
-    const keyEl = pianoEl.querySelector<HTMLElement>(`[data-midi="${midi}"]`);
-    if (keyEl) keyEl.classList.add('playing');
-    updateSheetMusic();
-  }
+if ('requestMIDIAccess' in navigator) {
+  midiButton.hidden = false;
+  midiButton.addEventListener('click', () => void connectMidi());
+  // Browsers ask before a page may use MIDI. Where someone has said yes before, connect without a press.
+  navigator.permissions?.query({ name: 'midi' as PermissionName }).then(({ state: allowed }) => { if (allowed === 'granted') void connectMidi(); }, () => {});
 }
 
-function midiNoteOff(midi) {
-  if (!pressedKeys.has(midi)) return;
+// ---- Controls
 
-  const engine = getTouchEngine();
-  if (engine) engine.touchNoteOff(midi);
-  pressedKeys.delete(midi);
-  const keyEl = pianoEl.querySelector<HTMLElement>(`[data-midi="${midi}"]`);
-  if (keyEl) keyEl.classList.remove('playing');
-  updateSheetMusic();
+for (const input of document.querySelectorAll<HTMLInputElement>('[name="sound"]')) {
+  if (input.value === settings.sound) { input.checked = true; player.sound = settings.sound; }
+  input.addEventListener('change', () => {
+    settings.sound = player.sound = input.value as Sound;
+    save();
+    // Heard at once: the chord again in the new sound.
+    void go(player.chord ?? homeOf(player.key, player.color));
+  });
 }
 
-initMIDI();
+const motion = $<HTMLInputElement>('motion');
+const color = $<HTMLInputElement>('color');
+const useMotion = () => {
+  player.motion = settings.motion / 100;
+  audio.tell({ motion: player.motion });
+};
+motion.value = String(settings.motion);
+motion.addEventListener('input', () => { settings.motion = Number(motion.value); useMotion(); });
+color.value = String(settings.color);
+player.color = settings.color / 100;
+color.addEventListener('input', () => {
+  settings.color = Number(color.value);
+  player.color = settings.color / 100;
+  player.rethink();
+  if (shown) renderNext(); else render();
+});
+for (const slider of [motion, color]) slider.addEventListener('change', save);
+
+const keySelect = $<HTMLSelectElement>('key-select');
+const chosenKey = (): Key | null => {
+  const [tonic, mode] = settings.key.split(' ');
+  return mode ? { tonic: Number(tonic), mode: mode as Mode } : null;
+};
+function listKeys() {
+  const option = (value: string, text: string) => new Option(text, value, false, value === settings.key);
+  const group = (label: string, mode: Mode) => {
+    const list = document.createElement('optgroup');
+    list.label = label;
+    for (let tonic = 0; tonic < 12; tonic++) list.append(option(`${tonic} ${mode}`, keyName({ tonic, mode }, settings.transpose)));
+    return list;
+  };
+  keySelect.replaceChildren(option('', 'Free to move'), group('Major', 'major'), group('Minor', 'minor'));
+}
+function useKey() {
+  const key = chosenKey();
+  player.roams = !key;
+  if (key) player.key = key;
+  player.rethink();
+}
+keySelect.addEventListener('change', () => {
+  settings.key = keySelect.value;
+  save();
+  useKey();
+  if (chosenKey() && state !== 'idle') void go(homeOf(player.key, player.color));
+  else if (chosenKey()) { shown = null; player.reset(); render(); } else renderNext();
+});
+
+const transpose = $<HTMLSelectElement>('transpose-select');
+transpose.value = String(settings.transpose);
+transpose.addEventListener('change', () => {
+  settings.transpose = Number(transpose.value);
+  save();
+  listKeys();
+  render();
+});
+
+for (const part of ['bass', 'tune'] as const) {
+  const box = $<HTMLInputElement>(`${part}-toggle`);
+  box.checked = settings[part];
+  if (!settings[part]) audio.tell({ silence: part, silent: true });
+  box.addEventListener('change', () => {
+    settings[part] = box.checked;
+    save();
+    audio.tell({ silence: part, silent: !box.checked });
+  });
+}
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) audio.wake(); follow(); });
+addEventListener('pointerup', () => audio.wake());
+
+// ---- The first look
+
+useMotion();
+useKey();
+listKeys();
+piano.onBuild();
+render();
+{
+  const sketch = new Player();
+  sketch.key = player.key;
+  let notes = voice(homeOf(sketch.key, sketch.color));
+  sketch.chord = homeOf(sketch.key, sketch.color);
+  sketch.think();
+  threads.preview([notes, ...sketch.plan.slice(0, 7).map(({ chord }) => (notes = voice(chord, { from: notes })))]);
+}
