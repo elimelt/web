@@ -1,0 +1,167 @@
+---
+title: Interning
+category: Software Engineering
+tags:
+  - system-design
+  - data-structures
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Keeping one shared copy of each distinct value, so that equal values have the same address. Examples: LLVM types, the Linux stack depot, Linux route information and Go's unique package, compared by when an entry is freed."
+sources:
+  - title: "LLVM 23.1.8: types (llvm/lib/IR/Type.cpp)"
+    url: https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/lib/IR/Type.cpp#L348-L456
+    type: source code
+  - title: "Linux v7.4: stack depot (lib/stackdepot.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/lib/stackdepot.c
+    type: source code
+  - title: "Linux v7.4: fib_create_info (net/ipv4/fib_semantics.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/ipv4/fib_semantics.c#L1379-L1608
+    type: source code
+  - title: "Go 1.27.5: package unique (src/unique)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/unique/handle.go
+    type: source code
+  - title: "OpenJDK 26: the string table (src/hotspot/share/classfile/stringTable.cpp)"
+    url: https://github.com/openjdk/jdk/blob/jdk-26-ga/src/hotspot/share/classfile/stringTable.cpp
+    type: source code
+---
+
+A compiler refers to the type "32-bit integer" many times in one program. With one object for each reference, the copies would take memory, and comparing two types would mean comparing their contents. Interning keeps a table of the values that exist. A request for a value returns the copy in the table, and adds one if there is none.
+
+Two equal values then have the same address, so a pointer comparison decides equality, and the pointer can serve as a hash key. The classic book on design patterns calls the shared objects Flyweights. "Interning" is the usual name for the table lookup, above all for strings.
+
+## Structure
+
+LLVM is a library for building compilers. Its integer types come from this function, or for common widths from a shortcut such as `Type::getInt32Ty`:
+
+<Excerpt file="interning-code/integer-type.cpp" name="LLVM 23.1.8">
+
+- `LLVMContext` owns all tables of this kind. `pImpl` points to its private data.
+- `*&Entry` is a reference to the slot in the table, so assigning to `Entry` fills the slot.
+- `new (C.pImpl->Alloc)` places the object in the context's own memory region, which is freed as a whole.
+- The common widths are fields of the context and need no lookup.
+
+</Excerpt>
+
+The constructor isn't public, so no second object for the same width can exist in a context. An integer type [never changes after it is created](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/include/llvm/IR/Type.h#L38-L44).
+
+Implementations differ most in when an entry is freed. An entry that is freed too early leaves a dangling pointer, and one that is never freed is a memory leak if new values keep arriving.
+
+| Example | A user holds | An entry is freed | Concurrent lookups |
+| --- | --- | --- | --- |
+| [LLVM types](#values-made-of-interned-values-llvm-function-types) | a pointer | with the whole context | none: one context per thread |
+| [Stack traces](#entries-that-stay-the-linux-stack-depot) (Linux) | a 32-bit number | never, by default | read without a lock |
+| [Route information](#entries-with-a-reference-count-linux-routes) (Linux) | a pointer and a count | after the last route and the last other holder are gone | one global lock |
+| [`unique`](#entries-held-by-weak-references-gos-unique) (Go) | a pointer in a `Handle` | by the garbage collector | read without a lock |
+
+## Values made of interned values: LLVM function types
+
+A function type consists of a return type and parameter types, and each of these is already identified by its address. The lookup key contains their pointers:
+
+<Excerpt file="interning-code/function-type.cpp" name="LLVM 23.1.8">
+
+- `ArrayRef<Type*>` is a pointer to an array, with its length.
+- `isVarArg` says whether the function takes further arguments, as `printf` does.
+- `insert_as` looks for `Key`. If it finds nothing, it reserves a slot and returns `true` in `Insertion.second`. `Insertion.first` refers to the slot in both cases, so one lookup is enough. `nullptr` fills the slot until the object exists.
+- `Allocate` reserves room for the object and, after it, for the return type and the parameter types. `new (FT)` constructs the object there.
+
+</Excerpt>
+
+<Excerpt file="interning-code/function-key.h" name="LLVM 23.1.8">
+
+- `KeyTy` is the key: the return type, the parameters and `isVarArg`.
+
+</Excerpt>
+
+Types are compared by pointer here, however complicated they are. The cost of comparing two values depends only on their own size, and not on the depth of the structure below them.
+
+The tables have no locks. LLVM requires [one context per thread](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/include/llvm/IR/LLVMContext.h#L63-L67). As a consequence, the 32-bit integer types of two contexts are different objects and compare as unequal.
+
+## Entries that stay: the Linux stack depot
+
+The kernel's memory error detector, KASAN, stores in its generic mode for each heap object the call stack that allocated it and the one that freed it. A stack is an array of [up to 64 return addresses](https://github.com/torvalds/linux/blob/v7.4/mm/kasan/kasan.h#L191), or 512 bytes. Objects that were allocated on the same path through the code have the same stack. The stack depot stores each distinct stack once and returns a number of 4 bytes:
+
+<Excerpt file="interning-code/stackdepot.c" name="Linux 7.4">
+
+- `entries` is the array of return addresses. `alloc_flags` says how memory may be allocated, for example whether the caller can wait.
+- `find_stack` compares the hash, the length and then the content.
+- `stack_hash_mask` is the size of the table minus 1. The size is a power of two.
+- `list_add_rcu` adds the entry so that readers without a lock see either the old list or the complete new entry (RCU stands for read-copy-update).
+- `raw_spin_unlock_irqrestore` releases the lock and restores the previous interrupt state.
+- `handle.handle` is the number. It encodes where the entry lies in the depot's memory.
+
+</Excerpt>
+
+The first search takes no lock, and it is enough for a stack that is already stored. The second search is necessary because another CPU may have added the same stack between the first search and the lock. Without it, the table could contain duplicates.
+
+Entries normally stay until the machine restarts. This removes the hardest part of the problem: a reader never holds a number whose entry is gone. Callers that pass `STACK_DEPOT_FLAG_GET`, such as KASAN's tag-based modes, get a reference count instead, and return the entry with `stack_depot_put`.
+
+## Entries with a reference count: Linux routes
+
+A route maps a range of addresses to a next hop. Many routes in a router lead to the same few neighbors, so the kernel interns the part of an IPv4 route that doesn't depend on the address range, `struct fib_info`: the next hops, the priority, the routing table and other settings. (FIB stands for forwarding information base, the kernel's name for the routing table.)
+
+<Excerpt file="interning-code/fib-create.c" name="Linux 7.4">
+
+- `cfg` is the request from user space, and `extack` carries an error message back.
+- `fib_find_info` returns an existing entry whose fields are all equal, apart from flags that record the current state.
+- `fib_treeref` counts the routes that use the entry. `fib_clntref` counts other holders, such as drivers that copy routes into a switch, plus one for all routes together.
+- `refcount_dec_and_test` subtracts one and returns whether the count is now zero.
+- `fib_dead` marks an entry that has left the table or will never enter it. `free_fib_info` frees only such an entry.
+- `ASSERT_RTNL` warns if the global lock for network configuration isn't held.
+- `fib_info_put` drops a reference of the second kind.
+
+</Excerpt>
+
+The new entry is normally built first and then compared, because a request has to be checked and completed before it can be compared. If the table has an equal entry, the new one is discarded.
+
+The count and the table have to change together. If one CPU could find an entry while another drops its last reference, it would return [[software/design-patterns/reference-count#Taking a reference from a table|an entry that is about to be freed]]. Here the global lock prevents that. For its counted entries, the stack depot, which searches without a lock, uses [an increment that fails if the count is already zero](https://github.com/torvalds/linux/blob/v7.4/lib/stackdepot.c#L621-L630).
+
+## Entries held by weak references: Go's `unique`
+
+In a language with garbage collection, an ordinary table would keep every value alive. Go's `unique` package keeps only weak pointers in its table. A weak pointer refers to an object without preventing its collection.
+
+<Excerpt file="interning-code/handle.go" name="Go 1.27.5">
+
+- `T comparable` is any type whose values can be compared with `==`.
+- `Load` searches without a lock. `LoadOrStore` searches again under a lock and inserts the value if it is still missing.
+- `clone` copies the strings in the value. Otherwise a short string cut from a long one would keep the long one in memory.
+
+</Excerpt>
+
+The table is a tree over the bits of the hash, with a lock in each inner node. Its leaves contain the weak pointers:
+
+<Excerpt file="interning-code/canonmap.go" name="Go 1.27.5">
+
+- `node` is the part that leaves and inner nodes have in common.
+- `overflow` links entries with the same hash.
+- The last part is the end of `LoadOrStore`, after the second search, with the lock held. `slot` is the place in the inner node, and `oldEntry` what is there now.
+- `weak.Make(k)` creates a weak pointer. Its `Value` returns `nil` once the object has been found to be unreachable.
+- `canon` is the shared copy, and `wp` the weak pointer to it.
+- `runtime.AddCleanup` registers a function to run after the object has become unreachable. `m.cleanup` removes the entry from the tree.
+
+</Excerpt>
+
+The user's `Handle` contains an ordinary pointer, so an entry lives as long as any handle to it. A value that is interned again after its entry was collected gets a new address. The program can't observe this, because no handle with the old address is left.
+
+Go's IP address type [stores the address family and the zone of an IPv6 address](https://github.com/golang/go/blob/go1.27.5/src/net/netip/netip.go#L55-L64), a string such as `eth0`, together as a handle. Comparing two addresses with `==` therefore never reads the characters of the zone.
+
+## Shared values and changes
+
+A change to an interned value is a change for all of its users, and it can make the value equal to another entry. The part that identifies a value must therefore not change. If users have to be able to write, each write needs a private copy, as when a host [[systems/operating-systems/virtualization/memory#Same-page merging and its timing side channel|merges equal pages of its virtual machines]]. LLVM's named structure types can get their fields later, and [they aren't interned](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/include/llvm/IR/DerivedTypes.h#L265-L270).
+
+State outside the key can change, and sharing is then useful. When a network interface goes down, the kernel marks its next hops as dead, and then [each `fib_info` that has no live next hop left](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/fib_semantics.c#L1946-L2010). A pass over the routing tables removes the routes that use a dead entry. The comparison [ignores these flags](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/rtnetlink.h#L461-L462).
+
+## Growth and untrusted keys
+
+If entries are never freed, a source of ever new values exhausts memory. An interrupt can arrive at any instruction, so stacks that include the interrupted code are almost all different. The stack depot [cuts them off at the interrupt](https://github.com/torvalds/linux/blob/v7.4/lib/stackdepot.c#L659-L667) for this reason. It also has a limit, by default 8,192 pools of four pages (128 MB with 4 KB pages). When it is full, new stacks get the number 0, which means "none".
+
+Values from outside can also be chosen to have the same hash, which turns each lookup into a walk through a long list. Go mixes a random number into the hash. Java's table of strings starts with the public hash function of `String`. After a lookup has passed more than 100 entries in one list, it [switches to a hash with a random seed](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/hotspot/share/classfile/stringTable.cpp#L682-L720), unless the table is only too small.
+
+## Limits
+
+- **The lookup has a cost.** Creating a value now includes a hash, a comparison and perhaps a lock. This is repaid if values repeat, or are compared often.
+- **Interning only some values makes pointer comparison wrong.** Java's `Integer.valueOf` [returns shared objects from -128 to 127](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/java.base/share/classes/java/lang/Integer.java#L965-L969) and new ones for other numbers, unless a larger range is configured. `==` on two `Integer` objects is then true for equal small numbers and false for equal large ones.
+- **Addresses have no meaning outside the process.** They differ from run to run, so output that is sorted by address does too. A file or a message needs the value itself.

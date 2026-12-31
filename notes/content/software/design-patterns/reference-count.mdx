@@ -1,0 +1,169 @@
+---
+title: Reference Count
+category: Software Engineering
+tags:
+  - system-design
+  - concurrency
+  - memory-ordering
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Shared ownership in which the last user frees the object. Examples: Linux kref, refcount_t and percpu_ref, Rust's Arc and Weak, PostgreSQL's buffer pins, and a lookup table whose entries may already be dying."
+sources:
+  - title: "Linux v7.4: kref (include/linux/kref.h)"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/kref.h
+    type: source code
+  - title: "Linux v7.4: refcount_t (include/linux/refcount.h)"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/refcount.h
+    type: source code
+  - title: "Rust 1.99.1: Arc and Weak (library/alloc/src/sync.rs)"
+    url: https://github.com/rust-lang/rust/blob/1.99.1/library/alloc/src/sync.rs
+    type: source code
+  - title: "Linux v7.4: percpu_ref (lib/percpu-refcount.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/lib/percpu-refcount.c
+    type: source code
+  - title: "PostgreSQL 18.7: buffer manager (src/backend/storage/buffer/bufmgr.c)"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/backend/storage/buffer/bufmgr.c#L3066-L3347
+    type: source code
+  - title: "Linux v7.4: Ceph's string table (net/ceph/string_table.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/ceph/string_table.c
+    type: source code
+---
+
+Several users share an object, and none of them can tell whether it is the last. A reference count records in the object how many there are. Each user adds one before it starts and subtracts one when it has finished, and whoever brings the count to zero frees the object.
+
+The addition has a condition: the object must be certain to exist at that moment. Code that already holds a reference can pass on another. Code that finds the object in a shared table can't rely on that, since the last user may be freeing it.
+
+## Structure
+
+In Linux, a structure that needs a count includes a `struct kref`:
+
+<Excerpt file="reference-count-code/kref.h" name="Linux 7.4">
+
+- `refcount_inc` adds one. `refcount_dec_and_test` subtracts one and returns true if the result is zero. Both are atomic, so concurrent calls don't lose a change.
+- `release` frees the structure around the `kref`. It gets from the `kref` to that structure with [[software/design-patterns/intrusive-node#Structure|`container_of`]].
+
+</Excerpt>
+
+A `kref` starts at 1 for the creator. The variants differ in where the count is kept and in how zero is detected:
+
+| Count | Taking a reference | Zero is detected | At zero |
+| --- | --- | --- | --- |
+| [`kref`, `refcount_t`](#saturation-refcount_t) | one atomic addition | by each release | `release` is called |
+| [`Arc` and `Weak`](#strong-and-weak-counts-rusts-arc) | one atomic addition | by each release | value destroyed, memory freed after the last `Weak` |
+| [`percpu_ref`](#a-counter-for-each-cpu-percpu_ref) | addition on the current CPU | only with the shared counter, normally after shutdown began | `release` is called |
+| [Buffer pin](#a-shared-and-a-local-count-postgresqls-buffer-pins) | local addition, atomic for a process's first pin | by the search for a page to replace | the page may be replaced |
+
+## Saturation: `refcount_t`
+
+An error path without the release of a reference leaks one object. If it can be triggered again and again, a 32-bit counter wraps around to zero, and the object is freed while it is in use. The counter inside `kref` stops before that:
+
+<Excerpt file="reference-count-code/refcount.h" name="Linux 7.4">
+
+- `atomic_fetch_add_relaxed` and `atomic_fetch_sub_release` return the value from before the change.
+- `refcount_warn_saturate` sets the counter to `REFCOUNT_SATURATED` and logs a warning, once for each kind of error. Kernels can be configured to stop the thread instead if the count was already zero.
+- `smp_acquire__after_ctrl_dep` keeps the last user's later accesses after the subtraction. `__must_check` causes a warning if a caller ignores the result.
+- `UAF` stands for use after free, and `OVF` for overflow.
+
+</Excerpt>
+
+`REFCOUNT_SATURATED` is `INT_MIN / 2`, a negative number about a billion below zero. Every later change finds a negative value and sets it again, so in practice the count doesn't return to zero, even when several threads change it at once. The object is never freed, and a memory leak replaces a use after free. An addition to a count of zero also gives a warning, since it means that the object may already be freed.
+
+## Strong and weak counts: Rust's `Arc`
+
+`Arc<T>` is a pointer to a value with a shared count. Cloning the pointer takes a reference. The compiler inserts the call of its destructor, which releases one:
+
+<Excerpt file="reference-count-code/arc.rs" name="Rust 1.99.1">
+
+- `T` is the type of the value, and `A` the memory allocator.
+- `MAX_REFCOUNT` is half the range of the counter. `abort` ends the process.
+- `Relaxed`, `Release` and `acquire!`, which is `fence(Acquire)`, are [[systems/operating-systems/concurrency/memory-ordering|memory orderings]].
+- `drop_in_place` runs the value's destructor without freeing its memory.
+
+</Excerpt>
+
+The orderings follow from what each step has to guarantee:
+
+- **Clone: `Relaxed`.** The caller holds a reference, so the count can't reach zero during the call. The addition has to be atomic, but it doesn't order any other access.
+- **Drop: `Release`.** This thread's accesses to the value stay before its subtraction.
+- **Before freeing: `Acquire`.** The fence pairs with the subtractions of all other threads. Their accesses to the value therefore happen before the destructor runs. Without it, the destructor could run on data that lacks another thread's last write.
+
+Only the last user needs the `Acquire`, so it stands after the test. `refcount_t` uses the same three orderings.
+
+A `Weak` pointer doesn't keep the value alive. It has a count of its own, in which all strong references together hold one. `drop_slow` destroys the value and then drops that one, and the memory is freed when the weak count reaches zero. To use the value, [`Weak::upgrade`](https://github.com/rust-lang/rust/blob/1.99.1/library/alloc/src/sync.rs#L3313-L3344) adds a strong reference unless the strong count is zero. Windows kernel objects also have [[systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts#The handle count and the reference count|two counts]]. The name is removed when the count of open handles reaches zero, and the memory is freed when the reference count does.
+
+## A counter for each CPU: `percpu_ref`
+
+An atomic addition needs the counter's cache line for itself. If many CPUs take and release references to one object, the line [[systems/performance/microbenchmarks/false_sharing|moves between them]] on each operation. In [[systems/research/os-and-virtualization/barrelfish#Sharing, messages and local copies in Linux|a measurement with four cores]], an update of a shared line took 168 cycles, and an update of a per-CPU counter 14. `percpu_ref` gives each CPU a counter of its own:
+
+<Excerpt file="reference-count-code/percpu-ref.h" name="Linux 7.4">
+
+- `__percpu` marks an address that leads to a different variable on each CPU.
+- `rcu_read_lock` starts a read-copy-update (RCU) section. It is not a lock, and other code can wait until all such sections that were running have ended.
+
+</Excerpt>
+
+A reference may be taken on one CPU and released on another, so a single counter says nothing, and only the sum is meaningful. While the counters are in use, zero can't be detected. That is no loss as long as the creator keeps the initial reference. To shut the object down, the owner calls `percpu_ref_kill`, which switches to one shared counter:
+
+<Excerpt file="reference-count-code/percpu-kill.c" name="Linux 7.4">
+
+- `percpu_count_ptr` also holds two flags, one for "killed" and one for "use the shared counter". `__percpu_ref_switch_mode` sets the second.
+- `confirm_kill` is an optional callback for the end of the switch. `percpu_ref_kill` passes none.
+- `percpu_ref_put` releases the initial reference.
+- `percpu_ref_switch_to_atomic_rcu` runs after the RCU sections that may still use the old counters.
+- `PERCPU_COUNT_BIAS` is the highest bit of the shared counter. It keeps the counter from reaching zero before the sum has been added.
+- `percpu_ref_call_confirm_rcu` ends the switch and normally frees the old counters.
+
+</Excerpt>
+
+Linux's older asynchronous I/O interface (`io_submit`) uses it for an I/O context, to which every call that uses it [takes a reference](https://github.com/torvalds/linux/blob/v7.4/fs/aio.c#L1138-L1164) and which is destroyed once.
+
+## A shared and a local count: PostgreSQL's buffer pins
+
+PostgreSQL's processes share a pool of buffers, each with one page. A pin is a reference that prevents the page from being replaced. One process can pin the same page several times, so it counts its own pins in private memory and changes the shared count only for the first and the last:
+
+<Excerpt file="reference-count-code/pg-pin.c" name="PostgreSQL 18.7">
+
+- `ref` is the private entry for the buffer. Up to eight entries are in an array and the rest in a hash table.
+- `state` is one 32-bit word with the shared count, a usage count and flags. The loop repeats until no other process has changed it in between.
+- `BM_VALID` says that the buffer holds the page's contents.
+- `strategy` is null in the normal case. A large scan uses a small ring of buffers instead.
+- `ResourceOwnerRememberBuffer` records the pin, so that an error [[software/design-patterns/scope-guard#A scope at run time: PostgreSQL resource owners|releases it]].
+
+</Excerpt>
+
+<Excerpt file="reference-count-code/pg-unpin.c" name="PostgreSQL 18.7">
+
+- `NoOwner` in the name means that the resource owner no longer lists the pin.
+- `ForgetPrivateRefCountEntry` removes the private entry.
+
+</Excerpt>
+
+A count of zero doesn't free the buffer. The page can be pinned again until a process has [picked the buffer](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/storage/buffer/freelist.c#L314-L356) for another page and has checked, under a lock, that nobody else has pinned it since. The search passes over buffers that were used recently, and lowers their usage count. It reads only the shared state, so the local counts add no work to it.
+
+## Taking a reference from a table
+
+A table can hold objects without a reference of its own, so that they disappear with their last user. A lookup can then find an object whose count is already zero. Adding one would not save it, because its release function is about to run or waits for the table's lock. Linux's Ceph client, which [[software/design-patterns/interning|keeps each distinct string once]], handles this case:
+
+<Excerpt file="reference-count-code/ceph-lookup.c" name="Linux 7.4">
+
+- `kref_get_unless_zero` adds one only if the count isn't zero, in a single atomic step, and returns whether it did.
+- `rb_erase` removes a node from the tree, and `RB_CLEAR_NODE` marks it as removed. The release function then doesn't remove it again.
+- `kfree_rcu` frees the string after the RCU sections that are now running.
+
+</Excerpt>
+
+The count is part of the object, so the test itself needs memory that hasn't been freed. The lock ensures that here, since the release function takes it before freeing. Other readers [hold only an RCU section](https://github.com/torvalds/linux/blob/v7.4/include/linux/ceph/string_table.h#L49-L61), which is why the string is freed with a delay.
+
+## The initial reference
+
+The creator's reference needs a defined end. A function that creates the object for its own use releases the reference before it returns. If it returns the object, the reference passes to the caller. If the object lives until someone removes it, the reference belongs to its table entry, and the code that removes the entry releases it. WireGuard [removes a peer](https://github.com/torvalds/linux/blob/v7.4/drivers/net/wireguard/peer.c#L79-L165) from most of its lookup tables, waits for readers that may have found it there, and then releases the initial reference. Users that still hold one finish normally.
+
+## Limits
+
+- **Cycles.** Two objects that refer to each other keep both counts above zero. One direction has to be a weak reference, such as a tree node's pointer to its parent, or the cycle has to be broken explicitly.
+- **Lifetime only.** A reference keeps the object from being freed. Changes to its contents still need a lock or another form of synchronization.
+- **Unknown last user.** The release function runs in whichever thread comes last, possibly with a lock held or in an interrupt. That of a `percpu_ref` [must not sleep](https://github.com/torvalds/linux/blob/v7.4/lib/percpu-refcount.c#L60-L61), and asynchronous I/O leaves the slow part to a worker thread.
+- **Unbalanced calls.** A missing release leaks the object, and an extra one frees it too early. Destructors prevent most of both, and in C a [[software/design-patterns/scope-guard|scope guard]] can release the reference.

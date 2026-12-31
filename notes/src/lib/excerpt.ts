@@ -77,6 +77,18 @@ const depth = (line: string): string => {
   return tabs || spaces ? `--in:calc(${tabs.length} * var(--tab) + ${spaces.length}ch)` : "";
 };
 
+/** Code that is aligned far to the right would leave a phone no room beside its indent. This puts such an indent in a span that the page can narrow. */
+const narrowed = (line: El): boolean => {
+  const [indent, tabs, spaces] = /^(\t*)( *)/.exec(text(line))!;
+  if (tabs.length * 2 + spaces.length <= 16) return false;
+  let first = line;
+  while (first.children?.[0] && first.children[0].type === "element") first = first.children[0];
+  const word = first.children?.[0];
+  if (!word?.value?.startsWith(indent)) return false;
+  first.children!.splice(0, 1, el("span", { class: "indent" }, [words(indent)]), words(word.value.slice(indent.length)));
+  return true;
+};
+
 /** Puts the folded lines of highlighted code into <details>, where the marks were. */
 export function folds(e: Excerpt) {
   const place = (n: number) => e.places.find((p) => n >= p.from && n <= p.to)!;
@@ -87,6 +99,7 @@ export function folds(e: Excerpt) {
       for (const line of lines) {
         const style = depth(text(line));
         if (style) line.properties = { ...line.properties, style };
+        if (narrowed(line)) line.properties = { ...line.properties, "data-deep": "" };
       }
       const indent = (i: number) => (lines[i]?.properties?.style as string | undefined) ?? "";
       const out: El[] = [];

@@ -1,0 +1,170 @@
+---
+title: Composite
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+  - postgresql
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "A group that has the same interface as its members. Examples: Go's io.MultiWriter, PostgreSQL's bitmap plan nodes, LLVM's pass managers, and page counters and fence arrays in Linux."
+sources:
+  - title: "Go 1.27.5: io.MultiWriter (src/io/multi.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/io/multi.go
+    type: source code
+  - title: "PostgreSQL 18.7: BitmapAnd (src/backend/executor/nodeBitmapAnd.c)"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/backend/executor/nodeBitmapAnd.c
+    type: source code
+  - title: "LLVM 23.1.8: PassManager (llvm/include/llvm/IR/PassManager.h)"
+    url: https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/include/llvm/IR/PassManager.h#L172-L249
+    type: source code
+  - title: "Linux v7.4: page counters (mm/page_counter.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/page_counter.c
+    type: source code
+  - title: "Linux v7.4: fence arrays (drivers/dma-buf/dma-fence-array.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/drivers/dma-buf/dma-fence-array.c
+    type: source code
+  - title: "Linux v7.4: epoll (fs/eventpoll.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c
+    type: source code
+---
+
+Many operations make sense for one object and for several at once. A log line is written to one file or to three, and a program waits for one GPU job or for all jobs that use a buffer. A composite is a group with the same interface as its members. It carries out an operation by applying it to the members and combining their results. Callers don't have to distinguish a single object from a group, and a group can be a member of another group, which gives a tree.
+
+## Structure
+
+`io.MultiWriter` in Go returns a writer that passes everything on to several writers. Anything that accepts an `io.Writer` can then write to all of them:
+
+<Excerpt file="composite-code/go-multiwriter.go" name="Go 1.27.5">
+
+- `Writer` is an interface with the single method `Write`, which returns the number of bytes written and an error.
+- `ErrShortWrite` reports a writer that accepted fewer bytes without giving an error.
+- `w.(*multiWriter)` tests whether a member is itself such a group. If so, its members are taken over directly.
+
+</Excerpt>
+
+Implementations differ in how the members' results become one result, and in when the members are visited:
+
+| Group | Result of the group | Members are visited | Groups in groups |
+| --- | --- | --- | --- |
+| [`multiWriter`](#structure) (Go) | success, or the first error | in order, up to an error | replaced by their members |
+| [`BitmapAnd`](#combining-results-postgresqls-bitmap-nodes) (PostgreSQL) | the intersection of all results | in order, until it is empty | yes |
+| [`PassManager`](#a-sequence-that-is-a-step-llvms-pass-managers) (LLVM) | what every pass has preserved, and all facts about this unit | in order | replaced by their members, or wrapped |
+| [`page_counter`](#totals-kept-in-the-group-linux-page-counters) (Linux) | the sum | never: a member updates its groups | yes |
+| [`dma_fence_array`](#waiting-for-a-group-linux-fence-arrays) (Linux) | done when all are done | to register callbacks, and on each status check before that | not allowed |
+
+## Combining results: PostgreSQL's bitmap nodes
+
+For a condition such as `a = 1 AND b = 2` with an index on each column, PostgreSQL can scan both indexes and intersect the results before it [reads any rows](https://github.com/postgres/postgres/blob/REL_18_7/doc/src/sgml/indices.sgml#L679-L693). Each scan returns a bitmap of row addresses. A `BitmapAnd` or `BitmapOr` node combines the bitmaps of its children and returns a bitmap too. All of them are run by the same function:
+
+<Excerpt file="composite-code/pg-multiexec.c" name="PostgreSQL 18.7">
+
+- `PlanState` is the common first part of all plan nodes at run time, and `nodeTag` reads the number that identifies the type.
+- `Node` is the most general type. The callers here expect a bitmap.
+
+</Excerpt>
+
+`BitmapAnd` calls this function for each child. The child can be an index scan or another combination:
+
+<Excerpt file="composite-code/pg-bitmapand.c" name="PostgreSQL 18.7">
+
+- `TIDBitmap` is a set of row addresses. A TID, or tuple identifier, is a page number and a position in the page. If the set gets too large, it keeps only the numbers of some pages, whose rows are tested again later.
+- `tbm_intersect` changes its first argument to the intersection of both.
+- `elog(ERROR, …)` ends the query with an error.
+
+</Excerpt>
+
+The group's knowledge of its operation saves work. After an empty intersection, the remaining indexes aren't scanned. `BitmapOr` goes further and [looks at the type of each child](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/executor/nodeBitmapOr.c#L136-L160). If the child is an index scan, the node hands it the bitmap built so far, and the scan adds its rows directly. This avoids a separate union for each such child, but the group now depends on one kind of member. How the planner chooses between indexes depends on [[systems/databases/query-planning-and-joins#Row estimates for correlated columns|its estimate of the number of rows]].
+
+## A sequence that is a step: LLVM's pass managers
+
+An optimizer runs passes, each of which analyzes or changes one unit of code, such as a function. LLVM's `PassManager` holds a list of passes and has the method `run` that makes it a pass:
+
+<Excerpt file="composite-code/llvm-passmanager.h" name="LLVM 23.1.8">
+
+- `IRUnitT` is the type of the unit, for example a function or a whole module. IR is LLVM's intermediate representation of the program.
+- `AnalysisManagerT` caches facts about the code, for example which loops it has.
+- `PassModel` is a wrapper with a virtual method `run` that calls the pass, and `PassConceptT` is its abstract base class. Passes therefore need no virtual methods of their own.
+
+</Excerpt>
+
+<Excerpt file="composite-code/llvm-run.h" name="LLVM 23.1.8">
+
+- `PreservedAnalyses` is the set of cached facts that are still correct after a pass. It starts with `all()`.
+- `AM.invalidate` discards the others. A type of fact can replace this rule with a test of its own.
+
+</Excerpt>
+
+A fact is still correct after the group only if it is after each pass, so the results are combined by intersection. The last step reports all facts about this unit as preserved, because `invalidate` has already removed the outdated ones. A function pass can't go directly into a list of module passes. `ModuleToFunctionPassAdaptor` is a module pass that [holds one function pass](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/include/llvm/IR/PassManager.h#L873-L891), which may be a pass manager, and runs it on each function in the module that has a body.
+
+## Totals kept in the group: Linux page counters
+
+Linux control groups (cgroups) form a tree, and a [[systems/operating-systems/memory/limits-and-oom|memory limit]] applies to everything below the group that has it. Each group has a `page_counter` for memory, and others, for example for swap. A counter has the usage, the limit and a link to the parent's counter. Memory is charged to a counter and all its ancestors:
+
+<Excerpt file="composite-code/page-counter.c" name="Linux 7.4">
+
+- `atomic_long_add_return` adds to a counter that several processors may change, and returns the new value.
+- `data_race` marks an access that is deliberately not synchronized.
+- `page_counter_cancel` subtracts the pages from one counter.
+- `fail` receives the counter whose limit was reached.
+
+</Excerpt>
+
+Here the members do the combining. A change costs one update per level, and reading a group's usage is a single load, however many groups are below it. To make updates rarer, the kernel first [tries to charge at least 64 pages](https://github.com/torvalds/linux/blob/v7.4/mm/memcontrol.c#L2708-L2748) and serves later requests from the surplus.
+
+## Waiting for a group: Linux fence arrays
+
+A `dma_fence` in the kernel stands for work on a device, mostly a GPU, that will finish later. Drivers can wait for a fence or [[software/design-patterns/observer|register a callback]]. A `dma_fence_array` contains the fence that represents the whole group:
+
+<Excerpt file="composite-code/fence-array.h" name="Linux 7.4">
+
+- `base` is the group's own fence. Code that receives a pointer to it uses it like any other.
+- `irq_work` runs a function soon afterwards, normally in interrupt context.
+- `callbacks` has a record for each member that points back to the group.
+- `__counted_by` names the field with the array's length, for bounds checks by the compiler.
+
+</Excerpt>
+
+The first wait for the group, or the first callback on it, makes the group register a callback with every member. The last member to finish completes the group:
+
+<Excerpt file="composite-code/fence-array.c" name="Linux 7.4">
+
+- `container_of` gets from a pointer to a field to the structure around it.
+- `num_pending` starts at the number of members, and `atomic_dec_and_test` returns true when it reaches 0.
+- `array->work` signals the group's fence.
+- `dma_fence_get` and `dma_fence_put` [[software/design-patterns/reference-count|count references]], so that the array exists until its last callback has run.
+- `dma_fence_array_set_pending_error` keeps the first error among the members.
+
+</Excerpt>
+
+`dma_resv_get_singleton`, which returns "a single fence" for a buffer, shows the use. It [returns the fence itself](https://github.com/torvalds/linux/blob/v7.4/drivers/dma-buf/dma-resv.c#L627-L661) if there is exactly one, an array if there are several, and `NULL` if there is none.
+
+## Failure of one member
+
+An operation on a group can fail after some members have carried it out:
+
+- **Stop and report.** After an error in the third writer, the first two have the data and later ones don't. `MultiWriter` returns the error, but not whose it was.
+- **Undo.** `page_counter_try_charge` takes the pages back from the counter that was full and from those below it. In between, these counters are too high, and a [comment in the loop](https://github.com/torvalds/linux/blob/v7.4/mm/page_counter.c#L149-L156) accepts that a smaller charge at the same moment may fail for this reason. A write to a socket or a file can't be taken back like this.
+- **Continue.** A fence array waits for the remaining members after an error, since their work is still running, and reports the first error at the end.
+
+## Depth and cycles
+
+A tree of groups is usually processed by recursion, and its depth is then limited by the stack. `MultiExecProcNode` checks the remaining stack at each level. `MultiWriter` and `addPass` replace a group of their own type by its members, which keeps the list flat. A fence array warns if [a member is a container itself](https://github.com/torvalds/linux/blob/v7.4/drivers/dma-buf/dma-fence-array.c#L228-L241), because recursion could overflow the kernel's small stack, and leaves the flattening to the caller.
+
+If every object receives its members when it is created and can't change them, a cycle is impossible. `MultiWriter` fixes its own list, but a member such as a `bufio.Writer` can be redirected later with `Reset`, even to the group itself.
+
+An epoll instance is different. It watches file descriptors, is itself a file descriptor that can be watched, and accepts new members at any time. Two instances that watch each other would pass a wakeup around in a circle. `epoll_ctl` therefore [walks the instances below the new member and above the group](https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c#L2473-L2492) before it adds one instance to another. It returns `ELOOP` if it finds a cycle or a chain of more than [four links](https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c#L220). A global lock keeps two threads from building a cycle together.
+
+## Adding members
+
+The operations that change a group make no sense for a single object. In LLVM only pass managers have `addPass`, so calling it on an ordinary pass doesn't compile. With epoll, the group and its members are all plain file descriptors. The call exists for every descriptor and [returns `EINVAL`](https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c#L2672-L2677) if the first one isn't an epoll instance. The simplest rule is to fix the members at creation, as `MultiWriter` and `dma_fence_array` do.
+
+## Limits
+
+- **Operations that don't fit all.** Plan nodes share an interface that returns rows one at a time. A `BitmapAnd` has no rows to return, so [its version of that function](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/executor/nodeBitmapAnd.c#L34-L46) only raises an error. Conversely, each operation in the common interface needs an implementation for every type. An LLVM pass writes `run`, and inherits a default for printing that groups replace. An operation that few callers need can be a [[software/design-patterns/visitor|visitor]] instead.
+- **Lost detail.** One result stands for many. A caller that needs the outcome for each member has to look inside the group.
+- **The slowest member.** `MultiWriter` calls its members one after the other, so a slow network connection delays the local file as well.
+- **Hidden cost.** An operation that looks like a single call can visit a whole tree.

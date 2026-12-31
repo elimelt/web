@@ -1,0 +1,160 @@
+---
+title: Immutable Snapshot
+category: Software Engineering
+tags:
+  - system-design
+  - concurrency
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Readers using a fixed version of the data while writers create new ones. Examples: a copied slice in Go, RCU in Linux, LevelDB's file versions and PostgreSQL's transaction snapshots, compared by when old versions are freed."
+sources:
+  - title: "Go 1.27.5: image formats (src/image/format.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/image/format.go#L25-L81
+    type: source code
+  - title: "Linux v7.4: TCP Fast Open keys (net/ipv4/tcp_fastopen.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_fastopen.c#L117-L326
+    type: source code
+  - title: "Linux v7.4: What is RCU? (Documentation/RCU/whatisRCU.rst)"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/RCU/whatisRCU.rst
+    type: documentation
+  - title: "LevelDB 1.23: versions (db/version_set.cc)"
+    url: https://github.com/google/leveldb/blob/1.23/db/version_set.cc#L455-L860
+    type: source code
+  - title: "PostgreSQL 18.7: snapshots (src/backend/utils/time/snapmgr.c)"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/time/snapmgr.c#L1885-L1999
+    type: source code
+---
+
+A reader that needs several values which belong together can take a lock, and then readers and writers wait for each other. The alternative is never to change data that a reader may be using. A writer builds a new version beside the old one and then makes it the current one in a single step. A reader picks up the current version once and uses it to the end. It sees all of a change or none of it, and while it reads, it neither waits for writers nor delays them. (Some implementations take a short lock to pick up the version.)
+
+Old versions have to be freed at some point, and only after the last reader has finished with them. Implementations differ mainly in how they find that point.
+
+## Structure
+
+Go's `image` package has a list of the file formats that it can decode. Packages such as `image/png` add themselves to the list, and every call to `image.Decode` searches it:
+
+<Excerpt file="immutable-snapshot-code/go-formats.go" name="Go 1.27.5">
+
+- `atomic.Value` holds one value of any type. `Load` and `Store` are atomic, and a reader that loads a value also sees everything written before it was stored.
+- `.([]format)` converts the loaded value back to a slice. With the second result ignored, an empty `atomic.Value` gives a `nil` slice.
+- `append` copies the array if it is full. Otherwise it writes behind the end of the old slice, where readers of the old slice don't look.
+- `Peek` returns the first bytes of the file without consuming them, and `magic` is the pattern that they have to match.
+
+</Excerpt>
+
+`sniff` loads the slice once and takes no lock. The mutex is only for writers: without it, two could start from the same old list, and one of the additions would be lost.
+
+| Example | A version is | A reader gets it by | An old version is freed |
+| --- | --- | --- | --- |
+| Go | a slice | loading a pointer | by the garbage collector |
+| [Linux RCU](#a-grace-period-fast-open-keys-in-linux) | a structure | loading a pointer | when all readers of that time have finished |
+| [LevelDB](#reference-counts-leveldbs-files) | a list of files | incrementing a counter under a mutex | when its counter reaches zero |
+| [PostgreSQL](#a-snapshot-as-a-test-postgresql) | the rows that pass a test | recording which transactions are running | when it was replaced before the oldest snapshot in use |
+
+## A grace period: Fast Open keys in Linux
+
+TCP Fast Open lets a returning client send data in its first packet. The client proves that it has connected before with a cookie, which the server computes from the two addresses and a secret key. The key can be changed at any time, and the previous one kept as a second key for older cookies. The keys and their number form one version:
+
+<Excerpt file="immutable-snapshot-code/fastopen.h" name="Linux 7.4">
+
+- SipHash is a hash function with a secret key.
+- `rcu` holds what is needed to free the structure later.
+
+</Excerpt>
+
+The server checks a cookie against each key, between two calls that mark it as a reader:
+
+<Excerpt file="immutable-snapshot-code/fastopen-read.c" name="Linux 7.4">
+
+- `tcp_fastopen_get_ctx` loads the pointer with `rcu_dereference`. The socket can have keys of its own, and otherwise uses those of its network namespace.
+- `foc` is a cookie computed with one of the keys, and `orig` is the one that the client sent. The result is 0 for no match, or the number of the key.
+
+</Excerpt>
+
+RCU stands for read-copy-update. `rcu_read_lock` is not a lock in the usual sense: it excludes no writer and writes to no memory that other CPUs use. The writer fills in a new structure and swaps the pointers:
+
+<Excerpt file="immutable-snapshot-code/fastopen-write.c" name="Linux 7.4">
+
+- `xchg` stores a new pointer and returns the old one, in one atomic step. The structure's fields become visible before the pointer does.
+- `RCU_INITIALIZER` and `unrcu_pointer` only convert between pointer types for the kernel's static checker.
+- `kfree_sensitive` overwrites the memory with zeros before freeing it. `container_of` gets from a pointer to a field to the structure around it.
+- `kmalloc_obj` allocates one structure, and `get_unaligned_le64` reads 8 bytes as a little-endian number.
+
+</Excerpt>
+
+`call_rcu` returns at once and calls the given function after a **grace period**, the time until every reader that was active at the call has finished. Later readers can only find the new pointer, so no reader can still use the old structure. The kernel doesn't record who reads which structure. It waits for all readers, including those of unrelated data.
+
+## Reference counts: LevelDB's files
+
+LevelDB stores most data in sorted files that it never modifies. A background thread merges several files into new ones. A `Version` is the list of files that make up the database at one time, and a read holds on to one while it searches the files:
+
+<Excerpt file="immutable-snapshot-code/leveldb-get.cc" name="LevelDB 1.23">
+
+- `mem_` is the table of recent writes in memory. `imm_` is a full one that is being written to a file, or null.
+- `MutexLock` locks the mutex until the function returns.
+- `LookupKey` combines the key with a sequence number. A search with it finds the latest entry that isn't newer.
+- A `Slice` in LevelDB is a pointer and a length.
+
+</Excerpt>
+
+The mutex is held only while the pointers are read and the counters changed, and not during the search. All three pointers are read under one lock. Otherwise a table could move from memory to a file between two of the reads, and its entries would be in neither.
+
+`mem_` still receives writes, so it isn't immutable. Each entry has a sequence number, and `snapshot` excludes the entries added since. The same number is all that LevelDB's public [`GetSnapshot`](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L1181-L1184) records.
+
+A merge ends by building the next version from the current one and a list of files added and removed:
+
+<Excerpt file="immutable-snapshot-code/leveldb-version.cc" name="LevelDB 1.23">
+
+- `Unref` is called with the mutex held, so `refs_` is an ordinary integer.
+- Deleting a `Version` also decrements a counter in each of its files.
+
+</Excerpt>
+
+The current version has one reference from the database itself. When another one replaces it, it lives on until the last read, [[software/design-patterns/iterator#Changes during the iteration|open iterator]] or merge that uses it has released it. LevelDB deletes files that are [in no live version](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L234-L290) when it next cleans up.
+
+## A snapshot as a test: PostgreSQL
+
+An update in PostgreSQL adds a new version of the row and leaves the old one in the table. Both are marked with the ids of the transactions that created and replaced them. A snapshot holds no rows. It records which transactions had finished when it was taken:
+
+<Excerpt file="immutable-snapshot-code/pg-snapshot.h" name="PostgreSQL 18.7">
+
+- XID and xact id are short for transaction id, a number that is assigned in increasing order.
+- `xip` lists the transactions that were in progress.
+- The closed part includes subtransactions, which are created by savepoints and can be rolled back separately.
+
+</Excerpt>
+
+This function returns true if a transaction counts as still running, whatever it has done since:
+
+<Excerpt file="immutable-snapshot-code/pg-xid-in-snapshot.c" name="PostgreSQL 18.7">
+
+- MVCC stands for multiversion concurrency control, the general name for keeping several versions of a row.
+- The ids are 32-bit numbers that wrap around. `TransactionIdPrecedes` compares them with that in mind.
+- `pg_lfind32` searches an array.
+
+</Excerpt>
+
+A row version is visible if the snapshot counts the transaction that created it as finished and that transaction committed, and the same isn't true of a transaction that replaced it. ([[systems/databases/mvcc-snapshot-isolation#The visibility rule|The full rule]] also covers the transaction's own changes.) Every query can thus see a different state of the same table, at the cost of a test for each row version it meets.
+
+## The cost of a long reader
+
+A reader doesn't block writers while it uses its version, but it can prevent memory or disk space from being freed:
+
+- **Garbage collection** frees a version when nothing refers to it. A reader retains only the version that it uses.
+- **A grace period** is delayed by any reader. Everything else that has been replaced meanwhile waits too, and a reader that takes [21 seconds](https://github.com/torvalds/linux/blob/v7.4/kernel/rcu/Kconfig.debug#L116-L125) causes a warning by default. In the basic form of RCU, readers must also not sleep.
+- **A [[software/design-patterns/reference-count|reference count]]** retains one version. An open LevelDB iterator keeps the files of its version on disk, and writes to the counter cost time if many CPUs share it.
+- **The oldest snapshot** is a limit for all versions. LevelDB [keeps every entry](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L904-L963) newer than its oldest open snapshot. In PostgreSQL, one idle transaction can [[systems/databases/mvcc-snapshot-isolation#Dead versions and idle transactions|keep `VACUUM` from removing]] rows that were replaced since it began.
+
+## Concurrent writers
+
+The pattern separates readers from writers, and not writers from each other. If the new version is computed from the old one, writers have to take turns, or publish with a compare-and-swap and start again if another writer was faster. Go's formats have a mutex, and `LogAndApply` [requires](https://github.com/google/leveldb/blob/1.23/db/version_set.h#L176-L181) that no other thread is in it. The Fast Open keys need no lock, because a new version doesn't depend on the old one: `xchg` gives each writer a different old pointer to free. In PostgreSQL, if two transactions update the same row, [[systems/databases/mvcc-snapshot-isolation#Concurrent writes to one row|the second waits until the first has ended]]. Transactions that update different rows don't wait.
+
+## Limits
+
+- **Old data.** A reader can act on a version that has been replaced. Linux may accept a cookie made with a key that was removed a moment earlier. If that is wrong, the reader has to check again under a lock.
+- **Copying.** Each change to a LevelDB version builds the complete list of files again. The form suits data that is read far more often than it is changed.
+- **Loading twice.** A function that loads the pointer a second time may get another version, and combine values that never existed together.
+- **No enforcement.** The compilers of C and Go don't prevent a write to a published version. PostgreSQL even [reuses the memory](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/time/snapmgr.c#L140-L142) of its most recent snapshot for the next one, so code that keeps a snapshot has to register it or make it the active one, and [both copy it](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/time/snapmgr.c#L842-L843).

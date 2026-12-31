@@ -1,0 +1,200 @@
+---
+title: Event Loop
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+  - concurrency
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "One thread waiting for many event sources and calling the handler of each event. Examples: Valkey, nginx, Go's network poller and a block device server on io_uring, compared by timers, fairness and stale events."
+sources:
+  - title: "Valkey 8.1.13: event loop (src/ae.c)"
+    url: https://github.com/valkey-io/valkey/blob/8.1.13/src/ae.c#L185-L548
+    type: source code
+  - title: "nginx 1.29.8: event loop (src/event/ngx_event.c)"
+    url: https://github.com/nginx/nginx/blob/release-1.29.8/src/event/ngx_event.c#L194-L264
+    type: source code
+  - title: "nginx 1.29.8: epoll (src/event/modules/ngx_epoll_module.c)"
+    url: https://github.com/nginx/nginx/blob/release-1.29.8/src/event/modules/ngx_epoll_module.c#L783-L936
+    type: source code
+  - title: "Go 1.27.5: network poller (src/runtime/netpoll_epoll.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/runtime/netpoll_epoll.go
+    type: source code
+  - title: "Linux v7.4: ublk test server (tools/testing/selftests/ublk/kublk.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/tools/testing/selftests/ublk/kublk.c#L726-L768
+    type: source code
+  - title: "Pyarali, Harrison, Schmidt and Jordan: Proactor (1997)"
+    url: https://www.dre.vanderbilt.edu/~schmidt/PDF/proactor.pdf
+    type: paper
+---
+
+A server with ten thousand open connections often has work on only a few of them. A thread that calls `read` on one connection sleeps until data arrives there and can't serve the others. An event loop reverses the order: one thread waits for all connections in a single call, which returns those that are ready, and calls a function registered for each. The functions, called **handlers**, must not wait themselves.
+
+The literature on patterns calls this the **Reactor**, after a [paper by Douglas Schmidt](https://www.dre.vanderbilt.edu/~schmidt/PDF/reactor-siemens.pdf). Handlers run one at a time, so they can share data without locks. In return, each one delays all the others for as long as it runs.
+
+## Structure
+
+Valkey, a database in memory that began as a fork of Redis, has a loop of about 600 lines. For each file descriptor it keeps which events to wait for and what to call:
+
+<Excerpt file="event-loop-code/ae.h" name="Valkey 8.1.13">
+
+- `BARRIER` asks for the write handler to be called before the read handler.
+- `clientData` is passed to the handlers unchanged. For a connection it points to the connection's state.
+
+</Excerpt>
+
+Registering a handler stores it under the descriptor's number and adds the descriptor to those that the [[software/design-patterns/observer#Recording the event for later: epoll|kernel watches]]:
+
+<Excerpt file="event-loop-code/ae-create.c" name="Valkey 8.1.13">
+
+- `aeApiAddEvent` calls `epoll_ctl` on Linux. Other files implement the same function with `kqueue`, `select` and Solaris event ports.
+
+</Excerpt>
+
+One pass of the loop waits and then calls the handlers. [`aeMain`](https://github.com/valkey-io/valkey/blob/8.1.13/src/ae.c#L543-L548) repeats it until the server stops:
+
+<Excerpt file="event-loop-code/ae-process.c" name="Valkey 8.1.13">
+
+- `aeApiPoll` calls `epoll_wait` and fills `fired` with the ready descriptors.
+- `custompoll` replaces that call when Valkey lets one of its I/O threads do the waiting.
+- `invert` is set for a descriptor that asked for its write handler to be called first.
+- `processTimeEvents` calls the timers that are due.
+
+</Excerpt>
+
+| Example | The kernel reports | The loop then | Timers |
+| --- | --- | --- | --- |
+| Valkey | readiness | calls a handler | unsorted list |
+| [nginx](#timers-in-a-tree-and-posted-events-nginx) | readiness | calls a handler or queues the event | red-black tree |
+| [Go](#resuming-goroutines-gos-network-poller) | readiness | makes a goroutine runnable | kept by the scheduler |
+| [ublk server](#completions-instead-of-readiness-io_uring) | completion | calls a handler with the result | none in the loop |
+
+## Work before the wait: Valkey
+
+A handler for a command changes the data and leaves its reply in a buffer. The replies are sent by a function that the loop calls before each wait:
+
+<Excerpt file="event-loop-code/before-sleep.c" name="Valkey 8.1.13">
+
+- AOF stands for append-only file, a log of the commands that changed data. It is off by default.
+- `dont_sleep` makes the next wait return at once, for example if a connection has decrypted data left in memory.
+
+</Excerpt>
+
+The hook runs once per pass, whatever the number of ready clients. With `appendfsync always`, all commands of a pass are therefore written to the log and [[systems/databases/write-ahead-logging-and-recovery#Group commit|flushed to disk together]], and only then are the replies sent. Sending also usually succeeds at once, so a write handler is [registered only](https://github.com/valkey-io/valkey/blob/8.1.13/src/networking.c#L2729-L2733) if part of the reply is left, because the socket's buffer is full or the limit per call was reached.
+
+## Timers in a tree and posted events: nginx
+
+A loop has no separate thread for timers. It limits the wait to the time until the next timer, which it has to find on every pass. Valkey [scans its list](https://github.com/valkey-io/valkey/blob/8.1.13/src/ae.c#L296-L320), which holds only a few entries. nginx has timeouts for individual connections and keeps them in a red-black tree, a balanced search tree, ordered by the time they expire:
+
+<Excerpt file="event-loop-code/nginx-loop.c" name="nginx 1.29.8">
+
+- `ngx_event_find_timer` returns the milliseconds until the leftmost entry of the tree expires.
+- `ngx_process_events` stands for the function of the selected module, such as the one for epoll.
+- `NGX_UPDATE_TIME` makes that function update `ngx_current_msec`, the cached clock, after the wait.
+
+</Excerpt>
+
+<Excerpt file="event-loop-code/nginx-timers.c" name="nginx 1.29.8">
+
+- `sentinel` stands for an empty subtree, and `ngx_rbtree_data` gets from a tree node to the event that contains it.
+- The subtraction is cast to a signed type, so the comparison also works after the clock has wrapped around.
+
+</Excerpt>
+
+A posted event is one whose handler is to run later, without a new report from the kernel. Events posted to `ngx_posted_events` run at the end of the same pass, and those posted to `ngx_posted_next_events` in the next one, after a wait of zero milliseconds. The second queue lets a handler with more work give way to other connections first.
+
+## Resuming goroutines: Go's network poller
+
+In the loops above, the state of a connection between two events is [[systems/operating-systems/concurrency/4-concurrency-and-threads#Event loops and continuations|kept in a structure]], because a handler's local variables are lost when it returns. Go hides the loop behind calls that look as if they blocked. A read first tries the system call, and waits only if there is no data:
+
+<Excerpt file="event-loop-code/go-fd-read.go" name="Go 1.27.5">
+
+- `EAGAIN` is the error for "nothing to read now" on a non-blocking descriptor.
+- `waitRead` records the goroutine in the descriptor's `pollDesc` and suspends it.
+- `maxRW` is 1 GB, because some systems can't read 2 GB or more in one call.
+
+</Excerpt>
+
+The scheduler calls `netpoll`, among other times when a thread finds no goroutine to run. In place of calling handlers, it returns the goroutines that can continue:
+
+<Excerpt file="event-loop-code/go-netpoll.go" name="Go 1.27.5">
+
+- `epfd` is the epoll instance and `pd` the `pollDesc` of the ready descriptor.
+- One call returns at most 128 events, and the next call returns the rest.
+- `setEventErr` records that epoll reported only an error.
+- `netpollready` adds the goroutines that wait to read or write on `pd` to the list `toRun`, and returns the change in the number of waiting ones.
+
+</Excerpt>
+
+The goroutine's stack holds the state between events, and several threads can run the resumed goroutines. Handlers therefore no longer exclude each other, and shared data needs locks again.
+
+## Completions instead of readiness: io_uring
+
+Readiness means that a call wouldn't block. epoll [rejects ordinary files](https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c#L2664-L2666), and a read from disk can block the loop. With io_uring, the program starts operations and the kernel reports when they have finished. The [paper that described this form](https://www.dre.vanderbilt.edu/~schmidt/PDF/proactor.pdf) calls it the **Proactor**.
+
+The Linux tests contain a server for ublk, a driver for block devices that passes each request to a program in user space. This function prepares a flush of the file that backs the device:
+
+<Excerpt file="event-loop-code/ublk-submit.c" name="Linux 7.4">
+
+- An SQE (submission queue entry) describes one operation. Its `user_data` is returned with the result.
+- `build_user_data` packs the request's number (`tag`), the operation and the queue into 64 bits.
+- `IOSQE_FIXED_FILE` says that the file is given by its index in a table registered with the kernel.
+
+</Excerpt>
+
+The loop submits everything that has been prepared and waits for at least one result, in one system call:
+
+<Excerpt file="event-loop-code/ublk-loop.c" name="Linux 7.4">
+
+- A CQE (completion queue entry) holds `user_data` and the operation's result.
+- `io_uring_cq_advance` gives the entries back.
+
+</Excerpt>
+
+<Excerpt file="event-loop-code/ublk-done.c" name="Linux 7.4">
+
+- `ublk_completed_tgt_io` subtracts this operation from the request's count and is true when none is left.
+- `ublk_complete_io` prepares the answer to the driver, which the next pass submits.
+
+</Excerpt>
+
+A buffer can't be reused or freed until its operation has completed, even if the connection is no longer wanted. With readiness, the program needs a buffer only while it makes the call.
+
+## Handlers that run too long
+
+A handler that needs a second stops the service for a second. Remedies differ:
+
+- **A limit per call.** Valkey stops writing a long reply [after about 64 KB](https://github.com/valkey-io/valkey/blob/8.1.13/src/networking.c#L2296-L2309), unless it uses more memory than `maxmemory` allows. nginx sends [at most 2 MB](https://github.com/nginx/nginx/blob/release-1.29.8/src/http/ngx_http_core_module.c#L3877-L3878) of a response per call by default and [posts the event](https://github.com/nginx/nginx/blob/release-1.29.8/src/http/ngx_http_write_filter_module.c#L334-L336) for the next pass.
+- **Another thread.** Valkey's `UNLINK`, and by default `DEL`, removes a key at once and lets a background thread [free a collection of more than about 64 elements](https://github.com/valkey-io/valkey/blob/8.1.13/src/lazyfree.c#L171-L184).
+- **A loop inside the handler.** A script in Valkey that has run for 5 seconds (by default) [processes events](https://github.com/valkey-io/valkey/blob/8.1.13/src/networking.c#L5105-L5156) from time to time, so that other clients at least receive an error. Handlers then run while another one is unfinished, which the code has to allow for.
+
+## Level and edge triggering
+
+A level-triggered descriptor is reported on every wait for as long as it is ready. An edge-triggered one is [[systems/networks/linux-stack/tcp-receive-and-wakeups#Level, edge and one-shot triggering|reported when something new arrives]]. Valkey uses level triggering. A handler may read a part and return, but an idle connection must not be registered for writing, since it is nearly always writable.
+
+nginx and Go register connections as edge-triggered. Go does so once for both directions, and needs no further `epoll_ctl` until the connection is closed. In exchange, the program has to keep track of data that may be left. nginx has a `ready` flag for each direction, which it [clears](https://github.com/nginx/nginx/blob/release-1.29.8/src/os/unix/ngx_recv.c#L184-L196) when a call returns `EAGAIN`.
+
+## Events for a closed descriptor
+
+One wait can report many events. The handler of the first may close the connection that the fifth belongs to, and a new connection may already use the same memory. nginx marks each use of a connection structure with a bit that is [inverted at every reuse](https://github.com/nginx/nginx/blob/release-1.29.8/src/core/ngx_connection.c#L1252-L1258). It is stored in the lowest bit of the pointer given to epoll, which is otherwise zero because the structure is aligned:
+
+<Excerpt file="event-loop-code/nginx-epoll.c" name="nginx 1.29.8">
+
+- `c->read` is the connection's read event. `active` means that it is registered with epoll, and `accept` that the connection is a listening socket.
+- `NGX_POST_EVENTS` is set while this process holds a lock on new connections. Handlers other than those for new connections then run after it is released.
+- `available` is the number of bytes to read, and -1 means that it isn't known.
+
+</Excerpt>
+
+Go's `fdseq`, compared with `tag` above, has the same purpose and more bits. Valkey checks the current mask before each call, which skips a descriptor whose handlers have been removed. It doesn't detect that the number has been reused. The new connection's handler may then be called without cause, and its read returns `EAGAIN`.
+
+## Limits
+
+- **Any blocking call.** A name lookup or a page fault on a slow disk stops all clients.
+- **One core.** A loop uses one CPU. nginx can run several processes with a loop each. Valkey can move reading and writing to threads, and runs commands in the main thread.
+- **Late timers.** A timer runs only between handlers, so it is late by the time that they need.
+- **Split control flow.** The code for a request is divided at every wait, and a stack trace shows only the current part.
