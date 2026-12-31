@@ -1,0 +1,170 @@
+---
+title: Linear Attention and the Delta Rule
+category: Machine Learning
+tags:
+  - attention
+  - neural-networks
+  - language-modeling
+  - llm-inference
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: Recurrent layers that replace attention with one matrix of fixed size. Covers linear attention, DeltaNet, Gated DeltaNet and Mamba-2, how many key-value pairs such a state can return, how training computes it in chunks, and why hybrid models keep some attention layers.
+sources:
+  - title: "Katharopoulos et al. (2020), Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention"
+    url: https://arxiv.org/abs/2006.16236
+    type: paper
+  - title: "Schlag, Irie, and Schmidhuber (2021), Linear Transformers Are Secretly Fast Weight Programmers"
+    url: https://arxiv.org/abs/2102.11174
+    type: paper
+  - title: "Yang et al. (2024), Parallelizing Linear Transformers with the Delta Rule over Sequence Length"
+    url: https://arxiv.org/abs/2406.06484
+    type: paper
+  - title: "Yang, Kautz, and Hatamizadeh (2025), Gated Delta Networks: Improving Mamba2 with Delta Rule"
+    url: https://arxiv.org/abs/2412.06464
+    type: paper
+  - title: "Dao and Gu (2024), Transformers are SSMs: Generalized Models and Efficient Algorithms Through Structured State Space Duality"
+    url: https://arxiv.org/abs/2405.21060
+    type: paper
+  - title: "Waleffe et al. (2024), An Empirical Study of Mamba-based Language Models"
+    url: https://arxiv.org/abs/2406.07887
+    type: paper
+  - title: "NVIDIA (2025), Nemotron-H: A Family of Accurate and Efficient Hybrid Mamba-Transformer Models"
+    url: https://arxiv.org/abs/2504.03624
+    type: paper
+  - title: Hugging Face Transformers, Qwen3-Next and Mamba-2
+    url: https://github.com/huggingface/transformers/tree/bca8e2bce57fcb10b418a54c37b8585d35449c16/src/transformers/models
+    type: code
+---
+
+Without its softmax, attention needs no list of earlier tokens. Their keys and values add up to one matrix of fixed size, and a layer that updates this matrix at every token is a [[ml/deep-learning/recurrent-neural-networks#Linear recurrences|linear recurrence]]. DeltaNet, Gated DeltaNet and Mamba-2 are such layers and differ in how a token changes the matrix. Qwen3-Next and Nemotron-H use them in most places where a transformer has attention.
+
+## Attention without the softmax
+
+[[ml/deep-learning/decoder-only-transformers#Scaled dot-product self-attention|Attention]] gives a query $q$ the average of all earlier values $v_i$, weighted by $e^{q \cdot k_i}$. The exponential of $q \cdot k_i$ can't be written as the product of a finite vector made from $q$ and one made from $k_i$, so every key has to be kept until the query arrives.
+
+If the weight is the dot product itself, the query can be moved out of the sum:
+
+$$
+\sum_i (q \cdot k_i)\, v_i = \Big(\sum_i v_i k_i^T\Big)\, q = S q
+$$
+
+A key of $d$ numbers and a value of $m$ numbers give a state $S$ of $m \times d$ numbers. Each token adds $v k^T$ to it, and its query reads $Sq$. The cost per token doesn't grow with the length of the text, while attention [[ml/serving-systems/attention-kernels#Memory bandwidth limits decoding|has to read]] [[ml/serving-systems/transformers#KV cache|a cache]] that grows with every token.
+
+This is *linear attention*.<Side>It is also called a *fast weight* layer. $S$ acts as a weight matrix that changes with every token, while the matrices that produce $q$, $k$ and $v$ change only in training.</Side> The [2020 paper](https://arxiv.org/abs/2006.16236) that introduced it for transformers made all numbers in $q$ and $k$ positive and divided by the sum of the weights. Qwen3-Next's layer [scales queries and keys to length 1](https://github.com/huggingface/transformers/blob/bca8e2bce57fcb10b418a54c37b8585d35449c16/src/transformers/models/qwen3_next/modeling_qwen3_next.py#L596-L598) instead and normalizes the output.
+
+## The delta rule
+
+With keys of length 1, reading with $k_j$ returns
+
+$$
+S k_j = v_j + \sum_{i \ne j} (k_i \cdot k_j)\, v_i
+$$
+
+The second term vanishes only if the other keys are orthogonal to $k_j$. If the same key is written twice, the read returns the sum of both values, and nothing in the state distinguishes old from new.
+
+DeltaNet first reads what the key already returns and writes only the difference:
+
+$$
+S \leftarrow S + \beta\,(v - S k)\, k^T
+$$
+
+This is one step of gradient descent on the squared error $\tfrac12 \lVert v - Sk \rVert^2$. Its gradient with respect to $S$ is $-(v - Sk)\,k^T$, and $\beta$ is the step size, computed from the token and between 0 and 1.<Side>Widrow and Hoff's learning rule of 1960 for a single linear unit has this form, and [Schlag, Irie and Schmidhuber](https://arxiv.org/abs/2102.11174) applied it to linear attention.</Side> After the step, the key returns $(1-\beta)\,Sk + \beta v$. With $\beta = 1$ that is exactly $v$, and queries orthogonal to $k$ read the same as before.
+
+The correction favors the newest pair over older ones. Write 1 under a key, then −1 under a second key whose dot product with the first is 0.6:
+
+| Read with | Sum | Delta rule, $\beta = 1$ |
+| --- | --- | --- |
+| the first key (1 was written) | 1 − 0.6 = 0.4 | 1 − 0.6 × 1.6 = 0.04 |
+| the second key (−1 was written) | −1 + 0.6 = −0.4 | −1 |
+
+The second key already returned 0.6, so the delta rule wrote −1.6 to correct it.
+
+## Decay and Mamba-2
+
+The delta rule removes an association only when a token with a similar key arrives. A decay factor $\alpha$ between 0 and 1 shrinks everything at once, so one token can clear the state, for example where a new document starts. Gated DeltaNet uses decay and the delta rule together. In Qwen3-Next, each head computes $\alpha$ and $\beta$ from the token:
+
+```python
+# Decay the recurrent state
+decay_t = decay[:, :, i].exp()[..., None, None]
+last_recurrent_state = last_recurrent_state * decay_t
+# Update the recurrent state with the current token
+beta_t = beta[:, :, i].unsqueeze(-1)
+kv_mem = (last_recurrent_state * k_t.unsqueeze(-1)).sum(dim=-2)
+delta = (v_t - kv_mem) * beta_t
+last_recurrent_state = last_recurrent_state + k_t.unsqueeze(-1) * delta.unsqueeze(-2)
+```
+
+This is the [loop for generating one token at a time](https://github.com/huggingface/transformers/blob/bca8e2bce57fcb10b418a54c37b8585d35449c16/src/transformers/models/qwen3_next/modeling_qwen3_next.py#L612-L624). `decay` holds $\log \alpha$, `kv_mem` is the old read $Sk$, and the state is stored transposed, with a row for each number of the key.
+
+Mamba-2 was derived from state-space models, which describe a system by $h_t = A h_{t-1} + B x_t$ and $y_t = C h_t$. It restricts $A$ to [one number times the identity](https://arxiv.org/abs/2405.21060) and computes $B$ and $C$ from each token. With $B$ as the key, $x$ as the value and $C$ as the query, the update is a sum with decay:
+
+| Layer | Update |
+| --- | --- |
+| Linear attention | $S + v k^T$ |
+| Mamba-2 | $e^{-a\Delta} S + \Delta\, v k^T$ |
+| DeltaNet | $S + \beta\,(v - Sk)\,k^T$ |
+| Gated DeltaNet | $\alpha S + \beta\,(v - \alpha S k)\,k^T$ |
+
+$\Delta$ is the *step size* that each head computes from the token, and $a > 0$ is a learned constant. In [the code](https://github.com/huggingface/transformers/blob/bca8e2bce57fcb10b418a54c37b8585d35449c16/src/transformers/models/mamba2/modeling_mamba2.py#L229-L277) a larger $\Delta$ shrinks the state more and gives the new pair more weight.<Side>Kimi Linear's layer is [a Gated DeltaNet](https://github.com/huggingface/transformers/blob/bca8e2bce57fcb10b418a54c37b8585d35449c16/src/transformers/models/kimi_linear/modular_kimi_linear.py#L249-L251) with a separate $\alpha$ for every number of the key instead of one per head.</Side>
+
+## Recall from a fixed-size state
+
+The figure measures the update rules on random keys of 32 numbers. Each value is one of 64 random vectors, also of 32 numbers. A pair counts as recalled if reading with its key gives a result closest to the right one of the 64. The decay is fixed at 0.95 per write.
+
+<RecallByAge id="recall" />
+
+On the left, <Try on="recall" do="16">16 pairs</Try> are nearly all recalled under every rule. After <Try on="recall" do="128">128</Try>, the sum still returns 48% of them, whatever their age. The delta rule returns 24%, about 31 pairs, most of them among the last 32 written. It doesn't raise the capacity of the state, but determines which pairs are lost.
+
+On the right, only 16 keys exist and each write replaces the value of one of them. The sum mixes all values that a key has had, and 14% of the current ones are recalled. Decay raises this to 65%, but also fades the values of keys that weren't rewritten. The delta rule recalls 94%.
+
+For $n$ keys to return $n$ arbitrary values exactly, the keys must be linearly independent, so a head can hold at most $d$ pairs, here 32.
+
+Picking the closest of a known set tolerates errors. A sum still returns half of its pairs after about $dm / (2 \ln V)$ writes, where $V$ is the number of possible values. That is 123 in the figure.<Side>The best-fitting vector is found from the dot products of the read with all $V$. The right one gives $m$ on average. The others have mean 0 and variance about $mn/d$, and the largest of $V$ such numbers is near $\sqrt{2 \ln V \cdot mn/d}$. The two are equal at this $n$.</Side> For one Qwen3-Next head, with $d = m = 128$ and as many values as tokens in its vocabulary (151,936), it is 687.
+
+Attention over the same 128 stored pairs, with scores of 20 times the dot product, recalled every one. It needs the right key only to be closer to the query than the others, and its store grows with each pair.
+
+A trained model chooses what to write and which keys overlap, so these shares don't carry over to real text. In [tests on trained models](https://arxiv.org/pdf/2412.06464v3), a number hidden in about 8,000 tokens was repeated correctly by DeltaNet in 98.8% of cases, by Gated DeltaNet in 91.8% and by Mamba-2 in 30.4%.
+
+## Computing a whole sequence
+
+Training needs the output at every position, and a loop over tokens would leave a GPU mostly idle. For a sum with decay, the weight of write $i$ at token $t$ is the product of the decays in between. It doesn't depend on the state, so all tokens can be computed at once.
+
+With the delta rule, a write depends on the read before it. Within a chunk that starts from the state $S_0$, the error $e_t = v_t - S_{t-1} k_t$ is, without decay,
+
+$$
+e_t = v_t - S_0 k_t - \sum_{i < t} \beta_i\,(k_i \cdot k_t)\, e_i
+$$
+
+The products $k_i \cdot k_t$ need no state, so one matrix multiplication gives all of them. What remains is a triangular system of equations for the errors, and the state at the end of the chunk is $S_0 + \sum_i \beta_i e_i k_i^T$. Only the chunks run one after another. With [chunks of 64 tokens](https://github.com/huggingface/transformers/blob/bca8e2bce57fcb10b418a54c37b8585d35449c16/src/transformers/models/qwen3_next/modeling_qwen3_next.py#L508-L558), a sequence of 4,096 takes 64 steps instead of 4,096. [A script](https://github.com/elimelt/web/blob/main/notes/content/ml/deep-learning/linear-attention-experiments/chunks.py) checks that both ways give the same numbers.
+
+[The paper that introduced this](https://arxiv.org/abs/2406.06484) describes it with Householder matrices. The delta rule multiplies the old state by $I - \beta k k^T$, which changes only the component along $k$. With $\beta = 2$ and a $k$ of length 1, that is a reflection, called a Householder matrix; with $\beta = 1$ it removes the component. A product of 64 such matrices equals $I - W Y^T$, where $W$ and $Y$ have 64 columns each. A chunk therefore never has to form the 64 states in between, which would take $64\,d^2$ numbers.
+
+## State sizes and hybrid models
+
+| | Qwen3-Next-80B-A3B | Nemotron-H-8B |
+| --- | --- | --- |
+| Recurrent layers | [36 Gated DeltaNet](https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Instruct/blob/main/config.json) | [24 Mamba-2](https://arxiv.org/abs/2504.03624) |
+| State of one layer (heads × values × keys) | 32 × 128 × 128, 2 MiB | 128 × 64 × 128, 4 MiB |
+| Full-attention layers | 12 | 4 |
+| Keys and values of one attention layer | 2 KiB per token | 4 KiB per token |
+| All states | 72 MiB | 96 MiB |
+
+The states are stored as 32-bit numbers, the keys and values as 16-bit ones. In both models, one recurrent layer's state takes as much memory as 1,024 tokens of one attention layer. At Qwen3-Next's longest context, 262,144 tokens, its 12 attention layers store 6 GiB. With attention in all 48 layers it would be 24 GiB.
+
+The remaining attention layers supply exact recall. In [NVIDIA's comparison](https://arxiv.org/abs/2406.07887) of models with 8 billion weights, each had to look up a number in a phone book given in the prompt. The Mamba-2 model began to fail beyond about 500 tokens, and after three times as much training beyond about 1,000. It often answered with a number close to the right one.
+
+A hybrid with 24 Mamba-2 layers and 4 of attention made no mistakes up to 5,500 tokens, although it was trained on texts of 4,096. In small models of the same study, the loss was lowest with attention in about 8% of all layers, feed-forward ones included.
+
+A state that is overwritten in place also can't be cut back to an earlier token, which [[ml/serving-systems/hybrid-model-caches#Which states to save|limits the reuse of cached prompts]].
+
+<details>
+<summary>How the recall was measured</summary>
+
+Each share is over 300 runs. Keys are random directions, the 64 values are random vectors of 1 and −1, and the delta rule has $\beta = 1$. On the right, each write picks one of the 16 keys at random. Only the last value written to a key counts, and a point needs at least 50 pairs of that age. With other decays from 0.7 to 0.98, at most 66% were recalled on the right after 128 writes.
+
+[Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/deep-learning/linear-attention-experiments)
+
+</details>

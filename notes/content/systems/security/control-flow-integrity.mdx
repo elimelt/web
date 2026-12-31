@@ -1,0 +1,213 @@
+---
+title: "Control-Flow Integrity: endbr64, Shadow Stacks and Typed Calls"
+category: Security
+tags:
+  - linux
+  - attacks
+date: 2026-12-31
+updated: 2026-12-31
+status: evergreen
+description: "Why compiled functions start with endbr64, and how indirect branch tracking, kCFI, FineIBT, shadow stacks and Arm's pointer authentication check indirect calls and returns. With the number of functions that each check accepts in Redis, published costs and Linux defaults."
+authors:
+  - elimelt
+sources:
+  - title: "Intel (2017), Control-flow Enforcement Technology Preview, revision 2.0 (copy)"
+    url: https://kib.kiev.ua/x86docs/Intel/CET/334525-002.pdf
+    type: documentation
+  - title: "Linux 6.18 source, arch/x86/include/asm/cfi.h and arch/x86/kernel/alternative.c"
+    url: https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/alternative.c#L1311
+    type: source
+  - title: "Linux 7.4 documentation, CET shadow stack"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst
+    type: documentation
+  - title: "Gaidis et al. (2023), FineIBT: Fine-grain Control-flow Enforcement with Indirect Branch Tracking"
+    url: https://arxiv.org/pdf/2303.16353
+    type: paper
+  - title: "CET Shadow Stacks Demystified (2026)"
+    url: https://arxiv.org/pdf/2612.15916
+    type: paper
+  - title: "Liljestrand et al. (2021), PACStack: an Authenticated Call Stack"
+    url: https://arxiv.org/pdf/1905.10242
+    type: paper
+  - title: "Clang 18 documentation, Control Flow Integrity"
+    url: https://github.com/llvm/llvm-project/blob/llvmorg-18.1.3/clang/docs/ControlFlowIntegrity.rst
+    type: documentation
+---
+
+`endbr64` marks an address where an indirect call or jump may land. An indirect call takes its target from a register or from memory, so an attacker who overwrites a function pointer chooses where it goes. With Intel's indirect branch tracking (IBT) switched on, the processor faults if the first instruction at the target isn't `endbr64`. With tracking off, or on an older processor, the instruction does nothing.
+
+Ubuntu's GCC emits it by default. This is the start of `listEmpty` from [Redis 8.4](https://github.com/redis/redis/blob/8.4.0/src/adlist.c), compiled with `gcc -O2`, and its call through the list's `free` pointer:
+
+```asm
+listEmpty:
+  f3 0f 1e fa      endbr64
+  41 55            push %r13
+  ...
+  ff d0            call *%rax    # list->free(current->value)
+```
+
+Checking that calls, jumps and returns go only where the program's source allows is called **control-flow integrity** (CFI). It matters once [[systems/security/memory-safety-mitigations#Probabilistic and deterministic defences|data pages can't be executed]], because an attacker then has to reuse code that is already there. Checks on indirect calls and jumps are called forward-edge, and checks on returns backward-edge.
+
+## Indirect branch tracking
+
+IBT is one half of Intel's Control-flow Enforcement Technology (CET). [The processor keeps a tracker](https://kib.kiev.ua/x86docs/Intel/CET/334525-002.pdf) with two states:
+
+1. The tracker is normally idle. Direct calls, ordinary instructions and `ret` leave it idle.
+2. An indirect `call` or `jmp` sets it to wait for `endbr64`.
+3. If the next instruction is `endbr64`, the tracker becomes idle again. Any other instruction raises a control-protection fault (`#CP`).
+
+User mode and the kernel have separate trackers. An interrupt also sets the kernel's tracker to wait, so interrupt handlers start with `endbr64` too.
+
+Processors without IBT [execute `endbr64` as a `nop`](https://github.com/llvm/llvm-project/blob/llvmorg-18.1.3/llvm/lib/Target/X86/X86IndirectBranchTracking.cpp), so one binary runs on all of them.<Side>The four bytes also count as a marker inside another instruction, for example in a constant. Kernel code that needs the value [writes its complement and inverts it](https://github.com/torvalds/linux/blob/v6.18/arch/x86/include/asm/ibt.h#L46) at run time, so that no usable copy appears.</Side>
+
+### The notrack prefix
+
+A `switch` often compiles to a jump through a table of addresses. The compiler has already checked the index, and the table is read-only, so it writes `notrack jmp *%rax` and puts no `endbr64` at the cases. The prefix is the byte `3e`, and it leaves the tracker idle. It works only if the system enables it, and Linux [doesn't for the kernel](https://github.com/torvalds/linux/blob/v6.18/arch/x86/Makefile#L90). The kernel is instead compiled without jump tables.
+
+### Sealed functions
+
+A compiler works on one file at a time, so it marks every function that another file might point to, even if none does. The kernel's build checks the whole image afterwards. At boot, functions whose address is never taken have their marker [overwritten with a different `nop`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/alternative.c#L1156), and an indirect call to them then faults.
+
+## kCFI: a type hash before each function
+
+IBT accepts any marked function at any indirect call. kCFI (`-fsanitize=kcfi`, designed for kernels) also compares types. Clang computes a 32-bit hash of each function's type and stores it just before the function's first instruction. Here are `zfree`, which Redis uses as a list's `free` function, and the same call in `listEmpty`:
+
+```asm
+__cfi_zfree:
+  b8 fc eb 88 a4      mov  $0xa488ebfc,%eax   # never executed
+zfree:
+  f3 0f 1e fa         endbr64
+
+  # in listEmpty
+  41 ba 04 14 77 5b   mov  $0x5b771404,%r10d  # minus the hash
+  44 03 50 fc         add  -0x4(%rax),%r10d   # 4 bytes before the target
+  74 02               je   1f                 # sum is zero: types match
+  0f 0b               ud2                     # illegal instruction, traps
+1:
+  ff d0               call *%rax
+```
+
+The hash is the low half of the 64-bit xxHash of `_ZTSFvPvE`, which is the C++ mangled name of the type `void (void *)`. It is stored inside a `mov` so that [tools that disassemble the file](https://github.com/llvm/llvm-project/blob/llvmorg-18.1.3/llvm/lib/Target/X86/X86AsmPrinter.cpp#L181) need no special case.
+
+The call site holds the negated hash. If it held the hash itself, the address after that constant would be preceded by the right four bytes, and [would pass as a function](https://github.com/llvm/llvm-project/blob/llvmorg-18.1.3/llvm/lib/Target/X86/X86MCInstLower.cpp#L882).
+
+In the kernel, the trap is reported as `CFI failure at … (target: …; expected type: 0x…)` and [treated as a `BUG`](https://github.com/torvalds/linux/blob/v6.18/kernel/cfi.c#L15).
+
+## Functions accepted per call in Redis
+
+The figure counts what each check leaves open in Redis's server, whose files contain 1,008 indirect calls. Each bar is one function type. Its width is the number of calls of that type and its height the number of functions they accept.
+
+<CallTypes id="types" />
+
+IBT accepts 3,907 of the 4,033 functions at every call. After sealing it would accept 1,518. With kCFI, half of the calls accept at most 4 functions.
+
+The size of the set depends on the type. The call that <Try on="types" do="void (client *)">runs a client's command</Try> accepts 374 functions, because all commands have the same type. The call in `listEmpty` <Try on="types" do="void (void *)">accepts 38</Try>, among them the functions that free users, log entries and script libraries. An attacker who can overwrite the pointer can still exchange one for another.
+
+Two different types share a 32-bit hash with probability $2^{-32}$. Among the 1,772 types in Redis, about $1772^2/2^{33} \approx 0.0004$ such pairs are expected.
+
+Clang's older `-fsanitize=cfi` applies the same rule to ordinary programs, and for C++ virtual calls it checks the object's class. It needs [link-time optimization](https://github.com/llvm/llvm-project/blob/llvmorg-18.1.3/clang/docs/ControlFlowIntegrity.rst) and replaces function pointers with addresses in a jump table, so two libraries can hold different addresses for one function. kCFI avoids both.
+
+## FineIBT
+
+kCFI checks in the caller, and has to load the hash from the target's code. FineIBT moves the check into the called function. When a kernel built with kCFI boots on a processor with IBT, [it rewrites itself](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/alternative.c#L1311) to this form, in which `0x12345678` stands for the hash:
+
+```asm
+caller:
+  movl  $0x12345678, %eax
+  lea   -0x10(%r11), %r11     # the 16 bytes before the function
+  call  *%r11
+
+__cfi_func:                   # 16 bytes, once padding and the hash
+  endbr64
+  subl  $0x12345678, %eax
+  jne   func+3                # traps
+func:
+  nopl  -42(%rax)             # was endbr64
+```
+
+IBT guarantees that an indirect call enters at `__cfi_func`, so the check can't be skipped. The `endbr64` at `func` itself is removed.<Side>The last byte of `nopl -42(%rax)` is `d6`, which is an invalid instruction when executed by itself. The `jne` jumps to that byte, so the same four bytes serve as the replaced marker, the `nop` and the trap.</Side> Processors also [limit speculative execution](https://arxiv.org/pdf/2303.16353) at an indirect branch whose target has no `endbr64`, which reduces what [[systems/security/speculative-execution#Variant 2, variant 4 and Meltdown|a mispredicted indirect call]] can run.
+
+The kernel's interrupt and system call entries have an `endbr64` without a hash check. The kernel therefore [checks in the caller as well](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/alternative.c#L1401) on processors without FRED, a newer mechanism for entering the kernel, at the cost of the load. It also changes all hashes with a random value at each boot.
+
+## Shadow stacks
+
+The other half of CET protects returns. The processor has a second stack pointer, `ssp`, to a **shadow stack** that holds only return addresses:
+
+- `call` pushes the return address on both stacks.
+- `ret` pops both and compares. If they differ, it raises `#CP`.
+- An ordinary store to the shadow stack faults, because [[systems/operating-systems/memory/paging#Copy-on-write|its pages are marked]] read-only and dirty at once.
+
+Linux turns the fault into a `SIGSEGV` and [logs](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cet.c#L67) `control protection ip:… sp:… ssp:… error:1(near ret)`. Unlike a [[systems/security/memory-safety-mitigations#Stack canary|stack canary]], the comparison covers a write that reaches the return address without touching the bytes around it, and there is no secret to leak.
+
+Code that changes the stack without `call` and `ret` has to keep `ssp` in step. glibc's `longjmp` [advances it](https://github.com/bminor/glibc/blob/glibc-2.42/sysdeps/x86_64/__longjmp.S) past the skipped frames. A library that [[systems/operating-systems/concurrency/4-concurrency-and-threads#The context switch|switches between user-level threads]] needs a shadow stack for each. A program that rewrites its own return addresses, as a JavaScript engine's debugger can, [stops with a fault](https://arxiv.org/pdf/2612.15916).
+
+## Arm: BTI and pointer authentication
+
+Arm has a counterpart to each half. Branch target identification (BTI) works like IBT, with separate markers for calls (`bti c`) and jumps (`bti j`).
+
+**Pointer authentication** signs the return address instead of copying it. This is `listEmpty` for 64-bit Arm with `-mbranch-protection=standard`:
+
+```asm
+listEmpty:
+  paciasp                        # sign x30, the return address
+  stp  x29, x30, [sp, #-0x30]!   # save it on the stack
+  ...
+  blr  x8                        # list->free(current->value)
+  ...
+  ldp  x29, x30, [sp], #0x30     # load it back
+  autiasp                        # check the signature
+  ret
+```
+
+`paciasp` computes a short code from the address, the stack pointer and a secret key, and puts it in the pointer's unused high bits. Linux gives each process [random keys at `exec`](https://github.com/torvalds/linux/blob/v6.18/Documentation/arch/arm64/pointer-authentication.rst). The instruction also counts as a `bti c`, which is why no separate marker is needed here.
+
+With 48-bit addresses the code has 7 bits, so a random guess passes once in 128 tries. A signed address is also valid wherever [the key and the stack pointer are the same](https://arxiv.org/pdf/1905.10242), so one can be reused in place of another. The newer Guarded Control Stack (GCS) is a shadow stack and has neither limit.
+
+## What each check stops
+
+| Overwritten value | IBT, BTI | kCFI, FineIBT | Shadow stack | Signed return address |
+| --- | --- | --- | --- | --- |
+| Return address | no | no | yes | yes, except a guess or reuse |
+| Function pointer, to the middle of a function | yes | yes | no | no |
+| Function pointer, to a function of another type | no | yes | no | no |
+| Function pointer, to a function of the same type | no | no | no | no |
+| Data that no branch uses as an address | no | no | no | no |
+
+The last two rows, which include [[systems/security/memory-safety-mitigations#Data-only attacks|data-only attacks]], need a check on the write itself.
+
+## Published costs
+
+| Check | Slowdown | Measured on |
+| --- | --- | --- |
+| IBT | 0 to 1.5% | [SPECspeed 2017 integer, Core i7-1185G7](https://arxiv.org/pdf/2303.16353) |
+| FineIBT, in user programs | 0 to 1.9% | the same |
+| Clang's `-fsanitize=cfi` | 0 to 7.9% | the same |
+| Shadow stack, Intel | 1.5 to 2% (geometric mean) | [SPECspeed 2017 integer](https://arxiv.org/pdf/2612.15916) |
+| Shadow stack, AMD Zen 3 to 5 | 4.1 to 5.5% (geometric mean) | the same |
+| Signed return addresses | 0.4 to 0.7% (geometric mean) | [SPEC 2017, with other instructions of the estimated cost](https://arxiv.org/pdf/1905.10242) |
+
+The ranges in the first three rows are over nine programs. The last row is an estimate, because the processors used had no pointer authentication. None of these sources measures kCFI in a kernel.
+
+## Defaults on Linux
+
+| Check | State |
+| --- | --- |
+| IBT in the kernel | On by default [since 6.2](https://github.com/torvalds/linux/blob/v6.2/arch/x86/Kconfig), where the processor has it |
+| IBT in programs | [Not supported](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst) as of Linux 7.4, although compilers emit the markers |
+| kCFI and FineIBT | Off unless configured. Needs Clang, since GCC's version was [still under review](https://lwn.net/Articles/1056601/) in February 2026. [On in Android's kernels](https://source.android.com/docs/security/test/kcfi?hl=en) |
+| Shadow stacks in programs | Supported [since Linux 6.6](https://github.com/torvalds/linux/blob/v6.6/arch/x86/Kconfig). [No mainstream distribution](https://arxiv.org/pdf/2612.15916) turned them on by December 2026. Fedora [plans to in release 46](https://fedoraproject.org/wiki/Changes/ShadowStack) |
+| Shadow stacks in the x86 kernel | [Not supported](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/shstk.rst) as of Linux 7.4 |
+| BTI and signed return addresses | [Typically on](https://developer.arm.com/community/arm-community-blogs/b/operating-systems-blog/posts/arm-security-features-for-linux-system-administrators) in distributions for 64-bit Arm. GCS is off for programs |
+
+A mark in each file records whether all of its code was compiled for CET. `readelf -n file` prints it as `x86 feature: IBT, SHSTK`. The linker drops the mark if one input lacks it, and Fedora's plan is to run a process without a shadow stack if any of its libraries is unmarked.
+
+<details>
+<summary>How the counts were made</summary>
+
+[`build.sh`](control-flow-integrity-experiments/build.sh) compiled the 107 C files of the Redis 8.4 server with Clang 18.1.3, `-O2 -fsanitize=kcfi -fcf-protection=branch`, for x86-64. Nothing was linked or run. [`classes.py`](control-flow-integrity-experiments/classes.py) read the hash before each function, the hash expected at each call, and the relocations that take a function's address. It also recomputes three hashes from the names of their types. The [results](control-flow-integrity-experiments/classes.json) give all 132 types that are called.
+
+The counts leave out the C library and Redis's bundled libraries, whose functions would add to every set. Compiler inlining copies some calls, and each copy counts. 67 calls accept no function in these files. Most of them call loadable modules.
+
+The machine has neither IBT nor shadow stacks, so no fault was observed. The Arm listing comes from Clang 18 as well. Instructions between the lines shown are left out.
+
+</details>
