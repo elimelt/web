@@ -57,7 +57,7 @@ The processor does the four reads itself, one after another, in a *page walk*. T
 
 This process uses three of the 256 top entries available to a program, so 99 random addresses in 100 end at the first read with a **page fault**. An empty entry has no tables below it. In the top table, one entry covers 512 GiB, and this process needs only twelve tables, 48 KiB, for an address space of 128 TiB.
 
-<Try on="path" do="0x0">Address 0</Try> also faults at the first read. By default Linux doesn't let an ordinary program map the lowest page, so following a null pointer faults.
+<Try on="path" do="0x0">Address 0</Try> also faults at the first read. By default Linux doesn't let an ordinary program map the lowest page (`vm.mmap_min_addr`), so following a null pointer faults.
 
 A walk also ends early at a large page. For <Try on="path" do="0x7f6a73c12345">an address in the 2 MiB page</Try>, a bit in the third entry marks it as pointing to memory instead of a table, and the remaining 21 bits are the offset. This saves a read, and one TLB entry [covers 512 times as much](/systems/operating-systems/memory/huge-pages) ([benchmarks](/systems/performance/microbenchmarks/tlb)). The same bit one level higher makes a 1 GiB page.
 
@@ -87,9 +87,9 @@ With two levels of 18 bits, the tables take twice as much memory as the program 
 
 The division <Try on="cuts" do="10 8 9 9">10 8 9 9</Try> is 2 KiB smaller than the real one, but its top table is two frames long. With groups of nine every table fills exactly one frame, so the kernel can use any free one.
 
-Four indexes and the offset use 48 bits. Bits 48 to 63 of an address must repeat bit 47, or the processor rejects the address before the first read.<Side>Newer processors support a fifth group of nine, for 57 bits. Linux still keeps a program below 2<sup>47</sup> unless it [asks for more](https://docs.kernel.org/arch/x86/x86_64/5level-paging.html), because some programs store data in the unused bits.</Side>
+Four indexes and the offset use 48 bits. Bits 48 to 63 of an address must repeat bit 47, which makes the address *canonical*. The processor rejects any other before the first read.<Side>Newer processors support a fifth group of nine, for 57 bits. Linux still keeps a program below 2<sup>47</sup> unless it [asks for more](https://docs.kernel.org/arch/x86/x86_64/5level-paging.html), because some programs store data in the unused bits.</Side>
 
-For a larger program with dense memory, nearly all of the cost is in the last level: 8 bytes per 4 KiB page, or 0.2% of the memory.<Side>POWER processors can instead use one hash table for the whole machine, [sized by the memory installed](https://github.com/torvalds/linux/blob/v7.4/arch/powerpc/mm/book3s64/hash_utils.c).</Side>
+For a larger program with dense memory, nearly all of the cost is in the last level: 8 bytes per 4 KiB page, or 0.2% of the memory.<Side>IBM's POWER processors can instead use one hash table for the whole machine, [sized by the memory installed](https://github.com/torvalds/linux/blob/v7.4/arch/powerpc/mm/book3s64/hash_utils.c).</Side>
 
 <span id="protection-bits"></span><span id="protection"></span><span id="protection-bits-read-in-hex"></span>
 
@@ -132,7 +132,7 @@ In this process 521 entries end a walk, with seven combinations of flags:
 
 No entry allows both writing and running, so an attacker can't simply [write new code into memory](/systems/security/memory-safety-mitigations) and run it.
 
-A walk passes four entries, and each can restrict the access. A write needs `002` in every one, and code runs only if none has the `800`. Linux sets the upper entries to `067`, which restricts nothing, so only the last entry decides ([`pgtable_types.h`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable_types.h)). The kernel's own memory is in the upper half of the same top table, without the `004`.<Side>On processors with the Meltdown flaw, a missing `004` doesn't stop every read, so Linux gives a running program [a second top table](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) with almost none of the kernel in it.</Side>
+A walk passes four entries, and each can restrict the access. A write needs `002` in every one, and code runs only if none has the `800`. Linux sets the upper entries to `067`, which restricts nothing, so only the last entry decides ([`pgtable_types.h`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable_types.h)). The kernel's own memory is in the upper half of the same top table, without the `004`.<Side>On processors with the [[systems/security/speculative-execution#Variant 2, variant 4 and Meltdown|Meltdown flaw]], a missing `004` doesn't stop every read, so Linux gives a running program [a second top table](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) with almost none of the kernel in it.</Side>
 
 An access that the flags forbid raises a page fault, as an empty entry does. The kernel then determines whether the access is an error or the entry has to be updated, as in demand paging and copy-on-write.
 
@@ -152,7 +152,7 @@ Until new memory is written, one frame of zeros serves every page of it, in ever
 | reading every page | 1,024 | 1 |
 | writing every page | 1,024 | 1,024 |
 
-An absent entry isn't always empty. When `001` is clear, the processor ignores the other 63 bits and Linux can store information in them. For [a page moved out to disk](/systems/operating-systems/memory/swap#swap-entries-and-the-swap-cache), they give its location on the disk. <Try on="path" do="0x7f6a74534000">The page without permissions</Try> still has its frame number there.<Side>Its bits are flipped, so it starts with `ffff`. Processors with the [L1TF](https://docs.kernel.org/admin-guide/hw-vuln/l1tf.html) flaw read ahead through absent entries, and the flipped number [points to no real memory](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable-invert.h).</Side>
+An absent entry isn't always empty. When `001` is clear, the processor ignores the other 63 bits and Linux can store information in them. For [a page moved out to disk](/systems/operating-systems/memory/swap#swap-entries-and-the-swap-cache), they give its location on the disk. <Try on="path" do="0x7f6a74534000">The page without permissions</Try> still has its frame number there.<Side>Its bits are flipped, so it starts with `ffff`. Processors with the [L1TF](https://docs.kernel.org/admin-guide/hw-vuln/l1tf.html) (L1 terminal fault) flaw read ahead through absent entries, and the flipped number [points to no real memory](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/pgtable-invert.h).</Side>
 
 <span id="copy-on-write-one-address-two-frames"></span>
 
