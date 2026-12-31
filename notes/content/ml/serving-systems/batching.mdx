@@ -38,7 +38,7 @@ A static batch of 64 requests runs until its longest answer is done, and on a tr
 
 The loop below does static batching. Deleting its two `if` lines makes it continuous.
 
-<SeatMap id="loop">Each row is one slot, a place in the batch for one request (`seats` in the code). The chart covers two minutes of a simulated run on the Azure trace of chat requests, with a queue that never empties. Pass times are Splitwise's measurements for Llama-2-70B on four H100 GPUs, with prompts of 512 tokens. The two numbers cover the whole trace and leave out the time to process prompts.</SeatMap>
+<SeatMap id="loop">Each row is one slot, a place in the batch for one request (`seats` in the code). The chart covers two minutes of a simulated run on the [Azure trace](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md) of chat requests, with a queue that never empties. Pass times are for Llama-2-70B on four H100 GPUs, with prompts of 512 tokens. They were measured for [Splitwise](https://arxiv.org/abs/2311.18677), a system that processes prompts and writes answers on separate machines. The two numbers cover the whole trace and leave out the time to process prompts.</SeatMap>
 
 <span id="seats-that-nobody-uses"></span>
 
@@ -61,9 +61,9 @@ Deleting only the <Try on="loop" do="64 join">first</Try> changes nothing here, 
 - With 64 slots, a full pass takes 52 ms and a single request's pass 29. Throughput rises from 421 to 618 tokens per second.
 - With <Try on="loop" do="16 leave">16 slots</Try>, a full pass takes 33 ms, and an empty slot costs almost as much as a full one. Throughput rises only from 209 to 222. <Try on="loop" do="16 both">Filling the slots</Try> raises it to 487.
 
-[Orca](https://www.usenix.org/conference/osdi22/presentation/yu) introduced continuous batching for Transformers in 2022, under the name iteration-level scheduling.<Side>Orca reports 36.9 times the throughput of FasterTransformer, which uses static batches, for GPT-3 175B at the same 190 ms per token. The two systems also split the model differently.</Side>
+[Orca](https://www.usenix.org/conference/osdi22/presentation/yu) introduced continuous batching for Transformers in 2022, under the name iteration-level scheduling.<Side>Orca reports 36.9 times the throughput of FasterTransformer, NVIDIA's inference engine, which uses static batches, for GPT-3 175B at the same 190 ms per token. The two systems also split the model differently.</Side>
 
-Requests that start together can be padded to one length and then grow in step. One that joins later has a different length, and `one_pass` can no longer treat the batch as one block of numbers. Orca computes attention separately for each request, and everything else, including all products with the weights, for the whole batch at once.
+Requests that start together can be padded to one length and then grow in step. One that joins later has a different length, and `one_pass` can no longer treat the batch as one block of numbers. In Orca's *selective batching*, attention is computed separately for each request, because it is the only step that combines a request's tokens with each other. Everything else, including all products with the weights, is computed for the whole batch at once.
 
 <span id="what-a-newcomer-costs-the-others"></span>
 
@@ -107,13 +107,13 @@ Here every additional request lengthens the pass, so letting requests leave has 
 
 Each request has its own [KV cache](/ml/serving-systems/memory-management), which holds a key and a value in each layer for every token so far. [[ml/serving-systems/attention-kernels#Memory bandwidth limits decoding|Every pass reads the whole cache]].
 
-For Llama-2-70B the cache takes 320 KiB per token. A request of this trace holds 1,227 tokens on average, or 0.4 GB. The table's four GPUs have room for about 400 such requests, but with 64 a token already takes 92 ms, so latency is the limit.
+For Llama-2-70B the cache takes 320 KiB per token: 80 layers with 8 key-value heads each, and per head a key and a value of 128 numbers at 2 bytes. A request of this trace holds 1,227 tokens on average, or 0.4 GB. The table's four GPUs have room for about 400 such requests, but with 64 a token already takes 92 ms, so latency is the limit.
 
-Llama-3-8B needs one H100 and [128 KiB of KV cache per token](/ml/serving-systems/memory-management#kv-cache-sizing). With 56 GiB for the cache, the memory is full at 374 requests. A token then takes at least 23 ms, or 56 on average if writing stops for each new prompt.<Side>These are lower bounds from the GPU's peak rates: 3.35 TB/s, and [989 trillion operations a second](/ml/serving-systems/performance-modeling), two for each weight and prompt token.</Side> A limit of 40 ms would keep the batch smaller here too, but under a looser limit memory can run out first.
+Llama-3-8B needs one H100 and [128 KiB of KV cache per token](/ml/serving-systems/memory-management#kv-cache-sizing). With 56 GiB for the cache, the memory is full at 374 requests. A token then takes at least 23 ms, the time to read the weights and the full cache once, or 56 on average if writing stops for each new prompt.<Side>These are lower bounds from the GPU's peak rates: 3.35 TB/s, and [989 trillion operations a second](/ml/serving-systems/performance-modeling), two for each weight and prompt token.</Side> A limit of 40 ms would keep the batch smaller here too, but under a looser limit memory can run out first.
 
 ### Average length of a running request
 
-Long answers are overrepresented in a running batch, because each request stays for as many passes as its answer has tokens.
+Long answers are [[math/probability/waiting-times#The inspection paradox|overrepresented in a running batch]], because each request stays for as many passes as its answer has tokens.
 
 In an example from class, prompts have 1K tokens, answers are uniformly distributed up to 4K, and there is room for 512K tokens. An average request holds its prompt and half of a 2K answer over its stay, which suggests 256 requests. The memory is full at 219, because the answers in the batch average 2.7K tokens.
 
@@ -121,7 +121,7 @@ In the Azure trace the difference is small, 374 requests against an estimate of 
 
 ### Admission when answer lengths are unknown
 
-In vLLM the number of slots is `max_num_seqs`, [1,024 by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3059-L3062) on an H100 server. With the trace's requests, the memory is full first. If an answer has to grow and no memory is free, the newest request is [preempted](/ml/serving-systems/memory-management#preemption) and its text is processed again later.
+In the serving engine vLLM, the number of slots is `max_num_seqs`, [1,024 by default](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3059-L3062) on an H100 server. With the trace's requests, the memory is full first. If an answer has to grow and no memory is free, the newest request is [preempted](/ml/serving-systems/memory-management#preemption) and its text is processed again later.
 
 A replay of the whole trace for the 8B model keeps 371 requests running, with one preemption for every seven served. Admitting requests only while 1% of the memory stays free reduces that to one in a thousand and runs three requests fewer.
 

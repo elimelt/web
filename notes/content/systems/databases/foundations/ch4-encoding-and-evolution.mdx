@@ -44,7 +44,7 @@ A reader with the wrong schema can return wrong values without an error. The 18 
 
 <TwoReadings />
 
-The second reader takes `06`, the length of “py3”, for the size. Avro doubles a whole number before writing it and uses the odd codes for negative ones, so `06` is 3. The reader can't detect the mismatch: nothing in the data says which field is where, and the seven bytes left over could be the start of the next record.
+The second reader takes `06`, the length of “py3”, for the size. Avro doubles a whole number before writing it and uses the odd codes for negative ones, so that small negative numbers also stay short (*zigzag* encoding). `06` is therefore 3. The reader can't detect the mismatch: nothing in the data says which field is where, and the seven bytes left over could be the start of the next record.
 
 <span id="name-number-place"></span>
 
@@ -56,7 +56,7 @@ This is the same record in three formats. Edit a value to see which bytes change
 
 **JSON** writes every field's name into every record, so a program can read it without a schema and [[systems/databases/foundations/ch2-data-models-and-query-languages|interpret the names in its own code]].
 
-**Protocol Buffers** (Protobuf) writes a number instead, and the schema says that field 3 is called `version`. The byte `1a` is 3 × 8 + 2: the field's number and its *wire type*, a code for the form of the value.
+**Protocol Buffers** (Protobuf) writes a number instead, and the schema says that field 3 is called `version`. The byte `1a` is 3 × 8 + 2. Its lowest three bits hold the *wire type*, a code for the form of the value, and the other bits the field's number.
 
 Wire type 2 is a length followed by that many bytes, and wire type 0, as in `size`, is a single number.<Side>Protobuf doesn't double it, so <Try on="wire" do="size=-1">a size of −1</Try> is sent as an unsigned 64-bit number and takes ten bytes after the key. The type `sint64` doubles as Avro does.</Side> The wire type is enough to skip a field that isn't in the reader's schema.
 
@@ -66,7 +66,7 @@ Wire type 2 is a length followed by that many bytes, and wire type 0, as in `siz
 
 ## Decoding Protobuf and Avro
 
-In both readers below, `varint` takes one whole number off the front of the data, and `take` a given number of bytes. Protobuf's reader loops over the data, and its `shape` is the wire type.
+In both readers below, `varint` takes one whole number off the front of the data, and `take` a given number of bytes.<Side>A varint holds seven bits of the number in each byte, lowest first, and sets the top bit of every byte but the last. Numbers below 128 take one byte, and a 64-bit number up to ten. The size 1,551,108 takes three, or four in Avro, where it is doubled.</Side> Protobuf's reader loops over the data, and its `shape` is the wire type.
 
 <Listing id="protobuf" file="systems/databases/foundations/ch4-encoding-and-evolution-experiments/readers.py" lines="19-40" />
 
@@ -104,7 +104,7 @@ In each case a field takes over a name, number or position that old records use 
 
 In a reader that goes by names or numbers, <Try on="evolve" do="drop proto oldReadsNew">deleting</Try> a field or <Try on="evolve" do="add known newReadsOld">adding</Try> one doesn't affect the others. For a field that the record lacks, the reader uses the field's default, and without one it stops.
 
-A plain proto3 field always has a default: “”, 0 or false. The old program reads the deleted `version` as “”, without an error.<Side>Protobuf doesn't write a field that holds its default: <Try on="wire" do="yanked=false">untick `yanked`</Try>, and its two bytes are gone. A field marked `optional`, or by default any field in newer [editions](https://protobuf.dev/programming-guides/field_presence/), is written whenever it has been set.</Side>
+A plain proto3 field always has a default: “”, 0 or false. The old program reads the deleted `version` as “”, without an error.<Side>Protobuf doesn't write a field that holds its default: <Try on="wire" do="yanked=false">untick `yanked`</Try>, and its two bytes are gone. A field marked `optional`, or by default any field in the newer [editions](https://protobuf.dev/programming-guides/field_presence/) of the language, which replace proto2 and proto3, is written whenever it has been set.</Side>
 
 An Avro field has a default only if its schema gives one. The new program needs one for an added field. Before a field is deleted, every program still reading needs a default for it.
 
@@ -165,7 +165,7 @@ An Avro reader needs the writer's schema for every record, and the schema of the
 | --- | --- |
 | A file of many records | It is written [once, in the header](https://avro.apache.org/docs/1.12.0/specification/#object-container-files). Parquet also keeps its schema in the file. |
 | Kafka messages, with Confluent's registry | The writer registers its schema. By default each message starts with a zero byte and the schema's [4-byte id](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html), which the reader looks up once. |
-| Single records in a store | Each starts with two marker bytes and an [8-byte fingerprint](https://avro.apache.org/docs/1.12.0/specification/#single-object-encoding) of the schema, to look up in a separate collection of schemas. |
+| Single records in a store | Each starts with two marker bytes and an [8-byte fingerprint](https://avro.apache.org/docs/1.12.0/specification/#single-object-encoding) of the schema, a CRC, to look up in a separate collection of schemas. |
 
 A registry can also reject a new schema that would stop readers. The right check depends on [who is upgraded first](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html). If the consumers are, new programs read old records, and the check is `BACKWARD`, the default. If the producers are, it is `FORWARD`. `FULL` requires both.<Side>These compare a new schema only with the one before it. A consumer that may start again from the oldest message needs `BACKWARD_TRANSITIVE`, which compares it with all of them.</Side>
 
@@ -215,7 +215,7 @@ Each time is the median of five processes, with the range. The order depends mor
 
 **The two readers in Python** are simplified. `read_protobuf` returns text, booleans and non-negative integers, and skips other types. `read_avro` handles text, booleans and integers. [A test](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/test_readers.py) compares them with the same libraries on 2,000 random records.
 
-**The measurements** are from November 2026: 36,519 file records of twelve packages from the PyPI JSON API, digests in base64 in JSON. They ran in Python 3.13 on a virtual machine with 4 CPUs of a 2.3 GHz Intel Xeon. File sizes include a 4-byte length per record, and zstd ran at level 3 over the whole stream. The [scripts, data and results](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/encoding-bench) include Thrift and gzip. JSON without names was measured in December 2026 with [its own script](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/names.mjs).
+**The measurements** are from November 2026: 36,519 file records of twelve packages from the PyPI JSON API, digests in base64 in JSON. They ran in Python 3.13 on a virtual machine with 4 CPUs of a 2.3 GHz Intel Xeon. File sizes include a 4-byte length per record, and zstd ran at level 3, its default, over the whole stream. The [scripts, data and results](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/foundations/encoding-bench) include Thrift and gzip. JSON without names was measured in December 2026 with [its own script](/systems/databases/foundations/ch4-encoding-and-evolution-experiments/names.mjs).
 
 **The subject** follows chapter 4 of Kleppmann's [*Designing Data-Intensive Applications*](https://dataintensive.net/) (5 in the second edition) and [a post from 2012](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html).
 
