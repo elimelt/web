@@ -1,0 +1,138 @@
+---
+title: FPGA Fabric and Place and Route
+category: Circuits and Digital Design
+tags:
+  - digital-logic
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "What an FPGA is made of (lookup tables, flip-flops, carry chains, block RAM and switched wires), how Yosys and nextpnr turn Verilog into its configuration, and how to derive the cell count and clock rate they report for a counter."
+sources:
+  - title: "Boutros and Betz (2021), FPGA Architecture: Principles and Progression"
+    url: https://www.eecg.utoronto.ca/~vaughn/papers/casm2021_arch_survey.pdf
+    type: paper
+  - title: Ahmed and Rose (2004), The effect of LUT and cluster size on deep-submicron FPGA performance and density
+    url: https://www.eecg.utoronto.ca/~jayar/pubs/ahmed/tvlsi_march_04.pdf
+    type: paper
+  - title: Kuon and Rose (2007), Measuring the gap between FPGAs and ASICs
+    url: https://www.eecg.utoronto.ca/~jayar/pubs/kuon/kuontcad06.pdf
+    type: paper
+  - title: "Cong and Ding (1994), FlowMap: an optimal technology mapping algorithm for delay optimization in lookup-table based FPGA designs"
+    url: https://limsk.ece.gatech.edu/book/papers/flowmap.pdf
+    type: paper
+  - title: Gort and Anderson (2012), Analytical placement for heterogeneous FPGAs
+    url: https://scispace.com/pdf/analytical-placement-for-heterogeneous-fpgas-fkoncxokie.pdf
+    type: paper
+  - title: "Shah et al. (2019), Yosys+nextpnr: an open source framework from Verilog to bitstream for commercial FPGAs"
+    url: https://arxiv.org/pdf/1903.10407
+    type: paper
+  - title: Lattice iCE40 LP/HX Family Data Sheet
+    url: https://cdn.sparkfun.com/assets/9/d/a/0/7/iCE40LPHXFamilyDataSheet.pdf
+    type: docs
+  - title: Project IceStorm, LOGIC tile documentation
+    url: https://github.com/YosysHQ/icestorm/blob/master/docs/source/logic_tile.rst
+    type: docs
+  - title: nextpnr 0.11.1 source
+    url: https://github.com/YosysHQ/nextpnr/tree/nextpnr-0.11.1
+    type: code
+  - title: Yosys iCE40 adder mapping (techlibs/ice40/arith_map.v)
+    url: https://github.com/YosysHQ/yosys/blob/main/techlibs/ice40/arith_map.v
+    type: code
+---
+
+An FPGA (field-programmable gate array) is a chip of small memories, flip-flops and wires, whose connections are set by configuration bits after manufacture. Its logic isn't built from AND and OR gates. A synthesis tool cuts the circuit into pieces with few inputs and stores the truth table of each piece in a memory called a **lookup table** (LUT). A LUT count is therefore a count of truth tables.
+
+The chip used here is the Lattice iCE40 HX8K, for which [[hardware/digital-design/static-timing-analysis#Timing reports from an FPGA flow|the adders and counters]] and [[hardware/digital-design/algorithmic-state-machines#Binary GCD|the GCD circuits]] were placed and routed. Its internal structure is [publicly documented](https://github.com/YosysHQ/icestorm/blob/master/docs/source/logic_tile.rst).
+
+## Lookup tables
+
+A lookup table with k inputs is a memory of $2^k$ bits. The inputs are the address, and the bit at that address is the output. Any function of k inputs fits, because any truth table can be stored.
+
+An AND of two inputs and an XOR of four occupy one table each. The whole ALU of SERV, a [[hardware/computer-architecture/rtl-reading-lab|RISC-V core that computes one bit a cycle]], takes ten. Fewer literals on a [[hardware/digital-design/karnaugh-maps|Karnaugh map]] save nothing for a function of four inputs. Each segment of a seven-segment decoder takes one table, whichever cover is chosen.
+
+The contents of a table with four inputs are 16 bits, which tools print as four hex digits named INIT. Bit n of INIT is the output for the inputs that spell n in binary, with i3 as the highest digit.
+
+### Truth table of an adder bit
+
+A full adder adds bits $a$, $b$ and a carry $c$. In an iCE40 cell, $a$ is on input i1, $b$ on i2 and $c$ on i3, and i0 is held at 0. The sum bit is 1 when one or three of them are 1:
+
+| c b a | Row n, with i0 = 0 | Sum | Carry |
+| --- | ---: | ---: | ---: |
+| 0 0 0 | 0 | 0 | 0 |
+| 0 0 1 | 2 | 1 | 0 |
+| 0 1 0 | 4 | 1 | 0 |
+| 0 1 1 | 6 | 0 | 1 |
+| 1 0 0 | 8 | 1 | 0 |
+| 1 0 1 | 10 | 0 | 1 |
+| 1 1 0 | 12 | 0 | 1 |
+| 1 1 1 | 14 | 1 | 1 |
+
+The odd rows are never read, so they may hold anything. If each repeats the row before it, bits 2, 3, 4, 5, 8, 9, 14 and 15 of the sum are 1, and INIT is `C33C`. The <Try on="table" do="carry">carry's table</Try> is `FCC0` in the same way. Yosys fills in `6996`, the <Try on="table" do="parity">XOR of all four inputs</Try>, which has the same even rows.
+
+Press an input to read another row, or a stored bit to change the function.
+
+<LookupTable id="table" />
+
+### Number of inputs
+
+Each extra input doubles the memory. A larger table also absorbs more of the circuit, so a signal passes through fewer tables and fewer of the wires between them. Ahmed and Rose compared 2 to 7 inputs on benchmark circuits in a 0.18 µm process. They found the lowest product of area and delay at [4 to 6 inputs](https://www.eecg.utoronto.ca/~jayar/pubs/ahmed/tvlsi_march_04.pdf). In their data, blocks of ten 6-input tables were [14% faster and 17% larger](https://www.eecg.utoronto.ca/~vaughn/papers/casm2021_arch_survey.pdf) than blocks of ten 4-input tables.
+
+Lattice's iCE40 and [ECP5](https://www.farnell.com/datasheets/3215493.pdf) use four inputs. Intel's Stratix and AMD's Virtex chips use 6-input tables that can be split in two, because [64% of the tables](https://www.eecg.utoronto.ca/~vaughn/papers/casm2021_arch_survey.pdf) in one set of designs needed fewer than six. The Cyclone V on the [[hardware/digital-design/quartus-workflow|DE1-SoC board]] has [8-input tables](https://intel.com/content/www/us/en/docs/programmable/683694/current/adaptive-logic-module.html) that split. Each is part of an ALM (adaptive logic module), the unit that Quartus counts. Counts from different families are therefore not comparable.
+
+## Logic cells and carry chains
+
+Each iCE40 *logic cell* holds a 4-input table, a [[hardware/digital-design/sequential-logic|flip-flop]] on its output that can be bypassed, and one carry gate. Eight cells form a tile. nextpnr reports occupied cells, however many of the three parts are in use. The 8-bit GCD circuit has 56 tables, 17 flip-flops and 15 carry gates and occupies [59 cells](algorithmic-state-machines-experiments/fpga.jsonl).<Side>An iCE40 cell has a single output, taken before or after the flip-flop. If a design needs both a table's value and its stored copy, the flip-flop takes a second cell.</Side>
+
+In tables alone, an adder bit takes two, one for the sum and one for the carry. Mapped bit by bit, a [[hardware/digital-design/combinational-logic#Ripple-carry adders|ripple-carry adder]] would send the carry through a table and a switched wire in every column, at least 0.9 ns each time on this chip.
+
+The carry gate computes the majority of i1, i2 and the carry from the cell below. Its output is wired directly to the cell above, with no switches in between, and takes 0.126 ns. The table is left free to compute the sum, so an adder bit fits in one cell. At 16 bits this ripple-carry chain is faster than a [[hardware/digital-design/combinational-logic#Parallel-prefix adders|Kogge–Stone adder]] in tables, with a third of the cells.
+
+## Switched wires
+
+A signal that leaves a cell reaches another through multiplexers whose settings are configuration bits. On the iCE40, each tile has 32 local wires, and each of them selects [one of 16 signals](https://github.com/YosysHQ/icestorm/blob/master/docs/source/logic_tile.rst). Each table input then selects one of 16 local wires. These two selections take [0.59 ns](https://github.com/YosysHQ/icestorm/blob/master/icefuzz/timings_hx8k.txt), more than a table's 0.32 to 0.45. Signals between distant tiles also use wires that span 4 or 12 tiles, and each driver adds at least 0.35 ns.
+
+A logic tile has [16 × 54 configuration bits](https://github.com/YosysHQ/icestorm/blob/master/docs/source/format.rst), and only 160 of the 864 belong to its eight cells. Across FPGAs, programmable routing commonly accounts for [over 50% of the area and of the critical path's delay](https://www.eecg.utoronto.ca/~vaughn/papers/casm2021_arch_survey.pdf). On the 64-bit Kogge–Stone adder's worst path, wires take 6.33 of 8.97 ns.
+
+## Block RAM and multipliers
+
+Storage in flip-flops takes a cell for each bit, so the 4,096 bits of one iCE40 *block RAM* would fill more than half of the HX8K's 7,680 cells. The chip has [32 such blocks](https://cdn.sparkfun.com/assets/9/d/a/0/7/iCE40LPHXFamilyDataSheet.pdf) beside its logic tiles.
+
+A block RAM stores the address in a register at the clock edge, so the data appears in the following cycle. Verilog that expects `mem[addr]` in the same cycle can't use one, and the memory is built from flip-flops and tables.
+
+Multipliers are built in for the same reason, as *DSP blocks* (digital signal processing). The ECP5 has [18 × 18-bit multipliers](https://www.farnell.com/datasheets/3215493.pdf). The HX8K has none, so `a * b` becomes many cells.
+
+## From Verilog to a bitstream
+
+1. **Synthesis.** Yosys reduces the Verilog to operators, registers and simple gates, and recognizes adders and memories that fit the chip's carry chains and block RAM.
+2. **Technology mapping.** The remaining gates are covered with pieces of at most four inputs, one per table. For a given network of gates, the cover with the fewest tables on the longest path can be found in [polynomial time](https://limsk.ece.gatech.edu/book/papers/flowmap.pdf). Yosys passes this step to ABC, a separate program for optimizing and mapping logic.
+3. **Placement.** nextpnr assigns each cell a location, trying to keep connected cells close.
+4. **Routing.** It chooses the wires and switches for every connection. When two signals need the same wire, it [removes one and routes it again](https://arxiv.org/pdf/1903.10407).
+5. **Bitstream.** The table contents and switch settings are written out as the chip's configuration bits. These are held in static RAM, so the design has to be loaded again [[hardware/digital-design/quartus-workflow#Programming the board|after each power-up]], from a computer or a flash chip.
+
+nextpnr has two main ways to place. [[math/probability/markov-chain-monte-carlo#Hill climbing and simulated annealing|Simulated annealing]] swaps random cells and accepts some swaps that lengthen the wires, fewer as it proceeds. *Analytic* placement, the default for the iCE40, minimizes a sum of squared distances. That is a linear system, but its solution puts cells on top of each other, so they are then moved to nearby free locations and the system is solved again. The published method was [7.4 times faster](https://scispace.com/pdf/analytical-placement-for-heterogeneous-fpgas-fkoncxokie.pdf) than an annealing placer, with 6% less wire.
+
+## Seeds, target and maximum frequency
+
+**The seed** starts the random number generator that placement and routing use to try locations and break ties. Different seeds give different layouts of the same cells. Over five seeds the counters' clock didn't change, and that of one GCD circuit varied by 17%. If two designs are each run once, a difference smaller than this spread is therefore not evidence that one is faster.
+
+**`--freq`** sets the target clock in MHz, 12 if it isn't given. The final report says PASS or FAIL against it. In nextpnr 0.11.1 a connection's priority is the length of its longest path [relative to the longest in the design](https://github.com/YosysHQ/nextpnr/blob/nextpnr-0.11.1/common/kernel/timing.cc#L771). For a design with one clock, by the source, the target therefore doesn't influence the layout under the default options.<Side>`--tmg-ripup`, which reroutes connections with negative slack, and `--opt-timing` do depend on it. No run with a second target was made to confirm the rest.</Side>
+
+**Max frequency** is 1 divided by the delay of the longest path between flip-flops. It appears once after placement, with estimated wires, and again after routing. Only the second describes the finished layout. For the 8-bit counter, the first was 393 to 415 MHz and the second 365.
+
+### The report for an 8-bit counter
+
+The longest path starts at bit 0. This bit needs no carry gate, since adding 1 to it carries exactly when it is 1. Its flip-flop therefore drives the carry into bit 1, through a cell that does nothing but feed the chain:
+
+<CounterPath />
+
+The counter takes 11 cells: eight for the bits, one that feeds the chain, and [one each for the constants 0 and 1](https://github.com/YosysHQ/nextpnr/blob/nextpnr-0.11.1/ice40/pack.cc#L411). With W bits there are W − 2 steps of 0.126 ns, and 0.196 ns more whenever the chain enters another tile. These figures [reproduce all 30 recorded runs](fpga-fabric-experiments/counter.py), from 4 to 128 bits, in cells and in delay ([output](fpga-fabric-experiments/counter.txt)).
+
+The model covers only paths between flip-flops. The data sheet limits the HX8K's global clock network to [275 MHz](https://cdn.sparkfun.com/assets/9/d/a/0/7/iCE40LPHXFamilyDataSheet.pdf), so 365 MHz is a property of the path and not a clock at which the chip can run.
+
+## FPGA and ASIC
+
+An ASIC (application-specific integrated circuit) has only the gates and wires that its design needs. Kuon and Rose built the same circuits both ways in 90 nm processes. With logic alone, the FPGA took on average [35 times the area, 3.4 to 4.6 times the delay and 14 times the dynamic power](https://www.eecg.utoronto.ca/~jayar/pubs/kuon/kuontcad06.pdf). For circuits that used both hard multipliers and block RAM, the area ratio was 18.
+
+An ASIC needs its own set of manufacturing masks, and a mistake found afterwards needs new ones. An FPGA design has no such fixed cost and can be replaced by loading another bitstream.
