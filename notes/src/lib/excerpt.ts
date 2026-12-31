@@ -69,6 +69,14 @@ const words = (value: string): El => ({ type: "text", value });
 /** "12 lines", for a label. */
 const count = (p: Part): string => `${p.to - p.from + 1} line${p.to === p.from ? "" : "s"}`;
 
+const text = (node: El): string => node.value ?? (node.children ?? []).map(text).join("");
+
+/** How deep a line starts, with the width of a tab left to the page. */
+const depth = (line: string): string => {
+  const [, tabs, spaces] = /^(\t*)( *)/.exec(line)!;
+  return tabs || spaces ? `--in:calc(${tabs.length} * var(--tab) + ${spaces.length}ch)` : "";
+};
+
 /** Puts the folded lines of highlighted code into <details>, where the marks were. */
 export function folds(e: Excerpt) {
   const place = (n: number) => e.places.find((p) => n >= p.from && n <= p.to)!;
@@ -76,6 +84,10 @@ export function folds(e: Excerpt) {
     name: "excerpt-folds",
     code(node: El) {
       const lines = node.children!.filter((c) => c.type === "element");
+      for (const line of lines) {
+        const style = depth(text(line));
+        if (style) line.properties = { ...line.properties, style };
+      }
       const indent = (i: number) => (lines[i]?.properties?.style as string | undefined) ?? "";
       const out: El[] = [];
       const put = (line: El, last: boolean) => out.push(line, ...(last ? [] : [words("\n")]));
