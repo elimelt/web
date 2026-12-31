@@ -80,6 +80,8 @@ export function openPanel(hooks: Hooks): void {
   }
   const box = dialog;
   const title = node("h2", "", "Your changes");
+  title.tabIndex = -1;
+  title.autofocus = true;
   const list = node("div", "ed-list");
   const foot = node("div", "ed-foot");
   const close = button("Close", () => box.close(), icon("M4 4l8 8M12 4l-8 8"));
@@ -147,7 +149,7 @@ export function openPanel(hooks: Hooks): void {
     const rows = [...items].sort((a, b) => a.start - b.start || a.made - b.made).map((i) => {
       const go = document.createElement("a");
       go.href = `${page.path}${i.section ? `#${i.section.id}` : ""}`;
-      go.append(node("span", "ed-kind", node("b", "", VERB[i.kind]), ` ${nameOf(i.tag)}${i.section ? ` in ${i.section.text}` : ""}`), ...gist(i));
+      go.append(node("span", "ed-kind", node("b", "", VERB[i.kind]), ` ${i.kind === "insert" ? (i.side === "item" ? "list item" : "text") : nameOf(i.tag)}${i.section ? ` in ${i.section.text}` : ""}`), ...gist(i));
       if (NOTE[i.state]) go.append(node("span", "ed-warn", NOTE[i.state]));
       go.addEventListener("click", (e) => {
         if (e.metaKey || e.ctrlKey) return;

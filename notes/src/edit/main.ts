@@ -61,7 +61,7 @@ function tell(): void {
   pen.toggleAttribute("data-some", n > 0);
   pen.setAttribute("aria-pressed", String(mode() === "on"));
   tally.hidden = !n;
-  tally.textContent = `${n} change${n === 1 ? "" : "s"}`;
+  tally.textContent = `Export ${n} change${n === 1 ? "" : "s"}`;
   hint.hidden = n > 0;
   hint.textContent = !page ? "Nothing to edit on this page" : touch.matches ? "Tap any text to edit it" : "Click any text to edit it";
 }
