@@ -8,10 +8,10 @@ date: 2026-12-30
 authors:
   - elimelt
 status: evergreen
-description: "Fundamentals of offensive and defensive security: authorization, threat modeling, common ways into a system and their defenses, lateral movement, logging and detection, incident response, recovery, and a small purple team exercise."
+description: "Fundamentals of offensive and defensive security: authorization, threat modeling, common ways into a system and their defenses, lateral movement, logging and detection, incident response, recovery, and purple team exercises."
 ---
 
-These notes cover the fundamentals of attacking and defending computer systems. Each one describes a class of attack, the condition that makes it possible, the defenses that remove that condition, and the evidence the attack leaves. The examples are toy programs written for the notes, and the incidents are taken from published reports.
+These notes cover the fundamentals of attacking and defending computer systems. Each one describes a class of attack, the condition that makes it possible, the defenses that remove that condition, and the evidence the attack leaves. The examples are source code and configuration of open source software at named versions, published data, and incidents described in first-hand or official reports.
 
 Testing a system requires written permission from its owner. [[systems/security/red-and-blue/authorization-and-scope|Authorization and scope]] covers what that permission has to contain, and the reference at the end lists places where practice is allowed.
 
@@ -20,33 +20,33 @@ The notes on [[systems/security/index|Linux security]] cover the kernel's own de
 ## Planning
 
 1. [[systems/security/red-and-blue/authorization-and-scope|Authorization and scope of security tests]]: penetration tests, red, blue and purple teams, what an authorization letter specifies, and the relevant US and UK law.
-2. [[systems/security/red-and-blue/trust-boundaries|Trust boundaries and threat modeling]]: data-flow diagrams, STRIDE, and where a check has to run to be effective.
+2. [[systems/security/red-and-blue/trust-boundaries|Trust boundaries and threat modeling]]: privilege separation in OpenSSH, STRIDE, and where a check has to run to be effective.
 3. [[systems/security/red-and-blue/stages-of-an-intrusion|Stages of an intrusion]]: the 2017 Equifax breach by date, with ATT&CK tactics and the control that was missing at each stage.
 
 ## Initial access and prevention
 
 4. [[systems/security/red-and-blue/attack-surface|Attack surface and information disclosure]]: open ports, error messages and response times that reveal which accounts exist.
-5. [[systems/security/red-and-blue/injection|Injection]]: why concatenated input changes a query's parse tree, bound parameters, and the same flaw in SQL, shells, HTML and language model prompts.
-6. [[systems/security/red-and-blue/password-storage|Password storage and guessing]]: salts, slow and memory-hard hashes, online rate limits, and current NIST guidance.
+5. [[systems/security/red-and-blue/injection|Injection]]: why concatenated input changes how a query is parsed, bound parameters, and the same flaw in SQL, shells, HTML and language model prompts.
+6. [[systems/security/red-and-blue/password-storage|Password storage and guessing]]: stored hash formats, slow and memory-hard hashes, online rate limits, and current NIST guidance.
 7. [[systems/security/red-and-blue/phishing-and-passkeys|Phishing and passkeys]]: which authentication factors can be relayed, and why WebAuthn signatures cannot.
-8. [[systems/security/red-and-blue/broken-access-control|Broken access control]]: IDOR, CSRF and SSRF in a small service, with fixes and tests.
+8. [[systems/security/red-and-blue/broken-access-control|Broken access control]]: IDOR, CSRF and SSRF, with the checks in Mastodon, PostgreSQL, Go, Gitea and Amazon's metadata service.
 9. [[systems/security/red-and-blue/supply-chain|Software supply chain security]]: what lock files, signatures, provenance and reproducible builds each detect.
 10. [[systems/security/red-and-blue/vulnerability-prioritization|Prioritizing vulnerabilities]]: CVSS, CISA's list of known exploited vulnerabilities, EPSS, and the deadlines of CISA's Directive 26-04 for eight well-known vulnerabilities.
 
 ## After initial access
 
-11. [[systems/security/red-and-blue/lateral-movement|Lateral movement]]: how credentials left on machines connect them, and which restrictions reduce the machines an intruder can reach.
+11. [[systems/security/red-and-blue/lateral-movement|Lateral movement]]: which sign-ins leave credentials behind, SSH certificates, Windows LAPS, and outbound filtering.
 
 ## Detection
 
-12. [[systems/security/red-and-blue/log-analysis|Log analysis and correlation]]: joining logs from several services on shared identifiers, correcting clocks, and what each source records.
+12. [[systems/security/red-and-blue/log-analysis|Log analysis and correlation]]: what sshd, auditd, journald and CloudTrail record, session identifiers, and clock errors.
 13. [[systems/security/red-and-blue/alerts-and-base-rates|Alerts and the base rate]]: precision when intrusions are rare, thresholds, and decoy accounts.
 
 ## Response and recovery
 
 14. [[systems/security/red-and-blue/containment-and-eviction|Containment and eviction]]: when to contain at once and when to scope first, revoking credentials and sessions, evidence, and notification deadlines.
 15. [[systems/security/red-and-blue/backups-and-recovery|Backups and recovery]]: immutable copies, retention against dwell time, and restore tests.
-16. [[systems/security/red-and-blue/purple-team-exercise|A purple team exercise]]: eight harmless steps against a toy server, run before and after fixing what they exposed.
+16. [[systems/security/red-and-blue/purple-team-exercise|A purple team exercise]]: what CISA's red teams did undetected, and testing one Sigma rule from log source to regression test.
 
 ## Reference
 

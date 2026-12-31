@@ -9,8 +9,11 @@ const FIXED = new Set(["text", "plaintext", "txt", "plain", "console", "ansi", "
 
 export const hangingIndent = {
   name: "hanging-indent",
-  pre(this: { options: { lang: string } }, node: El) {
+  pre(this: { options: { lang: string; meta?: { __raw?: string } } }, node: El) {
     node.properties[FIXED.has(this.options.lang) ? "data-fixed" : "data-wrap"] = "";
+    // Where the fence stands in the note's source (spans() in markdown.ts).
+    const span = /\bspan=(\d+\+\d+)/.exec(this.options.meta?.__raw ?? "")?.[1];
+    if (span) node.properties["data-md"] = span;
   },
   line(node: El) {
     const indent = /^ */.exec(content(node).replace(/\t/g, "    "))![0].length;

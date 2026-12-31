@@ -47,13 +47,13 @@ With **nested paging**, the processor walks both tables, and with four levels in
 
 QEMU allocates the guest's RAM with `mmap` and gives its address to KVM. A guest-physical address is a position in this array.
 
-Linux assigns page frames to the array on first use, as with [[systems/operating-systems/memory/page-faults|any other memory of a process]]. When the guest first touches a page, the processor finds no translation and exits to KVM. KVM gets a frame from Linux as if QEMU had touched the page, and the guest resumes.<Side>The memory of confidential guests can come from a file that isn't mapped into the process, so that QEMU can't access it.</Side>
+Linux assigns page frames to the array on first use, as with [[systems/operating-systems/memory/page-faults|any other memory of a process]]. When the guest first touches a page, the processor finds no translation and exits to KVM. KVM gets a frame from Linux as if QEMU had touched the page, and the guest resumes.<Side>The memory of confidential guests can come from a file (`guest_memfd`) that isn't mapped into the process, so that QEMU can't access it.</Side>
 
 <span id="two-tables-twenty-four-reads"></span>
 
 ## Memory reads in a nested page walk
 
-KVM maintains the second table, from guest-physical addresses to frames. Intel calls it EPT and AMD calls it NPT.
+KVM maintains the second table, from guest-physical addresses to frames. Intel calls it the extended page table (EPT) and AMD the nested page table (NPT).
 
 On bare hardware a TLB miss takes four reads, [[systems/operating-systems/memory/paging|one for each level of the table]]. In a guest, each of those four entries has a guest-physical address, which takes four reads of the host's table to translate. A fifth read gets the entry itself. Translating the address of the final page takes another four reads, for a total of 4 × 5 + 4 = 24.
 
@@ -97,7 +97,7 @@ With a shadow, each new page causes two exits:
 
 Changing a protection takes one exit. The guest must [[systems/operating-systems/memory/tlb|remove the old TLB entry]] with `invlpg`. KVM intercepts that instruction because it identifies the outdated shadow entry.
 
-Starting a program changes many mappings and causes nearly 300 exits, so shadow paging is slowest for work that often creates address spaces. A program that maps its memory once and then has many TLB misses could run faster with a shadow, at four reads a miss.<Side>In 2006 a page fault took 1,093 cycles natively, 3,927 under VMware's binary translation and 11,242 on Intel's first VT-x, with a shadow in both ([Adams and Agesen](https://doi.org/10.1145/1168857.1168860)).</Side>
+Starting a program changes many mappings and causes nearly 300 exits, so shadow paging is slowest for work that often creates address spaces. A program that maps its memory once and then has many TLB misses could run faster with a shadow, at four reads a miss.<Side>In 2006 a page fault took 1,093 cycles natively, 3,927 under VMware's [[systems/operating-systems/virtualization/overview#Binary translation in VMware Workstation|binary translation]] and 11,242 on the first processors with VT-x, Intel's [[systems/operating-systems/virtualization/overview#Guest mode in the processor|guest mode]], with a shadow in both ([Adams and Agesen](https://doi.org/10.1145/1168857.1168860)).</Side>
 
 KVM still uses shadow tables when a guest runs a guest of its own. That needs three translations and the hardware does two, so KVM [combines two of them in one table](https://github.com/torvalds/linux/blob/v7.4/Documentation/virt/kvm/x86/mmu.rst). The [[systems/operating-systems/virtualization/cpu#Processor time lost to exits|cost of an exit]] is also higher in a nested guest.
 
@@ -128,7 +128,7 @@ With reporting, the process shrinks in steps, because the kernel reports a limit
 
 The balloon shrank the process to a similar size, but it left the guest only 400 MiB. The program's next request for 512 MiB failed with `ENOMEM` until the host deflated the balloon.
 
-Reporting covers only memory that is already free, and in a guest that has been up for a while most memory is file cache. A balloon makes the guest's kernel choose which pages to free, using its own record of [[systems/operating-systems/memory/reclaim|recent use]] ([Waldspurger, 2002](https://www.usenix.org/legacy/events/osdi02/tech/waldspurger.html)).<Side>VMware's ESX used an "idle memory tax" to decide how far to inflate each balloon. At the default rate of 75%, a guest was charged as much for an idle page as for four pages in use.</Side>
+Reporting covers only memory that is already free, and in a guest that has been up for a while most memory is file cache. A balloon makes the guest's kernel choose which pages to free, using its own record of [[systems/operating-systems/memory/reclaim|recent use]] ([Waldspurger, 2002](https://www.usenix.org/legacy/events/osdi02/tech/waldspurger.html)).<Side>VMware's ESX used an "idle memory tax" to decide how far to inflate each balloon. An idle page was charged like $1/(1-\tau)$ pages in use at a tax rate $\tau$. At the default rate of 75%, that is four pages. This rate [reclaims most idle memory but leaves each guest a buffer](https://www.usenix.org/legacy/events/osdi02/tech/waldspurger/waldspurger_html/node14.html) for sudden growth.</Side>
 
 <span id="when-the-host-acts-on-its-own"></span>
 
@@ -146,13 +146,13 @@ KVM can also remove write permission to detect changes, because the first write 
 
 Guests that run the same system hold copies of the same kernel and libraries. With same-page merging, the host keeps one read-only copy of equal pages and maps it into each guest that had one. A guest that writes to the page gets a private copy again.
 
-In 2002, ESX recovered 673 MB this way from ten Windows servers of one company, a third of their memory. Linux implements merging as [KSM](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/mm/ksm.rst), and QEMU offers it all guest memory by default.
+In 2002, ESX recovered 673 MB this way from ten Windows servers of one company, a third of their memory. Linux implements merging as [Kernel Samepage Merging (KSM)](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/mm/ksm.rst), and QEMU offers it all guest memory by default.
 
 A write to a merged page waits for a fault and a copy, and the delay reveals that a page with the same contents exists elsewhere on the host. The test puts the expected contents into a page of its own, waits until the host has merged equal pages, and times one write.
 
 <Listing id="guess" file="memory-experiments/guess.c" lines="41-52" name="guess.c, an ordinary process on the host" />
 
-`mine` holds 64 pages from each of eight programs. A guest on the same host had used two of them, Perl and Redis.
+`mine` holds 64 pages from each of eight programs. A guest on the same host had used two of them, Perl and Redis.<Side>`MADV_MERGEABLE` registers the pages with KSM, which scans only registered memory. Its thread `ksmd` examines a limited number of pages and then sleeps, so the test has to wait before it writes.</Side>
 
 <WriteTimes />
 
@@ -171,11 +171,11 @@ Reads leak information too. When two guests share a page of code, one can [[syst
 
 Every machine is emulated, because no hardware virtualization was available. Memory sizes, addresses and exit counts carry over to real hardware, but speeds don't. The write times are unaffected, since that program runs on the host itself. The guest kernel is Linux 7.4.0 throughout, under QEMU 8.2.2.
 
-**Size of the QEMU process.** [`life.c`](memory-experiments/life.c) runs in a 1 GiB guest and prints the guest's `MemFree` five times a second. [`run_life.py`](memory-experiments/run_life.py) boots the guest and samples the QEMU process's `RssAnon`. Guest RAM is anonymous memory of the process under the emulator as under KVM, so the sizes hold. The pauses are in real time, but how fast the guest fills its memory depends on the emulator. Each plot is one run, reduced by [`pack_life.py`](memory-experiments/pack_life.py).
+**Size of the QEMU process.** [`life.c`](memory-experiments/life.c) runs in a 1 GiB guest and prints the guest's `MemFree` five times a second. [`run_life.py`](memory-experiments/run_life.py) boots the guest and samples the QEMU process's `RssAnon`, the size of its anonymous memory in RAM. Guest RAM is anonymous memory of the process under the emulator as under KVM, so the sizes hold. The pauses are in real time, but how fast the guest fills its memory depends on the emulator. Each plot is one run, reduced by [`pack_life.py`](memory-experiments/pack_life.py).
 
-The guest reported free blocks of order 9 (2 MiB), although order 11 was requested. The kernel [rejects an order above the largest, 10](https://github.com/torvalds/linux/blob/v7.4/mm/page_reporting.c), and falls back.
+The guest reported free blocks of order 9 (2<sup>9</sup> pages, or 2 MiB), although order 11 was requested. The kernel [rejects an order above the largest, 10](https://github.com/torvalds/linux/blob/v7.4/mm/page_reporting.c), and falls back.
 
-**Nested page walk.** [`hold.c`](memory-experiments/hold.c) writes a known string into three guest pages and spins. [`dump_walk.py`](memory-experiments/dump_walk.py) boots an emulated AMD machine with nested paging as the host, runs the guest on it with KVM, and copies the host's physical memory while the guest spins. [`walk.py`](memory-experiments/walk.py) finds the running guest's control block in the dump, reads the two table roots and repeats the nested walk, checked against the string at the end. Two recordings each gave 24 reads over 13 addresses.
+**Nested page walk.** [`hold.c`](memory-experiments/hold.c) writes a known string into three guest pages and spins. [`dump_walk.py`](memory-experiments/dump_walk.py) boots an emulated AMD machine with nested paging as the host, runs the guest on it with KVM, and copies the host's physical memory while the guest spins. [`walk.py`](memory-experiments/walk.py) finds the running guest's [[systems/operating-systems/virtualization/cpu|control block]] (VMCB) in the dump, reads the two table roots and repeats the nested walk, checked against the string at the end. Two recordings each gave 24 reads over 13 addresses.
 
 **Exit counts.** The same guest ran with KVM's nested paging on (`kvm_amd.npt=1`) and off, and KVM's `kvm_exit` trace events were counted. The table includes those for page faults, `invlpg` and the guest's root register, and leaves out timers and devices. The files are the guest program [`ops.c`](memory-experiments/exits/ops.c), the [counts](memory-experiments/exits/ops-shadow.txt) and [`summarize.py`](memory-experiments/exits/summarize.py). The AMD host is the one from part 2.
 
