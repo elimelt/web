@@ -88,7 +88,7 @@ On sequences of 8,192 tokens, going from 8,192 to 16,384 GPUs left 2,048 sequenc
 
 ## Tensor parallelism inside one machine
 
-A team of 128 could be 8 × 16, 1 × 128 or 128 × 1. The GPUs of a team wait for each other's messages, and the two kinds send very different amounts. For one GPU in one step of 8 × 16 × 16 × 8, the model counts:
+A team of 128 could be 8 × 16, 1 × 128 or 128 × 1. The GPUs of a team wait for each other's messages, and the two kinds send very different amounts. For one GPU in one step of 8 × 16 × 16 × 8, the model counts:<Side>With [[ml/training-systems/distributed/tensor-and-sequence-parallelism#Sequence parallelism|sequence parallelism]], attention and the feed-forward block each gather the vectors before and scatter the sums after, and the backward pass does the reverse. That makes eight. Gathering two inputs again in the backward pass, instead of keeping them, makes ten.</Side>
 
 | Kind | What it sends | GB | Seconds |
 | --- | --- | ---: | ---: |
@@ -101,7 +101,7 @@ The whole step takes 14.5 seconds: 10.8 of computing, 2.5 while the pipeline fil
 
 Tensor parallelism sends 19 times as much as context parallelism in less than twice the time, because its eight GPUs share a machine. [NVLink](/ml/gpu-programming/gpu-interconnects) carries 450 GB/s out of each GPU, a network adapter 50. If context parallelism were inside the machine instead, the eight GPUs that share a layer would be in eight machines, each behind one adapter. The 301 GB would take 6.1 seconds, and throughput would fall from 40% of peak to 30%.
 
-Meta, Megatron-LM and torchtitan therefore give the GPUs of a tensor-parallel group consecutive ranks (GPU numbers), which places eight of them in one machine. A wrong order raises no error and only lowers the speed.
+Meta and the training libraries Megatron-LM (NVIDIA) and torchtitan (PyTorch) therefore give the GPUs of a tensor-parallel group consecutive ranks (GPU numbers), which places eight of them in one machine. A wrong order raises no error and only lowers the speed.
 
 ### Larger and smaller tensor-parallel groups
 
@@ -125,7 +125,7 @@ Inside a pipeline, ZeRO-3 can't shrink the weights, because a stage alternates b
 
 ## DeepSeek-V3's division
 
-DeepSeek-V3 was trained on 2,048 GPUs with 15,360 sequences in a step, or 7.5 per GPU, so no sequence has to be shared. [The report](https://arxiv.org/abs/2412.19437) says it avoided "costly Tensor Parallelism". Its H800s have a slower NVLink, 160 GB/s. With 8 of them sharing each layer, and computing at about the speed the run reached, the model counts 7 seconds of waiting for every 10 of computing.
+DeepSeek-V3 was trained on 2,048 GPUs with 15,360 sequences in a step, or 7.5 per GPU, so no sequence has to be shared. [The report](https://arxiv.org/abs/2412.19437) says it avoided "costly Tensor Parallelism". Its H800s, the version of the H100 made for export to China, have a slower NVLink, 160 GB/s. With 8 of them sharing each layer, and computing at about the speed the run reached, the model counts 7 seconds of waiting for every 10 of computing.
 
 The division has to split the weights to fit them in memory. In most layers a token uses only 8 of 256 [[ml/serving-systems/mixture-of-experts|experts]], separate blocks of weights, but all 256 have to be stored. A 16-stage pipeline divides the layers, and each layer's experts are spread over 64 GPUs. With only 8, the fullest GPU would need 137 GB instead of 78.
 
@@ -166,7 +166,7 @@ The model can rule out much slower divisions, such as 8 × 1 × 16 × 128 for th
 <details>
 <summary>Which ranks are neighbours, in three frameworks</summary>
 
-The dimension that varies fastest gets the consecutive ranks of a machine.
+The dimension that varies fastest gets the consecutive ranks of a machine. The table's short names are the frameworks' own, for pipeline (pp), data (dp), context (cp), tensor (tp) and expert (ep) parallelism. torchtitan divides dp into whole copies and the shards of FSDP, PyTorch's ZeRO-3.
 
 | Code | Slowest to fastest |
 | --- | --- |
@@ -185,11 +185,11 @@ PyTorch's `init_device_mesh` lets the last dimension vary fastest. In a mesh of 
 
 [`planner.py`](composing-parallelism/planner.py) holds the formulas, and [`divisions.py`](composing-parallelism/divisions.py) prints the modelled numbers.
 
-**Memory**, on the fullest GPU: 2 bytes of weights, 4 of gradients (Meta sums them in 32 bits) and 12 of optimizer state for each parameter of the stage, divided by $t$. The optimizer's 12 are also divided by $c \cdot d$.
+**Memory**, on the fullest GPU: 2 bytes of weights, 4 of gradients (Meta sums them in 32 bits) and 12 of optimizer state (a 32-bit master copy of the weight and Adam's two averages) for each parameter of the stage, divided by $t$. The optimizer's 12 are also divided by $c \cdot d$.
 
-Activations are the inputs of the matrix products and what FlashAttention keeps, 43,584 bytes per token and layer at $t = 8$, times the microbatches held at once. Over the 8 GPUs that is 21 bytes per hidden unit, against the 38 that PyTorch saves by default ([[ml/training-systems/distributed/memory-of-a-training-step|how to count those]]).
+Activations are the inputs of the matrix products and what [FlashAttention](/ml/serving-systems/attention-kernels#flashattention-tiles-in-on-chip-memory) keeps, 43,584 bytes per token and layer at $t = 8$, times the microbatches held at once. Over the 8 GPUs that is 21 bytes per hidden unit, against the 38 that PyTorch saves by default ([[ml/training-systems/distributed/memory-of-a-training-step|how to count those]]).
 
-Context parallelism adds the keys and values gathered from the other GPUs, 60 MiB per layer and sequence in Meta's division. In Megatron-LM's interleaved order, stage $i$ of $p$, counted from 0, holds $((v-1)p + 2(p-1-i) + 1)/v$ microbatches, and never more than $m$.
+Context parallelism adds the keys and values gathered from the other GPUs, 60 MiB per layer and sequence in Meta's division. In Megatron-LM's interleaved order, stage $i$ of $p$, counted from 0, holds $((v-1)p + 2(p-1-i) + 1)/v$ microbatches, and never more than $m$. These are Megatron-LM's warm-up chunks plus the one being computed, divided by the $v$ chunks of a stage.
 
 At 8,192 tokens, Meta used no activation checkpointing but freed tensors that weren't needed again. The model gives 75 GB there, against 119 GB with everything that PyTorch saves by default. An 80 GB card holds about 85 of these GB. The figure sets the limit at 80 because the model omits the allocator's and libraries' memory.
 
@@ -202,9 +202,9 @@ At 8,192 tokens, Meta used no activation checkpointing but freed tensors that we
 | NVLink, H100 | 450 GB/s | 3.4 µs |
 | Network, for each GPU the group has in a machine | 50 GB/s | 14 µs |
 
-On eight machines of eight H200s, [Nebius shows](https://docs.nebius.com/slurm-soperator/jobs/examples/nccl-all-reduce) an AllReduce with a bus bandwidth of 379 GB/s, close to the 400 of eight adapters.
+On eight machines of eight H200s, [Nebius shows](https://docs.nebius.com/slurm-soperator/jobs/examples/nccl-all-reduce) an AllReduce with a [[ml/gpu-programming/gpu-interconnects#Measuring with nccl-tests|bus bandwidth]] of 379 GB/s, close to the 400 of eight adapters.
 
-The delays are the constants in [NCCL's tuner](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc) for its ring and its Simple protocol. As in the tuner, they are multiplied by 1.4 for an AllReduce between machines.
+The delays are the constants in [NCCL's tuner](https://github.com/NVIDIA/nccl/blob/v2.28.9-1/src/graph/tuning.cc) for its ring and its [[ml/gpu-programming/gpu-interconnects#Links and protocols|Simple protocol]]. As in the tuner, they are multiplied by 1.4 for an AllReduce between machines, a [[ml/gpu-programming/gpu-interconnects#Algorithm selection in NCCL|factor that the source doesn't explain]].
 
 Messages of tensor, context and pipeline parallelism are charged in full. Traffic between copies is charged only where it takes longer than the pass it overlaps with: the forward pass for gathering weights, and the backward pass for summing gradients. In a pipeline, only the first and last microbatch's passes overlap with it.
 
@@ -215,7 +215,7 @@ Messages of tensor, context and pipeline parallelism are charged in full. Traffi
 <details>
 <summary>Checks on four processes and by simulation</summary>
 
-A 4-layer Llama-style model with 2.6 million parameters was trained on four CPU processes (December 2026, PyTorch 2.15.0, gloo).
+A 4-layer Llama-style model with 2.6 million parameters was trained on four CPU processes (December 2026, PyTorch 2.15.0 with gloo, its communication library for CPUs).
 
 | | Tensor 2 × copies 2 | Pipeline 2 × copies 2 |
 | --- | --- | --- |

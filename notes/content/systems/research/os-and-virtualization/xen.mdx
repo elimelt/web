@@ -77,7 +77,7 @@ The authors changed or added 2,995 lines of Linux, 1.36% of its x86 code without
 
 The modification also solves a second problem. The x86 has four levels of privilege, from ring 0 with full control to ring 3 for programs. Xen runs in ring 0 and moves the guest kernel to ring 1, where some privileged instructions [do nothing, without even a trap](/systems/operating-systems/virtualization/overview) that a hypervisor could catch. In a ported kernel, calls to Xen replace those instructions in the source.
 
-System calls are handled like page tables. The guest registers its handler, Xen checks it once, and from then on the processor jumps from the program straight into the guest kernel.
+System calls are handled like page tables. The guest registers its handler, Xen checks once that it isn't set to run in ring 0, and from then on the processor jumps from the program straight into the guest kernel.
 
 The authors say they use the same basic approach as the [Exokernel](/systems/research/os-and-virtualization/exokernel). The lowest layer controls who may use a resource and leaves its management to the system above.
 
@@ -98,7 +98,7 @@ The authors timed Linux on the bare machine, in Xen and in VMware Workstation (m
 
 A process switch costs one hypercall, about 1.2 microseconds, and Xen reads no entries. Xen occupies the top 64 MB of every address space, so entering it doesn't [empty the TLB](/systems/operating-systems/memory/tlb).
 
-Whole programs spend most of their time on other work. A web server benchmark scored 514 on Xen and 518 without it, and a database with many small transactions lost 5%.
+Whole programs spend most of their time on other work. The web server benchmark SPECweb99 counts the simulated users who each still get at least 320 kbit/s. It reached 514 on Xen and 518 without it, and a database with many small transactions lost 5%.
 
 <span id="what-the-benchmarks-leave-out"></span>
 
@@ -121,9 +121,9 @@ Real page tables have several levels. An entry one level up normally points to a
 if ( !l2e_has_changed(ol2e, nl2e, _PAGE_PRESENT) )
 ```
 
-If the frame number and the "present" bit were unchanged, Xen applied the update without further checks. The comparison left out the page-size and write bits. A guest could set them in an entry that Xen had already accepted, and get 2 MB of unchecked writable memory. If that memory contains page tables, the result is the attack without check 2.
+`ol2e` and `nl2e` are the old and the new entry, at level 2 of the tables. If the frame number and the "present" bit were unchanged, Xen applied the update without further checks. The comparison left out the page-size and write bits. A guest could set them in an entry that Xen had already accepted, and get 2 MB of unchecked writable memory. If that memory contains page tables, the result is the attack without check 2.
 
-[The advisory](https://xenbits.xen.org/xsa/advisory-148.html) lists every version from 3.4 on as vulnerable, and says that a malicious guest could "control the whole system". The fix refuses the page-size bit unless the host has allowed it, and in that case [compares both bits as well](https://github.com/xen-project/xen/blob/RELEASE-4.6.1/xen/arch/x86/mm.c#L1844-L1848).
+[Xen Security Advisory 148](https://xenbits.xen.org/xsa/advisory-148.html) lists every version from 3.4 on as vulnerable, and says that a malicious guest could "control the whole system". The fix refuses the page-size bit unless the host has allowed it, and in that case [compares both bits as well](https://github.com/xen-project/xen/blob/RELEASE-4.6.1/xen/arch/x86/mm.c#L1844-L1848).
 
 <span id="what-is-left-of-the-design"></span>
 
@@ -131,7 +131,7 @@ If the frame number and the "present" bit were unchanged, Xen applied the update
 
 Processors can now follow [two sets of tables](/systems/operating-systems/virtualization/memory), one for the guest and one for the hypervisor. The guest may write anything into its own, because every address it produces also goes through the hypervisor's. With these tables and [a processor mode for guests](/systems/operating-systems/virtualization/cpu), Xen runs unmodified kernels.
 
-Linux 7.4 can still be built as a paravirtualized guest on 64-bit x86, and [the comment at the top of its code](https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/mmu_pv.c#L26-L38) describes the same rule for page tables. Ring 1 is no longer used. Segment limits had kept a kernel in ring 1 out of Xen's memory, and 64-bit mode ignores them, so the guest's kernel [now shares ring 3 with its programs](https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/mmu_pv.c#L1445-L1450).
+Linux 7.4 can still be built as a paravirtualized guest on 64-bit x86, and [the comment at the top of its code](https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/mmu_pv.c#L26-L38) describes the same rule for page tables. Ring 1 is no longer used. Segment limits had kept a kernel in ring 1 out of Xen's memory, and 64-bit mode ignores them, so the guest's kernel [now shares ring 3 with its programs](https://github.com/torvalds/linux/blob/v7.4/arch/x86/xen/mmu_pv.c#L1445-L1450).<Side>A segment is a range of addresses, and an access past its limit faults. Xen let no guest have a segment that reached into its 64 MB. Page tables can't replace the limits: their user bit separates ring 3 from the other three rings, so ring 1 may read whatever ring 0 may.</Side>
 
 For I/O, Xen didn't emulate a disk or a network card. Guest and hypervisor shared a ring of descriptors in memory: the guest posted requests, Xen posted answers, and either could take several before waking the other. The queues of [virtio](/systems/operating-systems/virtualization/io) work the same way.
 
@@ -139,10 +139,10 @@ For I/O, Xen didn't emulate a disk or a network card. Guest and hypervisor share
 
 **Could guest OSes be ported to hypervisor-awareness automatically or programmatically? Could new OS implementations conform to an interface that makes them hypervisor-compliant by construction?**
 
-[Pre-virtualization](https://os.itec.kit.edu/3640.php) largely automates the port. It finds the sensitive instructions while the kernel is being assembled and leaves room around them, so that they can be replaced when the kernel starts. One kernel file ran on two versions of Xen, on another hypervisor and on the bare machine. The authors call the preparation of a system "semi-automatic", and report [about the speed of a hand-made port](https://os.itec.kit.edu/3640_811.php).
+[Pre-virtualization](https://os.itec.kit.edu/3640.php) largely automates the port. It finds the *sensitive* instructions, those that have to be replaced under a hypervisor, while the kernel is being assembled and leaves room around them, so that they can be replaced when the kernel starts. One kernel file ran on two versions of Xen, on another hypervisor and on the bare machine. The authors call the preparation of a system "semi-automatic", and report [about the speed of a hand-made port](https://os.itec.kit.edu/3640_811.php).
 
 Linux took the second route. Its low-level operations go through [a table of functions](https://docs.kernel.org/virt/paravirt_ops.html) that is filled in at boot, for the bare machine or for a hypervisor.
 
 **Can a hypervisor detect hot spots, routines a guest calls constantly, and register fast handlers for them automatically?**
 
-The paper doesn't try this. System calls skip Xen because checking the handler once is enough. Page faults, the other frequent case, can't, because the faulting address is in a register that only ring 0 can read. A hypervisor that found a hot routine would still have to establish that one check is enough.
+The paper doesn't try this. System calls skip Xen because checking the handler once is enough. Page faults, the other frequent case, can't, because the faulting address is in a register, CR2, that only ring 0 can read. A hypervisor that found a hot routine would still have to establish that one check is enough.

@@ -43,7 +43,7 @@ echo defer+madvise > defrag
 echo 0             > khugepaged/max_ptes_none
 ```
 
-MongoDB 8.0 has a new memory allocator, the part of the database that decides which pages go back to the kernel. The three settings control which memory gets huge pages, which faults wait for one, and how many of the 512 small pages may be missing when the kernel builds one.<Side>The manual adds a fourth, `vm.overcommit_memory=1`, which isn't about huge pages.</Side>
+MongoDB 8.0 has a new memory allocator, the part of the database that decides which pages go back to the kernel. The three settings control which memory gets huge pages, which faults wait for one, and how many of the 512 small pages may be missing when the kernel builds one. In `max_ptes_none`, a *pte* is a page table entry, and a *none* one is empty.<Side>The manual adds a fourth, `vm.overcommit_memory=1`, which isn't about huge pages. With it the kernel [grants every allocation](https://github.com/torvalds/linux/blob/v6.18/Documentation/admin-guide/sysctl/vm.rst#L810) as if there were always enough memory, until it actually runs out.</Side>
 
 <span id="one-decision-in-place-of-512"></span>
 
@@ -85,7 +85,7 @@ With `always`, each written byte takes 2 MB. After 127 huge pages there is no ro
 
 With `madvise`, only programs that request huge pages get them, and this one didn't. The default differs between distributions.
 
-In the last row, the kernel split underused huge pages. Since Linux 6.12 it scans for them when memory runs short. One that holds more than `max_ptes_none` pages of zeros is split into small pages, and its zero pages are freed. Here every huge page holds 511, so any lower setting is enough.
+In the last row, the kernel split underused huge pages. Since Linux 6.12 it scans for them when memory runs short. One that holds more than `max_ptes_none` pages of zeros is split into small pages, and its zero pages are freed. Here every huge page holds 511, so any lower setting is enough. The 409 is about 80% of 512, as in [the benchmarks of the patch](https://lkml.iu.edu/hypermail/linux/kernel/2408.0/07367.html) that added this.
 
 Splitting is on by default but has no effect, because `max_ptes_none` defaults to 511, and at 511 the check [returns without scanning](https://github.com/torvalds/linux/blob/v7.4/mm/huge_memory.c#L4761).
 
@@ -95,7 +95,7 @@ A heap can become similarly sparse after its peak, when the allocator gives the 
 
 ## `khugepaged` refills returned memory
 
-`khugepaged` is a kernel thread that joins small pages of programs into huge ones. Every ten seconds it scans another 16 MB. It fills in missing pages with zeroed ones, and `max_ptes_none` limits how many of the 512 may be missing.
+`khugepaged` is a kernel thread that joins small pages of programs into huge ones. Every ten seconds it scans another 16 MB, the defaults of `scan_sleep_millisecs` and `pages_to_scan`. It fills in missing pages with zeroed ones, and `max_ptes_none` limits how many of the 512 may be missing.
 
 At the default of 511, a single page in use is enough to have the rest of the 2 MB filled in. At 0, the third line of MongoDB's settings, only complete ranges are joined.
 
@@ -115,7 +115,7 @@ An allocator that gives back scattered pages therefore breaks up huge pages, and
 
 A huge page needs 2 MB of contiguous free memory, and [a single page in use](/systems/operating-systems/memory/page-frames) prevents a block from being used for one. *Compaction* empties blocks from the low end of memory upward and copies their pages into gaps from the high end downward, until the two scans meet. Programs keep their addresses, because the kernel updates the page table entry along with the page.
 
-Some pages are immovable, and one of them keeps its whole block from becoming free. A page is immovable while something refers to it by its physical address. This covers most of the kernel's own data, and program memory in use by a device or another part of the kernel.<Side>Buffers registered with `io_uring` or for RDMA, and the memory of a virtual machine with a passed-through device, are held until the program releases them.</Side> The kernel therefore tries to [keep its own pages together](/systems/operating-systems/memory/page-frames#compaction-and-page-mobility) in as few blocks as possible.
+Some pages are immovable, and one of them keeps its whole block from becoming free. A page is immovable while something refers to it by its physical address. This covers most of the kernel's own data, and program memory in use by a device or another part of the kernel.<Side>Buffers registered with `io_uring` or for RDMA (remote direct memory access, where the network card reads and writes a program's memory), and the memory of a virtual machine with a passed-through device, are held until the program releases them.</Side> The kernel therefore tries to [keep its own pages together](/systems/operating-systems/memory/page-frames#compaction-and-page-mobility) in as few blocks as possible.
 
 The figure shows 24 blocks of 2 MB, with the lowest addresses at the top, from a machine where half of all pages were free. The bars count the pages in use, which in memory are scattered over the block. Press a block on the left to put an immovable page in it.
 
@@ -125,7 +125,7 @@ Without immovable pages, compaction frees twelve blocks. <Try on="scan" do="1-12
 
 In the first case, emptying the lower rows instead would free twelve blocks, but the kernel always compacts in the same direction.
 
-The same happens at full size. In a virtual machine with 1.2 GB, half of the pages were free at random, and one page was made immovable in half of the blocks:<Side>A pipe held these pages, through `vmsplice`.</Side>
+The same happens at full size. In a virtual machine with 1.2 GB, half of the pages were free at random, and one page was made immovable in half of the blocks:<Side>A pipe held these pages, through `vmsplice`, which puts a program's own pages into a pipe instead of a copy.</Side>
 
 | Immovable pages | Whole blocks of 2 MB after compaction, three runs |
 | --- | --- |
@@ -165,7 +165,7 @@ Under `always`, faults on other memory no longer compact in 7.4, though [the ker
 
 Since Linux 6.8 the kernel can also allocate blocks of 16 KB to 1 MB, each size with its own setting, such as `hugepages-64kB/enabled`. All are `never` by default. A fault takes the largest enabled size that has no page in its range yet.
 
-The page table still has an entry for every 4 KB, so page walks are as long as before and the saving is mostly in faults. One fault of 64 KB took 9 µs, about half as long as the sixteen small ones it replaces.<Side>Some processors can hold several such entries in one TLB slot when the pages are neighbours. That wasn't measured here.</Side> Since 7.2 `khugepaged` can build these sizes as well.
+The page table still has an entry for every 4 KB, so page walks are as long as before and the saving is mostly in faults. One fault of 64 KB took 9 µs, about half as long as the sixteen small ones it replaces.<Side>Some processors can hold several such entries in one TLB slot when the pages are neighbours. Arm's page tables have [a *contiguous* bit](https://github.com/torvalds/linux/blob/v6.18/Documentation/arch/arm64/hugetlbpage.rst) for this, set in all 16 entries of an aligned 64 KB. That wasn't measured here.</Side> Since 7.2 `khugepaged` can build these sizes as well.
 
 Huge pages can also be reserved in advance. `vm.nr_hugepages` sets aside pages for programs that ask for them explicitly (`mmap` with `MAP_HUGETLB`, or a file on `hugetlbfs`). The fault still writes 2 MB of zeros and took as long as the 2 MB fault above, but it doesn't have to search for a block. These pages are never split, merged or swapped. When too few are left, `mmap` itself fails, and the program can handle the error.
 
