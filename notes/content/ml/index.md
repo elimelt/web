@@ -16,7 +16,7 @@ Start with deep learning if backpropagation or transformers are new to you. The 
 - [[ml/nlp/index|Natural language processing]]: tokenization, word vectors, text classification and search, then decoding and prompting.
 - [[ml/recommender-systems/reading-guide|Recommender systems]]: retrieval, ranking, click prediction and the bias in logged data, in a suggested reading order.
 - [[ml/training-systems/index|Training systems]]: how the training of a large model is divided among GPUs, what the communication costs, and fine-tuning.
-- [[ml/serving-systems/index|Serving systems]]: batching, reuse of the KV cache, quantization and speculative decoding, for running a large language model for many users.
+- [[ml/serving-systems/index|Serving systems]]: batching, reuse of the KV cache (the keys and values that attention has computed), quantization and speculative decoding, for running a large language model for many users.
 - [[ml/gpu-programming/index|GPU programming]]: how a GPU schedules threads, writing kernels in CUDA and Triton, and communication between GPUs.
 
 In the last three, moving data often takes longer than computing with it. [[ml/serving-systems/performance-modeling|Performance Modeling]] shows how to calculate which of the two limits a program, and the sections on [[systems/performance/index|performance]] and [[hardware/index|hardware]] cover the causes.

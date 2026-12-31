@@ -65,6 +65,7 @@ A decorator doesn't have to forward each call. `bufio.Reader` requests a whole b
 - `b.rd` is the wrapped reader and `b.buf` the buffer. The bytes from `b.r` to `b.w` have been read from `b.rd` and not yet returned.
 - `b.err` holds an error from the wrapped reader. If data came with it into the buffer, the data are returned first and the error by a later call.
 - `readErr` returns `b.err` and clears it.
+- `UnreadByte` and `UnreadRune` put the last byte or character back (a rune is a Unicode code point). A `lastRuneSize` of -1 means that the last read wasn't of a single character.
 
 </Excerpt>
 
@@ -93,11 +94,12 @@ SQLite reaches the operating system through a VFS (virtual file system), [[softw
 
 ## Remapped and encrypted disks: the Linux device mapper
 
-The interface of a disk in Linux accepts a `bio`, a request to read or write a range of sectors. The device mapper creates virtual disks that accept the same requests and pass them to other disks. Its linear target, [the basic building block of logical volume managers](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/device-mapper/linear.rst), changes two fields:
+The interface of a disk in Linux accepts a `bio`, a request to read or write a range of sectors of 512 bytes. The device mapper creates virtual disks that accept the same requests and pass them to other disks. Its linear target, [the basic building block of logical volume managers](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/device-mapper/linear.rst), changes two fields:
 
 <Excerpt file="decorator-code/dm-linear.c" name="Linux 7.4">
 
 - A target (`dm_target`) is a range of the virtual disk that one driver handles. `ti->private` is that driver's data, here the disk below and the first sector to use on it.
+- `bio_set_dev` changes the disk that the request goes to. `bi_iter` holds the request's current position, on the disk (`bi_sector`) and in memory.
 - `dm_target_offset` subtracts the start of the target from the sector number.
 - `DM_MAPIO_REMAPPED` tells the device mapper to submit the changed request.
 
@@ -112,7 +114,8 @@ The function runs before the disk has read anything, and decryption has to run a
 - `cc->start` is where the encrypted area begins on the disk below, and `io->sector` is the position in it.
 - `gfp` holds flags for the memory allocator, such as whether it may wait.
 - `crypt_inc_pending` and `crypt_dec_pending` count unfinished parts. The last one completes `base_bio` with the error in `io->error`, if there is one.
-- A result of 1 means that memory wasn't available without waiting. A worker thread then tries again.
+- A result of 1 means that memory wasn't available without waiting. A worker thread then tries again. `cc->bs` is a [[software/design-patterns/object-pool#A reserve for low memory: the Linux mempool|small reserve of requests]] for the case that memory is short.
+- AEAD stands for authenticated encryption with associated data. It stores a tag with which a changed sector is detected. The check can also fail because the program let two reads [write to the same buffer](https://lore.kernel.org/all/7641d5f-ebe-f7db-35b7-d64e6d65476@redhat.com/T/). The second attempt therefore reads into pages that the program can't change.
 - `dm_submit_bio_remap` submits the clone to the disk below.
 - `kcryptd_queue_crypt` normally passes the work to a worker thread. For a read, it decrypts the pages in place.
 
@@ -128,7 +131,7 @@ Two decorators can give different results in the two possible orders. Go's ZIP w
 
 - `w.cw` is a third `countWriter`, around the whole archive. Its count gives the position at which each file starts.
 - `comp` creates the compressor, a writer that compresses what it receives and writes the result to `fw.compCount`.
-- `crc32` computes a checksum of the uncompressed data.
+- `crc32` computes a checksum of the uncompressed data, with the [[systems/networks/2-direct-links/errors#Cyclic redundancy checks|polynomial]] from IEEE's Ethernet standard, which the ZIP format also uses.
 
 </Excerpt>
 
@@ -151,7 +154,7 @@ In a table of functions, a missing operation is a null pointer. For shared memor
 
 ## Cost of each layer
 
-A layer that forwards a call adds another call, often through a function pointer. The device mapper [calls its linear and striped targets directly](https://github.com/torvalds/linux/blob/v7.4/drivers/md/dm.c#L1430-L1435) after comparing the pointer.
+A layer that forwards a call adds another call, often through a function pointer. In the kernel, such an indirect call takes longer where [[systems/security/speculative-execution#Retpolines|retpolines]] protect it from attacks on speculative execution. The device mapper [calls its linear and striped targets directly](https://github.com/torvalds/linux/blob/v7.4/drivers/md/dm.c#L1430-L1435) after comparing the pointer.
 
 In a kernel, nested calls also use up a stack of fixed size, [normally 16 KB per thread](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64_types.h#L15-L16) on x86-64. When the device mapper submits a request to the disk below from within its own submission function, Linux [puts it on a list](https://github.com/torvalds/linux/blob/v7.4/block/blk-core.c#L777-L793) and processes it after that function has returned. A stack of virtual disks therefore doesn't nest calls at submission. Stacked file systems do nest, and Linux [allows two layers](https://github.com/torvalds/linux/blob/v7.4/include/linux/fs.h#L294-L298) above an ordinary file system, to protect the stack.
 

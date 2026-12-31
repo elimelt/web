@@ -24,7 +24,7 @@ These notes cover training, the main architectures and what each assumes about i
 | Data | Assumption | Note |
 | --- | --- | --- |
 | Images | Nearby pixels are related, and a pattern means the same at every position | [Convolutional Neural Networks](/ml/deep-learning/convolutional-neural-networks): weight sharing, pooling, receptive fields and residual connections |
-| Sequences read in order | The past fits into a state of fixed size | [Recurrent Neural Networks](/ml/deep-learning/recurrent-neural-networks): vanishing gradients, the LSTM, the GRU and Mamba |
+| Sequences read in order | The past fits into a state of fixed size | [Recurrent Neural Networks](/ml/deep-learning/recurrent-neural-networks): vanishing gradients, the LSTM, the GRU and Mamba. [Linear Attention and the Delta Rule](/ml/deep-learning/linear-attention): the recurrent layers of some current language models |
 | Text to continue | Each token depends only on earlier ones | [Decoder-Only Transformers](/ml/deep-learning/decoder-only-transformers): self-attention, the causal mask and the parts of a GPT-2 block |
 | Text to turn into other text | Each output token may depend on the whole source | [Encoder-Decoder Transformers](/ml/deep-learning/encoder-decoder-transformers): cross-attention in a model that rewrites dates |
 | Graphs | Neighbouring nodes are alike | [Graph Neural Networks](/ml/deep-learning/graph-neural-networks): classifying papers from their citation links, and when the links help |
@@ -37,7 +37,7 @@ The encoder-decoder note is easier after the recurrent one, because attention wa
 
 ## Notebooks
 
-- [An MLP on MNIST](/ml/deep-learning/mlp-from-scratch-on-mnist.ipynb), and [its gradients checked against autodiff](/ml/deep-learning/checking-manual-gradients-against-autodiff-on-mnist.ipynb)
+- [A multilayer perceptron on the MNIST digits](/ml/deep-learning/mlp-from-scratch-on-mnist.ipynb), and [its gradients checked against automatic differentiation](/ml/deep-learning/checking-manual-gradients-against-autodiff-on-mnist.ipynb)
 - [A character RNN](/ml/deep-learning/character-level-rnn-on-wikitext-2.ipynb)
 - [A small transformer](/ml/deep-learning/decoder-only-transformer-on-wikitext-2.ipynb)
 - [Graph networks](/ml/deep-learning/graph-neural-networks.ipynb)

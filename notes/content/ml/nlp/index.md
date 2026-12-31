@@ -19,7 +19,7 @@ These notes cover how programs represent, classify, search and generate text, fr
 ## Text as tokens and vectors
 
 - [[ml/nlp/reading/tokenization|Tokenization]]: how byte-pair encoding learns to split text into tokens, splitting by rule, and edit distance.
-- [[ml/nlp/word-embeddings|Word embeddings and PPMI]]: word vectors from counts and from word2vec, both based on which words occur near each other, and why opposites get similar vectors.
+- [[ml/nlp/word-embeddings|Word embeddings and PPMI]]: word vectors from co-occurrence counts, weighted by positive pointwise mutual information (PPMI), and from word2vec, both based on which words occur near each other, and why opposites get similar vectors.
 
 ## Text classification
 
@@ -29,13 +29,13 @@ These notes cover how programs represent, classify, search and generate text, fr
 
 ## Search
 
-- [[ml/nlp/reading/information-retrieval|Information retrieval]]: BM25, vector search, how to combine them, and how to score a ranking.
+- [[ml/nlp/reading/information-retrieval|Information retrieval]]: ranking by shared words (BM25), vector search, how to combine them, and how to score a ranking.
 - [[ml/nlp/missing-link-discovery|Missing-link discovery]]: pairs of notes on this site that should link to each other.
 
 ## Language models
 
 - [[ml/nlp/decoding-strategies|Decoding strategies]]: how a model's probabilities for the next token become text, with greedy search, beam search and sampling.
-- [[ml/nlp/prompting|Prompting]]: few-shot examples, retrieved passages, chain of thought, self-ask, and a test for comparing two prompts.
+- [[ml/nlp/prompting|Prompting]]: few-shot examples, retrieved passages, chain of thought, follow-up questions that the model asks itself (self-ask), and a test for comparing two prompts.
 
 Models that use word order are under deep learning: [[ml/deep-learning/recurrent-neural-networks|recurrent networks]] and [[ml/deep-learning/decoder-only-transformers|transformers]].
 

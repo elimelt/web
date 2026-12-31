@@ -20,8 +20,8 @@ Kubernetes stores the desired state of a cluster as records, and separate progra
 
 ## From a stored record to a running pod
 
-1. [Overview](/systems/kubernetes/overview): how four programs turn a Deployment into running pods by writing records, and how to find the one that is stuck.
-2. [API server and etcd](/systems/kubernetes/api-server-and-etcd): resource versions, watches, and the causes of status 409 on a write and 410 on a watch.
+1. [Overview](/systems/kubernetes/overview): how four programs turn a Deployment into running pods (groups of containers) by writing records, and how to find the one that is stuck.
+2. [API server and etcd](/systems/kubernetes/api-server-and-etcd): resource versions, watches, and the causes of status 409 (conflict) on a write and 410 (gone) on a watch.
 3. [Controllers](/systems/kubernetes/controllers): how reading from a stale cache makes a simple controller create fifteen pods instead of five, and two fixes. Read part 2 first.
 4. [Scheduler](/systems/kubernetes/scheduler): filtering and scoring nodes for one pod at a time, which can leave a pod `Pending` while CPUs are free.
 5. [Kubelet and runtimes](/systems/kubernetes/kubelet-and-runtimes): how pods are started and deleted, and how much of the delay comes from polling.

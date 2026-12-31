@@ -51,8 +51,9 @@ The last use of a socket can end in an interrupt handler, which must not sleep. 
 <Excerpt file="command-code/sock-diag.c" name="Linux 7.4">
 
 - `container_of` subtracts the member's offset from the address of `work`, which gives the structure around it.
+- `nlmsg_multicast`, in the closed part, sends the message to every program that has subscribed on a netlink socket, the kind of socket through which Linux and programs exchange such messages.
 - `sk_destruct` frees the socket. If there is no memory for the command, it is called at once, and the monitoring tool gets no message.
-- `GFP_ATOMIC` asks for memory without sleeping.
+- `kmalloc_obj` allocates one object of the given type. `GFP_ATOMIC` asks for memory without sleeping (GFP stands for "get free pages").
 - `queue_work` appends the item to a queue. A kernel thread takes it off and [calls `func`](https://github.com/torvalds/linux/blob/v7.4/kernel/workqueue.c#L3512).
 
 </Excerpt>
@@ -72,6 +73,7 @@ With io_uring, a program requests input and output by writing entries, normally 
 <Excerpt file="command-code/uring-opdef.c" name="Linux 7.4">
 
 - `needs_file` says that the entry names an open file, and `audit_skip` leaves the operation out of the security audit log.
+- Other fields say how an operation can be run. With `pollin`, a read from an empty socket is tried again when data has arrived. With `hash_reg_file`, buffered writes to the same regular file run one after the other in the worker threads. `plug` holds back requests to a disk briefly, so that several are sent together.
 
 </Excerpt>
 
@@ -79,9 +81,10 @@ Each operation has two functions. `prep` reads the operands out of the entry, an
 
 <Excerpt file="command-code/uring-dispatch.c" name="Linux 7.4">
 
-- An SQE (submission queue entry) is the command as the program wrote it. `io_kiocb` is the kernel's own record of the request.
+- An SQE (submission queue entry) is the command as the program wrote it. `io_kiocb` (kernel I/O control block) is the kernel's own record of the request.
 - `READ_ONCE` reads the field exactly once. The program can overwrite the entry at any time, so a second read could return a different value from the one that was checked.
 - `unlikely` marks a branch as rare for the compiler.
+- With `IORING_SETUP_SQPOLL`, in the closed part, a kernel thread watches the queue. While it is awake, the program submits entries without a system call.
 - `array_index_nospec`, in the closed part, keeps the index in range even while the CPU [[systems/security/speculative-execution|runs ahead of the check]].
 
 </Excerpt>
@@ -130,7 +133,7 @@ The handler gives the operations their effect. This one applies them to the tabl
 
 ## Changes to pages: PostgreSQL's log
 
-PostgreSQL's log describes changes to pages of its files. The order is the reverse of LevelDB's: the page in memory is changed first, and the record says how to repeat that change. The page is written to disk only after the record is. Here an entry of a BRIN index, which stores a summary for each range of a table's pages, is overwritten in place:
+PostgreSQL's log describes changes to pages of its files. The order is the reverse of LevelDB's: the page in memory is changed first, and the record says how to repeat that change. The page is written to disk only after the record is. Here an entry of a BRIN (block range) index, which stores a summary for each range of a table's pages, is overwritten in place:
 
 <Excerpt file="command-code/pg-brin-log.c" name="PostgreSQL 18.7">
 
@@ -146,6 +149,7 @@ A record is identified by a resource manager, such as `RM_BRIN_ID`, and an opera
 
 <Excerpt file="command-code/pg-brin-redo.c" name="PostgreSQL 18.7">
 
+- `XLR_INFO_MASK` (`0x0F`) covers the bits of `info` that belong to the log itself. In the upper four, `XLOG_BRIN_OPMASK` (`0x70`) selects the operation, and the last bit marks the first entry on a new page.
 - `EndRecPtr` is the LSN of the record's end.
 - `elog(PANIC, …)` stops the server. Skipping a change would leave a damaged index.
 - `MarkBufferDirty` notes that the page has to be written back.
@@ -159,6 +163,8 @@ After a crash, the log contains changes that reached the disk and changes that d
 <Excerpt file="command-code/pg-page-lsn.c" name="PostgreSQL 18.7">
 
 - The first branch applies to records that hold a copy of the whole page. The copy is restored without a comparison, because the page may have been [[systems/databases/write-ahead-logging-and-recovery#Torn pages and full-page writes|written only in part]].
+- A fork is one of the parallel files of a table or index, such as the data or the map of free space. `INIT_FORKNUM` is the empty copy from which an unlogged table is reset after a crash.
+- `LockBufferForCleanup` also waits until no other process uses the page.
 - `BLK_NOTFOUND` means that the page doesn't exist, normally because a later record removes it.
 
 </Excerpt>
@@ -175,6 +181,9 @@ Redo needs only the new value. Undo also needs the old one, which has to be save
 - `abPK` marks the columns of the primary key, which identify the row. An update records them only among the old values.
 - `bIndirect` marks a change that followed from another, for example through a trigger.
 - `rc` is an error code. The `sessionAppend` functions do nothing if it is already set.
+- A `varint` is an integer stored in 1 to 9 bytes, fewer for small numbers.
+- `SQLITE_CORRUPT_BKPT` is the error code for damaged data. The macro also logs the line number, and its function is a place for a debugger's breakpoint.
+- `ALWAYS(X)` stands for a condition that should never be false. It stops a debug build if it is, and a release build tests it as usual.
 
 </Excerpt>
 

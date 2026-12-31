@@ -64,12 +64,12 @@ An error path without the release of a reference leaks one object. If it can be 
 
 - `atomic_fetch_add_relaxed` and `atomic_fetch_sub_release` return the value from before the change.
 - `refcount_warn_saturate` sets the counter to `REFCOUNT_SATURATED` and logs a warning, once for each kind of error. Kernels can be configured to stop the thread instead if the count was already zero.
-- `smp_acquire__after_ctrl_dep` keeps the last user's later accesses after the subtraction. `__must_check` causes a warning if a caller ignores the result.
+- `smp_acquire__after_ctrl_dep` keeps the last user's later accesses after the subtraction. Processors already keep a write that depends on a branch after the load that decided the branch, which is called a control dependency. The function adds [the barrier that reads need](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/barrier.h#L222-L233). `__must_check` causes a warning if a caller ignores the result.
 - `UAF` stands for use after free, and `OVF` for overflow.
 
 </Excerpt>
 
-`REFCOUNT_SATURATED` is `INT_MIN / 2`, a negative number about a billion below zero. Every later change finds a negative value and sets it again, so in practice the count doesn't return to zero, even when several threads change it at once. The object is never freed, and a memory leak replaces a use after free. An addition to a count of zero also gives a warning, since it means that the object may already be freed.
+`REFCOUNT_SATURATED` is `INT_MIN / 2`, a negative number about a billion below zero. Every later change finds a negative value and sets it again, so in practice the count doesn't return to zero, even when several threads change it at once.<Side>Between one thread's change and its correction, others can move the count further toward zero. The distance is $2^{30}$, and Linux allows at most $2^{22}$ threads, so each would need [256 changes in that interval](https://github.com/torvalds/linux/blob/v7.4/include/linux/refcount.h#L42-L53). Subtractions move the count the other way, toward `INT_MIN`, below which it would be positive again. The value lies in the middle so that both ends are equally far.</Side> The object is never freed, and a memory leak replaces a use after free. An addition to a count of zero also gives a warning, since it means that the object may already be freed.
 
 ## Strong and weak counts: Rust's `Arc`
 
@@ -77,8 +77,8 @@ An error path without the release of a reference leaks one object. If it can be 
 
 <Excerpt file="reference-count-code/arc.rs" name="Rust 1.99.1">
 
-- `T` is the type of the value, and `A` the memory allocator.
-- `MAX_REFCOUNT` is half the range of the counter. `abort` ends the process.
+- `T` is the type of the value, and `A` the memory allocator. `?Sized` admits types whose size isn't known at compile time, such as slices.
+- `MAX_REFCOUNT` is half the range of the counter. The other half is a margin, because the test follows the addition and other threads may add meanwhile. `abort` ends the process.
 - `Relaxed`, `Release` and `acquire!`, which is `fence(Acquire)`, are [[systems/operating-systems/concurrency/memory-ordering|memory orderings]].
 - `drop_in_place` runs the value's destructor without freeing its memory.
 
@@ -101,6 +101,7 @@ An atomic addition needs the counter's cache line for itself. If many CPUs take 
 <Excerpt file="reference-count-code/percpu-ref.h" name="Linux 7.4">
 
 - `__percpu` marks an address that leads to a different variable on each CPU.
+- `this_cpu_add` finds the variable and adds to it [without a gap](https://github.com/torvalds/linux/blob/v7.4/Documentation/core-api/this_cpu_ops.rst) in which the thread could move to another CPU. On x86 it is one instruction.
 - `rcu_read_lock` starts a read-copy-update (RCU) section. It is not a lock, and other code can wait until all such sections that were running have ended.
 
 </Excerpt>
@@ -127,7 +128,7 @@ PostgreSQL's processes share a pool of buffers, each with one page. A pin is a r
 <Excerpt file="reference-count-code/pg-pin.c" name="PostgreSQL 18.7">
 
 - `ref` is the private entry for the buffer. Up to eight entries are in an array and the rest in a hash table.
-- `state` is one 32-bit word with the shared count, a usage count and flags. The loop repeats until no other process has changed it in between.
+- `state` is one 32-bit word with the shared count in [the low 18 bits](https://github.com/postgres/postgres/blob/REL_18_7/src/include/storage/buf_internals.h#L32-L53), a usage count and flags. PostgreSQL limits the number of processes so that 18 bits suffice. The loop repeats until no other process has changed it in between.
 - `BM_VALID` says that the buffer holds the page's contents.
 - `strategy` is null in the normal case. A large scan uses a small ring of buffers instead.
 - `ResourceOwnerRememberBuffer` records the pin, so that an error [[software/design-patterns/scope-guard#A scope at run time: PostgreSQL resource owners|releases it]].
@@ -141,11 +142,11 @@ PostgreSQL's processes share a pool of buffers, each with one page. A pin is a r
 
 </Excerpt>
 
-A count of zero doesn't free the buffer. The page can be pinned again until a process has [picked the buffer](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/storage/buffer/freelist.c#L314-L356) for another page and has checked, under a lock, that nobody else has pinned it since. The search passes over buffers that were used recently, and lowers their usage count. It reads only the shared state, so the local counts add no work to it.
+A count of zero doesn't free the buffer. The page can be pinned again until a process has [picked the buffer](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/storage/buffer/freelist.c#L314-L356) for another page and has checked, under a lock, that nobody else has pinned it since. The search, called a clock sweep, passes over buffers that were used recently, and lowers their usage count. It reads only the shared state, so the local counts add no work to it.
 
 ## Taking a reference from a table
 
-A table can hold objects without a reference of its own, so that they disappear with their last user. A lookup can then find an object whose count is already zero. Adding one would not save it, because its release function is about to run or waits for the table's lock. Linux's Ceph client, which [[software/design-patterns/interning|keeps each distinct string once]], handles this case:
+A table can hold objects without a reference of its own, so that they disappear with their last user. A lookup can then find an object whose count is already zero. Adding one would not save it, because its release function is about to run or waits for the table's lock. Linux's client for the distributed storage system Ceph, which [[software/design-patterns/interning|keeps each distinct string once]], handles this case:
 
 <Excerpt file="reference-count-code/ceph-lookup.c" name="Linux 7.4">
 

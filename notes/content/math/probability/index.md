@@ -55,6 +55,7 @@ The prerequisites are sums, logarithms and, from part 9 on, basic calculus. Code
 ## Reference
 
 - [[math/probability/distributions|Distributions reference]]: formulas, means, variances and sampling code for each distribution.
+- [[math/probability/bootstrap|The bootstrap]]: error bars from resampling the data, their coverage, paired comparisons, and the unit to resample.
 - [[math/probability/problems|Problems]]: forty problems with worked solutions, grouped by part.
 
 <details>

@@ -82,7 +82,7 @@ The tables have no locks. LLVM requires [one context per thread](https://github.
 
 ## Entries that stay: the Linux stack depot
 
-The kernel's memory error detector, KASAN, stores in its generic mode for each heap object the call stack that allocated it and the one that freed it. A stack is an array of [up to 64 return addresses](https://github.com/torvalds/linux/blob/v7.4/mm/kasan/kasan.h#L191), or 512 bytes. Objects that were allocated on the same path through the code have the same stack. The stack depot stores each distinct stack once and returns a number of 4 bytes:
+The kernel's memory error detector, KASAN (Kernel Address Sanitizer), stores in its generic mode for each heap object the call stack that allocated it and the one that freed it. A stack is an array of [up to 64 return addresses](https://github.com/torvalds/linux/blob/v7.4/mm/kasan/kasan.h#L191), or 512 bytes. Objects that were allocated on the same path through the code have the same stack. The stack depot stores each distinct stack once and returns a number of 4 bytes:
 
 <Excerpt file="interning-code/stackdepot.c" name="Linux 7.4">
 
@@ -90,6 +90,8 @@ The kernel's memory error detector, KASAN, stores in its generic mode for each h
 - `find_stack` compares the hash, the length and then the content.
 - `stack_hash_mask` is the size of the table minus 1. The size is a power of two.
 - `list_add_rcu` adds the entry so that readers without a lock see either the old list or the complete new entry (RCU stands for read-copy-update).
+- `in_nmi` is true in a non-maskable interrupt. It can arrive while the same CPU holds `pool_lock`, and waiting for the lock would then never end. `printk_deferred_enter` postpones the output of messages while the lock is held.
+- `DEPOT_POOL_ORDER` is 2. The kernel's page allocator takes the size as an exponent of two, so this means four pages.
 - `raw_spin_unlock_irqrestore` releases the lock and restores the previous interrupt state.
 - `handle.handle` is the number. It encodes where the entry lies in the depot's memory.
 
@@ -97,7 +99,7 @@ The kernel's memory error detector, KASAN, stores in its generic mode for each h
 
 The first search takes no lock, and it is enough for a stack that is already stored. The second search is necessary because another CPU may have added the same stack between the first search and the lock. Without it, the table could contain duplicates.
 
-Entries normally stay until the machine restarts. This removes the hardest part of the problem: a reader never holds a number whose entry is gone. Callers that pass `STACK_DEPOT_FLAG_GET`, such as KASAN's tag-based modes, get a reference count instead, and return the entry with `stack_depot_put`.
+Entries normally stay until the machine restarts. This removes the hardest part of the problem: a reader never holds a number whose entry is gone. Callers that pass `STACK_DEPOT_FLAG_GET`, such as KASAN's tag-based modes, which compare a tag in each pointer with one for the memory, get a reference count instead, and return the entry with `stack_depot_put`.
 
 ## Entries with a reference count: Linux routes
 
@@ -110,7 +112,9 @@ A route maps a range of addresses to a next hop. Many routes in a router lead to
 - `fib_treeref` counts the routes that use the entry. `fib_clntref` counts other holders, such as drivers that copy routes into a switch, plus one for all routes together.
 - `refcount_dec_and_test` subtracts one and returns whether the count is now zero.
 - `fib_dead` marks an entry that has left the table or will never enter it. `free_fib_info` frees only such an entry.
-- `ASSERT_RTNL` warns if the global lock for network configuration isn't held.
+- `hlist_add_head` puts the entry into a hash table's bucket, a [[software/design-patterns/intrusive-node#A list head of one pointer: hlist|list whose head is one pointer]].
+- `change_nexthops` and `endfor_nexthops` are macros that begin and end a loop over the entry's next hops.
+- `ASSERT_RTNL` warns if the global lock for network configuration isn't held. RTNL stands for routing netlink, the interface through which programs change that configuration.
 - `fib_info_put` drops a reference of the second kind.
 
 </Excerpt>

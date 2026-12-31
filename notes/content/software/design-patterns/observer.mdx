@@ -35,7 +35,7 @@ The smallest form is a linked list of functions. Linux calls it a notifier chain
 
 <Excerpt file="observer-code/notifier.h" name="Linux 7.4">
 
-- `__rcu` marks a pointer that readers follow without a lock, under the rules of read-copy-update (RCU). The kernel's static checker uses the mark, and the compiler ignores it.
+- `__rcu` marks a pointer that readers follow without a lock, under the rules of [[software/design-patterns/immutable-snapshot#A grace period: Fast Open keys in Linux|read-copy-update (RCU)]]. The kernel's static checker uses the mark, and the compiler ignores it.
 
 </Excerpt>
 
@@ -45,7 +45,8 @@ Registering inserts the block by descending priority. Notifying walks the list, 
 
 - `nl` points to the pointer that leads to the current block, so inserting works the same at the head and in the middle.
 - `rcu_assign_pointer` makes the new block visible only after its fields are written.
-- `rcu_dereference_raw` reads such a pointer safely while others may change the list.
+- `rcu_dereference_raw` reads such a pointer safely while others may change the list. The `raw` form leaves out the debugging check that the reader holds the right lock, because the kinds of chain that share this code use different ones.
+- `trace_notifier_register` is a [[systems/operating-systems/ebpf/hooks#Tracepoints|tracepoint]]. It does nothing until somebody traces it. `%ps`, in a folded part, prints an address as a function's name.
 - `unlikely` tells the compiler which way a branch usually goes.
 - `NOTIFY_STOP_MASK` is the bit `0x8000`. An observer that vetoes an event returns `NOTIFY_BAD`, which contains it.
 
@@ -67,12 +68,14 @@ The IPv4 routing table observes network interfaces through a notifier chain. Whe
 <Excerpt file="observer-code/fib-netdev.c" name="Linux 7.4">
 
 - FIB stands for forwarding information base, the kernel's name for the routing table.
+- The suffix `_rtnl` means that the caller holds the routing netlink lock, a mutex for [all changes to the network configuration](https://github.com/torvalds/linux/blob/v7.4/include/linux/rtnetlink.h#L41).
+- An upper device, in the folded part, is one that was built on others, such as a bridge on its ports. A VRF (virtual routing and forwarding) device gives the interfaces under it a routing table of their own.
 - The last argument of `fib_disable_ip` says whether to disable the routes to the machine's own addresses too.
 - `NOTIFY_DONE` means that the observer has no opinion, and the walk continues.
 
 </Excerpt>
 
-A synchronous call has two useful consequences. When the notifying function returns, every observer has finished with the event. An observer can also veto a change before it happens, for example a new packet size (MTU) that it can't support. The costs follow from the same property: the slowest observer delays the subject, and an observer that needs a lock the subject holds will deadlock. The kernel therefore has [four variants of the chain](https://github.com/torvalds/linux/blob/v7.4/include/linux/notifier.h#L18-L46), which differ in the lock that protects the list and in whether observers may sleep.
+A synchronous call has two useful consequences. When the notifying function returns, every observer has finished with the event. An observer can also veto a change before it happens, for example a new packet size (MTU) that it can't support. The costs follow from the same property: the slowest observer delays the subject, and an observer that needs a lock the subject holds will deadlock. The kernel therefore has [four variants of the chain](https://github.com/torvalds/linux/blob/v7.4/include/linux/notifier.h#L18-L46), named atomic, blocking, SRCU (sleepable RCU) and raw, which differ in the lock that protects the list and in whether observers may sleep.
 
 ## Observers that consume an event: wait queues
 
@@ -85,12 +88,13 @@ A thread that waits for data from a socket, a pipe or a device puts an entry on 
 
 </Excerpt>
 
-Here an event can be used up. If one connection arrives and ten threads wait to accept one, waking all of them wastes nine wakeups. Entries marked `WQ_FLAG_EXCLUSIVE` count against a limit, and the walk ends when enough of them have been woken:
+Here an event can be used up. If one connection arrives and ten threads wait to accept one, waking all of them wastes nine wakeups, an effect called the [[systems/networks/linux-stack/tcp-receive-and-wakeups#The thundering herd on a listening socket|thundering herd]]. Entries marked `WQ_FLAG_EXCLUSIVE` count against a limit, and the walk ends when enough of them have been woken:
 
 <Excerpt file="observer-code/wait.c" name="Linux 7.4">
 
 - `key` says which conditions changed, such as readable or writable.
 - `nr_exclusive` is the number of exclusive waiters to wake, usually 1. Zero wakes all of them.
+- `WQ_FLAG_POLL_EXCLUSIVE` marks an epoll instance that asked for exclusive wakeups. It doesn't count against the limit, because its program [may never accept the connection](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/wait.c#L88-L91).
 - The function returns whether it woke anything. A negative value ends the walk.
 
 </Excerpt>
@@ -114,7 +118,9 @@ Most entries use this function, which wakes the thread and then takes the entry 
 - `epi` is the entry for one watched file, `ep` is the epoll instance, and `rdllist` is its list of ready files.
 - `spin_lock_irqsave` also turns off interrupts on this CPU. The callback often runs while the CPU is handling the arrival of a packet.
 - `pollflags` says what happened, such as `EPOLLIN` for data to read. Zero means that the source didn't say.
+- In [[systems/networks/linux-stack/skipping-the-stack#Busy polling|busy polling]], the waiting thread reads the network card's queue itself instead of sleeping until an interrupt.
 - `ep_pm_stay_awake_rcu` keeps the machine from suspending before the event is handled, if the program asked for that.
+- `EPOLLEXCLUSIVE` asks that an event wake only one of several epoll instances that watch the same file.
 - `ewake` is 0 if the instance was added with `EPOLLEXCLUSIVE` and had no thread to wake. The walk then tries the next instance.
 
 </Excerpt>

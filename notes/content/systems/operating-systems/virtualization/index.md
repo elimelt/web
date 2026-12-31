@@ -24,9 +24,9 @@ A hypervisor runs virtual machines, called guests, and gives each one a processo
 
 ## Processor, memory and devices
 
-- [Part 2: The CPU, VM exits and KVM](/systems/operating-systems/virtualization/cpu): a small virtual machine built on KVM, which operations leave the guest, what such an exit costs, how exits are avoided, and nested virtualization.
+- [Part 2: The CPU, VM exits and KVM](/systems/operating-systems/virtualization/cpu): a small virtual machine built on KVM (the hypervisor in the Linux kernel), which operations leave the guest, what such an exit costs, how exits are avoided, and nested virtualization.
 - [Part 3: Memory](/systems/operating-systems/virtualization/memory): nested and shadow page tables, why translating one address can take 24 memory reads, and how memory freed in a guest is returned to the host. It assumes [paging](/systems/operating-systems/memory/paging), but not part 2.
-- [Part 4: I/O](/systems/operating-systems/virtualization/io): emulated devices, virtio and device assignment. Reading a block takes 26 register accesses on an emulated IDE disk and one on a virtio disk. It assumes part 2.
+- [Part 4: I/O](/systems/operating-systems/virtualization/io): emulated devices, devices designed for virtual machines (virtio), and handing a real device to a guest (device assignment). Reading a block takes 26 register accesses on an emulated IDE disk and one on a virtio disk. It assumes part 2.
 
 <span id="from-outside"></span>
 

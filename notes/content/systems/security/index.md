@@ -18,14 +18,16 @@ These notes cover the mechanisms that Linux, its compilers and the processor use
 
 Part 3 builds on the capabilities in part 2, and part 8 on the security modules in part 5. Parts 4, 6 and 7 can be read on their own.
 
-1. [Overview](/systems/security/overview): the five checks on opening a file, how to tell which one refused, and the confused deputy.
+1. [Overview](/systems/security/overview): the five checks on opening a file, how to tell which one refused, and the confused deputy, a privileged program that uses its rights on behalf of someone without them.
 2. [Identity, permissions and capabilities](/systems/security/identity-and-capabilities): permission bits, how `execve` computes capabilities, set-user-ID programs and `no_new_privs`.
 3. [Namespaces and containers](/systems/security/namespaces-and-containers): what root in a container may do, ID maps, and what a container shares with its host.
 4. [Seccomp](/systems/security/seccomp): what a system call filter can check, why it can't check file names, and its overhead.
 5. [Landlock and the security modules](/systems/security/lsm-and-landlock): how a process restricts its own access without root, and how SELinux and AppArmor differ.
-6. [Memory corruption](/systems/security/memory-safety-mitigations): which overflows compiler flags and Rust detect, and what defeats canaries and ASLR.
+6. [Memory corruption](/systems/security/memory-safety-mitigations): which overflows compiler flags and Rust detect, and what defeats stack canaries and address space layout randomization (ASLR).
 7. [Speculative execution](/systems/security/speculative-execution): how data can leak past a correct check, what mitigations cost, and the kernel's vulnerability report.
 8. [Runtime monitoring](/systems/security/runtime-monitoring): which [eBPF](/systems/operating-systems/ebpf) sensors log a file open, and how events are missed or misnamed.
+
+[Control-flow integrity](/systems/security/control-flow-integrity) explains the kernel, compiler and processor checks on indirect calls and returns that part 6 mentions: `endbr64`, kCFI and shadow stacks.
 
 The [red and blue teaming series](/systems/security/red-and-blue) covers attacks on services, accounts and networks, and how defenders prevent, detect and respond to them.
 

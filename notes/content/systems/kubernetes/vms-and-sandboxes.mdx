@@ -89,9 +89,9 @@ In **a virtual machine**, the guest kernel answers. It is an ordinary Linux kern
 
 ## The gVisor escape of December 2026
 
-Under gVisor, the program's machine code runs directly on the host's processor, in helper processes that the Sentry controls. **systrap** stops the program at each system call and passes the call to the Sentry. It also creates, tracks and reuses the helper processes, and three of the bugs were in that code: memory left writable after a failed setup, a process ID accepted without a check, and a file descriptor with two owners.
+Under gVisor, the program's machine code runs directly on the host's processor, in helper processes that the Sentry controls. **systrap** stops the program at each system call and passes the call to the Sentry. It also creates, tracks and reuses the helper processes, and three of the bugs were in that code: memory left writable after a failed setup, a process ID accepted without a check, and a file descriptor with two owners.<Side>After the first owner closes the descriptor, its number goes to the next file that is opened. When the second owner closes the number again, it closes that file. In the exploit, this was a directory that directfs was still using.</Side>
 
-The fourth bug was in **directfs**, which lets the Sentry open files on the pod's volumes. It opened a file first and checked its type afterwards.
+The fourth bug was in **directfs**, which lets the Sentry open files on the pod's volumes. It opened a file first and checked its type afterwards. In between, the exploit mapped the host's disk into memory, and the mapping remained writable after directfs had rejected and closed the file.
 
 Until 2023 a separate process, the **gofer**, opened every file, and the Sentry's own [seccomp filter](/systems/security/seccomp) could deny it any call that opens one. With directfs, the Sentry opens files itself, in directories that the gofer hands over. On the node measured here, creating and deleting a file on a volume takes 414 µs through the gofer and 24 µs with directfs. The gVisor team [described the tradeoff](https://gvisor.dev/blog/2023/06/27/directfs/) at the time: less dependence on system call filters, and more on Linux's file system isolation.
 
@@ -109,7 +109,7 @@ Ten operations were timed in a runc pod and in a gVisor pod on the same node. Un
 
 At 3.2 µs per call, reaching the Sentry explains at most 10 of the 16 µs added to the small file read, and 19 of the 113 µs added to the loopback connection. The rest is the Sentry's own work. For example, it opens that connection in [its own TCP stack](https://gvisor.dev/docs/user_guide/networking/).
 
-These are upper bounds, because many call sites need the signal only once: when systrap finds the usual instruction pair, `mov $number, %eax` and `syscall`, it [overwrites them with a jump](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/usertrap/usertrap_amd64.go) to the code that calls the Sentry.<Side>`syscall` alone is two bytes long, too short for a jump to a distant address. With the five bytes of the `mov` there is room for the seven-byte `jmp *addr`, which reads its target from a table that the Sentry maps at a low address.</Side> The benchmark's `getpid` and `read` are compiled differently and can't be patched, so their 3.2 µs includes the signal every time.
+These are upper bounds, because many call sites need the signal only once: when systrap finds the usual instruction pair, `mov $number, %eax` and `syscall`, it [overwrites them with a jump](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/usertrap/usertrap_amd64.go) to the code that calls the Sentry.<Side>`syscall` alone is two bytes long, too short for a jump to a distant address. With the five bytes of the `mov` there is room for the seven-byte `jmp *addr`, which reads its target from a table. The instruction holds only 32 bits of the table's address, so the Sentry maps the table low in memory.</Side> The benchmark's `getpid` and `read` are compiled differently and can't be patched, so their 3.2 µs includes the signal every time.
 
 <Try on="price" do="mmap_touch_munmap">Mapping one page</Try> has the highest ratio. Its two calls and one page fault explain at most 10 of the 143 µs added. The Sentry manages the program's memory, but the page tables belong to another process. To add or remove a page there, the Sentry has that process [run a host `mmap` or `munmap`](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/subprocess.go). How the time divides was not measured.
 
@@ -147,7 +147,7 @@ FailedCreatePodSandBox
   no runtime for "kata-qemu" is configured
 ```
 
-If only some nodes have the runtime, label them and put the label in the class's `scheduling.nodeSelector`. Admission [merges it into every pod](https://github.com/kubernetes/kubernetes/blob/v1.38.0/plugin/pkg/admission/runtimeclass/admission.go) that names the class, and rejects a pod whose own selector contradicts it.
+If only some nodes have the runtime, label them and put the label in the class's `scheduling.nodeSelector`. [Admission](/systems/kubernetes/api-server-and-etcd#checks-before-a-write-is-stored), a check in the API server that may also change an object, [merges it into every pod](https://github.com/kubernetes/kubernetes/blob/v1.38.0/plugin/pkg/admission/runtimeclass/admission.go) that names the class, and rejects a pod whose own selector contradicts it.
 
 <span id="what-it-costs-to-stand-idle"></span>
 
@@ -195,7 +195,7 @@ The runtimes above protect the node from the pod. A plain VM does not protect th
 <details>
 <summary>How this was measured</summary>
 
-One node: a Firecracker VM with 4 vCPUs of an Intel Xeon (family 6, model 207, which is Emerald Rapids) at 2.1 GHz and 15 GiB, Linux 6.18.44, no `/dev/kvm`, on 21 December 2026. Kubernetes v1.38.0, containerd 2.4.2 on a host with cgroup v1 controllers and the v2 hierarchy mounted beside them (hybrid mode), runc 1.5.3, gVisor built from commit 3658bf72ea64 with its defaults (systrap, directfs, overlay on the root file system). Kata, Firecracker and KubeVirt were not run.
+One node: a Firecracker VM with 4 vCPUs of an Intel Xeon (family 6, model 207, which is [[reference/cheatsheets/processor-generations|Emerald Rapids]]) at 2.1 GHz and 15 GiB, Linux 6.18.44, no `/dev/kvm`, on 21 December 2026. Kubernetes v1.38.0, containerd 2.4.2 on a host with cgroup v1 controllers and the v2 hierarchy mounted beside them (hybrid mode), runc 1.5.3, gVisor built from commit 3658bf72ea64 with its defaults (systrap, directfs, overlay on the root file system). Kata, Firecracker and KubeVirt were not run.
 
 **Operations.** `bench.c`, built static with `gcc -O2`, times each operation in five loops of 0.2 to 0.5 s, in a fresh pod per runtime, with three runs in alternating order. The figure gives the median of the three runs' medians. gVisor's runs stayed within 18% of that. The volume is an emptyDir, a directory on the node that is deleted with the pod. The gofer comparison ran outside Kubernetes, with `runsc do` and `--directfs=false`. That systrap can't patch `getpid` and `read` here is read from its source and from the disassembled benchmark. The patched path was not timed separately.
 

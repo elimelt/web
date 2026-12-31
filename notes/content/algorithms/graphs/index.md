@@ -19,7 +19,7 @@ These notes cover how graphs are stored and searched, and algorithms for connect
 ## Representation and search
 
 1. [[algorithms/graphs/graphs-intro|Undirected graphs]]: adjacency lists and matrices, the degree sum, and definitions of terms.
-2. [[algorithms/graphs/BFS|Breadth-first search]]: shortest distances from one vertex, with the proof that they are correct, and direction-optimizing BFS.
+2. [[algorithms/graphs/BFS|Breadth-first search]]: shortest distances from one vertex, with the proof that they are correct, and direction-optimizing BFS, which skips many edges by also searching backward from the unreached vertices.
 3. [[algorithms/graphs/DFS|Depth-first search]]: cycle detection, build orders and strongly connected components. Read breadth-first search first, because the two are compared.
 
 <span id="then-any-of-these"></span>

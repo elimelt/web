@@ -59,8 +59,8 @@ These notes follow the order of the course textbook, *Operating Systems: Princip
 | The kernel cannot allocate 64 KB with a gigabyte free | No free block is large enough (fragmentation) | [The buddy allocator](/systems/operating-systems/memory/page-frames) |
 | A large copy slows down other programs | Their reads and `fsync` calls queue behind it at the disk | [The page cache](/systems/operating-systems/memory/page-cache) |
 | A machine short of memory, without swap, reads constantly from its disk | Program code is evicted and read again, because heap and stack pages cannot be evicted | [Swap](/systems/operating-systems/memory/swap) |
-| At a container's memory limit, the kernel kills a process other than the one that filled the memory | The OOM killer compares processes by their mapped pages, but the limit also counts unmapped ones, such as files in `/dev/shm` | [Memory limits](/systems/operating-systems/memory/limits-and-oom) |
-| A saved file is empty after a power cut | It was renamed into place without `fsync`, on ext4 with `auto_da_alloc` off | [File Systems and Power Cuts](/systems/operating-systems/storage-and-file-systems/file-systems) |
+| At a container's memory limit, the kernel kills a process other than the one that filled the memory | The out-of-memory (OOM) killer compares processes by their mapped pages, but the limit also counts unmapped ones, such as files in `/dev/shm` | [Memory limits](/systems/operating-systems/memory/limits-and-oom) |
+| A saved file is empty after a power cut | It was renamed into place without `fsync`, on ext4 with its safeguard for this case (`auto_da_alloc`) off | [File Systems and Power Cuts](/systems/operating-systems/storage-and-file-systems/file-systems) |
 | Memory freed in a virtual machine is not returned to the host | The guest records free pages only in its own memory | [Memory in virtual machines](/systems/operating-systems/virtualization/memory) |
 
 <span id="neighbours"></span>

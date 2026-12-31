@@ -94,7 +94,7 @@ Injection is possible when a program concatenates input with the text of a query
 
 <Listing id="query" file="injection-code/trace.txt" lines="1-2" lang="text" name="trace.txt, concatenated" />
 
-`F` marks a message from the client (frontend) and `B` one from the server (backend); the number is the message length in bytes. The server received a single string. Its lexer ended the constant at the apostrophe, after `O`, and the parser rejected the word `Brien` that followed. In the reply, `S` and `V` are the severity, `C` is the error code, `M` the message and `P` the position in the query. The last three fields name the place in the server's source.
+`F` marks a message from the client (frontend) and `B` one from the server (backend); the number is the message length in bytes. The server received a single string. Its lexer ended the constant at the apostrophe, after `O`, and the parser rejected the word `Brien` that followed. In the reply, `S` and `V` are the severity (`S` may be translated into the client's language, `V` never is), `C` is the error code, `M` the message and `P` the position in the query. The last three fields name the place in the server's source.
 
 With the name as a parameter, the client sends separate messages:
 
@@ -106,11 +106,11 @@ O'Brien causes an error because the rest of the string isn't valid SQL. Input th
 
 ## Bound parameters
 
-The query text goes to the server in the [Parse message](https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-FLOW-EXT-QUERY). The server parses it and stores the result as a *prepared statement*, in which `$1` is a parameter of type `name`. Bind supplies the values, and Execute runs the statement. PostgreSQL usually plans the query at Bind, so a value can influence the choice of an index. It can't change the conditions, because parsing is complete.
+The query text goes to the server in the [Parse message](https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-FLOW-EXT-QUERY). The server parses it and stores the result as a *prepared statement*, in which `$1` is a parameter of type `name`, PostgreSQL's type for identifiers of up to 63 bytes. The server infers this from the column that `$1` is compared with. Bind supplies the values, and Execute runs the statement. PostgreSQL usually plans the query at Bind, so a value can influence the choice of an index. It can't change the conditions, because parsing is complete.
 
 libpq's `PQexecParams` sends these messages in one call. It also accepts [only one command per string](https://www.postgresql.org/docs/18/libpq-exec.html#LIBPQ-PQEXECPARAMS), whereas `PQexec` runs several separated by semicolons.
 
-SQLite has no server but separates the two in the same way. `sqlite3_prepare_v2` compiles the query to bytecode, and `sqlite3_bind_text` stores a value beside the finished program. `EXPLAIN` prints the bytecode of `SELECT sql FROM sqlite_schema WHERE name = ?`, a search in SQLite's own table of tables:
+SQLite has no server but separates the two in the same way. `sqlite3_prepare_v2` compiles the query to bytecode, and `sqlite3_bind_text` stores a value beside the finished program. `EXPLAIN` prints the bytecode of `SELECT sql FROM sqlite_schema WHERE name = ?`, a search in SQLite's own table of tables. The columns `p1` to `p5` are the operands, whose meaning depends on the instruction:
 
 <Listing id="bytecode" file="injection-code/explain.txt" lines="4-16" lang="text" name="explain.txt" />
 
@@ -120,7 +120,7 @@ Some database drivers accept parameters but merge them into the query text thems
 
 ### Table and column names
 
-A parameter can't stand for a table name, a column name or a sort direction, which are part of the structure that Parse needs. PostgreSQL's `format` function quotes a name with `%I`, and its [documentation](https://github.com/postgres/postgres/blob/REL_18_7/doc/src/sgml/plpgsql.sgml#L1400-L1410) combines this with parameters for the values:
+A parameter can't stand for a table name, a column name or a sort direction, which are part of the structure that Parse needs. PostgreSQL's `format` function quotes a name with `%I`, and its [documentation](https://github.com/postgres/postgres/blob/REL_18_7/doc/src/sgml/plpgsql.sgml#L1400-L1410) combines this with parameters for the values. In PL/pgSQL, PostgreSQL's language for stored procedures, `EXECUTE` runs a query built as text and `USING` supplies the parameters. The two adjacent strings are one constant, because SQL joins strings that are separated by a line break:
 
 ```sql
 EXECUTE format('SELECT count(*) FROM %I '
@@ -139,9 +139,9 @@ Escaping keeps the value in the query text and doubles its quotes: `O''Brien`. T
 
 <Listing id="escape" file="injection-code/PQescapeStringInternal.c" name="PQescapeStringInternal, excerpt" />
 
-`IS_HIGHBIT_SET` selects bytes from 0x80, which in UTF-8 belong to characters of several bytes. `SQL_STR_DOUBLE` is true for an apostrophe, and for a backslash if the connection has `standard_conforming_strings` turned off.
+`IS_HIGHBIT_SET` selects bytes from 0x80, which in UTF-8 belong to characters of several bytes. `SQL_STR_DOUBLE` is true for an apostrophe, and for a backslash if the connection has `standard_conforming_strings` turned off. With this setting on, the default, a backslash in a string is an ordinary character, as in the SQL standard.
 
-The call to `pg_encoding_verifymbchar` is the fix. Earlier versions copied a character of several bytes without checking that it was valid, so a program that later read the text could group the bytes differently and miss a quote. The vulnerable case was an application that passed the escaped text to `psql`, the command-line client. For an invalid character the function now writes two bytes that are invalid in the connection's encoding, so that the server rejects the string.
+The call to `pg_encoding_verifymbchar` is the fix. Earlier versions copied a character of several bytes without checking that it was valid, so a program that later read the text could group the bytes differently and miss a quote. The vulnerable case was an application that passed the escaped text to `psql`, the command-line client. For an invalid character the function now writes two bytes that are invalid in the connection's encoding, so that the server rejects the string.<Side>In UTF-8 the two bytes are 0xC0 and a space. 0xC0 announces a character of two bytes, and a space can't be the second. The function also drops the input's first invalid byte and [continues with the next one](https://github.com/postgres/postgres/blob/REL_18_7/src/interfaces/libpq/fe-exec.c#L4182-L4189), so a quote that follows is still doubled.</Side>
 
 Escaping also has no effect where the query has no quotes around the value, such as a number, which has to be *validated* as an integer first. Removing special characters on entry alters names such as O'Brien, and each parser has different special characters. Values read back from the application's own database need binding too, because they were once input.
 
@@ -169,7 +169,7 @@ HTML sent by a server has no parameters, so values have to be escaped, and the r
 
 <Listing id="contexts" file="injection-code/html-template-contexts.txt" lang="text" name="html/template, contexts" />
 
-The dots are the documentation's own. The apostrophe is harmless between tags, becomes `&#39;` in an attribute and `\x27` in a script. The `title` attribute also loses the tags in the value. As the whole target of a link, the value would be replaced by `#ZgotmplZ`, a fixed marker for a value that isn't safe in its position, because `O'Reilly:` is not an allowed protocol such as `http:`. The package `text/template` has the same interface and escapes nothing.
+The dots are the documentation's own. The apostrophe is harmless between tags, becomes `&#39;` in an attribute and `\x27` in a script. The `title` attribute also loses the tags in the value. As the whole target of a link, the value would be replaced by `#ZgotmplZ`, a fixed marker for a value that isn't safe in its position, because `O'Reilly:` is not an allowed protocol such as `http:`.<Side>The source gives no origin for the word. It was [chosen](https://github.com/golang/go/blob/go1.27.5/src/html/template/escape.go#L129-L134) because it is no keyword in any programming language and is distinct enough that a developer who finds it in a page can look it up with a search engine.</Side> The package `text/template` has the same interface and escapes nothing.
 
 In browser scripts, assigning to an ordinary element's `textContent` inserts characters without parsing them, while assigning to `innerHTML` parses them as HTML.
 
@@ -191,7 +191,7 @@ PostgreSQL [logs every failed statement](https://www.postgresql.org/docs/18/runt
 
 <Listing id="log" file="injection-code/server.txt" lang="text" name="PostgreSQL server log" />
 
-The prefix holds the time, process, account, database and [error code](https://www.postgresql.org/docs/18/errcodes-appendix.html) (`%e`); server processes without a client stop at `%q`. An alert can select three codes from the application's account: 42601 (syntax error), 42703 (undefined column) and 42P01 (undefined table). Leaving out the accounts of people who type queries by hand [[systems/security/red-and-blue/alerts-and-base-rates|keeps the share of false alerts low]]. Visitors should see only [[systems/security/red-and-blue/attack-surface|a generic error message]].
+The prefix holds the time, process, account, database and [error code](https://www.postgresql.org/docs/18/errcodes-appendix.html) (`%e`); server processes without a client stop at `%q`. An alert can select three codes from the application's account: 42601 (syntax error), 42703 (undefined column) and 42P01 (undefined table).<Side>The codes follow the SQL standard's SQLSTATE. The first two characters are the class, and 42 covers syntax errors and refused access. A `P` in third place [marks a code that PostgreSQL added](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/errcodes.txt#L62-L75) to a standard class.</Side> Leaving out the accounts of people who type queries by hand [[systems/security/red-and-blue/alerts-and-base-rates|keeps the share of false alerts low]]. Visitors should see only [[systems/security/red-and-blue/attack-surface|a generic error message]].
 
 A successful attempt causes no error, and PostgreSQL doesn't log successful statements by default. The extension `pg_stat_statements`, which has to be loaded at server start, keeps one entry for [all queries of the same structure](https://www.postgresql.org/docs/18/pgstatstatements.html), whatever their constants. An application with a fixed set of queries produces a fixed set of entries, so a new structure from its account that matches no release needs an explanation.
 
@@ -215,7 +215,7 @@ OWASP, a foundation for software security, ranks it first in [its 2026 list](htt
 
 The main defense is to have ordinary code outside the model limit what its output can cause. The UK's National Cyber Security Centre [passes on this rule](https://www.ncsc.gov.uk/blog-post/prompt-injection-is-not-sql-injection): while the model processes a person's text, it has no more rights than that person. A model that summarizes a stranger's email can then produce a summary but can't forward the mailbox. The output is also untrusted input to any query, shell or page that receives it.
 
-[CaMeL](https://arxiv.org/abs/2503.18813), a research design of 2025, comes closer to binding. One model sees only the user's request and writes a program for it. A second model, which can't call other programs, reads the untrusted text and returns values to that program. The text can still falsify a value but can't add a step. It solved 77% of the tasks in the AgentDojo benchmark, compared with 84% for a system without the defense.
+[CaMeL](https://arxiv.org/abs/2503.18813), a research design of 2025, comes closer to binding. One model sees only the user's request and writes a program for it. A second model, which can't call other programs, reads the untrusted text and returns values to that program. The text can still falsify a value but can't add a step. It solved 77% of the tasks in [AgentDojo](https://proceedings.neurips.cc/paper_files/paper/2024/hash/97091a5177d8dc64b1da8bf3e1f6fb54-Abstract.html), a benchmark of 97 tasks such as managing email, banking and booking travel with tools whose data may contain injected instructions. A system without the defense solved 84%.
 
 <details>
 <summary>How the traces were made</summary>

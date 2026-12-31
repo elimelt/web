@@ -70,7 +70,7 @@ Dec 10 08:24:35 LabSZ sshd[24361]: Failed password for invalid user  0101 from 5
 Dec 10 08:24:36 LabSZ sshd[24361]: Connection closed by 5.188.x.x [preauth]
 ```
 
-`sshd` forks a process for each connection, so the number in brackets groups the lines.<Side>`LabSZ` is the host's name. `[preauth]` marks messages from the unprivileged child that handles the connection before authentication. `pam_unix` is the PAM module that checks the password, and its `uid=0` is `sshd`'s own user, root.</Side> The sample has 519 process ids, and no id appears with more than one address. Over a longer log the time has to be part of the key, because the kernel reuses process ids.
+`sshd` forks a process for each connection, so the number in brackets groups the lines.<Side>`LabSZ` is the host's name. `[preauth]` marks messages from the unprivileged child that handles the connection before authentication. `pam_unix` is the PAM module that checks the password, and its `uid=0` is `sshd`'s own user, root. `input_userauth_request` is the function in `sshd` that wrote the line, and `ssh2` the protocol version.</Side> The sample has 519 process ids, and no id appears with more than one address. Over a longer log the time has to be part of the key, because the kernel reuses process ids.
 
 Grouped by address, the four hours from 06:55 to 11:04 contain 528 failed passwords from 23 addresses:
 
@@ -85,7 +85,7 @@ The attempts stand in 520 lines, because two of the lines report five attempts e
 
 ### A session with two process ids
 
-One login succeeded. Its disconnection is logged under a different process id:
+One login succeeded. Its disconnection is logged under a different process id. The 11 in that line is SSH's code for a [disconnection by the application](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/ssh2.h#L163):
 
 ```text
 Dec 10 09:32:20 LabSZ sshd[24680]: Accepted password for <user> from 119.137.x.x port 49116 ssh2
@@ -98,7 +98,7 @@ After authentication, `sshd` forks again. Process 24680 stays privileged as the 
 
 ## The login session in audit records
 
-The Linux kernel gives each login an identifier that survives forks and changes of user. If `sshd`'s PAM configuration lists the module `pam_loginuid`, opening the session writes the account's user id to `/proc/self/loginuid`. The kernel stores it as the process's `auid`, [increments a global counter](https://github.com/torvalds/linux/blob/v7.4/kernel/audit.c#L2670-L2751) and stores the result as `ses`. Child processes inherit both.
+The Linux kernel gives each login an identifier that survives forks and changes of user. If `sshd`'s PAM configuration lists the module `pam_loginuid`, opening the session writes the account's user id to `/proc/self/loginuid`. The kernel stores it as the process's `auid` (audit user id), [increments a global counter](https://github.com/torvalds/linux/blob/v7.4/kernel/audit.c#L2670-L2751) and stores the result as `ses`. Child processes inherit both.
 
 This event from [Red Hat's documentation](https://docs.redhat.com/en/documentation/Red_Hat_Enterprise_Linux/7/html/security_guide/sec-understanding_audit_log_files) is a user's failed attempt to read the SSH server's configuration, with some fields cut:
 
@@ -110,10 +110,10 @@ type=PROCTITLE msg=audit(1364481363.243:24287) : proctitle=636174002F6574632F737
 ```
 
 - **`msg=audit(1364481363.243:24287)`** is the time in seconds since 1970 (March 28, 2013, 14:36:03 UTC) and a serial number. The records of one event share both.
-- **`arch`, `syscall` and `exit`** are numbers. On x86-64 (`c000003e`), call 2 is `open`, and −13 is `EACCES`, permission denied. `ausearch --interpret` translates them.
+- **`arch`, `syscall` and `exit`** are numbers. On x86-64 (`c000003e`), call 2 is `open`, and −13 is `EACCES`, permission denied. `ausearch --interpret` translates them.<Side>`arch` is the machine number from the ELF header, 62 or 0x3e for x86-64, with [one bit for 64-bit and one for little-endian](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/audit.h#L393-L394). It is needed because call numbers differ between architectures. `mode` is octal and includes the file type: 0100000 is a regular file and 0600 its permissions.</Side>
 - **`auid` and `uid`** differ after `sudo`: `uid` becomes 0, and `auid` keeps the account that logged in.
 - **`ses`** is the login session. `ausearch --session 1` prints all of its records. The counter restarts at boot, so a session is identified by host, boot and `ses`.
-- **`key`** is a label from the audit rule that selected the event, here a watch on the file (`-w /etc/ssh/sshd_config -p warx -k sshd_config`).
+- **`key`** is a label from the audit rule that selected the event, here a watch on the file (`-w /etc/ssh/sshd_config -p warx -k sshd_config`). The letters after `-p` stand for write, attribute change, read and execute.
 - **`proctitle`** is the command line in hexadecimal, because its arguments are separated by zero bytes. It decodes to `cat` and `/etc/ssh/sshd_config`.
 
 The two logs are joined at the login. When `auid` is set, the kernel writes a `LOGIN` record with the process id, the new `auid` and the new `ses`. The process is the monitor, whose number is also in `sshd`'s `Accepted` line. That line gives the address, and every audited process with the same `ses` belongs to the same login.
@@ -141,7 +141,7 @@ The absence of a line has to be checked against the conditions under which the p
 
 <Listing id="auth-log" file="log-analysis-code/auth_log.c" name="openssh-portable V_10_7_P2, auth.c, 264-282" />
 
-The function writes only in the privileged process, where `mm_is_monitor()` is true. The default configuration discards the level `VERBOSE`. The level rises to `INFO` for a success, for an account that doesn't exist (`!authctxt->valid`), for any password, and once `failures` reaches half of `MaxAuthTries`, three by default.
+The function writes only in the privileged process, where `mm_is_monitor()` is true. The default configuration discards the level `VERBOSE`. The level rises to `INFO` for a success, for one of several required methods passed (`partial`), for an account that doesn't exist (`!authctxt->valid`), for any password, and once `failures` reaches half of `MaxAuthTries`, three by default.
 
 A public key that isn't authorized for an existing account meets none of these conditions, and it doesn't advance `failures` either. The privileged process [counts only requests that decide the authentication](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L377-L388), such as a password or a key's signature. Asking whether a key is authorized is [a different request](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L209-L210). At `INFO`, the attempt therefore leaves only a line about the end of the connection, such as `Connection closed by authenticating user root ...`. Servers that accept only keys need `LogLevel VERBOSE` to record each rejected key and its fingerprint.
 
@@ -159,7 +159,7 @@ Root delay      : 0.013639022 seconds
 Root dispersion : 0.001100737 seconds
 ```
 
-The manual bounds the error by |system time| + root dispersion + root delay / 2, if that clock is correct. Here that is 7.9 ms, and 6.8 ms of it is half the network's round-trip delay. The order of two events on two such machines is uncertain if they are less than 16 ms apart.
+The manual bounds the error by |system time| + root dispersion + root delay / 2, if that clock is correct. Here that is 7.9 ms, and 6.8 ms of it is [[systems/distributed-systems/foundations/clocks#Clock drift and synchronization error|half the network's round-trip delay]]. Dispersion is the accumulated error from the clocks' resolution and from variation in the measurements. The order of two events on two such machines is uncertain if they are less than 16 ms apart.
 
 An investigation needs the offset at the time of the events. With `log tracking` in its configuration, chrony writes each estimate with its UTC time to `tracking.log`. Without such a record, the offset is measured from a request that one machine logged as sent and the other as received. This has to be done before anyone corrects the clock, because the correction removes the evidence. The defense is to [[systems/distributed-systems/foundations/clocks|synchronize machines to one time source]] and raise an alert when one drifts.
 
@@ -178,7 +178,7 @@ The log neither shows nor excludes that this login was hostile, so the account's
 
 ## Preventive controls for the SSH example
 
-Of the 528 failed passwords in the sample, 378 were for `root`. With `PermitRootLogin prohibit-password`, [the default](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd_config.5#L1589-L1605), no password logs in to `root`. `PasswordAuthentication no` together with `KbdInteractiveAuthentication no` extends this to every account.
+Of the 528 failed passwords in the sample, 378 were for `root`. With `PermitRootLogin prohibit-password`, [the default](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd_config.5#L1589-L1605), no password logs in to `root`. `PasswordAuthentication no` together with `KbdInteractiveAuthentication no` extends this to every account. The second setting covers the method in which the server sends prompts for the user to answer, with which PAM [can also ask for a password](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd_config.5#L2195-L2199).
 
 A [[systems/security/red-and-blue/password-storage|limit per address]] reduces the number of attempts. OpenSSH's own limit, `PerSourcePenalties`, by default adds 5 seconds for each connection that fails to authenticate and refuses the source once 15 seconds have accrued.
 
