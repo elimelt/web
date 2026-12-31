@@ -55,7 +55,7 @@ const no = (says: string, read: Span[], bad: Span): Reading => ({ ok: false, say
 
 const ports = (b: number[]): string => {
   const known = [80, 53, 4789].includes(u16(b, 2));
-  return `reads ports ${u16(b, 0)} and ${u16(b, 2)}${known ? ", both right" : ", which nobody sent"}.`;
+  return `reads ports ${u16(b, 0)} and ${u16(b, 2)}${known ? ", both right" : ", which were not sent"}.`;
 };
 
 export const READERS: Record<Id, Reader> = {
@@ -66,18 +66,18 @@ export const READERS: Record<Id, Reader> = {
   }),
   arp: (b) => {
     if (b[4] !== 6 || b[5] !== 4) return no(`ARP expects the length of an Ethernet address here, 6. It finds ${b[4]} (${hex([b[4]])}).`, [[4, 1]], [4, 1]);
-    return { ok: true, says: `Who has ${ip(b, 24)}? Tell ${ip(b, 14)}.`, read: [], header: 28, end: 28 };
+    return { ok: true, says: `Request for the card that has ${ip(b, 24)}, from ${ip(b, 14)}.`, read: [], header: 28, end: 28 };
   },
   ipv4: (b) => {
     if (b[0] >> 4 !== 4) return no(`IPv4 expects its version here, 4. It finds ${b[0] >> 4}.`, [[0, 1]], [0, 1]);
     const header = (b[0] & 15) * 4, end = u16(b, 2);
-    if (header < 20 || sum(b.slice(0, header)) !== 0xffff || end > b.length || end < header) return no("IPv4 finds a header that doesn’t add up.", [[0, 20]], [10, 2]);
+    if (header < 20 || sum(b.slice(0, header)) !== 0xffff || end > b.length || end < header) return no("IPv4 finds a header that doesn’t add up to its checksum.", [[0, 20]], [10, 2]);
     return { ok: true, says: `For the machine ${ip(b, 16)}, from ${ip(b, 12)}.`, read: [[12, 8]], header, end, next: { at: 9, length: 1, value: b[9], table: "protocol" } };
   },
   ipv6: (b) => (b[0] >> 4 === 6 ? { ok: true, says: "An IPv6 packet.", read: [], header: 40, end: b.length } : no(`IPv6 expects its version here, 6. It finds ${b[0] >> 4}.`, [[0, 1]], [0, 1])),
   icmp: (b) => {
     if (sum(b) !== 0xffff) return no("ICMP adds up all its bytes, and its checksum comes out wrong.", [[0, b.length]], [2, 2]);
-    return { ok: true, says: b[0] === 8 ? "A ping. Send these bytes back." : `A message of type ${b[0]}.`, read: [], header: 8, end: b.length };
+    return { ok: true, says: b[0] === 8 ? "Echo request (ping): the receiver returns these bytes." : `A message of type ${b[0]}.`, read: [], header: 8, end: b.length };
   },
   tcp: (b, around) => {
     const header = (b[12] >> 4) * 4;
@@ -103,13 +103,13 @@ export const READERS: Record<Id, Reader> = {
     const labels: string[] = [];
     let at = 12;
     while (b[at] && b[at] < 64) labels.push(text(b.slice(at + 1, (at += b[at] + 1))));
-    return { ok: true, says: `What is the address of ${labels.join(".")}?`, read: [], header: b.length, end: b.length };
+    return { ok: true, says: `Query for the address of ${labels.join(".")}.`, read: [], header: b.length, end: b.length };
   },
   ntp: (b) => {
     if (b.length < 48) return no(`The time server expects at least 48 bytes. It finds ${b.length}.`, [[0, b.length]], [0, b.length]);
     const mode = b[0] & 7;
     if (mode === 0) return no("The time server expects the kind of request in the first byte. It finds 0, which is reserved.", [[0, 1]], [0, 1]);
-    return { ok: true, says: "What time is it?", read: [], header: 48, end: b.length };
+    return { ok: true, says: "Request for the time.", read: [], header: 48, end: b.length };
   },
   web: (b) => {
     const line = text(b).split("\r\n")[0];
@@ -118,12 +118,12 @@ export const READERS: Record<Id, Reader> = {
   },
   mail: (b) => {
     const word = text(b).split(/[ \r]/)[0];
-    if (!/^(HELO|EHLO|MAIL|RCPT|DATA|QUIT|NOOP|RSET|VRFY)$/i.test(word)) return no(`The mail server expects a command such as HELO. It finds “${word}”, and answers that it doesn’t know that one.`, [[0, word.length]], [0, word.length]);
+    if (!/^(HELO|EHLO|MAIL|RCPT|DATA|QUIT|NOOP|RSET|VRFY)$/i.test(word)) return no(`The mail server expects a command such as HELO. It finds “${word}”, and replies that the command is unknown.`, [[0, word.length]], [0, word.length]);
     return { ok: true, says: word, read: [], header: b.length, end: b.length };
   },
   dnstcp: (b) => {
     const length = u16(b, 0);
-    if (length > b.length - 2) return no(`Over TCP, a DNS server expects the length of the question first. It takes “${text(b.slice(0, 2))}” for ${n(length)}, and waits for the other ${n(length - (b.length - 2))} bytes.`, [[0, 2]], [0, 2]);
+    if (length > b.length - 2) return no(`Over TCP, a DNS server expects the length of the question first. It reads “${text(b.slice(0, 2))}” as ${n(length)}, and waits for the other ${n(length - (b.length - 2))} bytes.`, [[0, 2]], [0, 2]);
     return READERS.dns(b.slice(2), undefined);
   },
 };
@@ -157,17 +157,14 @@ export function hand(layers: Layer[], frame: number[], k: number, id: Id): Readi
   return READERS[id](frame.slice(after.start + after.header, after.end), around);
 }
 
-/** `wrong` is the reader last tried in vain; `right` is set when the last choice was the right one. */
-export interface State { frame: number; open: number; wrong?: Id; right?: boolean }
+/** `wrong` is the reader last tried in vain. */
+export interface State { frame: number; open: number; wrong?: Id }
 
 /** How many layers are open once layer `open` is: one that is always followed by the same reader brings it along. */
 export function settle(layers: Layer[], open: number): number {
   while (open < layers.length && layers[open - 1].reading.always) open++;
   return open;
 }
-
-/** Headers that are open when a frame is picked: a question that an earlier frame has asked is not asked again. */
-export const FIRST = [1, 2, 2, 3, 1];
 
 /** "4 2 tcp": frame 4, two layers open, and TCP was tried on the rest. "4 all" opens everything. */
 export function parse(text: string, frames: number[][]): State {

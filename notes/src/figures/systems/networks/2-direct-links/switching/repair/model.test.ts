@@ -78,8 +78,8 @@ test("the sentences describe the recorded state", () => {
 test("the messages shown at the blocked port are the ones that keep it blocked", () => {
   const see = (c: Change, i: number) => compared(at(RUNS[c], steps(c)[i].at));
   assert.deepEqual(see("plug", 0), []);
-  assert.deepEqual(see("plug", 1), [["S2 says", "S1, 1, S2"], ["S3 would say", "S1, 1, S3"]]);
-  assert.deepEqual(see("cut12", 1), [["S2 says now", "S2, 0, S2"], ["S3 has kept", "S1, 1, S2"]]);
+  assert.deepEqual(see("plug", 1), [["S2 sends", "S1, 1, S2"], ["S3 would send", "S1, 1, S3"]]);
+  assert.deepEqual(see("cut12", 1), [["S2 now sends", "S2, 0, S2"], ["S3 has kept", "S1, 1, S2"]]);
   assert.deepEqual(see("cut12", 2), []);
   assert.deepEqual(see("cut13", 0), []);
   // Lower wins, compared from the left; all numbers here have one digit.

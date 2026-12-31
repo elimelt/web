@@ -28,7 +28,7 @@ export function headHtml(v: View, path: Path, r: Run, live: boolean): string {
       if (v.can.place)
         return `<span class="ls-node ls-grip" data-switch="${i}" ${left}${live ? ' tabindex="0"' : ""} role="slider" aria-label="Switch ${i + 1}" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="${Math.round(at[i + 1] * 1000)}" aria-valuetext="${Math.round(at[i + 1] * 1000)} km from the sender">switch</span>`;
       if (v.can.cut) {
-        const word = want ? (r.cuts[i] ? "cuts through" : "has to store") : "stores";
+        const word = want ? (r.cuts[i] ? "cuts through" : "must store") : "stores";
         return `<button type="button" class="ls-node ls-mode${r.cuts[i] ? " ls-cuts" : ""}" data-switch="${i}" ${left} aria-pressed="${want}" aria-label="Switch ${i + 1} ${word}. Press to change."${off}>${word}</button>`;
       }
       return `<span class="ls-node" ${left}>switch</span>`;
@@ -98,9 +98,9 @@ export function wireText(v: View, path: Path, t: number): string {
   const where =
     t <= 0 ? "nothing sent yet"
     : tail >= total ? "all of it has arrived"
-    : head >= total ? `the first bit has arrived, the last is ${tail > 0 ? `${far(tail, v)} ${d} out` : sent < (8 * path.bytes) / path.links[0].rate ? "not sent yet" : "just leaving"}`
-    : tail > 0 ? `the first bit is ${far(head, v)} ${d} out, the last ${far(tail, v)} ${d}`
-    : `the first bit is ${far(head, v)} ${d} out, the last ${t * path.links[0].rate >= 8 * path.bytes - 1 ? "is just leaving" : "not sent yet"}`;
+    : head >= total ? `the first bit has arrived, the last is ${tail > 0 ? `at ${far(tail, v)} ${d}` : sent < (8 * path.bytes) / path.links[0].rate ? "not sent yet" : "just leaving"}`
+    : tail > 0 ? `the first bit is at ${far(head, v)} ${d}, the last at ${far(tail, v)} ${d}`
+    : `the first bit is at ${far(head, v)} ${d}, the last ${t * path.links[0].rate >= 8 * path.bytes - 1 ? "is just leaving" : "not sent yet"}`;
   return `After ${span(t, v)}, ${where}.`;
 }
 
@@ -108,7 +108,7 @@ export function scoreHtml(v: View, path: Path, r: Run): string {
   const other = v.against ? run(v.against.path(path)).latency : r.latency;
   const gap = r.latency - other;
   const before = (v.against?.say ? Math.abs(gap) : gap) > 0.005 * v.unit.s ? ` ${v.against!.label} it takes ${amount(other, v)}.` : "";
-  return `The last bit lands after <b>${span(r.latency, v)}</b>: <span class="ls-k ls-k-move">${amount(r.moving, v)} moving</span> and <span class="ls-k ls-k-wait">${amount(r.waiting, v)} waiting</span>.${before}`;
+  return `The last bit arrives after <b>${span(r.latency, v)}</b>: <span class="ls-k ls-k-move">${amount(r.moving, v)} moving</span> and <span class="ls-k ls-k-wait">${amount(r.waiting, v)} waiting</span>.${before}`;
 }
 
 export function packetsText(path: Path, r: Run): string {

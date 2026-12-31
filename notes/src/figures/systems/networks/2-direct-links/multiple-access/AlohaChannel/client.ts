@@ -35,7 +35,7 @@ define("aloha-channel", (root) => {
   const stop = () => {
     clearInterval(timer);
     timer = 0;
-    run.textContent = channel.done ? "Again" : "Go on";
+    run.textContent = channel.done ? "Run again" : "Continue";
     ten.hidden = rule !== "you" || channel.done;
   };
   const advance = (slots: number) => {
@@ -45,7 +45,7 @@ define("aloha-channel", (root) => {
     }
     if (channel.done) {
       stop();
-      say(`You left ${channel.stations.length} waiting. With the shared count it is ${play("estimate", SEED).stations.length}, with backoff ${play("backoff", SEED).stations.length}.`);
+      say(`Stations still waiting: ${channel.stations.length}. The shared count leaves ${play("estimate", SEED).stations.length}, backoff ${play("backoff", SEED).stations.length}.`);
     }
     draw();
   };

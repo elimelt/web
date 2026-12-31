@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { OPENS, SETS, overtaking, single, windows } from "./choices.ts";
+import { OPENS, SETS, overtaking, single, windows, type SetName } from "./choices.ts";
 import { FLIGHT, TEXT, attack, config, moves, play, reading, start, type Move, type State } from "./model.ts";
-import { verdictHtml } from "./render.ts";
+import { boardHtml, verdictHtml } from "./render.ts";
 import { run, text } from "../trace/render.ts";
 
 // Written by search.py, which plays against the Python listing in the note.
@@ -38,14 +38,14 @@ test("every configuration that breaks has a line that breaks it", () => {
         assert.ok(moves(s, choice.config).includes(m));
         return play(s, m, choice.config);
       }, start(choice.config));
-      assert.match(verdictHtml(end, choice), /Broken/);
+      assert.match(verdictHtml(end, choice), /Error/);
     }
   }
 });
 
 test("claims in the text", () => {
   assert.deepEqual(run().map(text), ["PAY", "PAY2", "PAY2", "PAY25", "PAY25", "PAY25", "PAY255"]);
-  assert.equal(windows[OPENS.windows].label, "3,2");
+  assert.equal(windows[OPENS.windows.at].label, "3,2");
   assert.equal(attack(start(single[0].config), single[0].config).path!.length, 6);
   assert.equal(after(single[0].config, "frame, timer, frame, ack, lose frame, ack").broken!.how, "forgot");
   assert.equal(after(config(4, 4, 1), "lose frame, frame, ack").broken!.how, "forgot");
@@ -55,14 +55,24 @@ test("claims in the text", () => {
   assert.deepEqual([python.rows.length, python.rows.filter((r: { broken: string | null }) => !r.broken).length], [204, 84]);
 });
 
-test("the board gives nothing away until the reader asks or wins", () => {
-  for (const choice of windows) {
-    const { config: c } = choice;
-    const said = verdictHtml(start(c), choice, false);
-    assert.equal(said, `Is there a way to break windows of ${c.send} and ${c.receive}? Try it, or ask for the next move.`);
-    assert.notEqual(verdictHtml(start(c), choice), said);
+test("each figure opens on an error, reached by moves that were allowed", () => {
+  for (const [set, { at, line }] of Object.entries(OPENS)) {
+    const choice = SETS[set as SetName][at];
+    const end = line.reduce((s, m) => {
+      assert.ok(moves(s, choice.config).includes(m));
+      return play(s, m, choice.config);
+    }, start(choice.config));
+    assert.match(verdictHtml(end, choice), /Error/);
   }
-  assert.match(verdictHtml(after(config(4, 3, 2), "frame, frame, frame, timer, frame"), windows[OPENS.windows], false), /Broken/);
+});
+
+test("the board marks the pairs that add up to more than four", () => {
+  const marks = [...boardHtml(windows, OPENS.windows.at).matchAll(/value="(\d),(\d)" class="ag-(safe|broken)" aria-pressed="(true|false)"/g)];
+  assert.equal(marks.length, 16);
+  for (const [, send, receive, mark, on] of marks) {
+    assert.equal(mark, Number(send) + Number(receive) <= 4 ? "safe" : "broken");
+    assert.equal(on, String(send === "3" && receive === "2"));
+  }
 });
 
 test("a frame that arrives early is held, then read in order", () => {

@@ -92,6 +92,13 @@ test("a shown sentence isn't scored, and the page never prints what is still hid
   assert.equal(cells, SENTENCES[0].given.length + 1);
 });
 
+test("the figure opens on the first sentence shown whole, with the program's estimate", () => {
+  const html = render();
+  assert.equal(html.split("ig-room")[0].match(/class="ig-program"/g)!.length, SENTENCES[0].program.length);
+  assert.match(html, /1\.0 to 1\.8/);
+  assert.match(html, /data-part="keys" hidden/);
+});
+
 test("room is kept for every sentence, at its start and shown whole", () => {
   const boxes = [...render().split("ig-room")[1].matchAll(/<div class="ig-line[^>]*>(.*?)<\/div>/g)].map((m) => [...m[1].matchAll(/--n:(\d+)/g)].reduce((a, x) => a + +x[1], 0));
   assert.deepEqual(boxes, SENTENCES.flatMap((s) => [s.given.length + 1, s.given.length + s.hidden.length]));

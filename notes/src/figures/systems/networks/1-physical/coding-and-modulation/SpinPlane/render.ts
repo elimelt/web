@@ -47,7 +47,7 @@ export function render(): string {
   const sizes = SIZES.map((m) => `<label><input type="radio" name="size" value="${m}"${m === s.m ? " checked" : ""} disabled><span>${NAMES[m]}</span></label>`).join("");
   return `<svg viewBox="${-PX} ${-PX} ${2 * PX} ${2 * PX}" data-part="plane" role="img" aria-label="Received symbols, misread ones marked">${plane(s)}</svg>
 <div class="sp-side">
-<fieldset><legend>Points to choose from</legend><div class="sp-sizes">${sizes}</div><p data-part="bits">${bitsText(s.m)}</p></fieldset>
+<fieldset><legend>Constellation</legend><div class="sp-sizes">${sizes}</div><p data-part="bits">${bitsText(s.m)}</p></fieldset>
 <label class="sp-range"><span>Signal over noise <output data-part="snrtext">${snrText(s.snr)}</output></span><input type="range" name="snr" min="4" max="32" step="1" value="${s.snr}" disabled></label>
 <label class="sp-range"><span>Drift by the last symbol <output data-part="turntext">${turnText(s.turn)}</output></span><input type="range" name="turn" min="0" max="360" step="2" value="${s.turn}" disabled></label>
 <p class="sp-count" data-part="count">${misread(s)}</p>

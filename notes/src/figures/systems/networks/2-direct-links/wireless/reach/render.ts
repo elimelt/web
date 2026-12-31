@@ -54,11 +54,11 @@ export function drawing(plan: Plan, live = false): string {
 }
 
 export const SAY: Record<Case, string> = {
-  hidden: "C hears nothing and sends. Its signal reaches B too, and A’s frame is lost.",
-  heard: "C hears A and waits. A’s frame is safe.",
+  hidden: "C can’t hear A and sends. Its signal also reaches B, and A’s frame is lost.",
+  heard: "C hears A and waits. A’s frame arrives.",
   exposed: "C hears A and waits, though its own signal wouldn’t reach B.",
   far: "C can’t hear A, and B can’t hear C. Both can send.",
-  cut: "B is out of A’s reach. Nothing that A sends arrives.",
+  cut: "B is out of A’s reach. No frame from A arrives.",
 };
 
 export function share(plan: Plan): string {

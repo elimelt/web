@@ -58,10 +58,11 @@ test("what the text says of the figure's states", () => {
   assert.equal(attack.flat[1], 24);
   assert.ok(!attack.ok);
   for (const c of ["nrz", "nrzi", "manchester", "4b5b"] as const) assert.ok(run(c, sonet(24), 0.05).ok, c);
-  // The figure opens with nothing broken, so that breaking it is left to the reader.
-  const first = parse("011010001101001110100101");
-  assert.deepEqual(CODES.map((c) => run(c, first, 0.05).ok), [true, true, true, true, true]);
-  assert.ok(run("scrambled", ones, 0.05).ok);
+  // The figure opens on all zeros, which only NRZ and NRZI misread.
+  assert.deepEqual(CODES.map((c) => run(c, zeros, 0.05).ok), [false, false, true, true, true]);
+  const mixed = parse("011010001101001110100101");
+  assert.deepEqual(CODES.map((c) => run(c, mixed, 0.05).ok), [true, true, true, true, true]);
+  assert.deepEqual(CODES.map((c) => run(c, ones, 0.05).ok), [false, true, true, true, true]);
 });
 
 test("the limits the text gives for 4B/5B and Manchester are where they start to fail", () => {

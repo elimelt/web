@@ -232,26 +232,26 @@ export function tell(e: Entry, onItsWay = false): { what: string; said: string }
     case "power":
       return { what: "Power on", said: "Every table is empty." };
     case "wait":
-      return { what: "Five quiet minutes", said: "Every entry has run out." };
+      return { what: "Five minutes without frames", said: "Every entry has expired." };
     case "in":
-      return { what: "Spare cable in", said: "Now there are two ways to every switch. No table changes." };
+      return { what: "Spare cable in", said: "There are now two paths to every switch. No table changes." };
     case "out":
-      return { what: "Spare cable out", said: `${e.stopped ? "The circling stops. " : ""}${e.forgot.length ? `${names(e.forgot)} ${s(e.forgot, "forgets", "forget")} what came in on it.` : "No table changes."}` };
+      return { what: "Spare cable out", said: `${e.stopped ? "The copies stop. " : ""}${e.forgot.length ? `${names(e.forgot)} ${s(e.forgot, "forgets", "forget")} the addresses on that port.` : "No table changes."}` };
     case "move":
-      return { what: `C moves to S${e.sw}`, said: e.forgot.length ? `${names(e.forgot)} sees the port go dead and forgets C. No other table changes.` : "No table held it, so none changes." };
+      return { what: `C moves to S${e.sw}`, said: e.forgot.length ? `${names(e.forgot)} loses the link on that port and forgets C. No other table changes.` : "No table had C on its old port, so none changes." };
   }
   const { knew, got, to, signed } = e;
   const who = signed ?? e.src;
-  const what = `${e.src} to ${to === "*" ? "everyone" : to}${signed ? `, signed as ${signed}` : ""}`;
+  const what = `${e.src} to ${to === "*" ? "everyone" : to}${signed ? `, with ${signed}’s address` : ""}`;
   if (e.endless) {
     const most = Math.max(...HOSTS.map((h) => got[h]));
     const copies = `A ${got.A}, B ${got.B}, C ${got.C}.`;
-    if (e.over) return { what, said: `It went round until ${e.over === "pulled" ? "the cable came out" : `a switch heard ${to}`}. Copies: ${copies}` };
-    return { what, said: `It goes round ${to === "*" ? "and never stops" : `for as long as ${to} is silent`}. Copies so far: ${copies}${most > 2 && e.corrected.length ? ` ${names(e.corrected)} ${s(e.corrected, "keeps", "keep")} changing where ${who} is.` : ""}` };
+    if (e.over) return { what, said: `It circled until ${e.over === "pulled" ? "the cable was pulled out" : `a switch received a frame from ${to}`}. Copies: ${copies}` };
+    return { what, said: `It circles ${to === "*" ? "without end" : `until ${to} sends a frame`}. Copies so far: ${copies}${most > 2 && e.corrected.length ? ` ${names(e.corrected)} ${s(e.corrected, "keeps", "keep")} changing the port of ${who}.` : ""}` };
   }
   if (onItsWay) return { what, said: "It is on its way." };
   const heard = HOSTS.filter((h) => got[h]);
-  const fixed = !e.corrected.length ? "" : ` ${names(e.corrected)} ${signed ? `${s(e.corrected, "believes", "believe")} it and ${s(e.corrected, "changes", "change")}` : s(e.corrected, "corrects", "correct")} where ${who} is.`;
+  const fixed = !e.corrected.length ? "" : ` ${names(e.corrected)} ${signed ? `${s(e.corrected, "accepts", "accept")} the address and ${s(e.corrected, "changes", "change")}` : s(e.corrected, "corrects", "correct")} the port of ${who}.`;
   const flooded = e.flooded.filter((sw) => !e.stuck.includes(sw));
   if (to === "*") return { what, said: `${names(e.flooded)} ${s(e.flooded, "floods", "flood")} it. ${heard.length ? `${list(heard)} ${s(heard, "gets", "get")} it.` : "Nobody gets it."}${fixed}` };
   const steps: string[] = [];

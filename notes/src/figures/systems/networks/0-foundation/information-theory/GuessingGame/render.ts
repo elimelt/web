@@ -1,7 +1,10 @@
 import sentences from "./sentences.json" with { type: "json" };
-import { ENOUGH, over, score, start, type Game, type Sentence, type Tally } from "./model.ts";
+import { ENOUGH, over, reveal, score, start, type Game, type Sentence, type Tally } from "./model.ts";
 
 export const SENTENCES: Sentence[] = sentences;
+
+/** The figure opens on the first sentence shown whole, with the program's counts. */
+export const opening = (): Game => reveal(start(), SENTENCES);
 
 /** How strongly a count is tinted: 1 not at all, 27 the most. */
 const tint = (n: number) => (n === 1 ? "" : ` style="background:color-mix(in srgb, var(--c-purple) ${Math.round((55 * Math.log2(n)) / Math.log2(27))}%, transparent)"`);
@@ -49,7 +52,7 @@ export function scoreHtml(g: Game, all = SENTENCES): string {
   const early = program.letters < ENOUGH;
   return `<table><thead><tr><td></td><th scope="col">letters</th><th scope="col">guesses</th><th scope="col">bits a letter</th></tr></thead>
 <tbody>${row("the program", "upper counts", program)}${row("you", "lower counts", you)}</tbody></table>
-<p class="ig-wait"${early ? "" : ` data-room="${wait}"`}>Bits a letter: how much a letter still tells the player on average, as a low and a high estimate${early ? wait : ""}.</p>`;
+<p class="ig-wait"${early ? "" : ` data-room="${wait}"`}>Bits a letter: lower and upper estimates of the entropy from these counts${early ? wait : ""}.</p>`;
 }
 
 const KEYS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
@@ -59,13 +62,12 @@ export const keysHtml = (): string =>
     .join("");
 
 export function render(): string {
-  const g = start();
-  const all = SENTENCES[0];
+  const g = opening();
   return `<div class="ig-play"><div><div class="ig-line" data-part="line" tabindex="0" role="application" aria-label="Guess the next letter by typing it">${lineHtml(g)}</div>
-<noscript><p>Guessing needs JavaScript. The whole sentence is: ${all.given}${all.hidden}.</p></noscript>
+<noscript><p>Guessing the letters yourself needs JavaScript.</p></noscript>
 <p class="ig-say" data-part="say" role="status"></p>
-<div class="ig-keys" data-part="keys">${keysHtml()}</div>
-<p class="ig-next" data-part="after" hidden><button type="button" data-part="next">Next sentence</button></p></div>
+<div class="ig-keys" data-part="keys" hidden>${keysHtml()}</div>
+<p class="ig-next" data-part="after"><button type="button" data-part="next">Guess the next sentence</button></p></div>
 <div class="ig-room" aria-hidden="true">${roomHtml()}</div></div>
 <div class="ig-score" data-part="score">${scoreHtml(g)}</div>`;
 }

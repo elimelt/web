@@ -23,8 +23,8 @@ function row(r: Round, i: number): string {
 
 export function verdict(d: Duel): string {
   const total = `A has sent ${many(d.sent[0])} ${d.sent[0] === 1 ? "frame" : "frames"} and B ${many(d.sent[1])}.`;
-  if (d.dropped === null) return `${total} Both still have their frames.`;
-  return `The next collision is the 16th for ${NAMES[d.dropped]}’s frame, which is thrown away. ${total}`;
+  if (d.dropped === null) return `${total} No frame has been dropped.`;
+  return `The next collision is the 16th for ${NAMES[d.dropped]}’s frame, which is dropped. ${total}`;
 }
 
 export const rowsHtml = (d: Duel): string => d.rounds.map(row).join("");

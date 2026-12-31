@@ -3,14 +3,14 @@
 
 import { define, part } from "#lib/figure.ts";
 import { guess, next, over, reveal, score, start, type Game } from "./model.ts";
-import { SENTENCES, lineHtml, scoreHtml } from "./render.ts";
+import { SENTENCES, lineHtml, opening, scoreHtml } from "./render.ts";
 
 const name = (k: string) => (k === " " ? "space" : k);
 
 define("guessing-game", (root) => {
   const line = part(root, "line"), say = part(root, "say"), keys = part(root, "keys");
   const after = part(root, "after"), more = part<HTMLButtonElement>(root, "next");
-  let g: Game = start();
+  let g: Game = opening();
 
   const draw = (message: string) => {
     const done = over(g, SENTENCES), last = g.sentence + 1 === SENTENCES.length;
@@ -19,7 +19,7 @@ define("guessing-game", (root) => {
     say.textContent = message;
     keys.hidden = done;
     after.hidden = !done;
-    more.textContent = last ? "Start again" : "Next sentence";
+    more.textContent = last ? "Guess the first sentence" : "Guess the next sentence";
     for (const b of keys.querySelectorAll<HTMLButtonElement>("button")) b.disabled = g.tried.includes(b.dataset.key!);
     document.dispatchEvent(new CustomEvent("guess-counts", { detail: score(g, SENTENCES).yours }));
   };
@@ -63,8 +63,12 @@ define("guessing-game", (root) => {
   });
 
   return {
-    /** "show": the rest of the sentence, without counting it as guessed. */
+    /** "show": the rest of the sentence, without counting it as guessed. "guess": the first sentence, hidden. */
     apply(state) {
+      if (state === "guess") {
+        g = start();
+        draw("");
+      }
       if (state === "show" && !over(g, SENTENCES)) {
         g = reveal(g, SENTENCES);
         draw("");

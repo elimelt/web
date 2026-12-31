@@ -18,13 +18,13 @@ export function plotHtml(power: number, width: number): string {
 
 export function totalHtml(power: number, width: number): string {
   const l = line(power, width);
-  return `The area is <b>${int(Math.round(l.rate / 100) * 100)} bits a second</b>. The signal is ${int(l.ratio)} times the noise, enough for about ${int(l.levels)} levels.${power > 1 || width > 1 ? " Dashed: the line as it was." : ""}`;
+  return `The area is <b>${int(Math.round(l.rate / 100) * 100)} bits a second</b>. The signal is ${int(l.ratio)} times the noise, enough for about ${int(l.levels)} levels.${power > 1 || width > 1 ? " Dashed: the original line." : ""}`;
 }
 
 export function render(): string {
   const choice = (name: string, legend: string, words: (x: number) => string) =>
     `<fieldset><legend>${legend}</legend>${STEPS.map((x) => `<label><input type="radio" name="lc-${name}" value="${x}"${x === 1 ? " checked" : ""}> ${words(x)}</label>`).join("")}</fieldset>`;
-  return `<div class="lc-choices">${choice("power", "Power of the signal", (x) => (x === 1 ? "as it is" : `×${x}`))}${choice("width", "Width of the band", (x) => (x === 1 ? "as it is" : `×${x}`))}</div>
+  return `<div class="lc-choices">${choice("power", "Signal power", (x) => (x === 1 ? "original" : `×${x}`))}${choice("width", "Bandwidth", (x) => (x === 1 ? "original" : `×${x}`))}</div>
 <div class="lc-drawing" data-part="plot">${plotHtml(1, 1)}</div>
 <p class="lc-total" data-part="total" role="status">${totalHtml(1, 1)}</p>`;
 }

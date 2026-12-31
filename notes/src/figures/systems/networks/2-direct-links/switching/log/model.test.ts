@@ -77,12 +77,12 @@ test("with the spare cable in, one broadcast circles until it comes out", () => 
     seenAt[2].add(lan.table[2].get("A")!);
   }
   assert.ok(!seenAt[1].has(1), "S1 no longer has the port A is plugged into");
-  assert.deepEqual([...seenAt[2]].sort(), [3, 4], "S2 keeps changing its mind");
+  assert.deepEqual([...seenAt[2]].sort(), [3, 4], "S2 keeps changing A's port");
   for (const h of HOSTS) assert.ok(Math.abs(e.got[h] - 202) <= 2, `${h} ${e.got[h]}`);
   // A frame for A sent now is not reliable; pulling the cable ends it all.
   cable(lan, false);
   assert.equal(lan.copies.length, 0);
-  assert.match(tell(lan.log.at(-1)!).said, /circling stops/);
+  assert.match(tell(lan.log.at(-1)!).said, /copies stop/);
   // Known addresses don't circle, even in a loop.
   assert.equal(last("A>C C>A B>* in A>C").e.endless, false);
 });
@@ -91,7 +91,7 @@ test("a frame to a silent host circles until that host speaks", () => {
   for (let wait = 0; wait < 9; wait++) {
     const { lan, e } = last("in A>C");
     assert.equal(e.endless, true);
-    assert.match(tell(e).said, /as long as C is silent/);
+    assert.match(tell(e).said, /until C sends a frame/);
     for (let i = 0; i < wait; i++) hop(lan);
     assert.equal(e.over, undefined);
     act(lan, "C>A");
@@ -99,7 +99,7 @@ test("a frame to a silent host circles until that host speaks", () => {
     // C's own frame may now go round after A, whose entries the loop has bent into a circle.
     assert.ok(!flying(lan, e));
     assert.equal(e.over, "heard");
-    assert.match(tell(e).said, /^It went round until a switch heard C/);
+    assert.match(tell(e).said, /^It circled until a switch received a frame from C/);
   }
 });
 
@@ -112,7 +112,7 @@ test("pulling the cable ends the storm but leaves A unreachable until it speaks,
     for (let i = 0; i < wait; i++) hop(lan);
     act(lan, "out");
     assert.equal(lan.table[1].get("A"), 3);
-    assert.match(tell(lan.log.at(-2)!).said, /went round until the cable came out/);
+    assert.match(tell(lan.log.at(-2)!).said, /circled until the cable was pulled out/);
     for (const [word, got] of [["B>A", 0], ["C>A", 0], ["A>*", 0], ["B>A", 1]] as const) {
       act(lan, word);
       assert.equal(lan.log.at(-1)!.got.A, got, `${word} after ${wait}`);
@@ -122,7 +122,7 @@ test("pulling the cable ends the storm but leaves A unreachable until it speaks,
 
 test("a signed frame takes C's frames away until C is heard again at each switch", () => {
   assert.equal(last("A>C C>A B>C AasC>B").e.got.B, 1);
-  assert.match(last("A>C C>A B>C AasC>B").said, /S1 and S2 believe it/);
+  assert.match(last("A>C C>A B>C AasC>B").said, /S1 and S2 accept the address/);
   assert.deepEqual(last("A>C C>A B>C AasC>B B>C").e.got, { A: 1, B: 0, C: 0 });
   // C to B corrects S2 and not S1.
   const { lan } = last("A>C C>A B>C AasC>B C>B");

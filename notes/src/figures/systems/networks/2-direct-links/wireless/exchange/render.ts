@@ -6,17 +6,17 @@ import { FROM, READY, TO, costly, crash, play, tell, type Rules, type Scene, typ
 export const ROWS: Record<Scene, Who[]> = { hidden: ["A", "B", "C"], exposed: ["B", "A", "C", "D"] };
 export const FIRST: Record<Scene, { rules: Rules; ready: number }> = {
   hidden: { rules: { scene: "hidden", ask: false, deaf: false }, ready: 120 },
-  exposed: { rules: { scene: "exposed", ask: false, deaf: false }, ready: 100 },
+  exposed: { rules: { scene: "exposed", ask: false, deaf: true }, ready: 100 },
 };
-/** The two rules a figure lets the reader choose from. */
+/** The two rules a figure offers. */
 export const CHOICE: Record<Scene, [string, Partial<Rules>][]> = {
   hidden: [
-    ["listen, then send", { ask: false }],
+    ["listen first", { ask: false }],
     ["RTS and CTS first", { ask: true }],
   ],
   exposed: [
-    ["listen, and wait", { deaf: false }],
-    ["send anyway", { deaf: true }],
+    ["listen and wait", { deaf: false }],
+    ["send without waiting", { deaf: true }],
   ],
 };
 
@@ -91,6 +91,6 @@ export function render(scene: Scene): string {
 <div class="rx-plot" data-part="plot" style="height:${ROWS[scene].length * 2.9}rem" role="img" aria-label="${said.text}">${plot(rules, ready)}</div>
 <div class="rx-axis" aria-hidden="true">${[0, 100, 200, 300, 400].map((t) => `<span style="left:${pct(t)}">${t}</span>`).join("")}<span class="rx-unit">µs</span></div>
 <div class="rx-cost" data-part="cost" aria-hidden="true">${strip(rules)}</div>
-<label class="rx-when"><input type="range" name="ready" min="${READY.min}" max="${READY.max}" step="4" value="${ready}" aria-valuetext="${readyText(ready)}" disabled><span>C’s frame is ready at <output name="at">${readyText(ready)}</output>, A’s at 0. <span class="rx-key">Red: moments that cost a whole frame.</span></span></label>
+<label class="rx-when"><input type="range" name="ready" min="${READY.min}" max="${READY.max}" step="4" value="${ready}" aria-valuetext="${readyText(ready)}" disabled><span>C’s frame is ready at <output name="at">${readyText(ready)}</output>, A’s at 0. <span class="rx-key">Red under the axis: moments that cost a whole frame.</span></span></label>
 <p class="rx-say${said.good ? "" : " rx-bad"}" data-part="say" aria-live="polite">${said.text}</p>`;
 }

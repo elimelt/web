@@ -48,8 +48,8 @@ export function render(): string {
   }).join("");
   const ticks: [number, string][] = [[1, "1 m"], [100, "100 m"], [1e4, "10 km"], [1e6, "1,000 km"]];
   const met = (["cat6a", "coax", "multi", "single"] as Key[]).map((k) => length(overtaken(k)));
-  return `<p class="ml-title">Power lost on the way, and what is left</p>
-<div class="ml-plot" role="img" aria-label="Loss against distance from 1 metre to 20,000 kilometres. Radio starts at 40 decibels and grows by 20 for each tenfold distance. Every cable starts near zero and then falls away steeply. Radio loses less than twisted pair beyond ${met[0]}, coax beyond ${met[1]}, multi-mode fibre beyond ${met[2]} and single-mode fibre beyond ${met[3]}.">
+  return `<p class="ml-title">Power lost with distance, and the share that is left</p>
+<div class="ml-plot" role="img" aria-label="Loss against distance from 1 metre to 20,000 kilometres. Radio starts at 40 decibels and grows by 20 for each tenfold distance. Every cable starts near zero, and its loss then rises steeply. Radio loses less than twisted pair beyond ${met[0]}, coax beyond ${met[1]}, multi-mode fibre beyond ${met[2]} and single-mode fibre beyond ${met[3]}.">
 <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${grid}${guided}<path class="ml-radio" d="${curve(MEDIA.radio.loss)}"/></svg>
 ${levels.map(([db, t]) => `<span class="ml-level" style="top:${n((100 * db) / DEEP)}%">${db} dB<span>${t}</span></span>`).join("")}${crosses}${names}<span class="ml-name ml-air" style="${at(0, y(10))}">${named("radio", "radio")}</span></div>
 <div class="ml-axis" aria-hidden="true">${ticks.map(([m, t], i) => `<span style="left:${n((100 * x(m)) / W)}%"${i ? "" : ' class="ml-first"'}>${t}</span>`).join("")}</div>`;
