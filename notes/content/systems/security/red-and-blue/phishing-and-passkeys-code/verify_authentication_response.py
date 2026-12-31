@@ -1,20 +1,3 @@
-    if isinstance(expected_origin, str):
-        if expected_origin != client_data.origin:
-            raise InvalidAuthenticationResponse(
-                f'Unexpected client data origin "{client_data.origin}", expected "{expected_origin}"'
-            )
-    # [...]
-    # Generate a hash of the expected RP ID for comparison
-    expected_rp_id_hash = hashlib.sha256()
-    expected_rp_id_hash.update(expected_rp_id.encode("utf-8"))
-    expected_rp_id_hash_bytes = expected_rp_id_hash.digest()
-
-    if auth_data.rp_id_hash != expected_rp_id_hash_bytes:
-        raise InvalidAuthenticationResponse("Unexpected RP ID hash")
-
-    if not auth_data.flags.up:
-        raise InvalidAuthenticationResponse("User was not present during authentication")
-    # [...]
     if (
         auth_data.sign_count > 0 or credential_current_sign_count > 0
     ) and auth_data.sign_count <= credential_current_sign_count:
