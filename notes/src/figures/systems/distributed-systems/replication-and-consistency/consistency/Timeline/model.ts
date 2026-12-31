@@ -121,7 +121,7 @@ export function story(b: Board): Story {
   return { spells, was, wrong };
 }
 
-/** Arrangements the text refers to: run and rule, then instants by board. */
+/** Correct arrangements, where one exists: run and rule, then instants by board. */
 const SHOWN: Partial<Record<string, Record<number, number>[]>> = {
   // Cleo's write between Ben's first read and Ana's write, as etcd ordered them.
   "checked clock": [{ 0: 27, 1: 8, 2: 36.77, 3: 17 }],
@@ -137,3 +137,6 @@ export function solved(name: RunName, rule: Rule): Board[] | null {
   const shown = SHOWN[`${name} ${rule}`];
   return shown ? boards(name, rule).map((b, i) => ({ ...b, at: shown[i] })) : null;
 }
+
+/** What a figure opens with: a correct arrangement, or else one that leaves a single wrong read. */
+export const opening = (name: RunName, rule: Rule): Board[] => solved(name, rule) ?? boards(name, rule);

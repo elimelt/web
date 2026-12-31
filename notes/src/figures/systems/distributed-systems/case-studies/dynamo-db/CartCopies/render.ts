@@ -4,7 +4,7 @@
 import { ITEMS, settle, type Carts, type Clock } from "./model.ts";
 
 const ROWS = [
-  { id: "start", name: "Before the cut" },
+  { id: "start", name: "Before the failure" },
   { id: "phone", name: "Phone, at Sx" },
   { id: "laptop", name: "Laptop, at Sy" },
 ] as const;
@@ -12,10 +12,10 @@ const ROWS = [
 const clock = (c: Clock): string => "clock " + Object.entries(c).map(([node, n]) => `${node}&nbsp;${n}`).join(", ");
 
 const FINDS = {
-  both: "Each side wrote without seeing the other’s write, so a read returns both copies.",
+  both: "The two writes are concurrent, so a read returns both copies.",
   phone: "Only the phone wrote, so a read returns its copy alone.",
   laptop: "Only the laptop wrote, so a read returns its copy alone.",
-  same: "Nobody wrote, so both nodes hold the same version.",
+  same: "Neither device wrote, so both nodes hold the same version.",
 };
 
 const LATEST = { both: "the laptop’s", laptop: "the laptop’s", phone: "the phone’s", same: "" };
@@ -25,7 +25,7 @@ function result(name: string, cart: number, wanted: number): string {
     const has = cart & (1 << i);
     const should = wanted & (1 << i);
     if (has && should) return `<span class="cc-in">${item}</span>`;
-    if (has) return `<span class="cc-bad">${item}<small>came back</small></span>`;
+    if (has) return `<span class="cc-bad">${item}<small>restored</small></span>`;
     if (should) return `<span class="cc-bad"><s>${item}</s><small>lost</small></span>`;
     return `<span aria-hidden="true"></span>`;
   });
@@ -51,7 +51,7 @@ export function render(c: Carts): string {
   return `${cart(ROWS[0])}
   <p class="cc-event"><span>the link between nodes Sx and Sy fails</span></p>
   ${cart(ROWS[1])}${cart(ROWS[2])}
-  <p class="cc-event"><span>the link is back</span></p>
+  <p class="cc-event"><span>the link works again</span></p>
   <p class="cc-finds" data-part="finds" aria-live="polite">${p.finds}</p>
   <div data-part="results">${p.results}</div>`;
 }

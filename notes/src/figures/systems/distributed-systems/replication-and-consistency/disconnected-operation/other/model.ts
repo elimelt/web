@@ -9,13 +9,13 @@ import { CACHED, left, play, TRIP } from "../log/shell.ts";
 export type Change = { store?: string; create?: string };
 export const CHANGES: { key: keyof typeof recorded.cases; text: string; change: Change[] }[] = [
   { key: "todo", text: "saves `todo.txt`", change: [{ store: "todo.txt" }] },
-  { key: "ideas", text: "makes `ideas.txt`", change: [{ create: "ideas.txt" }] },
-  { key: "scratch", text: "makes `tmp/scratch`", change: [{ create: "tmp" }, { create: "tmp/scratch" }] },
-  { key: "draft", text: "makes `draft.txt`", change: [{ create: "draft.txt" }] },
-  { key: "same", text: "makes your last edit to `notes.txt` too", change: [{ store: "notes.txt" }] },
+  { key: "ideas", text: "creates `ideas.txt`", change: [{ create: "ideas.txt" }] },
+  { key: "scratch", text: "creates `tmp/scratch`", change: [{ create: "tmp" }, { create: "tmp/scratch" }] },
+  { key: "draft", text: "creates `draft.txt`", change: [{ create: "draft.txt" }] },
+  { key: "same", text: "makes the same edit to `notes.txt`", change: [{ store: "notes.txt" }] },
   { key: "far", text: "edits another line of `notes.txt`", change: [{ store: "notes.txt" }] },
   { key: "near", text: "edits the same line of `notes.txt`", change: [{ store: "notes.txt" }] },
-  { key: "plan", text: "makes `plan.txt`", change: [{ create: "plan.txt" }] },
+  { key: "plan", text: "creates `plan.txt`", change: [{ create: "plan.txt" }] },
   { key: "old", text: "saves `old.txt`", change: [{ store: "old.txt" }] },
 ];
 

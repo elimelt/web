@@ -79,7 +79,7 @@ class Disk {
       if (!f || !this.folders.has(f.fid)) no(`no folder ${p}`);
       dir = f!.fid;
     }
-    if (dir === 0 && name === NOT_CACHED) no(`${NOT_CACHED} was not cached before you left`);
+    if (dir === 0 && name === NOT_CACHED) no(`${NOT_CACHED} was not cached before the laptop disconnected`);
     if (!/^[\w.~-]{1,20}$/.test(name)) no("names have at most 20 letters, digits, . _ ~ -");
     return { dir, name, now: this.at(dir, name) };
   }
@@ -98,7 +98,7 @@ class Disk {
 function run(disk: Disk, text: string): { ops: { op: Op; what: string }[]; note?: string } {
   const [cmd, ...args] = text.trim().split(/\s+/);
   const want = cmd === "mv" || cmd === "ln" ? 2 : 1;
-  if (!COMMANDS.includes(cmd)) no(`this shell knows ${COMMANDS.join(", ")}`);
+  if (!COMMANDS.includes(cmd)) no(`the commands are ${COMMANDS.join(", ")}`);
   if (cmd === "chmod" && args.length === 2) args.shift();
   if (args.length !== want) no(want === 2 ? `${cmd} takes two names` : `${cmd} takes one name`);
   switch (cmd) {
@@ -158,7 +158,7 @@ function run(disk: Disk, text: string): { ops: { op: Op; what: string }[]; note?
       const n = from.now!;
       let to = disk.find(args[1]);
       if (to.now && to.now.fid !== n.fid && disk.folders.has(to.now.fid)) to = { dir: to.now.fid, name: n.name, now: disk.at(to.now.fid, n.name) };
-      for (let d = to.dir; d; d = disk.names.find((x) => x.fid === d)!.dir) if (d === n.fid) no("a folder can’t move into itself");
+      for (let d = to.dir; d; d = disk.names.find((x) => x.fid === d)!.dir) if (d === n.fid) no("a folder can’t be moved into itself");
       if (to.now?.fid === n.fid) no("both names are the same file");
       if (to.now && (disk.folders.has(to.now.fid) || disk.folders.has(n.fid))) no(`${args[1]} exists`);
       const op: Op = { op: "rename", spfid: n.dir, sname: n.name, tpfid: to.dir, tname: to.name, fid: n.fid };

@@ -19,10 +19,10 @@ export function parts(up: Up): { write: string[]; read: string[]; pairs: string;
   const missed = o.pairs.filter((p) => !p.finds).length;
   const score =
     !o.has.length ? "No node was up, so the write is refused."
-    : refused ? `Only ${NODES[o.has[0]]} took the write, so the customer is told that it failed. ${NODES[o.has[0]]} may keep it all the same.`
-    : o.asked.length < 2 ? "Fewer than two nodes can answer, so even this read is refused."
+    : refused ? `Only ${NODES[o.has[0]]} took the write, so it is reported as failed, although ${NODES[o.has[0]]} may keep it.`
+    : o.asked.length < 2 ? "Fewer than two nodes can answer, so the read is refused."
     : missed === 0 ? `Whichever two of ${list(o.asked.map((i) => NODES[i]))} answer first, the read finds the write.`
-    : missed === o.pairs.length ? "Every answer misses a write that was acknowledged."
+    : missed === o.pairs.length ? "Every pair of answers misses the acknowledged write."
     : `If ${o.pairs.filter((p) => !p.finds).map((p) => `${NODES[p.pair[0]]} and ${NODES[p.pair[1]]}`).join(" or ")} answer first, the read misses a write that was acknowledged.`;
   return { write, read, pairs, score };
 }

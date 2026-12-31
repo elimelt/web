@@ -32,7 +32,7 @@ const plural = (n: number, one: string): string => `${count(n)} ${one}${n === 1 
 function verdict(f: FileRead): string {
   if (f.why === "skipped") return "filter: not here";
   if (f.why === "past") return "row is past its end";
-  return f.cells.length ? plural(f.cells.length, "cell") : "read for nothing";
+  return f.cells.length ? plural(f.cells.length, "cell") : "read, not found";
 }
 
 /** The file whose block is worth showing: the asked-for one, else the one with most of the answer, else the first read. */
@@ -68,7 +68,7 @@ const cellHtml = (c: Cell, i: number, all: readonly Cell[], row: string): string
   `<li class="${c.row === row ? "bz-hit" : ""}${c.row === all[i - 1]?.row ? " bz-same" : ""}"><code>${esc(c.row)}</code><small>${esc(short(c.note))}</small><span>${esc(c.words)}</span></li>`;
 
 function blockHtml(t: Tablet, r: Read, open: number): string {
-  if (open < 0) return `<p class="bz-head">The answer came from memory alone.</p>`;
+  if (open < 0) return `<p class="bz-head">No block was fetched.</p>`;
   const got = r.files[open];
   const f = t.files[open];
   const cells = got.blocks.flatMap((b) => f.blocks[b].cells);
@@ -103,8 +103,8 @@ ${filesHtml(t, r, open)}</div>
 
 export function render(): string {
   const s = start();
-  return `<p class="bz-ask"><label for="bz-address">Who links to</label> <input id="bz-address" type="text" name="address" value="${DEFAULT}" list="bz-pages" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300" disabled></p>
+  return `<p class="bz-ask"><label for="bz-address">Notes that link to</label> <input id="bz-address" type="text" name="address" value="${DEFAULT}" list="bz-pages" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300" disabled></p>
 <datalist id="bz-pages">${SUGGEST.map((d) => `<option value="${d}"></option>`).join("")}</datalist>
-<label class="bz-check"><input type="checkbox" name="filters" checked disabled> ask each file's Bloom filter first</label>
+<label class="bz-check"><input type="checkbox" name="filters" checked disabled> check each file's Bloom filter first</label>
 <div data-part="body">${bodyHtml(s)}</div>`;
 }

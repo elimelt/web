@@ -2,7 +2,7 @@
 // scale in every state, so a column grows downward as shards are added.
 
 import { count } from "#lib/format.ts";
-import { BY_COUNT, EVEN, FEWEST, KEYS, REQUESTS, SERVERS, SHARDS, hand, home } from "./model.ts";
+import { EVEN, FEWEST, KEYS, REQUESTS, SERVERS, SHARDS, hand, home } from "./model.ts";
 
 /** Rem per share of all requests; the smallest shard, 1.5%, stays 1.35rem tall. */
 const SCALE = 90;
@@ -16,7 +16,7 @@ export function columnsHtml(taken: Set<number>, live: boolean): string {
       .map((s) => {
         const share = SHARDS[s].requests / REQUESTS;
         const mine = taken.has(s);
-        const label = `Shard ${s} on ${name}: ${pct(share)}% of the requests. ${mine ? `Give it back to ${SERVERS[home(s)]}` : "Hand it to E"}`;
+        const label = `Shard ${s} on ${name}: ${pct(share)}% of the requests. ${mine ? `Move it back to ${SERVERS[home(s)]}` : "Move it to E"}`;
         return `<button type="button" class="st-shard${mine ? " st-moved" : ""}" data-shard="${s}" style="height:${(share * SCALE).toFixed(3)}rem" aria-label="${label}"${live ? "" : " disabled"}>${s}</button>`;
       })
       .join("");
@@ -33,7 +33,7 @@ export function scoreHtml(taken: Set<number>): string {
 }
 
 export function render(): string {
-  const start = new Set(BY_COUNT);
+  const start = new Set(FEWEST);
   return `<div class="st-box"><div class="st-cols" data-part="cols">${columnsHtml(start, false)}</div><i class="st-even" style="top:${2 + SCALE / SERVERS.length}rem"></i></div>
 <p class="st-score" data-part="score" aria-live="polite">${scoreHtml(start)}</p>
 <p class="st-key">A block is a shard, as tall as its share of the requests. <span class="st-swatch">moved to E</span> The line marks an even share.</p>`;

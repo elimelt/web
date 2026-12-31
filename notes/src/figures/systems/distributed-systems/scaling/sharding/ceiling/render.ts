@@ -1,4 +1,4 @@
-// Servers bought against servers' worth of requests served. The lines are SVG
+// Servers in the cluster against servers' worth of requests served. The lines are SVG
 // that scales with the page; the words are HTML on top and keep their size.
 
 import { COPIES, MOST, table } from "./model.ts";
@@ -22,14 +22,14 @@ export function plotHtml(n: number, copies: number): string {
   const grid = [16, 32, 48].map((v) => `<path class="sc-grid" d="M${xy(0, v)}H640"/>`).join("");
   return `<svg viewBox="0 0 640 400" aria-hidden="true">${grid}<path class="sc-all" d="M${xy(0, 0)}L${xy(64, 64)}"/>${ghost}<path class="sc-line" d="${path(line)}"/><path class="sc-at" d="M${xy(n, 0)}L${xy(n, u)}"/></svg>
 <span class="sc-dot" style="${at(n, u)}"></span>
-<span class="sc-label sc-left" style="${at(41, 45)}">every server busy</span>
+<span class="sc-label sc-left" style="${at(41, 45)}">even load</span>
 <span class="sc-label ${under ? "sc-under" : "sc-over"} sc-main" style="${at(64, end)}">${copies ? `${copies} ${copies === 1 ? "key" : "keys"} copied` : "table filled by load"}</span>
 ${[16, 32, 48, 64].map((v) => `<span class="sc-tick" style="${at(0, v)}">${v}</span>`).join("")}`;
 }
 
 export function saysHtml(n: number, copies: number): string {
   const u = table(copies)[n - 1];
-  return `<b>${n}</b> ${n === 1 ? "server does" : "servers do"} the work of <b>${u.toFixed(1)}</b>.`;
+  return `<b>${n}</b> ${n === 1 ? "server does" : "servers do"} the work of <b>${u.toFixed(1)}</b> fully loaded ones.`;
 }
 
 export function render(): string {

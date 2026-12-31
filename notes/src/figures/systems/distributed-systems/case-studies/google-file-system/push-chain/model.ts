@@ -21,7 +21,7 @@ export const WAYS: Way[] = [
   { key: "whole", label: "after receiving all of it", topology: "chain", piece: BYTES },
   { key: "star", label: "no chain: the client sends all three", topology: "star", piece: 65_536 },
 ];
-export const START = "256";
+export const START = "64";
 
 /** For each replica, when each piece starts and has finished arriving, in ms. */
 export function arrivals({ topology, piece }: Pick<Way, "topology" | "piece">, replicas = 3): [number, number][][] {

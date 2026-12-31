@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Finding a key's server in two steps, so that adding a server, relieving a busy one or giving a hot key more room changes only one of them. Worked through on a million recorded cache requests, up to moving a shard that is being written."
+description: "How clients find the server that holds a key, and how many keys move when servers are added: hash mod n, shard tables, hot keys, range sharding and consistent hashing, measured on a million recorded cache requests. Also how to move a shard while clients write to it."
 sources:
   - title: "Yang, Yue, Rashmi (2020), A large scale analysis of hundreds of in-memory cache clusters at Twitter, OSDI"
     url: https://www.usenix.org/conference/osdi20/presentation/yang
@@ -39,112 +39,120 @@ sources:
     type: article
 ---
 
-A cache has outgrown its four servers. Until now, every client has found a key's server by itself: hash the key, divide by four, and the remainder is the server's number. A fifth server arrives, so the clients divide by five.
+When a sharded cache grows from four servers to five, 80% of its keys change server if every client finds a key's server as `hash(key) mod n`. Each client can compute the server by itself, but a new $n$ gives most keys a different remainder.
 
-The figure shows what becomes of the first 40 hash values, and of the 143,542 keys in a million requests to one of Twitter's caches.<Side>Cluster 52 of the [traces published by Yang, Yue and Rashmi](https://www.usenix.org/conference/osdi20/presentation/yang), 509 seconds long.</Side>
+The figure shows which of the first 40 hash values change server. Below them it counts the same change for the 143,542 keys in a million requests to one of Twitter's caches.<Side>Cluster 52 of the [traces published by Yang, Yue and Rashmi](https://www.usenix.org/conference/osdi20/presentation/yang), 509 seconds long.</Side>
 
 <Moves id="moves" />
 
-No key's hash has changed, but for four keys in five the remainder has. The server that is now responsible doesn't have such a key, so the next request for it misses and goes on to the database. We replayed the trace against a cache filled by its first half. In the ten seconds after the change 28% of the requests missed, against 13% without it, so [[systems/distributed-systems/scaling/scaling-web-services#A cache you can't switch off|the database got twice its usual load]].
+A moved key is missing on its new server, so the next request goes to the database. We replayed the trace against a cache filled by its first half. In the ten seconds after the change 28% of the requests missed, against 13% without it, so [[systems/distributed-systems/scaling/scaling-web-services#Losing a cache server|the database got twice its usual load]].
 
-Find two counts for which the cluster grows and no more keys change server than have to.
-
-Doubling does it. From <Try on="moves" do="4 8">four servers to eight</Try>, a key on A either stays there or goes to E, because the remainder by eight already fixes the remainder by four. Any other multiple of the old count works for the same reason, and nothing else does.
+Growing the cluster moves the minimum number of keys if the new count is a multiple of the old one, and in no other case. From <Try on="moves" do="4 8">four servers to eight</Try>, a key on A either stays there or goes to E, because the remainder by eight determines the remainder by four.
 
 <span id="indirection-tables"></span>
 
-## Write down who holds each shard
+<span id="write-down-who-holds-each-shard"></span>
 
-Doubling is an expensive way to add a little room. What went wrong is that the divisor changed, so take one that never will. Divide by 40, say, and call the keys with the same remainder a **shard**. Which server holds each shard is then written in a table, and every client gets a copy.
+## A shard table
+
+Most keys can stay in place if the divisor never changes. Divide by 40, for example, and call the keys with the same remainder a **shard**. A table lists the server that holds each shard, and every client has a copy.
 
 <Listing id="place" file="sharding-experiments/place.py" lines="12-17" name="place.py" />
 
-A key's server is now found in two steps, from key to shard and from shard to server. The table always has 40 entries, and a new server only changes what some of them say, so only the keys of those shards move.
+A lookup has two steps, from key to shard and from shard to server. A new server changes some of the table's 40 entries, and only the keys of those shards move.
 
-Somebody has to decide which shards to move. Below, ten shards were on each server until E took two from each, a fifth of all the keys. Tap shards to hand them over or give them back until no server has more than 1.05 times an even share of the requests. It takes far fewer than eight.
+The table also allows a choice of which shards to move. In the figure, E has taken over <Try on="table" do="load">four shards</Try> with a tenth of the keys, chosen so that no server has more than 1.05 times an even share of the requests. Taking <Try on="table" do="count">two shards from each server</Try> moves a fifth of the keys and still leaves 1.32 times an even share on the busiest server.
 
 <ShardTable id="table" />
 
-<Try on="table" do="load">Four shards</Try> are enough, with a tenth of the keys. A fifth of the keys has to move if every server is to hold equally many, but what keeps a cache server busy is requests, and those are spread very unevenly. Shard 38 alone gets 10.6% of them. A database has to watch both, because its disks fill up as well.
+Requests are spread very unevenly over keys: shard 38 alone gets 10.6% of them. A cache has to balance only the requests, but a database also has to balance the keys, because its disks fill up.
 
-The number of shards is hard to change later, because a new divisor would bring back the first figure, so it is chosen for the largest cluster you can imagine. Redis Cluster always has [16,384](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/) shards, which it calls slots. With only 128 on 32 servers, the least that a busy server could hand over would be a quarter of its shards.
+The number of shards is chosen for the largest cluster expected, because a new divisor would move most keys again. Redis Cluster always has [16,384](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/) shards, which it calls slots. With only 128 on 32 servers, the least that a busy server could hand over would be a quarter of its shards.
 
-## One key can fill a server
+<span id="one-key-can-fill-a-server"></span>
 
-Most of shard 38's load comes from two keys, one of which gets 5.9% of all requests in the trace. A shard can go to any server, but a key can't be divided, so some server has that 5.9% to do. When it is full, the whole cluster is doing the work of 17 servers at most, however many it has.
+## Hot keys
 
-Here the trace is served by one to 64 servers, from a table of 2,048 shards given out by load.
+Most of shard 38's load comes from two keys, one of which gets 5.9% of all requests in the trace. A shard can move to any server, but a key can't be divided, so one server has to serve that 5.9%. When that server is full, the cluster does the work of at most 17 servers, however many it has. The figure shows this limit for a table of 2,048 shards assigned by load. From the 19th server on, the busiest one holds the hottest key and almost nothing else.
 
 <Ceiling id="ceiling" />
 
-From the 19th server on, the busiest one holds the hottest key and next to nothing else.
+If <Try on="ceiling" do="32 1">that one key is copied to every server</Try> and each reader picks any of them, 32 servers do the work of 28 instead of 17.
 
-Now <Try on="ceiling" do="32 1">copy that one key to every server</Try> and let each reader pick any of them. With one key in 143,542 treated differently, 32 servers do the work of 28 instead of 17.
+These numbers are for a table assigned afresh by load. A cluster that had assigned its shards in turn would have to move 97% of its keys to get there. With the hottest key copied, moving one shard at a time from the busiest server to the least loaded raises the 32 servers from the work of 16 to that of 27. This takes 139 moves and 7% of the keys.
 
-Those 28 come from a table filled afresh by load. A cluster that had dealt its shards out in turn would have to move 97% of its keys to get there. If it moves one shard at a time instead, from the busiest server to the idlest, it needs 139 moves and 7% of the keys. With the hottest key copied, that takes its 32 servers from the work of 16 to that of 27.
+A write has to update or [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|invalidate every copy]], so a key that is mostly written should be split instead. A counter `likes` becomes `likes.0` to `likes.9`. Each write adds to one of the ten at random, and a read adds up all ten, as [DynamoDB's guide suggests](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-sharding.html).
 
-Copies help reads. A write has to reach all of them, or at least [[systems/distributed-systems/replication-and-consistency/distributed-cache-coherence|invalidate them]], so a key that is mostly written is better split. A counter `likes` becomes `likes.0` to `likes.9`, each write adds to one of the ten at random, and a read adds up all ten. DynamoDB's guide [suggests the same](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-sharding.html).
+<span id="shards-that-can-be-cut"></span>
 
-## Shards that can be cut
+## Range sharding
 
-Hashing scatters the keys, and that is a loss as soon as someone asks for neighbours. One customer's orders can still be kept together, by hashing only the customer and sorting by date inside the shard. But a question about all customers from `h` to `m` has to go to every server.
+Hashing scatters neighbouring keys, so a query for all customers from `h` to `m` has to go to every server. One customer's orders can still be kept together, by hashing only the customer and sorting by date inside the shard.
 
-If the keys stay in order and a shard is a range of them, that question goes to only a few. The first step is then a search among the boundaries. [[systems/distributed-systems/case-studies/bigtable|Bigtable]]'s tablets and CockroachDB's ranges work this way.
+If each shard is a range of the sorted keys, the query for `h` to `m` goes to only a few servers. A client finds a key's shard by searching the boundaries. [[systems/distributed-systems/case-studies/bigtable|Bigtable]]'s tablets and CockroachDB's ranges work this way.
 
-A range can also be cut in two at any key, so nobody has to choose a number of shards in advance. By default CockroachDB cuts a range when it gets [more than 2,500 queries a second](https://docs.cockroachlabs.com/docs/stable/load-based-splitting), so that one half can be moved away. No cut goes through a key, so this doesn't help against a single hot one.
+A range can be split at any key, so the number of shards need not be fixed in advance. By default CockroachDB splits a range that gets [more than 2,500 queries a second](https://docs.cockroachlabs.com/docs/stable/load-based-splitting), and can then move one half away. A split can't divide a single hot key.
 
-The order brings a hot spot of its own when keys begin with the time, because every new one belongs at the end of the last range. We sorted the trace's keys by when they first appeared and chose the cuts from its first half. In the second half, 28% of the requests went to keys beyond the last cut, all on one server. Putting the customer before the time, as in `ana/2026-03-14`, sends the new keys to as many places as there are customers.
+Range sharding creates a hot spot when keys begin with the time, because every new key belongs at the end of the last range. We sorted the trace's keys by first appearance and chose the boundaries from its first half. In the second half, 28% of the requests went to keys beyond the last boundary, all on one server. Putting the customer before the time, as in `ana/2026-03-14`, spreads the new keys over as many places as there are customers.
 
-<span id="consistent-hashing"></span>
+<span id="a-table-worked-out-from-names"></span>
 
-## A table worked out from names
+## Consistent hashing
 
-Somebody has to keep the table and see that the clients learn of its changes. A cache can do without, if the clients work out the second step from the names of the servers.
+**Consistent hashing** needs no table, because clients compute the second step from the servers' names. Each name is hashed onto the same range of numbers as the keys. A key belongs to the first server at or after its own hash, wrapping around at the end. A new server takes the interval that ends at its point, and [no key moves between two old servers](https://doi.org/10.1145/258533.258660).<Side>[[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] uses the same order to place a key's copies: they go to the next servers along.</Side>
 
-Hash each name onto the same range of numbers as the keys. A key belongs to the first server at or after its own hash, and after the last server the search goes on from the beginning. When a server joins, it takes the stretch that ends at its point, and [no key moves between two old servers](https://doi.org/10.1145/258533.258660). This is **consistent hashing**.<Side>[[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] uses the same order to place a key's copies: they go to the next servers along.</Side>
+With one point per server, the name alone determines its load. In the figure, cache-9 gets close to an even share. A server called <Try on="names" do="helsinki">helsinki</Try> would get three times an even share, all from one server, and <Try on="names" do="cache-i">cache-i</Try> almost nothing. If each name is hashed many times, with a number appended, a server's share is a sum of small intervals and varies less.
 
 <Names id="names" />
 
-The name is now all that decides how much work a server gets. With a single point, a new server called <Try on="names" do="helsinki">helsinki</Try> would take three times an even share, all from one server, and one called <Try on="names" do="cache-i">cache-i</Try> would take almost nothing. If each name is hashed many times, with a number added, a server's share is a sum of small stretches, and luck evens out.
-
 <Listing id="ring" file="sharding-experiments/place.py" lines="20-28" name="place.py" />
 
-It evens out slowly. With the trace's keys on 32 servers and 256 points each, the fullest server still held 1.13 times the average number of keys. In a table of 2,048 shards dealt out in turn it held 1.03 times.
+The shares become even only slowly. With the trace's keys on 32 servers and 256 points each, the fullest server still held 1.13 times the average number of keys, against 1.03 times with a table of 2,048 shards assigned in turn.
 
-The requests are far less even, because a hot key stays where the names put it, and nobody can hand a busy stretch to an idle server.<Side>A later variant [gives every server a limit](https://research.google/blog/consistent-hashing-with-bounded-loads/) a little above the average load. What finds its server full goes on to the next one with room.</Side> The same 32 servers do the work of 11, where a table filled by load reached 17.
+Requests are far less even, because the names fix where a hot key goes and a busy interval can't be handed to an idle server.<Side>A later variant [gives every server a limit](https://research.google/blog/consistent-hashing-with-bounded-loads/) a little above the average load. A request for a full server goes on to the next one with room.</Side> The same 32 servers do the work of 11, compared with 17 for a table assigned by load.
 
-The clients also still have to agree on the list of servers. One with an old list may delete a changed key on the server that used to hold it, while the new server goes on giving out the old value until it expires. In a database, such a client writes where no reader will look.
+The clients also have to agree on the list of servers. After changing a value, a client with an old list may delete the key's entry on its former server, while the new one returns the old value until it expires. In a database, that client's write would go to a server that other clients no longer read.
 
-## Giving away a shard that is being written
+<span id="giving-away-a-shard-that-is-being-written"></span>
 
-A database therefore needs a table that everyone agrees on. In [a design that MIT has set its students to build](http://nil.csail.mit.edu/6.824/2015/labs/lab-4.html), the servers form small groups. Each group logs what is done to its shards, and [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] keeps that log identical on all its machines, even when some of them fail. One more group, the **shard master**, keeps the table and numbers its versions. A client asks it who has a shard, and from then on talks to that group.
+## Moving a shard during writes
 
-When the shard master moves shard 7 from group 1 to group 2, each group writes an entry into its own log. `give` makes group 1 stop serving and send off the contents, and `take` makes group 2 install them. Meanwhile a client is changing `x`, which is in shard 7. Its request reaches group 1 just before the move, and gets its place in the log just after.
+In a database, all clients and servers have to agree on the table of shards. In [a design from an MIT course lab](http://nil.csail.mit.edu/6.824/2015/labs/lab-4.html), the servers form small groups. Each group logs the operations on its shards, and [[systems/distributed-systems/consensus-and-commit/paxos-intro|Paxos]] keeps that log identical on all its machines, even when some of them fail. Another group, the **shard master**, keeps the table and numbers its versions, and clients ask it which group has a shard.
+
+When the shard master moves shard 7 from group 1 to group 2, each group writes an entry into its own log. `give` makes group 1 stop serving the shard and send its contents, and `take` makes group 2 install them.
+
+Suppose a client sets `x`, in shard 7, from 1 to 2. Its put reaches group 1 just before the move and enters the log just after it. The figure shows the outcome for two times at which group 1 can check that it owns the shard.
 
 <Logs />
 
-In the first version group 1 checks that it owns the shard when a request comes in. It still did, so the put was let into the log. By the time it was carried out the shard had left, and the 2 went into a copy that nobody will read again. The check belongs where the entry is carried out, as in the second version. Every replica in the group has carried out the same entries up to then, so all of them give the same answer. A `get` goes through the log too, or a replica that is behind could answer from the copy it still has.
+If ownership is checked when the request arrives, the put is accepted and logged. By the time it is applied the shard has left, and the 2 is written to a copy that will not be read again.
+
+Ownership therefore has to be checked when the entry is applied. Every replica has applied the same entries up to that point, so all give the same answer. A `get` goes through the log too, because a replica that is behind could otherwise answer from its old copy.
 
 <Listing id="group" file="sharding-experiments/shard_group.py" lines="4-31" name="shard_group.py, one replica" />
 
-<Try on="group" do="14-15">“Ask again”</Try> sends the client back to the shard master. Clients needn't be told of a change, because one whose table is old learns of it when it is refused.
+<Try on="group" do="14-15">“Ask again”</Try> sends the client back to the shard master. Clients need no notice of a change, because one with an old table is refused.
 
-A `take` can arrive twice, because group 1 keeps what it gave away, in `sent`, and sends it again when no reply comes. Installing the old contents again would undo whatever has been written since. This is why <Try on="group" do="29-31">a move carries the table's version</Try>, and a group ignores one that it has already installed. We ran one client's two puts and a move with a repeated `take` in all 133 orders that the messages allow. The code above never lost the last put. Without the version check, 30 orders did.<Side>Real groups hand over one more thing: which requests they have already answered. Otherwise a client that repeats a request after the move has it [[systems/distributed-systems/foundations/RPC|carried out twice]].</Side>
+A `take` can arrive twice, because group 1 keeps what it gave away, in `sent`, and sends it again when no reply comes. Installing the old contents again would undo later writes, so <Try on="group" do="29-31">a move carries the table's version</Try>, and a group ignores a move that it has already installed.
 
-Between `give` and `take` nobody serves shard 7. Redis Cluster shortens the gap by moving a slot key by key. For a key that has already left, the old server [answers `ASK`](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), which means “try there, this once”. After the whole slot has moved it answers `MOVED`, which means “change your table”.
+We ran one client's two puts and a move with a repeated `take` in all 133 orders that the messages allow. The code above never lost the last put. Without the version check, 30 orders did.<Side>Real groups also hand over which requests they have already answered. Otherwise a client that repeats a request after the move has it [[systems/distributed-systems/foundations/RPC|carried out twice]].</Side>
 
-Two keys in different shards may be in different logs, and changing both safely then takes [[systems/distributed-systems/consensus-and-commit/two-phase-commit|two-phase commit]]. It is cheaper to put them in one shard, and that has to be decided before the first write, because the hash is the step that never changes. If a Redis key contains braces, only the part inside them is hashed. `{user:1000}.name` and `{user:1000}.surname` are therefore in the same slot on whichever server holds it, and one `MSET` changes both, except at the moment when only one of them has moved.
+Between `give` and `take` no group serves shard 7. Redis Cluster shortens this gap by moving a slot key by key. For a key that has already left, the old server [answers `ASK`](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), and the client asks the new server for this request only. After the whole slot has moved it answers `MOVED`, and the client updates its table.
+
+Two keys in different shards may be in different logs, and changing both atomically then takes [[systems/distributed-systems/consensus-and-commit/two-phase-commit|two-phase commit]]. Keeping them in one shard avoids this, but has to be decided before the first write, because the hash step never changes.
+
+If a Redis key contains braces, only the part inside them is hashed. `{user:1000}.name` and `{user:1000}.surname` are therefore in the same slot, and one `MSET` changes both, except while only one of them has moved.
 
 <details>
 <summary>How this was measured</summary>
 
-Everything here is a count or a simulation on recorded requests. No cluster was run and nothing was timed.
+All results are counts or simulations on recorded requests. No cluster was run and nothing was timed.
 
-**The trace** is the first 1,000,000 requests of cluster 52 of the [Twitter cache traces](https://github.com/twitter/cache-trace), as shipped with [libCacheSim](https://github.com/1a1a11a/libCacheSim) at commit `4e3521a`. Only key names, request counts and, for the misses, the trace's own clock are used. Keys are hashed with MD5 (first 8 bytes).
+**The trace** is the first 1,000,000 requests of cluster 52 of the [Twitter cache traces](https://github.com/twitter/cache-trace), as shipped with [libCacheSim](https://github.com/1a1a11a/libCacheSim) at commit `4e3521a`. Keys are hashed with MD5 (first 8 bytes).
 
 **Misses after the change.** The simulated cache never evicts, and a key that missed is there for the next request.
 
-**Load.** Tables of 2,048 shards were planned on the first half of the trace and scored on the second. All requests count as equally expensive, and copies as free. Results for names are means over 20 sets of server names. The puzzle with 40 shards uses the whole trace, and its answer was found by trying all sets of up to four shards.
+**Load.** Tables of 2,048 shards were planned on the first half of the trace and scored on the second. All requests count as equally expensive, and copies as free. Results for names are means over 20 sets of server names. The table with 40 shards uses the whole trace, and its four shards were found by trying all sets of up to four.
 
 **Moving shard 7.** `test_shard_group.py` leaves out runs in which one put is refused five times in a row. With the check made on arrival a put is refused less often, so there are only 59 orders, and 3 of them lose the last put.
 

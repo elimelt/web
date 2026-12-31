@@ -13,7 +13,7 @@ define("disconnected-log", (root) => {
     part(root, "sum").innerHTML = sumHtml(s);
     enable(root);
     run.disabled = input.disabled = texts.length >= LONGEST;
-    input.placeholder = texts.length >= LONGEST ? "take a command out first" : "rm plan.txt";
+    input.placeholder = texts.length >= LONGEST ? "remove a command first" : "rm plan.txt";
   };
   root.querySelector("form")!.addEventListener("submit", (e) => {
     e.preventDefault();

@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "A laptop leaves a file server behind, works, and comes back. Coda keeps a log of the steps and cancels most of them, Git compares where both sides ended, and the two disagree about what clashes. Type the commands, shorten the wait, and pick what the other laptop did."
+description: "How the Coda file system logs changes on a disconnected client, cancels redundant records and replays the rest on the server. Also the conflicts it finds, compared with git merge and git rebase, and the choice between sending operations and final states."
 sources:
   - title: Kistler and Satyanarayanan (1992), Disconnected Operation in the Coda File System, ACM TOCS 10(1)
     url: https://doi.org/10.1145/146941.146942
@@ -45,95 +45,109 @@ sources:
     type: docs
 ---
 
-You take a laptop off the network with three files from a file server on its disk. On the train you edit `notes.txt`, start a draft and rename it, write something in a scratch folder and throw it away.
+[Coda](https://doi.org/10.1145/146941.146942), a file system built at Carnegie Mellon, lets a laptop keep working on files from a server that it can't reach. Programs use the laptop's cached copies, and Coda logs every change. On reconnection the laptop sends the log and the server replays it. This is called **disconnected operation**.
 
-Back online, the laptop can send the server the steps you took or the files you ended with. If someone else has changed things in the meantime, that choice decides what clashes: a step can fail over a file you have already thrown away.
+`git merge` instead compares the files that both sides ended with. The results can differ, because a replay can also fail at an intermediate step.
 
-[Coda](https://doi.org/10.1145/146941.146942), a file system built at Carnegie Mellon for this kind of disconnected operation, sends the steps. While the server is out of reach it answers your programs from the laptop's own copies and logs every change, and a new command can cancel records that earlier ones left in the log.
+In the figure, nine commands on a disconnected laptop would produce 11 log records. Later commands cancel some of them, and five are left to send.
 
 <DisconnectedLog id="log" />
 
-Eleven records were due and five are left. Now add <Try on="log" do="+rm plan.txt">`rm plan.txt`</Try>, and all three records of that file go too. The server never knew the file, so there is nothing to undo there. It does have `old.txt`, so that deletion has to stay.
+If <Try on="log" do="+rm plan.txt">`plan.txt` is deleted too</Try>, its three records are cancelled, because the server never had the file. It does have `old.txt`, so that deletion has to be sent.
 
-## What a record can cancel
+<span id="what-a-record-can-cancel"></span>
 
-A record of a save doesn't hold what was saved. It points at the laptop's copy of the file, which by now is the newest one, so <Try on="code" do="9">two saves of one file</Try> would send the same contents twice.
+## Rules for cancelling log records
 
-In this code a record is a tuple. `("create", 10, 0, "draft.txt")` says that file number 10 was created in folder 0 under that name. A file keeps its number when it is renamed.
+The record of a save refers to the laptop's current copy of the file, so the records of two saves would send the same contents twice. Each save therefore <Try on="code" do="9">cancels the previous one</Try>.
+
+In the code, the record `("create", 10, 0, "draft.txt")` says that file number 10 was created in folder 0 under that name. A file keeps its number when it is renamed.
 
 <Listing id="code" file="disconnected-operation-experiments/short_log.py" lines="8-30" name="short_log.py, for commands that name files" />
 
-Only for a file that <Try on="code" do="15-17">was created on this trip</Try> does the deletion itself go unlogged. [Coda's source](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/vol_cml.cc) has more such rules, for modes, owners and times.
+If a file <Try on="code" do="15-17">was created while disconnected</Try>, deleting it cancels all its records, and the deletion itself isn't logged. [Coda's source](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/vol_cml.cc) has further rules for modes, owners and times.
 
-A folder needs <Try on="code" do="26-28">one more check</Try>. Suppose the scratch file is <Try on="log" do="mkdir tmp; write tmp/scratch; mv tmp/scratch keep.txt; rmdir tmp">moved out before its folder is deleted</Try>. The folder was made here and is gone again, but the server can't create `tmp/scratch` without it, so all five records stay.
+The same rule applies to a folder, unless <Try on="code" do="26-28">records refer to its contents</Try>. Suppose a file is <Try on="log" do="mkdir tmp; write tmp/scratch; mv tmp/scratch keep.txt; rmdir tmp">moved out of a new folder before the folder is deleted</Try>. The server can't create `tmp/scratch` without the folder, so all five records stay.
 
-## Only cached files can be opened
+<span id="only-cached-files-can-be-opened"></span>
 
-Try to read <Try on="log" do="cat budget.txt; cat notes.txt">`budget.txt`</Try>. The laptop has seen its name in the folder, but the contents were never fetched, so Coda returns an error.
+## Hoarding files before disconnection
 
-To avoid that, you give Coda a list of the paths you will want, each with a priority. While the laptop is connected, a pass every ten minutes fetches what is missing, which the authors call hoarding. Files up to 50 MB are [fetched whole](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/venus.conf.ex) unless you set another limit, so a program can fail when it opens one but never halfway through reading it.
+A disconnected laptop can open only cached files. Reading <Try on="log" do="cat budget.txt; cat notes.txt">`budget.txt`</Try> returns an error, because only its name was cached with the folder.
 
-## Sending before the work is done
+**Hoarding** fetches files in advance. The user lists paths with priorities. While the laptop is connected, a pass every ten minutes fetches what is missing. By default, files up to 50 MB are [fetched whole](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/venus.conf.ex), so opening one can fail, but reading it can't fail partway.
 
-How much of a log cancels depends on what wrote it. These four logs come from real programs, whose system calls were recorded and turned into Coda's records.
+<span id="sending-before-the-work-is-done"></span>
+
+## Cancellation in four recorded workloads
+
+The share of a log that cancels depends on the programs that wrote it. For the figure, the system calls of four workloads were recorded and converted to Coda's records. The slider starts at the setting that sends a log only when the laptop is back online.
 
 <LogWait id="wait" />
 
-At each save, vim makes and deletes a small test file and a backup, and all their records cancel. It also rewrites the original and sets its mode again, so 18 saves of two files leave four records: the last store and the last `chmod` of each file.<Side>vim rewrote these files in place because they were group-writable and a new file would not have been. With the usual mode 644 it renames the original, which the server knows, and writes a new file. That session keeps 10 of 200 records.</Side>
+- **vim** creates and deletes a test file and a backup at each save, and those records cancel. It also rewrites the original and sets its mode. After 18 saves of two files, the last store and the last `chmod` of each file are left.<Side>These files had mode 664. With the usual 644, vim renames the original and writes a new file, and 10 of 200 records stay.</Side>
+- **make** runs `ar` and `ranlib`, which delete their temporary files, and rebuilds replace object files, the library and the program.
+- **Git** repeatedly replaces its index, and those records cancel. It writes every new object under a temporary name and then gives it its final name. Those records stay.
+- **pip** adds about 1,100 files and deletes almost none.
 
-Under make, `ar` and `ranlib` delete their temporary files, and the rebuilds replace object files, the library and the program. Git keeps replacing its index, which cancels too, but it writes every new object under a temporary name and then gives the same file its final one, so those records stay. pip adds about 1,100 files and deletes almost none.
+## Delayed sending over a slow link
 
-With a slow link instead of none, the laptop can send its log in the background while you work. But a record can be cancelled only until it is sent. The recordings carry no times, so the wait here is a number of operations: send each record after <Try on="wait" do="8">eight more</Try>, and vim needs 42 instead of 4.
+Over a slow link, the laptop can send its log while work continues. A record can be cancelled only until it is sent, so a longer delay leaves fewer records to send. The slider counts the delay in operations. With a delay of <Try on="wait" do="8">eight operations</Try>, vim sends 42 records instead of 4.
 
-In Coda the wait is a setting, [zero by default](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/venus.conf.ex). In recorded sessions that its authors replayed for a [paper in 1995](https://doi.org/10.1145/224056.224068), a wait of ten minutes already gave nearly half the savings of a four-hour wait. While a record waits, the only copy of that work is on the laptop.
+In Coda the delay is a setting, [zero by default](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/venus.conf.ex). In sessions that its authors recorded and replayed for a [1995 paper](https://doi.org/10.1145/224056.224068), ten minutes gave nearly half the savings of four hours. While a record waits, the laptop has the only copy of that work.
 
-## When the other laptop was busy too
+<span id="when-the-other-laptop-was-busy-too"></span>
 
-Locks would rule out clashes, but nobody else could change your files while you are away. Coda lets both sides write and looks for clashes afterwards, which is bearable if they are rare. In the file servers its authors studied, over 99% of changes to a file were made by whoever had changed it last.
+## Conflict detection in Coda and Git
 
-Back online, the server replays the log and checks each record as it goes, which Coda calls reintegration. A save or a deletion passes only if the file is still the version it was based on, and a new name only if it is free. If one check fails, the server keeps none of the records. The one that failed is marked, and the log waits on the laptop until you repair the clash or a program you have set up does.
+Locks would prevent conflicts, but would block other users while the laptop is away. Coda lets both sides write and detects conflicts afterwards. This is acceptable if conflicts are rare. On the file servers that its authors studied, over 99% of changes to a file were made by the user who had changed it last.
 
-Below, your nine commands meet one change that another laptop sent before you. The Coda column is a model, and no Coda ran for it: the five records left in your log go through the two checks above. The Git columns were recorded from real Git, with your work committed after every command.
+Coda calls the replay **reintegration**. The server checks each record. A save or a deletion passes only if the file is still the version it was based on, and a new name passes only if it is unused. If one check fails, none of the records is applied. The log stays on the laptop until the user or a program repairs the conflict.
+
+In the figure, another laptop has sent one change before the log arrives. The Coda column comes from a model that applies the two checks to the five records. The Git columns were recorded from Git, with a commit after every command.
 
 <OtherLaptop id="other" />
 
-The other laptop made a `draft.txt`. You have no file of that name any more, yet Coda stops, because it repeats your steps and the first one creates `draft.txt`.
+If the other laptop created a `draft.txt`, the case shown first, Coda stops because the log also creates a file with that name, although a later record renames it.
 
-`git merge` doesn't look at your steps. It compares three sets of files: those [both sides started from](https://git-scm.com/docs/git-merge-base), and the two they ended with. Your end has a `plan.txt`, theirs a `draft.txt`, and both can stay. It stops only where the ends themselves disagree, as when <Try on="other" do="plan">both have a `plan.txt`</Try> with different text, or one deleted <Try on="other" do="old">what the other changed</Try>.
+`git merge` ignores intermediate steps. It compares the two final states with their [common ancestor](https://git-scm.com/docs/git-merge-base), the version both sides started from. Here one side ends with `plan.txt` and the other with `draft.txt`, so it keeps both. It stops only where the final states conflict, as when <Try on="other" do="plan">both have a `plan.txt`</Try> with different text, or one side deleted <Try on="other" do="old">a file that the other changed</Try>.
 
-`git rebase` does repeat your steps, one commit at a time, so it stops at `draft.txt` as well. It even stops at <Try on="other" do="scratch">`tmp/scratch`</Try>, a file you had already thrown away. Coda gets past that one, since those records were cancelled.
+`git rebase` replays the commits one at a time, so it also stops at `draft.txt`. It stops at <Try on="other" do="scratch">`tmp/scratch`</Try> too, which a later commit deletes. Coda passes this case because those records were cancelled.
 
-Now let both laptops edit `notes.txt`. If the other one <Try on="other" do="far">edits a different line</Try>, Git can combine the two, because it still has the version you both started from and sees which side changed which line. On your laptop, Coda has written over that version. Its record says only which version the save was based on, so any change on both sides is a clash, even <Try on="other" do="same">the very same edit</Try>. Rebase stops at that one too, because it replays your first save, which put other text in the line.
+If the other laptop <Try on="other" do="far">edits a different line</Try> of `notes.txt`, Git can combine the edits, because the common ancestor shows which side changed which line. Under Coda, the laptop has overwritten that version, and the record says only which version the save was based on. Any change on both sides is therefore a conflict, even <Try on="other" do="same">an identical edit</Try>. Rebase also stops on the identical edit, because it replays the first save, which put different text in the line.
 
-A replay that passes can still be wrong, because neither the log nor a commit [[systems/databases/mvcc-snapshot-isolation#The write you didn't see|says what you read]]. Suppose you wrote the plan from `todo.txt`, and the other laptop has <Try on="other" do="todo">changed that file</Try> since. All three let your outdated plan through.
+Each of the three methods can pass and still produce a wrong result, because neither the log nor a commit [[systems/databases/mvcc-snapshot-isolation#The write you didn't see|records what was read]]. Suppose the plan was based on `todo.txt`, and the other laptop has <Try on="other" do="todo">changed that file</Try> since. All three accept the outdated plan.
 
-## Git sends the scratch file
+<span id="git-sends-the-scratch-file"></span>
 
-Git can compare with the starting version because it keeps every version you commit, and it sends them all too. Pushing the seven commits of the trip sends four file versions: both saves of `notes.txt`, the plan, and the scratch file. Committed once at the end, the trip sends two.
+## Git sends every committed version
 
-Squashing commits with `git rebase -i` does by hand what Coda's log does by rule. A step that is gone can't clash either: with the trip squashed into one commit, `git rebase` gave the same verdict as `git merge` in all nine cases.
+The seven commits of the example contain four file versions, and a push sends them all: both saves of `notes.txt`, the plan and the scratch file. A single commit at the end contains two.
 
-Coda can't cancel a record that the server already has, and squashing after a plain `git push` comes too late as well. Git accepts a plain push only if the server's newest commit is [an ancestor of the one you send](https://git-scm.com/docs/git-push#_note_about_fast_forwards), and the squashed commit doesn't descend from the seventh. Only a forced push can still replace what is there.
+Coda removes intermediate steps automatically. In Git, `git rebase -i` can squash commits by hand, which also removes the conflicts at those steps. With the seven commits squashed into one, `git rebase` gave the same result as `git merge` in all nine cases.
 
-## Offline work in your own app
+Commits have to be squashed before they are pushed, just as a Coda record has to be cancelled before it is sent. Git accepts a plain push only if the server's newest commit is [an ancestor of the one being sent](https://git-scm.com/docs/git-push#_note_about_fast_forwards). The squashed commit doesn't descend from the seventh, so replacing the seventh takes a forced push.
 
-An app that keeps working offline has the same choice. If it sends steps, a step may arrive in a document it wasn't made for. In [an example from Google Docs](https://drive.googleblog.com/2010/09/whats-different-about-new-google-docs_22.html), one person deletes characters 9 to 11 of `EASY AS 123` while another types `IT` at the front. The deletion has to become 11 to 13, or it removes `S 1`.
+<span id="offline-work-in-your-own-app"></span>
 
-If it sends the end result, the easy rule is that the last write wins, and [[systems/distributed-systems/case-studies/dynamo-db#Why neither write was refused|the other person's edit disappears]] without a message. Merging the two takes the version both started from, as in Git, or a [[systems/distributed-systems/replication-and-consistency/crdts|CRDT]], a data type whose copies can be merged without that version.
+## Sending operations or final states in an application
 
-For a name or an address, the end result is enough. A count needs its steps. Sell one of ten apples on each laptop, and both files go from 10 to 9. `git merge` takes that for one edit made twice and keeps 9, without a conflict. Two records that each say "sold 1" leave 8.
+An application that works offline can also send either. If it sends operations, one may arrive in a document that has changed since. In [an example from Google Docs](https://drive.googleblog.com/2010/09/whats-different-about-new-google-docs_22.html), one person deletes characters 9 to 11 of `EASY AS 123` while another inserts `IT` at the front. The deletion has to be shifted to characters 11 to 13, or it removes `S 1`.
+
+If it sends final states, the simplest rule is to keep the last write, and [[systems/distributed-systems/case-studies/dynamo-db#Accepting concurrent writes|the other person's edit is lost]] without a message. Merging the two requires the common ancestor, as in Git, or a [[systems/distributed-systems/replication-and-consistency/crdts|CRDT]], a data type whose copies can be merged without it.
+
+For a name or an address, the final state is enough. A count needs operations. If two laptops each record the sale of one of ten apples, both files change from 10 to 9. `git merge` treats this as the same edit and keeps 9. Two records that each say "sold 1" leave 8.
 
 <details>
 <summary>How the logs and the Git runs were recorded</summary>
 
-The scripts and data are in [disconnected-operation-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/disconnected-operation-experiments). All results are counts, which don't depend on the machine's speed.
+Scripts and data are in [disconnected-operation-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/distributed-systems/replication-and-consistency/disconnected-operation-experiments). All results are counts, which don't depend on the machine's speed.
 
-- **Recording.** Four workloads ran under `strace`, each in a fresh folder: 18 saves of two Lua source files in vim 9.1; a build of Lua with GNU Make 4.3 and two rebuilds after touching four files; five edits and commits in a clone of Lua with Git 2.43.0; and a virtual environment into which pip 26.2.2 installed `requests`. The machine was a 4-vCPU Xeon VM with Linux 6.18.44.
-- **Mapping.** `strace2ops.py` turns system calls into the operations Coda would log. After each run the model's files were compared with the real folder, and all twelve runs matched. Three runs of each workload gave the same counts, except Git (237 or 238 records before cancelling, 115 or 116 after). The figure shows the first.
+- **Recording.** Four workloads ran under `strace`, each in a fresh folder: 18 saves of two Lua source files in vim 9.1; a build of Lua with GNU Make 4.3 and two rebuilds after touching four files; five edits and commits in a clone of Lua with Git 2.43.0; and a virtual environment into which pip 26.2.2 installed `requests`.
+- **Mapping.** `strace2ops.py` turns system calls into the operations Coda would log. Each workload was run three times, and the model's files matched the real folder every time. The counts were the same in all three runs, except for Git (237 or 238 records before cancelling, 115 or 116 after). The figure shows the first.
 - **Log.** `cml.py` is a port of the logging routines in Coda's `vol_cml.cc` as of December 2026. The 1992 paper has only the first of the printed rules and describes the others as work in progress. `test_logs.py` checks the printed rules against it on 2,000 random sessions, and checks that the short log leaves the same files as the long one on a server that nobody else has changed.
 - **Git's log.** Git [links](https://github.com/git/git/blob/v2.43.0/environment.c#L71-L74) each new object to its final name and then removes the temporary one. The 15 objects leave 60 of the 116 records.
-- **File modes.** The 18 saves were recorded with files of mode 664 under umask 022, and once more with mode 644 (`edit644` in `workloads.sh`).
 - **Git.** `git_session.py` runs the nine commands, the nine changes, the pushes and the two sales in real repositories. Two of the nine commands only make and remove a folder, which Git doesn't record, so there are seven commits.
-- **Coda's verdicts** come from a model; no Coda client or server was run. The cancelling, and what happens to a log that fails, follow the client's source as of December 2026. That client sends at most [100 records at a time](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/vol_reintegrate.cc), so part of a longer log can go in before a clash. The two checks are those of section 4.5.2 of the 1992 paper. The server's present source was not read.
+- **Coda's results** come from a model; no Coda client or server was run. The cancelling, and what happens to a log that fails, follow the client's source as of December 2026. That client sends at most [100 records at a time](https://github.com/cmusatyalab/coda/blob/master/coda-src/venus/vol_reintegrate.cc), so part of a longer log can be applied before a conflict. The two checks are those of section 4.5.2 of the 1992 paper. The server's present source was not read.
 
 </details>

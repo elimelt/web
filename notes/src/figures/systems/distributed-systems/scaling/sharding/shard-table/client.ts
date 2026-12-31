@@ -3,7 +3,7 @@ import { BY_COUNT, FEWEST } from "./model.ts";
 import { columnsHtml, scoreHtml } from "./render.ts";
 
 define("shard-table", (root) => {
-  let taken = new Set(BY_COUNT);
+  let taken = new Set(FEWEST);
   const cols = part(root, "cols");
   const draw = () => {
     cols.innerHTML = columnsHtml(taken, true);
