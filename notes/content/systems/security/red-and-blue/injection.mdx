@@ -8,7 +8,7 @@ date: 2026-12-30
 authors:
   - elimelt
 status: evergreen
-description: "How input concatenated into a query changes its parse tree, why bound parameters prevent this and character filters do not, the same weakness in shells, HTML, file paths and logs, the errors that attempts leave, and prompt injection in language models."
+description: "How input concatenated into a query changes its parse, how PostgreSQL and SQLite keep bound values out of the parser, a flaw in libpq's quoting functions, the same weakness in shells, HTML, file paths and logs, the errors that attempts leave, and prompt injection in language models."
 sources:
   - title: "MITRE (2026), CWE Top 25 Most Dangerous Software Weaknesses"
     url: https://cwe.mitre.org/top25/archive/2026/2026_cwe_top25.html
@@ -19,9 +19,45 @@ sources:
   - title: "OWASP, Cross Site Scripting Prevention Cheat Sheet"
     url: https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html
     type: guide
-  - title: "PostgreSQL 18 documentation, PREPARE"
-    url: https://www.postgresql.org/docs/18/sql-prepare.html
+  - title: "PostgreSQL 18 documentation, Extended Query"
+    url: https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-FLOW-EXT-QUERY
     type: documentation
+  - title: "PostgreSQL 18 documentation, libpq Command Execution Functions"
+    url: https://www.postgresql.org/docs/18/libpq-exec.html
+    type: documentation
+  - title: "PostgreSQL 18 documentation, Executing Dynamic Commands"
+    url: https://www.postgresql.org/docs/18/plpgsql-statements.html#PLPGSQL-STATEMENTS-EXECUTING-DYN
+    type: documentation
+  - title: "PostgreSQL, CVE-2025-1094: quoting APIs miss neutralizing quoting syntax in text that fails encoding validation"
+    url: https://www.postgresql.org/support/security/CVE-2025-1094/
+    type: report
+  - title: "PostgreSQL 18.7 source, fe-exec.c"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/interfaces/libpq/fe-exec.c
+    type: code
+  - title: "SQLite 3.45.1 source, vdbe.c"
+    url: https://github.com/sqlite/sqlite/blob/version-3.45.1/src/vdbe.c
+    type: code
+  - title: "Go 1.27.5, package html/template"
+    url: https://github.com/golang/go/blob/go1.27.5/src/html/template/doc.go
+    type: documentation
+  - title: "Git 2.7.6 release notes"
+    url: https://github.com/git/git/blob/v2.52.0/Documentation/RelNotes/2.7.6.adoc
+    type: documentation
+  - title: "Linux manual page, openat2(2)"
+    url: https://www.man7.org/linux/man-pages/man2/openat2.2.html
+    type: documentation
+  - title: "PostgreSQL 18 documentation, pg_stat_statements"
+    url: https://www.postgresql.org/docs/18/pgstatstatements.html
+    type: documentation
+  - title: "CISA and FBI (2023), CL0P Ransomware Gang Exploits CVE-2023-34362 MOVEit Vulnerability, AA23-158A"
+    url: https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-158a
+    type: report
+  - title: "State of Maine, MOVEit Global Data Security Incident"
+    url: https://www.maine.gov/moveit-global-data-security-incident
+    type: report
+  - title: "Debenedetti and others (2025), Defeating Prompt Injections by Design"
+    url: https://arxiv.org/abs/2503.18813
+    type: paper
   - title: "PostgreSQL 18 documentation, Row Security Policies"
     url: https://www.postgresql.org/docs/18/ddl-rowsecurity.html
     type: documentation
@@ -52,47 +88,64 @@ The first three entries in [MITRE's 2026 list](https://cwe.mitre.org/top25/archi
 
 Injection is possible when a program concatenates input with the text of a query, a shell command or an HTML page. The parser that reads the result has no record of which characters came from the program and which from the input. The main defense is to pass values separately from the command, so that they are never parsed.
 
-## How input changes a parse tree
+## How input changes the parse
 
-A toy recipe store has three users, six recipes and a small query language of its own. Text values stand in square brackets, and `and` binds more tightly than `or`. Users should find only their own recipes. This function builds the title search for the signed-in user `mira`:
+`PQtrace`, a function of PostgreSQL's client library libpq, prints every message between client and server. Here the client looks up a database role named O'Brien and concatenates the name into the query:
 
-<Listing id="joined" file="injection-experiments/recipes.py" lines="23-25" name="recipes.py" />
+<Listing id="query" file="injection-code/trace.txt" lines="1-2" lang="text" name="trace.txt, concatenated" />
 
-The input `soup` produces the query `owner is [mira] and title has [soup]`. The parser turns it into a *parse tree*, which determines how the conditions are combined. For <Try on="trees" do="title joined soup">an ordinary word</Try> the root is `and`, so every result satisfies the owner condition.
+`F` marks a message from the client (frontend) and `B` one from the server (backend); the number is the message length in bytes. The server received a single string. Its lexer ended the constant at the apostrophe, after `O`, and the parser rejected the word `Brien` that followed. In the reply, `S` and `V` are the severity, `C` is the error code, `M` the message, `P` the position of the error in the query, and `F`, `L` and `R` its file, line and function in the server's source.
 
-The input `soup] or owner is [tove` changes the tree. Its `]` ends the text value, and the characters after it are parsed as query syntax. The root is now `or`. The condition on `mira` applies to only one of its two branches, and the other branch selects the recipes of `tove`.
+With the name as a parameter, the client sends separate messages:
 
-The figure shows this input concatenated into the query and passed separately as a bound parameter, with characters from the input in orange. The concatenated query returns four recipes, two of which belong to `tove`. The bound one returns nothing, because no title contains that text.
+<Listing id="bind" file="injection-code/trace.txt" lines="5-9" lang="text" name="trace.txt, bound" />
 
-<TwoTrees id="trees" start="title joined soup] or owner is [tove" />
+The name is absent from the query text, where `$1` marks its place. It arrives in the Bind message as a length, 7, followed by 7 bytes. The apostrophe is one of those bytes and is never parsed.<Side>The other fields: Parse and Bind leave the statement and its running instance, the portal, unnamed (`""`). Parse declares 0 parameter types. Bind has 0 format codes, 1 parameter and, after the value, 1 format code for the result: 0, text. Describe asks for the columns of the portal (`P`), the 0 in Execute means no limit on rows, and Sync ends the group.</Side>
 
-Harmless input can also break the query. One of `mira`'s recipes is called “Bean soup [old]”, and <Try on="trees" do="title joined soup [old]">a search for “soup [old]”</Try> fails with a syntax error, because the closing bracket in the input ends the text value early.
+O'Brien causes an error because the rest of the string isn't valid SQL. Input that ends the constant and continues with valid syntax is accepted. It can add a condition that widens the result or a subquery on another table.
 
 ## Bound parameters
 
-A *placeholder*, written `?` in the toy language, marks the position of a value. The query is parsed once, when the program starts and before there is any input:
+The query text goes to the server in the [Parse message](https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-FLOW-EXT-QUERY). The server parses it, resolves names and types, and stores the result as a *prepared statement*, in which `$1` is a parameter node of type `name`. Bind supplies the values, and Execute runs the statement. PostgreSQL usually plans the query at Bind, so a value can influence the choice of an index. It can't change the conditions, because parsing is complete.
 
-<Listing id="passed" file="injection-experiments/recipes.py" lines="126-132" name="recipes.py" />
+libpq's `PQexecParams` sends these messages in one call. It also accepts [only one command per string](https://www.postgresql.org/docs/18/libpq-exec.html#LIBPQ-PQEXECPARAMS), whereas `PQexec` runs several separated by semicolons. The documentation calls the limit “an extra defense against SQL-injection attacks”.
 
-The input is only compared with titles. Because it is never parsed, it can't add a branch to the tree.
+SQLite has no server, but the separation is the same. `sqlite3_prepare_v2` compiles the query to bytecode, and `sqlite3_bind_text` stores a value beside the finished program. `EXPLAIN` prints the bytecode of `SELECT sql FROM sqlite_schema WHERE name = ?`, a search in SQLite's own table of tables:
 
-Databases offer this as *bound parameters* or *prepared statements*. In PostgreSQL, `PREPARE` [parses a statement](https://www.postgresql.org/docs/18/sql-prepare.html) whose placeholders are written `$1` and `$2`, and a later `EXECUTE` supplies the values.
+<Listing id="bytecode" file="injection-code/explain.txt" lines="4-16" lang="text" name="explain.txt" />
 
-A placeholder can stand for a value but not for a part of the query's structure, such as a column name or a sort direction. If users can choose the sort order, the program [maps each allowed choice](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html) to a fragment of query text written in advance and rejects any other input.
+Execution jumps from `Init` to address 9, and addresses 3 to 7 are a loop over the rows. `Variable` [copies parameter 1](https://github.com/sqlite/sqlite/blob/version-3.45.1/src/vdbe.c#L1515-L1539) into register 2, and `Ne` skips each row whose name, in register 1, differs from it.<Side>In the last column of `Ne`, 82 is 0x42 (compare as text) plus 0x10 (also skip if either side is NULL). `BINARY-8` is the byte-by-byte collation for UTF-8.</Side> With a literal in the query the program differs in one instruction: address 10 is `String8`, which loads a constant that the parser read.
 
-Binding keeps the query's owner condition in force. It doesn't help a query that was written without one, which is a case of [[systems/security/red-and-blue/broken-access-control|broken access control]].
+Some database drivers accept parameters but merge them into the query text themselves, which is quoting and not binding. For PostgreSQL in Python, psycopg2 does this, and [Psycopg 3 sends them separately](https://www.psycopg.org/psycopg3/docs/basic/from_pg2.html#server-side-binding).
 
-## Limits of character filters
+### Table and column names
 
-Removing special characters from the input is less reliable than binding. In the toy store, the result of removing brackets depends on the query:
+A parameter can stand only for a value. A table name, a column name or a sort direction is part of the structure that Parse needs. PostgreSQL's `format` function quotes a name with `%I`, and its [documentation](https://github.com/postgres/postgres/blob/REL_18_7/doc/src/sgml/plpgsql.sgml#L1400-L1410) combines this with parameters for the values:
 
-- <Try on="trees" do="title cleaned soup] or owner is [tove">With the input above</Try>, the filter restores the intended tree.
-- <Try on="trees" do="title cleaned soup [old]">With “soup [old]”</Try>, it replaces a syntax error with a wrong result. The program searches for “soup old” and finds nothing.
-- <Try on="trees" do="year cleaned 2020 or year > 0">In the search by year</Try>, it has no effect. That query puts no brackets around the value, and the input `2020 or year > 0` contains none. The search returns the recipes of all three users.
+```sql
+EXECUTE format('SELECT count(*) FROM %I '
+   'WHERE inserted_by = $1 AND inserted <= $2', tabname)
+   INTO c
+   USING checked_user, checked_date;
+```
 
-Which characters are special depends on the parser. One title may be used in a query, an HTML page, a log line and a file name, and a filter applied on entry can't suit all of them. Values read back from the application's own database also need binding, because they were once input.
+`%I` guarantees that `tabname` is read as one name, and any table that the account can read remains possible. If users choose the table or the sort order, the program [maps each allowed choice](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html) to a name written in the code.
 
-*Validation* checks that a value has the expected format. A year has to be a number, so the bound version of the year search rejects `2020 or year > 0` before any query runs.
+Binding keeps the query's conditions in force. It doesn't help a query that was written without a check of who owns the record, which is a case of [[systems/security/red-and-blue/broken-access-control|broken access control]].
+
+## Limits of escaping
+
+Escaping keeps the value in the query text and doubles its quotes: `O''Brien`. The result is correct only if the function that escapes and the parser that reads agree on every rule. libpq's functions for this contained a flaw, [CVE-2025-1094](https://www.postgresql.org/support/security/CVE-2025-1094/), until the releases of February 13, 2025. The [corrected code](https://github.com/postgres/postgres/blob/REL_18_7/src/interfaces/libpq/fe-exec.c#L4121-L4199) in PostgreSQL 18.7:
+
+<Listing id="escape" file="injection-code/PQescapeStringInternal.c" name="PQescapeStringInternal, excerpt" />
+
+`IS_HIGHBIT_SET` selects bytes from 0x80, which in UTF-8 belong to characters of several bytes. `SQL_STR_DOUBLE` is true for an apostrophe, and for a backslash if the connection has `standard_conforming_strings` turned off.
+
+The call to `pg_encoding_verifymbchar` is the fix. Earlier versions copied a character of several bytes without checking that it was valid, so a program that later read the text could group the bytes differently and miss a quote. The server itself was safe, because it checks the encoding first. The vulnerable case was an application that passed the escaped text to `psql`, the command-line client. The function now writes two bytes that are invalid in the connection's encoding, so the server rejects the string.
+
+Escaping also has no effect where the query has no quotes around the value, such as a number. *Validation* covers that case: a year has to parse as an integer before it is used. Removing special characters on entry alters names such as O'Brien, and each parser has different special characters.
+
+Values read back from the application's own database need binding too, because they were once input.
 
 ## Injection in shells, HTML, paths and logs
 
@@ -101,16 +154,24 @@ The same weakness exists wherever a program builds text for another parser. The 
 | Text concatenated into | Parsed by | Name | Safe alternative |
 | --- | --- | --- | --- |
 | an HTML page | the browser, which runs any script it finds | cross-site scripting, CWE-79 | a template that escapes each value for its position |
-| a shell command | the shell, which splits it into words and commands | command injection, CWE-78 | a program and a list of arguments, with no shell |
-| an SQL query | the database | SQL injection, CWE-89 | a query with placeholders and separate values |
-| a file path | the file system, where `/` and `..` are structure | path traversal, CWE-22 | a file name chosen by the program, or a path that is checked first |
-| a log | a person or program that reads each line as one event | log injection, CWE-117 | one structured record for each event |
+| a shell command | the shell, which splits it into words and commands | command injection, CWE-78 | `posix_spawn` or `execve` with an array of arguments |
+| an SQL query | the database | SQL injection, CWE-89 | bound parameters |
+| a file path | the kernel, where `/` and `..` are structure | path traversal, CWE-22 | Linux's [`openat2`](https://www.man7.org/linux/man-pages/man2/openat2.2.html) with `RESOLVE_BENEATH`, or Go's [`os.Root`](https://github.com/golang/go/blob/go1.27.5/src/os/root.go#L34-L68), which reject any path that leaves a directory |
+| a log | a person or program that reads each line as one event | log injection, CWE-117 | encoded values; the Linux audit log [writes a string in hexadecimal](https://github.com/torvalds/linux/blob/v6.18/kernel/audit.c#L2147-L2168) if it holds a space, a double quote or an unprintable character |
 
-Python's standard library has a safe alternative for each.<Side>Python's `subprocess` [starts no shell unless asked to](https://docs.python.org/3/library/subprocess.html#security-considerations), but Windows may start one for a batch file. The `--` in the command below is needed because many programs read an argument that starts with a dash as an option.</Side> For a path, `resolve` follows every `..` and every link first, so the comparison uses the file that would be opened.<Side>The path check assumes that no other process can change the folder between the check and the opening.</Side>
+### Shell commands
 
-<Listing id="places" file="injection-experiments/places.py" lines="12-37" name="places.py" />
+The C library's `system` starts `/bin/sh` with the arguments [`-c`, `--` and the caller's string](https://github.com/bminor/glibc/blob/glibc-2.42/sysdeps/posix/system.c#L147-L152), and the shell parses that string. `execve` takes an array of strings instead, and nothing parses or splits them on the way to the new program. Python's `subprocess` [starts no shell unless asked to](https://docs.python.org/3/library/subprocess.html#security-considerations).
 
-HTML sent by a server has no placeholders, so values have to be *escaped*: `<` becomes `&lt;`, which the browser displays as a character and doesn't parse as the start of a tag. The rules [differ by position](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) (between tags, in an attribute, in a link, in a script), so they are best left to a template engine.
+The new program still interprets its arguments. Git runs `ssh` with a host name taken from the repository's URL. Until versions 2.7.6 and 2.14.1, a host name that began with a dash was [read by `ssh` as an option](https://github.com/git/git/blob/v2.52.0/Documentation/RelNotes/2.7.6.adoc). Git now [rejects such names](https://github.com/git/git/blob/v2.52.0/connect.c#L1374-L1375). Many programs accept `--` as the end of the options, which is also why `system` passes it to the shell.
+
+### HTML templates
+
+HTML sent by a server has no parameters, so values have to be escaped, and the rules differ by position. Go's `html/template` parses the template, determines the position of each value and adds the matching escape function. Its [documentation](https://github.com/golang/go/blob/go1.27.5/src/html/template/doc.go#L133-L152) shows the output for the value `O'Reilly: How are <i>you</i>?`, where `{{.}}` marks its place and `onx` stands for any event handler attribute:
+
+<Listing id="contexts" file="injection-code/html-template-contexts.txt" lang="text" name="html/template, contexts" />
+
+The dots are the documentation's abbreviations. The apostrophe is harmless between tags, becomes `&#39;` in an attribute and `\x27` in a script. The `title` attribute also loses the tags in the value. As the whole target of a link, the value would be replaced by `#ZgotmplZ`, a fixed marker for a value that isn't safe in its position, because `O'Reilly:` is not an allowed protocol such as `http:`. The older package `text/template` has the same interface and escapes nothing.
 
 In browser scripts, assigning to an ordinary element's `textContent` inserts characters without parsing them, while assigning to `innerHTML` parses them as HTML.
 
@@ -120,37 +181,26 @@ A code review for injection looks for:
 
 - strings concatenated or formatted on their way into a database call, a shell, a page or a path;
 - calls to a query library's “raw” function;
-- template settings that turn escaping off;
+- templates with escaping turned off;
 - stored procedures that [concatenate text inside the database](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html), where binding the call doesn't help.
 
 Further controls don't replace binding or escaping, but they limit the damage from a case that the review misses:
 
-- **Least privilege:** the search page's database account needs to read recipes. It doesn't need to delete them or read the password table.
-- **Row-level security:** PostgreSQL can [attach the owner condition to the table](https://www.postgresql.org/docs/18/ddl-rowsecurity.html) and apply it to each row before the query's own conditions, so an added `or` doesn't bypass it. The policy never applies to a superuser and normally not to the table's owner, so the site must connect as neither. The site also has to tell the database who the current user is, and input that can run a whole statement may be able to change that.
-- **Content security policy:** a page can restrict which scripts the browser runs in it. The policy limits injected markup if it blocks scripts written into the page itself, except those that carry a random value generated for each response. The specification calls it [“not intended as a first line of defense”](https://www.w3.org/TR/CSP3/#intro).
+- **Least privilege:** the database account of a search page needs to read the tables it searches and nothing else.
+- **Row-level security:** PostgreSQL can [attach an owner condition to a table](https://www.postgresql.org/docs/18/ddl-rowsecurity.html) and apply it to each row before the query's own conditions, so an added `or` doesn't bypass it. The policy never applies to a superuser and normally not to the table's owner, so the application must connect as neither. Input that can run a whole statement may be able to change the setting that tells the database who the current user is.
+- **Content security policy:** a page can restrict which scripts the browser runs in it. The specification calls it [“not intended as a first line of defense”](https://www.w3.org/TR/CSP3/#intro).
 
 ## Evidence in database errors
 
-An attacker without access to the query has to find out which text surrounds the input, and wrong attempts cause errors. A script tried every input of one to six words, made from the two brackets and eight words of the toy language's queries, on the title search:
+An attacker without access to the query has to find out which text surrounds the input, and wrong attempts cause errors. An application's queries are written in advance, so a syntax error from its account means a faulty release or input that was parsed as syntax.
 
-| Result | Inputs |
-| --- | --- |
-| No `]`, searched for as plain text | 597,870 |
-| Syntax error | 513,088 |
-| Changed parse tree | 152 |
+PostgreSQL [logs every failed statement](https://www.postgresql.org/docs/18/runtime-config-logging.html) by default, without the error code. With `log_line_prefix` set to `'%m [%p] %q%u@%d %e '`, the concatenated query for O'Brien left these lines:
 
-An attacker who adapts to each answer needs far fewer attempts than this blind search.
+<Listing id="log" file="injection-code/server.log" lang="text" name="PostgreSQL server log" />
 
-A site's own queries are written in advance, so a syntax error from its database account means that a release is faulty or that input has been parsed as syntax.
+The prefix holds the time (`%m`), process (`%p`), account (`%u`), database (`%d`) and [error code](https://www.postgresql.org/docs/18/errcodes-appendix.html) (`%e`); processes without a session stop at `%q`. An alert can select three codes from the application's account: 42601 (syntax error), 42703 (undefined column) and 42P01 (undefined table). Leaving out the accounts of people who type queries by hand [[systems/security/red-and-blue/alerts-and-base-rates|keeps the share of false alerts low]]. Visitors should see only [[systems/security/red-and-blue/attack-surface|a generic error message]], because the database's own message helps with the next guess.
 
-PostgreSQL [logs every failed statement](https://www.postgresql.org/docs/18/runtime-config-logging.html) by default, including ordinary failures such as a name that is already taken. An alert for injection needs two settings:
-
-1. Add the error code and the account to each log line (`%e` and `%u`).
-2. Alert on three [codes](https://www.postgresql.org/docs/18/errcodes-appendix.html) from the site's account: 42601 (syntax error), 42703 (undefined column) and 42P01 (undefined table).
-
-Restricting the alert to the site's account excludes people who type queries by hand and [[systems/security/red-and-blue/alerts-and-base-rates|keeps the share of false alerts low]]. Visitors should see only [[systems/security/red-and-blue/attack-surface|a generic error message]], because the database's own message helps with the next guess.
-
-After an alert, responders fix the query that failed and examine the same visitor's later requests. A successful attempt causes no error, and PostgreSQL doesn't log successful statements by default. The site therefore needs its own record of each search: the user, the input and the number of rows returned. In the example, a search that returned more rows than the user has recipes indicates a successful attack.
+A successful attempt causes no error, and PostgreSQL doesn't log successful statements by default. The extension `pg_stat_statements` keeps one entry for [all queries of the same structure](https://www.postgresql.org/docs/18/pgstatstatements.html), whatever their constants. An application with a fixed set of queries has a fixed set of entries, so a new structure from its account that matches no release needs an explanation. The application's own record of each request, with the user and the number of rows returned, then shows what was read.
 
 ### The TalkTalk breach, 2015
 
@@ -158,27 +208,29 @@ In October 2015 an attacker used SQL injection to reach the personal details of 
 
 The investigation found two earlier injection attacks, in July and September. TalkTalk hadn't acted on them “due to a lack of monitoring of the webpages”. It detected the October attack when its network became slow.
 
+### The MOVEit Transfer breaches, 2023
+
+MOVEit Transfer is a file exchange server made by Progress Software. From May 27, 2023, the CL0P group exploited a SQL injection vulnerability in it that was not yet publicly known (CVE-2023-34362). According to [CISA and the FBI](https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-158a), the group used it to install a web shell, a program on the web server that carries out commands sent to it, and took data from the underlying databases.
+
+The [State of Maine](https://www.maine.gov/moveit-global-data-security-incident), one of the organizations affected, learned of the vulnerability on May 31 and blocked internet access to its server. Attackers had downloaded files on May 28 and 29, with data on about 1.3 million people, including Social Security numbers. An organization can't correct the queries of a purchased product, but it can delete files after transfer and restrict what the server's accounts read.
+
 ## Prompt injection
 
 A prompt for a language model is also concatenated text: the application's instructions, a question, and perhaps an email to summarize. The model reads one stream of tokens (pieces of words) with no separate place for values. In *prompt injection*, text in the email acts as an instruction.
 
-OWASP, a foundation for software security, ranks it first in [its 2026 list](https://github.com/GenAI-Security-Project/GenAI-LLM-Top10/blob/main/2026/final/LLM01_PromptInjection.md) of risks for programs built on such models. It states that “there is no clean equivalent to parameterized queries”. The UK's National Cyber Security Centre [wrote in December 2025](https://www.ncsc.gov.uk/blog-post/prompt-injection-is-not-sql-injection) that there is a good chance it “will never be properly mitigated in the same way”. Marking which part of a prompt is data makes prompt injection less frequent but doesn't prevent it.
+OWASP, a foundation for software security, ranks it first in [its 2026 list](https://github.com/GenAI-Security-Project/GenAI-LLM-Top10/blob/main/2026/final/LLM01_PromptInjection.md) of risks for programs built on such models. It states that “there is no clean equivalent to parameterized queries”. The UK's National Cyber Security Centre [wrote in December 2025](https://www.ncsc.gov.uk/blog-post/prompt-injection-is-not-sql-injection) that there is a good chance it “will never be properly mitigated in the same way”.
 
-The main defense is to have ordinary code outside the model limit what its output can cause. The Centre passes on this rule: while the model processes a person's text, it has no more rights than that person.
+The main defense is to have ordinary code outside the model limit what its output can cause. The Centre passes on this rule: while the model processes a person's text, it has no more rights than that person. A model that summarizes a stranger's email may produce a summary, and a request in its output to forward the mailbox is rejected or waits for the user's confirmation. The output is also untrusted input to any query, shell or page that receives it.
 
-For example, a model that summarizes a stranger's email may show the user a summary. If its output asks to forward the mailbox, the surrounding code rejects this or waits for the user's confirmation, because the sender has no such right. The output is also untrusted input to any query, shell or page that receives it.
-
-The Centre also advises monitoring failed tool calls (the model's requests to other programs), because an attacker will probably have to refine the text over several attempts.
+[CaMeL](https://arxiv.org/abs/2503.18813), a 2025 research design, comes closer to binding. One model sees only the user's request and writes a program for it. A second model, which can't call tools (other programs), reads the untrusted text and returns values to that program. The text can therefore still falsify a value but can't add a step. The design solved 77% of the tasks in the AgentDojo benchmark with this guarantee, compared with 84% for a system without the defense.
 
 <details>
-<summary>How the figure and the counts were made</summary>
+<summary>How the traces were made</summary>
 
-[`recipes.py`](injection-experiments/recipes.py) contains the language, the six recipes and both kinds of search, and [`recipes.txt`](injection-experiments/recipes.txt) is its output. The figure has a separate parser, written another way. It is tested against 700 random inputs whose trees, results and error positions came from the Python one ([`cases.py`](injection-experiments/cases.py)).
+[`pgtrace.py`](injection-code/pgtrace.py) calls libpq's `PQexec` and `PQexecParams` with tracing on. It ran against a private PostgreSQL 16.16 server on which the roles `O'Brien` and `www-data` had been created. [`explain.py`](injection-code/explain.py) prints both SQLite programs with SQLite 3.45.1 ([`explain.txt`](injection-code/explain.txt)). The PostgreSQL behavior described from the documentation is that of version 18.
 
-[`tally.py`](injection-experiments/tally.py) generates every sequence of one to six words out of `soup`, `tove`, `owner`, `title`, `is`, `has`, `or`, `and`, `[` and `]`, separated by spaces, and passes it to the title search ([`tally.json`](injection-experiments/tally.json)). That makes 1,111,110 inputs, of which 513,240 contain a `]`. An input counts as a changed tree if it parses to any tree other than the intended one with the input as its title. The counts apply to this toy language and to blind guessing. They don't estimate the number of attempts against a real system.
+The versions, line ranges and licenses of the source excerpts are in [`excerpts.txt`](injection-code/excerpts.txt).
 
-[`places.py`](injection-experiments/places.py) passes a title with quotes, `<`, `&`, a semicolon, brackets and a line break through SQLite, a child process, an HTML parser, JSON and a temporary folder, and checks that each returns it unchanged. It was run with Python 3.13 on Linux ([`places.txt`](injection-experiments/places.txt)).
-
-The statements about PostgreSQL come from its documentation and were also tested on a private PostgreSQL 16 with default settings. Its log contained the three statements that failed, without error codes, and none of those that succeeded. Row-level security held against an added `or` and didn't restrict a superuser.
+Row-level security was also tested on PostgreSQL 16 with default settings. It held against an added `or` and didn't restrict a superuser.
 
 </details>
