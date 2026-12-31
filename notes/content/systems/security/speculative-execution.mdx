@@ -47,7 +47,7 @@ sources:
     type: source
 ---
 
-A processor may execute a load before the bounds check that guards it is decided. If the check then fails, the processor discards the loaded value, but the change to the cache remains, and other programs can detect it by timing. Attacks that use this effect are called Spectre.
+A processor may execute a load before the bounds check that guards it is decided. If the check then fails, the processor discards the loaded value, but the change to the cache remains, and other programs can detect it by timing. Attacks that use this effect are called Spectre, [after speculative execution](https://meltdownattack.com/).
 
 Where a user program can choose an index, Linux therefore also limits the index with arithmetic, which is not predicted. These lines run at [every system call](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c#L59-L61) on 64-bit x86:
 
@@ -57,7 +57,7 @@ if (likely(nr < NR_syscalls)) {
     regs->ax = x64_sys_call(regs, (unsigned int)nr);
 ```
 
-The first line rejects invalid system call numbers. The second limits the number that the processor uses if it mispredicts the first.
+The first line rejects invalid system call numbers. (`likely` tells the compiler to lay out the code for a true condition, and doesn't affect the processor's predictor.) The second limits the number that the processor uses if it mispredicts the first.
 
 <span id="cache-timing-flushreload"></span>
 <span id="work-done-on-a-guess"></span>
@@ -79,11 +79,11 @@ A mask is computed from the index and the size by subtraction. An x86 processor 
 
 <Listing id="mask" file="speculative-execution-experiments/checks.c" lines="28-36" name="the lookup with a mask, from the test" />
 
-<Try on="mask" do="31-32">Two instructions</Try> subtract the size from the index and copy the borrow to every bit of a register. The result is all ones if the index is in range and zero if it isn't. <Try on="mask" do="33">The load</Try> then uses the index ANDed with the mask. If the index is out of range, a speculative load reads entry 0, which the program may read anyway.
+<Try on="mask" do="31-32">Two instructions</Try> subtract the size from the index and copy the borrow to every bit of a register: `sbb`, subtract with borrow, computes *x* − *x* − borrow, which is 0 or −1. The result is all ones if the index is in range and zero if it isn't. <Try on="mask" do="33">The load</Try> then uses the index ANDed with the mask. If the index is out of range, a speculative load reads entry 0, which the program may read anyway.
 
 `array_index_nospec` does this in Linux. Version 7.4 uses it in some 320 places, each added by hand.
 
-A fence (`lfence` on x86) prevents later instructions from starting until all earlier ones have finished. Linux uses one where there is no index to mask, for example [where interrupts enter the kernel](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h#L353-L362). A branch there decides whether to switch a base register from the program's value to the kernel's. Without the fence, the kernel could speculatively run with the program's value after a misprediction.
+A fence (`lfence` on x86) prevents later instructions from starting until all earlier ones have finished. Linux uses one where there is no index to mask, for example [where interrupts enter the kernel](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/calling.h#L353-L362). A branch there decides whether to switch a base register, `GS`, from the program's value to the kernel's with [`swapgs`](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction#system-call-entry-and-exit-in-linux). Without the fence, the kernel could speculatively run with the program's value after a misprediction.
 
 <span id="the-price-when-nothing-is-wrong"></span>
 
@@ -123,7 +123,7 @@ Processors also speculate on other assumptions, and Linux mitigates each differe
 | --- | --- | --- | --- |
 | an indirect call goes where such calls went before (variant 2) | code that this call never leads to | keeps the user's branches out of the kernel's predictions | every indirect call, or every kernel entry |
 | a load doesn't overlap an earlier store whose address isn't known yet (variant 4) | work on the value from before the store | switches the prediction off for programs that ask | the programs that ask |
-| a load is allowed (Meltdown) | work on a value that the program may not read | removes the kernel from the page table while a program runs | every system call and interrupt |
+| a load is allowed (variant 3, Meltdown) | work on a value that the program may not read | removes the kernel from the page table while a program runs | every system call and interrupt |
 
 <span id="meltdown-and-page-table-isolation"></span>
 
@@ -135,7 +135,7 @@ Every system call or interrupt then takes [two writes to CR3](https://github.com
 
 ### Retpolines
 
-The [retpoline](https://support.google.com/faqs/answer/7625886) is a software mitigation for variant 2. It replaces [[software/design-patterns/operations-table#The cost of an indirect call|a call to the address in `rax`]] with a call to this routine:
+The [retpoline](https://support.google.com/faqs/answer/7625886), or return trampoline, is a software mitigation for variant 2. It replaces [[software/design-patterns/operations-table#The cost of an indirect call|a call to the address in `rax`]] with a call to this routine:<Side>`2f` is the next label 2 forward, and `1b` the last label 1 backward. Only a speculative path reaches the loop. `pause` leaves the execution units to other work. `lfence` was [added for AMD's processors](https://lore.kernel.org/lkml/tip-28d437d550e1e39f805d99f9f8ac399c778827b7@git.kernel.org/), which would otherwise speculate through `pause` and waste power.</Side>
 
 ```asm
     call  2f
@@ -146,9 +146,9 @@ The [retpoline](https://support.google.com/faqs/answer/7625886) is a software mi
     ret
 ```
 
-A processor predicts that a `ret` returns to the instruction after the last `call`. Here that is label 1, a loop that does nothing until the misprediction is detected. The real target is on the stack, and earlier indirect branches don't influence the prediction. Every such call is mispredicted, which raises the time of an indirect call from 1.1 to 14.6 ns.
+A processor predicts that a `ret` returns to the instruction after the last `call`. It keeps these addresses in a small **return stack buffer**. Here it is the address of label 1, a loop that does nothing until the misprediction is detected. The real target is on the stack, and earlier indirect branches don't influence the prediction. Every such call is mispredicted, which raises the time of an indirect call from 1.1 to 14.6 ns.
 
-On some processors, retpolines are not sufficient, because a `ret` can be [predicted like any indirect jump](https://comsec.ethz.ch/research/microarch/retbleed/). This happens on AMD's Zen 1 to Zen 2 whatever was called before, and on Intel's sixth to eighth generation when calls are nested too deeply.
+On some processors, retpolines are not sufficient, because a `ret` can be [predicted like any indirect jump](https://comsec.ethz.ch/research/microarch/retbleed/). This happens on AMD's Zen 1 to Zen 2 whatever was called before, and on Intel's sixth to eighth generation when calls are nested so deeply that [the return stack buffer runs empty](https://github.com/torvalds/linux/blob/v6.18/Documentation/admin-guide/hw-vuln/rsb.rst).
 
 <span id="what-your-kernel-decided"></span>
 
@@ -173,10 +173,10 @@ spectre_v2:Mitigation:
 ```
 
 - **`spec_store_bypass`** is variant 4. A program can switch the prediction about stores off for itself with `prctl`.
-- **`spectre_v1`** is variant 1, mitigated with fences and masks.
-- **`spectre_v2`** is variant 2. `Enhanced IBRS` is the hardware's own way to keep a program's branches out of the kernel's predictions. `IBPB: conditional` clears the predictions between two programs if one of them asked for it. `PBRSB` concerns hosts of virtual machines.
+- **`spectre_v1`** is variant 1, mitigated with fences (barriers) where the kernel copies from a program's memory and at `swapgs`, and with masks on pointers that come from programs.
+- **`spectre_v2`** is variant 2. `Enhanced IBRS` (indirect branch restricted speculation; AMD's version is Automatic IBRS) is the hardware's own way to keep a program's branches out of the kernel's predictions. `IBPB: conditional`, an indirect branch prediction barrier, clears the predictions between two programs if one of them asked for it. `PBRSB`, post-barrier return stack buffer, concerns hosts of virtual machines: on some processors the guest's last `call` can still predict a `ret` in the host.
 
-`BHI: Vulnerable` means that a mitigation is missing. BHI, found in 2022, [bypasses Enhanced IBRS](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/spectre.rst): programs and the kernel have separate predictions, but share the history of recent branches that selects among them. Linux's mitigation is inactive here because of the kernel's command line:
+`BHI: Vulnerable` means that a mitigation is missing. BHI (branch history injection), found in 2022, [bypasses Enhanced IBRS](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/hw-vuln/spectre.rst): programs and the kernel have separate predictions, but share the history of recent branches that selects among them. Linux's mitigation is inactive here because of the kernel's command line:
 
 ```text
 mitigations=auto,no_guest_host,no_guest_guest
@@ -205,9 +205,9 @@ A server that parses untrusted requests with every customer's data in one proces
 
 [`checks.c`](/systems/security/speculative-execution-experiments/checks.c) does millions of lookups in random order, in 8 tables whose sizes stay in the cache or in 4 million whose sizes don't. Every result is the index for the next lookup.
 
-The table shows the median of [five runs](/systems/security/speculative-execution-experiments/checks.jsonl). All runs are within 13% of the median where sizes come from memory, and within 2% where they don't. [`jumps.c`](/systems/security/speculative-execution-experiments/jumps.c) makes 100 million calls through a pointer, built once with default options and once with GCC's `-mindirect-branch=thunk`. Both times are medians of [five runs](/systems/security/speculative-execution-experiments/jumps.json).
+The table shows the median of [five runs](/systems/security/speculative-execution-experiments/checks.jsonl). All runs are within 13% of the median where sizes come from memory, and within 2% where they don't. [`jumps.c`](/systems/security/speculative-execution-experiments/jumps.c) makes 100 million calls through a pointer, built once with default options and once with GCC's `-mindirect-branch=thunk`, which turns every indirect call and jump into a retpoline. Both times are medians of [five runs](/systems/security/speculative-execution-experiments/jumps.json).
 
-Everything ran on one core of a virtual machine with 4 vCPUs of an Intel Xeon at 2.10 GHz (family 6, model 207), Linux 6.18.44, GCC 13.3 at `-O2`.
+Everything ran on one core of a virtual machine with 4 vCPUs of an Intel Xeon at 2.10 GHz (family 6, model 207, which is Emerald Rapids), Linux 6.18.44, GCC 13.3 at `-O2`.
 
 Memory was in pages of 4 KiB, so most of the 200 ns trips include a page table walk. Page table isolation wasn't measured, since this processor doesn't need it.
 

@@ -65,7 +65,7 @@ The first read, from *near*, lacks message 6, which the client has just written.
 
 While [the leader stays the same](#failover-and-reused-log-positions), one number per client provides both. The client keeps the furthest position that it has written or read and sends it with every read, and a follower that has not reached it waits. <Try on="reloads" do="near near far leader carry">With the position sent</Try>, no read in the figure lacks an entry that the client has written or read, but two of them wait.
 
-In PostgreSQL the position is a log sequence number (LSN), a byte count into [[systems/databases/write-ahead-logging-and-recovery|the write-ahead log]], printed as two hexadecimal numbers such as `0/40293A8`. This class keeps the furthest LSN for one client:
+In PostgreSQL the position is a log sequence number (LSN), a byte count into [[systems/databases/write-ahead-logging-and-recovery|the write-ahead log]], printed as its upper and lower 32 bits in hexadecimal, such as `0/40293A8`. This class keeps the furthest LSN for one client:<Side>Subtracting two LSNs gives [the number of bytes](https://www.postgresql.org/docs/16/datatype-pg-lsn.html) between them. The listing subtracts `'0/0'`, the start of the log, to get a plain number that Python can compare.</Side>
 
 <Listing id="session" file="ch5-replication-experiments/session.py" lines="11-36" name="session.py, run against PostgreSQL 16" />
 
@@ -73,7 +73,7 @@ The client reads the position <Try on="session" do="22-23">after the rows</Try>.
 
 <Try on="session" do="32-35">The loop</Try> polls the follower and gives up after a second. The caller can then read from the leader, unless commits wait for a follower. In that case the leader [can return less](#the-leader-can-return-less-than-a-follower) than the client has already read, and the caller has to try another follower or report an error.
 
-PostgreSQL 19 can wait inside the server with [`WAIT FOR LSN`](https://www.postgresql.org/docs/19/sql-wait-for.html), and MySQL with [`WAIT_FOR_EXECUTED_GTID_SET()`](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html).
+PostgreSQL 19 can wait inside the server with [`WAIT FOR LSN`](https://www.postgresql.org/docs/19/sql-wait-for.html), and MySQL with [`WAIT_FOR_EXECUTED_GTID_SET()`](https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html). MySQL's positions are sets of global transaction identifiers (GTIDs), each the id of the server that first ran the transaction and a counter.
 
 <span id="half-a-millisecond-is-late"></span>
 
@@ -100,7 +100,7 @@ Entries are applied in order, so one blocked entry delays all later ones. When a
 PostgreSQL calls a follower a standby and the leader the primary. The harness and raw results are in [ch5-replication-experiments](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/distributed-data/ch5-replication-experiments). `run.sh` runs five trials of `lagexp.py`, and `proxy.py` adds the network delay.
 
 - **Machine and versions.** Shared 4-vCPU Intel Xeon VM at 2.3 GHz, 15 GB of memory, Linux 6.18.44; PostgreSQL 16.15, Python 3.13.18, psycopg 3.3.10. The three servers, pgbench and the client shared two cores (`taskset -c 2,3`).
-- **Cluster.** Each trial builds a new cluster (`pgbench -i -s 5`) with two standbys, `fsync = on` and `synchronous_standby_names = 's1'` (the near one). Sessions use `synchronous_commit = local` unless stated.
+- **Cluster.** Each trial builds a new cluster (`pgbench -i -s 5`, which makes 500,000 accounts) with two standbys, `fsync = on` and `synchronous_standby_names = 's1'` (the near one). Sessions use `synchronous_commit = local` unless stated.
 - **Lag.** About 700 probes per standby and condition. Lag is the time from the update's return to the first poll that saw the new value. The poller sleeps 0.2 ms between polls.
 - **Read your writes.** 400 iterations per trial and table row, 5 to 15 ms apart. The position is kept as in `session.py`, and polled every 0.2 ms. Times are medians, and the tables give the median of the five trials.
 - **Monotonic reads.** 1,500 reads per variant, 2 to 6 ms apart, while the writer commits about every 1 ms. When each read went to a random follower, 34.9% of reads returned an older value than an earlier read. When the position was sent, none did, but the slowest tenth of the reads took 6.4 ms or more instead of 0.36.
@@ -184,9 +184,9 @@ A position stands for the same data on two servers only if each entry has the sa
 
 <Try on="formats" do="2">Statement-based replication</Try> has the shortest entries, but each server would evaluate `now()` for itself unless the leader also sends its clock. Random numbers have the same problem. MySQL still supports this format, but logs rows by default and has [deprecated the setting](https://dev.mysql.com/doc/refman/8.0/en/replication-options-binary-log.html) that changes this.
 
-<Try on="formats" do="4-6">Write-ahead log shipping</Try> sends entries that name a file (`1663/5/16395`), a block in it (`blk 0`) and the slot to fill (`new_off: 3`). The follower evaluates nothing, but it needs the same blocks, laid out by the same software version.
+<Try on="formats" do="4-6">Write-ahead log shipping</Try> sends entries that name a file (`1663/5/16395`), a block in it (`blk 0`) and the slot to fill (`new_off: 3`).<Side>The file is named by its tablespace (1663 is the default one), its database and its own number. `fork main` is the table's data, as opposed to its map of free space. HOT stands for [[systems/databases/mvcc-snapshot-isolation#Effect on table size and lookups|heap-only tuple]]: the new version of the row gets no index entry.</Side> The follower evaluates nothing, but it needs the same blocks, laid out by the same software version.
 
-<Try on="formats" do="8-12">Row-based replication</Try> records the computed values and finds the row by its key. A follower with a newer version can apply such a log, as can a search index or a data warehouse (*change data capture*).
+<Try on="formats" do="8-12">Row-based replication</Try> records the computed values and finds the row by its key. The lines above come from `test_decoding`, PostgreSQL's sample plugin for turning the write-ahead log into rows. A follower with a newer version can apply such a log, as can a search index or a data warehouse (*change data capture*).
 
 <span id="leader-failure-failover"></span>
 
@@ -200,7 +200,7 @@ In the figure the leader stops after it has accepted message 9, *She's home!*, a
 
 <Survivor id="survivor" />
 
-Promoting the follower that is furthest ahead loses the least: one message with *near*, three with *far*.<Side>If the old leader comes back, it still has its own entry 9 and may still accept writes. It has to be [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Fencing tokens|kept out]] and cut back to 8 before it can follow.</Side>
+Promoting the follower that is furthest ahead loses the least: one message with *near*, three with *far*.<Side>If the old leader comes back, it still has its own entry 9 and may still accept writes. It has to be [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election#Fencing tokens|kept out]] and cut back to 8, which `pg_rewind` does in PostgreSQL, before it can follow.</Side>
 
 The client still holds position 9. <Try on="survivor" do="near 0">While the new log ends at 8</Try>, its followers make the client wait. <Try on="survivor" do="near 1">After one new message</Try> the new log also has 9 entries, and the same position is accepted for a thread that lacks *She's home!*. On PostgreSQL, `session.py` returned the thread without an error:
 

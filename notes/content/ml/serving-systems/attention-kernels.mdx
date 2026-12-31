@@ -70,7 +70,7 @@ Suppose two GPUs each compute this average over half of the keys. Combining the 
 
 <Listing id="code" file="attention-kernels/merge.py" name="merge.py, tested on the recorded row below" />
 
-The total is stored as a logarithm because $e^{s}$ overflows a 32-bit float for a score above 88.7, and the 16-bit format FP16 above 11.1. For the same reason, <Try on="code" do="4-5">`part` subtracts the largest score</Try> before it exponentiates. The output doesn't change, since numerator and denominator shrink by the same factor. <Try on="code" do="8">Line 8</Try> adds the largest score back to the logarithm of the total.
+The total is stored as a logarithm because $e^{s}$ overflows a 32-bit float for a score above 88.7, and the 16-bit format FP16 above 11.1, the natural logarithms of [[math/floating-point#Formats|the largest numbers they can hold]]. For the same reason, <Try on="code" do="4-5">`part` subtracts the largest score</Try> before it exponentiates. The output doesn't change, since numerator and denominator shrink by the same factor. <Try on="code" do="8">Line 8</Try> adds the largest score back to the logarithm of the total. In `merge`, `np.logaddexp(a, b)` is $\log(e^a + e^b)$, computed without overflow.
 
 <span id="cut-anywhere"></span>
 
@@ -78,7 +78,7 @@ The total is stored as a logarithm because $e^{s}$ overflows a 32-bit float for 
 
 A piece's output times its total is the sum $\sum e^{s_j} v_j$ over that piece. Merging adds these sums and adds the totals, so neither the order nor the choice of pieces affects the result.
 
-The figure shows one query of the T5 model scoring 256 keys, with an output of 64 numbers. For four equal pieces, the merged output is exact to 14 digits or more, and the plain mean of the four outputs is off by 141%. The merged output is just as close when <Try on="cuts" do="dealt">every fourth key goes to the same piece</Try>.
+The figure shows one query of Google's language model T5 scoring 256 keys, with an output of 64 numbers. For four equal pieces, the merged output is exact to 14 digits or more, and the plain mean of the four outputs is off by 141%. The merged output is just as close when <Try on="cuts" do="dealt">every fourth key goes to the same piece</Try>.
 
 <AttnCuts id="cuts" />
 
@@ -179,11 +179,11 @@ Over 8 GPUs the ratio falls to 30, because every head needs all 576 numbers and 
 <details>
 <summary>Exponentials in FlashAttention-3 and 4</summary>
 
-In training and in reading prompts, many queries use each key, so arithmetic limits the speed. Besides the matrix products, every score needs an exponential. For heads of 128 numbers, one query and one key take 512 operations of matrix product and one exponential. An H100 does 989 trillion of those operations per second and only 3.9 trillion exponentials, so one exponential takes half as long as the 512 operations.
+In training and in reading prompts, many queries use each key, so arithmetic limits the speed. Besides the matrix products, every score needs an exponential. For heads of 128 numbers, one query and one key take 512 operations of matrix product and one exponential. An H100 does 989 trillion of those operations per second and only 3.9 trillion exponentials, [[ml/gpu-programming/gpu-basics#Arithmetic throughput|16 per SM in each clock cycle]], so one exponential takes half as long as the 512 operations.
 
 Running the two in turn limits a kernel to two thirds of the H100's peak. <span class="whole">[FlashAttention-3](https://arxiv.org/abs/2407.08608)</span> overlaps them: while one group of threads computes its exponentials, the matrix products of another are computed. It reaches 740 TFLOP/s, 75% of peak.
 
-The next GPU, the B200, doubled the matrix units but not the exponential ones, so one exponential takes as long as the 512 operations. [FlashAttention-4](https://arxiv.org/abs/2603.05451) therefore computes 10 to 25% of the exponentials as polynomials on the ordinary arithmetic units, and reaches 1,613 TFLOP/s, 71% of peak. The later B300 has twice the exponential units, which restores the H100's ratio.
+The next GPU, the B200, doubled the matrix units but not the exponential ones, so one exponential takes as long as the 512 operations. [FlashAttention-4](https://arxiv.org/abs/2603.05451) therefore computes 10 to 25% of the exponentials as polynomials on the ordinary arithmetic units, and reaches 1,613 TFLOP/s, 71% of peak.<Side>Write $e^x$ as $2^{n+f}$, with $n$ an integer and $f$ between 0 and 1. A float stores a power of two in its exponent bits, so $n$ is added there. Only $2^f$ needs a polynomial. One of degree 3 gives the hardware's BF16 result, or a neighbouring number, for 99% of inputs.</Side> The later B300 has twice the exponential units, which restores the H100's ratio.
 
 </details>
 
@@ -200,21 +200,21 @@ Attention was computed for 1,152 recorded rows of 512 keys: in one go, in tiles 
 
 The number of pieces has almost no effect on the error.
 
-For the row in the figure, in 16 random pieces with outputs rounded to BF16, the median error was 0.0015. With the logarithms of the totals in BF16 too, it was 0.014. Between 16 and 32, BF16 only has steps of 0.125, and half a step changes a piece's weight by 6%.
+For the row in the figure, in 16 random pieces with outputs rounded to BF16, the median error was 0.0015. With the logarithms of the totals in BF16 too, it was 0.014. Between 16 and 32, BF16, with 7 fraction bits, only has steps of 0.125, and half a step changes a piece's weight by 6%.
 
 </details>
 
 <details>
 <summary>When vLLM divides the keys</summary>
 
-vLLM 0.6.0 cuts every row into pieces of 512 keys and merges them, [with two exceptions](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/attention/ops/paged_attn.py#L126). It doesn't if every request fits in one piece, or if there are more than 512 rows (requests times heads), which are enough parallel work by themselves. If a request has more than 8,192 tokens, the rows are always cut, because the one-pass kernel would run short of shared memory.
+vLLM 0.6.0 cuts every row into pieces of 512 keys and merges them, [with two exceptions](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/attention/ops/paged_attn.py#L126). It doesn't if every request fits in one piece, or if there are more than 512 rows (requests times heads), which are enough parallel work by themselves. If a request has more than 8,192 tokens, the rows are always cut, because the one-pass kernel would run short of shared memory, CUDA's name for an SM's own memory.
 
 </details>
 
 <details>
 <summary>How the T5 rows were recorded</summary>
 
-The model is the released [T5 v1.1 base, LM-adapted](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md), with 12 decoder layers of 12 heads. It read eight Go blog posts in December 2026, 64 tokens in the encoder and 512 in the decoder, and all 589,824 rows of decoder self-attention were recorded. The figure shows layer 12, head 7, at position 256.
+The model is the released [T5 v1.1 base, LM-adapted](https://github.com/google-research/text-to-text-transfer-transformer/blob/main/released_checkpoints.md), with 12 decoder layers of 12 heads. *LM-adapted* means that T5, which was trained to fill gaps in text, got another 100,000 training steps as a language model. It read eight Go blog posts in December 2026, 64 tokens in the encoder and 512 in the decoder, and all 589,824 rows of decoder self-attention were recorded. The figure shows layer 12, head 7, at position 256.
 
 In 15% of the rows some score is above 11.1, where an FP16 exponential would overflow without the subtraction.
 

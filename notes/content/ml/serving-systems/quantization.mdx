@@ -67,7 +67,7 @@ The layer multiplies each row by its weights. The red bars give the relative err
 
 ## Outliers and the step size
 
-INT8 here uses the integers from −127 to 127, so the largest number fixes the step:
+INT8 here uses the integers from −127 to 127 and leaves out −128, which keeps the range symmetric. The largest number then fixes the step:
 
 $$
 \text{step} = \frac{\text{largest}}{127}, \qquad |\text{error}| \le \frac{\text{step}}{2}
@@ -91,7 +91,7 @@ $$
 \sum_j x_j w_j \approx s_x s_w \sum_j q_j p_j
 $$
 
-The chip only sums products of small integers. Splitting the channels into blocks splits this sum, which newer chips support: the [MX formats](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) share a scale among 32 numbers, and Nvidia's [NVFP4](https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference/) among 16. With <Try on="grid" do="1 32">blocks of 32</Try>, every token's error is below 5%.
+The chip only sums products of small integers. Splitting the channels into blocks splits this sum, which newer chips support: the [MX (microscaling) formats](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) share a scale among 32 numbers, and Nvidia's [NVFP4](https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference/) among 16. With <Try on="grid" do="1 32">blocks of 32</Try>, every token's error is below 5%.
 
 The fewest INT8 scales in the figure that keep every token below 10% are 512, each for <Try on="grid" do="24 4">all 24 tokens and four channels</Try>. Tokens can share scales because the outliers stay in one channel: over 2,064 tokens of text, every number above 500 in this layer was in channel 888.
 
@@ -105,7 +105,7 @@ With 7,784 as the largest number, INT8 and FP8 E4M3, which has a 4-bit exponent,
 
 <CodeReach />
 
-FP8 represents numbers down to 0.03. With <Try on="grid" do="24 2048 fp8">one scale for all inputs</Try>, the 22 tokens' error is 3%, and no outlier has to be identified first.
+FP8 represents numbers down to 0.03.<Side>E4M3's sizes run from $2^{-9}$ to $1.75 \times 2^8 = 448$. When 448 stands for 7,784, the smallest stands for 0.034. [[math/floating-point#Formats|Floating-point formats]] compares E4M3 with FP16 and BF16.</Side> With <Try on="grid" do="24 2048 fp8">one scale for all inputs</Try>, the 22 tokens' error is 3%, and no outlier has to be identified first.
 
 Without outliers in the block, FP8 is less precise than INT8. In blocks of 16, the 22 tokens' error is <Try on="grid" do="1 16 int8">0.8% with INT8</Try> and <Try on="grid" do="1 16 fp8">1.7% with FP8</Try>.
 
@@ -115,11 +115,11 @@ Without outliers in the block, FP8 is less precise than INT8. In blocks of 16, t
 
 These methods keep one scale per token.
 
-**Separate 16-bit path.** [LLM.int8()](https://arxiv.org/abs/2208.07339) computes every channel that holds a number above 6 in 16 bits, and the rest in INT8. The 16-bit path is slower, and took 5.7% of the channels over a run on T5 base.
+**Separate 16-bit path.** [LLM.int8()](https://arxiv.org/abs/2208.07339) computes every channel that holds a number above 6 in 16 bits, and the rest in INT8. The authors found by experiment that a threshold of 6 is low enough to stop perplexity from getting worse. The 16-bit path is slower, and took 5.7% of the channels over a run on T5 base.
 
 **Rescaling.** Dividing a channel's inputs by some $s_j$ and multiplying its weights by it leaves the product unchanged. [SmoothQuant](https://arxiv.org/abs/2211.10438) computes each $s_j$ from the channel's largest weight and its largest input on sample text, a step called *calibration*.
 
-**Rotation.** Multiplying the inputs by a rotation and the weights by its inverse also preserves the product, and spreads the comma's 7,784 over 2,048 numbers, none above 178. [QuaRot](https://arxiv.org/abs/2404.00456) does this throughout Llama-2 to store weights, inputs and KV cache in 4 bits.
+**Rotation.** Multiplying the inputs by a rotation and the weights by its inverse also preserves the product, and spreads the comma's 7,784 over 2,048 numbers, none above 178.<Side>Here, as in QuaRot, the rotation is a *Hadamard matrix* with random signs, whose entries are all $\pm 1/\sqrt{n}$. A single large input adds the same size to every output, here $7{,}784/\sqrt{2048} = 172$.</Side> [QuaRot](https://arxiv.org/abs/2404.00456) does this throughout Llama-2 to store weights, inputs and KV cache in 4 bits.
 
 The table, unlike the figure, has 8-bit weights too. Its last column is the rise in T5 base's *perplexity*. At its full-precision value of 24.4, the model is as uncertain about the next token as if it chose among 24.4 equally likely ones.
 
@@ -134,13 +134,13 @@ The table, unlike the figure, has 8-bit weights too. Its last column is the rise
 
 Rotation reduces the comma's error to 7% with exact weights. With rounded ones it has little effect on the comma, because the 7,784 multiplies their error either way.
 
-The model tolerates large errors in a few tokens, as the second row shows. The 38% rise comes from the figure's kind of layer, 24 of the 216 matrices: with their inputs left unrounded, it is 0.56%. Each of these inputs is the product of two others. They reach 14,273 on the calibration text, and no other matrix has one above 29.
+The model tolerates large errors in a few tokens, as the second row shows. The 38% rise comes from the figure's kind of layer, 24 of the 216 matrices: with their inputs left unrounded, it is 0.56%. Each of these inputs is the product of two others, because T5 v1.1 has a [[ml/serving-systems/transformers#Feed-forward weights|gated feed-forward block]]. They reach 14,273 on the calibration text, and no other matrix has one above 29.
 
 <span id="weights-four-bits-and-how-many-scales"></span>
 
 ## Weight-only quantization
 
-Weights have no such outliers, and servers often store them in four bits while the inputs stay in 16. Each block here adds a 16-bit scale and a few bits for an offset, the zero point.
+Weights have no such outliers, and servers often store them in four bits while the inputs stay in 16. Each block here adds a 16-bit scale and a few bits for an offset, the zero point. It is the integer that stands for 0, and lets a block with values from −1 to 3 use all 16 codes.
 
 | T5 base, weights only | Scale shared by | Bits a weight, scales included | Perplexity |
 | --- | --- | ---: | ---: |
@@ -156,7 +156,7 @@ Model cards call these per-tensor, per-channel, and a group size of 128, 32 or 1
 
 A weight's error is multiplied by its input. With only the recorded layer's weights rounded, to INT4 in blocks of 128, the 22 tokens have an error of 11% and the comma 123%. Channel 888's weights are at most 0.022, in blocks with a step of at least 0.1. They round to zero, which removes the 7,784 from the sum.
 
-[AWQ](https://arxiv.org/abs/2306.00978) multiplies each channel's weights by a factor before rounding and divides its inputs by it. Channels with larger calibration inputs get larger factors. A factor of 64 on channel 888 alone reduces the comma's error to 12%. Over the whole model, AWQ reduces the perplexity rise from 2.1% to 1.45%.
+[AWQ](https://arxiv.org/abs/2306.00978) (activation-aware weight quantization) multiplies each channel's weights by a factor before rounding and divides its inputs by it. Channels with larger calibration inputs get larger factors. A factor of 64 on channel 888 alone reduces the comma's error to 12%. Over the whole model, AWQ reduces the perplexity rise from 2.1% to 1.45%.
 
 <span id="gptq"></span>
 <span id="rounding-that-isnt-to-the-nearest"></span>
@@ -173,7 +173,7 @@ The best rounding of a weight depends on how the inputs vary together. Suppose t
 
 A server reads every weight that a token passes through. In small batches, [these reads determine the time per token](/ml/serving-systems/performance-modeling), and a quarter of the bytes takes about a quarter of the time. The arithmetic can stay in 16 bits, with each weight converted just before use.
 
-On an A10, the INT4 kernel [Marlin](https://arxiv.org/abs/2408.11743) multiplies large matrices 3.9 times as fast as a 16-bit one, up to a batch of 16 to 32. At 128, arithmetic is the limit and the gain is 1.5 times. Rounding the inputs too allows 8-bit multiplication, which helps there.
+On NVIDIA's A10 GPU, the INT4 kernel [Marlin](https://arxiv.org/abs/2408.11743) multiplies large matrices 3.9 times as fast as a 16-bit one, up to a batch of 16 to 32. At 128, arithmetic is the limit and the gain is 1.5 times. Rounding the inputs too allows 8-bit multiplication, which helps there.
 
 Quantization can also make a model fit: DeepSeek-V3 takes 1.34 TB in 16 bits, and eight H200s hold 1.13 TB.
 
@@ -197,7 +197,7 @@ For small batches, or if the model doesn't fit, start with INT4 weights in block
 | [FP4 E2M1](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) | 1, 2, 1 | 6 | weights and inputs, in blocks |
 | INT4 | whole numbers | 7 | weights |
 
-T5's hidden state reaches 500,394 here, more than FP16 can hold. Flan-T5-XXL [produced meaningless text in 8 bits](https://github.com/huggingface/transformers/issues/20287) because its loader first converted it to FP16.
+T5's hidden state reaches 500,394 here, more than FP16 can hold. Flan-T5-XXL, a larger T5 trained to follow instructions, [produced meaningless text in 8 bits](https://github.com/huggingface/transformers/issues/20287) because its loader first converted it to FP16.
 
 </details>
 
@@ -230,7 +230,7 @@ The scales of INT8 and of the first INT4 have no zero point, and the others do. 
 | LLM.int8(), threshold 6 | | +0.00% |
 | FP8 E4M3, weights too | +0.21% | |
 
-A scale per matrix is set anew for each batch of 16 windows, by the largest number of 2,064 tokens in the encoder. SmoothQuant's $s_j$ is the largest input of channel $j$ to the power $\alpha$, divided by its largest weight to the power $1 - \alpha$. The tables above have $\alpha$ = 0.5, the paper's choice for OPT.
+A scale per matrix is set anew for each batch of 16 windows, by the largest number of 2,064 tokens in the encoder. SmoothQuant's $s_j$ is the largest input of channel $j$ to the power $\alpha$, divided by its largest weight to the power $1 - \alpha$. The tables above have $\alpha$ = 0.5, the paper's choice for Meta's OPT language models.
 
 </details>
 

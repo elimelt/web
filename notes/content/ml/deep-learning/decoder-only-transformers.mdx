@@ -82,9 +82,9 @@ A character enters as its row in a learned embedding table, here a vector of 64 
 
 <Listing id="attention" file="decoder-only-transformers-experiments/attention.py" lines="5-17" name="attention.py, tested against the trained model" />
 
-<Try on="attention" do="14">Every query is multiplied with every key</Try>, which gives a square table of scores.<Side>[[ml/serving-systems/attention-kernels|Fast attention kernels]] never hold the whole table at once.</Side> The softmax turns each row into weights that add up to one, and each position receives the weighted average of the values.
+<Try on="attention" do="14">Every query is multiplied with every key</Try>, which gives a square table of scores.<Side>[[ml/serving-systems/attention-kernels|Fast attention kernels]] never hold the whole table at once.</Side> The softmax turns each row into weights that add up to one, and each position receives the weighted average of the values. Subtracting a row's largest score first cancels in the division, and keeps `exp` from [[ml/serving-systems/attention-kernels#Merging partial attention outputs|overflowing]].
 
-<Try on="attention" do="15-16">The mask</Try> sets the scores of all later positions to minus infinity before the softmax, which makes their weights zero.
+<Try on="attention" do="15-16">The mask</Try> sets the scores of all later positions (`triu(…, 1)`, the part above the diagonal) to minus infinity before the softmax, which makes their weights zero.
 
 The scores are divided by the square root of $d_k$, the length of a key. A score is a sum of $d_k$ products, with variance $d_k$ if all the numbers are independent with mean 0 and variance 1. GPT-2's keys have 64 numbers, which would give a standard deviation of 8. The softmax would then put nearly all weight on one position and have [almost no gradient](https://arxiv.org/abs/1706.03762). The division restores a variance of 1.
 
@@ -119,7 +119,7 @@ In the Shakespeare model, the cache is usable only until the window is full. A 6
 
 ## MLP, residual connections and layer norm
 
-Attention is followed by a small network, the MLP (multilayer perceptron), that processes each position separately. It widens the vector to four times its length, applies a smooth nonlinearity (GELU) and narrows it again. The two parts together form a *block*.
+Attention is followed by a small network, the MLP (multilayer perceptron), that processes each position separately. It widens the vector to four times its length, applies a smooth nonlinearity (GELU) and narrows it again.<Side>$\text{GELU}(x) = x\,\Phi(x)$, where $\Phi(x)$ is the probability that a standard normal variable is below $x$. It is close to $x$ for large $x$ and to 0 for very negative $x$. [GPT-2's code](https://github.com/openai/gpt-2/blob/master/src/model.py) approximates $\Phi$ with a tanh, hence `GELU("tanh")` in the PyTorch code below. The result is off by less than 0.0005.</Side> The two parts together form a *block*.
 
 <Listing id="block" file="decoder-only-transformers-experiments/block.py" lines="38-41" name="block.py" />
 
@@ -143,7 +143,7 @@ A table of position vectors has a fixed length. Llama and related models instead
 
 ## Parameter count of GPT-2 small
 
-The smallest of the four GPT-2 models has twelve of these blocks, with twelve heads and vectors of 768 numbers. It reads [tokens](/ml/nlp/reading/tokenization) in place of characters.
+The smallest of the four GPT-2 models has twelve of these blocks, with twelve heads and vectors of 768 numbers. It reads [tokens](/ml/nlp/reading/tokenization#byte-pair-encoding) in place of characters. There are 50,257: 256 single bytes, 50,000 pieces merged from them, and a mark for the end of a text.
 
 | Part | Weights | Million |
 | --- | --- | --- |
@@ -161,7 +161,7 @@ To generate one more token with a cache, the model uses nearly every weight once
 <details>
 <summary>The whole block in PyTorch</summary>
 
-With the weights of the model with the mask, it returns the same numbers as the NumPy code.
+With the weights of the model with the mask, it returns the same numbers as the NumPy code. `rearrange`, from [einops](https://einops.rocks/), splits, reorders and joins the axes that its string names: `b` is the batch, `t` the position, `n` the choice of query, key or value, `h` the head and `d` the length of a key.
 
 <Listing id="torch" file="decoder-only-transformers-experiments/block.py" lines="2-41" name="block.py" />
 
@@ -172,7 +172,7 @@ With the weights of the model with the mask, it returns the same numbers as the 
 
 **Text.** [Tiny Shakespeare](https://github.com/karpathy/char-rnn), 1.1 million characters of 65 kinds. The last tenth is held out. The curves show the loss on the rest, where the model with the mask ends at 1.53. All other losses are on the held-out part.
 
-**Models.** Two blocks, width 64, four heads, 64 positions. The design is GPT-2's, including the way the starting weights are drawn. 3,000 Adam steps on 32 random windows of 64 characters each, at a rate that rises to 0.002 in the first 100 steps and then falls to zero. Two more seeds without a mask end at the same loss (0.036 and 0.037). The models without position vectors have 104,256 weights.
+**Models.** Two blocks, width 64, four heads, 64 positions. The design is GPT-2's. So are the starting weights: normal with standard deviation 0.02, and 0.01 for the position vectors. Each part's last matrix has 0.02 divided by the square root of the number of parts, here 4, because the residual sum adds up that many outputs. 3,000 Adam steps on 32 random windows of 64 characters each, at a rate that rises to 0.002 in the first 100 steps and then falls to zero. Two more seeds without a mask end at the same loss (0.036 and 0.037). The models without position vectors have 104,256 weights.
 
 **Scoring.** The held-out text is cut into 1,742 windows of 64 characters, and every prediction counts.
 
