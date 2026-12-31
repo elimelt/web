@@ -16,9 +16,6 @@ sources:
   - title: "OpenSSH portable 10.7p2, monitor.c"
     url: https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c
     type: source
-  - title: "OpenSSH portable, commit 84e0e2eb (14 December 2026), verify the exchange hash in the monitor before signing it"
-    url: https://github.com/openssh/openssh-portable/commit/84e0e2eb19df2cf5659ec1a7a9fafa9c77c39f3f
-    type: source
   - title: "OpenSSH release notes"
     url: https://www.openssh.org/releasenotes.html
     type: documentation
@@ -72,42 +69,42 @@ A **trust boundary** separates two parts of a system when they have different ri
 
 ## Processes and privileges in sshd
 
-OpenSSH's server has to read bytes from any host that can connect, and it also has to read password hashes, sign with the host's private keys and start sessions as any user. *Privilege separation* puts these jobs in different processes. The [project's own description](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/README.privsep) draws them as they stand before a user has authenticated:
+OpenSSH's server has to read bytes from any host that can connect, and it also has to read password hashes, sign with the host's private keys and start sessions as any user. [*Privilege separation*](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/README.privsep) puts these jobs in different processes. In OpenSSH 10.7, `sshd` starts one `sshd-session` for each connection, which starts `sshd-auth`:
 
-<Listing file="trust-boundaries-code/privsep.txt" name="README.privsep, OpenSSH 10.7p2" />
+| Process and its user | Receives | An attacker in it reaches |
+| --- | --- | --- |
+| `sshd`, the listener; root | new connections, whose data it doesn't read | the whole machine |
+| `sshd-session`, the *monitor*; root | requests from `sshd-auth` over a socket pair | the whole machine, including the host's private keys and the password hashes |
+| `sshd-auth`; the unprivileged user `sshd` by default | every byte that an unauthenticated client sends | this connection's traffic, including a password that the client sends, and the monitor's requests |
+| `sshd-session` after login; the user who logged in | every byte that the authenticated client sends | everything that the user may do |
 
-| Process | Runs as | Holds | Receives |
-| --- | --- | --- | --- |
-| `sshd` | root | the listening socket and the configuration | new connections, whose data it doesn't read, and its children's exit statuses |
-| `sshd-session`, the *monitor* | root | the host's private keys, access to password hashes and `authorized_keys` files | requests from `sshd-auth` over a socket pair |
-| `sshd-auth` | an unprivileged user, usually `sshd`, with `/var/empty` as its root directory | the client's network socket and the host's public keys | every byte that an unauthenticated client sends |
-| `sshd-session`, after login | the user who logged in | the session's encryption keys | every byte that the authenticated client sends |
+`sshd-auth` ends at login, and the last process takes over the connection. The monitor stays in place.
 
-`sshd-auth` ends at login, and the last process takes over the connection. The monitor stays in place for both.
+The first trust boundary lies between the network and `sshd-auth`. The second lies between `sshd-auth` and the monitor. Both of its sides are OpenSSH's own code on one machine, but `sshd-auth` parses hostile input and may have been compromised through it. Its root directory is an empty one, `/var/empty` by default. On Linux, [[systems/security/seccomp|a seccomp filter]] also makes `open` fail in `sshd-auth` and kills the process if it makes a system call that the filter doesn't list, such as `execve` or `connect`.
 
-The first trust boundary lies between the network and `sshd-auth`, where the other side is any client. The second lies between `sshd-auth` and the monitor. Both of its sides are OpenSSH's own code on one machine, but the first side parses hostile input and may have been compromised through it. On Linux, [[systems/security/seccomp|a seccomp filter]] also makes `open` fail in `sshd-auth` and kills the process if it makes a system call that the filter doesn't list, such as `execve` or `connect`.
+The design's authors [examined earlier flaws](https://www.usenix.org/legacy/event/sec03/tech/full_papers/provos_et_al/provos_et_al_html/index.html) in OpenSSH and its libraries in 2003. Several, including a double free in zlib, could be reached without logging in and gave root access. With privilege separation, these yield control of the unprivileged process only. A flaw in a system call that the seccomp filter permits would still bypass the second boundary, because the processes share one kernel.
 
-The design's authors [went through earlier flaws](https://www.usenix.org/legacy/event/sec03/tech/full_papers/provos_et_al/provos_et_al_html/index.html) in OpenSSH and its libraries in 2003. Several could have given an unauthenticated client root access, including a double free in zlib. With privilege separation, the same flaws yield control of the unprivileged process only.
+Asking what each process yields when it is compromised is an instance of *assume breach*, the premise of [zero trust models](https://nvlpubs.nist.gov/nistpubs/specialpublications/NIST.SP.800-207.pdf). `sshd-auth` is an example of **least privilege**, a principle that [Saltzer and Schroeder](https://www.cs.virginia.edu/~evans/cs551/saltzer/) described in 1975: every program and user should operate with the least set of privileges necessary for the job. The privileged part can also be made smaller. OpenSSH 10.3 moved the exchange of version strings, about 200 lines that parse client input, from the monitor [to `sshd-auth`](https://github.com/openssh/openssh-portable/blob/V_10_3_P1/sshd-auth.c#L814).
 
 ## Requests accepted by the monitor
 
-The monitor holds a table of the requests that it answers. This is [part of the table](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L185-L218) for the time before login:
+The monitor holds a table of the requests that it answers. It applies another of Saltzer and Schroeder's principles, [complete mediation](/systems/security/overview): "Every access to every object must be checked for authority." This is [part of the table](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L185-L218) for the time before login:
 
 <Listing id="table" file="trust-boundaries-code/monitor-table.c" name="monitor.c, OpenSSH 10.7p2" />
 
 Each row gives a request type, its flags and the function that answers it. `MON_ONCE` disables a request after one use. `MON_ISAUTH` marks a request that belongs to authentication, and `MON_AUTHDECIDE` one whose result can decide it. `MON_AUTH` is both flags together. <Try on="table" do="11">`KEYALLOWED`</Try>, which asks whether a public key is listed for the user, can therefore never complete a login, while <Try on="table" do="12">`KEYVERIFY`</Try>, which checks the signature, can. A further flag, `MON_PERMIT`, marks a request as enabled, and none of these rows has it at the start.
 
-[The function that reads a request](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L585-L609) searches the table for its type. If the type is missing or disabled, the monitor logs a message and exits, which also ends the connection.
+[The function that reads a request](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L585-L609) searches the table for its type. If the type is missing or disabled, the monitor logs a message and exits, which ends the connection.
 
-The monitor enables only four types at the start, among them `SIGN`, which asks for a signature with the host key. Answering `SIGN` enables `PWNAM`, which looks up the user name, and answering `PWNAM` enables `AUTHSERV`. `PWNAM` is allowed once, so a compromised `sshd-auth` can't look up a second user on the same connection.
+The monitor enables only four types at the start, among them `SIGN`, which asks for a signature with the host key. Answering `SIGN` enables `PWNAM`, which looks up the user name, and answering `PWNAM` enables `AUTHSERV`, which names the requested service. That request in turn enables the rows with an authentication flag. `PWNAM` is allowed once, so a compromised `sshd-auth` can't look up a second user on the same connection.
 
 The answers are limited too. The reply to `PWNAM` contains the account's user ID, home directory and shell, with `"*"` in place of the password hash. To check a password, `sshd-auth` sends it to the monitor and receives yes or no.
 
 ## Recomputing a value supplied by the other side
 
-An SSH client that logs in with a key signs [the session ID, the user name](https://www.rfc-editor.org/rfc/rfc4252.txt) and the rest of its request. The session ID is the *exchange hash* of the connection's [first key exchange](https://datatracker.ietf.org/doc/html/rfc4253), so the signature is valid on that connection only.
+An SSH client that logs in with a key signs [the session ID and its request](https://www.rfc-editor.org/rfc/rfc4252.txt). The session ID is the *exchange hash* of the connection's [first key exchange](https://datatracker.ietf.org/doc/html/rfc4253), so the signature is valid on that connection only.
 
-The server signs the same hash with its host key. `sshd-auth` computes the hash and passes it to the monitor for signing, and the monitor keeps it as the session ID. Up to OpenSSH 10.6 the monitor checked only that its length was that of a supported hash. A [comment in the source](https://github.com/openssh/openssh-portable/blob/V_10_6_P2/monitor.c#L745-L747) recorded the gap: "XXX perform similar check for KEX signature requests too? it's not trivial". `XXX` is a programmers' mark for an open problem, and `KEX` stands for key exchange. A compromised `sshd-auth` could thus have chosen the session ID, for example to [replay a user's signature](https://github.com/openssh/openssh-portable/commit/84e0e2eb19df2cf5659ec1a7a9fafa9c77c39f3f) made for another server.
+The server signs the same hash with its host key. `sshd-auth` computes the hash and passes it to the monitor for signing, and the monitor keeps the first one as the session ID. Up to OpenSSH 10.6 the monitor checked only that its length was that of a supported hash. A [comment in the source](https://github.com/openssh/openssh-portable/blob/V_10_6_P2/monitor.c#L745-L747) recorded the gap: "XXX perform similar check for KEX signature requests too? it's not trivial, since what is signed is the hash, rather than the full kex structure..." (`XXX` marks an open problem, and `KEX` stands for key exchange.) A compromised `sshd-auth` could thus have chosen the session ID, for example one for which it held a signature that the user had made for another server.
 
 Since OpenSSH 10.7, [released on December 28, 2026](https://www.openssh.org/releasenotes.html), `sshd-auth` has to send the input of the hash as well, and [the monitor recomputes it](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L840-L865):
 
@@ -123,51 +120,36 @@ The number of password attempts is limited in the client, in `sshd-auth` and in 
 
 - `ssh` stops prompting after `NumberOfPasswordPrompts`, [3 by default](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/ssh_config.5#L1559-L1562). This setting protects nothing on the server, since an attacker can change it or use another client.
 - `sshd-auth` closes the connection after `MaxAuthTries` failures, [6 by default](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd_config.5#L1443-L1448).
-- The monitor [counts failures again](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L393-L397) and ends the connection above the same limit, in case `sshd-auth` has been compromised and has stopped counting.
+- The monitor [counts failures again](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L393-L397) and ends the connection above the same limit. This count holds if `sshd-auth` has been compromised.
 
-A server that relies on the client to enforce a rule that protects the server has the weakness [CWE-602](https://cwe.mitre.org/data/definitions/602.html). An HTML `min` attribute or a script that rejects a bad quantity is an example, because a client that sends the request directly never runs it. The rule has to be repeated on the server. The copy in the page remains useful for honest input errors.
+A server that relies on the client to enforce a rule that protects the server has the weakness [CWE-602](https://cwe.mitre.org/data/definitions/602.html). An HTML `min` attribute or a script that rejects a bad quantity is an example, because a client that sends the request directly never runs it. The rule has to be repeated on the server, and the copy in the page then catches only honest input errors.
 
 ## Webhook signatures
 
-A *webhook* is an HTTP request that one company's server sends to another's when something happens. A payment provider uses one to report that an order has been paid. The receiving address is open to the internet, so anyone can send a request that looks like the provider's. Without a check, [Stripe's documentation](https://docs.stripe.com/webhooks) warns, an attacker could send fake events that trigger actions such as fulfilling an order.
+A *webhook* is an HTTP request that one company's server sends to another's when something happens, such as a payment provider's report that an order has been paid. The receiving address is open to the internet, so anyone can send a request that looks like the provider's.
 
-Stripe therefore puts a time and a signature in a header of each request. Its [Python library](https://github.com/stripe/stripe-python/blob/v17.2.0/stripe/_webhook.py#L200-L216) checks them as follows:
+[Stripe](https://docs.stripe.com/webhooks) therefore puts a time and a signature in a header of each request. Its [Python library](https://github.com/stripe/stripe-python/blob/v17.2.0/stripe/_webhook.py#L200-L216) checks them as follows:
 
 <Listing id="hook" file="trust-boundaries-code/stripe-webhook.py" name="verify_header() in stripe/_webhook.py, 17.2.0" />
 
-`payload` is the request's raw body. `_compute_signature` is HMAC-SHA-256 with a secret that Stripe and the shop share, and `secure_compare` takes the same time wherever the first difference lies. There can be several signatures, because two secrets are valid while one replaces the other. The signature covers the time as well as the body, so a recorded request can't be given a new time.
+`payload` is the request's raw body. `_compute_signature` is HMAC-SHA-256 with a secret that Stripe and the shop share, and `secure_compare` takes the same time wherever the first difference lies. There can be several signatures, because two secrets are valid while one replaces the other.
 
-`tolerance` limits *replay*, in which a recorded valid request is sent again. `Webhook.construct_event` passes 300 seconds. `WebhookSignature.verify_header`, called directly, has the default `None`, and <Try on="hook" do="10">the condition</Try> then skips the time check.
+`tolerance` limits *replay*, in which a recorded valid request is sent again. The signature covers the time, so a recorded request can't be given a new one. `Webhook.construct_event` passes 300 seconds. `WebhookSignature.verify_header`, called directly, has the default `None`, and <Try on="hook" do="10">the condition</Try> then skips the time check. A tolerance of 0 also skips it.
 
-A valid signature shows that the sender holds the secret and that the body wasn't changed. The shop still has to check:
+A valid signature shows that the sender holds the secret. The shop still has to check:
 
 - **Whether the payment settles this order.** The shop compares the amount, the currency and the receiving merchant with the order. A 2011 [study of web shops](https://legacy.cs.indiana.edu/ftp/techreports/TR690.pdf) describes open-source shop software that closed orders from one provider without comparing the amount, and orders from another without checking which merchant had received the money.
-- **Whether the event is new.** Stripe may deliver an event more than once, and a replay within the tolerance passes. Its documentation suggests logging the IDs of processed events and skipping those already logged.
-- **Whether the secret has leaked.** Anyone who holds it can produce valid signatures. The shop can compare its paid orders with the provider's own list of payments. It can also request each payment's status over a connection that it opens itself.
+- **Whether the event is new.** Stripe may deliver an event more than once, and a replay within the tolerance passes. The shop records the IDs of processed events and skips those.
+- **Whether the secret has leaked.** Anyone who holds it can produce valid signatures. The shop can request each payment's status over a connection that it opens itself, or compare its paid orders with the provider's list of payments.
 
 ## Checks that accept a stolen credential
 
-If an attacker copies a user's private SSH key, the monitor verifies a correct signature and accepts the login. Restrictions on the credential still apply:
+If an attacker copies a user's private SSH key, the monitor verifies a correct signature and accepts the login. OpenSSH can restrict the credential itself:
 
 - The private half of a key made on a FIDO security key stays in that device, and `sshd` by default accepts its signature only if someone [touched the device](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd_config.5#L1872-L1887).
 - In `authorized_keys`, `from="..."` limits the addresses that a key works from. The entry `restrict,command="dump /home"`, an example from [the manual](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd.8#L724), allows a backup key to run that one command, without a terminal or forwarding.
-- An application can limit how many records one login may read per hour, with an alert at the limit.
 
-Backups of LastPass, a password manager, were copied with valid credentials in 2022, according to the UK Information Commissioner's Office ([penalty notice](https://ico.org.uk/media2/xfbl1uaa/lastpass-uk-ltd-penalty-notice.pdf), November 20, 2025). An attacker compromised the personal computer of one of four engineers whose password vaults held a key to the backups. From it they took the two credentials that the vault required: the engineer's master password and the cookie that marks a device as already verified. [[systems/security/red-and-blue/lateral-movement|Lateral movement]] covers how to restrict what one laptop's credentials reach.
-
-## Effect of compromising each part
-
-*Assume breach* means planning as if some part has already been compromised, as [zero trust models](https://nvlpubs.nist.gov/nistpubs/specialpublications/NIST.SP.800-207.pdf) do. For `sshd`, the question is what an attacker obtains by running code in each process:
-
-| Compromised process | Within reach | Out of reach |
-| --- | --- | --- |
-| `sshd-auth` | this connection's traffic, including a password that the client sends; the requests in the monitor's table | host private keys, password hashes, files, other connections |
-| `sshd-session` as the user | everything that the user may do | other users' files and root's, unless the user is root |
-| the monitor or `sshd` | the whole machine | log lines already sent to another machine |
-
-A flaw in a system call that the seccomp filter permits would bypass the second boundary, because all these processes share one kernel.
-
-The first row is an example of **least privilege**, a principle that [Saltzer and Schroeder](https://www.cs.virginia.edu/~evans/cs551/saltzer/) described in 1975: every program and user should operate with the least set of privileges necessary for the job. Another of their principles is [complete mediation](/systems/security/overview): "Every access to every object must be checked for authority." The monitor's table applies it to requests.
+In the 2022 breach of LastPass, a password manager, the attacker compromised an engineer's personal computer and took both credentials that a vault required: the master password and the cookie that marks a device as already verified. The vault held a key to customer backups, according to the UK Information Commissioner's Office ([penalty notice](https://ico.org.uk/media2/xfbl1uaa/lastpass-uk-ltd-penalty-notice.pdf), November 20, 2025). [[systems/security/red-and-blue/lateral-movement|Lateral movement]] covers how to restrict what one laptop's credentials reach.
 
 ## STRIDE applied to the monitor's requests
 
@@ -184,22 +166,16 @@ STRIDE, [written at Microsoft in 1999](https://shostack.org/blog/20-years-of-str
 
 ## Evidence of a crossed boundary
 
-A refusal by the inner check is stronger evidence than one by the outer check. Failed passwords are routine on an SSH port that is open to the internet. A monitor message such as `unpermitted request` or `exchange hash mismatch` means that `sshd-auth` sent something its own code doesn't send, so the cause is a bug or an intruder. The same holds when the seccomp filter kills `sshd-auth`.
+Failed passwords are routine on an SSH port that is open to the internet. A monitor message such as `unpermitted request` or `exchange hash mismatch` means that `sshd-auth` sent something its own code doesn't send, so the cause is a bug or an intruder. The same holds when the seccomp filter kills `sshd-auth`.
 
-The suffix `[preauth]` separates the two sources in [[systems/security/red-and-blue/log-analysis|the log]]. Lines with it [were relayed](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L531-L535) from the unprivileged process and could be false if it was compromised. `Accepted` and `Failed` lines come from the monitor and don't have it.
-
-## Responses to a finding
-
-- **Remove the exposed part**, such as a webhook address that still accepts messages from a former provider.
-- **Move the work** to a part with fewer rights. OpenSSH 10.3 [moved the exchange of version strings](https://github.com/openssh/openssh-portable/commit/bb781f02d4efd178e329a62a838962bee16e3e9b) from the monitor to `sshd-auth`, which removed about 200 lines from the code that runs as root.
-- **Add a second check on another part**, which remains if the first part is compromised, as with the monitor's own count of failures.
-- **Accept the risk in writing**, with an owner, a reason and a review date.
+In [[systems/security/red-and-blue/log-analysis|the log]], lines with the suffix `[preauth]` [were relayed](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L531-L535) from the unprivileged process and could be false if it was compromised. `Accepted` and `Failed` lines come from the monitor and don't have it.
 
 ## Threat modeling procedure
 
 1. Draw the parts of the system and an arrow for each request. Include systems run by other companies, the addresses they call, staff machines and backups.
 2. Write on each part who can get into it: any visitor, a supplier, one employee, everyone who can deploy a new version. An arrow between two parts with different answers crosses a trust boundary, including inside one machine or an internal network. Browsers and phone apps count as the visitor's.
 3. At the receiving end of each of these arrows, write what is checked and which credential the check asks for. An arrow with no check is a finding. So is a rule that only the client enforces, and a value that the receiver accepts without deriving or verifying it.
-4. Mark one part or one employee's laptop as compromised, and remove every check that runs there or asks for something stored there. List what an attacker could then reach. Assign the most severe item a response, an owner and a date.
+4. Mark one part or one employee's laptop as compromised, remove every check that runs there or asks for something stored there, and list what an attacker could then reach.
+5. For each finding, remove the exposed part, move the work to a part with fewer rights, or add a check on another part. A risk that is accepted is recorded with an owner, a reason and a review date.
 
 Keep the diagram with the code, and review it whenever a data flow is added.
