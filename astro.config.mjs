@@ -11,6 +11,8 @@ export default defineConfig({
   trailingSlash: 'always',
   server: { port: 3000 },
   vite: {
+    // The music page's audio thread is loaded as a module.
+    worker: { format: 'es' },
     define: {
       // Services, visitors, chat and click tracking talk to the
       // homelab API at api.elimelt.com. The site ships without them; build with
