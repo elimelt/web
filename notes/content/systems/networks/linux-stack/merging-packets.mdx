@@ -50,7 +50,7 @@ A packet may therefore be merged only if its headers can be derived from the fir
 
 Packets sent in one burst rarely differ in these fields. Even their TCP timestamps are usually equal, because Linux counts them in [whole milliseconds](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L900).
 
-[In the kernel](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_offload.c#L330-L354), each difference sets a bit in `flush`, and the packet is merged only if `flush` is still zero at the end (`a ^ b` is zero when the two are equal):
+[In the kernel](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_offload.c#L330-L354), each difference sets a bit in `flush`, and the packet is merged only if `flush` is still zero at the end (`a ^ b` is zero when the two are equal):<Side>`len` is unsigned, so `len - 1` becomes the largest possible number when `len` is 0. The one comparison with `mss` rejects both a packet that is too long and one without data.</Side>
 
 ```c
 /* Trimmed; comments added.
@@ -77,7 +77,7 @@ flush |= (ntohl(th2->seq) +
 Some packets are merged and then close the buffer:
 
 - A <Try on="gro" do="1 2 3 4h* 5 6 7 8 |">packet shorter than the first</Try>. The buffer is later split into equal pieces, of which only the last can be shorter.
-- A <Try on="gro" do="1 2 3 4p* 5 6 7 8 |">packet with the push flag</Try> or with FIN, because the split sets these flags only on the last piece.
+- A <Try on="gro" do="1 2 3 4p* 5 6 7 8 |">packet with the push flag</Try>, which Linux normally sets on the last packet of a `send`, or with FIN, because the split sets these flags only on the last piece.
 
 In a test, a machine forwarded 11,442 packets with random sizes, flags and headers. Each left unchanged except for the time to live and the checksum, which a router has to change.
 
@@ -103,17 +103,17 @@ A hash of the addresses and ports assigns each connection to one of eight lists,
 
 ## Buffers are passed up when a poll ends
 
-[The kernel empties the card in polls](/systems/networks/linux-stack/interrupts-and-polling) of up to 64 packets. When a poll ends, GRO passes up every open buffer.<Side>Where the kernel's timer runs at 1,000 Hz, though, a poll that stops at 64 packets leaves the newest buffers open for the next.</Side> If the poll ends <Try on="gro" do="1 2 3 4 | 5 6 7 8">in the middle of the eight packets</Try>, they form two buffers.
+[The kernel empties the card in polls](/systems/networks/linux-stack/interrupts-and-polling) of up to 64 packets. When a poll ends, GRO passes up every open buffer.<Side>Where the kernel's timer runs at 1,000 Hz, though, a poll that stops at 64 packets leaves the newest buffers, those opened within the current tick of 1 ms, open for the next.</Side> If the poll ends <Try on="gro" do="1 2 3 4 | 5 6 7 8">in the middle of the eight packets</Try>, they form two buffers.
 
 On a quiet link, each packet therefore goes up alone and without delay. Under load, more packets are waiting when a poll begins, and the buffers get larger.
 
-The size of a buffer is limited by the IPv4 header, whose length field has 16 bits. With 1,448 bytes of data in each, 45 packets fit.<Side>`gro_ipv4_max_size` can raise this limit.</Side> On a receiver, `tcpdump` reads packets after GRO, and can list packets of 65,000 bytes that were never on the wire.
+The size of a buffer is limited by the IPv4 header, whose length field has 16 bits. A packet of 1,500 bytes holds 1,448 bytes of data after 40 of headers and 12 of timestamps, so 45 packets fit.<Side>`gro_ipv4_max_size` can raise this limit.</Side> On a receiver, `tcpdump` reads packets after GRO, and can list packets of 65,000 bytes that were never on the wire.
 
 <span id="glued-not-copied"></span>
 
 ## Layout of a merged sk_buff
 
-Linux represents a packet by an `sk_buff`, a [small structure that points to the bytes](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L735) in memory. The bytes stay where the card wrote them until the program reads them.
+Linux represents a packet by an `sk_buff` (socket buffer), a [small structure that points to the bytes](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L735) in memory. The bytes stay where the card wrote them until the program reads them.
 
 <SkbParts id="skb" />
 
@@ -121,7 +121,7 @@ The pointer `data` marks where the current protocol layer starts to read. When t
 
 Merging moves no bytes either. GRO writes the address of the packet's payload into the next free entry of the array `frags`, and frees the packet's own `sk_buff`.
 
-The array has 17 entries. When it is full, <Try on="skb" do="19">packet 19</Try> keeps its `sk_buff`, which is linked behind the first and has an array of its own.<Side>Offsets and sizes are recorded ones, from a TAP device. Where a driver keeps payloads apart from headers, the first packet uses an entry too. A payload that isn't in shareable pages keeps its `sk_buff` from the start.</Side> The payload is copied only once, when `recv` writes it into the program's memory.
+The array has 17 entries, [enough for 64 KB](https://github.com/torvalds/linux/blob/v5.10/include/linux/skbuff.h#L302-L313) in pages of 4 KB when the data starts in the middle of a page. When it is full, <Try on="skb" do="19">packet 19</Try> keeps its `sk_buff`, which is linked behind the first and has an array of its own.<Side>Offsets and sizes are recorded ones, from a TAP device, a virtual network card whose frames a program supplies. Where a driver keeps payloads apart from headers, the first packet uses an entry too. A payload that isn't in shareable pages keeps its `sk_buff` from the start.</Side> The payload is copied only once, when `recv` writes it into the program's memory.
 
 <span id="what-a-buffer-costs"></span>
 
@@ -142,7 +142,7 @@ The times are from one virtual machine, which was a quarter slower on another da
 <details>
 <summary>How this was measured</summary>
 
-The test ran on Linux 6.18.44 in a virtual machine with 4 CPUs. A program wrote the packets into a TAP device with NAPI, at a higher priority than the receiving side, so that each poll found all 45. The poll and the reader shared one CPU, and the plot shows their CPU time together. The 9 µs for a single buffer include GRO's work and one wakeup of the reader. With the reader on another CPU, that wakeup costs more and the ratio is smaller than 21 to 9.
+The test ran on Linux 6.18.44 in a virtual machine with 4 CPUs. A program wrote the packets into a TAP device with [NAPI](/systems/networks/linux-stack/interrupts-and-polling#napi-one-interrupt-then-polling), at a higher priority than the receiving side, so that each poll found all 45. The poll and the reader shared one CPU, and the plot shows their CPU time together. The 9 µs for a single buffer include GRO's work and one wakeup of the reader. With the reader on another CPU, that wakeup costs more and the ratio is smaller than 21 to 9.
 
 Each point is the median of 18 runs in six sessions. One buffer ranged from 7.7 to 10.5 µs, 45 buffers from 18.8 to 23.5 µs. The copying was measured on the slower day, in 18 runs each with and without letting `recv` discard the bytes (`MSG_TRUNC`): one buffer cost 10.6 µs with the copy and 8.1 µs without, 45 buffers 26.7 and 24.0 µs.
 

@@ -53,7 +53,7 @@ In <Try on="crash" do="00010">the case shown first</Try>, the disk holds five in
 
 ## What each rule prevents
 
-After each of the six steps one page, both or neither may be written, and the power may fail at any point. With all three rules, none of the 5,461 cases loses an acknowledged transaction or keeps part of one.
+After each of the six steps one page, both or neither may be written, which makes four choices, and the power may fail after any number of steps. That gives $4^0 + 4^1 + \dots + 4^6$, or 5,461, cases. With all three rules, none of them loses an acknowledged transaction or keeps part of one.
 
 **Flush the log before writing a page.** Otherwise <Try on="crash" do="0001 logFirst">T2's change can reach the stock page while its record doesn't reach the log</Try>. The page then has LSN 4 but the log ends at 3, so undo can't put the three mugs back.
 
@@ -63,7 +63,7 @@ After each of the six steps one page, both or neither may be written, and the po
 
 A transaction is committed even if the power fails between the flush and the acknowledgement, so a client that got no answer has to check before it retries.
 
-Relaxing the second rule doesn't corrupt data. PostgreSQL's `synchronous_commit = off` acknowledges a commit before the flush, which raised one client's rate here from 6,100 commits a second to 22,000. At the default settings, a crash then loses [the last 0.6 seconds of commits at most](https://www.postgresql.org/docs/16/wal-async-commit.html).
+Relaxing the second rule doesn't corrupt data. PostgreSQL's `synchronous_commit = off` acknowledges a commit before the flush, which raised one client's rate here from 6,100 commits a second to 22,000. At the default settings, a crash then loses [the last 0.6 seconds of commits at most](https://www.postgresql.org/docs/16/wal-async-commit.html).<Side>A background process flushes the log every 200 ms (`wal_writer_delay`). It [writes only complete pages](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/xlog.c#L2698-L2712) while there are any, so a commit in an unfilled page can wait for the next round, and under heavy load for one more.</Side>
 
 Turning `fsync` off breaks the first rule too, because nothing then waits for the disk. The manual warns of [“unrecoverable data corruption”](https://www.postgresql.org/docs/16/runtime-config-wal.html#GUC-FSYNC), so this setting suits only a database that is easy to rebuild.
 
@@ -79,7 +79,7 @@ After a crash, memory starts as a copy of the disk. The third rule is <Try on="r
 
 <Listing id="recover" file="systems/databases/write-ahead-logging-experiments/wal.py" lines="55-70" />
 
-<Try on="recover" do="4-8">Redo</Try> also applies T2's change, which undo then removes. Undo needs no LSN check, because after redo every page contains every change.<Side>[ARIES](https://dl.acm.org/doi/10.1145/128765.128770) (1992) calls this repeating history. Its first pass, analysis, finds the unfinished transactions and the pages that may lack changes.</Side>
+<Try on="recover" do="4-8">Redo</Try> also applies T2's change, which undo then removes. Undo needs no LSN check, because after redo every page contains every change.<Side>[ARIES](https://dl.acm.org/doi/10.1145/128765.128770) (Algorithm for Recovery and Isolation Exploiting Semantics, 1992) calls this repeating history. Its first pass, analysis, finds the unfinished transactions and the pages that may lack changes.</Side>
 
 <details>
 <summary>Why redo repeats uncommitted changes</summary>
@@ -118,14 +118,14 @@ after the restart
   stock 8, sold 2
 ```
 
-T2's five is still in the file. A PostgreSQL update doesn't overwrite a row, but adds a version marked with its transaction. No commit is on record for 734, so [[systems/databases/mvcc-snapshot-isolation|every reader ignores]] its version, and its mark on the eight, until vacuum removes them.
+T2's five is still in the file. A PostgreSQL update doesn't overwrite a row, but adds a version marked with its transaction. No commit is on record for 734, so [[systems/databases/mvcc-snapshot-isolation|every reader ignores]] its version, and its mark on the eight, until `VACUUM`, the cleanup of versions that no transaction can still need, removes them.
 
 Other systems limit when pages are written. [Härder and Reuter](https://dl.acm.org/doi/10.1145/289.291) named the two choices in 1983. To *steal* is to write a page before its transaction commits, which can leave something to undo. To *force* is to make a commit wait for its pages, which leaves nothing to redo.
 
 | | No force | Force |
 | --- | --- | --- |
 | **Steal** | redo and undo: [InnoDB](https://dev.mysql.com/doc/refman/8.4/en/innodb-recovery.html)<br />redo, and old versions instead of undo: PostgreSQL | undo only: [SQLite's rollback journal](https://sqlite.org/atomiccommit.html) |
-| **No steal** | redo only: [SQLite's WAL mode](https://sqlite.org/wal.html) | neither: LMDB, which writes to [unused places](https://github.com/LMDB/lmdb/blob/LMDB_0.9.31/libraries/liblmdb/lmdb.h#L20) and commits with [one page](https://github.com/LMDB/lmdb/blob/LMDB_0.9.31/libraries/liblmdb/mdb.c#L1053) that points there |
+| **No steal** | redo only: [SQLite's WAL mode](https://sqlite.org/wal.html) | neither: LMDB, a memory-mapped B-tree, which writes to [unused places](https://github.com/LMDB/lmdb/blob/LMDB_0.9.31/libraries/liblmdb/lmdb.h#L20) and commits with [one page](https://github.com/LMDB/lmdb/blob/LMDB_0.9.31/libraries/liblmdb/mdb.c#L1053) that points there |
 
 <span id="one-flush-many-commits"></span>
 
@@ -145,7 +145,7 @@ PostgreSQL matches the model up to four clients and falls below it beyond that, 
 
 Redo needs a record until the page on disk contains its change. At a **checkpoint**, PostgreSQL notes the end of the log, then writes and flushes every page changed up to there. Once both pages of the example are on disk with every change up to record 3, recovery can start at 4. A store that undoes from its log must also keep every record of its unfinished transactions.
 
-PostgreSQL makes a checkpoint [every five minutes](https://www.postgresql.org/docs/16/wal-configuration.html), or sooner when the log is about to pass 1 GB. A longer interval means a longer recovery. In a test with both limits raised, replaying 132 MiB of log took 0.14 seconds, and 1,536 MiB took 8.1.
+PostgreSQL makes a checkpoint [every five minutes](https://www.postgresql.org/docs/16/wal-configuration.html) (`checkpoint_timeout`), or sooner when the log is about to pass 1 GB (`max_wal_size`). A longer interval means a longer recovery. In a test with both limits raised, replaying 132 MiB of log took 0.14 seconds, and 1,536 MiB took 8.1.
 
 <span id="half-a-page"></span>
 
@@ -191,7 +191,7 @@ It wasn't established why the server falls below the model, or why commits witho
 <details>
 <summary>Measured recovery time</summary>
 
-The server was killed when the log since the last checkpoint had reached a set size. The load was `pgbench`'s default transaction at scale 50 from eight clients, with `synchronous_commit = off`, `checkpoint_timeout = 1h` and `max_wal_size = 4GB`. Redo time is from 3 runs, record counts from 2.
+The server was killed when the log since the last checkpoint had reached a set size. The load was `pgbench`'s default transaction, which updates an account, a teller and a branch of a bank and adds a line to its history. Eight clients ran it on five million accounts (scale 50), with `synchronous_commit = off`, `checkpoint_timeout = 1h` and `max_wal_size = 4GB`. Redo time is from 3 runs, record counts from 2.
 
 | Log replayed | Records | Whole pages, share of bytes | Redo time |
 | --- | --- | --- | --- |
@@ -213,6 +213,6 @@ The time follows the number of records, at about 1.3 microseconds each in the sh
 
 **The flush figure** is a model: every statement takes 25 to 74 microseconds, a flush takes 114, and nothing else takes time.
 
-**The timings** are from one shared virtual machine with 4 CPUs (Xeon, 2.30 GHz), 15 GB of memory, Linux 6.18 and a virtio disk with ext4. Settings: `shared_buffers = 1GB`, `wal_sync_method = fdatasync`. [Scripts and raw results](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/write-ahead-logging-experiments).
+**The timings** are from one shared virtual machine with 4 CPUs (Xeon, 2.30 GHz), 15 GB of memory, Linux 6.18 and a virtio disk with ext4. Settings: `shared_buffers = 1GB`, `wal_sync_method = fdatasync`, which flushes a file's data without metadata such as its modification time. [Scripts and raw results](https://github.com/elimelt/web/tree/main/notes/content/systems/databases/write-ahead-logging-experiments).
 
 </details>
