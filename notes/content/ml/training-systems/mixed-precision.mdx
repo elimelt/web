@@ -1,0 +1,171 @@
+---
+title: Mixed-Precision Training
+category: Machine Learning Systems
+tags:
+  - training
+  - pytorch
+  - gpu-memory
+  - model-compression
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Which tensors of a training step are stored in 16 bits and which stay in FP32: updates lost in 16-bit weights, loss scaling for FP16, autocast's lists of operations, sums in 32 bits, and FP8 in DeepSeek-V3."
+sources:
+  - title: Micikevicius et al. (2017), Mixed Precision Training
+    url: https://arxiv.org/abs/1710.03740
+    type: paper
+  - title: Kalamkar et al. (2019), A Study of BFLOAT16 for Deep Learning Training
+    url: https://arxiv.org/abs/1905.12322
+    type: paper
+  - title: DeepSeek-V3 Technical Report
+    url: https://arxiv.org/abs/2412.19437
+    type: paper
+  - title: Grattafiori et al. (2024), The Llama 3 Herd of Models
+    url: https://arxiv.org/abs/2407.21783
+    type: paper
+  - title: PyTorch v2.9.0, torch/amp/grad_scaler.py
+    url: https://github.com/pytorch/pytorch/blob/v2.9.0/torch/amp/grad_scaler.py
+    type: code
+  - title: PyTorch v2.9.0, aten/src/ATen/autocast_mode.h
+    url: https://github.com/pytorch/pytorch/blob/v2.9.0/aten/src/ATen/autocast_mode.h
+    type: code
+  - title: PyTorch v2.9.0, Automatic Mixed Precision
+    url: https://github.com/pytorch/pytorch/blob/v2.9.0/docs/source/amp.md
+    type: documentation
+  - title: NVIDIA, Train With Mixed Precision
+    url: https://docs.nvidia.com/deeplearning/performance/mixed-precision-training/index.html
+    type: documentation
+---
+
+Mixed-precision training computes a network's matrix products from 16-bit numbers and keeps in FP32 the values that 16 bits would damage: the weights that receive the updates, the optimizer's state, and long sums. An H100 multiplies matrices in 16 bits [[ml/gpu-programming/gpu-basics#Arithmetic throughput|15 times as fast]] as its FP32 units do, and each number takes half the memory traffic.
+
+| Tensor | Format | Reason |
+| --- | --- | --- |
+| Weights read by the products | 16 bits | a rounded copy, made again after every update |
+| Activations and their gradients | 16 bits | most of the memory traffic; in FP16 the gradients need a loss scale |
+| Gradients of the weights | FP32, or 16 bits | FP32 if they are summed over several batches or GPUs |
+| Master copy of the weights | FP32 | a 16-bit weight loses small updates |
+| Adam's two running averages | FP32 | squares of small gradients are 0 in FP16 |
+| Softmax, norms and loss | FP32 inside | exponentials and long sums |
+
+The 16-bit format is BF16 or FP16. [[math/floating-point#Formats|Their bits are divided differently]]: BF16 has the range of FP32 and 8 significant bits, and FP16 has 11 significant bits and ends at 65,504.
+
+## Updates lost in 16-bit weights
+
+Between $2^e$ and $2^{e+1}$, numbers with $p$ significant bits are $2^{e-p+1}$ apart. Adding less than half of that, $2^{e-p}$, to a weight returns the same weight. With $p = 8$ in BF16, an update is always lost if it is less than $1/512$ of its weight. For FP16, with $p = 11$, the bound is $1/4{,}096$.
+
+Adam moves a weight by about the learning rate or less. For Llama 3 405B the rate [peaked at $8 \times 10^{-5}$ and ended at $8 \times 10^{-7}$](https://arxiv.org/abs/2407.21783). Updates of these sizes are lost by weights whose absolute value is above:
+
+| Format | Update $8 \times 10^{-5}$ | Update $8 \times 10^{-7}$ |
+| --- | ---: | ---: |
+| BF16 | 0.031 | 0.00024 |
+| FP16 | 0.25 | 0.0020 |
+| FP32 | 2,048 | 16 |
+
+Repeating a lost update has no effect either. Adding $8 \times 10^{-5}$ to a weight of 0.05 a thousand times should give 0.13. In BF16 the weight never moves. In FP16 every step is rounded to a whole number of gaps, and the result is 0.115.<Side>[`numbers.py`](mixed-precision-experiments/numbers.py) computes the numbers in this section.</Side>
+
+The optimizer therefore adds each update to an FP32 *master copy*. The next step's 16-bit weights are rounded from it, so small updates accumulate until they reach the next 16-bit number. The copy takes [[ml/training-systems/distributed/memory-of-a-training-step#Fitting Llama 3 8B on 80 GB GPUs|4 bytes per weight]], and like Adam's averages it can be divided among the GPUs.
+
+Adam's own numbers need the 32 bits too. In FP16, the square of a gradient below $1.7 \times 10^{-4}$ is 0, and so is Adam's usual $\epsilon = 10^{-8}$. The update would then divide by 0.
+
+### Measured on a character model
+
+A network with 170,000 weights was trained for 6,000 Adam steps to predict the next character of the Linux kernel's list of boot parameters. A C program computed in FP32 and rounded each finished tensor to the format under test, with loss scaling for FP16. All rows start from the same three sets of weights.
+
+| Format of the products | Master copy | Held-out loss | Updates that changed their weight at step 5,000 |
+| --- | --- | ---: | ---: |
+| FP32 | not needed | 1.954 | 100% |
+| BF16 | FP32 | 1.955 | 100% |
+| BF16 | none | 2.030 | 5% |
+| FP16 | FP32 | 1.954 | 100% |
+| FP16 | none | 1.957 | 31% |
+
+The learning rate falls from $10^{-3}$ to 0 along a cosine. Without a master copy, a growing share of the updates is lost as it falls.<Side>[`lab.c`](mixed-precision-experiments/lab.c) and [its output](mixed-precision-experiments/results.txt). The loss is in nats per character, the mean of three seeds. Without a master copy, BF16 is 0.07 to 0.08 worse with each seed. The 676 biases stay in FP32 in every run. The text is [kernel-parameters.txt](https://github.com/torvalds/linux/blob/v6.18/Documentation/admin-guide/kernel-parameters.txt) of Linux 6.18, and the last tenth is held out.</Side> [Micikevicius et al.](https://arxiv.org/abs/1710.03740) report an 80% relative loss of accuracy for a speech model whose weights were updated in FP16.
+
+## Loss scaling for FP16
+
+The smallest positive FP16 number is $2^{-24}$, about $6 \times 10^{-8}$. A gradient below half of that is stored as 0, and one below $2^{-14}$ has fewer than 11 significant bits.
+
+*Loss scaling* multiplies the loss by a constant $s$ before the backward pass. Every operation of the backward pass is linear in the gradient that it receives, so every gradient comes out $s$ times as large. The optimizer needs the true gradients, so they are divided by $s$ in FP32 before the update. A power of two changes only exponents and adds no rounding error.
+
+<LossScale id="scale" />
+
+<Try on="scale" do="0">Without scaling</Try>, 3.7% of this step's gradients become 0 and 35% lose digits. <Try on="scale" do="16">A scale of 65,536</Try> lowers this to 0.3% and 1.5%. At <Try on="scale" do="20">1,048,576</Try> two gradients exceed FP16's range.
+
+The character model reached the same loss without scaling. An object detector of Micikevicius et al. diverged without it and matched FP32 with a scale of 8. They used scales between 8 and 32,768.
+
+### Dynamic scaling
+
+The largest usable scale differs between networks and changes during training. PyTorch's [`GradScaler`](https://github.com/pytorch/pytorch/blob/v2.9.0/torch/amp/grad_scaler.py) searches for it. It starts at 65,536 and looks for infinities and NaNs in the gradients of every step. If it finds one, it skips the optimizer's update. This is [its rule on a GPU](https://github.com/pytorch/pytorch/blob/v2.9.0/aten/src/ATen/native/cuda/AmpKernels.cu#L180), without the comments:
+
+```cpp
+if (*found_inf) {
+  *current_scale = (*current_scale)*backoff_factor;
+  *growth_tracker = 0;
+} else {
+  auto successful = (*growth_tracker) + 1;
+  if (successful == growth_interval) {
+    auto new_scale = static_cast<float>((*current_scale)*growth_factor);
+    if (isfinite_ensure_cuda_math(new_scale)) {
+        *current_scale = new_scale;
+    }
+    *growth_tracker = 0;
+  } else {
+    *growth_tracker = successful;
+  }
+}
+```
+
+By default the growth factor is 2, the backoff factor 0.5 and the interval 2,000 steps. Once the scale has reached the limit, each doubling overflows and is undone, which costs one skipped step in about 2,000. NVIDIA's guide says that the interval [limits how often updates are skipped](https://docs.nvidia.com/deeplearning/performance/mixed-precision-training/index.html) and that many other values work.
+
+Starting high is faster than starting low. A start that is 64 times too large costs six skipped steps, and one that is 64 times too small takes 12,000 steps to correct.
+
+The scaler can't correct an overflow in the forward pass, where nothing is scaled. The scale then keeps falling, even below 1. PyTorch's documentation [warns of this](https://github.com/pytorch/pytorch/blob/v2.9.0/docs/source/amp.md) for models that were pretrained in BF16 and have activations above 65,504, [[ml/serving-systems/quantization#Choosing a format|as T5 does]].
+
+Gradient clipping compares the gradients' length with a fixed limit, so they have to be divided by the scale first, with `scaler.unscale_(optimizer)`.
+
+## BF16 without scaling
+
+BF16's smallest normal number is $1.2 \times 10^{-38}$, the same as FP32's. The left end of the figure, $2^{-46}$, is far above it. [Kalamkar et al.](https://arxiv.org/abs/1905.12322) trained image, translation and recommendation models in BF16 without loss scaling, with results close to FP32's.
+
+Each stored number is less precise, with a relative error of up to $2^{-8}$, or 0.4%, against $2^{-11}$ in FP16. In a matrix product, many errors of random sign are added and largely cancel. The loss of an update isn't averaged in this way, and the BF16 run without a master copy was the only one above with a clearly higher loss.
+
+## Sums in 32 bits
+
+A running total stops growing once the next term is less than half its gap. Counting up by ones stops at 256 in BF16 and at 2,048 in FP16, and in a large model every entry of a matrix product is a sum of thousands of terms.
+
+Hardware for 16-bit products therefore multiplies 16-bit numbers and [adds the products in FP32](https://arxiv.org/abs/1710.03740). The product of two 11-bit significands has 22 bits and fits FP32's 24, so only the additions round. The finished sum is rounded to 16 bits once, when it is stored. In the character model, rounding after every addition raised the held-out loss from 1.955 to 1.962 in BF16 and left it at 1.954 in FP16. Its sums have at most 384 terms.
+
+The gradients of several batches, and of several GPUs, are also a sum. Llama 3 [added both in FP32](https://arxiv.org/abs/2407.21783), at the cost of [[ml/training-systems/distributed/data-parallelism#Tokens per GPU that hide the traffic|twice the network traffic]].
+
+Norms square their inputs, and $256^2$ is 65,536, already too large for FP16. A softmax needs $e^x$, which overflows in FP16 above 11.1. Both read and write 16-bit numbers and compute in FP32. [Llama's code in transformers](https://github.com/huggingface/transformers/blob/bca8e2bce57fcb10b418a54c37b8585d35449c16/src/transformers/models/llama/modeling_llama.py) converts explicitly: its RMSNorm calls `.to(torch.float32)`, and its softmax has `dtype=torch.float32`.
+
+### Autocast's lists
+
+In PyTorch the parameters themselves stay in FP32 and serve as the master copy. Inside `torch.autocast`, each operation converts its inputs according to [the list it is on](https://github.com/pytorch/pytorch/blob/v2.9.0/aten/src/ATen/autocast_mode.h#L817):
+
+| Runs in | Operations |
+| --- | --- |
+| 16 bits | `matmul`, `linear`, convolutions, `einsum`, `scaled_dot_product_attention`, recurrent cells |
+| FP32 | `exp`, `log`, `pow`, `sum`, `cumsum`, `softmax`, `layer_norm`, `group_norm`, vector and matrix norms, losses |
+| The widest type among its inputs | `addcmul`, `dot`, `index_put`, `scatter_add` and a few others |
+
+An operation on no list runs in the type of its inputs. An FP32 tensor plus a BF16 one gives FP32, so a transformer's hidden state can stay in FP32 under autocast although every matrix product returns 16 bits.
+
+`torch.autocast` encloses the forward pass and the loss. The backward pass runs outside it, and each operation there uses the type of its forward counterpart.
+
+## Memory and speed
+
+Mixed precision doesn't shrink the state of training. FP32 training holds 16 bytes per weight with Adam. A 16-bit copy, 32-bit gradients, the master copy and the averages take 18. [[ml/training-systems/distributed/memory-of-a-training-step#Activations saved by one layer|The activations]], which for long sequences are the larger part, shrink to about half.
+
+In matrix products, an H100's Tensor Cores do 989 TFLOP/s in 16 bits, 495 on FP32 inputs [rounded to 11 significant bits](https://github.com/pytorch/pytorch/blob/v2.9.0/docs/source/notes/cuda.rst) (TF32) and 1,979 in FP8. An operation limited by memory bandwidth takes at best half the time, because it moves half the bytes. Micikevicius et al. measured speedups of 2 to 6 on operations limited by memory or arithmetic.
+
+## FP8 in DeepSeek-V3
+
+FP8 E4M3 has [[ml/serving-systems/quantization#FP8|a 4-bit exponent]] and 4 significant bits, for numbers from 0.002 to 448. One loss scale can't fit gradients into it. At the largest scale without overflow, 6% of the gradients in the figure would become 0, against 0.1% in FP16.
+
+[DeepSeek-V3](https://arxiv.org/abs/2412.19437) gives every 128 activations of a token a scale of their own, and every block of 128 × 128 weights. The H800, the GPU that it was trained on, keeps only about 14 bits in a running sum of FP8 products, so each sum moves to FP32 after 128 terms.
+
+The embedding, the output layer, the router of the [[ml/serving-systems/mixture-of-experts|mixture of experts]], the norms and the attention operators stay in BF16 or FP32. Master weights and gradients are FP32, and Adam's averages BF16. In two smaller models trained on about a trillion tokens, the loss stayed within 0.25% of BF16's.
