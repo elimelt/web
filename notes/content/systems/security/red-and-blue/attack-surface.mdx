@@ -7,8 +7,26 @@ date: 2026-12-30
 authors:
   - elimelt
 status: evergreen
-description: "An inventory of listening services, what open ports, public records and error messages disclose, and how response times reveal which accounts exist, measured on a toy login server before and after two fixes."
+description: "Default listening addresses and systemd network limits, what open ports, public records and error messages disclose, and how Django, PostgreSQL and OpenSSH keep login responses from revealing which accounts exist."
 sources:
+  - title: "Django 6.1.4, django/contrib/auth/hashers.py"
+    url: https://github.com/django/django/blob/6.1.4/django/contrib/auth/hashers.py#L45-L72
+    type: source code
+  - title: "Django, Archive of security issues"
+    url: https://docs.djangoproject.com/en/dev/releases/security/
+    type: documentation
+  - title: "PostgreSQL 19, src/backend/libpq/auth-scram.c"
+    url: https://github.com/postgres/postgres/blob/REL_19_0/src/backend/libpq/auth-scram.c#L695
+    type: source code
+  - title: "OpenSSH 10.5p1, auth2.c"
+    url: https://github.com/openssh/openssh-portable/blob/V_10_5_P1/auth2.c#L224-L273
+    type: source code
+  - title: "OpenSSH 7.8 release notes, 2018"
+    url: https://www.openssh.org/txt/release-7.8
+    type: documentation
+  - title: "systemd 262, systemd.resource-control(5)"
+    url: https://github.com/systemd/systemd/blob/v262/man/systemd.resource-control.xml
+    type: documentation
   - title: "Crosby, Wallach and Riedi (2009), Opportunities and Limits of Remote Timing Attacks, ACM TISSEC 12(3)"
     url: https://doi.org/10.1145/1455526.1455530
     type: paper
@@ -43,24 +61,26 @@ sources:
 
 A system on the internet can be probed by anyone, including attackers who have never heard of its owner. Everything in it that responds to requests from outside, such as open ports, web pages, forms and mailboxes, is its *attack surface*. At Equifax, [[systems/security/red-and-blue/stages-of-an-intrusion|attackers found the unpatched portal]] three days after the flaw was made public.
 
-*Information disclosure* is the release of facts to someone who isn't supposed to have them. A difference between two responses can disclose a fact through its wording, its status code or its timing. For example, a login server that rejects one name after 183 ms and another after 0.1 ms reveals which of them has an account, even if both error messages are the same.
+*Information disclosure* is the release of facts to someone who isn't supposed to have them. A difference between two responses can disclose a fact through its wording, its status code or its timing. A login server that hashes the password only when the account exists rejects unknown names faster, and so reveals which names have accounts even if both error messages are the same.
 
 The first defense is to close services that nobody needs. The remaining ones should give uniform responses and limit repeated requests. Hiding details such as version numbers comes last, because it leaves the flaws in place.
 
 ## Inventory of listening services
 
-On Linux, `ss -ltn` lists the TCP ports on which a program listens, and `ss -lun` does the same for UDP. A [short script](attack-surface-experiments/inventory.py) compares them with a list of intended services. This is its output for four example services:
+On Linux, `ss -ltnp` lists the TCP sockets on which a program listens, with the program's name, and `ss -lunp` does the same for UDP. Run without root privileges, `-p` can't name other users' programs. In the address column, `*`, `0.0.0.0` and `[::]` stand for every address of the machine. A socket on 127.0.0.1 or `[::1]` [[systems/networks/sockets#bind assigns an address and port|accepts connections only from programs on the same machine]].
 
-```text
-tcp *:443            the shop
-tcp *:9100           not on the list
-tcp 127.0.0.1:5432   its database
-udp *:161            not on the list
-```
+What a new installation exposes depends on the software's defaults:
 
-The star stands for every address of the machine. The database listens on 127.0.0.1, so it [[systems/networks/sockets#bind assigns an address and port|accepts connections only from programs on the same machine]].
+| Software | Listens by default on |
+| --- | --- |
+| [OpenSSH 10.5](https://github.com/openssh/openssh-portable/blob/V_10_5_P1/sshd_config#L13-L16) | TCP port 22 on every address |
+| [PostgreSQL 19](https://github.com/postgres/postgres/blob/REL_19_0/src/backend/utils/misc/postgresql.conf.sample#L62) | TCP port 5432 on `localhost` |
+| [Redis 8.8](https://github.com/redis/redis/blob/8.8.0/redis.conf#L88) | loopback, in the supplied `redis.conf`; if the address is changed but no password is set, *protected mode* still rejects other machines |
+| [memcached 1.6](https://github.com/memcached/memcached/blob/1.6.42/doc/memcached.1#L32-L38) | TCP port 11211 on every address; UDP has been off [since 1.5.6](https://bugzilla.redhat.com/show_bug.cgi?id=1551182), because servers could be made to flood a third party with large replies to small forged requests |
+| [systemd-resolved 262](https://github.com/systemd/systemd/blob/v262/man/systemd-resolved.service.xml#L497-L515) | port 53 on 127.0.0.53 and 127.0.0.54; ports 5353 and 5355 on every address, for name lookup on the local network without a DNS server (mDNS and LLMNR) |
+| [A published Docker port](https://github.com/docker/docs/blob/main/content/manuals/engine/network/port-publishing.md) | every address of the host |
 
-The treatment of an unlisted service depends on who needs it:
+The treatment of a service that isn't meant to be public depends on who needs it:
 
 - **Nobody:** switch it off.
 - **Programs on the same machine:** make it listen on 127.0.0.1.
@@ -68,18 +88,41 @@ The treatment of an unlisted service depends on who needs it:
 
 The ports also need a check from a second machine on another network, after the owners of all systems involved [[systems/security/red-and-blue/authorization-and-scope|have agreed]]. The machine's own list doesn't show what a router or a cloud provider's firewall lets through, and the host's firewall may not apply to every port. Docker, for example, [diverts the traffic of published ports](https://docs.docker.com/engine/network/packet-filtering-firewalls/) before it reaches the rules of ufw, a common firewall tool.
 
-The comparison should run daily and report differences to the machine's administrator, because a port opened temporarily is easily left open.
+A daily comparison with the intended list finds ports that were opened temporarily and left open.
+
+### Limits set in the systemd unit
+
+systemd can enforce the intended list, so that a changed configuration or a plugin doesn't open another port. This [example from the manual](https://github.com/systemd/systemd/blob/v262/man/systemd.resource-control.xml) permits listening on ports 1234 and 4321 only:
+
+```ini
+[Service]
+SocketBindAllow=1234
+SocketBindAllow=4321
+SocketBindDeny=any
+```
+
+An allow rule takes precedence over a deny rule. The rules are checked at every `bind` call of the service, by a [[systems/operating-systems/ebpf/hooks|BPF program]] attached to its control group. Three other settings restrict more than listening. systemd's own [hostname service](https://github.com/systemd/systemd/blob/v262/units/systemd-hostnamed.service.in) uses all three:
+
+| Setting | Effect | Exceptions |
+| --- | --- | --- |
+| `IPAddressDeny=any` | drops the service's IP packets in both directions, except those for addresses in `IPAddressAllow=` | sockets that systemd opened and passed to the service (*socket activation*) follow the socket unit's list |
+| `RestrictAddressFamilies=AF_UNIX` | `socket` can create only Unix sockets | sockets passed to the service, and those created through `io_uring`; no effect on some architectures, among them 32-bit x86 |
+| `PrivateNetwork=yes` | gives the service a network namespace with only a loopback device | may be unavailable on a system, so the manual advises against relying on it alone |
+
+`systemd-analyze security` scores the restrictions of each running service from 0.0 (tight) to 10.0. The score covers systemd's own settings only, not flaws in the service.
 
 ## Responses to a connection attempt
 
-A [[systems/networks/4-transport/TCP|TCP]] connection request discloses something before any application reads data. These responses were recorded on a private network inside one Linux machine:
+A [[systems/networks/4-transport/TCP|TCP]] connection request discloses something before any application reads data. These responses were [recorded](attack-surface-experiments/port_answers.jsonl) on Linux 6.18 with nftables, over the loopback device of a [separate network namespace](attack-surface-experiments/port_answers.py):
 
 | State of the port | Response | What it discloses |
 | --- | --- | --- |
 | Open: a program listens | SYN-ACK | a service is available |
 | Closed: no program listens | [reset](https://www.rfc-editor.org/rfc/rfc9293) (RST) | a machine exists at this address |
 | Rejected by a firewall | an ICMP error message or an RST, depending on its settings | with ICMP, that there is a firewall; with an RST, no more than a closed port |
-| Dropped by a firewall | none; the client sent its request seven times in ten seconds | a firewall is in the way, or there is no machine |
+| Dropped by a firewall | none; the client sent its request seven times in ten seconds[^syn] | a firewall is in the way, or there is no machine |
+
+[^syn]: After the first request, Linux repeats it [four times at intervals of one second](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst) (`tcp_syn_linear_timeouts`) and then after 1, 2, 4 and more seconds. Seven requests are sent in the first seven seconds, and the next would follow at 11 seconds.
 
 If another port of the same machine answers, silence indicates a firewall.
 
@@ -107,60 +150,82 @@ Because these records disclose addresses, an unannounced address doesn't protect
 | A page the user may not see | 403 if forbidden, 404 if it doesn't exist | 404 for both, as GitHub does for [private repositories](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api) |
 | Internal error | an apology, or the database's error message | the same apology, with a reference number for the details in the server's log |
 
+An error that occurs on only one path also makes a difference. Django's password recovery form sends mail only to addresses with an account. Until [September 2024](https://github.com/django/django/blob/6.1.4/docs/releases/4.2.16.txt) (CVE-2024-45231) a failure to send it changed the response. The failure is now logged instead.
+
+The reason for a failure belongs in the server's log. A [local test](attack-surface-experiments/login_answers.sh) of PostgreSQL 16 gave [this output](attack-surface-experiments/login_answers.txt) for a role that doesn't exist, apart from a log line about the access rule that applied:
+
+```text
+client  FATAL:  password authentication failed for user "app_missing"
+
+log     FATAL:  password authentication failed for user "app_missing"
+        DETAIL:  Role "app_missing" does not exist.
+```
+
+For an existing role and a wrong password, the client's message is the same.
+
 Uniform messages [make a site harder to use](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), for example for someone who has forgotten which address they signed up with. A shop may accept the disclosure for that reason. A clinic shouldn't, because having an account there is itself private.
 
 ## Differences in response time
 
-A *timing side channel* discloses information through how long an operation takes. The toy login server measured here stores passwords as [[systems/security/red-and-blue/password-storage|slow hashes]]. Its first version returns the same message for every failed login:
+A *timing side channel* discloses information through how long an operation takes. Passwords are stored as slow hashes, and computing one takes [[systems/security/red-and-blue/password-storage|tens to hundreds of milliseconds]]. A server that hashes only if the account exists therefore answers much sooner for an unknown name.
 
-<Listing id="first" file="attack-surface-experiments/server.py" lines="39-46" name="server.py" />
+### Equal work on every path in Django
 
-For a name with an account, the server <Try on="first" do="43">computes a hash</Try>, which takes about 180 ms at the recommended setting. For any other name it <Try on="first" do="41-42">returns without computing one</Try>.
+Since version 1.6 Django has computed a hash for unknown names too. Three later security releases closed paths on which the amount of hashing still differed:
 
-The common fix is to compute a hash for every name. If there is no account, the second version compares the result with a random value:
+| Release | Path | Fix |
+| --- | --- | --- |
+| [March 2016](https://github.com/django/django/blob/6.1.4/docs/releases/1.8.10.txt), CVE-2016-2513 | the stored hash was made with fewer iterations than the current default, because its owner hadn't logged in since the default was raised | compute the missing iterations |
+| [July 2024](https://github.com/django/django/blob/6.1.4/docs/releases/4.2.14.txt), CVE-2024-39329 | the account has no usable password, for example because it signs in through another service | compute a hash and reject |
+| [February 2026](https://github.com/django/django/blob/6.1.4/docs/releases/4.2.28.txt), CVE-2025-13473 | the separate login function for Apache's `mod_wsgi` returned early for unknown and inactive users | call [the function](https://github.com/django/django/blob/6.1.4/django/contrib/auth/__init__.py#L391-L399) that the ordinary login uses |
 
-<Listing id="second" file="attack-surface-experiments/server.py" lines="50-66" name="server.py" />
+The first two fixes are in `verify_password`:
 
-### Measured differences
+<Listing id="django" file="attack-surface-code/hashers.py" name="hashers.py, Django 6.1.4" />
 
-The server was tested with 40 names, of which 20 had accounts. Each of seven runs sent every name 500 times with a wrong password and assigned the accounts to different names. The machine was also running other programs. The hash was reduced to about 1.2 ms to keep a run under two minutes.
+- `encoded` is the stored string, with the algorithm, iteration count, salt and hash. <Try on="django" do="1">An unusable password</Try> is stored as `!` and random characters.
+- <Try on="django" do="10-15">`make_password`</Try> hashes a random string and discards the result.
+- <Try on="django" do="25-26">`harden_runtime`</Try> computes the difference in iterations between the stored hash and the current default. After a correct password it is skipped, because a successful login is visible anyway.
 
-With the second version, the names with an account still took longer as a group in every run, by 7 to 23 µs. The figure shows the median response time of each name in each run.
+The comment above it names a remaining gap, hashes made with a different algorithm. Django's documentation describes how to [wrap old hashes](https://docs.djangoproject.com/en/6.1/topics/auth/passwords/#password-upgrading-without-requiring-a-login) in the current algorithm without waiting for their owners to log in.
 
-<Answers id="answers" />
+### A plausible salt in PostgreSQL
 
-The number of tries needed to distinguish the two groups depends on the version:
+PostgreSQL's password login uses SCRAM-SHA-256 by default ([RFC 5802](https://www.rfc-editor.org/rfc/rfc5802)). In SCRAM the client computes the slow hash. The server first sends it the salt and the iteration count stored for the account, before the client has proved anything. For an unknown name nothing is stored, and PostgreSQL makes up the values:
 
-- **First version:** <Try on="answers" do="first 3">three tries</Try> per name separate all names with an account from all names without one, in every run.
-- **Second version:** the groups differ by more than chance in all seven runs with <Try on="answers" do="second 500">500 tries</Try>, in two runs with <Try on="answers" do="second 100">100</Try>, and in none with <Try on="answers" do="second 10">10</Try>.
+<Listing id="scram" file="attack-surface-code/auth-scram.c" name="auth-scram.c, PostgreSQL 19" />
 
-### Remaining data dependence
+The exchange continues with the invented values, and <Try on="scram" do="13">`doomed`</Try> makes it fail at the end whatever the client sends.
 
-The second version runs the same code for every name, but on different data. `count_failure` <Try on="second" do="63-65">updates a row</Try> if the account exists, and otherwise has nothing to change or save. Timed alone, it took 4 to 5 µs longer for a name with an account. The account lookup added another 1.2 µs. The rest of the measured difference wasn't traced.
+A random salt would differ between two attempts with the same name, while a stored one stays the same. The mock salt is therefore <Try on="scram" do="18-22">a SHA-256 hash of the name and `mock_auth_nonce`</Try>, 32 random bytes that belong to the database installation. It is constant for each name, and a client can't recompute it because the nonce is secret.
 
-The third version inserts one row for every failure, whether or not the name has an account:
+### A constant delay per name in OpenSSH
 
-<Listing id="third" file="attack-surface-experiments/server.py" lines="78-82" name="server.py" />
+OpenSSH has fixed two differences. Before release 7.3 of 2016 (CVE-2016-6210), when sshd checked passwords itself and not through PAM, a password for an unknown name was hashed with a fixed algorithm, which could be faster or slower than the one used for real accounts. The server now takes the algorithm from [the first account with a valid hash](https://github.com/openssh/openssh-portable/blob/V_10_5_P1/openbsd-compat/xcrypt.c#L64-L93), usually root's. Before release 7.8 of 2018 (CVE-2018-15473), it abandoned an unknown user's request [before parsing all of it](https://security-tracker.debian.org/tracker/CVE-2018-15473). The check for a valid user now follows the parsing.
 
-Recording a failure then takes the same time for both groups to within 0.2 µs. After 500 tries the groups differ by more than chance in <Try on="answers" do="third 500">one run of seven</Try>, for an unknown reason. This is the version to use, together with a rate limit, because exactly equal times can't be guaranteed.
+Release [7.8](https://www.openssh.org/txt/release-7.8) also added a general measure, a minimum duration for every failed attempt:
 
-Work that doesn't affect the response, such as writing a log entry or sending mail, is best done after the response has been sent.
+<Listing id="ssh" file="attack-surface-code/auth2.c" name="auth2.c, OpenSSH 10.5" />
+
+The minimum is 5 ms plus <Try on="ssh" do="11-16">an amount derived from the name</Try>. `PEEK_U32` reads the first 32 bits of the hash as an integer below 2<sup>32</sup>, and dividing by 10<sup>12</sup> gives at most 0.0043 seconds.
+
+New random delays for each attempt would average out over many attempts. This delay is the same for a name every time. `timing_secret` is a [hash of the server's private host keys](https://github.com/openssh/openssh-portable/blob/V_10_5_P1/sshd.c#L1226-L1271), so a client can't compute the delay and subtract it.
+
+If the attempt has already taken longer than the minimum, <Try on="ssh" do="24-26">the loop doubles the minimum</Try> until it lies in the future, and the server sleeps until then. A failed attempt thus takes the minimum times a power of two, which hides small differences in the work. A difference that requires another doubling remains visible, so equal work is still needed. An attempt that took longer than `MAX_FAIL_DELAY_SECONDS` isn't delayed.
 
 ## Rate limits
 
-Detecting a small time difference takes many tries, so a limit on failed logins also limits timing measurements. At ten tries per name, the second version's difference wasn't detectable in the test.
+Detecting a small time difference takes many tries. Under the good conditions of a [2009 study](https://doi.org/10.1145/1455526.1455530), events could be timed to within 15 to 100 µs across the internet and 0.1 µs on a local network. A [2020 study](https://www.usenix.org/conference/usenixsecurity20/presentation/van-goethem) avoided network noise by sending two requests that arrive together and observing which response came back first. Where the server handles both at once, about 40,000 pairs were enough to detect a difference of 0.1 µs over the internet.
+
+A limit on failed logins therefore also slows timing measurements, though those of many hours can be combined. It needs these properties:
+
+- **It applies to every name typed.** If only existing accounts can be locked, the message “this account is locked” discloses that the account exists.
+- **Its counters expire.** Otherwise invented names fill the table.
+- **It also counts failures per source address,** because one source can try many names.
 
 NIST's guidelines [allow at most 100 consecutive failures](https://pages.nist.gov/800-63-4/sp800-63b/authenticators) on an account before that login method is disabled, and permit a wait that grows with each failure before then. The growing wait should come first, because an attacker can use a lockout to [[systems/security/red-and-blue/password-storage|deny access to the owner]].
 
-A rate limit needs these properties:
-
-- **It applies to every name typed.** If only existing accounts can be locked, the message “this account is locked” discloses that the account exists.
-- **Its counters expire.** Otherwise an attacker can fill the table with invented names.
-- **It also counts failures per source address,** because one source can try many names.
-
-A limit slows measurement without preventing it, because measurements from many hours can be combined. Random delays have the same weakness: enough tries still reveal the difference. Neither replaces uniform work.
-
-Network distance adds noise. A [2009 study](https://doi.org/10.1145/1455526.1455530) could time events to within 15 to 100 µs across the internet and 0.1 µs on a local network. A [2020 study](https://www.usenix.org/conference/usenixsecurity20/presentation/van-goethem) avoided network noise by sending two requests that arrive together and observing which response came back first. Where the server handles both at once, about 40,000 pairs were enough to detect a difference of 0.1 µs over the internet.
+OpenSSH counts by source address. By default [`PerSourcePenalties`](https://github.com/openssh/openssh-portable/blob/V_10_5_P1/sshd_config.5) adds 5 seconds for a connection with failed logins and 5 seconds for one that names an unknown user. Once a source has accumulated 15 seconds, its new connections are refused until the penalty has passed, for at most 10 minutes. The table holds 65,536 address ranges for each IP version. When it is full, sshd by default drops existing penalties early.
 
 ## Version banners
 
@@ -168,30 +233,11 @@ NIST's [server security guide](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nists
 
 ## Evidence in logs
 
-Probing typically appears in logs as a series of failures across many names, pages or ports. Each test run left about 20,000 lines in each server's log, from one source, with 40 names and no successful login. Requests to closed or dropped ports are recorded only if the firewall logs them, because no application receives them.
+Probing typically appears in logs as a series of failures across many names, pages or ports. Requests to closed or dropped ports are recorded only if the firewall logs them, because no application receives them.
 
 On an internet-facing server such series are routine. Two checks identify the ones that need a response:
 
-- **The share of names that exist.** If nearly all of them do, the attacker has a list of accounts, and its origin should be investigated.
+- **The share of names that exist.** If nearly all of them do, the attacker has a list of accounts, and its origin should be investigated. PostgreSQL marks unknown names in the `DETAIL` line, and [OpenSSH](https://github.com/openssh/openssh-portable/blob/V_10_5_P1/auth.c#L294-L303) adds the words `invalid user` to `Failed password for`.
 - **A successful login afterwards,** from the same source or soon after for one of the same names. Responders then [[systems/security/red-and-blue/log-analysis|trace what that account did]].
 
 A series from inside the network should be investigated, since a desktop computer has no reason to contact every port of a file server. Responders identify the machine's owner and the program responsible, and prepare to treat the machine as [[systems/security/red-and-blue/containment-and-eviction|compromised]].
-
-<details>
-<summary>Measurement method</summary>
-
-**Response times.** [`server.py`](attack-surface-experiments/server.py) uses its own protocol, with one line in and one line out, and keeps accounts in SQLite. [`record.py`](attack-surface-experiments/record.py) starts all three versions and connects over the loopback device, with a new connection for each try. A time runs from sending the line to receiving the response. The network adds almost nothing here, so a remote client would need more tries for each version.
-
-Each round asks all three versions about all 40 names in a new random order, so that other load on the machine affects them equally. Within a run, the medians of a name's five blocks of 100 tries differed by 22 µs to 2.3 ms. The groups can be compared only because their medians moved together.
-
-The number of runs, the number of tries and the use of the median were fixed before the first run. All [seven runs](attack-surface-experiments/runs.jsonl) and [every count](attack-surface-experiments/counts.txt) are published. Builds of the site were held back during the runs, but other work wasn't, and the load on the four processors was between 1 and 11. An earlier test ran one version at a time, and its results differed widely between runs, so the design was changed to interleave the versions.
-
-**Parts of a check** were [timed inside one program](attack-surface-experiments/parts.py) without a network, 200 times for each name, also [in seven runs](attack-surface-experiments/parts.jsonl).
-
-**Hash settings.** The hash is PBKDF2 with SHA-256, because Python includes it. The 183 ms and 0.1 ms in the introduction used 600,000 rounds, [OWASP's figure](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) for PBKDF2 (its first choice is Argon2id), and are one of [five similar pairs](attack-surface-experiments/opening.json), rounded. The figure used 4,000 rounds. The time of a longer hash varies more, so the same difference would take more tries to detect.
-
-**Port responses** were recorded in a Linux network namespace that contains only a loopback device ([`port_answers.py`](attack-surface-experiments/port_answers.py), [the packets](attack-surface-experiments/port_answers.jsonl)). The inventory ran [in another](attack-surface-experiments/inventory_demo.py).
-
-Everything ran on one virtual machine with 4 vCPUs of an Intel Xeon at 2.10 GHz, Linux 6.18.44 and Python 3.13.
-
-</details>
