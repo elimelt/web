@@ -244,7 +244,8 @@ function createPiano(container, startMidi = 48, endMidi = 84) {
     }
   }
 
-  const whiteKeys = [...container.querySelectorAll('.white-key')];
+  // Placed by percentage, so the keyboard can take any width.
+  const width = 100 / container.querySelectorAll('.white-key').length;
   let whiteIndex = 0;
 
   for (let midi = startMidi; midi <= endMidi; midi++) {
@@ -253,8 +254,8 @@ function createPiano(container, startMidi = 48, endMidi = 84) {
       const key = document.createElement('div');
       key.className = 'black-key';
       key.dataset.midi = String(midi);
-      const whiteKey = whiteKeys[whiteIndex - 1];
-      key.style.left = `${whiteKey.offsetLeft + whiteKey.offsetWidth - 9}px`;
+      key.style.left = `${whiteIndex * width}%`;
+      key.style.width = `${width * 0.6}%`;
       container.appendChild(key);
     } else {
       whiteIndex++;
@@ -399,14 +400,11 @@ function renderSheetMusic(midiNotes: number[], playingNotes = []) {
   const playingSet = new Set(playingNotes || []);
   const allNotesSet = new Set([...chordSet, ...playingSet]);
 
-  if (allNotesSet.size === 0) return;
-
   try {
     const VF = VexFlow;
     const renderer = new VF.Renderer(sheetMusicEl, VF.Renderer.Backends.SVG);
-    renderer.resize(200, 140);
+    renderer.resize(250, 176);
     const context = renderer.getContext();
-    context.scale(0.8, 0.8);
 
     let allNotes = [...allNotesSet];
 
@@ -419,11 +417,11 @@ function renderSheetMusic(midiNotes: number[], playingNotes = []) {
     const bassNotes = sorted.filter(m => m < 60);
     const trebleNotes = sorted.filter(m => m >= 60);
 
-    const trebleStave = new VF.Stave(0, 0, 220);
+    const trebleStave = new VF.Stave(0, 4, 249);
     trebleStave.addClef('treble');
     trebleStave.setContext(context).draw();
 
-    const bassStave = new VF.Stave(0, 70, 220);
+    const bassStave = new VF.Stave(0, 74, 249);
     bassStave.addClef('bass');
     bassStave.setContext(context).draw();
 
@@ -441,7 +439,7 @@ function renderSheetMusic(midiNotes: number[], playingNotes = []) {
         if (k.accidental) staveNote.addModifier(new VF.Accidental(k.accidental), i);
         const midi = notes[i];
         if (playingSet.has(midi) && !chordSet.has(midi)) {
-          staveNote.setKeyStyle(i, { fillStyle: '#2196F3', strokeStyle: '#2196F3' });
+          staveNote.setKeyStyle(i, { fillStyle: '#1f5fbf', strokeStyle: '#1f5fbf' });
         }
       });
 
@@ -493,6 +491,7 @@ function updateChordSymbol(midiNotes: number[], rebuildUI = true) {
 bassToggle.addEventListener('click', () => {
   bassToggle.classList.toggle('active');
   const isEnabled = bassToggle.classList.contains('active');
+  bassToggle.setAttribute('aria-pressed', String(isEnabled));
   if (audio) {
     audio.setBassEnabled(isEnabled);
     if (isEnabled && currentChord) {
@@ -836,14 +835,14 @@ function renderHistory() {
   if (fullHistory.length > chordHistory.length) {
     const ellipsis = document.createElement('button');
     ellipsis.className = 'history-chip';
-    ellipsis.textContent = '|||';
+    ellipsis.textContent = 'All';
     ellipsis.title = `View all ${fullHistory.length} chords`;
     ellipsis.addEventListener('click', openHistoryModal);
     chordHistoryEl.appendChild(ellipsis);
   }
 
   chordHistory.forEach((chord) => {
-    const item = document.createElement('span');
+    const item = document.createElement('button');
     item.className = 'history-chip';
     item.textContent = getTransposedSymbol(chord);
     item.title = `Click to play ${getTransposedSymbol(chord)}`;
@@ -993,11 +992,12 @@ function buildChordUI() {
 }
 
 buildChordUI();
+renderSheetMusic([]);
 
 async function startAudio() {
   if (audio) return;
 
-  startBtn.textContent = '⏳';
+  startBtn.textContent = 'Starting';
   startBtn.disabled = true;
 
   audio = new AudioEngine(NUM_VOICES, 0.2);
@@ -1011,7 +1011,7 @@ async function startAudio() {
 
   playChord(new Chord(currentKey, 'maj7'));
 
-  startBtn.textContent = '■';
+  startBtn.textContent = 'Stop';
   startBtn.classList.add('playing');
   startBtn.disabled = false;
 }
@@ -1026,11 +1026,11 @@ function stopAudio() {
   chordHistory = [];
   controller.reset();
 
-  startBtn.textContent = '▶';
+  startBtn.textContent = 'Play';
   startBtn.classList.remove('playing');
   chordDisplayContainerEl.classList.add('inactive');
   chordNameEl.textContent = '—';
-  sheetMusicEl.innerHTML = '';
+  renderSheetMusic([]);
   chordHistoryEl.innerHTML = '';
   highlightKeys(pianoEl, []);
   buildChordUI();
@@ -1044,6 +1044,8 @@ startBtn.addEventListener('click', toggleAudio);
 
 document.addEventListener('keydown', (e) => {
   if ((e.target as Element).tagName === 'INPUT' || (e.target as Element).tagName === 'TEXTAREA') return;
+  // Someone moving through the page by keyboard presses what is focused.
+  if (e.code === 'Space' && (e.target as Element).matches(':is(a, button, select):focus-visible')) return;
 
   if (e.code === 'Space') {
     e.preventDefault();
@@ -1124,4 +1126,11 @@ function midiNoteOff(midi) {
   updateSheetMusic();
 }
 
-initMIDI();
+// Browsers ask before they let a page use MIDI, so wait until someone starts to play.
+const askForMIDI = () => {
+  removeEventListener('pointerdown', askForMIDI);
+  removeEventListener('keydown', askForMIDI);
+  void initMIDI();
+};
+addEventListener('pointerdown', askForMIDI);
+addEventListener('keydown', askForMIDI);

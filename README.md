@@ -15,11 +15,12 @@ npm run dev
 
 Open http://localhost:3000. Astro reloads page, component, style, and script changes automatically.
 
-- `frontend/src/pages/` defines `/` and `/music/`.
+- `frontend/src/pages/` defines `/`, `/music/` and the page for addresses that don't exist.
 - `frontend/src/layouts/` contains shared document structure.
 - `frontend/src/components/` contains portfolio sections and music controls.
 - `frontend/js/` contains portfolio behavior and API clients; `frontend/music/` contains music behavior and theory.
-- `frontend/css/` contains global portfolio styles. Import styles from Astro components so the build bundles them.
+- `frontend/css/` contains the styles: `site.css` has the colors, type and masthead that every page shares, and the other files each cover one part. The colors match the notes site and the blog, so change them in all three. Import styles from Astro components so the build bundles them.
+- `frontend/src/lib/notes.ts` counts the notes in `notes/content/` when the site is built, for the dots on the front page. They change when elimelt.com is next deployed, not when a note is.
 - `frontend/public/` contains unchanged public assets, served at `/` (for example, `/assets/apple-touch.png`).
 
 Edit the component that owns a section instead of a monolithic HTML file. Browser behavior belongs in a processed Astro `<script>` or an imported TypeScript module. Use npm imports for browser libraries; Astro resolves and bundles them. Keep server-only code out of browser scripts. Existing interactive modules assume a full page load; client-side routing is intentionally not enabled.
@@ -37,4 +38,4 @@ Pushing to `main` builds `dist/frontend` and uploads it to Cloudflare Pages, whi
 
 ### Live features
 
-The services, visitors, chat, notes search, and click-tracking features need the homelab API (`infra/api`, served at api.elimelt.com). It is offline, so the site is built without them: the sections, their nav links, and their scripts are left out of the output, and the page makes no requests to the API. The code is kept. To bring them back, start the API and build with `LIVE_FEATURES=true` (the flag is read in `astro.config.mjs`); run `LIVE_FEATURES=true npm run test:browser` against that build to include the tests that cover them.
+The services, visitors, chat, and click-tracking features need the homelab API (`infra/api`, served at api.elimelt.com). It is offline, so the site is built without them: the sections, their nav links, and their scripts are left out of the output, and the page makes no requests to the API. The code is kept. To bring them back, start the API and build with `LIVE_FEATURES=true` (the flag is read in `astro.config.mjs`); run `LIVE_FEATURES=true npm run test:browser` against that build to include the tests that cover them.

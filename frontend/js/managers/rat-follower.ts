@@ -2,7 +2,7 @@
 
 export const RatFollower = {
   DEFAULTS: {
-    imgSrc: "assets/grep/grep-top.png",
+    imgSrc: "/assets/grep/grep-top.webp",
     size: 100,
     anchor: { x: 0, y: 0 },
     stiffness: 50,
@@ -11,6 +11,7 @@ export const RatFollower = {
     rotate: true,
     debug: false,
     angleOffset: 0,
+    start: null as { x: number; y: number } | null,
   },
 
   IDLE_THRESHOLD_MS: 3000,
@@ -31,11 +32,12 @@ export const RatFollower = {
 
     const config = Object.assign({}, this.DEFAULTS, options);
 
+    const start = config.start ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     const state = {
-      targetX: window.innerWidth / 2,
-      targetY: window.innerHeight / 2,
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2,
+      targetX: start.x,
+      targetY: start.y,
+      x: start.x,
+      y: start.y,
       vx: 0,
       vy: 0,
       lastTime: performance.now(),
@@ -170,7 +172,7 @@ export const RatFollower = {
       if (nowIdle !== state.isIdle) {
         state.isIdle = nowIdle;
         if (state.isIdle && state.currentSprite !== "full") {
-          img.src = "assets/grep/grep.png";
+          img.src = "/assets/grep/grep.webp";
           state.currentSprite = "full";
         } else if (!state.isIdle && state.currentSprite !== "top") {
           img.src = config.imgSrc;

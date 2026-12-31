@@ -1,3 +1,4 @@
+import '../css/live.css';
 import { getSystem, isApiAvailable, hideOfflineSection } from './api.js';
 
 const TABLE_STYLES = {
