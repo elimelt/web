@@ -15,7 +15,9 @@ type Node = {
   children?: Node[];
   attributes?: { type: string; name: string; value: unknown }[];
   data?: Record<string, unknown>;
-  position?: { start: { line: number } };
+  meta?: string | null;
+  spread?: boolean | null;
+  position?: { start: { line: number; offset?: number }; end: { line: number; offset?: number } };
 };
 type VFile = { path?: string; history?: string[]; value: unknown };
 
@@ -154,7 +156,7 @@ export function remarkNotes() {
           return i + 1;
         }
       }
-      if (node.type === "blockquote") callout(node);
+      if (node.type === "blockquote") callout(node, String(vfile.value));
       if (node.type === "table" && parent && parent.type !== "tableBox") {
         parent.children![i] = { type: "tableBox", data: { hName: "div", hProperties: { className: ["table"] } }, children: [node] };
         return i;
@@ -173,7 +175,40 @@ export function remarkNotes() {
       const raw = node.type === "text" && /\[\[[\w-]+\/[^\s\]]*/.exec(node.value!)?.[0];
       if (raw) mistake(file, node, `${raw} would show as it is written: the link isn't closed, or its address is cut up`);
     });
+    spans(tree, file, String(vfile.value));
   };
+}
+
+// ---- Where each block stands in the source, for editing on the page (src/edit/)
+
+const SPANNED = new Set(["paragraph", "heading", "tableCell", "code", "mermaid"]);
+
+/** Gives every block of text data-md="start+length", counted in signs from the start of its file. */
+function spans(tree: Node, file: string, value: string): void {
+  const note = corpus().notes.find((n) => n.file === file);
+  if (!note) return;
+  // A .md file arrives here without its frontmatter, a .mdx file with it.
+  const skipped = value === note.body ? note.start : value.length === note.start + note.body.length ? 0 : -1;
+  if (skipped < 0) return;
+  const mark = (node: Node, at: Node["position"]) => {
+    const [from, to] = [at?.start.offset, at?.end.offset];
+    if (from === undefined || to === undefined) return;
+    const span = `${from + skipped}+${to - from}`;
+    // The highlighter keeps nothing of a fence but its words after the language (code.ts).
+    if (node.type === "code") node.meta = [node.meta, `span=${span}`].filter(Boolean).join(" ");
+    else node.data = { ...node.data, hProperties: { ...(node.data?.hProperties as object), "data-md": span } };
+  };
+  const tight = new Set<Node>();
+  walk(tree, (node, parent) => {
+    // The page has no <p> in an item of a tight list, so the item stands for its words.
+    if (node.type === "list" && !node.spread && !node.children!.some((item) => item.spread)) {
+      for (const item of node.children!) {
+        tight.add(item);
+        if (item.children?.[0]?.type === "paragraph") mark(item, item.children[0].position);
+      }
+    }
+    if (SPANNED.has(node.type) && !(parent && tight.has(parent) && node.type === "paragraph")) mark(node, node.position);
+  });
 }
 
 /** Width and height of one of the site's own PNGs, so the text below doesn't jump when it arrives. */
@@ -200,13 +235,15 @@ function checked(url: string, file: string, node: Node): string {
 
 const NAMES: Record<string, string> = { tldr: "abstract", summary: "abstract", hint: "tip", important: "tip", caution: "warning", attention: "warning", cite: "quote", faq: "question", help: "question" };
 
-function callout(node: Node): void {
+function callout(node: Node, source: string): void {
   const first = node.children?.[0];
   const head = first?.type === "paragraph" ? first.children?.[0] : undefined;
   const m = head?.type === "text" ? /^\[!([a-zA-Z]+)\]([+-]?)[ \t]*/.exec(head.value!) : null;
   if (!m || !first?.children) return;
   const kind = NAMES[m[1].toLowerCase()] ?? m[1].toLowerCase();
   head!.value = head!.value!.slice(m[0].length);
+  const start = first.position?.start.offset ?? 0;
+  const titleLength = (source.indexOf("\n", start) + 1 || source.length) - start;
   // The title is the rest of the first line; what follows the line break is body.
   const title: Node[] = [];
   const body: Node[] = [];
@@ -222,14 +259,17 @@ function callout(node: Node): void {
     else title.push(child);
   }
   const named = title.some((t) => t.type !== "text" || t.value!.trim());
-  const rest = [...(body.some((b) => b.type !== "text" || b.value!.trim()) ? [{ type: "paragraph", children: body }] : []), ...node.children!.slice(1)];
+  // Both halves know where they stand in the source: the title ends with its line.
+  const at = first.position;
+  const cut = { line: 0, offset: at?.start.offset === undefined ? undefined : at.start.offset + titleLength };
+  const rest = [...(body.some((b) => b.type !== "text" || b.value!.trim()) ? [{ type: "paragraph", children: body, position: at && { start: cut, end: at.end } }] : []), ...node.children!.slice(1)];
   const words = named ? title : [text(kind[0].toUpperCase() + kind.slice(1))];
   const fold = m[2] !== "";
   node.data = {
     hName: fold ? "details" : "aside",
     hProperties: { className: ["callout", kind], ...(m[2] === "+" ? { open: true } : {}) },
   };
-  node.children = [{ type: "paragraph", data: { hName: fold ? "summary" : "p", hProperties: { className: ["callout-title"] } }, children: words }, ...rest];
+  node.children = [{ type: "paragraph", position: named && at ? { start: at.start, end: inBody ? cut : at.end } : undefined, data: { hName: fold ? "summary" : "p", hProperties: { className: ["callout-title"] } }, children: words }, ...rest];
 }
 
 // ---- Component tags, found by name

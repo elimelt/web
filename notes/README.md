@@ -40,6 +40,22 @@ A pull request's preview has `/look/`: `/look/?p=/<address>` shows a page at pho
 and desktop width, and `/look/?all` lists every page with errors or sideways
 scrolling.
 
+## Editing on the page
+
+Open `/edit/` once in a browser and turn editing on. Every note then has a
+pencil in its bar (or press `E`): click text to type in it, add Markdown between
+paragraphs, remove a block, or comment on a block or on selected words. Changes
+stay in that browser until they are exported.
+
+**Export** copies or saves one Markdown document. It lists each change with its
+section, file, line and words, then the comments, and ends with a patch for
+`git apply`. Changes that reach the site are cleared from the browser by
+themselves.
+
+The build marks each block with its place in the source (`data-md`, from
+`src/site/markdown.ts`), and `src/edit/` ties the words on the page to it. Only
+browsers with editing on load that code.
+
 ## Code and benchmarks
 
 Use a fenced code block for a short example that belongs in the narrative. Put
