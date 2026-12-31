@@ -73,9 +73,9 @@ else
 return inactive * inactive_ratio < active;
 ```
 
-Below 1 GB [this check](https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c#L2375) limits the active list to half of the pages. A hot file of 80 MB, read twice, is cut to about 60 of the 126 MB. With 10 GB of file pages, the active list may be ten times as long as the inactive one.
+Below 1 GB [this check](https://github.com/torvalds/linux/blob/v7.4/mm/vmscan.c#L2375) limits the active list to half of the pages. A hot file of 80 MB, read twice, is cut to about 60 of the 126 MB. With 10 GB of file pages, the active list may be ten times as long as the inactive one.<Side>A page is $2^{12}$ bytes (`PAGE_SHIFT` is 12), so the shift by 18 turns pages into GB. With the square root, the inactive list may be 250 MB of 1 GB, but only 3 GB of 100 GB. [The kernel's comment](https://github.com/torvalds/linux/blob/v6.18/mm/vmscan.c#L2291) says that this leaves most memory to the active list. It gives no reason for the 10.</Side>
 
-The second rule uses *refaults*, which are reads of pages that were evicted earlier. The kernel counts the pages that leave the inactive list, evicted or promoted. When it evicts a file page, it stores the current count in the page's place. On a refault it compares the stored count with the current one.
+The second rule uses *refaults*, which are reads of pages that were evicted earlier. The kernel counts the pages that leave the inactive list, evicted or promoted. When it evicts a file page, it stores the current count in the page's place, as a *shadow entry*. On a refault it compares the stored count with the current one.
 
 Suppose 20 MB have left since the page was evicted. With an inactive list 20 MB longer, the page would still be in memory. If the active list holds at least 20 MB, it was using that room. The page then goes [straight to the active list](https://github.com/torvalds/linux/blob/v7.4/mm/workingset.c#L430), and the oldest active pages start to move out. In the read after 80 MB above, the active list was empty, so every page returned to the inactive list.
 
@@ -123,7 +123,7 @@ Until 2024, reclaim summed the counts itself each time, and on large machines th
 
 ## The multi-generational LRU
 
-The *multi-generational LRU* keeps exact sizes, so outdated sums don't affect it. The kernel's build configuration sets which method a machine starts with, and `/sys/kernel/mm/lru_gen/enabled` shows and can change it: `0x0000` means the two lists.
+The *multi-generational LRU* keeps exact sizes, so outdated sums don't affect it. The kernel's build configuration sets which method a machine starts with, and `/sys/kernel/mm/lru_gen/enabled` shows and can change it: `0x0000` means the two lists, and `0x0007` the generations with [all three of their parts](https://github.com/torvalds/linux/blob/v6.18/Documentation/admin-guide/mm/multigen_lru.rst) on.
 
 The two methods also count repeated uses differently. The table gives the share of the hot file left after the scan on Linux 7.4, with all uses made before it:
 
@@ -181,7 +181,7 @@ A `grep` or a backup that can't be changed can run in a group of its own with a 
 The control group had a limit of 128 MB, of which 126 MB held file pages in every run. The files held random bytes on ext4 and were read 1 MiB at a time with a readahead window of 128 KB. [`sched.c`](reclaim-experiments/sched.c) runs a schedule of reads in a group of its own. It calls `mincore` to see which pages of the hot file are in memory, which doesn't count as a use. All shares are of the hot file. [The scripts](reclaim-experiments/README.txt) name every setting, and their [shortened output](reclaim-experiments/results/summary.txt) shows each run.
 
 - **The first and third figures** replay Linux 7.4 in a virtual machine under emulation with 2 CPUs. All 153 ways to place up to three reads 16 MB apart were run once under each design, with the counters kept up to date by reading `memory.stat` every 4 MB. The first figure's lists come from [a model](https://github.com/elimelt/web/blob/main/notes/src/figures/systems/operating-systems/memory/reclaim/scan-board/model.ts) of `vmscan.c` that runs in the page. At all 33 sample points of all 153 schedules, its share of the hot file is within 3 points of the recorded one. The same schedules on Linux 6.18 without emulation agree as well.
-- **Outdated lengths, pauses and times** come from a shared virtual machine with 4 vCPUs and Linux 6.18, not emulated, three to twenty runs each. The file sizes and limits below had one run each. `memory.stat` was read only where the text says so. A run counts as having lost the file if less than half was left. Folio size, readahead, the size of the hot file (16 to 96 MB) and the limit (128 and 256 MB) were changed one at a time. With one refresh right after the second read, pages left the active list every time.
+- **Outdated lengths, pauses and times** come from a shared virtual machine with 4 vCPUs and Linux 6.18, not emulated, three to twenty runs each. The file sizes and limits below had one run each. `memory.stat` was read only where the text says so. A run counts as having lost the file if less than half was left. The size of [folios](/systems/operating-systems/memory/page-cache#readahead), readahead, the size of the hot file (16 to 96 MB) and the limit (128 and 256 MB) were changed one at a time. With one refresh right after the second read, pages left the active list every time.
 - **Refaults, and the uses before the scan**: three runs each on 6.18 and 7.4 under emulation, with the same outcome except where the table or its side note says otherwise.
 - **`kswapd`**: six runs in a 400 MB virtual machine under emulation, three with each design. The split depends on timing.
 - **Not measured**: Linux 7.5, reclaim of the whole machine with old counters, and files larger than memory on real workloads.

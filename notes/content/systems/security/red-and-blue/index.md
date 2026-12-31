@@ -20,22 +20,22 @@ The notes on [[systems/security/index|Linux security]] cover the kernel's own de
 ## Planning
 
 1. [[systems/security/red-and-blue/authorization-and-scope|Authorization and scope of security tests]]: penetration tests, red, blue and purple teams, what an authorization letter specifies, and the relevant US and UK law.
-2. [[systems/security/red-and-blue/trust-boundaries|Trust boundaries and threat modeling]]: privilege separation in OpenSSH, STRIDE, and where a check has to run to be effective.
-3. [[systems/security/red-and-blue/stages-of-an-intrusion|Stages of an intrusion]]: the 2017 Equifax breach by date, with ATT&CK tactics and the control that was missing at each stage.
+2. [[systems/security/red-and-blue/trust-boundaries|Trust boundaries and threat modeling]]: privilege separation in OpenSSH, the STRIDE checklist of threats, and where a check has to run to be effective.
+3. [[systems/security/red-and-blue/stages-of-an-intrusion|Stages of an intrusion]]: the 2017 Equifax breach by date, with the tactics of ATT&CK (a public catalog of attacker behavior) and the control that was missing at each stage.
 
 ## Initial access and prevention
 
 4. [[systems/security/red-and-blue/attack-surface|Attack surface and information disclosure]]: open ports, error messages and response times that reveal which accounts exist.
 5. [[systems/security/red-and-blue/injection|Injection]]: why concatenated input changes how a query is parsed, bound parameters, and the same flaw in SQL, shells, HTML and language model prompts.
 6. [[systems/security/red-and-blue/password-storage|Password storage and guessing]]: stored hash formats, slow and memory-hard hashes, online rate limits, and current NIST guidance.
-7. [[systems/security/red-and-blue/phishing-and-passkeys|Phishing and passkeys]]: which authentication factors can be relayed, and why WebAuthn signatures cannot.
+7. [[systems/security/red-and-blue/phishing-and-passkeys|Phishing and passkeys]]: which authentication factors can be relayed, and why the signatures of passkeys (WebAuthn) cannot.
 8. [[systems/security/red-and-blue/broken-access-control|Broken access control]]: IDOR, CSRF and SSRF, with the checks in Mastodon, PostgreSQL, Go, Gitea and Amazon's metadata service.
-9. [[systems/security/red-and-blue/supply-chain|Software supply chain security]]: what lock files, signatures, provenance and reproducible builds each detect.
-10. [[systems/security/red-and-blue/vulnerability-prioritization|Prioritizing vulnerabilities]]: CVSS, CISA's list of known exploited vulnerabilities, EPSS, and the deadlines of CISA's Directive 26-04 for eight well-known vulnerabilities.
+9. [[systems/security/red-and-blue/supply-chain|Software supply chain security]]: what lock files, signatures, records of how a package was built (provenance) and reproducible builds each detect.
+10. [[systems/security/red-and-blue/vulnerability-prioritization|Prioritizing vulnerabilities]]: CVSS severity scores, the list of known exploited vulnerabilities kept by the US cybersecurity agency CISA, EPSS forecasts of exploitation, and the deadlines of CISA's Directive 26-04 for eight well-known vulnerabilities.
 
 ## After initial access
 
-11. [[systems/security/red-and-blue/lateral-movement|Lateral movement]]: which sign-ins leave credentials behind, SSH certificates, Windows LAPS, and outbound filtering.
+11. [[systems/security/red-and-blue/lateral-movement|Lateral movement]]: which sign-ins leave credentials behind, SSH certificates, a separate administrator password for each Windows machine (LAPS), and outbound filtering.
 
 ## Detection
 
@@ -45,8 +45,8 @@ The notes on [[systems/security/index|Linux security]] cover the kernel's own de
 ## Response and recovery
 
 14. [[systems/security/red-and-blue/containment-and-eviction|Containment and eviction]]: when to contain at once and when to scope first, revoking credentials and sessions, evidence, and notification deadlines.
-15. [[systems/security/red-and-blue/backups-and-recovery|Backups and recovery]]: immutable copies, retention against dwell time, and restore tests.
-16. [[systems/security/red-and-blue/purple-team-exercise|A purple team exercise]]: what CISA's red teams did undetected, and testing one Sigma rule from log source to regression test.
+15. [[systems/security/red-and-blue/backups-and-recovery|Backups and recovery]]: immutable copies, how long to keep them when an intruder may go undetected for weeks (dwell time), and restore tests.
+16. [[systems/security/red-and-blue/purple-team-exercise|A purple team exercise]]: what CISA's red teams did undetected, and testing one detection rule, written in the Sigma format, from log source to regression test.
 
 ## Reference
 

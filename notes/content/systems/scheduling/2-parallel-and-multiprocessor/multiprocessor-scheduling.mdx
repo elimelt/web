@@ -36,7 +36,7 @@ sources:
     type: paper
 ---
 
-A loop of 2,000 steps, each 1 ms long, took 2.3 seconds on a Linux machine with two threads, each pinned to its own CPU. The threads waited for each other at a barrier after every step. With an unrelated busy thread on one of the two CPUs, the same loop took 4.6 seconds, although the busy thread received only a quarter of the total CPU time.
+A loop of 2,000 steps, each 1 ms long, took 2.3 seconds on a Linux machine with two threads, each pinned to its own CPU. The threads waited for each other at a barrier after every step, a structure called *bulk synchronous parallel* (BSP). With an unrelated busy thread on one of the two CPUs, the same loop took 4.6 seconds, although the busy thread received only a quarter of the total CPU time.
 
 <Company id="company" />
 
@@ -74,7 +74,7 @@ On the test machine a load from the shared cache took 53 ns, so $c$ is about 0.2
 
 Refilling a CPU's own cache takes longer than taking the lock. If 1 MiB of a thread's data is only in the shared cache, loading its 16,384 lines one after another takes about 0.9 ms, over a fifth of a 4 ms run.
 
-[An example scheduler](https://gbmc.googlesource.com/linux/+/refs/heads/master/tools/sched_ext/scx_simple.bpf.c) in the Linux source uses a single queue, which is expected to work reasonably well on CPUs that share an L3 cache. The kernel's own scheduler also serves threads that run for microseconds. It [keeps a queue per CPU](https://people.ece.ubc.ca/~sasha/papers/eurosys16-final29.pdf), so a switch needs no shared lock.
+[An example scheduler](https://gbmc.googlesource.com/linux/+/refs/heads/master/tools/sched_ext/scx_simple.bpf.c) in the Linux source, written in BPF for [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals#sched_ext|sched_ext]], uses a single queue, which is expected to work reasonably well on CPUs that share an L3 cache. The kernel's own scheduler also serves threads that run for microseconds. It [keeps a queue per CPU](https://people.ece.ubc.ca/~sasha/papers/eurosys16-final29.pdf), so a switch needs no shared lock.
 
 With separate queues, a CPU can be idle while a thread waits elsewhere. A thread normally returns to the CPU where it last ran, which is called **affinity**, but a CPU about to go idle may take it over. A refill of 0.9 ms is shorter than a wait of up to 4 ms for a turn to end.
 
@@ -90,7 +90,7 @@ The threads above sleep at the barrier. Sleeping and waking each enter the kerne
 
 <Listing id="barrier" file="multiprocessor-scheduling-experiments/bsp.c" lines="33-42" name="bsp.c, the program that was measured" />
 
-The last thread to arrive flips `sense`, and the others poll it in <Try on="barrier" do="39-40">a loop</Try>. The kernel cannot distinguish this polling from useful work. A spinning thread keeps its CPU until its turn ends, although the other program could use the time. That CPU is never idle, so it also does not take over the thread that the others wait for.
+The last thread to arrive flips `sense`, and the others poll it in <Try on="barrier" do="39-40">a loop</Try> with [[systems/operating-systems/concurrency/spinlocks#The pause instruction|a `pause` instruction]].<Side>This is a *sense-reversing* barrier. If `sense` had to be reset to 0 after each step, a slow thread could miss the time at 1 and never leave its loop. Here the value that releases the threads alternates between 1 and 0, so nothing is reset.</Side> The kernel cannot distinguish this polling from useful work. A spinning thread keeps its CPU until its turn ends, although the other program could use the time. That CPU is never idle, so it also does not take over the thread that the others wait for.
 
 With spinning barriers the two copies took 6.8 seconds pinned and 7.2 when free to move.
 
@@ -100,7 +100,7 @@ A bug [found in Linux in 2016](https://people.ece.ubc.ca/~sasha/papers/eurosys16
 
 ## Gang scheduling
 
-The loss from spinning depends on when each CPU switches from one program to the other. In the figure, both CPUs alternate between programs A and B in turns of 4 ms, and the slider delays the switches of CPU 2.<Side>Linux's target for a turn is 2.1 ms on four CPUs, but [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|a turn ends only at a timer tick]], here every 4 ms.</Side> With <Try on="turns" do="1ms 4">opposite turns</Try>, the two programs together take twice as long as one after the other.
+The loss from spinning depends on when each CPU switches from one program to the other. In the figure, both CPUs alternate between programs A and B in turns of 4 ms, and the slider delays the switches of CPU 2.<Side>Linux's target for a turn is [0.7 ms](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/fair.c#L79) times one plus the base-2 logarithm of the number of CPUs, counting at most 8. On four that is 2.1 ms. However, [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals|a turn ends only at a timer tick]], here every 4 ms.</Side> With <Try on="turns" do="1ms 4">opposite turns</Try>, the two programs together take twice as long as one after the other.
 
 <Turns id="turns" />
 
@@ -112,9 +112,9 @@ Four of the five recorded runs with pinned threads needed between 1.45 and 1.6 t
 
 With <Try on="turns" do="10ms 4">10 ms of work</Try> between barriers, a step is longer than a turn, so a thread whose partner is off its CPU still has work of its own. The offset then has almost no effect.
 
-A virtual machine's kernel also spins on locks as if all its CPUs were running. [VMware's ESX](https://www.vmware.com/files/pdf/techpaper/VMW_vSphere41_cpu_schedule_ESX.pdf) therefore measures how far a guest's CPUs run apart, and since version 4 it stops those too far ahead until the others catch up.
+A virtual machine's kernel also spins on locks as if all its CPUs were running. [VMware's ESX](https://www.vmware.com/files/pdf/techpaper/VMW_vSphere41_cpu_schedule_ESX.pdf) therefore measures how far a guest's CPUs run apart, and since version 4 it stops those too far ahead until the others catch up. The paper calls this *relaxed co-scheduling*.
 
-Spinning for a limited time and then sleeping also reduces the loss. GCC's OpenMP library [spins 300,000 times](https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html) by default, and only 100 times if it has started more threads than there are CPUs. It counts only its own threads, so two programs with a thread on every CPU both use the long spin.
+[[algorithms/optimization/ski-rental#The same choice in computer systems|Spinning for a limited time and then sleeping]] also reduces the loss. GCC's OpenMP library [spins 300,000 times](https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html) by default, and only 100 times if it has started more threads than there are CPUs. It counts only its own threads, so two programs with a thread on every CPU both use the long spin.
 
 <span id="a-cpu-each"></span>
 
@@ -124,7 +124,7 @@ Spinning for a limited time and then sleeping also reduces the loss. GCC's OpenM
 
 Space sharing cannot speed up the measured loop itself, which is fully parallel, but it removes the waiting at barriers. With a CPU each, and so one thread each, the two copies took 4.2 to 4.5 seconds, about as long as threads that sleep and are free to move.
 
-`taskset` divides the CPUs between two programs, but any other thread may still run on them:
+[[systems/performance/microbenchmarks/benchmark-idioms#Pinning, sibling threads and clock speed|`taskset`]] divides the CPUs between two programs, but any other thread may still run on them:
 
 ```sh
 taskset -c 0-3 ./a &
@@ -145,7 +145,7 @@ On one processor, running [[systems/scheduling/1-single-resource/real-time-sched
 
 <Deadline id="deadline" />
 
-A and B are due first, so they get both processors. C starts at 2 ms and finishes at 12, a millisecond late, because it cannot run on two processors at once. With shorter A and B and a tighter C, the same miss happens at just over half of the capacity, and with $m$ processors at just over $1/m$ ([Dhall and Liu](https://doi.org/10.1287/opre.26.1.127)).
+A and B are due first, so they get both processors. C starts at 2 ms and finishes at 12, a millisecond late, because it cannot run on two processors at once. With shorter A and B and a tighter C, the same miss happens at just over half of the capacity, and with $m$ processors at just over $1/m$ ([Dhall and Liu](https://doi.org/10.1287/opre.26.1.127)). This is known as Dhall's effect.
 
 C meets its deadline on a processor of its own. However, a division doesn't always exist. Three tasks that each need slightly more than half a processor don't fit on two.
 

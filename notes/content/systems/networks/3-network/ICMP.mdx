@@ -78,9 +78,9 @@ The same loop in Python:
 
 <Listing id="code" file="ICMP-experiments/traceroute.py" name="traceroute.py, tested on the recorded path. It runs without root on Linux." />
 
-Every ICMP error quotes the packet that caused it: the IP header and [at least the first 8 bytes](https://www.rfc-editor.org/rfc/rfc1122.txt) after it. For UDP those 8 bytes hold both port numbers. The kernel uses them to find the socket that sent the probe, and queues the error where <Try on="code" do="18-19">the program can read it</Try>. The real `traceroute` has [16 probes out at once](https://man7.org/linux/man-pages/man8/traceroute.8.html) and matches the answers in the same way.
+Every ICMP error quotes the packet that caused it: the IP header and [at least the first 8 bytes](https://www.rfc-editor.org/rfc/rfc1122.txt) after it.<Side>Linux quotes [as much as fits](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/icmp.c#L760-L766) in an ICMP packet of 576 bytes, the size that every host has to accept. That leaves 548 bytes for the quote.</Side> For UDP those 8 bytes hold both port numbers. The kernel uses them to find the socket that sent the probe, and queues the error where <Try on="code" do="18-19">the program can read it</Try>.<Side>With `IP_RECVERR` set, `MSG_ERRQUEUE` returns [a 16-byte record](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/errqueue.h) of the error, whose byte 5 is the ICMP type, and then the address of the machine that answered. Four bytes of address family and port come before the IP address, at bytes 20 to 23.</Side> The real `traceroute` has [16 probes out at once](https://man7.org/linux/man-pages/man8/traceroute.8.html) and matches the answers in the same way.
 
-The probe that reaches the server has to cause an error too, because the server might not reply otherwise. The loop therefore sends to ports from 33434 up, which are unlikely to be in use. When [no socket is bound](/systems/networks/4-transport/UDP) to the port, the server answers *port unreachable*. <Try on="code" do="29-30">Any kind of *unreachable* ends the loop</Try>.
+The probe that reaches the server has to cause an error too, because the server might not reply otherwise. The loop therefore sends to ports from 33434 up, which are unlikely to be in use.<Side>The [original program](https://stuff.mit.edu/afs/net.mit.edu/tools/src/traceroute/traceroute.c) writes the number as `32768+666` and calls it "an unlikely value". It gives no reason for the 666.</Side> When [no socket is bound](/systems/networks/4-transport/UDP) to the port, the server answers *port unreachable*. <Try on="code" do="29-30">Any kind of *unreachable* ends the loop</Try>.
 
 `traceroute -I` sends Echo Requests instead. They have no ports, but [a sequence number](https://datatracker.ietf.org/doc/html/rfc792) in their first 8 bytes serves the same purpose. The server answers with an <Try on="bench" do="echo ttl=1,2,3,4">Echo Reply</Try>.
 
@@ -98,7 +98,7 @@ If the sender has set the Don't Fragment bit, the router discards the packet and
 
 The largest packet that fits every link is the *path MTU* (maximum transmission unit). [Path MTU discovery](https://datatracker.ietf.org/doc/html/rfc1191) sets the bit on every packet, starts with a large size, and reduces it after each *too big* report.
 
-TCP does this with its own segments. A transfer over this path began with 1,448 bytes in each, which is 1,500 less 52 for the headers. After the report from router 2, TCP sent the same bytes again with 1,348 in each.<Side>A *too big* message can be forged. Linux ignores one whose [quoted sequence number](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_ipv4.c) isn't among the bytes in flight.</Side> After 10 minutes Linux tries the larger size again, since the route may have changed.
+TCP does this with its own segments. A transfer over this path began with 1,448 bytes in each, which is 1,500 less 52 for the headers: 20 for IP, 20 for TCP and 12 for TCP's timestamp option. After the report from router 2, TCP sent the same bytes again with 1,348 in each.<Side>A *too big* message can be forged. Linux ignores one whose [quoted sequence number](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_ipv4.c) isn't among the bytes in flight.</Side> After 10 minutes, the interval that the RFC recommends, Linux tries the larger size again, since the route may have changed.
 
 <span id="a-router-that-keeps-quiet"></span>
 
@@ -110,11 +110,11 @@ Some networks drop ICMP. On path B in the figure, router 2 forwards packets, but
 
 On path B, router 2 discards <Try on="bench" do="size=1500 df quiet">1,500 bytes with Don't Fragment</Try>, and the sender gets no report. This is a *black hole*. Small packets pass, so a TCP connection opens and then hangs at the first full-size segment. The transfer over path B had delivered nothing after 20 seconds, while TCP [repeatedly resent one oversized segment](/systems/networks/4-transport/TCP).
 
-The filter should let *too big* (type 3, code 4) through. Where it can't be changed, another router on the path can [lower the segment size](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html) that the two ends announce when they connect.
+The filter should let *too big* (type 3, code 4) through. Where it can't be changed, another router on the path can [lower the segment size](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html) that the two ends announce when they connect (MSS clamping, for maximum segment size).
 
 A sender can also find the size without reports from routers, because the server answers every probe that arrives. A binary search over the sizes in the figure <Try on="bench" do="size=1500,780,1140,1320,1220,1260,1240 df quiet">takes seven probes</Try> to find that path B takes 1,240 bytes and not 1,260.
 
-TCP can [run such a search](https://datatracker.ietf.org/doc/html/rfc4821) with its own segments as probes and their acknowledgments as answers, and [so can QUIC](https://datatracker.ietf.org/doc/html/rfc8899.html). In Linux the TCP search is off by default. With [`tcp_mtu_probing`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst) set to 1, the transfer over path B resumed after 6.5 seconds, first with 1,024 bytes in each segment and soon with 1,187, which is 1,239 with the headers.
+TCP can [run such a search](https://datatracker.ietf.org/doc/html/rfc4821) with its own segments as probes and their acknowledgments as answers, and [so can QUIC](https://datatracker.ietf.org/doc/html/rfc8899.html). In Linux the TCP search is off by default. With [`tcp_mtu_probing`](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst) set to 1, the transfer over path B resumed after 6.5 seconds, first with 1,024 bytes in each segment, the setting `tcp_base_mss`, and soon with 1,187, which is 1,239 with the headers.
 
 <span id="six-answers-then-one-a-second"></span>
 
@@ -136,7 +136,7 @@ A star can come from a filter or from a rate limit. In a second trace a few seco
 
 ### The global limit as a side channel
 
-A second limit covers all destinations together: 50 errors at once, then about 1,000 a second. One sender's answers can therefore depend on what another has just sent. In 2020 this [was found to reveal](https://blog.apnic.net/2021/11/30/modern-oses-dns-cache-poisoning-attacks/) the port on which a DNS resolver was waiting for an answer, which makes [a forged answer far easier](/systems/networks/5-application/DNS#forged-replies-and-dnssec).
+A second limit covers all destinations together: 50 errors at once, then about 1,000 a second. One sender's answers can therefore depend on what another has just sent. In 2020 this [was found to reveal](https://blog.apnic.net/2021/11/30/modern-oses-dns-cache-poisoning-attacks/) the port on which a DNS resolver was waiting for an answer, which makes [a forged answer far easier](/systems/networks/5-application/DNS#forged-replies-and-dnssec) (the SAD DNS attack).
 
 The attacker sent packets to 50 of the resolver's ports, with the source address forged as that of the name server that the resolver had asked. One more packet, from the attacker's own address, went to a closed port. If all 50 ports were closed, the packets to them had used up the errors, and the last packet got no answer. An answer meant that the open port was among the 50.
 
@@ -164,7 +164,7 @@ IPv6 routers never fragment, so *packet too big* matters even more there. IPv6 a
 <details>
 <summary>How the answers were recorded</summary>
 
-The path is made of five Linux network namespaces, two hosts and three routers, joined by virtual cables. Every link takes 1,500 bytes except the one between routers 2 and 3, which takes 1,400 bytes on path A and 1,240 on path B, where a routing rule discards the ICMP that router 2 itself sends. [`topo.py`](ICMP-experiments/topo.py) builds it.
+The path is made of five Linux [network namespaces](/systems/security/namespaces-and-containers), two hosts and three routers, joined by virtual cables. Every link takes 1,500 bytes except the one between routers 2 and 3, which takes 1,400 bytes on path A and 1,240 on path B, where a routing rule discards the ICMP that router 2 itself sends. [`topo.py`](ICMP-experiments/topo.py) builds it.
 
 [`record.py`](ICMP-experiments/record.py) sent all 2,920 combinations that the figure offers, one at a time, with the rate limits off, and waited a quarter of a second for each answer. A test checks the figure against [every captured reply](ICMP-experiments/raw/bench.json.gz).
 

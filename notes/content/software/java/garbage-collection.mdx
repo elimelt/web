@@ -70,19 +70,19 @@ The benchmark program is a cache of 277,401 entries, about 200 MB, which two thr
 
 <Listing id="request" file="garbage-collection-experiments/request-excerpt.java" name="the end of request() in GcBench.java, with line breaks and comments changed" />
 
-The objects from <Try on="request" do="2-10">the first part</Try> are dead when the request returns. Only <Try on="request" do="15">the new entry</Try>, created by one request in twenty, stays reachable. Most programs behave in this way, so it is efficient to [collect new objects separately](https://doi.org/10.1145/800020.808261).
+The objects from <Try on="request" do="2-10">the first part</Try> are dead when the request returns.<Side>The 40 is an estimate of the bytes that each small node needs. A node has a 12-byte header, a 4-byte reference and an 8-byte number, and its place in the list takes 4 more, which makes 28.</Side> Only <Try on="request" do="15">the new entry</Try>, created by one request in twenty, stays reachable. Most programs behave in this way, so it is efficient to [collect new objects separately](https://doi.org/10.1145/800020.808261).
 
 Serial, the simplest collector in HotSpot (the usual JVM), allocates in a space called *eden*. When eden is full, the collector pauses the program and copies the live objects in it, with one thread, into a small *survivor space*. An object that has been copied a few times moves to the *old generation*, which is collected far less often.
 
 <Try on="request" do="15">Line 15</Try> stores a new entry in an old array, and that may be the only reference to the entry. A collection that examined only new objects would free it. Searching the old generation for such references would mean reading the 200 MB of live data every time.
 
-The compiler therefore adds a few instructions, a *write barrier*, to every store of a reference. They mark the 512-byte *card* of memory that contains the changed field, and a young collection reads only the marked cards.
+The compiler therefore adds a few instructions, a *write barrier*, to every store of a reference. They mark the 512-byte *card* of memory that contains the changed field, and a young collection reads only the marked cards.<Side>The marks are a table with one byte per card. A store finds its card by shifting the field's address right by 9 bits, since $512 = 2^9$, and the table takes 0.2% of the heap.</Side>
 
 <span id="predict-the-log"></span>
 
 ### Predicting the number of collections
 
-The number of collections is approximately the amount allocated divided by the size of eden. In a 600 MB heap, Serial's eden is 160 MB (of 2<sup>20</sup> bytes, as the JVM counts). At 3,550 bytes per request and 413,000 requests a second, the program allocates 1,400 MB a second and fills eden 87 times in ten seconds. The log shows 90 collections.
+The number of collections is approximately the amount allocated divided by the size of eden. In a 600 MB heap, Serial's eden is 160 MB (of 2<sup>20</sup> bytes, as the JVM counts).<Side>By default the old generation gets twice as much memory as the new objects (`NewRatio=2`). Of the 200 MB for new objects, eden takes eight tenths and each of two survivor spaces one tenth (`SurvivorRatio=8`).</Side> At 3,550 bytes per request and 413,000 requests a second, the program allocates 1,400 MB a second and fills eden 87 times in ten seconds. The log shows 90 collections.
 
 The table gives the same calculation for three heap sizes, and the median pause:
 
@@ -94,7 +94,7 @@ The table gives the same calculation for three heap sizes, and the median pause:
 
 **At 300 MB, every collection is a full one.** Serial gives two thirds of the heap, here 200 MB, to the old generation, and the live data doesn't quite fit. The program is paused for 71% of the ten seconds.
 
-**At 1,200 MB, each pause is twice as long as at 600 MB.** Eden is twice as large, so twice as many entries have been replaced since the last collection: 3.3 MB of them against 1.7. Each is copied six or seven times before it counts as old, so a pause copies about 22 MB instead of 11.
+**At 1,200 MB, each pause is twice as long as at 600 MB.** Eden is twice as large, so twice as many entries have been replaced since the last collection: 3.3 MB of them against 1.7. Each is copied six or seven times before it counts as old, so a pause copies about 22 MB instead of 11.<Side>Serial [sets the number](https://github.com/openjdk/jdk21u/blob/jdk-21%2B35/src/hotspot/share/gc/shared/ageTable.cpp) so that about half of a survivor space is used, up to 15 copies. At 600 MB that is half of 20 MB, which six rounds of 1.7 MB fill.</Side>
 
 The larger heap avoids full collections. Each ten-second run at 600 MB had one, which took 407 to 486 ms.
 
@@ -139,11 +139,11 @@ All five collectors ran the cache on two processors with two request threads, wh
 
 A concurrent collector has to finish before the program has used up the free memory. When Shenandoah falls behind, it delays allocating threads for short periods, which it calls [pacing](https://raw.githubusercontent.com/openjdk/jdk21u/jdk-21%2B35/src/hotspot/share/gc/shenandoah/shenandoahPacer.cpp). ZGC lets them run until no memory is free and then blocks them. Neither delay counts as a pause.
 
-Parallel is slow at 300 MB for the same reason as Serial: its old generation is too small for the live data. G1 divides the heap into 1 MB regions and gives each generation as many as it needs.
+Parallel is slow at 300 MB for the same reason as Serial: its old generation is too small for the live data. G1 divides the heap into 1 MB regions and gives each generation as many as it needs.<Side>G1 [aims for 2,048 regions](https://github.com/openjdk/jdk21u/blob/jdk-21%2B35/src/hotspot/share/gc/g1/heapRegionBounds.hpp) whose size is a power of two and at least 1 MB, so regions become larger than 1 MB in heaps over 2 GB.</Side>
 
 At 1,200 MB ZGC spent almost no time paused or waiting, yet it served 491,000 requests a second and Parallel 780,000. Its collector threads used 2.9 of the 20 core-seconds, which explains part of the gap. For the rest, the requests' own code must have run slower.
 
-Load barriers are a likely reason, and so are ZGC's references, which take 8 bytes each instead of 4. These runs don't show what either costs.<Side>The throughput of runs with the same setup [differed by up to 27%](garbage-collection-experiments/results.json).</Side>
+Load barriers are a likely reason, and so are ZGC's references, which take 8 bytes each instead of 4.<Side>In heaps up to 32 GB, the other collectors store a reference as a 32-bit count of 8-byte units. ZGC keeps [marks of its own](https://openjdk.org/jeps/439) in spare bits of a 64-bit reference, and its barriers test them.</Side> These runs don't show what either costs.<Side>The throughput of runs with the same setup [differed by up to 27%](garbage-collection-experiments/results.json).</Side>
 
 This setup is unfavorable to ZGC and Shenandoah, because the requests kept both processors busy and the collector's threads took time from the program. Idle cores, which weren't measured, would reduce that cost and perhaps the waiting, but not the cost of load barriers.
 
@@ -180,11 +180,11 @@ Pauses in the ten seconds at full speed, in ms: the median of the three runs' 99
 
 ZGC [aims for pauses of at most 1 ms](https://openjdk.org/jeps/439). Its work in them stayed under 0.3 ms, but with both processors busy it took up to 9.4 ms for all threads to stop.
 
-**Setup.** 4 vCPU Intel Xeon (Granite Rapids, KVM) at 2.3 GHz, 15 GB, Linux 6.18.44, OpenJDK 21.0.13.1. The JVM ran on CPUs 2 and 3 with `-XX:ActiveProcessorCount=2` and `-Xms` equal to `-Xmx`. Other jobs shared the machine, pinned to CPUs 0 and 1. Flags are otherwise the defaults, listed in [`jvm-flags.txt`](garbage-collection-experiments/jvm-flags.txt).
+**Setup.** 4 vCPU Intel Xeon 6 (code name [[reference/cheatsheets/processor-generations|Granite Rapids]]; a KVM guest) at 2.3 GHz, 15 GB, Linux 6.18.44, OpenJDK 21.0.13.1. The JVM ran on CPUs 2 and 3 with `-XX:ActiveProcessorCount=2`, the CPU count that the JVM then assumes, and a heap of fixed size (`-Xms` equal to `-Xmx`). Other jobs shared the machine, pinned to CPUs 0 and 1. Flags are otherwise the defaults, listed in [`jvm-flags.txt`](garbage-collection-experiments/jvm-flags.txt).
 
 **Runs.** 5 s of warm-up, 10 s at full speed, then 12 s at 100,000 requests a second. Three runs of each of the 15 setups. The program is [`GcBench.java`](garbage-collection-experiments/GcBench.java), started by [`run.sh`](garbage-collection-experiments/run.sh). [`analyze.py`](garbage-collection-experiments/analyze.py) turned the logs, which weren't kept, into [`results.json`](garbage-collection-experiments/results.json).
 
-**Accounting.** [`ledger.py`](garbage-collection-experiments/ledger.py) adds up the bars and the predictions. Pauses are whole safepoints, with the time to reach and leave them. Processor time covers the JVM's collector threads only, so it excludes barrier work in the request threads. [`AllocPerRequest.java`](garbage-collection-experiments/AllocPerRequest.java) counts bytes per request. The survivors and the log lines under "Heap size" come from separate runs on 29 December 2026, of which only byte counts were used ([`survivors.py`](garbage-collection-experiments/survivors.py)).
+**Accounting.** [`ledger.py`](garbage-collection-experiments/ledger.py) adds up the bars and the predictions. Pauses are whole safepoints, meaning stops of all the program's threads, with the time to reach and leave them. Processor time covers the JVM's collector threads only, so it excludes barrier work in the request threads. [`AllocPerRequest.java`](garbage-collection-experiments/AllocPerRequest.java) counts bytes per request. The survivors and the log lines under "Heap size" come from separate runs on 29 December 2026, of which only byte counts were used ([`survivors.py`](garbage-collection-experiments/survivors.py)).
 
 </details>
 
@@ -196,7 +196,7 @@ ZGC [aims for pauses of at most 1 ms](https://openjdk.org/jeps/439). Its work in
 
 The [tuning guide](https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html) recommends adjusting the heap first and changing the collector if that isn't enough. Here, going from 1.5 to 3 times $L$ raised throughput by at least 40% under every collector.
 
-With `-Xlog:gc` the JVM prints the memory used before and after each collection and the space available. These two lines, shortened, are from Serial in the 600 MB heap:
+With `-Xlog:gc` the JVM prints the memory used before and after each collection and the space available. These two lines, shortened, are from Serial in the 600 MB heap, where 580 MB can be used because one of the two survivor spaces is always empty:
 
 ```text
 Pause Young  395M->236M(580M)
@@ -215,6 +215,8 @@ Two consecutive young collections give the allocation rate: memory used before t
 | p99.9 latency of a few ms | ZGC | 3 to 5 ms at 600 MB and up; half to two thirds of Parallel's throughput |
 | small heap | G1, the default on most servers | 529,000 requests/s at 300 MB; the next best served 186,000 |
 
-This is one synthetic workload, but [a study of the DaCapo programs](https://arxiv.org/abs/2112.07880) on JDK 17 found a similar order.<Side>With 2.4 times the smallest heap that each program could run in, collection added at least 7% to the running time under Parallel, 11% under G1, 14% under Serial, 64% under Shenandoah and 82% under ZGC, then without generations.</Side>
+This is one synthetic workload, but [a study](https://arxiv.org/abs/2112.07880) of the [DaCapo programs](https://github.com/dacapobench/dacapobench), a suite of open-source Java applications for benchmarks, found a similar order on JDK 17.<Side>With 2.4 times the smallest heap that each program could run in, collection added at least 7% to the running time under Parallel, 11% under G1, 14% under Serial, 64% under Shenandoah and 82% under ZGC, then without generations.</Side>
 
-ZGC with generations needs a flag in 21 and has been the default form since 23. Shenandoah [gained generations](https://openjdk.org/jeps/521) as a supported mode in 25, enabled with `-XX:ShenandoahGCMode=generational`.
+Without a flag, JDK 21 uses G1 if it finds at least two processors and about 2 GB of memory, and [Serial otherwise](https://github.com/openjdk/jdk21u/blob/jdk-21%2B35/src/hotspot/share/runtime/os.cpp), for instance in a container limited to one processor.
+
+ZGC with generations needs a flag in 21 (`-XX:+ZGenerational`, beside `-XX:+UseZGC`) and has been the default form since 23. Shenandoah [gained generations](https://openjdk.org/jeps/521) as a supported mode in 25, enabled with `-XX:ShenandoahGCMode=generational`.

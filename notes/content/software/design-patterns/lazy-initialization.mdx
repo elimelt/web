@@ -80,7 +80,7 @@ The kernel finds a connected UDP socket by a hash of the addresses and ports. Th
 
 <Excerpt file="lazy-initialization-code/udp-hash.c" name="Linux 7.4">
 
-- `laddr`, `lport`, `faddr` and `fport` are the local and foreign address and port.
+- `laddr`, `lport`, `faddr` and `fport` are the local and foreign address and port. The types `__be32` and `__be16` say that a value is in network byte order (big-endian). `lport`, a `__u16`, is in the CPU's own order.
 - `net_hash_mix(net)` is a random number chosen for each network namespace.
 - `net_get_random_once` is `DO_ONCE(get_random_bytes, ...)`.
 
@@ -91,9 +91,9 @@ This function can run for every received packet. `DO_ONCE` therefore removes its
 <Excerpt file="lazy-initialization-code/do-once.h" name="Linux 7.4">
 
 - `({ ... })` is a block that has a value, a GCC extension. A `static` variable inside it exists once for each place where the macro is written.
-- A static key is a condition compiled into the code as a jump or a no-op, with no variable to load. Changing the key rewrites that instruction in the running kernel. Kernels built without this support test a variable.
+- A static key is a condition compiled into the code as a jump or a no-op, with no variable to load. Changing the key rewrites that instruction in the running kernel. Kernels built without this support test a variable. A key defined with `DEFINE_STATIC_KEY_TRUE` starts as true, so the first call jumps to the block.
 - `static_branch_unlikely` tests the key, and places the block out of the way of the normal path.
-- `__section` puts `___done` next to the other flags of this kind in the kernel's data.
+- `__section` puts `___done` next to the other flags of this kind in the kernel's data. The two dots keep it apart from sections named `.data.variable`, which the compiler option `-fdata-sections` makes and the linker script [merges into `.data`](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/vmlinux.lds.h#L131-L135).
 - `__VA_ARGS__` stands for the arguments after `func`, and `THIS_MODULE` for the kernel module that contains the call.
 
 </Excerpt>
@@ -139,9 +139,10 @@ On some Unix systems, Rust's standard library reads random bytes from a file, wh
 
 <Excerpt file="lazy-initialization-code/once-lock.rs" name="Rust 1.99.1">
 
-- `T` is the type of the value, `E` the type of the error, and `F` the type of the initializer. A `Result` is either `Ok` with a value or `Err` with an error.
+- `T` is the type of the value, `E` the type of the error, and `F` the type of the initializer. The bound `FnOnce` promises to call the function at most once, so the function may give away what it has captured. A `Result` is either `Ok` with a value or `Err` with an error.
 - `?` returns from the function if the result is an error.
 - `call_once_force` makes other threads wait while the closure runs. It also runs after an earlier attempt has failed.
+- `self.value` is memory for a `T` that starts uninitialized. `slot.get()` returns a raw pointer to it, and `write` stores the value without destroying an earlier one.
 - `p.poison()` records that this attempt failed, so that the next caller runs its own initializer.
 - `unsafe` marks accesses that the compiler can't check. The state in `once` makes them correct.
 
@@ -161,7 +162,7 @@ A new attempt makes sense if the cause can pass, such as a lack of memory or of 
 
 The first check happens outside the lock, so nothing but the check itself orders the reader after the writer. If the flag were an ordinary variable, a processor or compiler could make it visible before the data that it announces. The writer has to publish the flag with [[systems/operating-systems/concurrency/memory-ordering#Release and acquire in C11|release order, and the reader has to load it with acquire order]]. Rust does [this on Linux](https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sys/sync/once/futex.rs#L83-L88), and [Go's atomic operations](https://go.dev/ref/mem#atomic) guarantee more.
 
-The file owner has no flag. Its reader loads the pointer and then follows it, and [Linux relies on these two loads happening in that order](https://github.com/torvalds/linux/blob/v7.4/Documentation/memory-barriers.txt#L228-L244). No acquire is needed. The writer's `cmpxchg` keeps the writes to the new object before the pointer.
+The file owner has no flag. Its reader loads the pointer and then follows it, and [Linux relies on these two loads happening in that order](https://github.com/torvalds/linux/blob/v7.4/Documentation/memory-barriers.txt#L228-L244). No acquire is needed.<Side>The second load takes its address from the result of the first, which is called an address dependency. Some DEC Alpha processors reorder even such loads. On Alpha, `READ_ONCE`, with which `file_f_owner` reads the pointer, [adds a memory barrier](https://github.com/torvalds/linux/blob/v7.4/arch/alpha/include/asm/rwonce.h#L12-L28).</Side> The writer's `cmpxchg` keeps the writes to the new object before the pointer.
 
 ## Recursion
 

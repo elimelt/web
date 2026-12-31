@@ -135,7 +135,7 @@ A [DGX H100](https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh
 
 For each call, NCCL estimates the time of every algorithm under every protocol with the α–β formula and selects the smallest. Some clouds install a tuner plugin that changes the estimates.
 
-The map shows the estimates for DGX H100 machines of eight GPUs, at first with addition in the NVLink switch turned off (`NCCL_NVLS_ENABLE=0`). On 128 GPUs the tree is faster up to 0.84 GB, and the ring above that.
+The map shows the estimates for DGX H100 machines of eight GPUs, at first with addition in the NVLink switch turned off (`NCCL_NVLS_ENABLE=0`).<Side>NVLS is short for NVLink SHARP. SHARP, the Scalable Hierarchical Aggregation and Reduction Protocol, is NVIDIA's name for [adding inside the switches](/ml/training-systems/distributed-training#gradient-allreduce-parameter-server-and-ring), so that each GPU sends its data only once.</Side> On 128 GPUs the tree is faster up to 0.84 GB, and the ring above that.
 
 <TunerMap id="map" />
 
@@ -153,7 +153,7 @@ By default, NCCL can also have the NVLink switch add. Each GPU then sends its da
 
 ### AllReduce in tensor-parallel inference
 
-Tensor parallelism splits each layer over several GPUs and needs two AllReduces per layer. Suppose a model as wide as Llama 2 70B generates a token for each of 64 users on eight GPUs. Each AllReduce has $64 \times 8192$ values of 2 bytes, 1 MiB.
+Tensor parallelism splits each layer over several GPUs and needs two AllReduces per layer, one after attention and one after the feed-forward part. Suppose a model as wide as Llama 2 70B generates a token for each of 64 users on eight GPUs. Each AllReduce has $64 \times 8192$ values of 2 bytes, 1 MiB.
 
 NCCL's estimate is 28 µs with LL, 15 of them delays. For a single user the message is 16 KiB and takes 15.2 µs. With 80 layers, each token needs 160 calls: 4.5 ms with 64 users, 2.4 ms with one. The 2.4 ms is delay, so more bandwidth would not reduce it.
 
@@ -183,7 +183,7 @@ When the switch adds, each GPU sends less than `busbw` counts, which can then ex
 
 A collective finishes when its last GPU does, so one GPU that overheats or has a bad cable slows all of them. If one rank regularly *enters* the call late, the cause is in its computation. If all enter together, it is in the links.
 
-If a rank never enters, because it took another branch or died with an exception, the others wait and none reports an error. PyTorch times out [after 10 minutes](https://github.com/pytorch/pytorch/blob/v2.10.0/torch/csrc/distributed/c10d/ProcessGroupNCCL.hpp#L155) by default. With `TORCH_FR_BUFFER_SIZE=2000` set, its flight recorder keeps each rank's last collectives and [writes them to a file](https://github.com/pytorch/pytorch/blob/v2.10.0/torch/csrc/distributed/c10d/ProcessGroupNCCL.cpp#L1691-L1694) at the timeout, which shows the rank at a different call.
+If a rank never enters, because it took another branch or died with an exception, the others wait and none reports an error. PyTorch times out [after 10 minutes](https://github.com/pytorch/pytorch/blob/v2.10.0/torch/csrc/distributed/c10d/ProcessGroupNCCL.hpp#L155) by default. With `TORCH_FR_BUFFER_SIZE=2000` set, its flight recorder keeps each rank's last 2,000 collectives and [writes them to a file](https://github.com/pytorch/pytorch/blob/v2.10.0/torch/csrc/distributed/c10d/ProcessGroupNCCL.cpp#L1691-L1694) at the timeout, which shows the rank at a different call.
 
 <details>
 <summary>Ring and tree measured with processes over TCP, without GPUs</summary>
@@ -200,11 +200,11 @@ The delays grow because the processes share two cores and a hop waits until the 
 
 With the delays fitted anew for each count, the formula's size is still 19 to 68% too high, because a hop's delay also changes with the message size: the ring of eight takes less time at 32 KiB than at 8. These are delays of Python and the scheduler and don't apply to GPUs.
 
-[`collective_bench.py`](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-interconnects-experiments) forks the processes and connects every pair by loopback TCP with `TCP_NODELAY`. One thread per rank sends in slices of 64 KiB. The tree is a binomial Reduce to rank 0 and a binomial Broadcast back. In all 1,800 runs every rank held the exact sum.
+[`collective_bench.py`](https://github.com/elimelt/web/tree/main/notes/content/ml/gpu-programming/gpu-interconnects-experiments) forks the processes and connects every pair by loopback TCP. `TCP_NODELAY` makes the kernel [[systems/research/methods/strong-inference#Nagle's algorithm and delayed acknowledgments|send small messages at once]]. One thread per rank sends in slices of 64 KiB. The tree is a binomial Reduce to rank 0, in which ranks 1 apart add up first, then those 2 apart, then 4, and a Broadcast back in the opposite order. In all 1,800 runs every rank held the exact sum.
 
 A timed run does up to 64 AllReduces back to back between two barriers and records the slowest rank's time divided by the count. Every point is the median of 15 runs, 5 in each of 3 launches. `summarize.py` fits the medians by least squares weighted by $1/T$, with a root-mean-square error of 7 to 14%. Below 8 KiB the median of one launch can be three times another's; from 256 KiB up launches agree within 15%.
 
-The machine was a 4-vCPU Intel Xeon (Granite Rapids, 2.3 GHz) VM with 15 GB of RAM, shared with other jobs, with Linux 6.18.44, Python 3.13.18 and NumPy 2.5.3. Every launch ran on cores 2 and 3.
+The machine was a 4-vCPU Intel Xeon ([[reference/cheatsheets/processor-generations|Granite Rapids]], 2.3 GHz) VM with 15 GB of RAM, shared with other jobs, with Linux 6.18.44, Python 3.13.18 and NumPy 2.5.3. Every launch ran on cores 2 and 3.
 
 </details>
 

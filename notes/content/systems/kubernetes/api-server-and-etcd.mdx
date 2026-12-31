@@ -71,7 +71,7 @@ Clients use it to avoid overwriting each other's changes, to continue a watch af
 
 etcd calls the number a **revision**, and every write to any object raises it by one.<Side>Unless `--etcd-servers-overrides` sends some types to an etcd of their own, which then has its own counter.</Side> An object is stored under a key such as `/registry/configmaps/default/demo`, and the API server returns the revision of that key's last write as `resourceVersion`.
 
-The number therefore isn't a count of the object's versions. On a test cluster with two API servers, no nodes and no workload, a single edit moved a ConfigMap from 230 to 251, because the control plane wrote twenty times in between. The recording doesn't name the objects, but most of those writes are probably the API servers [renewing their Leases](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/apiserver/server.go) and [refreshing their addresses](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/instance.go), which each does every ten seconds.
+The number therefore isn't a count of the object's versions. On a test cluster with two API servers, no nodes and no workload, a single edit moved a ConfigMap from 230 to 251, because the control plane wrote twenty times in between. The recording doesn't name the objects, but most of those writes are probably the API servers [renewing their Leases](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/apiserver/server.go), the objects that show which of them are alive, and [refreshing their addresses](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/instance.go), which each does every ten seconds.
 
 With 5,000 nodes, each [renewing a Lease every ten seconds](https://kubernetes.io/docs/reference/node/node-status/#heartbeats), the number grows by 500 a second without any edits.
 
@@ -97,7 +97,7 @@ Then  Put(key, your object)
 Else  Get(key)
 ```
 
-No other write can take effect between the check and the `Put`. Overwriting a change without having seen it is called a lost update, and [[systems/databases/transactions-serializability-isolation|some database isolation levels allow it]].
+`mod_revision` is etcd's name for the revision of the key's last write. No other write can take effect between the check and the `Put`. Overwriting a change without having seen it is called a lost update, and [[systems/databases/transactions-serializability-isolation|some database isolation levels allow it]].
 
 If the update has no number, the server fills in the newest version itself and tries again if that has changed. ConfigMaps, Pods and Deployments may be updated that way. For a custom resource, an update without a version is [rejected as invalid](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiextensions-apiserver/pkg/registry/customresource/strategy.go).
 
@@ -121,7 +121,7 @@ Because many clients follow the same objects, the API server keeps, for each typ
 
 Keeping every version would fill the disk. Every five minutes the API server [notes the current revision](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/etcd3/compact.go) and has etcd drop the history before the one it noted last time. This **compaction** leaves between five and ten minutes of history.
 
-The watch cache's buffer starts with space for 100 events. When full, it [doubles if the oldest event is younger than 75 seconds](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/watch_cache_history.go), up to 102,400.
+The watch cache's buffer starts with space for 100 events. When full, it [doubles if the oldest event is younger than 75 seconds](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/watch_cache_history.go), up to 102,400 (ten doublings).<Side>The server also sends a watcher its newest position about once a minute, in the bookmarks described below. The 75 seconds are [that minute and 15 more](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/storage/cacher/cacher.go#L65-L70), so that the last bookmark a client received is probably still in the buffer.</Side>
 
 One API server can therefore refuse a watch that another accepts. In the figure, compaction runs every 20 seconds and has reached 231. A client asks to continue from 227. The API server without a cache for ConfigMaps reads from etcd and refuses. The one with a cache <Try on="cut" do="fresh; cache; watch rv=227">still has the events</Try>.
 
@@ -223,21 +223,21 @@ A refused write uses no revision. [The checks](https://github.com/kubernetes/kub
 
 Authentication comes before the capacity check because capacity is shared between users. The version is checked [before validation](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/registry/generic/registry/store.go), so an update that is both stale and invalid gets the 409. etcd's transaction checks the version again, in case another write was stored in between.
 
-A rule such as `object.spec.replicas <= 5` used to need a webhook, a separate server whose outage could block writes. A [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/), stable since v1.30, evaluates it inside the API server.
+A rule such as `object.spec.replicas <= 5` used to need a webhook, a separate server whose outage could block writes. A [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/), stable since v1.30, evaluates it inside the API server, as an expression in the Common Expression Language (CEL).
 
 <details>
 <summary>How capacity is shared: priority and fairness</summary>
 
-A FlowSchema assigns each request to a priority level and to a flow, usually its user or namespace. Every level has a share of the server's seats, 600 by default. Within a level, each flow is hashed to a few queues, which are served by [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]]. A flow that fills its own queues delays only the flows that share all of them.
+A FlowSchema assigns each request to a priority level and to a flow, usually its user or namespace. Every level has a share of the server's seats. A seat is room for one request in progress, and there are 600 by default: 400 from `--max-requests-inflight` and 200 from `--max-mutating-requests-inflight`. Within a level, each flow is hashed to a few queues (shuffle sharding), which are served by [[systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr|fair queueing]]. A flow that fills its own queues delays only the flows that share all of them.
 
-A big request takes more than one seat. A list [takes one for each 100 kB](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/util/flowcontrol/request/list_work_estimator.go) it's expected to load, up to 100 when read from etcd and up to 10 from the cache. Members of `system:masters` skip the queues.
+A big request takes more than one seat. A list [takes one for each 100 kB](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/util/flowcontrol/request/list_work_estimator.go) it's expected to load, up to 100 when read from etcd and up to 10 from the cache. Members of `system:masters`, the group with unrestricted access, skip the queues.
 
 </details>
 
 <details>
 <summary>How this was recorded and measured</summary>
 
-etcd 3.7.3 with one member and kube-apiserver v1.38.0, on 21 December 2026. The virtual machine had 4 CPUs (Intel Xeon, 2.1 GHz), 15 GB of memory and Linux 6.18.44, with a file system mounted without barriers. No controller manager, scheduler or nodes ran. The clients ran on the same machine.
+etcd 3.7.3 with one member and kube-apiserver v1.38.0, on 21 December 2026. The virtual machine had 4 CPUs (Intel Xeon, 2.1 GHz), 15 GB of memory and Linux 6.18.44, with a file system mounted without barriers, so `fsync` doesn't make the disk write out its own cache. No controller manager, scheduler or nodes ran. The clients ran on the same machine.
 
 **The consoles** run a model of etcd's log and the cache's buffer, written from the v1.38.0 source. Its test replays two recorded sessions, [trace1.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/trace1.jsonl) and [trace2.jsonl](/systems/kubernetes/api-server-and-etcd-experiments/trace2.jsonl), and all 36 answers agree in status, events and message. Revisions up to 251 are the recording's. The fields `log` and `limit`, client B, and everything after 251 are made up. Paths leave out `/api/v1/namespaces/default`.
 

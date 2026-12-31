@@ -1,0 +1,205 @@
+---
+title: Gradient Boosted Decision Trees
+category: Search and Recommendation
+tags:
+  - classification
+  - ranking
+  - training
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Boosted trees as click and ranking models use them: what each new tree is fitted to, the leaf value and split gain derived from first and second derivatives, the default learning rate, leaf count and bin count, and the kinds of feature that trees handle well and badly."
+sources:
+  - title: Friedman (2001), Greedy Function Approximation, A Gradient Boosting Machine
+    url: https://www.cse.cuhk.edu.hk/irwin.king/_media/presentations/2001_greedy_function_approximation_a_gradient_boosting_machine.pdf
+    type: paper
+  - title: Chen and Guestrin (2016), XGBoost, A Scalable Tree Boosting System
+    url: https://arxiv.org/pdf/1603.02754
+    type: paper
+  - title: Burges (2010), From RankNet to LambdaRank to LambdaMART
+    url: https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf
+    type: paper
+  - title: He et al. (2014), Practical Lessons from Predicting Clicks on Ads at Facebook
+    url: https://quinonero.net/Publications/predicting-clicks-facebook.pdf
+    type: paper
+  - title: Grinsztajn et al. (2022), Why do tree-based models still outperform deep learning on tabular data?
+    url: https://arxiv.org/pdf/2207.08815
+    type: paper
+  - title: Qin et al. (2021), Are Neural Rankers still Outperformed by Gradient Boosted Decision Trees?
+    url: https://storage.googleapis.com/gweb-research2023-media/pubtools/5954.pdf
+    type: paper
+  - title: LightGBM 4.6.0, source and documentation
+    url: https://github.com/microsoft/LightGBM/tree/v4.6.0
+    type: code
+  - title: XGBoost 3.1.1, source and documentation
+    url: https://github.com/dmlc/xgboost/tree/v3.1.1
+    type: code
+  - title: goodbooks-10k, ratings of 10,000 books
+    url: https://github.com/zygmuntz/goodbooks-10k/tree/6dd165b
+    type: dataset
+---
+
+A gradient boosted model is a sum of small decision trees. They are fitted one after another, each to the errors that the sum of the earlier ones still makes. LightGBM and XGBoost are two widely used libraries for it.
+
+A tree here is a set of yes/no questions about single features, such as "is the reader's mean rating below 3.9?". Each path of answers ends in a leaf, and each leaf holds one number. The model's score for a row adds up the numbers of the leaves that the row reaches, one per tree:
+
+$$
+F_T(x) = F_0 + \eta \sum_{t=1}^{T} f_t(x)
+$$
+
+$F_0$ is a constant, $f_t$ a tree and $\eta$ the learning rate. For clicks, $F$ is the log-odds, and the sigmoid turns it into a probability.
+
+## Leaf values and split gain
+
+Let $s_i$ be the current score of row $i$. The next tree adds an amount $w$ to it. To second order, the row's loss changes by
+
+$$
+\ell_i(s_i + w) - \ell_i(s_i) \approx g_i w + \tfrac12 h_i w^2
+$$
+
+where $g_i$ and $h_i$ are the first and second derivatives of the loss at $s_i$. Rows in one leaf share one $w$. With $G$ and $H$ the sums of $g_i$ and $h_i$ over the leaf, and a penalty $\tfrac12 \lambda w^2$, the leaf's loss changes by $Gw + \tfrac12 (H + \lambda) w^2$. This parabola has its minimum at
+
+$$
+w^* = -\frac{G}{H + \lambda}, \qquad \text{where it equals } -\frac12 \cdot \frac{G^2}{H + \lambda}.
+$$
+
+A split replaces one leaf by a left one and a right one. It lowers the loss by
+
+$$
+\text{gain} = \frac12 \left[ \frac{G_L^2}{H_L + \lambda} + \frac{G_R^2}{H_R + \lambda} - \frac{(G_L + G_R)^2}{H_L + H_R + \lambda} \right].
+$$
+
+This is the derivation in the [XGBoost paper](https://arxiv.org/pdf/1603.02754), and both [LightGBM](https://github.com/microsoft/LightGBM/blob/v4.6.0/src/treelearner/feature_histogram.hpp#L716-L815) and [XGBoost](https://github.com/dmlc/xgboost/blob/v3.1.1/src/tree/param.h#L243-L279) compute these expressions.<Side>LightGBM's default is $\lambda = 0$, XGBoost's is 1. Both leave out the factor ½, which doesn't change which split is best, so their reported gains are twice this one.</Side>
+
+A tree starts as one leaf. The split with the largest gain over all features and thresholds is made, then the next, until a limit is reached. Nothing in the procedure depends on the loss except the two numbers per row:
+
+| Loss | $g_i$ | $h_i$ |
+| --- | --- | --- |
+| Squared error, $\tfrac12 (s_i - y_i)^2$ | $s_i - y_i$ | 1 |
+| Log loss, $p_i = \sigma(s_i)$ | $p_i - y_i$ | $p_i (1 - p_i)$ |
+
+In both, the negative gradient $-g_i$ is the label minus the prediction. With squared error and $\lambda = 0$, a leaf's value is the mean error of its rows. With log loss it is one [[math/optimization/numerical-optimization|Newton step]] on the log-odds.
+
+## A first split on book ratings
+
+The [goodbooks-10k](https://github.com/zygmuntz/goodbooks-10k/tree/6dd165b) ratings can be used to predict whether a reader gives a book 4 or 5 stars. Of 224,310 ratings, 151,519 have 4 or 5, so $F_0 = \ln(151{,}519 / 72{,}791) = 0.733$ and every row starts at $p = 0.675$.
+
+With the mean of the reader's earlier ratings as the only feature, in steps of 0.1, the best split is at 3.9:
+
+| | Mean below 3.9 | 3.9 and above |
+| --- | ---: | ---: |
+| Ratings | 104,224 | 120,086 |
+| Share with 4 or 5 stars | 53.9% | 79.4% |
+| $G$, the sum of $p_i - y_i$ | 14,251 | −14,251 |
+| $H$, the sum of $p_i (1 - p_i)$ | 22,846 | 26,323 |
+| Leaf value $-G/H$ | −0.624 | +0.541 |
+| New probability at $\eta = 1$ | 52.7% | 78.2% |
+
+The two $G$ cancel because $F_0$ makes the average prediction right. The gain is $\tfrac12 (14{,}251^2/22{,}846 + 14{,}251^2/26{,}323) = 8{,}303$, or 0.0370 per row. The log loss falls by the same 0.0370, from 0.6302 to 0.5932. The probabilities miss the shares by about one point, because a Newton step solves the parabola instead of the log loss itself.
+
+The figure continues with trees of two leaves on this feature. The bars are the sums of $-g_i$, to which the next tree is fitted, and the dashed line is its split.
+
+<OneFeature id="one" />
+
+After <Try on="one" do="1 1">one tree at a learning rate of 1</Try>, the model has two steps, and the remaining errors change sign within each. After <Try on="one" do="60 0.1">60 trees at 0.1</Try>, the steps follow the data, although each tree has a single threshold.
+
+### Leaves with few clicks
+
+With rare clicks, $H$ can be close to zero. A leaf of five rows that were all clicked, each predicted at 1%, has $G = -4.95$ and $H = 0.0495$. Its value would be $4.95/0.0495 = 100$ in log-odds. With $\lambda = 1$ it is 4.7.
+
+Both libraries also set a minimum per leaf. LightGBM's [`min_data_in_leaf`](https://github.com/microsoft/LightGBM/blob/v4.6.0/include/LightGBM/config.h#L303-L316) is 20 rows by default. XGBoost's [`min_child_weight`](https://github.com/dmlc/xgboost/blob/v3.1.1/src/tree/param.h#L123-L126) is an $H$ of 1, which takes 4 rows at $p = 0.5$ and 102 at 1%.
+
+## Learning rate and number of trees
+
+A lower learning rate needs more trees and usually gives a lower error on new data. In [Friedman's 2001 simulations](https://www.cse.cuhk.edu.hk/irwin.king/_media/presentations/2001_greedy_function_approximation_a_gradient_boosting_machine.pdf) with squared error on 5,000 rows, the lowest error was 0.48 times that of the best constant at a rate of 1 (15 trees), 0.32 times at 0.125 (146 trees) and still 0.32 at 0.03 (855 trees). He called the reason a mystery under investigation.<Side>One effect can be seen in the figure's data. Ten trees at a rate of 1 use 7 different thresholds, and 100 trees at 0.1 use 22. Many small steps average over many slightly different splits, so no single choice made on noise has much weight.</Side>
+
+With seven features that describe the reader and the book, the ratings show the same pattern (50,000 training rows, 31 leaves):
+
+| Learning rate | Trees at the best loss | Log loss on held-out ratings |
+| ---: | ---: | ---: |
+| 1 | 2 | 0.5595 |
+| 0.3 | 10 to 11 | 0.5519 |
+| 0.1 | 39 to 57 | 0.5508 |
+| 0.03 | 145 to 233 | 0.5506 |
+
+From 0.1 to 0.03, four times as many trees lower the loss by 0.0002. LightGBM's [default rate of 0.1](https://github.com/microsoft/LightGBM/blob/v4.6.0/include/LightGBM/config.h#L200-L209) is at the point where this curve becomes flat, though its default of 100 trees is more than were best here. XGBoost's default rate is [0.3](https://github.com/dmlc/xgboost/blob/v3.1.1/src/tree/param.h#L86-L89). In practice the rate is fixed first, and trees are added until the loss on held-out rows stops falling.
+
+## Number of leaves
+
+Each split on the way to a leaf can use a different feature, so the leaf count limits how many features one tree can combine. A tree of two leaves reads one feature, and a sum of such trees is a sum of one-feature functions with no interactions.
+
+LightGBM grows a tree [leaf-wise](https://github.com/microsoft/LightGBM/blob/v4.6.0/docs/Features.rst#leaf-wise-best-first-tree-growth): it always splits the leaf with the largest gain, wherever it is. XGBoost by default grows level by level to a [depth of 6](https://github.com/dmlc/xgboost/blob/v3.1.1/doc/parameter.rst), at most 64 leaves. LightGBM's default is [31 leaves](https://github.com/microsoft/LightGBM/blob/v4.6.0/include/LightGBM/config.h#L37). Its documentation gives no reason for the number, which is one less than a full tree of depth 5 has.
+
+On the book ratings at a rate of 0.1, the held-out loss is 0.5520 with 2 leaves, 0.5506 with 4, 0.5504 with 8, 0.5508 with 31 and 0.5525 with 127. The last fits its training rows best (0.5052, against 0.5232 with 31). More rows support more leaves. The [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook#Replication on 60,000 impressions|replication of Facebook's model]], which has only 287 clicks, uses 4 leaves, a rate of 0.02 and at least 200 rows per leaf.
+
+## Histogram bins
+
+Testing every threshold of a feature exactly requires its values in sorted order. The histogram method first replaces each value by the number of its bin, with about equally many rows per bin. For each leaf and feature it adds up $g$ and $h$ per bin, and one pass over the bins then evaluates every split. In the code, `min_h` is the smallest $H$ that a leaf may have:
+
+<Listing id="code" file="gradient-boosting-experiments/boost.py" lines="9-26" name="boost.py" />
+
+A split's cost now depends on the number of bins instead of rows. Only the smaller of two new leaves has to be counted, because [subtracting its histogram from the parent's](https://github.com/microsoft/LightGBM/blob/v4.6.0/docs/Features.rst#optimization-in-speed-and-memory-usage) gives the larger one's.
+
+A bin number fits in one byte if there are at most 256 bins. LightGBM's [`max_bin` is 255](https://github.com/microsoft/LightGBM/blob/v4.6.0/include/LightGBM/config.h#L674-L679) by default, and the comment there says that values are then stored as `uint8_t`. A stored column [reserves value 0](https://github.com/microsoft/LightGBM/blob/v4.6.0/include/LightGBM/feature_group.h#L94-L110) for the feature's most frequent bin, so there can be 256 values in all. XGBoost's default is [256](https://github.com/dmlc/xgboost/blob/v3.1.1/src/tree/param.h#L103-L104), and for dense data it also [stores a byte](https://github.com/dmlc/xgboost/blob/v3.1.1/src/data/gradient_index.cc#L172-L175) up to that number.
+
+The lost precision rarely matters. On the book ratings, the loss is 0.5582 with 7 bins, 0.5527 with 15, 0.5511 with 63 and 0.5508 with 255. With a bin for every distinct value (up to 3,848) it is again 0.5508.
+
+## LambdaMART
+
+A ranking loss fits the same procedure if it supplies $g_i$ and $h_i$. [[ml/recommender-systems/ranking-objectives#LambdaRank|LambdaRank]] specifies a gradient $\lambda_{ij}$ (unrelated to the penalty $\lambda$) for each pair in which document $i$ has the higher grade: the RankNet gradient $\rho_{ij} = 1/(1 + e^{s_i - s_j})$ times $|\Delta\text{NDCG}_{ij}|$, the change in the ranking metric if the two were swapped. [LambdaMART](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf) adds up the pairs of each document:
+
+$$
+g_i = -\sum_{j \text{ below } i} \lambda_{ij} + \sum_{j \text{ above } i} \lambda_{ji}
+$$
+
+$$
+h_i = \sum_{j} \rho\,(1 - \rho)\,|\Delta\text{NDCG}|
+$$
+
+"Below" and "above" refer to the grades, and the second sum runs over all pairs that contain $i$, with $\rho$ and $\Delta\text{NDCG}$ of that pair. The trees, leaf values and histograms are unchanged. Documents of one query affect each other only through these sums, and one split uses the documents of all queries.<Side>LightGBM's `lambdarank` [differs by default](https://github.com/microsoft/LightGBM/blob/v4.6.0/include/LightGBM/config.h#L978-L987). It uses only pairs with at least one document in the current top 30, divides each pair's weight by the distance between the two scores, and rescales each query. `lambdarank_norm=false` turns the last two off.</Side>
+
+## Numeric features and ids
+
+A split depends only on the order of a feature's values. Taking the logarithm of a count leaves the possible splits the same, and an outlier is one more row in the last bin. A feature that never gives the best split is not used.
+
+On [45 tabular datasets](https://arxiv.org/pdf/2207.08815) of medium size (at most 10,000 training rows), tree models outperformed neural networks. The authors found that the networks had more trouble with irregular functions and uninformative features. For ranking, a [2021 comparison](https://storage.googleapis.com/gweb-research2023-media/pubtools/5954.pdf) on three web search datasets with only numeric features found LightGBM's LambdaMART ahead of the earlier neural rankers it tested. On Web30K its NDCG@5 was 49.7%, and theirs at most 45.4%. The authors' own network reached 50.9%.
+
+The 45 datasets leave out categorical features with more than 20 values. In a recommender, user and item ids have thousands or millions of values. A linear model has a weight for each id. A tree of 31 leaves has 30 splits, and a split on the id's number separates two ranges of unrelated ids.
+
+The table predicts the book ratings from the ids of 10,000 readers and their books, or from seven statistics of earlier ratings, such as the reader's mean, the book's mean and the reader's mean for this author:
+
+| Model | Features | Log loss | [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook#Bid times predicted click rate\|AUC]] |
+| --- | --- | ---: | ---: |
+| Predict the average | none | 0.624 | 0.500 |
+| Trees | ids as numbers | 0.621 | 0.548 |
+| Trees | ids as categories | 0.544 | 0.738 |
+| Logistic regression | ids, one weight each | 0.544 | 0.738 |
+| Trees | statistics | 0.548 | 0.732 |
+| Logistic regression | statistics | 0.555 | 0.725 |
+
+On the statistics, trees have the lower loss. On ids as numbers, they are barely better than the average.
+
+LightGBM can also treat an id as a category. In each leaf it [sorts the ids by $G/H$](https://github.com/microsoft/LightGBM/blob/v4.6.0/docs/Features.rst#optimal-split-for-categorical-features), and one split separates up to 32 ids at either end of that order from the rest.<Side>The limit is `max_cat_threshold`. For categories with many values, LightGBM's documentation [suggests](https://github.com/microsoft/LightGBM/blob/v4.6.0/docs/Advanced-Topics.rst#categorical-feature-support) treating them as numbers or embedding them in a few numeric dimensions.</Side> With this, the trees match the linear model on the ids after about 210 trees, more than six thousand splits.
+
+These ids are dense, with about 89 ratings for each reader and each book. For rare ids the method has little to work with: LightGBM [skips ids](https://github.com/microsoft/LightGBM/blob/v4.6.0/src/treelearner/feature_histogram.cpp#L240-L245) that have fewer than about 10 rows in the leaf. Such ids can be replaced by statistics, as in the last rows of the table and in the historical features of [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook#Effect of each design choice|Facebook's click model]], or given to a model with [[ml/recommender-systems/wide-and-deep|weights and embeddings per id]].
+
+## Leaf indexes as features
+
+The index of the leaf that a row reaches in a fitted tree can itself be used as a categorical feature. It stands for a combination of answers about several features. [Facebook's 2014 model](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) gives the indexes from all trees to a [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook#Tree leaves as features|logistic regression with one weight per leaf]], which is updated continuously while the trees stay fixed. Its normalized entropy, a scaled log loss, was 3.4% below that of the trees alone. A logistic regression without the trees was 0.6% below them. LightGBM returns the indexes with `predict_leaf_index`, XGBoost with `pred_leaf`.
+
+The weights should be trained on rows that the trees haven't seen, because a leaf looks more reliable on the rows it was fitted to. In the replication mentioned above, training both on the same rows made the hybrid worse than either part alone.
+
+<details>
+<summary>How the book ratings were measured</summary>
+
+**Data.** 10,000 of the readers in goodbooks-10k. Each reader's ratings are in the order given: the first 60% are history, the next 20% training rows, the last 20% held out. The held-out rows are divided at random into a set that chooses the number of trees and one that is reported. The seven statistics come from the history only: mean and number of ratings for the reader, for the book, and for the reader with this author, and the book's year of publication.
+
+**Settings.** 50,000 training rows and 50,000 reported rows per run, means of three samples of readers. In each table, everything not named is a learning rate of 0.1, 31 leaves, 255 bins, $\lambda = 0$ and at least $H = 5$ per leaf. Compared within each sample, 4 and 8 leaves were better than 31 in all three (by 0.0001 to 0.0010), and 2 and 127 leaves were worse in all three (by 0.0006 to 0.0019).
+
+**Ids.** The logistic regressions are trained by stochastic gradient descent. The one on ids has an L2 penalty and sees each row 25 times. Models on ids are trained on the history and the training rows (about 893,000), models on statistics on the training rows alone (about 224,000), because the history went into the statistics. All are scored on about 114,000 ratings. The ids are numbered in random order, because goodbooks-10k numbers its books by popularity. The splits on categories follow LightGBM's rule and its default settings, including an L2 penalty of 10.
+
+**Code.** The boosting is written in plain Python and follows LightGBM's method. It is not LightGBM. [Scripts and results](https://github.com/elimelt/web/tree/main/notes/content/ml/recommender-systems/gradient-boosting-experiments): `one_feature.py` for the first split and the figure, `settings.py` for the learning rate, leaves and bins, `ids.py` for the ids.
+
+</details>

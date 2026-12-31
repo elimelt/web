@@ -74,7 +74,7 @@ sources:
     type: source
 ---
 
-A Service's address, called its ClusterIP, belongs to no network interface, and no process listens on it. It exists as packet-rewriting rules that kube-proxy, the default proxy, writes into the kernel of every node.<Side>The [deprecated IPVS mode](https://github.com/kubernetes/enhancements/blob/master/keps/sig-network/5495-deprecate-ipvs-mode-in-kube-proxy/README.md) also puts the address on a dummy interface on every node.</Side> When a pod connects to a Service, its node replaces the destination address with that of one of the Service's pods.
+A Service's address, called its ClusterIP, belongs to no network interface, and no process listens on it. It exists as packet-rewriting rules that kube-proxy, the default proxy, writes into the kernel of every node.<Side>The [deprecated IPVS mode](https://github.com/kubernetes/enhancements/blob/master/keps/sig-network/5495-deprecate-ipvs-mode-in-kube-proxy/README.md), which uses the kernel's load balancer IP Virtual Server, also puts the address on a dummy interface on every node.</Side> When a pod connects to a Service, its node replaces the destination address with that of one of the Service's pods.
 
 These are the destinations of one connection's first packet, captured at both ends:
 
@@ -106,9 +106,9 @@ KUBE-SEP-Y5DL
   rewrite to 10.250.2.3:8080
 ```
 
-A packet to the Service's address jumps to the Service's chain, which has one rule per pod. Each rule applies with the probability shown and leads to its pod's rewrite, printed here only for the third pod.
+A packet to the Service's address jumps to the Service's chain, which has one rule per pod. Each rule applies with the probability shown and leads to its pod's rewrite, printed here only for the third pod.<Side>`SVC` stands for Service and `SEP` for Service endpoint. The letters after them come from [a hash of the full names](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/iptables/proxier.go), because a chain's name may have at most 28 characters. kube-proxy keeps 16 letters of the hash, shortened to four here.</Side>
 
-The rules are tried in order, and the probabilities give every pod the same share. The third rule is reached with probability 4/5 × 3/4 and then applies with probability 1/3, so its pod gets 1/5 of the connections. Over 60,000 connections each of the five pods got between 19.9% and 20.2%.
+The rules are tried in order, and the probabilities give every pod the same share. The third rule is reached with probability 4/5 × 3/4 and then applies with probability 1/3, so its pod gets 1/5 of the connections. Over 60,000 connections each of the five pods got between 19.9% and 20.2%.<Side>The last digits of 0.20000000019 come from rounding. The kernel [compares 31 random bits](https://github.com/torvalds/linux/blob/v7.4/net/netfilter/xt_statistic.c) with an integer, so iptables stores each probability as a multiple of $2^{-31}$. The nearest one to 0.2 is $429496730/2^{31}$.</Side>
 
 <span id="one-throw-of-the-dice-per-connection"></span>
 
@@ -170,7 +170,7 @@ A pod is told to stop [while its address is still being removed from the list](h
 
 If the node loses power, nothing closes the connections. In a test, the server pod's network interface was removed while a connection was open. The client then sent a request, and after twenty seconds and six retransmissions its socket was still `ESTABLISHED`, with no error.
 
-By default Linux keeps retransmitting for [at least 924 seconds](https://github.com/torvalds/linux/blob/v7.4/Documentation/networking/ip-sysctl.rst), so the client needs [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|a timeout of its own]].
+By default Linux keeps retransmitting for [at least 924 seconds](https://github.com/torvalds/linux/blob/v7.4/Documentation/networking/ip-sysctl.rst), so the client needs [[systems/distributed-systems/foundations/failure-detectors-leases-leader-election|a timeout of its own]].<Side>The default allows 15 retransmissions (`tcp_retries2`). The wait before each doubles from 0.2 s up to a limit of 120 s, and the connection fails after one more wait: $0.2 \times (2^{10} - 1) + 6 \times 120 = 924.6$ s. A longer round trip raises the first wait.</Side>
 
 <span id="what-ten-thousand-services-cost-a-packet-that-uses-none"></span>
 
@@ -186,7 +186,7 @@ In iptables mode, `KUBE-SERVICES` holds a rule for every port of every Service, 
 | the last one | 7.7 µs | 50.9 µs | 7.3 µs |
 | a pod's address, no Service | 6.7 µs | 49.2 µs | 6.4 µs |
 
-kube-proxy's nftables mode replaces the list with [one hash map](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/nftables/proxier.go) from address, protocol and port to the Service's chain. The chain chooses a pod with a single random number:
+kube-proxy's nftables mode replaces the list with [one hash map](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/proxy/nftables/proxier.go) from address, protocol and port to the Service's chain. The chain chooses a pod with a single random number from 0 to 4, `numgen random mod 5`:
 
 ```text
 service-ips:
@@ -234,6 +234,8 @@ The container runtime [[systems/kubernetes/kubelet-and-runtimes|makes the pod's 
   {"type": "portmap", "capabilities": {"portMappings": true}}]}
 ```
 
+The `bridge` plugin connects the pod, `host-local` chooses its address (IPAM is IP address management), and `portmap` forwards ports of the node to pods.<Side>`ipMasq` rewrites the source of packets that leave the pod network to the node's address. `hairpinMode` lets the bridge send a frame back out of the port it came in on. A pod needs this when it connects to a Service and is itself chosen as the destination.</Side>
+
 In one pod of that cluster the interface `eth0` holds 10.244.0.105. It is one end of a virtual Ethernet (veth) pair. The other end is attached to `cni0`, [[systems/networks/2-direct-links/switching|a Linux bridge]] that holds 10.244.0.1 and is the pod's gateway.
 
 `host-local` reserves each address with a file of that name on the node. It allocates addresses [in rotation](https://github.com/containernetworking/plugins/blob/v1.10.0/plugins/ipam/host-local/backend/allocator/allocator.go), so a deleted pod's address isn't reused until the rest of the range has been used. A client may still hold a connection to that address.
@@ -241,7 +243,7 @@ In one pod of that cluster the interface `eth0` holds 10.244.0.105. It is one en
 Between nodes, a plugin uses routes or an overlay:
 
 - **Routes.** Each node gets a block of pod addresses, and the network learns which node has which block from [[systems/networks/3-network/BGP|BGP]] or a cloud's route table.
-- **An overlay.** The node wraps each packet in one addressed to the other node, usually with VXLAN. This works on any network and adds 50 bytes to each packet. Unless pods are configured to send smaller packets, the network has to [[systems/networks/3-network/ICMP#Path MTU discovery|report packets that are too large]].
+- **An overlay.** The node wraps each packet in one addressed to the other node, usually with [[systems/networks/0-foundation/1-network-components-and-protocols|VXLAN]]. This works on any network and adds 50 bytes to each packet.<Side>VXLAN carries the pod's whole Ethernet frame inside a UDP packet. The added bytes are the inner Ethernet header (14), the VXLAN header (8), the UDP header (8) and the outer IPv4 header (20).</Side> Unless pods are configured to send smaller packets, the network has to [[systems/networks/3-network/ICMP#Path MTU discovery|report packets that are too large]].
 
 <span id="ten-questions-to-find-one-name"></span>
 
@@ -257,7 +259,7 @@ api.example.org.corp.example.
 api.example.org.
 ```
 
-The kubelet writes each pod's `/etc/resolv.conf` with a list of suffixes (the search list) and [`ndots:5`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/network/dns/dns.go). A name with fewer than five dots is then tried with every suffix before it is tried as written. The suffix in the fourth line came from the node's own configuration.
+The kubelet writes each pod's `/etc/resolv.conf` with a list of suffixes (the search list) and [`ndots:5`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/network/dns/dns.go). A name with fewer than five dots is then tried with every suffix before it is tried as written. The suffix in the fourth line came from the node's own configuration.<Side>The number [comes from SRV records](https://github.com/kubernetes/kubernetes/issues/33554), which hold a Service's port under names such as `_http._tcp.web.default.svc`. This name has four dots, so a limit of 5 is the lowest at which the list is used first.</Side>
 
 A pod can therefore reach a Service as `web` or `web.default`.
 
@@ -272,7 +274,7 @@ Older Linux kernels dropped the second packet, and the program waited until its 
 
 **The open connection.** [`held.py`](/systems/kubernetes/networking-experiments/held.py) builds a node, a client and five pods from network namespaces and a bridge on Linux 6.18.44. It loads the rules that kube-proxy v1.38.0 had written for a five-pod Service ([iptables](/systems/kubernetes/networking-experiments/raw/demo-iptables-nat.txt), [nftables](/systems/kubernetes/networking-experiments/raw/demo-nft.txt)), then makes the edits kube-proxy would make. kube-proxy itself wasn't running. Both modes gave the same result: [iptables](/systems/kubernetes/networking-experiments/held-iptables.txt), [nftables](/systems/kubernetes/networking-experiments/held-nftables.txt). The packets and the tracking entry shown are from the nftables run.
 
-**Costs, shares and the packet count.** kube-proxy v1.38.0 ran in a private network namespace against an API server holding N Services of four pods each, with iptables 1.8.10 (nf_tables backend) and nftables 1.0.9, on 4 virtual CPUs of a 2.3 GHz Xeon. Each latency is the median over three runs (one for iptables at 10,000 Services) of the run's median over 2,000 new connections. Shares are from three runs of 20,000 connections per mode. Scripts and data: [`bench.py`](/systems/kubernetes/networking-experiments/bench.py), [`results.jsonl`](/systems/kubernetes/networking-experiments/results.jsonl), [`dist.jsonl`](/systems/kubernetes/networking-experiments/dist.jsonl), [`summarize.py`](/systems/kubernetes/networking-experiments/summarize.py).
+**Costs, shares and the packet count.** kube-proxy v1.38.0 ran in a private network namespace against an API server holding N Services of four pods each, with iptables 1.8.10 (the nf_tables backend, which stores the rules in the kernel's nftables) and nftables 1.0.9, on 4 virtual CPUs of a 2.3 GHz Xeon. Each latency is the median over three runs (one for iptables at 10,000 Services) of the run's median over 2,000 new connections. Shares are from three runs of 20,000 connections per mode. Scripts and data: [`bench.py`](/systems/kubernetes/networking-experiments/bench.py), [`results.jsonl`](/systems/kubernetes/networking-experiments/results.jsonl), [`dist.jsonl`](/systems/kubernetes/networking-experiments/dist.jsonl), [`summarize.py`](/systems/kubernetes/networking-experiments/summarize.py).
 
 **DNS.** glibc 2.39's `getaddrinfo()` with the kubelet's `resolv.conf` and one extra suffix, asking a server that logs every query: [`dns.sh`](/systems/kubernetes/networking-experiments/dns.sh), [the log](/systems/kubernetes/networking-experiments/dns-queries.txt).
 

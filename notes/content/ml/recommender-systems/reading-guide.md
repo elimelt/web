@@ -10,7 +10,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: An index of ten notes on recommender systems, by topic, with a one-hour reading order, the sections worth reading in the YouTube and Facebook papers, and the code, data and textbook chapter used.
+description: An index of eleven notes on recommender systems, by topic, with a one-hour reading order, the sections worth reading in the YouTube and Facebook papers, and the code, data and textbook chapter used.
 sources:
   - title: Covington, Adams, and Sargin (2016), Deep Neural Networks for YouTube Recommendations
     url: https://research.google.com/pubs/archive/45530.pdf
@@ -23,7 +23,7 @@ sources:
     type: book
 ---
 
-These ten notes cover how a recommender system finds, scores and orders items, and how to measure whether it does so well. [Recommender systems](/ml/recommender-systems/recommender-systems) takes about ten minutes to read, and several of the others build on it.
+These eleven notes cover how a recommender system finds, scores and orders items, and how to measure whether it does so well. [Recommender systems](/ml/recommender-systems/recommender-systems) takes about ten minutes to read, and several of the others build on it.
 
 <span id="if-you-have-a-question"></span>
 
@@ -37,6 +37,7 @@ These ten notes cover how a recommender system finds, scores and orders items, a
 ## Ranking models
 
 - [Ranking objectives](/ml/recommender-systems/ranking-objectives): losses for scores that go to an auction, a page or an index.
+- [Gradient boosted trees](/ml/recommender-systems/gradient-boosting): how the trees in click and ranking models are fitted, their default settings, and which features suit them.
 - [Wide and deep](/ml/recommender-systems/wide-and-deep): hand-made feature crosses and embeddings, trained jointly.
 - [The Facebook paper](/ml/recommender-systems/predicting-clicks-on-ads-at-facebook): click rates that are multiplied by a bid, and the correction needed when non-clicks are left out of training.
 - [The YouTube paper](/ml/recommender-systems/deep-neural-networks-for-youtube-recommendations): predicting the next watch, ranking by watch time, and reasons why a good offline score can mislead.

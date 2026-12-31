@@ -83,11 +83,11 @@ In the pod start logged below, waiting took twice as long as everything the runt
 
 <StartLog id="start" />
 
-The kubelet [checks a pod's volumes at once and then every 300 ms](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go#L84). The first check, right after `SyncLoop ADD`, came before the volume was mounted. The mount finished 231 ms later, and the second check found it.
+The kubelet [checks a pod's volumes at once and then every 300 ms](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/volumemanager/volume_manager.go#L84). The first check, right after `SyncLoop ADD` (the kubelet's main loop receives the new pod), came before the volume was mounted. The mount finished 231 ms later, and the second check found it.
 
 A polling wait varies little: in 120 recorded pods this one took 304 to 319 ms, while `RunPodSandbox` took 97 to 192 ms. Every volume was ready by the second check. A mount that took 310 ms would have delayed the pod by 600 ms.
 
-The volume here holds a token for the API server. Every pod gets one unless its spec or its service account disables it, and many pods never use it:
+The volume here holds a token for the API server. Every pod gets one unless its spec or its service account, the identity that it presents to the API server, disables it, and many pods never use it:
 
 ```yaml
 spec:
@@ -100,7 +100,7 @@ A pod with no volumes skips the wait. Thirty pods with this line were ready 202 
 
 ## The CRI, the shim and the pause container
 
-The kubelet starts containers through a container runtime, here containerd, which it calls over a gRPC interface, the Container Runtime Interface (CRI). It calls `RunPodSandbox` once for the pod, then `CreateContainer` and `StartContainer` for each container. A pod with two containers then has these processes on the node:
+The kubelet starts containers through a container runtime, here containerd, which it calls over a gRPC interface, the Container Runtime Interface (CRI). It calls `RunPodSandbox` once for the pod, then `CreateContainer` and `StartContainer` for each container. A pod with two containers then has these processes on the node, listed with the number of each one's namespaces:<Side>Processes with the same number share the namespace. The number is the namespace's inode number, which `ls -l /proc/PID/ns` also shows. The kernel [numbers new namespaces](https://github.com/torvalds/linux/blob/v7.4/fs/proc/generic.c#L197-L214) from `0xF0000000` upwards, which is 4026531840.</Side>
 
 ```text
                                 net ns       ipc ns       pid ns
@@ -133,6 +133,8 @@ Medians from a client that called containerd directly, not through the kubelet, 
 
 On a minimal container, `runc create` took 19 ms and `runc start` 5 ms. `create` does nearly all of the setup and then [blocks on a FIFO](https://github.com/opencontainers/runc/blob/v1.5.3/libcontainer/standard_init_linux.go#L264) just before it executes the program; `start` opens the other end.
 
+The overlayfs snapshot is a writable directory laid over the image's read-only files. No file of the image is copied until the container changes it.
+
 The table excludes 11 of 180 sandboxes, which the node's kubelet stopped during the measurement. Every 2 s it stops pods that it did not create.
 
 </details>
@@ -158,7 +160,7 @@ The 2 s are close to the worst case, because the test deleted each pod as soon a
 
 To stop a container, the runtime sends `SIGTERM` to its first process. If the process has not exited when the grace period ends, after 30 s unless the pod sets another value, it receives `SIGKILL`.<Side>A `preStop` hook runs first and uses the same grace period, though the container [always gets at least 2 s](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/kubelet/kuberuntime/kuberuntime_container.go#L983) after it. An image can name a signal other than `SIGTERM` with `STOPSIGNAL`.</Side>
 
-`sleep` exits on `SIGTERM` in a shell but not as the first process of a container, where it is PID 1. [The kernel drops a signal to a namespace's PID 1](https://github.com/torvalds/linux/blob/v7.4/kernel/signal.c#L94) unless the program has installed a handler for it, or it is a `SIGKILL` or `SIGSTOP` from outside. This script reproduces the behaviour without a cluster:
+`sleep` exits on `SIGTERM` in a shell but not as the first process of a container, where it is PID 1. [The kernel drops a signal to a namespace's PID 1](https://github.com/torvalds/linux/blob/v7.4/kernel/signal.c#L94) unless the program has installed a handler for it, or it is a `SIGKILL` or `SIGSTOP` from outside. When a namespace's PID 1 ends, the kernel kills all other processes in the namespace, and the rule [prevents them from causing that by accident](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html). This script reproduces the behaviour without a cluster:<Side>`--pid` puts only later children of `unshare` in the new namespace, so `--fork` starts the command as a child, which becomes PID 1. `--mount-proc` mounts a `/proc` that shows the new namespace. `pgrep -P $!` prints the child's PID on the host.</Side>
 
 <Listing id="stop" file="kubelet-and-runtimes-experiments/pid1/pid1.sh" name="pid1.sh, needs root" />
 

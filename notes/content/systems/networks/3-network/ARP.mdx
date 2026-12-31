@@ -47,7 +47,7 @@ An IP packet names its destination by IP address, but the Ethernet frame around 
 
 ## The neighbor table and the next hop
 
-Linux stores the answers in a neighbor table. When a laptop at `10.0.0.2` first pings a printer at `10.0.0.9` on the same Ethernet, its table gets a row:
+Linux stores the answers in a neighbor table. When a laptop at `10.0.0.2` first pings a printer at `10.0.0.9` on the same Ethernet, its table gets a row:<Side>The MAC addresses here were chosen by hand. The second-lowest bit of the first byte, set in `02`, [marks such an address](https://github.com/torvalds/linux/blob/v6.18/include/linux/etherdevice.h#L156-L165) as assigned locally. Addresses that a manufacturer gives to its cards have it clear.</Side>
 
 ```text
 laptop$ ip neigh show dev eth0
@@ -57,7 +57,7 @@ laptop$ ip neigh show dev eth0
 10.0.0.9 lladdr 02:00:00:00:00:09 REACHABLE
 ```
 
-The IP address identifies the packet's final destination, and the MAC address identifies the card on this link that receives the frame next. According to the laptop's [routing table](/systems/networks/3-network/internetworking), `10.0.0.0/24` is on the link and everything else goes through the router at `10.0.0.1`. A ping to a distant server therefore needs the router's MAC address:
+The IP address identifies the packet's final destination, and the MAC address (`lladdr`, the *link-layer address*) identifies the card on this link that receives the frame next. According to the laptop's [routing table](/systems/networks/3-network/internetworking), `10.0.0.0/24` is on the link and everything else goes through the router at `10.0.0.1`. A ping to a distant server therefore needs the router's MAC address:
 
 ```text
 laptop$ ping -c 1 198.51.100.7
@@ -82,7 +82,7 @@ laptop$ tcpdump -nqte arp
   is-at 02:00:00:00:00:09, length 28
 ```
 
-The request goes to the broadcast address `ff:ff:ff:ff:ff:ff` and [reaches every host on the link](/systems/networks/2-direct-links/switching). The printer replies to the laptop alone, because the request contains the laptop's addresses.
+The request goes to the broadcast address `ff:ff:ff:ff:ff:ff` and [reaches every host on the link](/systems/networks/2-direct-links/switching). The printer replies to the laptop alone, because the request contains the laptop's addresses.<Side>In `-nqte`, `e` prints the Ethernet addresses, `n` keeps addresses as numbers, and `q` and `t` leave out protocol details and times. The 42 bytes are 14 of Ethernet header and 28 of ARP.</Side>
 
 <span id="the-table-fills-with-whoever-speaks"></span>
 
@@ -100,7 +100,7 @@ printer$ ip neigh show dev eth0
 10.0.0.2 lladdr 02:00:00:00:00:02 DELAY
 ```
 
-The router received the broadcast too but stored nothing, because it had no row for the laptop and the request was for another address. The laptop had created an empty row when it sent the request, which the reply filled by the first rule.
+The router received the broadcast too but stored nothing, because it had no row for the laptop and the request was for another address. The laptop had created an empty row (`INCOMPLETE`) when it sent the request, which the reply filled by the first rule.
 
 The laptop's row is `REACHABLE`, because a reply to its own request confirms that the printer can both receive and send. The printer has no such confirmation. It used its row to answer the ping, which put the row in `DELAY`. If no confirmation arrives within five seconds, the printer sends a probe, an ARP request addressed to the stored MAC address.<Side>An ARP reply counts as confirmation, and so does a TCP acknowledgment. The answer to a single ping doesn't.</Side>
 
@@ -111,6 +111,8 @@ The laptop's row is `REACHABLE`, because a reply to its own request confirms tha
 Neither rule verifies the sender's addresses. The function below builds an ARP message, and writes any address into the <Try on="code" do="20">sender fields</Try>:
 
 <Listing id="code" file="ARP-experiments/arp.py" lines="11-21" name="arp.py: an Ethernet header and the 28 bytes of an ARP message" />
+
+In the format strings, `!` means network byte order, `H` a 16-bit field, `B` an 8-bit one and `6s` six bytes copied as they are. The [EtherType](/systems/networks/0-foundation/1-network-components-and-protocols) `0x0806` marks the frame's contents as ARP. The operation `op` is 1 for a request and 2 for a reply.
 
 The console runs the laptop, the printer, the router and an attacker (`stranger`) on a model of Linux's neighbor code.
 
@@ -134,9 +136,9 @@ Hosts have to accept some changes, because failover depends on them. A standby m
 
 ## Stale entries and unreachable hosts
 
-A confirmation is valid for a random time between 15 and 45 seconds. The row then changes from `REACHABLE` to `STALE`. The next packet still goes to the stored MAC address, and puts the row in `DELAY`.
+A confirmation is valid for a random time between 15 and 45 seconds, [half to one and a half times](https://github.com/torvalds/linux/blob/v6.18/net/core/neighbour.c#L125-L134) a base of 30. The row then changes from `REACHABLE` to `STALE`. The next packet still goes to the stored MAC address, and puts the row in `DELAY`.
 
-If <Try on="arp" do="laptop ping printer; wait 50; printer off; laptop ping printer; laptop ping printer; wait 5">the printer is switched off while its row is stale</Try>, the laptop keeps sending to that card for eight seconds: five of `DELAY`, and three more while its three probes go unanswered. The sending program gets no error during that time. The row then becomes `FAILED`, and the next packet causes a new broadcast.
+If <Try on="arp" do="laptop ping printer; wait 50; printer off; laptop ping printer; laptop ping printer; wait 5">the printer is switched off while its row is stale</Try>, the laptop keeps sending to that card for eight seconds: five of `DELAY`, and three more (`PROBE`) while its three probes go unanswered. The sending program gets no error during that time. The row then becomes `FAILED`, and the next packet causes a new broadcast.
 
 An address that <Try on="arp" do="laptop ping 10.0.0.77; wait 4">belongs to no host</Try> fails sooner, after three broadcasts in three seconds. The packets wait in a queue until then, and the sending program gets an error that the host is unreachable.
 
@@ -148,4 +150,4 @@ ARP has no authentication, so the correct pairs have to come from another source
 
 A managed switch can check ARP messages instead. With [Dynamic ARP Inspection](https://www.cisco.com/c/en/us/support/docs/switches/lan-switch-software/222274-troubleshoot-dynamic-arp-inspection-dai.html) it records the addresses that [DHCP](/systems/networks/3-network/DHCP) assigns, and drops an ARP message from an untrusted port if the sender's pair is not among them. A machine with a manually set address needs a manual record.
 
-IPv6 replaced ARP with [Neighbor Discovery](https://datatracker.ietf.org/doc/html/rfc4861), which sends its request to a multicast group derived from the address instead of to every host. Its messages are as easy to forge, and Linux updates its table from them [by the same two rules](https://github.com/torvalds/linux/blob/v6.18/net/ipv6/ndisc.c#L1063-L1084). [SEND](https://datatracker.ietf.org/doc/html/rfc3971) adds signatures, but [RFC 9099](https://datatracker.ietf.org/doc/html/rfc9099) finds no support for it in widely deployed devices, which leaves the check to the switch.
+IPv6 replaced ARP with [Neighbor Discovery](https://datatracker.ietf.org/doc/html/rfc4861), which sends its request to a multicast group derived from the last 24 bits of the address instead of to every host. Its messages are as easy to forge, and Linux updates its table from them [by the same two rules](https://github.com/torvalds/linux/blob/v6.18/net/ipv6/ndisc.c#L1063-L1084). [Secure Neighbor Discovery](https://datatracker.ietf.org/doc/html/rfc3971) (SEND) adds signatures, but [RFC 9099](https://datatracker.ietf.org/doc/html/rfc9099) finds no support for it in widely deployed devices, which leaves the check to the switch.

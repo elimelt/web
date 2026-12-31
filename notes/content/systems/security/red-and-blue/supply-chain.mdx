@@ -85,7 +85,7 @@ In an npm project the lock file is `package-lock.json`, and it belongs in the re
 
 `resolved` is the address of the package's archive. `integrity` is the archive's hash in the format of the [Subresource Integrity](https://www.w3.org/TR/sri/) standard: the algorithm, a hyphen, and the hash in base64. `dev` marks a package that is needed to build the site and not to run it.
 
-Builds use `npm ci`, which [installs exactly what is listed](https://docs.npmjs.com/cli/v11/commands/npm-ci); `npm install` may change the list. `npm ci` compares the archive with `integrity`. In a test with npm 12.2.3 and an archive that was not the one locked, it stopped with the error `EINTEGRITY`. It did not compare the archive's own version with `version`, and it did not report an entry without `integrity`.
+Builds use `npm ci` (clean install), which [installs exactly what is listed](https://docs.npmjs.com/cli/v11/commands/npm-ci); `npm install` may change the list. `npm ci` compares the archive with `integrity`. In a test with npm 12.2.3 and an archive that was not the one locked, it stopped with the error `EINTEGRITY`. It did not compare the archive's own version with `version`, and it did not report an entry without `integrity`.
 
 The check therefore covers changes to the archive and not changes to the lock file, which are reviewed like changes to code. A script in the build can require an `integrity` and an address at the expected registry in every entry. All 568 entries of this site's lock file have both. Dependencies taken directly from a git repository are an exception: npm [skips the hash](https://github.com/npm/pacote/blob/v22.0.1/lib/git.js#L40-L44) for them and relies on the commit named in the entry.
 
@@ -111,21 +111,23 @@ A lock file can't show whether other projects received a different file under th
 
 The first line is the number of the record. The next two are the lines for `go.sum`: one hash for the module's files and one for its `go.mod` file, which lists its dependencies. `h1` names [the method](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1), SHA-256 over a sorted list of the files' names and SHA-256 hashes, so repacking the archive doesn't change it.
 
-The last two lines give the number of records in the database and a hash that covers them all. The database is a Merkle tree, in which each hash is computed from the hashes below it. The `go` command checks a proof that the record is in the tree, and a proof that the tree extends the last one that the command saw. An operator who changed a record, or showed two users different histories, would need different tree hashes, which independent auditors can compare.
+The last two lines give the number of records in the database and a hash that covers them all. The database is a Merkle tree, in which each hash is computed from the hashes below it. The `go` command checks a proof that the record is in the tree, and a proof that the tree extends the last one that the command saw.<Side>The first proof is one hash for each level between the record and the root: the hash of the neighboring branch. From these the command recomputes the root and compares it with the published one. For 75 million records the tree has 27 levels, so a proof is at most 27 hashes of 32 bytes.</Side> An operator who changed a record, or showed two users different histories, would need different tree hashes, which independent auditors can compare.
 
-The database records versions whatever they contain. In November 2021 [a false BoltDB module](https://socket.dev/blog/malicious-package-exploits-go-module-proxy-caching-for-persistence), whose name resembled the real one's, reached Go's public mirror. The author then pointed the version's tag on GitHub at clean code, while the mirror continued to serve the recorded, malicious file. A review therefore has to read the file that the mirror delivers.
+The database records versions whatever they contain. In November 2021 [a false BoltDB module](https://socket.dev/blog/malicious-package-exploits-go-module-proxy-caching-for-persistence), whose name resembled that of the real key-value store, reached Go's public mirror. The author then pointed the version's tag on GitHub at clean code, while the mirror continued to serve the recorded, malicious file. A review therefore has to read the file that the mirror delivers.
 
 ### Registry signatures
 
 npm [signs](https://docs.npmjs.com/about-registry-signatures/) the name, version and hash of every package when it arrives at the registry. For the entry above, the signed text is `ms@2.1.3:sha512-6FlzubTL…`. If a mirror, a server that passes on copies of packages, delivers a different file, the signature doesn't match.
 
-The signature is the registry's own, so it doesn't show who was using the account that uploaded the file. In September 2025 a self-replicating program published from the accounts of developers whose credentials it had stolen and compromised [more than 500 packages](https://www.cisa.gov/news-events/alerts/2025/09/23/widespread-supply-chain-compromise-impacting-npm-ecosystem).
+The signature is the registry's own, so it doesn't show who was using the account that uploaded the file. In September 2025 a self-replicating program, known as Shai-Hulud, published from the accounts of developers whose credentials it had stolen and compromised [more than 500 packages](https://www.cisa.gov/news-events/alerts/2025/09/23/widespread-supply-chain-compromise-impacting-npm-ecosystem).
 
 ### Provenance
 
 *Provenance* is a statement, signed by the service that ran the build, that names the source and the build job a file came from. This is an excerpt from the statement for `astro`, the program that builds this site:
 
 <Listing id="statement" file="supply-chain-code/astro-7.5.4-provenance.jsonc" lang="jsonc" name="Provenance of astro 7.5.4, from the npm registry" />
+
+The outer structure, `subject` (the file) and `predicate` (what is claimed about it), is the [in-toto](https://github.com/in-toto/attestation/blob/v1.1.0/spec/v1/statement.md) format for signed statements, and `pkg:npm/astro@7.5.4` is a [package URL](https://github.com/package-url/purl-spec), a notation shared by many registries and scanners.
 
 The <Try on="statement" do="7">`sha512` value</Try> is the archive's hash in hexadecimal, and in base64 it is the `integrity` value in this site's lock file. `workflow` names the file that defines the build and `gitCommit` the exact source. `builder` states that GitHub's own machines ran the build, as opposed to a machine that the project operates. A file uploaded without going through the project's build has no such statement.
 
@@ -138,12 +140,12 @@ In March 2026 an attacker took over the computer of a maintainer of axios, a wid
 
 ### Reproducible builds
 
-A build is *reproducible* if the same source always gives the same file, bit for bit. Anyone can then build the source again elsewhere and compare the results. This detects a change made inside the build, which signatures and provenance miss, as in two incidents:
+A build is *reproducible* if the same source always gives the same file, bit for bit.<Side>Many builds aren't, because [inputs besides the source](https://reproducible-builds.org/docs/env-variations/) reach the output: the time of the build, the path of the build folder, the order in which the file system lists files, the locale.</Side> Anyone can then build the source again elsewhere and compare the results. This detects a change made inside the build, which signatures and provenance miss, as in two incidents:
 
 - **SolarWinds, 2020.** The company's product Orion was changed [during the build](https://crowdstrike.com/blog/sunspot-malware-technical-analysis/). The source repository [was not modified](https://thwack.solarwinds.com/resources/b/community-announcements/posts/an-investigative-update-of-the-cyberattack), and the result was [signed with the company's certificate](https://us-cert.cisa.gov/ncas/alerts/aa20-352a).
-- **TanStack, May 2026.** An attacker's program ran in the release job of this family of web libraries and published malicious versions of [42 packages](https://tanstack.com/blog/npm-supply-chain-compromise-postmortem) from it, with [valid provenance](https://slsa.dev/blog/2026/05/mini-shai-hulud-what-slsa-can-and-cannot-do). According to the SLSA project, which specifies provenance, isolating builds from each other would have blocked the entry. Where a build is reproducible, a clean rebuild wouldn't match such a version.
+- **TanStack, May 2026.** An attacker's program ran in the release job of this family of web libraries and published malicious versions of [42 packages](https://tanstack.com/blog/npm-supply-chain-compromise-postmortem) from it, with [valid provenance](https://slsa.dev/blog/2026/05/mini-shai-hulud-what-slsa-can-and-cannot-do). According to the project SLSA (Supply-chain Levels for Software Artifacts), which specifies provenance, isolating builds from each other would have blocked the entry.<Side>The program entered through a build cache. A job started by an outsider's pull request wrote to it, and the release job later restored those files. SLSA's third build level requires that no build can put false entries into a cache that another uses.</Side> Where a build is reproducible, a clean rebuild wouldn't match such a version.
 
-A rebuild detects only changes made after the source it starts from. In 2024 the release archives of XZ Utils 5.6.0 and 5.6.1 contained [a line that the public repository didn't](https://www.openwall.com/lists/oss-security/2024/03/29/4). The line activated a backdoor whose code was stored in the repository among the test files.
+A rebuild detects only changes made after the source it starts from. In 2024 the release archives of XZ Utils 5.6.0 and 5.6.1 contained [a line that the public repository didn't](https://www.openwall.com/lists/oss-security/2024/03/29/4). The line activated a backdoor whose code was stored in the repository among the test files.<Side>The backdoor was in the compression library of XZ Utils, which OpenSSH doesn't use itself. Several Linux distributions had patched the SSH server to report its status to systemd, and systemd's library loaded the one from XZ Utils. The backdoor thereby ran inside the SSH server.</Side>
 
 Building the malicious archive twice gives matching results. Only a build [from the repository](https://luj.fr/blog/how-nixos-could-have-detected-xz.html) differs, and many archives differ from their repository for harmless reasons.
 
@@ -153,7 +155,7 @@ Since May 2026 Debian [holds back](https://reproducible-builds.org/reports/2026-
 
 If the change is in the source itself, all of these comparisons match. npm's documentation states that provenance ["does not guarantee the package has no malicious code"](https://docs.npmjs.com/generating-provenance-statements).
 
-A review can detect such a change, but the hidden code of XZ Utils had been accepted as test data. Clean source isn't sufficient either, because the compiler [can add code of its own](https://courses.csail.mit.edu/6.857/2013/files/Thompson.pdf), as Ken Thompson showed in 1984.
+A review can detect such a change, but the hidden code of XZ Utils had been accepted as test data. Clean source isn't sufficient either, because the compiler [can add code of its own](https://courses.csail.mit.edu/6.857/2013/files/Thompson.pdf), as Ken Thompson showed in 1984.<Side>His C compiler recognized two programs. Into the login program it compiled a second valid password, and into the compiler itself the code that makes both changes. After one compilation the change could be deleted from the source, and each later compiler still contained it.</Side>
 
 ## Delaying updates
 
@@ -208,7 +210,7 @@ A machine that ran a malicious version is handled as [[systems/security/red-and-
 3. Replace every secret that the machine could read, whether or not there is evidence of theft. For a build machine that no longer exists, this means [all secrets passed to that build](https://content.govdelivery.com/accounts/USDHSCISA/bulletins/413c7a5).
 4. Reinstall the machine instead of cleaning it, and rebuild everything it built.
 
-A team that publishes packages also checks what its accounts have released since the compromise. [Trusted publishing](https://blog.github.com/changelog/2025-07-31-npm-trusted-publishing-with-oidc-is-generally-available/) replaces long-lived tokens, which the older axios release line still used, with a short-lived credential for each release. A [[systems/security/red-and-blue/phishing-and-passkeys|passkey]] protects the account.
+A team that publishes packages also checks what its accounts have released since the compromise. [Trusted publishing](https://blog.github.com/changelog/2025-07-31-npm-trusted-publishing-with-oidc-is-generally-available/) replaces long-lived tokens, which the older axios release line still used, with a short-lived credential for each release.<Side>The build service signs a token that names the repository and the workflow that is running. npm compares them with those that the package's owner registered, and issues the credential if they match. No secret is stored in the build's settings.</Side> A [[systems/security/red-and-blue/phishing-and-passkeys|passkey]] protects the account.
 
 <details>
 <summary>How the packages were counted and the checks tested</summary>

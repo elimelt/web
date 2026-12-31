@@ -36,7 +36,7 @@ $P(n)$: every tree $G$ with $n$ vertices satisfies $L(G) \ge B(G)$.
 
 **Base case, $P(1)$.** A tree with one vertex has no leaves and no vertices of degree at least $3$, so $0 \ge 0$.
 
-**Inductive step.** Assume $P(k)$ holds for some $k \ge 1$, and let $G = (V, E)$ be a tree with $|V| = k + 1 \ge 2$. Choose a leaf $l$ of $G$ and let $p$ be its only neighbor. Removing $l$ and the edge $(l, p)$ gives a tree $G'$ with $k$ vertices, and by the IH, $L(G') \ge B(G')$. Only the degree of $p$ changes, and the cases follow the degree of $p$ in $G'$.
+**Inductive step.** Assume $P(k)$ holds for some $k \ge 1$, and let $G = (V, E)$ be a tree with $|V| = k + 1 \ge 2$. Choose a leaf $l$ of $G$ and let $p$ be its only neighbor. Removing $l$ and the edge $(l, p)$ gives a tree $G'$ with $k$ vertices, and by the induction hypothesis, $L(G') \ge B(G')$. Only the degree of $p$ changes, and the cases follow the degree of $p$ in $G'$.
 
 **Case 0**: $p$ has degree $0$ in $G'$. Then $G$ is a single edge, and $L(G) = 2$, $B(G) = 0$. This case occurs only when $k = 1$.
 

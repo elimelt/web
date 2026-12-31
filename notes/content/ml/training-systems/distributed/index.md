@@ -21,7 +21,7 @@ These seven notes cover ways to divide a training step among GPUs. The note on m
 | Every GPU stores the same weights and optimizer state | [[ml/training-systems/distributed/zero-and-fsdp\|ZeRO and FSDP]] | when to gather and drop each layer's weights |
 | One layer is too large or too slow for a GPU | [[ml/training-systems/distributed/tensor-and-sequence-parallelism\|Tensor and sequence parallelism]] | splitting a layer's matrices, and the messages required |
 | One sequence is too long for a GPU | [[ml/training-systems/distributed/context-parallelism\|Context parallelism]] | giving every GPU equal work |
-| The stages of a pipeline are idle | [[ml/training-systems/distributed/pipeline-schedules\|Pipeline schedules]] | schedules after 1F1B, and the least idle time possible |
+| The stages of a pipeline are idle | [[ml/training-systems/distributed/pipeline-schedules\|Pipeline schedules]] | schedules after 1F1B (one forward, one backward), and the least idle time possible |
 | Several of these at once | [[ml/training-systems/distributed/composing-parallelism\|Composing parallelism]] | dividing a cluster, and the errors of speed estimates |
 
 [[ml/training-systems/parallelism|Parallelism in large-model training]] compares the methods. It also explains GPipe, 1F1B and the stages of ZeRO, on which two of these notes build. [[ml/training-systems/distributed-training|Distributed training of large language models]] covers a whole run, including failures.

@@ -46,7 +46,7 @@ sources:
     type: docs
 ---
 
-A load that reads bytes from a recent store can take them directly from the core's store buffer, before they are written to the cache. This is *store-to-load forwarding*. For ordinary registers it takes about 5 cycles, as long as an L1 cache hit. It fails if no single store in the buffer holds every byte that the load reads, and for some loads inside a wide vector store. On the core measured here, an Intel Redwood Cove, the load then stalls for about 20 cycles.
+A load that reads bytes from a recent store can take them directly from the core's store buffer, before they are written to the cache. This is *store-to-load forwarding*. For ordinary registers it takes about 5 cycles, as long as an L1 cache hit. It fails if no single store in the buffer holds every byte that the load reads, and for some loads inside a wide vector store. On the core measured here, the [[reference/cheatsheets/processor-generations#Intel servers|Redwood Cove]] of Intel's 2024 server processors, the load then stalls for about 20 cycles.
 
 The function below stores the two halves of a message header, then reads it back as one 64-bit word:
 
@@ -98,11 +98,11 @@ Those two limits predict all the stalls after 16- and 32-byte stores here except
 
 The loads in the six <Key c="green">green columns</Key> took 0.5 cycles, a tenth of the time that forwarding takes. That is too short for a search of the store buffer and suggests that the core predicts where the data is.
 
-For Ice Lake, Intel describes a [*fast store forwarding prediction*](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf). The core predicts which store a load will read from, and the load completes without a memory access.<Side>Section 2.5.1.4. [Moshovos and Sohi](https://ftp1.cs.wisc.edu/sohi/papers/1997/micro.cloaking.pdf) proposed the idea in 1997.</Side>
+For Ice Lake, a processor from 2019, Intel describes a [*fast store forwarding prediction*](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf). The core predicts which store a load will read from, and the load completes without a memory access.<Side>Section 2.5.1.4. [Moshovos and Sohi](https://ftp1.cs.wisc.edu/sohi/papers/1997/micro.cloaking.pdf) proposed the idea in 1997.</Side>
 
 Redwood Cove is a later core, and these measurements don't prove that it does the same. [Jiajie Chen](https://jia.je/hardware/2025/04/23/intel-redwood-cove/) found the same six pairs on one and suspected a mechanism of this kind.
 
-Most of the results fit the limits that Intel gives. Only loads into integer registers qualify, and no vector load here took 0.5 cycles. Loads into 16-bit registers don't qualify, and the manual advises `movzx` instead. That didn't help on this core, where 2-byte loads with `movzx` took 5 cycles. On Ice Lake an address with an index register, such as `[rdi+r8*8]`, also rules out the prediction.
+Most of the results fit the limits that Intel gives. Only loads into integer registers qualify, and no vector load here took 0.5 cycles. Loads into 16-bit registers don't qualify, and the manual advises `movzx` instead, which fills the rest of the register with zeros. That didn't help on this core, where 2-byte loads with `movzx` took 5 cycles. On Ice Lake an address with an index register, such as `[rdi+r8*8]`, also rules out the prediction.
 
 All six loads start at the store's own address. The pair also has to stay within one cache line:
 
@@ -156,7 +156,7 @@ Load 2 uses nothing that load 1 read, but it can't finish until load 1 has.
 
 If the value is no longer in a register, it can be read back in the pieces in which it was written, here two 4-byte loads.
 
-A compiler can also introduce the stall. [Anton Ertl](https://www.complang.tuwien.ac.at/anton/stwlf/) timed a loop that stores one `long`, then copies it together with the `long` below it. With gcc-14 at `-O`, which loads the two one by one, an iteration took about 2 cycles on Golden Cove. At `-O3` the two become a single 16-byte load, and an iteration took 19 cycles.
+A compiler can also introduce the stall. [Anton Ertl](https://www.complang.tuwien.ac.at/anton/stwlf/) timed a loop that stores one `long`, then copies it together with the `long` below it. With gcc-14 at `-O`, which loads the two one by one, an iteration took about 2 cycles on Golden Cove, Intel's core of 2021. At `-O3` the two become a single 16-byte load, and an iteration took 19 cycles.
 
 Recent Intel cores have a performance event for blocked loads:<Side>Linux defines the event for [Granite Rapids](https://github.com/torvalds/linux/blob/v6.12/tools/perf/pmu-events/arch/x86/graniterapids/memory.json) and [Alder Lake](https://github.com/torvalds/linux/blob/v6.12/tools/perf/pmu-events/arch/x86/alderlake/memory.json). The VM used here has no counters, so the event wasn't tried.</Side>
 
@@ -171,10 +171,10 @@ GCC 15 can try to remove such stalls with [`-favoid-store-forwarding`](https://g
 
 A shared 4-vCPU KVM guest on 9 December 2026: a Granite Rapids Xeon (family 6, model 173) with Redwood Cove cores, kernel 6.18.44, GCC 13.3.0 with `-O2 -mavx512f`. The clock came out at 4.0 GHz.
 
-- **One step** stores the chain's register and loads from an offset into the same register, so each store needs the load before it. Widths up to 8 bytes use `mov`, with `movzx` for loads of 1 and 2 bytes; wider ones use `vmovdqu` on xmm, ymm or zmm registers.
+- **One step** stores the chain's register and loads from an offset into the same register, so each store needs the load before it. Widths up to 8 bytes use `mov`, with `movzx` for loads of 1 and 2 bytes; wider ones use `vmovdqu` on xmm, ymm or zmm registers (16, 32 and 64 bytes).
 - **Where one side is a general register and the other a vector,** the step includes a `vmovq`. A `vmovq` there and back took 4.0 cycles.
-- **Each bar** is the median of 21 samples of 100,000 steps, taken in shuffled order by three processes on vCPUs 2 and 3. Time comes from `rdtsc`, turned into cycles by a chain of dependent `add`s timed just before.
-- **Checks on the scale:** a dependent `imul` took 3.0 cycles and an L1 pointer chase 5.0.
+- **Each bar** is the median of 21 samples of 100,000 steps, taken in shuffled order by three processes on vCPUs 2 and 3. Time comes from [[systems/performance/microbenchmarks/benchmark-idioms#Ticks, cycles and nanoseconds|`rdtsc`]], whose counter runs at a fixed rate whatever the core's clock. A chain of dependent `add`s, one cycle each, was timed just before to turn it into cycles.
+- **Checks on the scale:** a dependent `imul` took 3.0 cycles and an L1 [[systems/performance/microbenchmarks/README#Pointer chasing|pointer chase]] 5.0. These are the known latencies of Intel's recent cores.
 - **Stores are aligned to their own size** and never cross a cache line. Neither does any load drawn in the atlas.
 - **Classes:** no bar's median fell between 0.5 and 5.0 cycles, nor between 8.1 and 19.7.
 - **Two stores and one load:** 4 + 4 bytes into 8 took 19.2 cycles, 8 + 8 into 16 took 22.5. Loading only the second 4-byte store took 1.0.
@@ -187,7 +187,7 @@ Files: [the harness](store_fwd-experiments/stfwd_lat.c), [its kernel generator](
 <details>
 <summary>How the loop was measured</summary>
 
-[The harness](store_fwd_bench.c) issues an 8-byte `movq` store and load in inline assembly and adds each loaded value to a checksum. Each pattern has 21 samples of 20 million iterations, in balanced random order, pinned to one CPU and timed with `CLOCK_MONOTONIC_RAW`. The medians below include the loop's own instructions.
+[The harness](store_fwd_bench.c) issues an 8-byte `movq` store and load in inline assembly and adds each loaded value to a checksum. Each pattern has 21 samples of 20 million iterations, in balanced random order, pinned to one CPU and timed with `CLOCK_MONOTONIC_RAW`, which NTP doesn't adjust. The medians below include the loop's own instructions.
 
 | Nanoseconds per iteration | i9, 9 October 2026 | VM, 9 December 2026 |
 | --- | ---: | ---: |
@@ -195,7 +195,7 @@ Files: [the harness](store_fwd-experiments/stfwd_lat.c), [its kernel generator](
 | Store one byte higher | 3.1017 | 4.18, 4.00, 4.21 |
 | Load 64 bytes higher | 0.1933 | 0.262, 0.254, 0.260 |
 
-The i9 ran Linux 6.17.9 and GCC 15.2.1, on logical CPU 0; its clock wasn't recorded. Raw output: [i9](store_fwd_bench-results.txt), VM runs [1](store_fwd-experiments/throughput-run1.txt), [2](store_fwd-experiments/throughput-run2.txt) and [3](store_fwd-experiments/throughput-run3.txt).
+The i9, a laptop processor from 2023, ran Linux 6.17.9 and GCC 15.2.1, on logical CPU 0; its clock wasn't recorded. Raw output: [i9](store_fwd_bench-results.txt), VM runs [1](store_fwd-experiments/throughput-run1.txt), [2](store_fwd-experiments/throughput-run2.txt) and [3](store_fwd-experiments/throughput-run3.txt).
 
 </details>
 
@@ -210,6 +210,6 @@ python3 store_fwd-experiments/summarize.py OUT > my.json
 CPU=4 CC=gcc ./run_store_fwd_bench.sh 20000000 21
 ```
 
-`run.sh` takes its two CPUs from `CPUS`, and a lock file from `LOCK`. [`forwards.py`](store_fwd-experiments/forwards.py) checks the rule against `summary.json`, so replacing that file tests another core.
+`run.sh` runs 3 processes with 7 passes each here. It takes its two CPUs from `CPUS`, and a lock file from `LOCK`. [`forwards.py`](store_fwd-experiments/forwards.py) checks the rule against `summary.json`, so replacing that file tests another core.
 
 </details>

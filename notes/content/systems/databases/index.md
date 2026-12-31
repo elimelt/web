@@ -28,7 +28,7 @@ These notes cover how a database stores, queries and protects data, on one machi
 
 These two can be read at any point.
 
-- [[systems/databases/foundations/ch2-data-models-and-query-languages|Data models and query languages]] (DDIA 2): when to nest records in documents, and path queries in SQL and Cypher.
+- [[systems/databases/foundations/ch2-data-models-and-query-languages|Data models and query languages]] (DDIA 2): when to nest records in documents, and path queries in SQL and in Cypher, a language for graph databases.
 - [[systems/databases/query-planning-and-joins|Query planning and joins]]: how wrong row estimates lead to slow plans, and how to correct them.
 
 ## Several machines

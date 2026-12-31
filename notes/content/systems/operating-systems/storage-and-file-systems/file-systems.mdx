@@ -41,7 +41,7 @@ sources:
     type: lecture
 ---
 
-When a program on ext4 writes a new file and renames it over an old one, a power cut can leave the old text, the new text, or a file of 0 bytes. The journal makes the rename atomic, but the rename can reach the disk before the text, which leaves the empty file. This happens only if the mount option `auto_da_alloc` is off and the program doesn't call `fsync` on the new file before the rename. A second `fsync`, on the directory, makes the rename permanent.
+When a program on ext4 writes a new file and renames it over an old one, a power cut can leave the old text, the new text, or a file of 0 bytes. The journal makes the rename atomic, but the rename can reach the disk before the text, which leaves the empty file. This happens only if the mount option [`auto_da_alloc`](#delayed-allocation-and-auto_da_alloc) is off and the program doesn't call `fsync` on the new file before the rename. A second `fsync`, on the directory, makes the rename permanent.
 
 The figure shows a save without any `fsync` and with the option off, recorded in a virtual machine: the program's calls, and every write that its disk received. Everything above the red line happened before the power cut. A cut from about 6 to 36 seconds after the program printed `saved` leaves the file, `config`, empty. Drag the line or change the program for other cases.
 
@@ -73,7 +73,7 @@ If <Try on="append" do="11011">only the bitmap</Try> is lost, the file is right,
 
 A **journal** makes the five writes take effect together. ext4 writes the text to its final place, and copies of the other changed blocks to a reserved part of the disk. After a flush, it writes the **commit block** and flushes again. The changed blocks go to their real places later.
 
-After a power cut, the kernel copies the blocks before each commit block to their places, and ignores changes without one. The first flush ensures that everything a commit block covers is on the disk before it.<Side>[OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) derives the same protocol from an append. A disk writes a sector of 512 bytes whole, but a cut can lose some of the commit block's eight. In all 256 combinations only the first sector mattered, because the block uses only its [first 60 bytes](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/journal.rst#commit-block), and recovery [accepts the header alone](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/recovery.c) if the rest of the block doesn't match.</Side>
+After a power cut, the kernel copies the blocks before each commit block to their places, and ignores changes without one. The first flush ensures that everything a commit block covers is on the disk before it.<Side>[OSTEP](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) derives the same protocol from an append. A disk writes a sector of 512 bytes whole, but a cut can lose some of the commit block's eight. In all 256 combinations only the first mattered. The block uses only its [first 60 bytes](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/ext4/journal.rst#commit-block), and recovery [accepts the header alone](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/recovery.c).</Side>
 
 In the recorded rename with ext4's defaults, <Try on="cut" do="rename before1">just before the flush</Try>, four writes may still be lost, and all 16 combinations leave the old text. (Untick a write to lose it.) <Try on="cut" do="rename commit1">After the commit block</Try>, only that block may be lost, and its arrival switches the whole file from old to new. In every program that doesn't write over the old bytes, `config` changes only at a commit block.
 
@@ -104,7 +104,7 @@ Each `fsync` here is one commit, with a flush before the commit block and one af
 
 The times are medians on a virtual disk with fast flushes. The number of flushes doesn't depend on the disk's speed.
 
-Some disks support FUA, a write that is permanent when it returns. There the commit block [goes out that way](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/commit.c) and saves the second flush. A disk that [reports no write cache](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage#write-caches-and-flushes) gets no flushes.
+Some disks support FUA (*force unit access*), a write that is permanent when it returns. There the commit block [goes out that way](https://github.com/torvalds/linux/blob/v7.4/fs/jbd2/commit.c) and saves the second flush. A disk that [reports no write cache](/systems/operating-systems/storage-and-file-systems/io-systems-secondary-storage#write-caches-and-flushes) gets no flushes.
 
 On a Mac, `fsync` only hands the data to the drive, which may store it late and [out of order](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html). `fcntl(fd, F_FULLFSYNC)` requests the flush as well.
 
@@ -116,7 +116,7 @@ If the first `fsync` fails, it must not be retried. Linux may have [dropped the 
 
 The empty file results from **delayed allocation**: ext4 doesn't choose blocks for new text until it writes the text out, which gives longer runs of neighbouring blocks. That can take 30 seconds, while the directory and the inode are committed within about 5. In between, the inode on disk describes a file of size 0, and ordered mode finds no blocks to wait for.
 
-The option [`auto_da_alloc`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst), on by default, exists because many programs save without `fsync`. With it, ext4 chooses the blocks and starts writing as soon as a rename replaces a file, or a file that was emptied and rewritten is closed. <Try on="cut" do="rename text">The text goes out during the `rename`</Try>, about 5 seconds ahead of the commit, which now has blocks to wait for.
+The option [`auto_da_alloc`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst), on by default, exists because many programs save without `fsync`. The `da` in its name stands for delayed allocation. With it, ext4 chooses the blocks and starts writing as soon as a rename replaces a file, or a file that was emptied and rewritten is closed. <Try on="cut" do="rename text">The text goes out during the `rename`</Try>, about 5 seconds ahead of the commit, which now has blocks to wait for.
 
 The chart shows what `config` would hold after a power cut in the first 50 seconds after `saved`. Only the program with both `fsync` calls has the new text from the start in both columns.
 
@@ -132,7 +132,7 @@ In Linux 7.4, Btrfs also [starts writing the text](https://github.com/torvalds/l
 
 ZFS and Btrfs don't overwrite a block in place. A changed block goes to a free place, which changes the block that points to it, and so on up to a single root. The new root acts as the commit block. Until it is on the disk, the old root still leads to the unchanged old blocks, so these file systems need no journal to stay consistent.
 
-The cost is that a small change rewrites every block on the path to the root, and neighbouring blocks of a file end up apart on the disk.<Side>Writing a new root on every `fsync` would be slow, so both also keep a small log for it, in Btrfs the [tree log](https://github.com/torvalds/linux/blob/v7.4/fs/btrfs/tree-log.c).</Side>
+The cost is that a small change rewrites every block on the path to the root, and neighbouring blocks of a file end up apart on the disk.<Side>Writing a new root on every `fsync` would be slow, so both also keep a small log for it, in ZFS the *intent log* (ZIL) and in Btrfs the [tree log](https://github.com/torvalds/linux/blob/v7.4/fs/btrfs/tree-log.c).</Side>
 
 <span id="the-calls-on-windows"></span>
 
@@ -169,6 +169,6 @@ Every `open` makes its own file offset. [Descriptors share one](/systems/operati
 
 Each program was recorded once. The 5 and 30 seconds are timers in the kernel, for [commits](https://github.com/torvalds/linux/blob/v7.4/include/linux/jbd2.h) and for [old unwritten text](https://github.com/torvalds/linux/blob/v7.4/mm/page-writeback.c), so another run differs by a few seconds. The append was recorded eight times: in six, all five blocks went out before the flush, and in two the text was flushed first.
 
-`cost.py` timed five rounds of 400 saves on an ext4 with default options, on a loop device in a shared 4-CPU virtual machine. The fastest and slowest rounds for both `fsync`s were 501 and 685 µs. The files are in [file-systems-experiments](/systems/operating-systems/storage-and-file-systems/file-systems-experiments/save.c).
+`cost.py` timed five rounds of 400 saves on an ext4 with default options, on a loop device (a file used as a disk) in a shared 4-CPU virtual machine. The fastest and slowest rounds for both `fsync`s were 501 and 685 µs. The files are in [file-systems-experiments](/systems/operating-systems/storage-and-file-systems/file-systems-experiments/save.c).
 
 </details>

@@ -1,6 +1,8 @@
 """Prints the tables of the note and the numbers around them."""
 import json
+import math
 import random
+import statistics
 
 
 def mean(xs):
@@ -105,6 +107,26 @@ for name in ("sgd", "adam"):
     for what, q in ratios.items():
         q.sort()
         print(f"  {name:5} {what:32}", " ".join(f"{q[int(len(q) * p)]:.2f}" for p in (0.05, 0.5, 0.95)))
+
+
+def own_ratios(name, n, target=75):
+    """Each seed's time without a bound over its time in step, at the rates above."""
+    times = []
+    for bound in (None, 0):
+        runs = [r for r in rows if (r["n"], r["optimizer"], r["bound"]) == (n, name, bound)]
+        reach = [(crossing(columns(r["acc"]), r["marks_ms"], target), r["rate"], r) for r in runs]
+        best = min(x for x in reach if x[0])[2]
+        times.append([crossing([100 * y for y in a], best["marks_ms"], target) for a in best["acc"]])
+    return [free / step for free, step in zip(*times)]
+
+
+print("t intervals from the logarithms of the five seeds' own ratios, 90%")
+for name in ("sgd", "adam"):
+    for n in (4, 16):
+        logs = [math.log(q) for q in own_ratios(name, n)]
+        middle = statistics.mean(logs)
+        half = 2.132 * statistics.stdev(logs) / math.sqrt(5)  # 95% point of t, 4 degrees of freedom
+        print(f"  {name:5} {n:2} workers", " ".join(f"{math.exp(middle + k * half):.2f}" for k in (-1, 0, 1)))
 
 print("largest rate at which Adam learns with every seed, by updates late")
 print(" ", {r["delay"]: r["rate"] for r in json.load(open("stale-limit-adam.json")) if r["learns"]})

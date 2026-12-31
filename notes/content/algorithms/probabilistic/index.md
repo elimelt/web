@@ -16,9 +16,9 @@ sources:
     type: docs
 ---
 
-On 4 March 2026, 61 million different pages of Wikipedia and its sister sites were viewed, counting mobile and desktop versions separately. An exact count that stores an eight-byte hash of each page takes 488 MB. A 12 KiB HyperLogLog sketch gives the count, usually to within 1%, but can't list the pages.
+On 4 March 2026, 61 million different pages of Wikipedia and its sister sites were viewed, counting mobile and desktop versions separately. An exact count that stores an eight-byte hash of each page takes 488 MB. HyperLogLog, a sketch of 12 KiB, gives the count, usually to within 1%, but can't list the pages.
 
-Sketches and filters are small because each supports only one kind of question. A sample keeps a few whole records, so it can also answer questions chosen later.
+Sketches and filters are summaries of a data set, and they are small because each supports only one kind of question. A sample keeps a few whole records, so it can also answer questions chosen later.
 
 <span id="pick-by-question"></span>
 
@@ -47,7 +47,7 @@ A typical guarantee has two numbers: the answer is off by more than $\varepsilon
 
 The probability is over the hash functions or samples that the structure draws. The guarantee holds for any input that was fixed before the draw, if the hash function is as random as the proof assumes. It does not cover an attacker who knows the hash function, or who observes the count and sends only keys that don't raise it. Most of the proofs use [[math/probability/probability-expectation-concentration|concentration bounds]].
 
-Misra–Gries, Space-Saving, Greenwald–Khanna and DDSketch are deterministic, and their error bounds have no $\delta$. The t-digest has no worst-case bound.
+Some of the structures are deterministic, and their error bounds have no $\delta$: Misra–Gries and Space-Saving, which find heavy hitters, and the quantile sketches Greenwald–Khanna and DDSketch. The t-digest, another quantile sketch, has no worst-case bound.
 
 ### Merging
 
@@ -77,7 +77,7 @@ The last field formerly held the response size. A key is the site and the title 
 | Views held by the top $10^3$, $10^5$ and $10^6$ keys | 9.1%, 32.6% and 57.3% |
 | $\lVert a \rVert_2 / \lVert a \rVert_1$ | 0.0124 |
 
-These figures come from [`shares.c`](sketch-experiments/shares.c) ([output](sketch-experiments/shares.txt)).
+These figures come from [`shares.c`](sketch-experiments/shares.c) ([output](sketch-experiments/shares.txt)). The last row, in the symbols [[#Notation|below]], sets the error of a [[algorithms/probabilistic/hyperloglog-count-min#Repeats, deletion and merging|Count Sketch]]. In one row of $w$ cells, the standard deviation of an estimated count is at most $\lVert a \rVert_2 / \sqrt{w}$, here $0.0124 N / \sqrt{w}$.
 
 ## Notation
 

@@ -21,12 +21,12 @@ sources:
 These seven notes follow a packet through the network stack of the Linux kernel: from the card's interrupt up to the program, back out to the wire, and along the paths that bypass most of the kernel.
 
 1. [The receive path of one packet](/systems/networks/linux-stack/one-packet): a recorded timeline from the interrupt to the return of `recv`, and how it changes with the CPU on which the program waits and with the way it waits.
-2. [Interrupts and polling](/systems/networks/linux-stack/interrupts-and-polling): receive livelock, NAPI, interrupt coalescing, threaded NAPI, and suspending interrupts while a program is busy.
-3. [Socket buffers and merging](/systems/networks/linux-stack/merging-packets): how GRO merges the packets of a connection into one `sk_buff`, why reordering prevents it, and the CPU time that each extra buffer costs.
-4. [TCP receive and wakeups](/systems/networks/linux-stack/tcp-receive-and-wakeups): level-triggered, edge-triggered and one-shot `epoll`, `SO_RCVLOWAT`, and which of several sleeping workers wakes for a new connection.
+2. [Interrupts and polling](/systems/networks/linux-stack/interrupts-and-polling): receive livelock, NAPI (one interrupt, then polling), interrupt coalescing, threaded NAPI, and suspending interrupts while a program is busy.
+3. [Socket buffers and merging](/systems/networks/linux-stack/merging-packets): how generic receive offload (GRO) merges the packets of a connection into one `sk_buff`, why reordering prevents it, and the CPU time that each extra buffer costs.
+4. [TCP receive and wakeups](/systems/networks/linux-stack/tcp-receive-and-wakeups): level-triggered, edge-triggered and one-shot `epoll`, the least data that wakes a reader (`SO_RCVLOWAT`), and which of several sleeping workers wakes for a new connection.
 5. [Receive processing on several cores](/systems/networks/linux-stack/several-cores): receive side scaling (RSS) and its software counterparts, moving a flow without reordering it, `SO_REUSEPORT`, and the limit for a single flow.
 6. [The transmit path](/systems/networks/linux-stack/the-way-out): queueing disciplines, the card's transmit ring, byte queue limits (BQL), segmentation offload and TCP small queues.
-7. [Bypassing the network stack](/systems/networks/linux-stack/skipping-the-stack): XDP, AF_XDP, busy polling and zero-copy receive, what each saves, and the kernel features that it gives up.
+7. [Bypassing the network stack](/systems/networks/linux-stack/skipping-the-stack): programs that run in the card's driver (XDP), sockets that receive from them (AF_XDP), busy polling and zero-copy receive, what each saves, and the kernel features that it gives up.
 
 Note 1 comes first, because most of the others expand one stage of its timeline. Notes 2 to 4 follow the receive path in order, and note 5 builds on them. Note 6 can be read alone. Note 7 assumes the stages that the others describe.
 

@@ -6,7 +6,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Cheatsheets on algorithms, circuits, SystemVerilog, Spring Boot, C, system calls, linear algebra and model serving, and a form for paper reviews."
+description: "Cheatsheets on algorithms, circuits, SystemVerilog, Spring Boot, C, system calls, linear algebra, model serving and processor generations, and a form for paper reviews."
 ---
 
 These pages are for looking things up. Most link to the notes that explain their subject.
@@ -21,4 +21,5 @@ These pages are for looking things up. Most link to the notes that explain their
 - **System calls**: [[systems/operating-systems/kernels-and-processes/3-the-programming-interface#System calls covered|processes, files and pipes]], and [[systems/networks/sockets|sockets]] in C and Python
 - **Linear algebra**: [[math/linear-algebra/cheatsheet|rules and their conditions]], and [[math/linear-algebra/python-cheatsheet|the operations in NumPy]]
 - **Model serving**: [[ml/serving-systems/roofline-reference|roofline formulas]], for the least time that a kernel or a serving step can take
+- **Processors**: [[reference/cheatsheets/processor-generations|names, model numbers and sizes]] of Intel, AMD, Arm and Apple generations
 - **Papers**: a [[systems/research/methods/paper-review-template|review form]] to copy

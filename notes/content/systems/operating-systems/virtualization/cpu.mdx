@@ -56,7 +56,7 @@ This program starts a virtual machine with one processor, 4 KiB of memory and no
 
 KVM's interface is the file `/dev/kvm`. A virtual machine and each of its processors are file descriptors.
 
-The guest's <Try on="hyp" do="15-23">whole memory</Try> is one page of this program, which KVM maps into the guest at address 0x1000. The <Try on="hyp" do="25-31">registers</Try> set where execution begins. <Try on="hyp" do="45">`KVM_RUN`</Try> then runs the guest and returns when the program has to handle something.
+The guest's <Try on="hyp" do="15-23">whole memory</Try> is one page of this program, which KVM maps into the guest at address 0x1000. The <Try on="hyp" do="25-31">registers</Try> set where execution begins.<Side>`rflags` is 2 because its bit 1 is [always set](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/uapi/asm/processor-flags.h#L13) on x86. The code segment's base is added to `rip`. It is set to 0 here, because after a reset [it is `0xffff0000`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/vmx/vmx.c#L5069-L5070), which leads to the firmware.</Side> <Try on="hyp" do="45">`KVM_RUN`</Try> then runs the guest and returns when the program has to handle something. KVM gives the reason in `run`, a structure in memory that it shares with the program.
 
 When the guest writes a byte to a port, as a PC does to send text to a serial line, <Try on="hyp" do="46-47">the program prints the byte</Try> and resumes the guest. When the guest halts, the program ends.
 
@@ -81,7 +81,7 @@ The <Try on="depth" do="out">port writes</Try> and the <Try on="depth" do="hlt">
 <details>
 <summary>The control block, and how the trace was made</summary>
 
-KVM describes each virtual processor to the real one in a control block of about a page, called VMCS on Intel and VMCB on AMD.
+KVM describes each virtual processor to the real one in a control block of about a page, called VMCS (*virtual-machine control structure*) on Intel and VMCB (*virtual machine control block*) on AMD.
 
 | Part | What it holds |
 | --- | --- |
@@ -115,7 +115,7 @@ An operation needs an exit if something that it uses is held by KVM, the host or
 
 Without exits, code runs about as fast as on bare metal, although the [[systems/operating-systems/virtualization/memory|second set of page tables]] makes memory accesses a little slower. An exit takes as long as seventy system calls here, and going on to the VMM adds two [[systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction#Cost of a mode transfer|crossings between kernel and program]].
 
-`int3` and `ud2` both raise an exception that Linux turns into a signal, but `int3` takes 1.11 µs and `ud2` 7.91 µs. `int3` needs only the guest's kernel. `ud2` is never valid, and KVM [intercepts every invalid instruction](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/vmx/vmx.c#L902), because it may be the other processor vendor's hypervisor call, which KVM answers as well.
+`int3` and `ud2` both raise an exception that Linux turns into a signal, but `int3` takes 1.11 µs and `ud2` 7.91 µs. `int3`, the breakpoint instruction, needs only the guest's kernel. `ud2` is never valid, and KVM [intercepts every invalid instruction](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/vmx/vmx.c#L902), because it may be the other processor vendor's hypervisor call (`vmcall` on Intel, `vmmcall` on AMD), which KVM answers as well.
 
 <span id="from-a-rate-to-a-share"></span>
 
@@ -123,7 +123,7 @@ Without exits, code runs about as fast as on bare metal, although the [[systems/
 
 At 10,000 exits a second and 5.66 µs each, a guest loses 57 ms of every second, or 5.7% of a processor. `perf kvm stat live` on the host gives the rate and the reasons.
 
-The time per exit differs widely between machines. A [Sapphire Rapids server](https://www.mail-archive.com/kernel-packages@lists.launchpad.net/msg537581.html), one generation older and not in a cloud, took about 3,400 ticks of its 2.1 GHz counter, or 1.6 µs. Why this guest takes three and a half times as long is unknown.
+The time per exit differs widely between machines. A [server with a Sapphire Rapids Xeon](https://www.mail-archive.com/kernel-packages@lists.launchpad.net/msg537581.html), [[reference/cheatsheets/processor-generations#Intel servers|one generation older]] than the processor here and not in a cloud, took about 3,400 ticks of its 2.1 GHz counter, or 1.6 µs. Why this guest takes three and a half times as long is unknown.
 
 <details>
 <summary>How the times were measured</summary>
@@ -161,32 +161,32 @@ Waking a thread on another processor takes an interrupt, and the hypervisor has 
 
 Watching a variable in shared memory needs only [[hardware/computer-architecture/multiprocessors-cache-coherence|a transfer of the cache line]], so waiting in the guest is faster when the event arrives through memory. Linux has [an idle loop for this](https://docs.kernel.org/virt/guest-halt-polling.html): while a processor is in it, others wake it by setting a flag, with no interrupt.
 
-The host sees a processor in this loop as busy and can't give it to another guest. KVM's own halt polling is limited in time: after a halt it [watches for an event for up to 200 µs](https://docs.kernel.org/virt/kvm/halt-polling.html) before it puts the guest's thread to sleep.
+The host sees a processor in this loop as busy and can't give it to another guest. KVM's own halt polling is [[algorithms/optimization/ski-rental#The same choice in computer systems|limited in time]]: after a halt it [watches for an event for up to 200 µs](https://docs.kernel.org/virt/kvm/halt-polling.html) before it puts the guest's thread to sleep.
 
 <span id="how-the-sharing-works"></span>
 
 ### Shared clock, interrupts and processor state
 
-The shared clock is a scale and an offset that turn the cycle counter into nanoseconds. Where the host's counter is marked as running at a constant rate, a Linux guest [uses `rdtsc` alone](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/kvmclock.c#L355).
+The shared clock is a scale and an offset that turn the [[systems/performance/microbenchmarks/benchmark-idioms#Ticks, cycles and nanoseconds|cycle counter]] into nanoseconds. Where the host's counter is marked as running at a constant rate, a Linux guest [uses `rdtsc` alone](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/kvmclock.c#L355).
 
 To avoid the exit for <Try on="shared" do="eoi">marking an interrupt handled</Try>, KVM sets a flag in the guest's memory. The guest [clears the flag](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/kvm.c#L373) instead of exiting, and KVM reads it at the next exit.
 
-To interrupt many processors, the guest gives KVM a list, and [one exit covers up to 128](https://docs.kernel.org/virt/kvm/x86/hypercalls.html).
+To interrupt many processors, the guest gives KVM a list, and [one exit covers up to 128](https://docs.kernel.org/virt/kvm/x86/hypercalls.html), because the list is a bitmap in two 64-bit registers.
 
 Another shared word says which of the guest's processors the host isn't running. The guest then doesn't wait for such a processor to [[systems/operating-systems/memory/tlb|flush its TLB]], and doesn't [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|spin on a lock]] that the processor holds.
 
-APICv on Intel and AVIC on AMD do part of this in hardware. They keep the guest's interrupt controller in a page that the processor reads and updates, so marking an interrupt handled needs neither an exit nor a special kernel.
+The interrupt controller of an x86 processor is called the APIC. APICv (*APIC virtualization*) on Intel and AVIC (*advanced virtual interrupt controller*) on AMD do part of this in hardware. They keep the guest's APIC in a page that the processor reads and updates, so marking an interrupt handled needs neither an exit nor a special kernel.
 
 Many processors can also [deliver an interrupt](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/vmx/vmx.c#L126) from one running virtual processor to another, and [[systems/operating-systems/virtualization/io|devices can do so too]]. The 29.5 µs above suggests that the host used here doesn't do this.
 
-`dmesg | grep kvm-guest` lists what a guest was offered. On the guest measured here the list includes `APIC: eoi() replaced with kvm_guest_apic_eoi_write()`.
+`dmesg | grep kvm-guest` lists what a guest was offered. On the guest measured here the list includes `APIC: eoi() replaced with kvm_guest_apic_eoi_write()`. EOI, *end of interrupt*, is the mark that an interrupt was handled.
 
 <details>
 <summary>How the exits and the round trips were counted</summary>
 
 The exits are those of a one-processor Linux guest under QEMU and KVM, on the emulated AMD machine described above, with one thing changed for each run ([the guest's program](cpu-experiments/feat.c), [the job](cpu-experiments/lab/jobs/feat.sh), [the counts](cpu-experiments/shared.py)). That machine has no AVIC. Its waiting loop was allowed 4 ms instead of the usual 200 µs, because everything is slower under emulation. The guest was started again until a run finished, as some hung there.
 
-The round trips are from the real guest on 29 December 2026: medians of 7 runs of 20,000 (14 for the third row), with ranges of 0.11 to 0.14, 1.76 to 1.97, 16.6 to 20.4 and 28.9 to 29.8 µs ([program](cpu-experiments/pingpong.c), [script](cpu-experiments/awake.sh), [data](cpu-experiments/awake.jsonl)). Two weeks earlier the third row was 19.5 µs. A busy loop without its `pause` instruction gave the same result, so exits caused by `pause` don't explain it.
+The round trips are from the real guest on 29 December 2026: medians of 7 runs of 20,000 (14 for the third row), with ranges of 0.11 to 0.14, 1.76 to 1.97, 16.6 to 20.4 and 28.9 to 29.8 µs ([program](cpu-experiments/pingpong.c), [script](cpu-experiments/awake.sh), [data](cpu-experiments/awake.jsonl)). Two weeks earlier the third row was 19.5 µs. A busy loop without its `pause` instruction gave the same result, so exits caused by `pause` don't explain it. (KVM can let the processor [exit when a guest repeats `pause`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/vmx/vmx.c#L183-L197) for long, since the guest is then probably [[systems/operating-systems/concurrency/spinlocks|waiting for a lock]].)
 
 </details>
 
@@ -219,7 +219,7 @@ KVM can't avoid these exits, but a process that forks its workers passes the ans
 
 ## Nested virtualization
 
-A hypervisor can itself run in a virtual machine whose processor reports hardware virtualization. Cloud build machines that start Android emulators or microVMs use this.
+A hypervisor can itself run in a virtual machine whose processor reports hardware virtualization. Cloud build machines that start Android emulators or small virtual machines like Firecracker's use this.
 
 The real processor has only one guest mode, so every exit goes to the outermost KVM, including those meant for the inner one. On the emulated AMD machine, a single `cpuid` in the inner guest causes eight exits:
 
@@ -229,6 +229,6 @@ The first exit is meant for the inner KVM, so the outer KVM changes the register
 
 On Intel, [the paper that introduced this for KVM](https://www.cs.princeton.edu/courses/archive/fall10/cos597B/papers/nestedvirt-osdi10.pdf) counted 13 exits for one `cpuid`, and about 31 on top of the first for a port access. The `cpuid` took about 100 cycles on bare metal, 2,600 in a guest and 58,000 in a nested guest.
 
-Processors can let the inner hypervisor do more by itself. Newer AMD processors carry out `vmload`, `vmsave`, `stgi` and `clgi` [for a guest hypervisor without an exit](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/svm/svm.c#L1095), which would remove five of the eight. Intel's let it read and write most of its control block in a shadow copy.<Side>PVM avoids the nesting. It runs the inner guest's kernel in user mode, as part 1's hypervisors did, and [the outer KVM is involved in little of it](https://ranger.uta.edu/~jrao/papers/sosp23.pdf). It was [proposed for Linux](https://lkml.iu.edu/hypermail/linux/kernel/2402.3/02173.html) in 2024 and isn't in 7.4.</Side>
+Processors can let the inner hypervisor do more by itself. Newer AMD processors carry out `vmload`, `vmsave`, `stgi` and `clgi` [for a guest hypervisor without an exit](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/svm/svm.c#L1095), which would remove five of the eight. Intel's let it read and write most of its control block in a shadow copy.<Side>PVM (*pagetable-based virtual machine*) avoids the nesting. It runs the inner guest's kernel in user mode, as part 1's hypervisors did, and [the outer KVM is involved in little of it](https://ranger.uta.edu/~jrao/papers/sosp23.pdf). It was [proposed for Linux](https://lkml.iu.edu/hypermail/linux/kernel/2402.3/02173.html) in 2024 and isn't in 7.4.</Side>
 
 Part of the cost came from KVM itself. In 2024 its developers found that it computed the size of some saved registers with `cpuid` on every switch between the two guests, although the answers never change. It [now does this once](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kvm/cpuid.c#L52), when it is loaded. On the Sapphire Rapids server above, a nested `cpuid` went [from about 67,000 ticks to 23,000](https://www.mail-archive.com/kernel-packages@lists.launchpad.net/msg537581.html).

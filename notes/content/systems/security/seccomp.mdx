@@ -42,9 +42,9 @@ sources:
     type: advisory
 ---
 
-A seccomp filter decides on a [system call](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction) from its number and the values in its argument registers. It never receives the memory that a pointer argument refers to. A filter can forbid `execve` or limit `openat` to reading, but it can't limit `openat` to files below `/srv`, because the path is a string in memory.
+A seccomp (secure computing) filter decides on a [system call](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction) from its number and the values in its argument registers. It never receives the memory that a pointer argument refers to. A filter can forbid `execve` or limit `openat` to reading, but it can't limit `openat` to files below `/srv`, because the path is a string in memory.
 
-The filter is a small program attached to a thread. The kernel runs it before each system call, on a record of [64 bytes](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/seccomp.h):
+The filter is a small program attached to a thread. It is written in classic BPF, the instruction set of [the 1993 packet filter](/systems/operating-systems/ebpf/overview) from which eBPF was developed. The kernel runs it before each system call, on a record of [64 bytes](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/seccomp.h):
 
 ```c
 struct seccomp_data {
@@ -55,7 +55,7 @@ struct seccomp_data {
 };
 ```
 
-The fields are the call's number, the CPU architecture whose call table it uses, the address it was made from, and the six argument registers. The filter's answer can allow the call, make it fail with an error, or end the process.
+The fields are the call's number, the CPU architecture whose call table it uses, the address it was made from, and the six argument registers.<Side>For x86-64, `arch` is `0xC000003E`, stored as `3e 00 00 c0`. The low part is 62, the number of the architecture in ELF files. [Bit 31 marks 64-bit and bit 30 little-endian](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/audit.h#L393), so 32-bit x86 has `0x40000003`.</Side> The filter's answer can allow the call, make it fail with an error, or end the process.
 
 <span id="what-changes-when-the-path-does"></span>
 
@@ -104,7 +104,7 @@ io_uring now has filters of its own, in the same language. From Linux 7.2 on, th
 
 A system call number identifies a call only together with `arch`. Number 5 is `fstat` in the 64-bit table and `open` in the 32-bit one. On a kernel that [[software/design-patterns/adapter#A different data layout: 32-bit system calls in Linux|supports 32-bit programs]], a 64-bit program can also make 32-bit calls, with the instruction `int 0x80`.
 
-The filter below is meant to confine a program to files it already has open. It allows four calls by number and refuses the rest.<Side>The oldest mode of seccomp is a similar list, built into the kernel: `read`, `write`, `_exit` and `sigreturn`. Any other call kills the thread.</Side> Without a check of `arch`, it also allows `open` through `int 0x80`, because the number matches `fstat`. <Try on="bench" do="arch">Two more lines at the start</Try>, `ld arch` and `jne`, correct it.
+The filter below is meant to confine a program to files it already has open. It allows four calls by number and refuses the rest.<Side>The oldest mode of seccomp is a similar list, built into the kernel: `read`, `write`, `_exit` and `sigreturn`, which ends a signal handler. Any other call kills the thread.</Side> Without a check of `arch`, it also allows `open` through `int 0x80`, because the number matches `fstat`. <Try on="bench" do="arch">Two more lines at the start</Try>, `ld arch` and `jne`, correct it.
 
 <FilterBench id="bench" />
 
@@ -114,19 +114,19 @@ The filter below is meant to confine a program to files it already has open. It 
 
 A filter that lists the calls to refuse has to cover every variant of each. <Try on="bench" do="deny">This filter</Try> checks `arch`, then refuses `openat` and sockets of the family `AF_ALG`, which reach the kernel's crypto code. Both are still allowed in another form:
 
-- x32 calls, a third kind, have the same `arch` as ordinary 64-bit calls. Bit 30 of the number marks them, so the filter's comparison with 257, the number of `openat`, fails.<Side>Many kernels are built without x32 and answer `ENOSYS`, including the one used for these recordings. A filter can't tell which kernel it runs on.</Side>
-- The family of a socket is an `int`, so the kernel ignores the upper half of its register. This filter compares both halves, so a 1 in the upper half prevents a match. Until 2019, snapd's filters [had this flaw](https://ubuntu.com/security/CVE-2019-7303) for an `ioctl` that puts characters into a terminal.
+- x32 calls, a third kind, are for programs that use the 64-bit registers but keep pointers at 32 bits to save memory. They have the same `arch` as ordinary 64-bit calls. Bit 30 of the number marks them, so the filter's comparison with 257, the number of `openat`, fails.<Side>Many kernels are built without x32 and answer `ENOSYS`, including the one used for these recordings. A filter can't tell which kernel it runs on.</Side>
+- The family of a socket is an `int`, so the kernel ignores the upper half of its register. This filter compares both halves, so a 1 in the upper half prevents a match. Until 2019, the filters of snapd, which runs Ubuntu's snap packages, [had this flaw](https://ubuntu.com/security/CVE-2019-7303) for `TIOCSTI`, an `ioctl` that puts characters into a terminal's input as if they had been typed.
 
 The filter also misses `open` and `openat2`, and a later kernel may add further variants. A list of allowed calls that checks `arch` first refuses any variant it doesn't contain.
 
-However, such a list can break a program when a library starts using a new call. To reduce this, runc answers [`ENOSYS`](https://github.com/opencontainers/runc/blob/main/libcontainer/seccomp/patchbpf/enosys_linux.go) to calls newer than any the profile mentions, and a library can then use an older one, as glibc does with `clone`. When a program fails in a container, first find out [which mechanism refused it](/systems/security/overview), since several give the same error.
+However, such a list can break a program when a library starts using a new call. To reduce this, runc, the program with which Docker starts containers, answers [`ENOSYS`](https://github.com/opencontainers/runc/blob/main/libcontainer/seccomp/patchbpf/enosys_linux.go) to calls newer than any the profile mentions, and a library can then use an older one, as glibc does with `clone`. When a program fails in a container, first find out [which mechanism refused it](/systems/security/overview), since several give the same error.
 
 <details>
 <summary>The corrected filter in C, and the conditions for attaching one</summary>
 
 <Listing file="seccomp-experiments/confine.c" lines="14-43" name="confine.c" />
 
-The program prints “open: Operation not permitted”. Most programs leave the jump offsets to a library, libseccomp.
+The program prints “open: Operation not permitted”.<Side>`BPF_LD | BPF_W | BPF_ABS` loads a 32-bit word at a fixed offset of the record. `BPF_K` means that the other operand, or the answer, is a constant in the instruction. The lower 16 bits of an answer are free for data, here the error number `EPERM`.</Side> Most programs leave the jump offsets to a library, libseccomp.
 
 A thread without `CAP_SYS_ADMIN` first has to set [`no_new_privs`](/systems/security/identity-and-capabilities), which stops it from ever gaining privilege through `execve`. Otherwise it could start a set-user-ID program under a filter that reports success for `setuid` without carrying it out, and the program would continue as root after trying to give it up.
 
@@ -160,7 +160,7 @@ A program inside a container may attach a second filter. The kernel then runs bo
 
 | Answer | What happens to the call |
 | --- | --- |
-| `KILL_PROCESS` | the process dies with `SIGSYS` |
+| `KILL_PROCESS` | the process dies with `SIGSYS`, the signal for a bad system call |
 | `KILL_THREAD` | only the calling thread dies, and any lock it held stays locked |
 | `TRAP` | not made; the thread gets `SIGSYS`, and a handler can see what was called |
 | `ERRNO` | not made; it fails with the error the filter gives |
@@ -188,8 +188,8 @@ An answer from a supervisor took 2 µs with both on one CPU, and 25 µs when it 
 
 [calls.c](seccomp-experiments/calls.c) makes every call shown here under a filter that hands it to a supervisor, which prints the 64 bytes and refuses the call. All buffers are at fixed addresses. The kernel was Linux 6.18 on x86-64.
 
-The page assembles and runs the filter in the editor. [check.py](seccomp-experiments/check.py) attached the four filters linked in the text and 80 random ones to a real process, tried each on eleven calls, and [kept what the kernel did](seccomp-experiments/verdicts.json). A test checks the page's instructions against the kernel's `bpf_asm`, and its answers against the recorded ones. *Skipped* follows the kernel's source and was not observed directly.
+The page assembles and runs the filter in the editor. [check.py](seccomp-experiments/check.py) attached the four filters linked in the text and 80 random ones to a real process, tried each on eleven calls, and [kept what the kernel did](seccomp-experiments/verdicts.json). A test checks the page's instructions against `bpf_asm`, the kernel's assembler for classic BPF, and its answers against the recorded ones. *Skipped* follows the kernel's source and was not observed directly.
 
-The times are medians of 5 runs of up to 3 million calls on a virtual machine with a 2.1 GHz Xeon, from [bench.c](seccomp-experiments/bench.c) and [results.jsonl](seccomp-experiments/results.jsonl). The first two rows time `getpid`, the others `personality`, whose argument Docker's profile checks. The profile is that of [version 28.0.0](https://github.com/moby/moby/blob/v28.0.0/profiles/seccomp/default.json) compiled by libseccomp 2.5.5 for Docker's default capabilities and for 64-bit calls only. Docker itself also adds the 32-bit and x32 tables, which make the program longer.
+The times are medians of 5 runs of up to 3 million calls on a virtual machine with a 2.1 GHz Xeon, from [bench.c](seccomp-experiments/bench.c) and [results.jsonl](seccomp-experiments/results.jsonl). The first two rows time `getpid`, the others `personality`, which makes Linux imitate other systems in some details and whose argument Docker's profile checks. The search tree is what libseccomp makes when `SCMP_FLTATR_CTL_OPTIMIZE` is set to 2. The profile is that of [version 28.0.0](https://github.com/moby/moby/blob/v28.0.0/profiles/seccomp/default.json) compiled by libseccomp 2.5.5 for Docker's default capabilities and for 64-bit calls only. Docker itself also adds the 32-bit and x32 tables, which make the program longer.
 
 </details>

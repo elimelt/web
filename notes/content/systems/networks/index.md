@@ -35,9 +35,9 @@ The other notes use the terms and mechanisms that these six introduce.
 - [Framing](/systems/networks/2-direct-links/framing): how a receiver finds the boundaries between messages.
 - [Error detection and correction](/systems/networks/2-direct-links/errors): the Internet checksum, CRCs and Hamming codes, and which errors each one misses.
 - [Automatic repeat request](/systems/networks/2-direct-links/retransmission): stop-and-wait, Go-Back-N and Selective Repeat, and how many sequence numbers a window needs.
-- [Multiple access](/systems/networks/2-direct-links/multiple-access): ALOHA, CSMA and exponential backoff on a shared channel.
+- [Multiple access](/systems/networks/2-direct-links/multiple-access): ALOHA, listening before sending (CSMA) and exponential backoff on a shared channel.
 - [Switched Ethernet](/systems/networks/2-direct-links/switching): MAC learning, broadcast storms and the spanning tree protocol.
-- [Wireless](/systems/networks/2-direct-links/wireless): hidden terminals, RTS/CTS and link-layer acknowledgements.
+- [Wireless](/systems/networks/2-direct-links/wireless): hidden terminals, requests and permissions to send (RTS/CTS), and link-layer acknowledgements.
 
 <span id="who-decides-where-a-packet-goes"></span>
 
@@ -47,10 +47,10 @@ The other notes use the terms and mechanisms that these six introduce.
 - [Networking services](/systems/networks/3-network/networking-services): datagrams, virtual circuits and address translation (NAT), compared by the state that routers keep.
 - [ARP](/systems/networks/3-network/ARP): how a host finds the Ethernet address for an IP address, and why a forged reply is accepted.
 - [DHCP](/systems/networks/3-network/DHCP): address leases, and what happens when the server is unavailable.
-- [ICMP](/systems/networks/3-network/ICMP): `ping`, `traceroute` and path MTU discovery.
+- [ICMP](/systems/networks/3-network/ICMP): `ping`, `traceroute`, and finding the largest packet that a path carries (path MTU discovery).
 - [Routing](/systems/networks/3-network/routing): distance-vector and link-state protocols, the count-to-infinity problem, and Dijkstra's algorithm.
-- [The global Internet](/systems/networks/3-network/global-internet): autonomous systems, shown on a real route from London to Seattle.
-- [BGP](/systems/networks/3-network/BGP): route export policies between customers, peers and providers, and how withdrawals propagate.
+- [The global Internet](/systems/networks/3-network/global-internet): autonomous systems, the independently run networks that make up the Internet, shown on a real route from London to Seattle.
+- [BGP](/systems/networks/3-network/BGP): which routes a network announces to its customers, peers and providers, and how withdrawals propagate.
 
 ## Transport and application layers
 
@@ -58,7 +58,7 @@ The other notes use the terms and mechanisms that these six introduce.
 - [Flow control](/systems/networks/4-transport/flow-control): the TCP receive window, zero-window probes and buffer sizes on Linux.
 - [ACK clocking](/systems/networks/4-transport/ACK-clocking): how acknowledgements pace a sender, and why an oversized window only adds queueing delay.
 - [Application layer overview](/systems/networks/5-application/overview): how loss affects a call over TCP and over UDP, and how to choose a transport.
-- [DNS](/systems/networks/5-application/DNS): delegation, recursive resolution, caching and TTLs.
+- [DNS](/systems/networks/5-application/DNS): delegation, recursive resolution, and caching for a record's time to live (TTL).
 - [HTTP](/systems/networks/5-application/HTTP): methods, idempotence, conditional requests, caching and connection reuse.
 - [QUIC, HTTP/2 and HTTP/3](/systems/networks/5-application/quic-http2-http3): multiplexed streams and head-of-line blocking.
 - [CDNs](/systems/networks/5-application/CDNs): edge caches, request routing and cache invalidation.
@@ -90,10 +90,10 @@ The other notes use the terms and mechanisms that these six introduce.
 | One server core is fully loaded and the others are idle | All packets belong to one flow, or to flows that hash to the same core | [Multicore receive](/systems/networks/linux-stack/several-cores) |
 | `send` returned, but the server did not get the data | `send` returns once the data is in the local socket buffer | [Socket reference](/systems/networks/sockets#what-each-call-waits-for) |
 | The data has arrived, but the server is still blocked | In edge-triggered mode `epoll` reports new arrivals, and data left unread causes no further event | [`epoll` wakeups](/systems/networks/linux-stack/tcp-receive-and-wakeups) |
-| A request got no reply, and may have to be sent again | A retry is safe if the request is idempotent or carries an idempotency key | [HTTP](/systems/networks/5-application/HTTP#idempotent-methods-and-retries) |
+| A request got no reply, and may have to be sent again | A retry is safe if the request is idempotent or carries an idempotency key, by which the server recognizes a repeat | [HTTP](/systems/networks/5-application/HTTP#idempotent-methods-and-retries) |
 | A UDP request got no reply | UDP does not retransmit; the client has to, and has to match replies to requests | [UDP](/systems/networks/4-transport/UDP#retries-and-request-numbers) |
 | Two wireless stations lose frames that they send at the same time | Neither can hear the other (hidden terminals) | [Wireless](/systems/networks/2-direct-links/wireless) |
-| Small requests work and large ones hang | A link has a smaller MTU, and the ICMP message that reports it is blocked | [ICMP](/systems/networks/3-network/ICMP#path-mtu-discovery) |
+| Small requests work and large ones hang | A link has a smaller maximum packet size (MTU), and the ICMP message that reports it is blocked | [ICMP](/systems/networks/3-network/ICMP#path-mtu-discovery) |
 | Some clients still reach a server's old address | Resolvers cache the old DNS record until its TTL expires | [DNS](/systems/networks/5-application/DNS#time-to-live-and-changing-an-address) |
 | Hosts lose their addresses one after another | The DHCP server is down and leases expire | [DHCP](/systems/networks/3-network/DHCP) |
 | Packets for the router go to another host | A wrong or forged ARP entry | [ARP](/systems/networks/3-network/ARP#arp-spoofing) |

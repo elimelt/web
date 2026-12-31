@@ -89,6 +89,10 @@ The table shows which pairs are kept in order, for plain accesses to different l
 | POWER `lwsync` | – | ✓ | ✓ | ✓ |
 | RISC-V `fence w, r` | ✓ | – | – | – |
 
+The x86 `lock` prefix makes a read-modify-write instruction such as `add` atomic. The core empties its store buffer as part of the instruction, so it orders as much as `mfence`.
+
+ARM's `dmb` is a *data memory barrier*. The letters `ish` name the [inner shareable domain](https://linux-arm-kernel.infradead.narkive.com/RZHvk1cT/question-how-can-we-support-outer-shareable-on-arm64), which holds all the cores that run one operating system. A final `st` limits the barrier to stores, and `ld` limits the earlier accesses to loads. POWER's `lwsync` is a lightweight `sync`.
+
 A RISC-V fence names the earlier and the later accesses, so `fence r, rw` keeps the last two columns.
 
 On all of these architectures, accesses to a single location never appear out of order, because of [[hardware/computer-architecture/multiprocessors-cache-coherence|the coherence protocol]]. A load also stays after an earlier load that fetched its address.<Side>x86 also has [[systems/performance/microbenchmarks/bandwidth|streaming stores]], which bypass the cache and don't keep *store → store*. `sfence` restores that order.</Side>
@@ -148,7 +152,7 @@ if (atomic_load_explicit(&ready, memory_order_acquire))
 
 Forbidding the result of SB requires *store → load*. With release and acquire, both loads returned 0 in 1,796,820 of 50 million runs.
 
-`memory_order_seq_cst`, the default, forbids this result by adding [a single order](https://eel.is/c++draft/atomics.order) of all `seq_cst` operations.
+`memory_order_seq_cst`, the default, forbids this result by adding [a single order](https://eel.is/c++draft/atomics.order) of all `seq_cst` operations. The weakest order, **relaxed**, makes the access atomic and doesn't order it with accesses to other locations.
 
 Compilers emit fences only for the pairs that the machine doesn't already keep:
 
@@ -161,7 +165,7 @@ Compilers emit fences only for the pairs that the machine doesn't already keep:
 | release store | `mov` | `fence rw, w`<br/>`sw` |
 | `seq_cst` store | `xchg` | `fence rw, w`<br/>`sw` |
 
-A `seq_cst` store followed by a `seq_cst` load needs a full barrier between them. On x86 the barrier is part of the store (`xchg`), and on RISC-V part of the load.<Side>ARMv8 has the instructions `stlr` and `ldar`. An `ldar` also waits for an earlier `stlr` in its own thread, so they implement `seq_cst` as well as release and acquire.</Side>
+A `seq_cst` store followed by a `seq_cst` load needs a full barrier between them. On x86 the barrier is part of the store, because an `xchg` with memory [is locked even without the prefix](https://www.felixcloutier.com/x86/xchg). On RISC-V it is part of the load.<Side>ARMv8 has the instructions `stlr` (store-release) and `ldar` (load-acquire). An `ldar` also waits for an earlier `stlr` in its own thread, so they implement `seq_cst` as well as release and acquire.</Side>
 
 Even without contention for the cache line, a store and a load took 4.35 ns with `xchg`, against 0.74 ns with `mov`.
 
@@ -233,7 +237,7 @@ reorder:
 
 A fence instruction can't undo this at run time. Atomic accesses constrain the compiler as well as the processor, and both have to keep the pairs that the memory order specifies.
 
-With a relaxed atomic load, `wait_plain` reads the flag on every iteration. `volatile` also forces that, but doesn't order anything for the processor.
+With a relaxed atomic load, `wait_plain` reads the flag on every iteration. [[systems/performance/microbenchmarks/benchmark-idioms#Volatile variables|`volatile`]] also forces that, but doesn't order anything for the processor.
 
 <span id="when-a-store-doesnt-reach-everyone-at-once"></span>
 
@@ -252,14 +256,14 @@ A [full fence](https://www.kernel.org/doc/Documentation/memory-barriers.txt) bet
 <details>
 <summary>How this was measured</summary>
 
-- **Machine.** A KVM guest with 4 vCPUs, an Intel Xeon at 2.30 GHz (family 6, model 173, Granite Rapids), Linux 6.18.44, GCC 13.3.0, December 2026. Which physical cores it ran on is not known.
+- **Machine.** A KVM guest with 4 vCPUs, an Intel Xeon at 2.30 GHz ([[reference/cheatsheets/processor-generations|family 6, model 173]], Granite Rapids), Linux 6.18.44, GCC 13.3.0, December 2026. Which physical cores it ran on is not known.
 - **Litmus tests.** [`litmus.c`](memory-ordering-experiments/litmus.c) runs 10 million instances five times. The threads meet at a spin barrier before each one, and each access is one `mov` in inline assembly. Two-thread tests ran on vCPUs 2 and 3. IRIW ran on all four, and other jobs may have run on 0 and 1.
 - **Spread.** The SB result occurred 58,646 to 536,973 times per run of 10 million with plain `mov`, and 42,429 to 563,077 with release and acquire. With `mfence`, `xchg` or `seq_cst` it never did.
 - **Tests with zero occurrences.** The other results of these tests did occur. In MP, the reader got new data with an old flag 1,535,442 times, and IRIW gave all 15 of its allowed results.
 - **Fence costs.** [`fence_cost.c`](memory-ordering-experiments/fence_cost.c), one thread, 50 million iterations, median of five. The store hits a line the core already owns. The range was 0.72 to 0.94 ns for `mov`, 4.25 to 4.66 for `xchg`, 6.22 to 6.43 for `mov` and a `lock or`, and 11.51 to 12.94 for `mov` and `mfence`.
 - **Moving a line.** [`pingpong.c`](memory-ordering-experiments/pingpong.c) times one way between two vCPUs. One pair that shared its cores with other jobs is left out.
 - **Compilers.** The table comes from [`mapping.c`](memory-ordering-experiments/mapping.c) at `-O2`: GCC 13.3 for x86-64, Clang 18.1 with `--target=riscv64` for RISC-V and `--target=aarch64` for ARM. An atomic add or exchange on x86 is a `lock` instruction or an `xchg` at every order.
-- **Other instruction choices.** GCC's `seq_cst` fence is `lock orq $0, (%rsp)`, and its `acq_rel` fence is no instruction at all. With `-mtune=intel`, GCC uses `mov` and `mfence` for a `seq_cst` store. Clang 18 uses `xchg` for the store and `mfence` for the fence.
+- **Other instruction choices.** GCC's `seq_cst` fence is `lock orq $0, (%rsp)`. ORing 0 into the top of the stack changes nothing there, so the `lock` prefix is all that has an effect. GCC's `acq_rel` fence is no instruction at all. With `-mtune=intel`, GCC uses `mov` and `mfence` for a `seq_cst` store. Clang 18 uses `xchg` for the store and `mfence` for the fence.
 - **Searches.** [`orders.py`](memory-ordering-experiments/orders.py), [`peterson.py`](memory-ordering-experiments/peterson.py), [`check_tso.py`](memory-ordering-experiments/check_tso.py) and [`c11.py`](memory-ordering-experiments/c11.py) need only Python. The lock was searched for one entry per thread and for two, and the same four placements are safe.
 
 All measurements are in [`results.jsonl`](memory-ordering-experiments/results.jsonl), and `run.sh` repeats them.

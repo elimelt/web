@@ -98,8 +98,10 @@ An allow rule takes precedence over a deny rule. The rules are checked at every 
 | Setting | Effect | Exceptions |
 | --- | --- | --- |
 | `IPAddressDeny=any` | drops the service's IP packets in both directions, except those for addresses in `IPAddressAllow=` | sockets that systemd opened and passed to the service (*socket activation*) follow the socket unit's list |
-| `RestrictAddressFamilies=AF_UNIX` | `socket` can create only Unix sockets | sockets passed to the service, and those created through `io_uring`; no effect on some architectures, among them 32-bit x86 |
+| `RestrictAddressFamilies=AF_UNIX` | `socket` can create only Unix sockets | sockets passed to the service, and those created through `io_uring`; no effect on some architectures, among them 32-bit x86[^socketcall] |
 | `PrivateNetwork=yes` | gives the service a network namespace with only a loopback device | may be unavailable on a system, so the manual advises against relying on it alone |
+
+[^socketcall]: There systemd leaves the setting out because programs may create sockets through [`socketcall`](https://github.com/torvalds/linux/blob/v6.18/net/socket.c#L3119), a single system call that takes its arguments behind a pointer. The setting works through [[systems/security/seccomp#Pointer arguments hide what they point to|a seccomp filter, which can't follow pointers]].
 
 `systemd-analyze security` scores these and similar settings for each running service, from 0.0 (tight) to 10.0.
 
@@ -169,31 +171,31 @@ Since version 1.6 Django has computed a hash for unknown names too. Three later 
 | --- | --- | --- |
 | [March 2016](https://github.com/django/django/blob/6.1.4/docs/releases/1.8.10.txt), CVE-2016-2513 | the stored hash was made with fewer iterations than the current default, because its owner hadn't logged in since the default was raised | compute the missing iterations |
 | [July 2024](https://github.com/django/django/blob/6.1.4/docs/releases/4.2.14.txt), CVE-2024-39329 | the account has no usable password, for example because it signs in through another service | compute a hash and reject |
-| [February 2026](https://github.com/django/django/blob/6.1.4/docs/releases/4.2.28.txt), CVE-2025-13473 | the separate login function for Apache's `mod_wsgi` returned early for unknown and inactive users | call [the function](https://github.com/django/django/blob/6.1.4/django/contrib/auth/__init__.py#L391-L399) that the ordinary login uses |
+| [February 2026](https://github.com/django/django/blob/6.1.4/docs/releases/4.2.28.txt), CVE-2025-13473 | the separate login function for `mod_wsgi`, Apache's module for Python programs, returned early for unknown and inactive users | call [the function](https://github.com/django/django/blob/6.1.4/django/contrib/auth/__init__.py#L391-L399) that the ordinary login uses |
 
 The first two fixes are in `verify_password`:
 
 <Listing id="django" file="attack-surface-code/hashers.py" name="hashers.py, Django 6.1.4" />
 
 - `encoded` is the stored string, with the algorithm, iteration count, salt and hash. <Try on="django" do="1">An unusable password</Try> is stored as `!` and random characters.
-- <Try on="django" do="10-15">`make_password`</Try> hashes a random string and discards the result.
+- <Try on="django" do="10-15">`make_password`</Try> hashes a random string and discards the result. `#20760` is the ticket behind the change in version 1.6.
 - <Try on="django" do="25-26">`harden_runtime`</Try> computes the difference in iterations between the stored hash and the current default. After a correct password it is skipped, because a successful login is visible anyway.
 
 As the comment says, this doesn't cover hashes made with a different algorithm. Django's documentation describes how to [wrap old hashes](https://docs.djangoproject.com/en/6.1/topics/auth/passwords/#password-upgrading-without-requiring-a-login) in the current algorithm without waiting for their owners to log in.
 
 ### A plausible salt in PostgreSQL
 
-PostgreSQL's password login uses SCRAM-SHA-256 by default ([RFC 5802](https://www.rfc-editor.org/rfc/rfc5802)). In SCRAM the client computes the slow hash. The server first sends it the salt and the iteration count stored for the account, before the client has proved anything. For an unknown name nothing is stored, and PostgreSQL makes up the values:
+PostgreSQL's password login uses SCRAM-SHA-256 by default. SCRAM is the Salted Challenge Response Authentication Mechanism of [RFC 5802](https://www.rfc-editor.org/rfc/rfc5802). In SCRAM the client computes the slow hash. The server first sends it the salt and the iteration count stored for the account, before the client has proved anything. For an unknown name nothing is stored, and PostgreSQL makes up the values:
 
 <Listing id="scram" file="attack-surface-code/auth-scram.c" name="auth-scram.c, PostgreSQL 19" />
 
-The exchange continues with the invented values, and <Try on="scram" do="13">`doomed`</Try> makes it fail at the end whatever the client sends.
+The exchange continues with the invented values, and <Try on="scram" do="13">`doomed`</Try> makes it fail at the end whatever the client sends.<Side>`StoredKey` and `ServerKey` are what the server keeps in place of the password. It checks the client's proof against `StoredKey`, the hash of a key that only the client can compute, and uses `ServerKey` to prove itself to the client. The mock function [sets both to zero](https://github.com/postgres/postgres/blob/REL_19_0/src/backend/libpq/auth-scram.c#L732).</Side>
 
 A random salt would differ between two attempts with the same name, while a stored one stays the same. The mock salt is therefore <Try on="scram" do="18-22">a SHA-256 hash of the name and `mock_auth_nonce`</Try>, 32 random bytes that belong to the database installation. It is constant for each name, and a client can't recompute it because the nonce is secret.
 
 ### A constant delay per name in OpenSSH
 
-OpenSSH has closed two gaps of this kind. Until release 7.3 of 2016 (CVE-2016-6210), an sshd that checked passwords without PAM hashed one for an unknown name with a fixed algorithm, which could be faster or slower than the one used for real accounts. It now takes the algorithm from [the first account with a valid hash](https://github.com/openssh/openssh-portable/blob/V_10_5_P1/openbsd-compat/xcrypt.c#L64-L93), usually root's. Until release 7.8 of 2018 (CVE-2018-15473), it rejected an unknown user's request [before parsing all of it](https://security-tracker.debian.org/tracker/CVE-2018-15473).
+OpenSSH has closed two gaps of this kind. Until release 7.3 of 2016 (CVE-2016-6210), an sshd that checked passwords itself, without the system's configurable login modules (PAM), hashed the password for an unknown name with a fixed algorithm. That could be faster or slower than the one used for real accounts. It now takes the algorithm from [the first account with a valid hash](https://github.com/openssh/openssh-portable/blob/V_10_5_P1/openbsd-compat/xcrypt.c#L64-L93), usually root's. Until release 7.8 of 2018 (CVE-2018-15473), it rejected an unknown user's request [before parsing all of it](https://security-tracker.debian.org/tracker/CVE-2018-15473).
 
 Release [7.8](https://www.openssh.org/txt/release-7.8) also added a general measure, a minimum duration for every failed attempt:
 

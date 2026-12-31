@@ -16,16 +16,16 @@ Design patterns, with implementations quoted from fixed releases of kernels, dat
 ## Choosing the code that runs
 
 - [[software/design-patterns/operations-table|Operations table]] (Strategy): a struct of function pointers, one for each operation. TCP congestion control, SQLite files, PostgreSQL sorts, LevelDB comparators.
-- [[software/design-patterns/registry|Registry]]: finding an implementation by name among those that registered. Go's database drivers and image formats, Linux file systems and boot parameters, PostgreSQL's access methods.
-- [[software/design-patterns/state-machine|State machine]]: choosing the response to an event by the current state. Linux TCP, etcd's Raft, Go's template lexer, rustls.
-- [[software/design-patterns/template-method|Template method]]: a fixed algorithm with steps supplied by others. Java's synchronizers, Go's heap, Linux iomap, a PostgreSQL sort.
+- [[software/design-patterns/registry|Registry]]: finding an implementation by name among those that registered. Go's database drivers and image formats, Linux file systems and boot parameters, PostgreSQL's access methods for indexes and tables.
+- [[software/design-patterns/state-machine|State machine]]: choosing the response to an event by the current state. Linux TCP, etcd's Raft, Go's template lexer, the TLS library rustls.
+- [[software/design-patterns/template-method|Template method]]: a fixed algorithm with steps supplied by others. Java's synchronizers, Go's heap, file I/O in Linux (iomap), a PostgreSQL sort.
 - [[software/design-patterns/chain-of-responsibility|Chain of responsibility]]: handlers in order, until one decides. Linux binary formats and security modules, netfilter, nginx.
 
 ## Putting one object in front of others
 
 - [[software/design-patterns/adapter|Adapter]]: offering the interface that a caller expects. Go's `HandlerFunc`, PostgreSQL's comparison shim, 32-bit system calls, a SQLite virtual table.
 - [[software/design-patterns/decorator|Decorator]]: the same interface with something added. Go's readers, SQLite's tracing layer, encrypted disks in Linux.
-- [[software/design-patterns/proxy|Proxy]]: a stand-in for an object elsewhere. Kubernetes and RPC clients, FUSE, overlayfs.
+- [[software/design-patterns/proxy|Proxy]]: a stand-in for an object elsewhere. Kubernetes and RPC clients, the Linux file systems FUSE and overlayfs.
 - [[software/design-patterns/composite|Composite]]: a group with the interface of its members. `io.MultiWriter`, PostgreSQL bitmaps, LLVM passes, control groups, GPU fences.
 
 ## Visiting elements
@@ -36,7 +36,7 @@ Design patterns, with implementations quoted from fixed releases of kernels, dat
 ## Events and deferred work
 
 - [[software/design-patterns/observer|Observer]]: announcing an event to code that registered for it. Linux notifier chains and wait queues, epoll, Kubernetes informers.
-- [[software/design-patterns/event-loop|Event loop]] (Reactor): one thread that waits for many sources and calls handlers. Valkey, nginx, Go's network poller, io_uring.
+- [[software/design-patterns/event-loop|Event loop]] (Reactor): one thread that waits for many sources and calls handlers. Valkey (a fork of Redis), nginx, Go's network poller, io_uring.
 - [[software/design-patterns/command|Command]]: an operation stored as data. Linux work items, io_uring, LevelDB's write batches, PostgreSQL's log, SQLite changesets.
 
 ## Creating and sharing objects

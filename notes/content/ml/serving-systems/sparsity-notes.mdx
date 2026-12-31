@@ -36,9 +36,9 @@ sources:
     type: paper
 ---
 
-In nearly every layer of the OPT models that [the H2O authors](https://arxiv.org/abs/2306.14048) measured, over 95% of the attention scores were below 1% of the largest score of the same query. Sparse attention saves time by skipping most scores, and some methods save memory by deleting the skipped keys.
+In nearly every layer of Meta's OPT language models that [the H2O authors](https://arxiv.org/abs/2306.14048) measured, over 95% of the attention scores were below 1% of the largest score of the same query. Sparse attention saves time by skipping most scores, and some methods save memory by deleting the skipped keys.
 
-SCFA, SparseK, MoA, H2O and Quest are five such methods. They differ in how they select the scores to compute.
+SCFA (sparse causal flash attention), SparseK, MoA (mixture of sparse attention), H2O (heavy-hitter oracle) and Quest are five such methods. They differ in how they select the scores to compute.
 
 <span id="five-ways-to-skip"></span>
 
@@ -66,7 +66,7 @@ Deletion can lose a key that a later token needs. These methods assume the follo
 
 [FlashAttention](/ml/serving-systems/attention-kernels) computes scores in dense tiles. Once tokens are grouped by bucket, one tile can hold keys from before and after a query. SCFA's kernel keeps the original positions to mask the later keys.
 
-With 16 buckets, a training step of a 122-million-parameter model became 1.8 times faster at 8,192 tokens and 2.3 times at 16,384. The speedup stays far below 16 because the buckets are uneven and the tokens have to be sorted, which costs relatively more in a short text. Perplexity fell as fast per step as with full attention.
+With 16 buckets, a training step of a 122-million-parameter model became 1.8 times faster at 8,192 tokens and 2.3 times at 16,384. The speedup stays far below 16 because the buckets are uneven and the tokens have to be sorted, which costs relatively more in a short text. Perplexity, a measure of prediction error, fell as fast per step as with full attention.
 
 <span id="sparsek-scores-each-key-once"></span>
 
@@ -76,9 +76,9 @@ With 16 buckets, a training step of a 122-million-parameter model became 1.8 tim
 
 New keys can only lower an old key's rank, so a key outside both groups can be deleted at once. With $k = w = 512$, a head computes 7.9 million scores over 8,192 tokens instead of 33.6 million, and its cache stops growing at 1,024 keys.
 
-The scoring layer and the rest of the model are fine-tuned together on long texts. The paper's kernel is faster than FlashAttention-2 above 4,096 tokens in inference and above 8,192 in training.
+The scoring layer and the rest of the model are fine-tuned together on long texts.<Side>A hard choice of $k$ keys has no useful gradient. SparseK, an extension of the softmax substitute sparsemax, subtracts one threshold from all scores and clips the results to between 0 and 1. The threshold is chosen so that they sum to $k$. The stored values are multiplied by the results, so the gradient of the loss reaches the scores.</Side> The paper's kernel is faster than FlashAttention-2 above 4,096 tokens in inference and above 8,192 in training.
 
-On LongBench, scored out of 100, TinyLlama with full attention gets 19.0 without fine-tuning, with its positions rescaled to fit the longer texts. Fine-tuning raises this to 21.4.
+On LongBench, a set of tests on long documents scored out of 100, TinyLlama (1.1 billion parameters) with full attention gets 19.0 without fine-tuning, with its positions rescaled to fit the longer texts. Fine-tuning raises this to 21.4.
 
 With an eighth of the keys, SparseK gets 19.9 after fine-tuning, and H2O gets 17.8 without it. A plain window of that size gets 10.5 even after fine-tuning.
 
@@ -86,13 +86,13 @@ With an eighth of the keys, SparseK gets 19.9 after fine-tuning, and H2O gets 17
 
 ## MoA: a window length for each head
 
-[Fu et al.](https://arxiv.org/abs/2406.14909) (2024) select keys by position. Each head reads the first 64 tokens and a window of its own length, $\alpha + \beta N$ for a prompt of $N$ tokens. During generation the window keeps its size, and each new key overwrites the oldest one in it.
+[Fu et al.](https://arxiv.org/abs/2406.14909) (2024) select keys by position. Each head reads the first 64 tokens and a window of its own length, $\alpha + \beta N$ for a prompt of $N$ tokens.<Side>The first tokens are an [attention sink](https://arxiv.org/abs/2309.17453): models give them high scores even when their content doesn't matter. A model that keeps only a sliding window fails once these tokens have left it, and largely recovers if their keys and values are kept.</Side> During generation the window keeps its size, and each new key overwrites the oldest one in it.
 
 A few hours of profiling replace training. They estimate how much each head's distant keys matter, and a fixed budget of keys is divided accordingly.
 
 The profile is useful only if distant keys matter in the text it is made from. With a quarter of the keys, retrieval accuracy was 25% after profiling on general text and 95% after profiling on summaries of long news.
 
-With MoA, retrieval by Vicuna-7B stayed over 90% accurate up to the model's own length limit, 3.9 times the average window. With H2O, or one window for all heads, it fell below 90% within 2,000 tokens beyond the cache size.
+With MoA, retrieval by Vicuna-7B, a chat model based on Llama, stayed over 90% accurate up to the model's own length limit, 3.9 times the average window. With H2O, or one window for all heads, it fell below 90% within 2,000 tokens beyond the cache size.
 
 At half the keys, MoA generates tokens 6.6 to 8.2 times as fast as Hugging Face's generation loop with FlashAttention-2. Reading fewer keys gives a factor of only 1.5. The largest factor, 3.0, comes from allocating the whole cache at the start instead of growing it with each token.
 
@@ -100,7 +100,7 @@ At half the keys, MoA generates tokens 6.6 to 8.2 times as fast as Hugging Face'
 
 ## H2O: attention from earlier queries
 
-[H2O](https://arxiv.org/abs/2306.14048) (Zhang et al., NeurIPS 2023) keeps the latest tokens and the keys that have received the most attention so far. On four multiple-choice tasks with five examples, OPT-30B with a fifth of the cache came within 1.2 points of full attention. With fewer examples, some tasks needed 30 to 40%.
+[H2O](https://arxiv.org/abs/2306.14048) (Zhang et al., NeurIPS 2023) keeps the latest tokens and the keys that have received the most attention so far, its [[algorithms/probabilistic/heavy-hitters|heavy hitters]]. On four multiple-choice tasks with five examples, OPT-30B with a fifth of the cache came within 1.2 points of full attention. With fewer examples, some tasks needed 30 to 40%.
 
 H2O can delete a fact that is first queried at the end of a text. The [Quest](https://arxiv.org/abs/2406.10774) authors hid a number in 10,000 tokens and let each method read 256 keys. H2O found it 1% of the time and Quest 99%. In MoA's paper, on another model and test, H2O with half of 16,000 keys found 88% of the facts, and full attention found 97%.
 
@@ -114,7 +114,7 @@ $$
 
 Only the pages with the highest bounds are read. At 32,000 tokens and 2,048 keys, a 7-billion-parameter model with 4-bit weights answered 2.2 times faster.<Side>With 16-bit weights it was 1.7 times faster. The first two layers always read every key.</Side>
 
-The bounds make the cache a sixteenth larger. [InfLLM](/ml/serving-systems/inf-llm) also keeps every key, but off the GPU.
+The bounds make the cache a sixteenth larger, since each page of 16 keys and 16 values gets two more vectors. [InfLLM](/ml/serving-systems/inf-llm) also keeps every key, but off the GPU.
 
 <span id="side-by-side"></span>
 

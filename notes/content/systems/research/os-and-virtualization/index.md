@@ -23,7 +23,7 @@ Each of these four papers moves a different part of the operating system out of 
 | --- | --- | --- |
 | [Unix](/systems/research/os-and-virtualization/unix-timesharing-system), 1974 | The command language. The shell is an ordinary program that implements `>` and `&` in a few lines. | Shells still work this way. A 2019 paper proposes to retire `fork`, the call that keeps this code short. |
 | [Exokernel](/systems/research/os-and-virtualization/exokernel), 1995 | Everything except the record of who owns each resource. Files and virtual memory become a library. | Never adopted whole. Parts of it are used in Xen, fast networking and eBPF. |
-| [Xen](/systems/research/os-and-virtualization/xen), 2003 | The page tables. A guest system holds the real ones, but Xen checks every change. | Processors can now follow two sets of tables, so guests change their own without a request. The disk and network queues of virtio work as Xen's did. |
+| [Xen](/systems/research/os-and-virtualization/xen), 2003 | The page tables. A guest system holds the real ones, but Xen checks every change. | Processors can now follow two sets of tables, so guests change their own without a request. The disk and network queues of virtio, a standard for virtual devices, work as Xen's did. |
 | [The multikernel](/systems/research/os-and-virtualization/barrelfish), 2009 | Consistency between cores. Each core has its own small kernel, and ordinary processes keep these kernels consistent by messages. | Linux kept one kernel and split up the data that its cores contended for. |
 
 <span id="before-and-after"></span>

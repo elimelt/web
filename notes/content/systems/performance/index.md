@@ -19,7 +19,7 @@ These notes cover how to find where a program or service spends its time, and wh
 
 ## Finding and removing limits
 
-- [[systems/performance/profiling-tracing-flame-graphs|Profiling, tracing, and flame graphs]]: reading a recorded profile by own time, and the sampling errors that make a profile unreliable.
+- [[systems/performance/profiling-tracing-flame-graphs|Profiling, tracing, and flame graphs]]: reading a recorded profile by the time spent in each function itself (own time), and the sampling errors that make a profile unreliable.
 - [[systems/performance/amdahl-gustafson-scalability|Amdahl, Gustafson, and scalability limits]]: the speedup that more cores can give, and how to compute a program's serial share from two timings.
 - [[systems/performance/streaming|Streaming data]]: buffer sizes, and how many chunks to hold, for data larger than memory.
 

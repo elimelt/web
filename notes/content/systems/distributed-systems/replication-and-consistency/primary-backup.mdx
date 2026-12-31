@@ -115,7 +115,7 @@ With the standby named, the old primary's commits stopped but its reads continue
 
 ### Failover with Patroni
 
-[Patroni](https://github.com/patroni/patroni/blob/master/docs/dynamic_configuration.rst) does the work of a view service for PostgreSQL. The primary holds a lease in a store such as etcd, and Patroni shuts it down when the lease can't be renewed. If Patroni itself has crashed, a [watchdog](https://github.com/patroni/patroni/blob/master/docs/watchdog.rst) device can reset the machine.
+[Patroni](https://github.com/patroni/patroni/blob/master/docs/dynamic_configuration.rst) does the work of a view service for PostgreSQL. The primary holds a lease in a replicated store such as [[systems/kubernetes/api-server-and-etcd|etcd]], and Patroni shuts it down when the lease can't be renewed. If Patroni itself has crashed, a [watchdog](https://github.com/patroni/patroni/blob/master/docs/watchdog.rst), a timer in hardware or in the kernel that Patroni has to keep restarting, resets the machine when it runs out.
 
 With `synchronous_mode`, Patroni also sets `synchronous_standby_names`, and only the last primary or the synchronous standby may [promote itself](https://github.com/patroni/patroni/blob/master/docs/replication_modes.rst).
 
@@ -129,7 +129,7 @@ In the last row of the table, rows are lost although the standby is named, becau
 
 The insert returns <Try on="cancel" do="8">`INSERT 0 1`</Try>, as any successful insert does, although row 10 is on `s1` and not on `s2`. `s1` puts the commit into its own log before it begins to wait, so the `^C` [can cancel only the wait](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/replication/syncrep.c).
 
-A client library that enforces a timeout by cancelling the query sends the same request, and Patroni's documentation [warns of it](https://github.com/patroni/patroni/blob/master/docs/replication_modes.rst) even for its strict mode. A program that checks only for errors counts the row as saved. Only the warning shows that the standby may not have it.
+A client library that enforces a timeout by cancelling the query sends the same request, and Patroni's documentation [warns of it](https://github.com/patroni/patroni/blob/master/docs/replication_modes.rst) even for `synchronous_mode_strict`, which blocks all writes while no standby can be synchronous. A program that checks only for errors counts the row as saved. Only the warning shows that the standby may not have it.
 
 <details>
 <summary>How this was measured and modelled</summary>
@@ -144,7 +144,7 @@ Splits: five trials per setting. The standby was promoted at once, and the clien
 
 With `local`, 21,281 to 28,411 rows were lost in 3 seconds and 71,042 in 8. When clients gave up, 21 to 23 and 57 to 59 were lost. In the slow trials the standby had accepted the request, and [then waited out](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/transam/xlogrecovery.c) the 5 seconds between attempts to reach the primary (`wal_retrieve_retry_interval`).
 
-**Settings.** On 16.16, with the link cut, [a second script](primary-backup-experiments/results/settings.txt) checked that an insert returns at once with both settings at their defaults, and waits once the standby is named. The server's own `statement_timeout` doesn't end that wait for a plain insert, but does for a `commit` inside a `DO` block, with the same warning as above.
+**Settings.** On 16.16, with the link cut, [a second script](primary-backup-experiments/results/settings.txt) checked that an insert returns at once with both settings at their defaults, and waits once the standby is named. The server's own `statement_timeout` doesn't end that wait for a plain insert, because the server [cancels the timer](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/tcop/postgres.c) before it commits. It does end the wait of a `commit` inside a `DO` block, a piece of procedural code that runs as one statement, with the same warning as above.
 
 **The ping logs** are runs of a small model of the protocol: three servers, one write a second, and a slower copy in log B. Its test tries 14,700 pairs of faults on two different servers, each at two copying speeds. As long as one server of the current view still had all the data, a view service that follows the rules never promoted a primary that lacked an acknowledged write. One that doesn't wait for the acknowledgement did so in 1,104 of the 29,400 runs, one that promotes the idle server in 9,168, and one that overlooks a 0 in 4,612.
 

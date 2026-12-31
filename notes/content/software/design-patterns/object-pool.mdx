@@ -74,11 +74,11 @@ A `Get` that finds an object in `private` writes only to its own P's part, so pr
 
 <Excerpt file="object-pool-code/pool-cleanup.go" name="Go 1.27.5">
 
-- `allPools` lists the pools used since the last collection, and `oldPools` those with a `victim` part.
+- `allPools` lists the pools used since the last collection, and `oldPools` those with a `victim` part. Neither needs a lock here, because all goroutines are stopped meanwhile.
 
 </Excerpt>
 
-All free objects move to `victim`, and the ones that were there are dropped. An object that isn't used for two collections is freed, so the pool shrinks after a peak without a configured limit.
+All free objects move to `victim`, and the ones that were there are dropped. An object that isn't used for two collections is freed, so the pool shrinks after a peak without a configured limit.<Side>A pool [used to be emptied at each collection](https://github.com/golang/go/commit/2dcbf8b3691e72d1b04e9376488cef3b6f93b286), and programs then had to allocate many objects at once. With `victim`, an object in regular use survives, because one that is taken from there is put back into the normal part. The name comes from processors, where a victim cache keeps the lines that were just evicted.</Side>
 
 `fmt` keeps its printers, each with an output buffer, in such a pool:
 
@@ -96,8 +96,10 @@ When memory is short, the kernel writes modified pages to disk to free them. The
 
 <Excerpt file="object-pool-code/mempool-alloc.c" name="Linux 7.4">
 
-- `pool->alloc` is the normal allocator. The reserve is used only if that fails.
-- `gfp_mask` holds flags for the allocator. `__GFP_DIRECT_RECLAIM` allows it to free other memory first, which can sleep. The first attempt runs without this flag, and later ones with it.
+- `pool->alloc` is the normal allocator, and `pool_data` its argument, such as the [[systems/operating-systems/memory/slab|slab cache]] to allocate from. The reserve is used only if the allocator fails.
+- The suffix `_noprof` marks a function without memory profiling. Callers use the macro `mempool_alloc_bulk`, which can also count the allocation for the line of code that made it.
+- `gfp_mask` holds flags for the allocator (GFP stands for [get free pages](https://github.com/torvalds/linux/blob/v7.4/Documentation/core-api/memory-allocation.rst)). `__GFP_DIRECT_RECLAIM` allows it to free other memory first, which can sleep. The first attempt runs without this flag, and later ones with it.
+- `%pS` prints an address as a function's name with an offset. `_RET_IP_` is the address to which this function returns, so it names the caller.
 
 </Excerpt>
 
@@ -107,7 +109,8 @@ If the reserve doesn't have enough objects either, the thread tries the allocato
 
 - `curr_nr` is the number of objects in the reserve.
 - `prepare_to_wait` puts the thread on the list of waiters before the lock is released, so it can't miss a wakeup.
-- `io_schedule_timeout(5 * HZ)` sleeps for up to five seconds. `HZ` is the number of clock ticks in a second.
+- `io_schedule_timeout(5 * HZ)` sleeps for up to five seconds. `HZ` is the number of clock ticks in a second. The prefix `io_` makes the time count as waiting for I/O.
+- Signals don't end a sleep in the state `TASK_UNINTERRUPTIBLE`.
 
 </Excerpt>
 
@@ -156,6 +159,7 @@ Other code may also still refer to the object's previous use. nginx allocates al
 <Excerpt file="object-pool-code/nginx-get.c" name="nginx 1.29.8">
 
 - `ngx_drain_connections` closes some connections that are waiting for a request, if at most 1/16 of the structures are free.
+- `ngx_cycle` holds the running configuration and what was created for it, such as the array of connections.
 - `data` links the free structures.
 - `rev` and `wev` hold the state for read and write events.
 
@@ -179,6 +183,7 @@ If every thread holds one object and waits for a second, a limited pool deadlock
 - `bio` is null here if the normal allocator failed, and `saved_gfp` holds the caller's flags.
 - `bs` is the set of pools that the `bio` comes from.
 - `punt_bios_to_rescuer` moves this thread's queued requests from the same set to the rescuer, which submits them. It does nothing if the set has none.
+- A `bvec` describes one contiguous piece of memory to read or write. This pool's `bio` has room for `BIO_INLINE_VECS` (4) of them, and an array from the second pool for `BIO_MAX_VECS` (256).
 - `front_pad` is space for the driver's own data in front of the `bio`.
 
 </Excerpt>

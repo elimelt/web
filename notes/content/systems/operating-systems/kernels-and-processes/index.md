@@ -44,7 +44,7 @@ These notes follow chapters 1 to 3 of [*Operating Systems: Principles and Practi
 ## Preemption and scheduling in Linux
 
 - [Kernel Preemption in Linux](/systems/operating-systems/kernels-and-processes/kernel-preemption): where Linux can switch away from a task inside a system call, and how long a woken task waits. Read the chapter 2 note first.
-- [Linux Scheduler Internals](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals): how EEVDF chooses the next task, the effect of a shorter time slice, CPU limits, load balancing and `sched_ext`. Read [uniprocessor scheduling](/systems/scheduling/1-single-resource/uniprocessor-scheduling) first.
+- [Linux Scheduler Internals](/systems/operating-systems/kernels-and-processes/linux-scheduler-internals): how earliest eligible virtual deadline first (EEVDF) chooses the next task, the effect of a shorter time slice, CPU limits, load balancing, and schedulers written in eBPF (`sched_ext`). Read [uniprocessor scheduling](/systems/scheduling/1-single-resource/uniprocessor-scheduling) first.
 
 ## Related notes
 

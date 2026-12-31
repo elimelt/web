@@ -78,20 +78,20 @@ From the starting position, the arm reaches the nearest track in 4.0 ms, 0.6 ms 
 
 <Try on="platter" do="n1">With one read waiting</Try> there is no choice. <Try on="platter" do="n64">With 64</Try>, some sector nearly always passes just after the arm can reach it, which shortens the average positioning time.
 
-The kernel can estimate the distance between tracks from the block numbers, but only the drive can measure the position of the platter.<Side>Outer tracks hold more sectors than inner ones, and bad sectors are moved elsewhere, so a drive takes a block number from 0 to *n* − 1 instead of a cylinder, head and sector. This makes it a *block device*. The bytes of a *character device*, such as a serial port, come in order and have no numbers.</Side> The kernel therefore sends a batch of commands, at most 32 on [SATA](https://github.com/torvalds/linux/blob/v7.4/include/linux/libata.h), and the drive chooses the order.
+The kernel can estimate the distance between tracks from the block numbers, but only the drive can measure the position of the platter.<Side>Outer tracks hold more sectors than inner ones, and bad sectors are moved elsewhere, so a drive takes a block number from 0 to *n* − 1 instead of a cylinder, head and sector. This makes it a *block device*. The bytes of a *character device*, such as a serial port, come in order and have no numbers.</Side> The kernel therefore sends a batch of commands, at most 32 on [SATA](https://github.com/torvalds/linux/blob/v7.4/include/linux/libata.h), where the tag that identifies a waiting command has 5 bits. The drive chooses the order (native command queuing).
 
 Results of four scheduling rules on the simulated drive, with 64 reads always waiting:
 
 | next read | also called | reads a second | slowest 1% take over |
 | --- | --- | --- | --- |
-| the oldest | FCFS | 76 | 0.9 s |
-| on the nearest track | SSTF | 154 | 1.2 s |
-| next in one direction, then jump back | C-LOOK | 155 | 0.9 s |
-| first to come round | SPTF | 216 | 1.4 s |
+| the oldest | first come, first served (FCFS) | 76 | 0.9 s |
+| on the nearest track | shortest seek time first (SSTF) | 154 | 1.2 s |
+| next in one direction, then jump back | circular LOOK (C-LOOK) | 155 | 0.9 s |
+| first to come round | shortest positioning time first (SPTF) | 216 | 1.4 s |
 
 SPTF has the highest throughput (181 reads a second with SATA's 32 waiting) and the longest delays, because a badly placed read is passed over for as long as better-placed ones keep arriving.<Side>SPTF looks only one read ahead, so its throughput isn't optimal. For seven waiting reads it takes 67 ms, averaged over 300 draws, and the best of all 5,040 orders takes 63 ms.</Side>
 
-C-LOOK reaches every track on each sweep, so no read waits for more than two sweeps. (SCAN, the elevator algorithm, also serves reads on the way back.) Linux's `mq-deadline` also goes by block number, but serves a read out of turn once it has waited [half a second](https://github.com/torvalds/linux/blob/v7.4/block/mq-deadline.c).
+C-LOOK reaches every track on each sweep, so no read waits for more than two sweeps. (SCAN, the elevator algorithm, goes on to the edge of the disk and also serves reads on the way back.) Linux's multi-queue deadline scheduler, `mq-deadline`, also goes by block number, but serves a read out of turn once it has waited [half a second](https://github.com/torvalds/linux/blob/v7.4/block/mq-deadline.c).
 
 <span id="35-microseconds-ask-for-more-at-once"></span>
 
@@ -117,7 +117,7 @@ A page can't be written again until its whole block, 128 or 256 KiB, has been er
 
 ## Polling on microsecond devices
 
-When a wait is shorter than the cost of sleeping and waking, polling gives a faster answer and uses less CPU time. [Yang, Minturn and Hady](https://usenix.org/event/fast/tech/full_papers/Yang.pdf) read 4 KiB from a real drive made of DRAM in both ways. A read took 4.4 µs with polling. With sleeping it took 7.6 µs, of which another program got 2.7. Sending the request, switching programs and waking up used 6.3 µs of CPU time, more than the whole polled read.
+When a wait is [[algorithms/optimization/ski-rental#The same choice in computer systems|shorter than the cost of sleeping and waking]], polling gives a faster answer and uses less CPU time. [Yang, Minturn and Hady](https://usenix.org/event/fast/tech/full_papers/Yang.pdf) read 4 KiB from a real drive made of DRAM in both ways. A read took 4.4 µs with polling. With sleeping it took 7.6 µs, of which another program got 2.7. Sending the request, switching programs and waking up used 6.3 µs of CPU time, more than the whole polled read.
 
 In Linux, `IORING_SETUP_IOPOLL` makes the waiting thread poll the drive's completion queue, on queues that never interrupt. (The NVMe driver creates such queues only if its `poll_queues` parameter is set.) With `IORING_SETUP_HYBRID_IOPOLL`, the thread [sleeps for half](https://github.com/torvalds/linux/blob/v7.4/io_uring/rw.c) the shortest time that a read has taken so far, and polls for the rest.
 
@@ -129,15 +129,15 @@ The choice also depends on the load. On an idle CPU, polling for 35 µs costs li
 
 Most drives report a write as done once the block is in their own memory, and store it later. If the power fails in between, the block is lost. `fsync` therefore ends with a **flush**, a command that [returns when everything accepted so far is permanent](https://github.com/torvalds/linux/blob/v7.4/Documentation/block/writeback_cache_control.rst).
 
-A database waits for a flush on [every commit](/systems/databases/write-ahead-logging-and-recovery). If `fsync` returns quickly, the disk may be fast, or no flush may have reached it. The kernel counts the flushes it sends to each device, and this script compares that count with its `fdatasync` calls:
+A database waits for a flush on [every commit](/systems/databases/write-ahead-logging-and-recovery). If `fsync` returns quickly, the disk may be fast, or no flush may have reached it. The kernel counts the flushes it sends to each device, and this script compares that count with its `fdatasync` calls:<Side>`fdatasync` is `fsync` without the metadata that reading the data back doesn't need, such as the modification time. `O_DIRECT` bypasses the [[systems/operating-systems/memory/page-cache|page cache]] and needs a buffer aligned to the disk's blocks. `mmap` returns one, because its memory starts at a page boundary.</Side>
 
 <Listing file="io-experiments/flushes.py" />
 
-On the machine used here it prints `0.00 flushes a call, 2 us`. Its file system is mounted with [`nobarrier`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst), so `fdatasync` sends no flush. A second ext4 with default options, in a file on the first, gives `1.00 flushes a call, 27 us`.
+On the machine used here it prints `0.00 flushes a call, 2 us`. Its file system is mounted with [`nobarrier`](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/ext4.rst) (ext4 calls its flushes write barriers), so `fdatasync` sends no flush. A second ext4 with default options, in a file on the first, gives `1.00 flushes a call, 27 us`.
 
 Even with that flush, 27 µs is too short for the block to have been written to a disk or to flash. A spinning disk needs milliseconds to store a block, and the quickest flash chip in [OSTEP's table](https://www.ece.villanova.edu/~rperry/os/ostep/Chapters/44-file-ssd.pdf) 200 µs. The flush went to a file on the first ext4, which drops flushes, and the disk below counted none.
 
-An early answer is safe if a battery or capacitors power the memory until its contents are stored, as in some drives and disk controllers. Such a drive may declare that it has no cache to flush, and the kernel then [sends it no flushes](https://github.com/torvalds/linux/blob/v7.4/block/blk-core.c#L857). For it, 0.00 is the correct result. `/sys/block/vda/queue/write_cache` says `write through` for such a drive, and `write back` on this machine.
+An early answer is safe if a battery or capacitors power the memory until its contents are stored, as in some drives and disk controllers. Such a drive may declare that it has no cache to flush, and the kernel then [sends it no flushes](https://github.com/torvalds/linux/blob/v7.4/block/blk-core.c#L857). For it, 0.00 is the correct result, and `/sys/block/vda/queue/write_cache` says `write through`. On this machine it says `write back`. (`vda` is Linux's name for the first virtio disk.)
 
 The setting shows only what the drive reports. A virtual machine can't inspect the layers below its disk, so their operator has to confirm it. Even when flushes work, [replacing a file safely across a power cut](/systems/operating-systems/storage-and-file-systems/file-systems) takes a particular sequence of calls.
 
@@ -156,7 +156,7 @@ Reads from 4 KiB to 1 MiB, in order or not, fit one line: 29 µs per request, pl
 <details>
 <summary>How this was measured</summary>
 
-**The virtual disk.** The root disk of a cloud VM with 4 CPUs at 2.1 GHz and Linux 6.18: virtio, one queue, ext4. fio 3.36 read an 8 GiB file that had been written in full, with `io_uring` and `O_DIRECT`, 10 s a run on 18 November 2026. The numbers are medians of three runs: [`run.sh`](/systems/operating-systems/storage-and-file-systems/io-experiments/run.sh), [`summary.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/summary.json).
+**The virtual disk.** The root disk of a cloud VM with 4 CPUs at 2.1 GHz and Linux 6.18: virtio, one queue, ext4. The disk benchmark fio 3.36 read an 8 GiB file that had been written in full, with `io_uring` and `O_DIRECT`, 10 s a run on 18 November 2026. The numbers are medians of three runs: [`run.sh`](/systems/operating-systems/storage-and-file-systems/io-experiments/run.sh), [`summary.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/summary.json).
 
 | Block size | In order, MiB/s | Random, MiB/s | Mean time, in order | Mean time, random |
 | --- | --- | --- | --- | --- |
@@ -168,12 +168,12 @@ Reads from 4 KiB to 1 MiB, in order or not, fit one line: 29 µs per request, pl
 
 The blocks that had not been accessed came from files of at least 1 MiB under `/usr` and `/opt`. There was only one run, because the first run accesses them: [`coldread.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/coldread.py).
 
-**The waits.** [`wait.c`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.c) ran five times on 29 December 2026, on a similar VM. The first program (the reader in the code) shares one CPU with a program of the lowest priority. It sleeps in `clock_nanosleep`, or in the read. The other program counts its steps, and its time is that count divided by its speed when alone. The plot starts at 4 µs, because below that the other program got only an occasional turn of 4 ms from the scheduler.
+**The waits.** [`wait.c`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.c) ran five times on 29 December 2026, on a similar VM. The first program (the reader in the code) shares one CPU with a program of the lowest priority. It sleeps in `clock_nanosleep`, or in the read. The other program counts its steps, and its time is that count divided by its speed when alone. The plot starts at 4 µs, because below that the other program got only an occasional turn of 4 ms, one tick of this kernel's timer, from the scheduler.<Side>The reader sets its timer slack to 1 ns with `prctl`. By default Linux may fire a sleeping program's timer up to [50 µs](https://github.com/torvalds/linux/blob/v6.18/init/init_task.c#L146) late, so that one interrupt can serve several timers. That would have hidden the 10 µs measured here.</Side>
 
 The green point is 8,000 random `O_DIRECT` reads. A reader that polled the clock had its answer within 0.1 µs of the due time, and the other program got almost nothing. All medians are in [`wait.json`](/systems/operating-systems/storage-and-file-systems/io-experiments/wait.json).
 
 **The flushes.** [`flushes.sh`](/systems/operating-systems/storage-and-file-systems/io-experiments/flushes.sh) ran the listing three times on each file system, on 29 December 2026: [`flushes.txt`](/systems/operating-systems/storage-and-file-systems/io-experiments/flushes.txt). The second ext4 was on a loop device.
 
-**The simulated disk.** [`disk_orders.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/disk_orders.py) has OSTEP's drive: 7,200 RPM, 105 MB/s, and an arm that needs 1 + 15√*d* ms for a fraction *d* of the way across, 9 ms on average. Each finished read is replaced by one at a random place. The drive has no zones, read-ahead or command overhead. The reads in the figure are invented, and the figure omits the transfer time.
+**The simulated disk.** [`disk_orders.py`](/systems/operating-systems/storage-and-file-systems/io-experiments/disk_orders.py) has OSTEP's drive: 7,200 RPM, 105 MB/s, and an arm that needs 1 + 15√*d* ms for a fraction *d* of the way across, 9 ms on average. Each finished read is replaced by one at a random place. The drive has no zones (every track holds the same number of sectors), read-ahead or command overhead.<Side>An arm that accelerates for half of the way and brakes for the other half needs a time proportional to the square root of the distance. For two random tracks, √*d* is 8/15 on average, so the mean seek is 1 + 15 · 8/15 = 9 ms.</Side> The reads in the figure are invented, and the figure omits the transfer time.
 
 </details>

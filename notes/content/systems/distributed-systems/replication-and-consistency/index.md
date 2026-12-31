@@ -13,7 +13,7 @@ authors:
   - claude-opus-5-5
 ---
 
-These notes cover what a client may read while the copies of replicated data differ. Start with the note on [[systems/distributed-systems/replication-and-consistency/consistency|consistency models]], which defines linearizable, sequential and causal consistency on runs recorded from etcd. The others are listed from the strictest guarantee to the weakest and can be read in any order.
+These notes cover what a client may read while the copies of replicated data differ. Start with the note on [[systems/distributed-systems/replication-and-consistency/consistency|consistency models]], which defines linearizable, sequential and causal consistency on runs recorded from etcd, a replicated key-value store. The others are listed from the strictest guarantee to the weakest and can be read in any order.
 
 ## Only the newest value
 

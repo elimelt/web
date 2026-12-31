@@ -75,7 +75,7 @@ Which task runs is decided separately by [a scheduling policy](/systems/scheduli
 
 ## Wait times without kernel preemption
 
-The system call used here is [`process_vm_readv()`](https://github.com/torvalds/linux/blob/v6.18/mm/process_vm_access.c), which reads another process's memory. It takes 1,024 pages at a time and loops over them three times: to pin them in memory, to copy them, and to release them.
+The system call used here is [`process_vm_readv()`](https://github.com/torvalds/linux/blob/v6.18/mm/process_vm_access.c), which reads another process's memory. It takes 1,024 pages at a time, because its array of page pointers is two pages long, and loops over them three times: to pin them in memory, to copy them, and to release them. The release loop handles a [[systems/operating-systems/memory/page-cache#Readahead|*folio*]] at a time, one or more adjacent pages that the kernel keeps as a unit.
 
 In the figure each dot is one call under `preempt=none`, with the timer 100 µs later than in the call before. The woken task is a real-time one, so the scheduler requests a switch at every wakeup.
 
@@ -93,7 +93,7 @@ On the real Xeon, one batch took 728 µs, and the median wait of a task woken at
 
 Under `none`, a long wait is shortened by adding checks to the loops that cause it. The dashed lines in the figure are places where a check can be added.
 
-A check <Try on="checks" do="2">between the loops</Try> reduces the longest wait only from 752 to 663 µs of emulated time, because the copy is most of the stretch. One <Try on="checks" do="1">inside the copy loop</Try> reduces it to 98 µs. The longest stretch is then the release loop, in another file, [`mm/gup.c`](https://github.com/torvalds/linux/blob/v6.18/mm/gup.c#L401). With <Try on="checks" do="5">a check there as well</Try>, no wait is longer than 11 µs.
+A check <Try on="checks" do="2">between the loops</Try> reduces the longest wait only from 752 to 663 µs of emulated time, because the copy is most of the stretch. One <Try on="checks" do="1">inside the copy loop</Try> reduces it to 98 µs. The longest stretch is then the release loop, in another file, [`mm/gup.c`](https://github.com/torvalds/linux/blob/v6.18/mm/gup.c#L401) (“get user pages”). With <Try on="checks" do="5">a check there as well</Try>, no wait is longer than 11 µs.
 
 These checks shorten the waits in one system call. Linux 6.18 calls `cond_resched()` in about 1,230 places, and a missing check goes unnoticed until a task waits there.
 
@@ -131,7 +131,7 @@ Most code raises the counter indirectly. `spin_lock()` raises it, because [other
 
 Under `full`, once the scheduler has requested a switch, the wait is at most the longest stretch with the counter raised or with interrupts disabled. Disabling interrupts also delays the timer itself.
 
-`PREEMPT_RT` shortens those stretches by turning most spinlocks into sleeping locks, whose holder can be switched out. While a task of higher priority waits for such a lock, the holder runs with [that task's priority](/systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic).
+`PREEMPT_RT`, the real-time build of the kernel, shortens those stretches by turning most [[systems/operating-systems/concurrency/spinlocks|spinlocks]] into sleeping locks, whose holder can be switched out. While a task of higher priority waits for such a lock, the holder runs with [that task's priority](/systems/scheduling/1-single-resource/real-time-scheduling-edf-and-rate-monotonic).
 
 With the copy <Try on="models" do="ordinary">as Linux has it</Try>, 17 of the 94 waits under `full` still ended at a `preempt_enable()`. Sixteen of those switches had this stack:
 
@@ -143,7 +143,7 @@ follow_page_pte
 __get_user_pages
 ```
 
-The pin loop held a page table's lock when the timer fired, so the end of the interrupt left the flag set. Releasing the lock brought the counter to zero, and the `preempt_enable()` inside the unlock called `preempt_schedule`.
+The pin loop held a page table's lock when the timer fired, so the end of the interrupt left the flag set. Releasing the lock brought the counter to zero, and the `preempt_enable()` inside the unlock called `preempt_schedule`.<Side>`preempt_enable()` makes this call in inline assembly, so the compiler doesn't account for it. The [thunk](https://android-kvm.googlesource.com/linux/+/refs/heads/master/arch/x86/entry/thunk.S) is a short assembly wrapper that saves the registers which a C function may overwrite.</Side>
 
 <span id="what-is-left-in-74"></span>
 
@@ -161,7 +161,7 @@ Since 7.1 the scheduler on x86, though not on arm64, [also sets a precise timer]
 
 Most of the 7.4 line is flat, at the length of one slice. The running task had the CPU to itself and had used up its last slice, so the wakeup [gives it a new one](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/fair.c#L1234), and the woken task waits for all of it. The wait is shorter just before a tick, which comes sooner than the end of the slice, and just after one, which has already started a slice.
 
-A slice is 0.7 ms on one CPU, as here, and grows to 2.8 ms on eight or more. With the timer turned off (`NO_HRTICK`), the teeth are 4 ms long again.
+A slice is 0.7 ms on one CPU, as here, and [[systems/operating-systems/kernels-and-processes/linux-scheduler-internals#Requesting a shorter slice|grows to 2.8 ms]] on eight or more. With the timer turned off (`NO_HRTICK`), the teeth are 4 ms long again.
 
 ## The PostgreSQL regression under `lazy`
 
@@ -177,7 +177,7 @@ For such locks 7.0 added [a time-slice extension](https://github.com/torvalds/li
 
 ## Tracing the switch point of a wakeup
 
-A kernel that can choose its model at boot lists the models in `/sys/kernel/debug/sched/preempt`, with the active one in parentheses. This script traces the wakeups of a named task. Both need root:
+A kernel that can choose its model at boot lists the models in `/sys/kernel/debug/sched/preempt`, with the active one in parentheses. This script traces the wakeups of a named task with ftrace, the tracer built into the kernel, which is controlled by writing to files under `/sys/kernel/tracing`. The line that writes `stacktrace` to a `trigger` file makes the kernel save its call stack at each such switch. Both the list and the script need root:
 
 <Listing file="kernel-preemption-experiments/watch.sh" name="watch.sh" />
 
@@ -195,7 +195,7 @@ The wait is the time from each `sched_waking` line to the next `sched_switch` li
 <details>
 <summary>How the waits were recorded</summary>
 
-[`init.c`](kernel-preemption-experiments/init.c) is the only program in a guest with one CPU and a tick of 4 ms. It repeatedly calls `process_vm_readv()` on 32 MiB of its own memory, each time with the timer 100 µs later, and a second task sleeps until that timer. [`record.sh`](kernel-preemption-experiments/record.sh) boots it under QEMU with `-icount shift=0`, and [`waits.py`](kernel-preemption-experiments/waits.py) reads the trace into [`waits.json`](kernel-preemption-experiments/waits.json). Three calls at the start of each boot are left out.
+[`init.c`](kernel-preemption-experiments/init.c) is the only program in a guest with one CPU and a tick of 4 ms. It repeatedly calls `process_vm_readv()` on 32 MiB of its own memory, each time with the timer 100 µs later, and a second task sleeps until that timer. [`record.sh`](kernel-preemption-experiments/record.sh) boots it under QEMU with `-icount shift=0` (2<sup>0</sup> ns for each instruction), and [`waits.py`](kernel-preemption-experiments/waits.py) reads the trace into [`waits.json`](kernel-preemption-experiments/waits.json). Three calls at the start of each boot are left out.
 
 The kernel is 6.18, built from [`kernel.config`](kernel-preemption-experiments/kernel.config) with [`checks.patch`](kernel-preemption-experiments/checks.patch), which adds the three checks and the pair around the copy, each switched on by a boot parameter. With all of them off the call takes 9,463 µs under `none`, against 9,439 on an unpatched kernel. 7.4 is unpatched. The calls to `cond_resched()` were counted with `grep` in the `.c` and `.h` files, without comments and definitions.
 

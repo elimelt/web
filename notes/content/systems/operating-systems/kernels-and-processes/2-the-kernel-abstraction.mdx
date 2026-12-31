@@ -80,13 +80,13 @@ Unticking a protection removes it. The figure starts without the stack switch, a
 
 **Stack switch.** The first program points `rsp` at `admin` and makes a system call. Without the switch, the kernel's first push overwrites `admin`.
 
-**Flag mask.** The second program also sets the single-step flag before its system call. <Try on="kernel" do="-FLAGS 2">Without the mask</Try>, the flag is still set in kernel mode, so the processor raises a trap before the kernel's first instruction.
+**Flag mask.** The second program also sets the single-step flag before its system call. <Try on="kernel" do="-FLAGS 2">Without the mask</Try>, the flag is still set in kernel mode, so the processor raises a trap before the kernel's first instruction.<Side>In the boot code, `wrmsr` writes the model-specific register that `ecx` numbers. Register `0xC0000084` is the [mask](https://www.felixcloutier.com/x86/syscall), and `syscall` clears each flag whose bit is set there. `0x47700` covers TF (single-step), IF (interrupts), DF (string direction), IOPL (I/O privilege), NT (nested task) and AC (alignment check).</Side>
 
-When a trap arrives in *user* mode, the processor loads a kernel stack pointer from a table before it pushes anything. In kernel mode it keeps the current stack, so this trap's five words go to the address the program put in `rsp`. Stopping this program takes both the mask and the stack switch.
+When a trap arrives in *user* mode, the processor loads a kernel stack pointer from a table before it pushes anything. In kernel mode it keeps the current stack, so this trap's five words (`ss`, `rsp`, the flags, `cs` and `rip`) go to the address the program put in `rsp`. Stopping this program takes both the mask and the stack switch.
 
-**Call number check.** The kernel finds a call by adding eight times its number to the address of a table. Without the check, <Try on="kernel" do="-BOUNDS 3">a large enough number</Try> reaches the program's own memory, and the kernel calls the address it finds there.<Side>SMEP, which stops kernel mode from running code in user pages, is off here. It would block this jump, but not one to other kernel code.</Side>
+**Call number check.** The kernel finds a call by adding eight times its number to the address of a table. Without the check, <Try on="kernel" do="-BOUNDS 3">a large enough number</Try> reaches the program's own memory, and the kernel calls the address it finds there.<Side>SMEP (supervisor mode execution prevention), which stops kernel mode from running code in user pages, is off here. It would block this jump, but not one to other kernel code.</Side>
 
-**Address check.** The fourth program can't read the key itself, so it <Try on="kernel" do="-POINTER 4">passes the key's address</Try> to `write`. The kernel can read all of memory, and without the check it prints the key.
+**Address check.** The fourth program can't read the key itself, so it <Try on="kernel" do="-POINTER 4">passes the key's address</Try> to `write`. The kernel can read all of memory, and without the check it prints the key. It prints by sending one byte at a time with `out` to port `0x3f8`, the first serial line of a PC.
 
 **Register restore.** <Try on="kernel" do="-REGS 5">The fifth program</Try> makes a valid call and then reads its registers. A register that the kernel neither restores nor clears still holds the kernel's data, here the key in `r8`.
 
@@ -111,7 +111,9 @@ movq  PER_CPU_VAR(cpu_current_top_of_stack), %rsp
 
 Each thread has its own kernel stack, and Linux has to find it before any register is free. It uses `gs`, which in the kernel holds the address of the current processor's data. A program can set `gs` too, so `swapgs` first exchanges it for a value that only the kernel can write.
 
-The third line changes page tables on processors affected by Meltdown, where Linux keeps most of the kernel [out of the program's address space](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) while the program runs.
+The second line saves the program's `rsp` among that processor's data, in the slot `sp2` of the task state segment. The hardware would load `sp2` on entry to ring 2, which Linux doesn't use, so [the slot is free](https://lkml.iu.edu/hypermail/linux/kernel/1809.1/00032.html). `rsp` can then hold a temporary value in the third line, until the fourth loads the thread's kernel stack.
+
+The third line changes page tables on processors affected by [[systems/security/speculative-execution#Page table isolation|Meltdown]], where Linux keeps most of the kernel [out of the program's address space](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/pti.rst) while the program runs.
 
 The small kernel's protections have these counterparts:
 
@@ -123,13 +125,13 @@ The small kernel's protections have these counterparts:
 | checks the address | checks it at every copy, and handles a page that isn't there |
 | restores four registers | saves all of them, 168 bytes with the call's number, and clears most before running any C |
 
-The exit has a similar gap. `sysretq` takes the return address from `rcx`, and by then `rsp` holds the program's value again. If the return address is non-canonical, one that no address space can contain, an Intel processor faults before it leaves kernel mode and pushes six words to the address in `rsp`. A program can cause this with a `syscall` in the last two bytes of its address range.
+The exit has a similar gap. `sysretq` takes the return address from `rcx`, and by then `rsp` holds the program's value again. If the return address is non-canonical, with upper bits that [[systems/operating-systems/memory/paging#Why four levels of nine bits|don't repeat bit 47]], no address space can contain it. An Intel processor then faults before it leaves kernel mode and pushes six words, the five above and an error code, to the address in `rsp`. A program can cause this with a `syscall` in the last two bytes of its address range.
 
 In 2012 this attack [worked against](https://xenproject.org/blog/the-intel-sysret-privilege-escalation/) 64-bit Windows 7, FreeBSD, NetBSD and [[systems/research/os-and-virtualization/xen|Xen]]. Linux had closed the hole in 2006. It leaves the [last page](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64.h) of that range unmapped, and before each return it [checks the saved registers](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscall_64.c).
 
 If the address is out of range, or `sysretq` couldn't restore the other registers exactly, Linux uses the slower `iretq`. It loads the address, the flags and `rsp` together from the kernel's stack, so a bad address faults while that stack is still in use.
 
-[FRED](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/x86_64/fred.rst), which Linux uses by default on processors that have it, closes both gaps in hardware. The processor switches the stack and `gs` and saves the return state before the kernel runs, and one instruction reverses all of it.
+[FRED](https://github.com/torvalds/linux/blob/v7.4/Documentation/arch/x86/x86_64/fred.rst) (flexible return and event delivery), which Linux uses by default on processors that have it, closes both gaps in hardware. The processor switches the stack and `gs` and saves the return state before the kernel runs, and one instruction reverses all of it.
 
 <span id="arguments-that-change-after-the-check"></span>
 
@@ -151,7 +153,7 @@ This handler skips an illegal instruction by adding its length to the saved `rip
 
 <Listing id="forge" file="2-the-kernel-abstraction-experiments/sigforge.c" lines="15-28" name="sigforge.c" />
 
-When the handler returns, the `rt_sigreturn` call makes the kernel load the registers back from that stack, so it has to check the values:
+When the handler returns, the `rt_sigreturn` call makes the kernel load the registers back from that stack, so it has to check the values:<Side>The illegal instruction is `ud2`, two bytes long. In `cs`, the lowest two bits are the [[systems/operating-systems/kernels-and-processes/kernel-abstraction#The privilege check|privilege level]], or ring, and the bits from the fourth up are an index into the table of segments. `0x33` is entry 6, the program's code, with ring 3. `0x10` is entry 2, the kernel's code, with ring 0.</Side>
 
 | Edit | Result |
 | --- | --- |
@@ -200,7 +202,7 @@ A minimal system call takes about as long as sixty calls to an empty function (m
 | `cpuid` | exit to the hypervisor | 6.96 µs |
 | `getpid`, the 32-bit way | `int $0x80` | 7.44 µs |
 
-`getpid` does almost nothing in the kernel, so nearly all of its 61 ns is the transfer. Linux avoids it for reading the clock with a [small library](https://man7.org/linux/man-pages/man7/vdso.7.html), mapped into every program, whose `clock_gettime` runs in user mode.
+`getpid` does almost nothing in the kernel, so nearly all of its 61 ns is the transfer. Linux avoids it for reading the clock with a [small library](https://man7.org/linux/man-pages/man7/vdso.7.html), the vDSO (virtual dynamic shared object), mapped into every program, whose `clock_gettime` runs in user mode and [[systems/performance/microbenchmarks/benchmark-idioms#Ticks, cycles and nanoseconds|reads the processor's counter]].
 
 The breakpoint costs more because it enters the kernel twice, and its signal copies the saved registers, including the vector registers, to the program's stack and back.
 
@@ -305,6 +307,6 @@ int KernelStub_Open() {
 
 **The signal handler** is [`sigforge.c`](2-the-kernel-abstraction-experiments/sigforge.c), run on Linux 6.18 ([output](2-the-kernel-abstraction-experiments/sigforge.tsv)). The Linux code described is 7.4.
 
-**The times** come from [`trapcost.c`](2-the-kernel-abstraction-experiments/trapcost.c) ([output](2-the-kernel-abstraction-experiments/trapcost.tsv)): a KVM guest with 4 virtual CPUs of an Intel Xeon (Granite Rapids, 2.30 GHz), Linux 6.18.44, no page-table isolation, no FRED, gcc 13.3 with `-O2`. Each is the median of 15 runs, interleaved with the other cases after one warm-up. The widest range in the table was that of `getpid`, 58.5 to 72.4 ns. `getpid` is a bare `syscall` instruction, and the page fault reads one byte of each page in a fresh 256 MiB mapping without huge pages.
+**The times** come from [`trapcost.c`](2-the-kernel-abstraction-experiments/trapcost.c) ([output](2-the-kernel-abstraction-experiments/trapcost.tsv)): a KVM guest with 4 virtual CPUs of an Intel Xeon ([[reference/cheatsheets/processor-generations|Granite Rapids]], 2.30 GHz), Linux 6.18.44, no page-table isolation, no FRED, gcc 13.3 with `-O2`. Each is the median of 15 runs, interleaved with the other cases after one warm-up. The widest range in the table was that of `getpid`, 58.5 to 72.4 ns. `getpid` is a bare `syscall` instruction, and the page fault reads one byte of each page in a fresh 256 MiB mapping without huge pages.
 
 </details>

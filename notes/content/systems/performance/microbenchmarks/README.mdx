@@ -54,7 +54,7 @@ Only the last is a latency, because only there does each load wait for the one b
 
 ## Independent loads overlap
 
-My first benchmark ran two loops over 64 MB, more than twice what the laptop's L3 cache holds.<Side>An Intel [i9-13900HK](https://www.intel.com/content/www/us/en/products/sku/232144/intel-core-i913900hk-processor-24m-cache-up-to-5-40-ghz/specifications.html) with a 24 MB L3 and 96 GB of memory. I [[hardware/computer-architecture/experiments-and-benchmarking|didn't write down]] the compiler, its flags, the kind of memory or which core ran the loops.</Side>
+My first benchmark ran two loops over 64 MB, more than twice what the laptop's L3 cache holds.<Side>An Intel [i9-13900HK](https://www.intel.com/content/www/us/en/products/sku/232144/intel-core-i913900hk-processor-24m-cache-up-to-5-40-ghz/specifications.html) ([[reference/cheatsheets/processor-generations#Intel laptops and desktops|Raptor Lake]]) with a 24 MB L3 and 96 GB of memory. I [[hardware/computer-architecture/experiments-and-benchmarking|didn't write down]] the compiler, its flags, the kind of memory or which core ran the loops.</Side>
 
 ```c
 // 1.50 ns per access
@@ -100,13 +100,13 @@ On data far larger than any cache, the time per access of these functions is a l
 
 - **`depth` waits for every load.** The next address is stored in the node that is being loaded.
 - **`find` depends on the compiler.** The next address follows from a comparison. GCC 13 turns the `if` into a conditional move, which waits for the value. Clang 18 [makes it a branch](README-experiments/find-asm.txt), so the core [[hardware/computer-architecture/pipelining-hazards-branch-prediction|predicts the outcome]] and loads the next entry before the current one has arrived. On large arrays the branch was [the faster version](https://arxiv.org/pdf/1509.05053), despite mispredictions.
-- **`tally` doesn't wait.** Every key is known in advance, so the misses overlap.
+- **`tally` doesn't wait.** Every key is known in advance, so the misses overlap. The multiplier `0x9e3779b1` is a prime close to $2^{32}$ divided by [[algorithms/foundations/multiplicative-hashing#Digits of the constant|the golden ratio]], and `& (slots - 1)` keeps the product within the table.
 
 <span id="reading-a-row-empties-it"></span>
 
 ## How a DRAM cell is read
 
-Caches are built from SRAM, which stores each bit in [[hardware/digital-design/sequential-logic|a ring of two inverters]] and uses six transistors per bit. The ring drives its bit lines for as long as it is connected to them, and a cache close to the core [[hardware/computer-architecture/caches-virtual-memory|answers in a few nanoseconds]].
+Caches are built from SRAM, which stores each bit in [[hardware/digital-design/sequential-logic|a ring of two inverters]] and uses six transistors per bit. The ring drives its bit lines, the wires through which cells are read and written, for as long as it is connected to them, and a cache close to the core [[hardware/computer-architecture/caches-virtual-memory|answers in a few nanoseconds]].
 
 DRAM uses one transistor and one capacitor per bit. A read can use only the charge stored in the capacitor.
 
@@ -118,7 +118,7 @@ The read [destroys the stored bit](https://arxiv.org/pdf/1712.08304), because th
 
 ## Row buffers and access time
 
-One word line opens a whole **row** of cells, 4 KB in the memory drawn below. While the row is **open**, its amplifiers, together called the row buffer, hold a copy. Loads from the same row read that copy without accessing the cells.
+One word line, a wire that switches on the cells' transistors, opens a whole **row** of cells, 4 KB in the memory drawn below. While the row is **open**, its amplifiers, together called the row buffer, hold a copy. Loads from the same row read that copy without accessing the cells.
 
 A chip has many **banks**, each with its own rows and amplifiers. A load takes up to three steps, depending on the state of its bank. In the DDR5-5600 part drawn here, each step takes at least 16 ns:
 
@@ -152,7 +152,7 @@ Sequential access benefits from open rows, because the other 63 lines of the row
 
 ## Components of the 97 ns
 
-At DDR5-5600 speeds, the DRAM chip would account for 32 to 48 of the 97 ns. This is an estimate, because the laptop's kind of memory wasn't recorded and Intel rates its processor only up to DDR5-5200. Separating the parts takes further measurements:
+At DDR5-5600 speeds, the DRAM chip would account for 32 to 48 of the 97 ns. This is an estimate, because the laptop's kind of memory wasn't recorded and Intel rates its processor only up to DDR5-5200.<Side>5600 is the number of transfers per second, in millions, on each data wire. In DDR5 a line comes from one 32-bit half of a module, so its 64 bytes take 16 transfers, or 2.9 ns.</Side> Separating the parts takes further measurements:
 
 | Component | Cost | Measurement |
 |---|---|---|
@@ -172,6 +172,8 @@ taskset -c 0 ./chase 4096 4k
 taskset -c 0 ./chase 4096 2m
 taskset -c 0 ./chase 16 2m
 ```
+
+`taskset -c 0` [[systems/performance/microbenchmarks/benchmark-idioms#Pinning, sibling threads and clock speed|keeps the program on CPU 0]], and `dmidecode` prints the firmware's description of the memory modules.
 
 The first result minus the second is mostly page walks, if all the memory was on 2 MB pages. The program prints how much was, since the kernel [[systems/operating-systems/memory/huge-pages#Compaction and immovable pages|doesn't always provide them]]. The second minus the third is roughly what memory adds after an L3 miss.
 
@@ -197,8 +199,8 @@ The second count is two L3 loads per access, where one would be expected. The ex
 
 **The laptop's times and counters** date from December 2025. The program that produced them is lost. `chase.c` makes the same kinds of loads. It has been [checked for correctness](README-experiments/check.txt), but none of the timings come from it.
 
-**The bank's times** are the shortest that Micron lists for speed grade -56B (CL 46, tRCD, tRP). The 4 KB row is 1 KB in each of the four chips that serve one 32-bit half of a module.
+**The bank's times** are the shortest that Micron lists for speed grade -56B: CL (from a read to its data, 46 clock cycles), tRCD (opening a row) and tRP (closing one). The 4 KB row is 1 KB in each of the four chips that serve one 32-bit half of a module.
 
-**256 banks** would be two channels of two halves, with two ranks of 32 banks on each. A real controller spreads addresses by a function that isn't published. The function changes which bank a load goes to but not the probability of a row hit in a random chase. [`open_row.py`](README-experiments/open_row.py) counts row hits over 4 million loads for [three layouts](README-experiments/open_row.txt).
+**256 banks** would be two channels of two halves, with two ranks (sets of chips that work as one) of 32 banks on each. A real controller spreads addresses by a function that isn't published. The function changes which bank a load goes to but not the probability of a row hit in a random chase. [`open_row.py`](README-experiments/open_row.py) counts row hits over 4 million loads for [three layouts](README-experiments/open_row.txt).
 
 </details>

@@ -45,7 +45,7 @@ Below the ridge point, memory sets the bound. Above it, arithmetic does. The bou
 
 ## Intensity
 
-$S$ is the bytes per number, 2 for BF16 (16-bit) and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
+$S$ is the bytes per number, 2 for [[math/floating-point#Formats|BF16]] (16-bit) and 4 for FP32. Each operand is moved once, and nothing is in a cache beforehand.
 
 | Kernel | FLOP/byte | In BF16 |
 | --- | --- | --- |
@@ -57,12 +57,13 @@ $S$ is the bytes per number, 2 for BF16 (16-bit) and 4 for FP32. Each operand is
 | Decode attention, one new token per request, $g$ query heads per key head | ${2g / S}$ | $g$ |
 
 - On a CPU with ordinary stores, elementwise is ${1/(4S)}$, because [[systems/performance/microbenchmarks/bandwidth#Write-allocate and streaming stores|the line that is written gets read first]].
+- The exact form divides $2MKN$ operations by the bytes of all three matrices, $S(MK + KN + MN)$.
 - For a square matrix the short form is 25% too high at ${M = K/8}$.
 - Decode attention doesn't gain from a batch, because each request reads its own keys and values. The exception is a shared prefix that the [kernel reads once for all](/ml/serving-systems/attention-kernels#hydragen-a-shared-prefix-read-once).
 
 ## Ridge points
 
-BF16, from NVIDIA's peaks for dense matrices. The larger figures on its pages assume that half the numbers are zero. The last column is the $M$ that solves the exact formula for an 8192 × 8192 matrix, a projection of Llama 2 70B.
+BF16, from NVIDIA's peaks for dense matrices. The larger figures on its pages assume that half the numbers are zero. SXM marks the modules on NVIDIA's server boards. PCIe cards with the same name can differ: the 80 GB A100 card reads 1.935 TB/s. The last column is the $M$ that solves the exact formula for an 8192 × 8192 matrix, a projection of Llama 2 70B.
 
 | GPU | Peak, TFLOP/s | Memory, TB/s | Ridge, FLOP/byte | Tokens to reach it |
 | --- | --- | --- | --- | --- |
@@ -71,7 +72,7 @@ BF16, from NVIDIA's peaks for dense matrices. The larger figures on its pages as
 
 ## One serving step
 
-One pass of a model split over $N$ GPUs, with [NanoFlow's](https://www.usenix.org/conference/osdi25/presentation/zhu-kan) symbols. The step takes at least the largest of the three times.
+One pass of a model split over $N$ GPUs, with [NanoFlow's](https://www.usenix.org/conference/osdi25/presentation/zhu-kan) symbols. The step takes at least the largest of the three times.<Side>In a ring AllReduce each GPU sends $2(N-1)/N$ of the message, so all of them together send $2(N-1)$ times its $BDS$ bytes. [Tensor parallelism](/ml/gpu-programming/gpu-interconnects#allreduce-in-tensor-parallel-inference) needs two per layer, one after attention and one after the feed-forward block.</Side>
 
 - $B$: tokens in the batch, prefill and decode together.
 - $P$: parameters each token is multiplied with. In a dense model that is all of them, in a mixture of experts only the active ones ([37 of DeepSeek-V3's 671 billion](https://arxiv.org/abs/2412.19437)).

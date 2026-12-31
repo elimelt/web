@@ -78,7 +78,7 @@ What a sign-in leaves behind depends on its kind. Windows numbers its logon type
 | Remote Desktop | 10, RemoteInteractive | yes |
 | Scheduled task | 4, Batch | yes, and the password is saved on disk |
 | Service running under an account | 5, Service | yes, and the password is saved on disk |
-| Shared folder, remote registry, management console, PowerShell remoting | 3, Network | no, except Kerberos tickets where delegation is enabled |
+| Shared folder, remote registry, management console, PowerShell remoting | 3, Network | no, except Kerberos tickets where delegation lets the machine act for the user elsewhere |
 | PowerShell remoting with CredSSP, which sends the password to the machine | 8, NetworkCleartext | yes |
 
 One of these credentials is the Kerberos **ticket-granting ticket** (TGT).<Side>Kerberos is the sign-in protocol of Windows networks. The tickets come from [domain controllers](https://learn.microsoft.com/en-ca/windows/win32/secauthn/key-distribution-center), the servers that keep the network's accounts in a database called Active Directory.</Side> It lets a machine request access to other services as the user without asking for the password again. A TGT is valid for [10 hours by default](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-reset-the-krbtgt-password) in a Windows domain. MIT Kerberos permits [up to 24 hours](https://github.com/krb5/krb5/blob/krb5-1.22.5-final/doc/admin/conf_files/kdc_conf.rst#L380) by default and stores the ticket on Linux in the file `/tmp/krb5cc_<uid>`.
@@ -143,7 +143,7 @@ Keys used by programs can't expire daily, but they can be limited in `authorized
 restrict,command="dump /home" ssh-rsa ...
 ```
 
-`command` runs that command and ignores whatever the client requested. `restrict` disables forwarding, terminals and `~/.ssh/rc`, and will include any restriction that later versions add. The option `from="pattern-list"` accepts the key only from the listed addresses or host names.
+`command` runs that command and ignores whatever the client requested. `restrict` disables forwarding, terminals and `~/.ssh/rc`, a script that otherwise runs at each sign-in, and will include any restriction that later versions add. The option `from="pattern-list"` accepts the key only from the listed addresses or host names.
 
 ## Administrator accounts on staff machines
 
@@ -162,7 +162,7 @@ Neither prevents the use of an open session, which can be used without being cop
 
 *Network segmentation* divides a network into parts and restricts the connections between them. Under a **deny by default** policy, a firewall blocks every connection that isn't on a list. Few laptops need to accept connections from other laptops.
 
-The NotPetya malware of June 27, 2017 spread through networks by itself, both with credentials taken from the machines it reached and through a Windows flaw that had been fixed in March. The patch closed only the second route. For the first, the US government's [alert](https://www.cisa.gov/ncas/alerts/TA17-181A) recommends restricting privileged accounts and blocking connections between workstations with a firewall on each.
+The NotPetya malware of June 27, 2017 spread through networks by itself, both with credentials taken from the machines it reached and through [flaws in SMBv1](https://www.microsoft.com/en-us/security/blog/2017/06/27/new-ransomware-old-techniques-Petya-adds-worm-capabilities/), an old version of Windows file sharing, that had been fixed in March by the update MS17-010. The patch closed only the second route. For the first, the US government's [alert](https://www.cisa.gov/ncas/alerts/TA17-181A) recommends restricting privileged accounts and blocking connections between workstations with a firewall on each.
 
 ### Outbound rules on a server
 
@@ -173,12 +173,12 @@ SecureDrop, which news organizations run to receive documents from anonymous sou
 - <Try on="rules" do="1">`:OUTPUT DROP`</Try> sets the policy for packets that no rule matches. `[0:0]` initializes the packet and byte counters.
 - <Try on="rules" do="6">`-m owner --uid-owner www-data`</Try> matches packets by the user whose process opened the socket, here the web application. Earlier rules let it answer requests and reach its job queue, both over the loopback interface (`lo`).
 - <Try on="rules" do="9">`{{ time_service_user }}`</Try> is a variable that Ansible fills in when it installs the file.
-- <Try on="rules" do="11-12">Package updates</Try> may go to any address on the web ports. A rule with a host name would keep the addresses it had when the rules were loaded, and those of a mirror change.
-- <Try on="rules" do="16-19">`LOGNDROP`</Try> is a chain defined by this file. It logs about five packets a minute for each protocol, with the user ID, and drops every packet.
+- <Try on="rules" do="11-12">Package updates</Try> may go to any address on the web ports. A rule with a host name would keep the addresses it had when the rules were loaded, and those of a mirror change. `NEW,ESTABLISHED,RELATED` admits every packet that the kernel's [[systems/kubernetes/networking#Connection tracking|connection tracking]] can place, whether it opens a connection or belongs to one.
+- <Try on="rules" do="16-19">`LOGNDROP`</Try> is a chain defined by this file. The `-` stands in the place of a policy, which only built-in chains have. It logs about five packets a minute for each protocol, with the user ID, and drops every packet. Log level 4 is the kernel's level for warnings.
 
 Rules are tried in order. The update rule lets any process send data to any web server, so the rule for `www-data` has to come before it. An intruder who controls only the web application can then open no direct connection to another machine, and an attempt is logged. One who becomes root can remove the rules, so a firewall outside the server has to enforce the same limits.
 
-In nftables the same policy is a chain with `type filter hook output priority filter; policy drop;`, and `meta skuid` matches the user. systemd filters per service: its manual [recommends](https://github.com/systemd/systemd/blob/v263/man/systemd.resource-control.xml) `IPAddressDeny=any` on `system.slice`, which holds all system services, and an `IPAddressAllow=` list for each service that needs the network.
+In nftables the same policy is a chain with `type filter hook output priority filter; policy drop;`, and `meta skuid` matches the user. The second `filter` is a name for priority 0, the [place of iptables' filter table](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/netfilter_ipv4.h#L39) among the chains on that hook. systemd filters per service: its manual [recommends](https://github.com/systemd/systemd/blob/v263/man/systemd.resource-control.xml) `IPAddressDeny=any` on `system.slice`, which holds all system services, and an `IPAddressAllow=` list for each service that needs the network.
 
 ATT&CK, MITRE's [[systems/security/red-and-blue/reference#ATT&CK tactics|catalog of attack techniques]], [recommends outbound filtering](https://attack.mitre.org/mitigations/M1037/) also against data exfiltration and against command and control, in which a compromised machine calls out for instructions. Data can still leave in the server's ordinary responses.
 
@@ -204,6 +204,8 @@ Such a sign-in appears only in the target's own log, since the domain's servers 
 -a always,exit -F dir=/home -F uid=0 -F auid>=1000 -F auid!=unset -C auid!=obj_uid -F key=power-abuse
 ```
 
-It records the system calls that root (`uid=0`) makes on files under `/home`. `auid` is the user ID of the original sign-in, which the kernel keeps when the user becomes root through `sudo` or `su`. The rule applies if that was an ordinary user, numbered from 1000, and `-C` requires that they don't own the file. Services have no sign-in, and their unset `auid` is stored as 4294967295, which would pass as an ordinary user, so `auid!=unset` excludes it. `key` labels the record for searching.
+With `-a always,exit` the kernel checks the rule as each system call returns and writes a record if it matches. This one matches the calls that root (`uid=0`) makes on files under `/home`. `auid` is the user ID of the original sign-in, which the kernel keeps when the user becomes root through `sudo` or `su`. The rule applies if that was an ordinary user, numbered from 1000, and `-C` requires that they don't own the file. `key` labels the record for searching.
+
+Services have no sign-in, and their unset `auid` is stored as 4294967295, the unsigned form of −1, which would pass as an ordinary user, so `auid!=unset` excludes it.
 
 After a confirmed alert, responders [[systems/security/red-and-blue/containment-and-eviction|revoke the credentials]] left on that machine. They then [[systems/security/red-and-blue/log-analysis|examine the logs]] of the machines that those credentials open.

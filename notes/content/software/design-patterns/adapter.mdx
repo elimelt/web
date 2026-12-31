@@ -62,7 +62,8 @@ PostgreSQL's sort calls a [[software/design-patterns/operations-table#A table fi
 
 - A `Datum` is a value of any SQL type, or a pointer to one.
 - `ssup` is the table of the sort's functions, and `ssup_extra` is a field in which those functions can keep data.
-- `fmgr_info_cxt` looks up the function by its number, an `Oid`.
+- `fmgr_info_cxt` looks up the function by its number, an `Oid` (object identifier). `fmgr` stands for function manager.
+- `SizeForSortShimExtra(2)` is the struct's size with room for two arguments, because `args` is an array of open length at its end.
 - `MemoryContextAlloc` allocates from a memory context, a group of allocations that are freed together.
 - `ssup_collation` is the set of rules for ordering text, and `FunctionCallInvoke` calls the function that was looked up.
 - The sort handles null values itself, so the arguments are never null.
@@ -81,14 +82,14 @@ A 64-bit kernel can run 32-bit programs. With `getrlimit`, which asks for a reso
 <Excerpt file="adapter-code/getrlimit.c" name="Linux 7.4">
 
 - `COMPAT_SYSCALL_DEFINE2` defines a system call with two arguments for 32-bit programs.
-- `do_prlimit` reads or sets a limit. The 64-bit call uses it too.
+- `do_prlimit` sets a limit if its third argument isn't null, and stores the old one in the fourth. The 64-bit call uses it too. `current` is the calling process.
 - `rlim_cur` is the limit in force, and `rlim_max` the highest value to which the program may raise it.
 - `__user` marks a pointer into the program's memory. `copy_to_user` writes there and fails if the address is invalid.
 - `COMPAT_RLIM_INFINITY` is the 32-bit value for "no limit", `0xffffffff` on most architectures.
 
 </Excerpt>
 
-A limit of 8 GiB doesn't fit into 32 bits, and the adapter reports it as "no limit". The program can't tell the two apart. If the maximum was 8 GiB and the program writes the same values back, the [adapter for `setrlimit`](https://github.com/torvalds/linux/blob/v7.4/kernel/sys.c#L1580-L1598) asks for an unlimited maximum. Raising the maximum needs a privilege, so the call fails with `EPERM`. If only the limit in force was 8 GiB, the call succeeds and removes that limit.
+A limit of 8 GiB doesn't fit into 32 bits, and the adapter reports it as "no limit". The program can't tell the two apart. If the maximum was 8 GiB and the program writes the same values back, the [adapter for `setrlimit`](https://github.com/torvalds/linux/blob/v7.4/kernel/sys.c#L1580-L1598) asks for an unlimited maximum. Raising the maximum needs the [[systems/security/identity-and-capabilities|capability]] `CAP_SYS_RESOURCE`, so the call fails with `EPERM`. If only the limit in force was 8 GiB, the call succeeds and removes that limit.
 
 The kernel needs such an adapter only where the 32-bit call differs, in the layout of a struct, in how a 64-bit argument is passed or in behaviour. [[systems/security/seccomp#A filter has to check arch before the number|Separate tables of system calls]], one for each kind of program, [name the adapter or the ordinary function](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscalls/syscall_32.tbl#L206).
 
@@ -107,13 +108,14 @@ The adapter has a `Seek` method, so the compiler accepts every `fs.FS`. If the f
 
 ## A larger interface: an array as a table in SQLite
 
-A virtual table is a set of functions that SQLite calls in place of reading a stored table. `carray`, an optional part of SQLite, uses them to present an array in the program's memory as a table, so that `SELECT * FROM carray($ptr,5)` returns five integers. SQLite expects a cursor that can move, report its end and return a column's value:
+A virtual table is a set of functions that SQLite calls in place of reading a stored table. `carray`, an optional part of SQLite, uses them to present an array in the program's memory as a table, so that `SELECT * FROM carray($ptr,5)` returns five integers. The program sets the parameter `$ptr` to the array's address before it runs the query. SQLite expects a cursor that can move, report its end and return a column's value:
 
 <Excerpt file="adapter-code/carray.c" name="SQLite 3.55.0">
 
 - `base` comes first in the struct, so a pointer to the cursor can be cast to a pointer to `carray_cursor`.
 - `iRowid` counts from 1.
 - `sqlite3_result_int` hands an integer to SQLite as the column's value.
+- `SQLITE_TRANSIENT`, in the closed part, tells SQLite to copy the text or blob at once. `SQLITE_STATIC` says that it never changes, so no copy is needed.
 
 </Excerpt>
 
@@ -121,10 +123,11 @@ SQLite also has to pass the array's address and length to the function that star
 
 <Excerpt file="adapter-code/carray-plan.c" name="SQLite 3.55.0">
 
-- `SQLITE_INDEX_CONSTRAINT_EQ` stands for a condition with `=`. The arguments of `carray($ptr,5)` arrive as such conditions on hidden columns.
+- `SQLITE_INDEX_CONSTRAINT_EQ` stands for a condition with `=`. The arguments of `carray($ptr,5)` arrive as such conditions on hidden columns, which `SELECT *` leaves out.
 - `usable` is 0 if the value isn't known yet at this place in the plan.
 - `argvIndex` is the value's position among the arguments for the function that starts the scan.
 - `omit` says that SQLite needn't check the condition again.
+- `SQLITE_CONSTRAINT`, in the closed part, rejects this one plan. SQLite looks for another, such as an order of the join in which the value is known by then.
 - `idxNum` is a number of the table's own choice that tells the same function which arguments to expect.
 - `2147483647`, the largest signed 32-bit integer, makes a plan without the array's address look very expensive. Such a scan returns no rows.
 
@@ -132,7 +135,7 @@ SQLite also has to pass the array's address and length to the function that star
 
 ## What doesn't fit
 
-- **Conditions.** `carray` ignores a condition on `value`. SQLite then checks it for every row, so the result is correct, but no index or order of the array is used. When the data is on another machine, this also means sending every row. PostgreSQL's adapter for remote PostgreSQL servers passes conditions on, but only those that [mean the same there](https://github.com/postgres/postgres/blob/REL_18_7/contrib/postgres_fdw/deparse.c#L278-L289). One that contains `now()` is evaluated locally.
+- **Conditions.** `carray` ignores a condition on `value`. SQLite then checks it for every row, so the result is correct, but no index or order of the array is used. When the data is on another machine, this also means sending every row. PostgreSQL's adapter for remote PostgreSQL servers passes conditions on, but only those that [mean the same there](https://github.com/postgres/postgres/blob/REL_18_7/contrib/postgres_fdw/deparse.c#L278-L289). One that contains `now()` is evaluated locally, because the two servers' clocks may differ.
 - **Costs.** `carray` estimates 100 rows for every array, whatever its length. The [[systems/databases/query-planning-and-joins#Choosing a join order|order of a join]] may rest on that number.
 - **Values.** `getrlimit` replaces a value that the target can't represent by the nearest one, which has a meaning of its own.
 - **Errors.** `http.FS` converts some errors to those that the server turns into a "404 Not Found" response. Without that, a path below an ordinary file could be reported as a fault of the server.
@@ -149,7 +152,7 @@ All three wrap an object and pass calls on. They differ in the interface and the
 
 <Excerpt file="adapter-code/go-prefix.go" name="Go 1.27.5">
 
-- `Path` is the decoded path of the request, and `RawPath` the original text, set if encoding `Path` would give something else.
+- `Path` is the decoded path of the request, and `RawPath` the original text, set if encoding `Path` would give something else. For `/foo%2fbar`, `Path` is `/foo/bar`.
 - `r2` is a copy of the request, because a handler shouldn't modify the one that it receives.
 
 </Excerpt>
