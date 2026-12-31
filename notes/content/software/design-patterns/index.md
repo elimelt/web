@@ -11,7 +11,7 @@ status: evergreen
 description: "Design patterns with implementations from kernels, databases and other systems code: iterator, observer, scope guard and state machine."
 ---
 
-Each page covers one pattern: the idea, the smallest code that shows it, implementations from real systems, and where it doesn't fit. The code is quoted from a fixed release. Closed lines open in place, and the line numbers under each listing link to the source.
+Design patterns, with implementations quoted from fixed releases of kernels, databases and other systems code. Closed parts of a listing open in place, and its line numbers link to the source.
 
 - [[software/design-patterns/iterator|Iterator]]: visiting elements without depending on how they are stored. PostgreSQL's executor, LevelDB's merging iterator, Linux lists, `sqlite3_exec`, Go range functions.
 - [[software/design-patterns/observer|Observer]]: announcing an event to code that registered for it. Linux notifier chains and wait queues, epoll, Kubernetes informers.
