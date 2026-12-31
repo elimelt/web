@@ -82,7 +82,7 @@ One pass of a model split over $N$ GPUs, with [NanoFlow's](https://www.usenix.or
 | --- | --- |
 | **Memory time**, if weights and KV cache fill memory and each byte is read once. Otherwise use the bytes actually read. | ${\text{MemSize} / \text{MemBW}}$ |
 | **Compute time**, if attention's own arithmetic is small beside that of the weight matrices | ${2BP / \text{Compute}}$ |
-| **Network time**, for two [ring AllReduces](/ml/gpu-programming/gpu-interconnects#steps-against-bytes) per layer over all $N$ GPUs, bandwidth only | ${4(N - 1)BDSL / \text{NetBW}}$ |
+| **Network time**, for two [ring AllReduces](/ml/gpu-programming/gpu-interconnects#the-αβ-cost-model) per layer over all $N$ GPUs, bandwidth only | ${4(N - 1)BDSL / \text{NetBW}}$ |
 | **Highest rate**, tokens/s of all GPUs together. Divide by $N$ for one GPU. Reached only if compute time is the largest. | ${\text{Compute} / (2P)}$ |
 | **Batch at which memory and compute time are equal**, in tokens, if memory time doesn't change with the batch | highest rate × memory time |
 
