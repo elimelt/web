@@ -39,7 +39,7 @@ export function tripSvg(points: Point[]): string {
 }
 
 /** What the reader is told while driving. The clock waits for the first move. */
-export const HOW = "Drag up and down in the drawing, or hold ↑ and ↓. The clock starts when you do. Use the link, and don't lose packets.";
+export const HOW = "Drag up and down in the chart, or hold ↑ and ↓. The clock starts with your first move. The path is drawn at the end.";
 export function coach(moved: boolean, points: Point[]): string {
   if (!moved) return HOW;
   const recent = points.slice(-10);
@@ -47,7 +47,7 @@ export function coach(moved: boolean, points: Point[]): string {
   return `Last round trip ${Math.round((recent.at(-1)?.trip ?? TRIP) * 1000)} ms. ${lost ? `${lost.toLocaleString("en-US")} packets lost in the last second.` : "Nothing lost in the last second."}`;
 }
 
-export const NAMES: Record<Driver, string> = { reno: "Reno", cubic: "CUBIC", hand: "You" };
+export const NAMES: Record<Driver, string> = { reno: "Reno", cubic: "CUBIC", hand: "By hand" };
 export const cells = (s: Score | null): string[] => (s ? [`${Math.round(s.share * 100)}%`, s.lost.toLocaleString("en-US"), `${(s.delay * 1000).toFixed(s.delay < 0.00995 ? 1 : 0)} ms`] : ["–", "–", "–"]);
 
 function boardRow(d: Driver, s: Score | null, on: boolean): string {
@@ -59,7 +59,7 @@ export function render(): string {
   const cubic = new Sender("cubic").run(SECONDS);
   const ticks = [0, 200, 400, 600, 800].map((v) => `<span style="top:${f((y(v) / H) * 100)}%">${v}</span>`).join("");
   const seconds = [0, 20, 40, 60].map((v) => `<span style="left:${f((v / SECONDS) * 100)}%">${v}${v === 60 ? " s" : ""}</span>`).join("");
-  return `<div class="st-top"><p class="st-title" data-part="title">Reno's window, in packets</p><button type="button" class="st-drive" data-part="drive" disabled>Drive it yourself</button></div>
+  return `<div class="st-top"><p class="st-title" data-part="title">Reno's window, in packets</p><button type="button" class="st-drive" data-part="drive" disabled>Set the window by hand</button></div>
 <div class="st-chart"><div class="st-ticks" aria-hidden="true">${ticks}</div>
 <div class="st-plot" data-part="plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Window over 60 seconds, against what the path holds"><g data-part="path">${pathSvg(FIRST_PATH)}</g><g data-part="trace">${traceSvg(reno.points)}</g></svg>
 <div class="st-hand" data-part="hand" hidden></div>
@@ -68,5 +68,5 @@ export function render(): string {
 <div class="st-trip"><svg viewBox="0 0 ${W} ${H2}" preserveAspectRatio="none" role="img" aria-label="Round trip time over the same minute"><g data-part="trip">${tripSvg(reno.points)}</g></svg><span class="st-trip-name">round trip, ms</span></div>
 <div class="st-seconds" aria-hidden="true">${seconds}</div></div>
 <p class="st-say" data-part="say" aria-live="polite">${pathWords(FIRST_PATH)} Red marks are lost packets.</p>
-<div class="st-board" data-part="board" role="radiogroup" aria-label="Whose run to draw"><p class="st-heads" aria-hidden="true"><span>show the run of</span><span>of the link used</span><span>packets lost</span><span>mean wait in queue</span></p>${boardRow("reno", score(reno), true)}${boardRow("cubic", score(cubic), false)}${boardRow("hand", null, false)}</div>`;
+<div class="st-board" data-part="board" role="radiogroup" aria-label="Run to show"><p class="st-heads" aria-hidden="true"><span>run shown</span><span>of the link used</span><span>packets lost</span><span>mean wait in queue</span></p>${boardRow("reno", score(reno), true)}${boardRow("cubic", score(cubic), false)}${boardRow("hand", null, false)}</div>`;
 }

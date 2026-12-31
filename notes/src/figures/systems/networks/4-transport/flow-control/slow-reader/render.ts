@@ -82,16 +82,16 @@ export function marks(c: Connection): string {
 const probeIn = (ms: number): string => `The server’s next window probe leaves in ${(ms / 1000).toFixed(1)} s.`;
 const bytes = (n: number): string => (n === 1 ? "1 byte" : `${count(n)} bytes`);
 
-const unheard = (free: number): string => `The update was lost. ${bytes(free)} free, and the server doesn’t know.`;
-const tooLittle = (free: number): string => `${bytes(free)} free. Less than a segment, so the receiver says nothing.`;
+const unheard = (free: number): string => `The window update was lost. ${bytes(free)} free, but the server has the old window.`;
+const tooLittle = (free: number): string => `${bytes(free)} free. Less than a segment, so no window update is sent.`;
 
-/** What is going on, and how long until the server asks again, if that is what everyone waits for. */
+/** The state of the connection, and the time to the next probe if nothing else is due. */
 export function status(c: Connection): { text: string; wait: string } {
   const wait = c.nextProbe === null ? "" : probeIn(c.nextProbe - c.now);
   const under = c.onTheWay;
   const told = under.some((p) => p.from === "receiver" && p.window > 0);
   if (under.some((p) => p.kind === "data")) return { text: "Data is on its way.", wait: "" };
-  if (told) return { text: `${bytes(c.free)} free, and the news is on its way.`, wait: "" };
+  if (told) return { text: `${bytes(c.free)} free, and the new window is on its way.`, wait: "" };
   if (!c.free) return { text: "The buffer is full.", wait };
   if (c.offered) return { text: unheard(c.free), wait };
   if (c.free < MSS) return { text: tooLittle(c.free), wait };
@@ -107,7 +107,7 @@ export function tally(c: Connection): string {
 
 function arrived(n: number, data: number): string {
   const rate = (data * 8) / SPAN / 1000; // Mbit/s
-  return `Arrived in these 10 seconds: ${n} segment${n > 1 ? "s" : ""}, ${n > 1 ? "on average " : ""}${bytes(Math.round(data / n))} of data to ${HEADER} of headers. That is ${rate < 0.01 ? "less than 0.01" : rate.toFixed(2)} Mbit/s, on a link that carries ${(BYTES_PER_MS * 8) / 1000}.`;
+  return `Arrived in these 10 seconds: ${n} segment${n > 1 ? "s" : ""}, ${n > 1 ? "on average " : ""}${bytes(Math.round(data / n))} of data and ${HEADER} of headers. That is ${rate < 0.01 ? "less than 0.01" : rate.toFixed(2)} Mbit/s on a ${(BYTES_PER_MS * 8) / 1000} Mbit/s link.`;
 }
 
 /** The longest messages. They keep the room under the drawing, so that the text below stays where it is. */
@@ -120,12 +120,12 @@ const room = ([a, b]: string[]): string => `data-a="${a}" data-b="${b}"`;
 export function render(): string {
   const c = opening();
   const s = status(c);
-  return `<p class="fc-label"><b class="fc-orange">Server</b> knows of room for <output name="heard">${bytes(c.lastHeard)}</output></p>
+  return `<p class="fc-label"><b class="fc-orange">Server</b>, last window received: <output name="heard">${bytes(c.lastHeard)}</output></p>
 <div class="fc-plot"><svg viewBox="0 0 1000 ${HEIGHT + 10}" preserveAspectRatio="none" aria-hidden="true" data-part="chart">${chart(c)}</svg><div data-part="marks" aria-hidden="true">${marks(c)}</div></div>
-<p class="fc-label fc-below"><b class="fc-blue">Receiver</b> has room for <output name="room">${bytes(c.free)}</output></p>
+<p class="fc-label fc-below"><b class="fc-blue">Receiver</b>, free buffer space: <output name="room">${bytes(c.free)}</output></p>
 <p class="fc-legend" aria-hidden="true"><span class="fc-l-data">data</span><span class="fc-l-ack">acknowledgement, with the window</span><span class="fc-l-probe">window probe</span><span class="fc-l-unread">unread data</span><span class="fc-l-call">call to recv</span></p>
 <div class="fc-keys"><button type="button" name="all" disabled>recv(65536)</button><button type="button" name="sip" disabled>recv(200)</button>
-<span class="fc-options"><label><input type="checkbox" name="lose" disabled> lose the next window update</label><label><input type="checkbox" name="eager" disabled> announce every free byte</label></span></div>
+<span class="fc-options"><label><input type="checkbox" name="lose" disabled> lose the next window update</label><label><input type="checkbox" name="eager" disabled> advertise every free byte</label></span></div>
 <p class="fc-status fc-steady" ${room(LONGEST.status)}><span><span data-part="text" aria-live="polite">${s.text}</span> <span data-part="wait">${s.wait}</span></span></p>
 <p class="fc-tally fc-steady" ${room(LONGEST.tally)}><span data-part="tally">${tally(c)}</span></p>`;
 }

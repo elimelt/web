@@ -11,7 +11,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: One recorded connection read line by line, from the first segment to TIME_WAIT, to find what was lost and why each segment was sent. Then the reader sets the window by hand and compares with Reno and CUBIC.
+description: "How TCP opens and closes a connection, detects lost segments and sets its retransmission timer, shown on one recorded connection. Also slow start, Reno and CUBIC, fairness, and throughput at a given loss rate."
 sources:
   - title: "RFC 9293: Transmission Control Protocol"
     url: https://datatracker.ietf.org/doc/html/rfc9293
@@ -60,140 +60,164 @@ sources:
     type: textbook
 ---
 
-Here is a whole TCP connection, as the client's network card saw it. The client connects to a server 20 ms away in each direction, sends 17,000 bytes, reads the answer “ok” and closes.
+A router that drops a packet because its queue is full doesn't report the loss. A TCP sender infers losses, and the rate that the path can carry, from acknowledgements (ACKs): which bytes have arrived, how long each ACK takes, and when the ACKs stop.
 
-A *segment* is one packet of TCP, and the numbers count bytes. `1:1001` carries bytes 1 to 1000. `ACK 1001` says that everything before byte 1001 has arrived, and `has` lists what arrived beyond that. The squares count the segments on their way. Two of the client's segments never reached the server, and the list holds enough to find both.
+The list shows a complete connection, captured at the client, with the server 20 ms away in each direction. The client sends 17,000 bytes, reads the reply “ok” and closes.
+
+A **segment** is one packet of TCP. `1:1001` carries bytes 1 to 1000. `ACK 1001` means that everything before byte 1001 has arrived, and `has` lists what arrived beyond that. The squares count the data segments in flight: sent, but not yet reported as received.
 
 <TcpSegments id="list" />
 
-A router that drops a packet because its queue is full tells no one. All the client ever knows is in the lines marked ←: how far the data got, how long an answer takes, and when the answers stop. TCP is a set of rules for turning those three into what to send next, and when.
+Two of the client's segments never reached the server. The loss of <Try on="list" do="10">line 10</Try> shows from line 23 on, where the ACKs still ask for byte 5001 while later bytes keep arriving. No ACK reveals the loss of <Try on="list" do="31">line 31</Try>. After 246 ms without a segment, a timer expires and the client sends it again.
 
-From line 23 on, every ACK still asks for 5001 while later bytes keep arriving, so <Try on="list" do="10">line 10</Try> was lost. For <Try on="list" do="31">line 31</Try> the only sign is silence, 246 ms of it in a connection where an answer takes 42.
+<span id="three-segments-before-any-data"></span>
 
-## Three segments before any data
+## The three-way handshake
 
 <TcpLines from={1} to={3} />
 
-<span id="connection-establishment"></span><span id="three-way-handshake"></span>Each side counts its bytes from a number of its own, [chosen so](https://datatracker.ietf.org/doc/html/rfc9293#section-3.4.1) that segments of an earlier connection don't fit in and outsiders can't guess it. The other side needs that number before it can count along. So each side announces it in its first segment, a SYN, and waits for an ACK. That would take four segments, but the server puts its ACK and its SYN into one.<Side>The list calls both numbers 0. A SYN uses up one itself, so data starts at 1. A FIN does too, which is why the last ACKs are one higher than the bytes.</Side>
+<span id="connection-establishment"></span><span id="three-way-handshake"></span>Each side numbers its bytes from an initial sequence number, [chosen so](https://datatracker.ietf.org/doc/html/rfc9293#section-3.4.1) that segments of an earlier connection don't fit in and outsiders can't guess it. It announces that number in its first segment, a SYN, and waits for an ACK. The server puts its ACK and its SYN into one segment, so three segments are enough.<Side>The list shows both initial numbers as 0. A SYN uses up one number, so data starts at 1. A FIN uses one too.</Side>
 
-The third segment looks like a formality, since the client's program [can already send](/systems/networks/sockets) once line 2 is in. Its main purpose is to [protect the server from old SYNs](https://datatracker.ietf.org/doc/html/rfc9293#section-3.5). One that was delayed in the network can arrive long after its connection is gone, and to the server it looks new. The server answers it, but doesn't count the connection as open until line 3 comes. A client that never asked sends a reset instead.
+The client's program [can already send](/systems/networks/sockets) once line 2 has arrived. The third segment mainly [protects the server from old SYNs](https://datatracker.ietf.org/doc/html/rfc9293#section-3.5). A SYN delayed in the network can arrive long after its connection has ended, and to the server it looks new. The server answers it, but the connection opens only when line 3 arrives. A client that didn't request the connection sends a reset instead.
 
-## Each ACK lets more go
+<span id="each-ack-lets-more-go"></span>
 
-<span id="slow-start-and-congestion-avoidance"></span>Between line 8 and the silence, every data segment leaves within 0.04 ms of an ACK. The ACKs [are the client's clock](/systems/networks/4-transport/ACK-clocking). The client limits how many segments may be on their way at once, the *congestion window* or cwnd, and only an ACK makes room under it.
+## Slow start and the congestion window
 
-The client doesn't know yet what the path can take, so it starts small, here with 4.<Side>Linux [starts with 10](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L270). Here it is 4 to keep the list short.</Side> Each ACK reports one arrival and raises the window by one, so <Try on="list" do="8">two may leave</Try>.<Side>Later in a connection a receiver normally sends one ACK for every two segments.</Side> One round trip later there are 8, and without a loss there would be 16 and then 32. This is *slow start*.
+<span id="slow-start-and-congestion-avoidance"></span>The **congestion window**, or cwnd, limits how many segments may be in flight at once, and only an ACK makes room under it. Between line 8 and the 246 ms gap, every data segment leaves within 0.04 ms of an ACK, so [the ACKs pace the sender](/systems/networks/4-transport/ACK-clocking).
 
-A full window leaves in every round trip, so the window sets the rate:<Side>The receiver sets [a limit of its own](/systems/networks/4-transport/flow-control), the space it has left. The smaller of the two holds.</Side>
+The capacity of the path is unknown at first, so the window starts small, here at 4 segments.<Side>Linux [starts with 10](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L270); 4 keeps the list short.</Side> Each ACK reports one arrival and raises the window by one, so <Try on="list" do="8">two segments may leave</Try>. The window therefore doubles every round trip, here from 4 to 8. This is **slow start**.
+
+One full window leaves per round trip:<Side>The receiver sets [a limit of its own](/systems/networks/4-transport/flow-control), the space left in its buffer. The smaller of the two applies.</Side>
 
 $$
 \text{rate} \approx \frac{\text{cwnd} \times \text{segment size}}{\text{round trip time}}
 $$
 
-A path of 100 Mbit/s with a round trip of 20 ms holds 167 packets of 1,500 bytes [on the way at any moment](/systems/networks/0-foundation/3-performance). With a smaller window the link stands idle part of the time. With a larger one the extra packets only wait in a queue, and once that is full they are dropped.
+A path of 100 Mbit/s with a round trip of 20 ms [holds 167 packets](/systems/networks/0-foundation/3-performance) of 1,500 bytes in flight. A smaller window leaves the link idle part of the time. With a larger one, packets queue on the path, and once the queue is full they are dropped.
 
-## A hole in the numbers
+<span id="a-hole-in-the-numbers"></span>
+
+## Duplicate ACKs and fast retransmit
 
 <TcpLines from={22} to={31} />
 
-<span id="two-ways-to-detect-loss"></span>An ACK can't count past a hole, so the number stops at 5001. But each repeat was caused by a segment that did arrive, so the network still delivers. One or two repeats may only mean that packets overtook each other. At the third, in line 27, the client sends 5001 again. The range after `has`, a *selective* ACK, tells it which bytes it need not repeat.
+<span id="two-ways-to-detect-loss"></span>An ACK number can't move past a missing byte, so it stays at 5001. Each repeat, a **duplicate ACK**, was caused by a segment that did arrive. One or two duplicates may only mean that packets were reordered. At the third, in line 27, the client sends the missing segment again, which is called **fast retransmit**.
 
-The server's program sees none of this. TCP promises it [one stream of bytes](/systems/networks/4-transport/transport-overview#what-they-add-to-ip), in order and with nothing missing, so 10,000 bytes that had already arrived [waited in the kernel](/systems/networks/5-application/quic-http2-http3) for the second copy of 5001.
+The range after `has`, a **selective acknowledgement** (SACK), lists bytes that need not be sent again.
 
-A lost packet also means that some queue on the path was probably full, so the client halves its window, here from 9 segments to 4. It [goes down in steps](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c#L2764) as the ACKs come in, which is why line 31 may still leave. Slow start is over too, and from now on the window grows by [one segment per round trip](https://datatracker.ietf.org/doc/html/rfc5681#section-3.1).
+TCP gives a program [one stream of bytes](/systems/networks/4-transport/transport-overview#what-udp-and-tcp-add-to-ip) in order. The 10,000 bytes that arrived after the gap therefore [waited in the kernel](/systems/networks/5-application/quic-http2-http3) until the second copy came.
 
-## When nothing comes back
+A lost packet also means that a queue on the path was probably full, so the client halves its window, here from 9 segments to 4. The window [decreases in steps](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c#L2764) as ACKs arrive, which is why line 31 may still leave. Slow start ends, and in **congestion avoidance** the window grows by [one segment per round trip](https://datatracker.ietf.org/doc/html/rfc5681#section-3.1).
+
+<span id="when-nothing-comes-back"></span>
+
+## Retransmission timeout and tail loss probe
 
 <TcpLines from={37} to={39} />
 
-<span id="retransmission-timeout"></span>Line 31 was the last segment, so no later one could cause an ACK that shows the hole. Only a clock can help. If it runs out too early, the client [resends what was only slow](/systems/networks/2-direct-links/retransmission). If it runs too long, the connection stands still for nothing.
+<span id="retransmission-timeout"></span>Line 31 was the last segment, so no later one could cause a duplicate ACK. Only a timer can detect the loss. If the timer is too short, TCP [resends segments that were only late](/systems/networks/2-direct-links/retransmission); if it is too long, the connection sits idle.
 
-The right wait depends on the path, so TCP measures it. It times the ACKs and keeps two running averages: of the round trip, and of how far each new one misses that average.<Side>The ACK of a segment that was sent twice could belong to either copy. The [timestamp option](https://datatracker.ietf.org/doc/html/rfc7323) tells them apart.</Side> The timer is the first plus four times the second, so a path with jumpy round trips gets a longer wait.
+TCP keeps two running averages: `srtt`, the measured round trip time, and `var`, the distance of each new measurement from that average.<Side>The ACK of a segment that was sent twice could belong to either copy. The [timestamp option](https://datatracker.ietf.org/doc/html/rfc7323) distinguishes them.</Side> The timer is `srtt` plus four times `var`, so variable round trips give a longer wait.
 
 <Listing id="rto" file="tcp-lab/rto.py" lines="4-18" />
 
-After round trips of 100 and 120 ms, that makes 272.5 ms.<Side>`srtt` goes from 100 to 102.5, and `var` from 50 to 42.5.</Side> On the recorded connection every answer took about 42 ms, and the rule alone gives 47. A single late ACK would set that off, so real timers have a minimum. [RFC 6298](https://datatracker.ietf.org/doc/html/rfc6298#section-2) asks for at least 1 second. Linux [counts the second term as at least 200 ms](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c#L1096), and waits 244 ms here.
+After round trips of 100 and 120 ms, the timer is 272.5 ms. On the recorded connection every ACK took about 42 ms, and the rule alone gives 47 ms. A slightly late ACK would exceed that, so real timers have a minimum. [RFC 6298](https://datatracker.ietf.org/doc/html/rfc6298#section-2) specifies at least 1 second. Linux [counts four times `var` as at least 200 ms](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_input.c#L1096), and waits 244 ms here.
 
-When the time is up, Linux first sends the last segment once more and leaves the window alone. This [tail loss probe](https://datatracker.ietf.org/doc/html/rfc8985#section-7) was enough here, in line 38.<Side>With more segments out, the probe goes after two round trips. With one, Linux [allows for an ACK held back](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L3059) and waits as long as the timer.</Side>
+After that wait, Linux sends the last segment once more and leaves the window unchanged. This [tail loss probe](https://datatracker.ietf.org/doc/html/rfc8985#section-7), line 38, was enough here.<Side>With more segments in flight, the probe is sent after two round trips. With only one, Linux [allows for a delayed ACK](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_output.c#L3059) and waits as long as the timer.</Side>
 
-If the probe gets no answer either, the window goes back to 1. After three repeats halving was enough, because ACKs were still coming in. Now nothing is left to pace the sending by. The wait also doubles with each further copy: when we dropped everything, it grew from 0.2 seconds to 6.7 over seven copies.<Side>A lost SYN waits 1 second, because no round trip has been measured yet.</Side>
+If the probe isn't acknowledged either, the window drops to 1, because no ACKs are arriving to pace further sending. The wait also doubles with each further copy. In a test that dropped every segment, it grew from 0.2 seconds to 6.7 over seven copies.<Side>A lost SYN is sent again after 1 second, because no round trip has been measured yet.</Side>
 
 <details>
-<summary>How Tahoe, Reno and their successors notice a loss</summary>
+<summary>Loss detection in Tahoe, Reno, NewReno, SACK and RACK</summary>
 
-The client in the list is Reno with SACK.
+The recorded client uses Reno with SACK.
 
 <TcpTable>
 
-| Version | What it notices | What it does |
+| Version | Sign of a loss | Response |
 | --- | --- | --- |
-| Tahoe, 1988 | three repeats, or silence | resends, and starts again from a window of 1 |
-| Reno, 1990 | the same two, and tells them apart | after repeats, halves the window and keeps sending; after silence, starts from 1 |
-| [NewReno](https://datatracker.ietf.org/doc/html/rfc6582) | the ACK after a repair stops short of what had been sent | takes that as another hole, and fills one per round trip |
-| [SACK](https://datatracker.ietf.org/doc/html/rfc2018) | which bytes arrived | can fill all holes in one round trip |
-| [RACK](https://datatracker.ietf.org/doc/html/rfc8985) | something sent later has arrived | calls a segment lost after a short grace, without counting to three |
+| Tahoe, 1988 | three duplicate ACKs, or a timeout | resends, and restarts from a window of 1 |
+| Reno, 1990 | the same two | after duplicates, halves the window and keeps sending; after a timeout, restarts from 1 |
+| [NewReno](https://datatracker.ietf.org/doc/html/rfc6582) | the ACK after a retransmission covers only part of what had been sent | treats that as another loss, and repairs one per round trip |
+| [SACK](https://datatracker.ietf.org/doc/html/rfc2018) | the list of bytes that arrived has gaps | can fill all gaps in one round trip |
+| [RACK](https://datatracker.ietf.org/doc/html/rfc8985) | a segment sent later has arrived | declares the earlier segment lost after a short delay, without waiting for three duplicates |
 
 </TcpTable>
 
 </details>
 
-## Now you are the sender
+<span id="now-you-are-the-sender"></span>
 
-A long transfer has to find the right window without being told, and notice when it changes. The drawing is a simulated minute of Reno doing that, by the rules above. Then take over, on a path you haven't seen. Move the window up and down to keep the link busy and lose as little as you can. All you see is what a sender sees, round trips and losses, until the path is drawn at the end, after 24 seconds.
+## Reno and CUBIC on a changing path
+
+The figure simulates one sender for a minute, on a path that has only half its capacity between seconds 25 and 40. <Try on="drive" do="reno">Reno</Try>, which follows the rules above, uses 86% of the link, and <Try on="drive" do="cubic">CUBIC</Try> uses 97%.
 
 <TcpSteer id="drive" />
 
-The round trip gives the queue away. It grows as soon as packets have to wait, well before one is lost. Reno makes no use of that and raises the window until something is dropped.
+You can also set the window by hand, on a new path. During that 24-second run the chart shows only what a sender can observe, round trips and losses.
 
-<Try on="drive" do="reno">Reno</Try> is also slow to come back. The link is free again at second 40, but with one more packet per round trip, Reno still isn't using all of it at the end.
+The round trip time grows as soon as packets have to wait, well before one is lost. Reno doesn't use that signal and raises its window until a packet is dropped. It adds one packet per round trip, so 20 seconds after the capacity returns it still isn't using the full link.
 
-A sender that remembers where the last loss was can hurry to a little below that point and feel its way from there. <Try on="drive" do="cubic">CUBIC</Try> does this. After a loss it cuts the window to 70%, climbs fast, slows down around the old window, and then speeds up again to look for more.
+After a loss, CUBIC cuts the window to 70%. The window then grows quickly, slows down near the size at which the loss occurred, and accelerates again to probe for more.
 
-Where it is on this curve depends on [the seconds since the cut](https://datatracker.ietf.org/doc/html/rfc9438#section-4.2), while Reno counts round trips. After a loss at 1,000 packets, CUBIC is back in 9 seconds whether a round trip takes 200 ms or 20. Reno needs 500 round trips, 100 seconds in one case and 10 in the other. So CUBIC gains on long, fast paths. On short ones it [keeps to Reno's pace](https://datatracker.ietf.org/doc/html/rfc9438#section-4.3). It pays with a fuller queue: in the drawing its packets wait 20 ms on average, Reno's 14.
+This curve depends on [the seconds since the cut](https://datatracker.ietf.org/doc/html/rfc9438#section-4.2), while Reno counts round trips. After a loss at 1,000 packets, CUBIC returns to that window in 9 seconds whether a round trip takes 200 ms or 20. Reno needs 500 round trips, which take 100 seconds or 10. CUBIC therefore recovers faster on long, fast paths, and on short ones it [keeps to Reno's pace](https://datatracker.ietf.org/doc/html/rfc9438#section-4.3). It also keeps a fuller queue: in the simulation its packets wait 20 ms on average, and Reno's 14.
 
-CUBIC is the default in [Linux, Windows and Apple's systems](https://datatracker.ietf.org/doc/html/rfc9438#abstract), but a sender need not wait for a loss. Google's [BBR](https://queue.acm.org/detail.cfm?id=3022184) watches the round trip, and aims to send just as fast as the path delivers, with only a short queue. With [Explicit Congestion Notification](https://datatracker.ietf.org/doc/html/rfc3168), a router marks packets while its queue is still growing, and the receiver passes the mark back in its ACKs.
+CUBIC is the default in [Linux, Windows and Apple's systems](https://datatracker.ietf.org/doc/html/rfc9438#abstract). Other methods react before a loss. Google's [BBR](https://queue.acm.org/detail.cfm?id=3022184) monitors the round trip time and aims to send as fast as the path delivers, with only a short queue. With [Explicit Congestion Notification](https://datatracker.ietf.org/doc/html/rfc3168), a router marks packets while its queue is still growing, and the receiver returns the mark in its ACKs.
 
-## Why strangers can share a link
+<span id="why-strangers-can-share-a-link"></span>
 
-<span id="congestion"></span>If you hold the window at the top of the drawing, you get the whole link, and lose packets by the ten thousand. Why does nobody send like that? A lost packet has already used every link before the one that dropped it. If everyone did it, the network would be busy with packets that never arrive. This has happened: in October 1986 the path between Lawrence Berkeley Laboratory and UC Berkeley, 400 yards apart, [fell from 32 kbit/s to 40 bit/s](https://ee.lbl.gov/papers/congavoid.pdf). Slow start and the cut after a loss come from the paper that followed.
+## Congestion collapse and fairness
 
-Backing off protects the network, but it doesn't by itself make anyone share. Say you got to the link first, and a stranger's connection starts beside yours. A point in the drawing is both rates at once. Which pair of rules ends with equal shares?
+<span id="congestion"></span>In the simulation above, a window held at the top of the chart uses the whole link and loses about 100,000 packets in the simulated minute. Each of them has already used every link before the one that dropped it. If all senders did this, the network would be busy with packets that never arrive. This is **congestion collapse**.
+
+In October 1986 the throughput between Lawrence Berkeley Laboratory and UC Berkeley, 400 yards apart, [fell from 32 kbit/s to 40 bit/s](https://ee.lbl.gov/papers/congavoid.pdf). Slow start and the cut after a loss come from the paper that followed.
+
+Backing off doesn't by itself give senders equal shares. In the figure, senders A and B start at different rates, and each point shows both rates.
 
 <TcpTwoSenders id="share" />
 
-Growing by a factor keeps the stranger's share as small as it was. Adding the same amount keeps the gap between the two rates, and so does subtracting. Only halving makes the gap smaller, along with everything else, so <Try on="share" do="add halve">adding and halving</Try> brings the two together. In 1989 [Chiu and Jain](https://doi.org/10.1016/0169-7552(89)90019-6) proved that it gets there from any start.
+If both <Try on="share" do="multiply halve">grow by the same factor</Try> and halve, B's share doesn't change. <Try on="share" do="add subtract">Adding and subtracting</Try> a fixed amount keeps the gap between the two rates. Halving the rates also halves the gap, so <Try on="share" do="add halve">adding and halving</Try> converges to equal shares. In 1989 [Chiu and Jain](https://doi.org/10.1016/0169-7552(89)90019-6) proved that this rule, additive increase and multiplicative decrease (AIMD), converges from any start.
 
-The fairness is rough. On a short path the round trips come faster, so the window grows faster. Shares are also per connection, so a program that opens six gets six. And nothing forces a sender to back off: the first version of BBR [doesn't react directly to losses](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_bbr.c#L12).
+Real shares are only roughly equal, because the window grows faster on a path with a shorter round trip. They are also per connection, so a program that opens six connections gets six shares. Nothing forces a sender to back off: the first version of BBR [doesn't react directly to losses](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/tcp_bbr.c#L12).
 
-## What a loss rate allows
+<span id="what-a-loss-rate-allows"></span>
 
-A radio link also loses packets to noise, with no queue full anywhere, and Reno halves its window for those too. Suppose one packet in every $1/p$ is lost, evenly spaced. Then the window climbs from $W/2$ to $W$ between two losses. That takes $W/2$ round trips with $3W/4$ packets on average, or $\tfrac{3}{8}W^2$ packets from one loss to the next. Set that equal to $1/p$, and the average window [gives the rate](https://doi.org/10.1145/263932.264023):
+## Reno's throughput at a given loss rate
+
+Radio links also lose packets to noise, and Reno halves its window for those too. Suppose one packet in every $1/p$ is lost, evenly spaced. The window then climbs from $W/2$ to $W$ between two losses. That takes $W/2$ round trips with an average of $3W/4$ packets each, or $\tfrac{3}{8}W^2$ packets. Setting this equal to $1/p$ gives the average window, and from it [the rate](https://doi.org/10.1145/263932.264023):
 
 $$
 \text{rate} \approx \frac{\text{segment size}}{\text{round trip time}} \sqrt{\frac{3}{2p}}
 $$
 
-At 40 ms, with packets of 1,500 bytes, one loss in 10,000 allows 37 Mbit/s, and one in 100 allows 3.7, however fast the link is.<Side>An ACK for every second packet makes it about 30% less, and timeouts take away more.</Side> That is why a radio link [resends lost frames itself](/systems/networks/2-direct-links/wireless), before TCP can take them for a full queue.
+With a round trip of 40 ms and packets of 1,500 bytes, one loss in 10,000 limits Reno to 37 Mbit/s, and one in 100 to 3.7, however fast the link is.<Side>Receivers normally send one ACK for every two packets. That lowers the rate by about 30%, and timeouts reduce it further.</Side> Radio links therefore [resend lost frames themselves](/systems/networks/2-direct-links/wireless), so that TCP doesn't treat the losses as congestion.
 
-## Closing takes both sides
+<span id="closing-takes-both-sides"></span>
+
+## Connection release and TIME-WAIT
 
 <TcpLines from={42} to={44} />
 
-<span id="connection-release"></span>A FIN says “I have nothing more to send”, and nothing about receiving. A program can shut down its sending side alone and go on reading. Here the server had nothing left to send either, so its ACK and its own FIN share line 43.
+<span id="connection-release"></span>A FIN means that its sender has nothing more to send. A program can close only its sending side and go on reading. Here the server had nothing left to send either, so its ACK and its own FIN share line 43.
 
-<span id="time_wait"></span>Nobody acknowledges the last ACK. If it is lost, the server sends its FIN again, and someone has to be there to answer. So the client, which closed first, holds on to the connection for a while, in a state called `TIME-WAIT`. That also lets old segments die out before the same two ports are used again. The standard makes the wait [twice the longest time a segment may live](https://datatracker.ietf.org/doc/html/rfc9293#section-3.6.1), 4 minutes, and Linux [60 seconds](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L141). If the server closes first, it is the one that waits, so after a restart it can find [its own port still taken](/systems/networks/sockets#bind-claims-a-port).
+<span id="time_wait"></span>If the last ACK is lost, the server sends its FIN again, and the client has to answer it. The side that closed first, here the client, therefore keeps the connection for a while in the state `TIME-WAIT`. This also lets old segments expire before the same two ports are used again. The standard sets the wait to [twice the longest time a segment may live](https://datatracker.ietf.org/doc/html/rfc9293#section-3.6.1), 4 minutes, and Linux uses [60 seconds](https://github.com/torvalds/linux/blob/v6.18/include/net/tcp.h#L141). If the server closes first, it waits instead, and after a restart it can find [its own port still taken](/systems/networks/sockets#bind-assigns-an-address-and-port).
 
 <details>
 <summary>How this was recorded, computed and checked</summary>
 
-**The connection.** Two network namespaces on one Linux 6.18 machine, joined by veth devices and [a small program](tcp-lab/wire.py) that plays a wire of 8 Mbit/s and 20 ms each way and loses the two segments. Both ends are Linux's own TCP. [`record_connection.py`](tcp-lab/record_connection.py) runs `tcpdump` on the client's device. Set by hand: Reno, a first window of 4, segments of 1,000 bytes and no segmentation offload. The page shows the first of five recordings ([1](tcp-lab/connection.txt), [2](tcp-lab/connection-run2.txt), [3](tcp-lab/connection-run3.txt), [4](tcp-lab/connection-run4.txt), [5](tcp-lab/connection-run5.txt)). All have the same 44 segments, two of them with lines 24 to 26 in another order, and a silence of 246 ms, or 250 in one.
+**Recorded connection.** Two network namespaces on one Linux 6.18 machine, joined by veth devices and [a small program](tcp-lab/wire.py) that emulates a link of 8 Mbit/s and 20 ms each way and drops the two segments. Both ends are Linux's own TCP. [`record_connection.py`](tcp-lab/record_connection.py) runs `tcpdump` on the client's device. Reno, a first window of 4, segments of 1,000 bytes and no segmentation offload were set by hand.
 
-**What the client held.** Window, average round trip and timer are from [`TCP_INFO`](tcp-lab/connection-info.json), read from its socket every 0.2 ms. [`rto.py`](tcp-lab/rto.py), fed the round trips in the list, ends [within 0.2 ms](tcp-lab/test_rto.py) of Linux's average. Linux weighs a falling round trip differently, so only the average is compared.
+The list is the first of five recordings ([1](tcp-lab/connection.txt), [2](tcp-lab/connection-run2.txt), [3](tcp-lab/connection-run3.txt), [4](tcp-lab/connection-run4.txt), [5](tcp-lab/connection-run5.txt)). All have the same 44 segments, two of them with lines 24 to 26 in another order, and a gap of 246 ms, or 250 in one.
+
+**Window, average round trip and timer** are from [`TCP_INFO`](tcp-lab/connection-info.json), read from the client's socket every 0.2 ms. [`rto.py`](tcp-lab/rto.py), given the round trips in the list, ends [within 0.2 ms](tcp-lab/test_rto.py) of Linux's average. Linux weighs a falling round trip differently, so only the average is compared.
 
 **The doubling wait** was measured on loopback, three times with the same result ([script](tcp-lab/exp_rto.py), [data](tcp-lab/results_rto.json)).
 
-**The minute on a path** is a simulation, packet by packet, of one sender. The empty round trip is 100 ms and the queue holds 150 packets. The link carries 4,000 packets a second at first, and between 3,000 and 5,000 on the paths you get. It leaves out delayed ACKs, pacing and HyStart, by which Linux's CUBIC leaves slow start early. After a loss at window $W$, CUBIC follows $0.4\,(t-K)^3 + W$ with $K = \sqrt[3]{0.3\,W/0.4}$ and $t$ in seconds. Tests compare the simulation with [a second simulator](tcp-lab/cwnd_reference.py), the loss formula above and the average window in RFC 9438. When you steer, the window grows by at most one packet per ACK, and a cut takes effect with the next one.
+**The changing path** is a packet-by-packet simulation of one sender. The empty round trip is 100 ms and the queue holds 150 packets. The link carries 4,000 packets a second at first, and between 3,000 and 5,000 on the paths for a window set by hand. The simulation leaves out delayed ACKs, pacing and HyStart, by which Linux's CUBIC leaves slow start early.
 
-**The two senders** always hear about a loss at the same moment. Real ones often don't. The shares are averages from the 11th loss to the 12th.
+After a loss at window $W$, CUBIC follows $0.4\,(t-K)^3 + W$ with $K = \sqrt[3]{0.3\,W/0.4}$ and $t$ in seconds. Tests compare the simulation with [a second simulator](tcp-lab/cwnd_reference.py), the loss formula above and the average window in RFC 9438. A window set by hand grows by at most one packet per ACK, and a cut takes effect with the next one.
+
+**The two senders** always detect a loss at the same moment, which real ones often don't. The shares are averages from the 11th loss to the 12th.
 
 </details>

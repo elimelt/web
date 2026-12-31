@@ -31,8 +31,9 @@ test("only one of the four pairs evens out the start on the page", () => {
   const even = (["add", "multiply"] as const).flatMap((up) => (["subtract", "halve"] as const).filter((down) => Math.abs(shares({ ...FIRST, up, down })[0] - 50) <= 1).map((down) => `${up} ${down}`));
   assert.deepEqual(even, ["add halve"]);
   // Shares are averages over a round. At the bottom of the saw, just after a cut, add and subtract would read 97.
-  const you = (up: "add" | "multiply", down: "subtract" | "halve") => shares({ ...FIRST, up, down })[0];
-  assert.deepEqual([you("add", "subtract"), you("multiply", "halve"), you("add", "halve")], [85, 85, 50]);
-  assert.ok(you("multiply", "subtract") > 95);
-  assert.ok(render().includes(`<b>${you("multiply", "subtract")}%</b>`));
+  const a = (up: "add" | "multiply", down: "subtract" | "halve") => shares({ ...FIRST, up, down })[0];
+  assert.deepEqual([a("add", "subtract"), a("multiply", "halve"), a("add", "halve")], [85, 85, 50]);
+  assert.ok(a("multiply", "subtract") > 95);
+  // The page opens on the pair that converges.
+  assert.ok(render().includes("A sends <b>50%</b> of the traffic and B <b>50%</b>"));
 });

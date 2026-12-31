@@ -14,7 +14,7 @@ define("tcp-two-senders", (root) => {
   const draw = eachFrame(() => {
     layer.innerHTML = walkSvg(state);
     part(root, "result").innerHTML = resultHtml(state);
-    svg.setAttribute("aria-label", `You start at ${Math.round(state.start[0])}, the stranger at ${Math.round(state.start[1])}. Arrow keys move the start.`);
+    svg.setAttribute("aria-label", `Sender A starts at ${Math.round(state.start[0])}, sender B at ${Math.round(state.start[1])}. Arrow keys move the start.`);
     for (const el of root.querySelectorAll<HTMLInputElement>("input")) el.checked = el.value === state.up || el.value === state.down;
   });
   const move = (a: number, b: number) => {

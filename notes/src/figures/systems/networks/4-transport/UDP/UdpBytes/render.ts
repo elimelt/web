@@ -36,30 +36,30 @@ export function captions(p: Packet): Record<number, string> {
 
 export function verdict(p: Packet, r: Outcome): string {
   const port = word(p, DPORT), n = word(p, LEN);
-  const silent = "Nobody is told.";
+  const silent = "No error is sent.";
   if (r.why === "delivered") {
     const asks = r.to === 0 ? question(r.data) : null;
     const short = r.data.length < p.length - DATA ? ` Length ends the data after ${bytes(r.data.length)}.` : "";
     const zero = r.unchecked ? " A checksum of zero means that there is none, so nothing was checked." : "";
-    const what = asks ? `The name server is asked for <span class="ub-name">${esc(asks)}</span>.` : r.to === 0 ? `The name server gets ${bytes(r.data.length)}, which aren’t a question it can read.` : "It passes for the reply that this socket was waiting for.";
+    const what = asks ? `The name server is asked for <span class="ub-name">${esc(asks)}</span>.` : r.to === 0 ? `The name server gets ${bytes(r.data.length)}, which aren’t a valid query.` : "The source is the address and port that this socket accepts.";
     return `<b class="ub-in">Delivered.</b> ${what}${short}${zero}`;
   }
   if (r.why === "checksum") return `<b class="ub-out">Dropped.</b> The checksum should be ${hex(checksum(p))} and is ${hex(word(p, SUM))}. ${silent}`;
-  if (r.why === "length") return `<b class="ub-out">Dropped.</b> ${n < 8 ? `Length counts the header too, so it can't be less than 8.` : `Length claims ${bytes(n)}, and only ${p.length - SPORT} came.`} ${silent}`;
+  if (r.why === "length") return `<b class="ub-out">Dropped.</b> ${n < 8 ? `Length counts the header too, so it can't be less than 8.` : `Length says ${bytes(n)}, and only ${p.length - SPORT} arrived.`} ${silent}`;
   if (r.why === "source") return `<b class="ub-out">Dropped.</b> No packet from outside can come from ${address(p, SRC)}. ${silent}`;
   if (r.why === "nobody") {
     const mine = SOCKETS.find((s) => s.port === port && s.peer);
-    return mine?.peer ? `<b class="ub-out">Refused.</b> The socket on port ${port} takes nothing but what comes from ${mine.peer.addr}, port ${mine.peer.port}.` : `<b class="ub-out">Refused.</b> No socket has port ${port}.`;
+    return mine?.peer ? `<b class="ub-out">Refused.</b> The socket on port ${port} accepts only datagrams from ${mine.peer.addr}, port ${mine.peer.port}.` : `<b class="ub-out">Refused.</b> No socket has port ${port}.`;
   }
   if (r.why === "nowhere") return `<b class="ub-out">Lost.</b> ${address(p, DST)} isn’t the address of any one machine. ${silent}`;
-  return `<b>Gone to another machine.</b> ${address(p, DST)} ${r.fault ? `finds the ${r.fault === "source" ? "source address" : r.fault} wrong and drops it. ${silent}` : "gets it, and nothing in it looks wrong."}`;
+  return `<b>Sent to another machine.</b> ${address(p, DST)} ${r.fault ? `finds the ${r.fault === "source" ? "source address" : r.fault} wrong and drops it. ${silent}` : "receives it, and its checks pass."}`;
 }
 
 /** What goes back, and to whom. */
 export function back(p: Packet, r: Outcome): string {
   const to = address(p, SRC), port = word(p, SPORT);
   if (r.icmp) return `“port unreachable”, by ICMP, to ${to}`;
-  if (r.to === 0) return !port ? "nothing, since port 0 means no replies" : question(r.data) ? `the answer, to ${to}, port ${port}` : "up to the name server";
+  if (r.to === 0) return !port ? "nothing, since port 0 means no replies" : question(r.data) ? `the answer, to ${to}, port ${port}` : "decided by the name server";
   return r.why === "elsewhere" && !r.fault ? "not known here" : "nothing";
 }
 
@@ -83,6 +83,6 @@ export function render(s: State): string {
 <p class="ub-verdict ub-all" data-part="verdict" aria-live="polite">${verdict(p, r)}</p>
 <div class="ub-group ub-all"><p class="ub-title">Data</p><div class="ub-row ub-eight">${data}</div></div>
 </div>
-<fieldset class="ub-hand"><legend class="ub-legend">Your edits are made by</legend>${hand("sender", "the sender, who then fills in the checksum")}${hand("wire", "the network, on the way")}</fieldset>
-<div class="ub-host"><p class="ub-title">Ports open on ${HOST}</p><ul class="ub-sockets" data-part="sockets">${sockets}</ul><p class="ub-back">Going back: <b class="ub-reply" data-part="back">${back(p, r)}</b></p></div>`;
+<fieldset class="ub-hand"><legend class="ub-legend">Edits are made by</legend>${hand("sender", "the sender, which recomputes the checksum")}${hand("wire", "the network, which doesn’t recompute the checksum")}</fieldset>
+<div class="ub-host"><p class="ub-title">Ports open on ${HOST}</p><ul class="ub-sockets" data-part="sockets">${sockets}</ul><p class="ub-back">Sent back: <b class="ub-reply" data-part="back">${back(p, r)}</b></p></div>`;
 }

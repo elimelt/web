@@ -1,8 +1,8 @@
 // Browser side: picking a line, with a click or the arrow keys, says what it
-// means and marks the lines tied to it. Picked losses stay struck out.
+// means and marks the lines tied to it.
 
 import { define, part } from "#lib/figure.ts";
-import { FACTS, LOST, ROWS } from "./model.ts";
+import { ROWS } from "./model.ts";
 import { explain, ties } from "./render.ts";
 
 define("tcp-segments", (root) => {
@@ -19,9 +19,7 @@ define("tcp-segments", (root) => {
       el.classList.toggle("ts-tied", t.has(k));
       el.querySelector(".ts-tie")!.textContent = t.get(k) ?? "";
     });
-    if (FACTS[at].lost) rows[at].classList.add("ts-lost");
-    const found = LOST.filter((k) => rows[k].classList.contains("ts-lost")).length;
-    say.innerHTML = `<b class="ts-at">${at + 1}</b> ${explain(at)}${FACTS[at].lost ? ` <span class="ts-found">${found === LOST.length ? "That's both." : "One more to find."}</span>` : ""}`;
+    say.innerHTML = `<b class="ts-at">${at + 1}</b> ${explain(at)}`;
     list.setAttribute("aria-activedescendant", rows[at].id);
   };
 

@@ -145,7 +145,7 @@ const svg = (cls: string, part: string, s: Size, h: number, body: string): strin
 export function render(): string {
   const p = opening();
   const r = reading(p);
-  return `<div class="ac-path"><dl class="ac-read"><div><dt>slow link busy</dt><dd data-part="busy">${r.busy}</dd></div><div class="ac-w"><dt>waiting for it</dt><dd data-part="waiting">${r.waiting}</dd></div><div><dt>last round trip</dt><dd data-part="trip">${r.trip}</dd></div></dl>
+  return `<div class="ac-path"><dl class="ac-read"><div><dt>slow link busy</dt><dd data-part="busy">${r.busy}</dd></div><div class="ac-w"><dt>packets waiting</dt><dd data-part="waiting">${r.waiting}</dd></div><div><dt>last round trip</dt><dd data-part="trip">${r.trip}</dd></div></dl>
 ${svg("ac-narrow", "scene-n", NARROW, HEIGHT, scene(p, NARROW))}${svg("ac-wide", "scene-w", WIDE, HEIGHT, scene(p, WIDE))}
 <p class="ac-ends" aria-hidden="true"><span>sender</span><span>slow link, <span data-part="rate">10</span> Mbit/s</span><span>receiver</span></p></div>
 <div class="ac-past">${svg("ac-narrow", "strip-n", NARROW, STRIP, strip(p, NARROW))}${svg("ac-wide", "strip-w", WIDE, STRIP, strip(p, WIDE))}</div>
