@@ -1,5 +1,7 @@
 ---
-title: Scope Guard
+title: RAII
+aliases:
+  - software/design-patterns/scope-guard
 category: Software Engineering
 tags:
   - system-design
@@ -10,7 +12,7 @@ updated: 2026-12-31
 authors:
   - elimelt
 status: evergreen
-description: "Tying the release of a lock, a reference or memory to the end of a scope, so that every exit path releases it. Examples: LevelDB, the Linux cleanup macros, Rust's MutexGuard, Go's defer and PostgreSQL's resource owners."
+description: "RAII (resource acquisition is initialization) ties a lock, a reference or memory to the lifetime of an object, so that every exit from a scope releases it. Examples: LevelDB, the Linux cleanup macros and Rust's MutexGuard, and for comparison Go's defer and PostgreSQL's resource owners."
 sources:
   - title: "Linux v7.4: scope-based cleanup (include/linux/cleanup.h)"
     url: https://github.com/torvalds/linux/blob/v7.4/include/linux/cleanup.h
@@ -29,15 +31,15 @@ sources:
     type: source code
 ---
 
-A function that takes a lock and has five return statements needs five unlocks, and a sixth when somebody adds an early return. A scope guard is an object whose destruction releases the resource. The compiler inserts the release at every exit from the scope where the guard was declared, including exits that are added later and, in languages that have them, exceptions.
+A function that takes a lock and has five return statements needs five unlocks, and a sixth when somebody adds an early return. With **RAII**, an object owns the lock: its constructor acquires the resource and its destructor releases it. The compiler inserts the release at every exit from the scope where the object was declared, including exits that are added later and, in languages that have them, exceptions.
 
-In C++ the technique is known as RAII, for "resource acquisition is initialization": the constructor acquires and the destructor releases.
+The name comes from C++ and stands for "resource acquisition is initialization". An object that only exists to release something at the end of a scope is also called a scope guard.
 
 ## Structure
 
 LevelDB's `MutexLock` is the whole pattern in one class:
 
-<Excerpt file="scope-guard-code/mutexlock.h" name="LevelDB 1.23">
+<Excerpt file="raii-code/mutexlock.h" name="LevelDB 1.23">
 
 - `SCOPED_LOCKABLE`, `EXCLUSIVE_LOCK_FUNCTION` and `UNLOCK_FUNCTION` are annotations for [Clang's thread safety analysis](https://clang.llvm.org/docs/ThreadSafetyAnalysis.html), which reports accesses to a field without its lock. Other compilers ignore them.
 - `= delete` forbids copying. Two copies would unlock the mutex twice.
@@ -45,6 +47,8 @@ LevelDB's `MutexLock` is the whole pattern in one class:
 </Excerpt>
 
 `MutexLock l(&mutex_);` locks the mutex until the enclosing block ends. A guard for a resource that can be handed on also needs a way to give up ownership without releasing it, such as a move or a `release` method.
+
+The first three forms below are RAII, with an attribute in place of the destructor in C. The last two also release at the end of a scope, but no object's lifetime is involved.
 
 | Form | The scope is | Ownership leaves by |
 | --- | --- | --- |
@@ -58,7 +62,7 @@ LevelDB's `MutexLock` is the whole pattern in one class:
 
 C has no destructors. The usual substitute is a label at the end of the function with the releases in reverse order, and a `goto` from each error. This function reserves a range of device numbers, as it was in Linux 6.18:
 
-<Excerpt file="scope-guard-code/chrdev-goto.c" name="Linux 6.18">
+<Excerpt file="raii-code/chrdev-goto.c" name="Linux 6.18">
 
 - `ERR_PTR` stores an error number in a pointer, in a range of addresses that is never valid.
 - A device number consists of a major number, which selects the driver, and a minor number of 20 bits, which the driver uses to tell its devices apart. The caller asks for `minorct` minor numbers from `baseminor` on. A `major` of 0 asks the kernel to choose one.
@@ -69,7 +73,7 @@ C has no destructors. The usual substitute is a label at the end of the function
 
 By Linux 7.4 the same function had been converted to guards. The label is gone, and errors return directly:
 
-<Excerpt file="scope-guard-code/chrdev-guard.c" name="Linux 7.4">
+<Excerpt file="raii-code/chrdev-guard.c" name="Linux 7.4">
 
 - `kzalloc_obj` is a newer form of `kzalloc` that takes the type.
 - `return_ptr(cd)` returns the pointer and stops the guard from freeing it.
@@ -78,7 +82,7 @@ By Linux 7.4 the same function had been converted to guards. The label is gone, 
 
 Both macros rest on GCC's and Clang's [`cleanup` attribute](https://gcc.gnu.org/onlinedocs/gcc/Common-Variable-Attributes.html#index-cleanup-variable-attribute). It names a function that the compiler calls with the variable's address when the variable goes out of scope.
 
-<Excerpt file="scope-guard-code/cleanup.h" name="Linux 7.4">
+<Excerpt file="raii-code/cleanup.h" name="Linux 7.4">
 
 - `##` joins two names, so `__free(kfree)` refers to the function `__free_kfree`, which `DEFINE_FREE` defined.
 - `_T` is the variable's value inside the release expression. `kfree` is defined as `DEFINE_FREE(kfree, void *, if (!IS_ERR_OR_NULL(_T)) kfree(_T))`.
@@ -96,7 +100,7 @@ Cleanups run in reverse order of declaration. Here `cd` is declared first and th
 
 A C++ or C guard doesn't connect a lock with the data it protects. In Rust, the `Mutex` contains the data. While threads share the mutex, the only way to the data is through the guard that `lock` returns:
 
-<Excerpt file="scope-guard-code/mutex.rs" name="Rust 1.99.1">
+<Excerpt file="raii-code/mutex.rs" name="Rust 1.99.1">
 
 - `Deref` and `DerefMut` let the guard be used like a reference to the data.
 - `?Sized` admits types whose size isn't known at compile time, such as slices.
@@ -112,7 +116,7 @@ Using the data without the lock, or after the unlock, is a compile error. The gu
 
 `defer` registers a call that runs when the surrounding function returns or panics:
 
-<Excerpt file="scope-guard-code/readfile.go" name="Go 1.27.5">
+<Excerpt file="raii-code/readfile.go" name="Go 1.27.5">
 
 - `statOrZero` returns the size of the file, from which `readFileContents` chooses the size of its first buffer. It returns 0 if the size can't be read.
 
@@ -124,7 +128,7 @@ The scope is the function and not the block. A `defer` in a loop accumulates cal
 
 An error in PostgreSQL ends the query with [`siglongjmp`](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/error/elog.c#L2023), which jumps from any depth to the nearest error handler, often the main loop. The functions in between never return, so nothing tied to their blocks would run. PostgreSQL ties resources to an object instead. Each transaction and each running query has a `ResourceOwner`, and each buffer pin, lock or temporary file is entered in the current one when it is acquired.
 
-<Excerpt file="scope-guard-code/resowner.c" name="PostgreSQL 18.7">
+<Excerpt file="raii-code/resowner.c" name="PostgreSQL 18.7">
 
 - `Datum` is an integer wide enough for a pointer. Here it holds the number of a buffer, for example.
 - `phase` splits the release in three: resources to release before the locks, the locks, and what comes after them.
@@ -134,7 +138,7 @@ An error in PostgreSQL ends the query with [`siglongjmp`](https://github.com/pos
 
 Each kind of resource supplies the function that releases it:
 
-<Excerpt file="scope-guard-code/buffer-pin.c" name="PostgreSQL 18.7">
+<Excerpt file="raii-code/buffer-pin.c" name="PostgreSQL 18.7">
 
 - A pin is a reference count that keeps a page in the buffer pool.
 - `release_priority` orders the releases within a phase.

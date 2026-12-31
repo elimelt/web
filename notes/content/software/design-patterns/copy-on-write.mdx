@@ -1,5 +1,7 @@
 ---
-title: Immutable Snapshot
+title: Copy-on-Write
+aliases:
+  - software/design-patterns/immutable-snapshot
 category: Software Engineering
 tags:
   - system-design
@@ -9,10 +11,10 @@ updated: 2026-12-31
 authors:
   - elimelt
 status: evergreen
-description: "Readers using a fixed version of the data while writers create new ones. Examples: a copied slice in Go, RCU in Linux, LevelDB's file versions and PostgreSQL's transaction snapshots, compared by when old versions are freed."
+description: "Changing data by writing a new version beside the old one, so that readers can keep using a fixed version and never wait for a writer. Examples: Java's CopyOnWriteArrayList, RCU in Linux, LevelDB's file versions and PostgreSQL's transaction snapshots, compared by when old versions are freed."
 sources:
-  - title: "Go 1.27.5: image formats (src/image/format.go)"
-    url: https://github.com/golang/go/blob/go1.27.5/src/image/format.go#L25-L81
+  - title: "JDK 26: CopyOnWriteArrayList (java.util.concurrent)"
+    url: https://github.com/openjdk/jdk/blob/jdk-26-ga/src/java.base/share/classes/java/util/concurrent/CopyOnWriteArrayList.java
     type: source code
   - title: "Linux v7.4: TCP Fast Open keys (net/ipv4/tcp_fastopen.c)"
     url: https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_fastopen.c#L117-L326
@@ -28,28 +30,29 @@ sources:
     type: source code
 ---
 
-A reader that needs several values which belong together can take a lock, and then readers and writers wait for each other. The alternative is never to change data that a reader may be using. A writer builds a new version beside the old one and then makes it the current one in a single step. A reader picks up the current version once and uses it to the end. It sees all of a change or none of it, and while it reads, it neither waits for writers nor delays them. (Some implementations take a short lock to pick up the version.)
+A reader that needs several values which belong together can take a lock, and then readers and writers wait for each other. With **copy-on-write**, data that a reader may be using is never changed. A writer builds a new version beside the old one, usually from a copy of it, and then makes the new version the current one in a single step. A reader picks up the current version once and uses it to the end. It sees all of a change or none of it, and while it reads, it neither waits for writers nor delays them. (Some implementations take a short lock to pick up the version.)
 
 Old versions have to be freed at some point, and only after the last reader has finished with them. Implementations differ mainly in how they find that point.
 
+Operating systems use the same name for [[systems/operating-systems/memory/paging#Copy-on-write|sharing pages of memory after `fork`]]. There the copy keeps two processes apart, and it is made only when one of them first writes to a page.
+
 ## Structure
 
-Go's `image` package has a list of the file formats that it can decode. Packages such as `image/png` add themselves to the list, and every call to `image.Decode` searches it:
+Java's `CopyOnWriteArrayList` is a list whose elements are in an array that never changes. To add an element, a writer makes a longer copy. An iterator keeps the array that was current when it was created:
 
-<Excerpt file="immutable-snapshot-code/go-formats.go" name="Go 1.27.5">
+<Excerpt file="copy-on-write-code/cow-list.java" name="JDK 26">
 
-- `atomic.Value` holds one value of any type. `Load` and `Store` are atomic, and a reader that loads a value also sees everything written before it was stored.
-- `.([]format)` converts the loaded value back to a slice. With the second result ignored, an empty `atomic.Value` gives a `nil` slice.
-- `append` copies the array if it is full. Otherwise it writes behind the end of the old slice, where readers of the old slice don't look.
-- `Peek` returns the first bytes of the file without consuming them, and `magic` is the pattern that they have to match.
+- `volatile` means that a thread which reads the field `array` gets the newest reference, and sees everything that was written to that array before it was stored.
+- `Object[]` is used because Java can't create an array of the type parameter `E`.
+- `(E)` converts an element back to the list's type.
 
 </Excerpt>
 
-`sniff` loads the slice once and takes no lock. The mutex is only for writers: without it, two could start from the same old list, and one of the additions would be lost.
+Reading takes no lock. The one in `add` is only for writers: without it, two could copy the same old array, and one of the additions would be lost. An iterator doesn't show elements that were added after its creation.
 
 | Example | A version is | A reader gets it by | An old version is freed |
 | --- | --- | --- | --- |
-| Go | a slice | loading a pointer | by the garbage collector |
+| [Java](#structure) | an array | loading a pointer | by the garbage collector |
 | [Linux RCU](#a-grace-period-fast-open-keys-in-linux) | a structure | loading a pointer | when all readers of that time have finished |
 | [LevelDB](#reference-counts-leveldbs-files) | a list of files | incrementing a counter under a mutex | when its counter reaches zero |
 | [PostgreSQL](#a-snapshot-as-a-test-postgresql) | the rows that pass a test | recording which transactions are running | when it was replaced before the oldest snapshot in use |
@@ -58,7 +61,7 @@ Go's `image` package has a list of the file formats that it can decode. Packages
 
 TCP Fast Open lets a returning client send data in its first packet. The client proves that it has connected before with a cookie, which the server computes from the two addresses and a secret key. The key can be changed at any time, and the previous one kept as a second key for older cookies. The keys and their number form one version:
 
-<Excerpt file="immutable-snapshot-code/fastopen.h" name="Linux 7.4">
+<Excerpt file="copy-on-write-code/fastopen.h" name="Linux 7.4">
 
 - SipHash is a hash function with a secret key, here of 128 bits. Without the key, a client can't compute the cookie for an address.
 - `rcu` holds what is needed to free the structure later.
@@ -67,7 +70,7 @@ TCP Fast Open lets a returning client send data in its first packet. The client 
 
 The server checks a cookie against each key, between two calls that mark it as a reader:
 
-<Excerpt file="immutable-snapshot-code/fastopen-read.c" name="Linux 7.4">
+<Excerpt file="copy-on-write-code/fastopen-read.c" name="Linux 7.4">
 
 - `tcp_fastopen_get_ctx` loads the pointer with `rcu_dereference`. The socket can have keys of its own, and otherwise uses those of its network namespace.
 - `foc` is a cookie computed with one of the keys, and `orig` is the one that the client sent. The result is 0 for no match, or the number of the key.
@@ -76,7 +79,7 @@ The server checks a cookie against each key, between two calls that mark it as a
 
 RCU stands for read-copy-update. `rcu_read_lock` is not a lock in the usual sense: it excludes no writer and writes to no memory that other CPUs use. The writer fills in a new structure and swaps the pointers:
 
-<Excerpt file="immutable-snapshot-code/fastopen-write.c" name="Linux 7.4">
+<Excerpt file="copy-on-write-code/fastopen-write.c" name="Linux 7.4">
 
 - `xchg` stores a new pointer and returns the old one, in one atomic step. The structure's fields become visible before the pointer does.
 - `RCU_INITIALIZER` and `unrcu_pointer` only convert between pointer types for the kernel's static checker.
@@ -91,7 +94,7 @@ RCU stands for read-copy-update. `rcu_read_lock` is not a lock in the usual sens
 
 LevelDB stores most data in sorted files that it never modifies. A background thread merges several files into new ones. A `Version` is the list of files that make up the database at one time, and a read holds on to one while it searches the files:
 
-<Excerpt file="immutable-snapshot-code/leveldb-get.cc" name="LevelDB 1.23">
+<Excerpt file="copy-on-write-code/leveldb-get.cc" name="LevelDB 1.23">
 
 - `mem_` is the table of recent writes in memory. `imm_` is a full one that is being written to a file, or null.
 - `MutexLock` locks the mutex until the function returns.
@@ -106,7 +109,7 @@ The mutex is held only while the pointers are read and the counters changed, and
 
 A merge ends by building the next version from the current one and a list of files added and removed:
 
-<Excerpt file="immutable-snapshot-code/leveldb-version.cc" name="LevelDB 1.23">
+<Excerpt file="copy-on-write-code/leveldb-version.cc" name="LevelDB 1.23">
 
 - `Unref` is called with the mutex held, so `refs_` is an ordinary integer.
 - Deleting a `Version` also decrements a counter in each of its files.
@@ -118,9 +121,9 @@ The current version has one reference from the database itself. When another one
 
 ## A snapshot as a test: PostgreSQL
 
-An update in PostgreSQL adds a new version of the row and leaves the old one in the table. Both are marked with the ids of the transactions that created and replaced them. A snapshot holds no rows. It records which transactions had finished when it was taken:
+PostgreSQL applies the idea to single rows, and no pointer to a whole version of the data is swapped. An update adds a new version of the row and leaves the old one in the table. Both are marked with the ids of the transactions that created and replaced them. A snapshot holds no rows. It records which transactions had finished when it was taken:
 
-<Excerpt file="immutable-snapshot-code/pg-snapshot.h" name="PostgreSQL 18.7">
+<Excerpt file="copy-on-write-code/pg-snapshot.h" name="PostgreSQL 18.7">
 
 - XID and xact id are short for transaction id, a number that is assigned in increasing order.
 - `xip` lists the transactions that were in progress.
@@ -130,7 +133,7 @@ An update in PostgreSQL adds a new version of the row and leaves the old one in 
 
 This function returns true if a transaction counts as still running, whatever it has done since:
 
-<Excerpt file="immutable-snapshot-code/pg-xid-in-snapshot.c" name="PostgreSQL 18.7">
+<Excerpt file="copy-on-write-code/pg-xid-in-snapshot.c" name="PostgreSQL 18.7">
 
 - MVCC stands for multiversion concurrency control, the general name for keeping several versions of a row.
 - The ids are 32-bit numbers that wrap around. `TransactionIdPrecedes` compares them with that in mind.
@@ -147,16 +150,16 @@ A reader doesn't block writers while it uses its version, but it can prevent mem
 
 - **Garbage collection** frees a version when nothing refers to it. A reader retains only the version that it uses.
 - **A grace period** is delayed by any reader. Everything else that has been replaced meanwhile waits too, and a reader that takes [21 seconds](https://github.com/torvalds/linux/blob/v7.4/kernel/rcu/Kconfig.debug#L116-L125) causes a warning by default. In the basic form of RCU, readers must also not sleep.
-- **A [[software/design-patterns/reference-count|reference count]]** retains one version. An open LevelDB iterator keeps the files of its version on disk, and writes to the counter cost time if many CPUs share it.
+- **A [[software/design-patterns/reference-counting|reference count]]** retains one version. An open LevelDB iterator keeps the files of its version on disk, and writes to the counter cost time if many CPUs share it.
 - **The oldest snapshot** is a limit for all versions. LevelDB [keeps every entry](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L904-L963) newer than its oldest open snapshot. In PostgreSQL, one idle transaction can [[systems/databases/mvcc-snapshot-isolation#Dead versions and idle transactions|keep `VACUUM` from removing]] rows that were replaced since it began.
 
 ## Concurrent writers
 
-The pattern separates readers from writers, and not writers from each other. If the new version is computed from the old one, writers have to take turns, or publish with a compare-and-swap and start again if another writer was faster. Go's formats have a mutex, and `LogAndApply` [requires](https://github.com/google/leveldb/blob/1.23/db/version_set.h#L176-L181) that no other thread is in it. The Fast Open keys need no lock, because a new version doesn't depend on the old one: `xchg` gives each writer a different old pointer to free. In PostgreSQL, if two transactions update the same row, [[systems/databases/mvcc-snapshot-isolation#Concurrent writes to one row|the second waits until the first has ended]]. Transactions that update different rows don't wait.
+The pattern separates readers from writers, and not writers from each other. If the new version is computed from the old one, writers have to take turns, or publish with a compare-and-swap and start again if another writer was faster. The Java list has a lock for writers, and `LogAndApply` [requires](https://github.com/google/leveldb/blob/1.23/db/version_set.h#L176-L181) that no other thread is in it. The Fast Open keys need no lock, because a new version doesn't depend on the old one: `xchg` gives each writer a different old pointer to free. In PostgreSQL, if two transactions update the same row, [[systems/databases/mvcc-snapshot-isolation#Concurrent writes to one row|the second waits until the first has ended]]. Transactions that update different rows don't wait.
 
 ## Limits
 
 - **Old data.** A reader can act on a version that has been replaced. Linux may accept a cookie made with a key that was removed a moment earlier. If that is wrong, the reader has to check again under a lock.
 - **Copying.** Each change to a LevelDB version builds the complete list of files again. The form suits data that is read far more often than it is changed.
 - **Loading twice.** A function that loads the pointer a second time may get another version, and combine values that never existed together.
-- **No enforcement.** The compilers of C and Go don't prevent a write to a published version. PostgreSQL even [reuses the memory](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/time/snapmgr.c#L140-L142) of its most recent snapshot for the next one, so code that keeps a snapshot has to register it or make it the active one, and [both copy it](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/time/snapmgr.c#L842-L843).
+- **No enforcement.** The compilers of C and Java don't prevent a write to a published version. PostgreSQL even [reuses the memory](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/time/snapmgr.c#L140-L142) of its most recent snapshot for the next one, so code that keeps a snapshot has to register it or make it the active one, and [both copy it](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/time/snapmgr.c#L842-L843).
