@@ -80,23 +80,23 @@ The other notes use the terms and mechanisms that these six introduce.
 
 | Problem | Likely cause, or what to check | Note |
 | --- | --- | --- |
-| A faster link does not shorten downloads | Round trips take most of the time | [Performance](/systems/networks/0-foundation/3-performance#fewer-trips-or-shorter-ones) |
+| A faster link does not shorten downloads | Round trips take most of the time | [Performance](/systems/networks/0-foundation/3-performance#reducing-round-trips) |
 | A transfer uses only part of the link, without loss | The receive window is too small; setting a larger buffer by hand can make this worse | [Flow control](/systems/networks/4-transport/flow-control#one-window-per-round-trip) |
 | Other traffic slows down during a large transfer | A queue builds up at the bottleneck link or in the sending machine | [ACK clocking](/systems/networks/4-transport/ACK-clocking), [Transmit queues](/systems/networks/linux-stack/the-way-out) |
-| A page with many small files loads slowly | Each request waits for a round trip or a new connection | [HTTP](/systems/networks/5-application/HTTP#thirty-small-files) |
-| Pages load slowly from a distant server | Round trips are long; an edge server shortens connection setup, and more if it holds a copy | [CDNs](/systems/networks/5-application/CDNs#what-an-empty-edge-saves) |
+| A page with many small files loads slowly | Each request waits for a round trip or a new connection | [HTTP](/systems/networks/5-application/HTTP#connection-reuse-and-page-load-time) |
+| Pages load slowly from a distant server | Round trips are long; an edge server shortens connection setup, and more if it holds a copy | [CDNs](/systems/networks/5-application/CDNs#latency-with-and-without-a-cached-copy) |
 | A call over TCP breaks up, although no data is lost | Retransmission delays the audio past its playback time | [Application layer overview](/systems/networks/5-application/overview) |
 | One lost packet stalls every download on a page | HTTP/2 streams share one TCP connection | [QUIC, HTTP/2 and HTTP/3](/systems/networks/5-application/quic-http2-http3) |
 | One server core is fully loaded and the others are idle | All packets belong to one flow, or to flows that hash to the same core | [Multicore receive](/systems/networks/linux-stack/several-cores) |
 | `send` returned, but the server did not get the data | `send` returns once the data is in the local socket buffer | [Socket reference](/systems/networks/sockets#what-each-call-waits-for) |
 | The data has arrived, but the server is still blocked | In edge-triggered mode `epoll` reports new arrivals, and data left unread causes no further event | [`epoll` wakeups](/systems/networks/linux-stack/tcp-receive-and-wakeups) |
-| A request got no reply, and may have to be sent again | A retry is safe if the request is idempotent or carries an idempotency key | [HTTP](/systems/networks/5-application/HTTP#when-the-reply-is-lost) |
-| A UDP request got no reply | UDP does not retransmit; the client has to, and has to match replies to requests | [UDP](/systems/networks/4-transport/UDP#asking-until-somebody-answers) |
+| A request got no reply, and may have to be sent again | A retry is safe if the request is idempotent or carries an idempotency key | [HTTP](/systems/networks/5-application/HTTP#idempotent-methods-and-retries) |
+| A UDP request got no reply | UDP does not retransmit; the client has to, and has to match replies to requests | [UDP](/systems/networks/4-transport/UDP#retries-and-request-numbers) |
 | Two wireless stations lose frames that they send at the same time | Neither can hear the other (hidden terminals) | [Wireless](/systems/networks/2-direct-links/wireless) |
 | Small requests work and large ones hang | A link has a smaller MTU, and the ICMP message that reports it is blocked | [ICMP](/systems/networks/3-network/ICMP#path-mtu-discovery) |
-| Some clients still reach a server's old address | Resolvers cache the old DNS record until its TTL expires | [DNS](/systems/networks/5-application/DNS#how-long-an-old-address-lives) |
+| Some clients still reach a server's old address | Resolvers cache the old DNS record until its TTL expires | [DNS](/systems/networks/5-application/DNS#time-to-live-and-changing-an-address) |
 | Hosts lose their addresses one after another | The DHCP server is down and leases expire | [DHCP](/systems/networks/3-network/DHCP) |
-| Packets for the router go to another host | A wrong or forged ARP entry | [ARP](/systems/networks/3-network/ARP#nothing-checks-the-claim) |
+| Packets for the router go to another host | A wrong or forged ARP entry | [ARP](/systems/networks/3-network/ARP#arp-spoofing) |
 | A LAN is flooded after a cable was added | A loop between switches without a spanning tree | [Switched Ethernet](/systems/networks/2-direct-links/switching) |
 
 <span id="where-the-ideas-come-from"></span>

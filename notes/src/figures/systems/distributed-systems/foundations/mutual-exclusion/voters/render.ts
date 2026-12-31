@@ -20,8 +20,8 @@ export function wordsHtml(shape: number[], v: Verdict): string {
   const k = shape.length;
   const size = `<p class="vo-size"><b>${k}</b> on each list</p>`;
   if (v.apart.length) {
-    return `${size}<p class="vo-bad">A and B ask nobody in common, so both can write at once.</p>
-<p>${v.apart.length === 1 ? "B is the only machine that shares nobody with A" : `${v.apart.length} of the other 24 machines share nobody with A`}.</p>`;
+    return `${size}<p class="vo-bad">A and B ask no machine in common, so both can write at once.</p>
+<p>${v.apart.length === 1 ? "B is the only machine whose list doesn’t overlap A’s" : `${v.apart.length} of the other 24 machines have lists that don’t overlap A’s`}.</p>`;
   }
   const least = k === LEAST ? "No shorter list works." : "";
   return `${size}<p class="vo-good">Any two machines ask at least one in common.</p>

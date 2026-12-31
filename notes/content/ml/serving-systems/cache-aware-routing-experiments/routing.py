@@ -7,7 +7,7 @@ ROOM = 5000   # blocks a server can keep
 
 
 def choose(servers, prompt, now, price):
-    """The most blocks matched, after paying for the queue."""
+    """The server with the highest match minus price times queue."""
 
     def score(server):
         queue = server.seconds_queued(now) * SPEED / BLOCK

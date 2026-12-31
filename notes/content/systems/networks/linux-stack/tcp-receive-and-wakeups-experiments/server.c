@@ -58,7 +58,7 @@ void drain(struct conn *c) {
   while ((n = read(c->fd, buf, 2000)) > 0)
     take(c, n);
   if (n < 0 && errno == EAGAIN)
-    return; /* empty: epoll will tell */
+    return; /* empty: back to epoll_wait */
   close(c->fd); /* the end, or an error */
   free(c);
 }

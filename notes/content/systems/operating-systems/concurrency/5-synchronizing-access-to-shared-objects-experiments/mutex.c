@@ -13,7 +13,7 @@ static void futex_wake_one(atomic_int *w) {
 
 // 0: free
 // 1: held
-// 2: held, and somebody may be asleep
+// 2: held, and a thread may be asleep
 void lock(atomic_int *w) {
   int free = 0;
   if (atomic_compare_exchange_strong(w, &free, 1))

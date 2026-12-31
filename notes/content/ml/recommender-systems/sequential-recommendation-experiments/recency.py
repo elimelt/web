@@ -12,7 +12,7 @@ def score(history, similar, half_life=np.inf):
 
 def alike(likes, trust):
     # likes: a row per reader, a column per book, 0 or 1
-    # trust: how much each reader's word counts
+    # trust: the weight of each reader
     both = (likes.T @ sp.diags(trust) @ likes).toarray()
     np.fill_diagonal(both, 0)
     fans = np.maximum(likes.sum(0), 1)

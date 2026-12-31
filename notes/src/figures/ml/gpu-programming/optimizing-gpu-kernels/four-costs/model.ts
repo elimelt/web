@@ -46,7 +46,7 @@ export const CASES: Case[] = [
     marks: [0, 10, 20, 30],
     changes: [
       { id: "index", label: "Change the index", why: "Harris’s change removes the remainder." },
-      { id: "halve", label: "Add neighbouring words", why: "Harris’s third loop makes fewer passes, and its steps are shorter too." },
+      { id: "halve", label: "Add neighbouring words", why: "A third version of the loop by Harris makes fewer passes and has shorter steps." },
       { id: "sum32", label: "Let each thread first add 32", why: "The loop has 32 times fewer numbers left to combine." },
     ],
   },

@@ -95,7 +95,7 @@ func newQueued(workers, maxLen int, target, interval time.Duration) *queued {
 	return &queued{workers: workers, q: list.New(), maxLen: maxLen, target: target, interval: interval, lastEmpty: time.Now()}
 }
 
-// How long may a request have waited?
+// The longest wait allowed now.
 func (p *queued) longest(
 	now time.Time,
 ) time.Duration {

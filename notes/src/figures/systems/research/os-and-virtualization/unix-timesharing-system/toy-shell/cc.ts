@@ -58,7 +58,7 @@ function lex(src: string): Tok[] {
     if (src[i] !== "\\") return src.charCodeAt(i++) & 255;
     i++;
     const c = src[i++];
-    if (!(c in ESC)) throw new CError(line, `\\${c ?? ""} isn’t an escape I know`);
+    if (!(c in ESC)) throw new CError(line, `\\${c ?? ""} isn’t an escape that works here`);
     return ESC[c];
   };
   while (i < src.length) {

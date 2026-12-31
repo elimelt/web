@@ -4,14 +4,14 @@
 #include <sys/mman.h>
 
 enum { N = 1 << 20, PAGE = 4096, PER = 512 };
-// sq[i] is i * i, once touched
+// sq[i] is i * i, computed at first use
 static long *volatile sq;
 static volatile int filled;
 
 static void fill(int sig, siginfo_t *info, void *context) {
   long i = (long *)info->si_addr - sq;
   if (i < 0 || i >= N) {
-    signal(SIGSEGV, SIG_DFL); // not ours: let it kill us
+    signal(SIGSEGV, SIG_DFL); // outside sq: default action
     return;
   }
   i -= i % PER;               // first number of that page

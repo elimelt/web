@@ -87,8 +87,8 @@ export function render(pages: Pages): string {
   const basis = (value: Basis, words: string): string =>
     `<label><input type="radio" name="tt-basis-${pages}" value="${value}"${s.basis === value ? " checked" : ""} disabled> ${words}</label>`;
   return `${box(false)}${box(true)}
-<div class="tt-rail" style="--left:${wide.left};--width:${wide.width};--phone-left:${phone.left};--phone-width:${phone.width}"><input type="range" name="slots" min="${FEWEST}" max="${MOST}" value="${s.slots}" aria-label="Slots in the table" disabled></div>
-<div class="tt-foot"><div class="tt-set"><p class="tt-slots"><span data-part="words">${slotWords(s.slots)}</span> in the table</p><p class="tt-axis">Orange: model. Dots: medians of 12 timings, with thin lines from the lowest to the highest.</p>${
+<div class="tt-rail" style="--left:${wide.left};--width:${wide.width};--phone-left:${phone.left};--phone-width:${phone.width}"><input type="range" name="slots" min="${FEWEST}" max="${MOST}" value="${s.slots}" aria-label="Slots in the model" disabled></div>
+<div class="tt-foot"><div class="tt-set"><p class="tt-slots"><span data-part="words">${slotWords(s.slots)}</span> in the model</p><p class="tt-axis">Orange: model. Dots: medians of 12 timings, with thin lines from the lowest to the highest.</p>${
     pages === "4k" ? `<fieldset><legend>Length of a miss</legend>${basis("one", `one list alone, ${Math.round(miss(pages, "one"))} ns`)}${basis("few", `2 to 8 lists, ${Math.round(miss(pages, "few"))} ns`)}</fieldset>` : ""
   }</div><div data-part="readings">${readings(s)}</div></div>`;
 }

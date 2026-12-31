@@ -38,7 +38,7 @@ static void start(void) {
   while (before->next != me) before = before->next;
   before->next = run = me->next;
   dead = me;
-  swap(&me->sp, run->sp);  // nobody comes back here
+  swap(&me->sp, run->sp);  // never returns
 }
 
 enum { STACK = 64 * 1024 };

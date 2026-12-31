@@ -7,7 +7,7 @@ from itertools import combinations, permutations
 
 
 def results(threads, kept):
-    """What can come out if only the `kept` pairs stay put."""
+    """Possible results if the `kept` pairs stay in order."""
     ops = [(t, i, *op) for t, thread in enumerate(threads)
                        for i, op in enumerate(thread)]
     promised = [(p, q) for p in ops for q in ops

@@ -9,7 +9,7 @@ def fit(X, penalty=20):
     G[np.diag_indices_from(G)] += penalty
     P = np.linalg.inv(G)
     B = -P / np.diag(P)
-    # A book may not vote for itself.
+    # A book gets no weight for itself.
     np.fill_diagonal(B, 0)
     return B
 

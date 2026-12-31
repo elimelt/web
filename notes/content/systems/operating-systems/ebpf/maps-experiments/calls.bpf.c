@@ -82,7 +82,7 @@ int count_nothing(struct bpf_raw_tracepoint_args *ctx)
 
 __u64 uncounted;
 
-// Counts every call, or says that it didn't.
+// Counts every call, in `uncounted` if its key doesn't fit.
 SEC("raw_tp/sys_enter")
 int count_safe(struct bpf_raw_tracepoint_args *ctx)
 {

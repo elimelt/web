@@ -5,7 +5,7 @@ vocab = "cat dog horse cow cpu gpu ram disk".split()
 V, d, k = len(vocab), 8, 3
 
 # Sentences of five words about animals or computers.
-# One word in ten strays in from the other topic.
+# One word in ten comes from the other topic.
 topic = rng.integers(0, 2, (40000, 1))
 stray = rng.random((40000, 5)) < 0.1
 text = 4 * (topic ^ stray) + rng.integers(0, 4, (40000, 5))

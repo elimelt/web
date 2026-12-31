@@ -9,7 +9,7 @@ def misra_gries(stream, k):
         elif len(table) < k:
             table[x] = 1
         else:
-            # x goes, and one of each
+            # discard x, and one of each
             for y in list(table):
                 table[y] -= 1
                 if table[y] == 0:

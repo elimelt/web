@@ -20,5 +20,5 @@ After the overview, the notes can be read in any order.
 2. [Instruction set and JIT compiler](/systems/operating-systems/ebpf/isa-and-jit): how instructions are encoded and translated to x86, and what the kernel changes before it compiles them. Writing programs doesn't require this part.
 3. [Verifier](/systems/operating-systems/ebpf/verifier): how the kernel tracks the possible values of each register, why it rejects some safe programs, how to rewrite them, and how verifier bugs endanger the kernel.
 4. [Maps and the ring buffer](/systems/operating-systems/ebpf/maps): lost updates between CPUs, reused elements, failed updates, the choice of a map type, and wakeup flags that can leave events unread.
-5. [Hooks](/systems/operating-systems/ebpf/hooks): how a program is attached to code, what each kind of hook costs, what it can break, and whether it survives a kernel upgrade.
+5. [Hooks](/systems/operating-systems/ebpf/hooks): how a program is attached to code, what each kind of hook costs, what it can break, and whether it still works after a kernel upgrade.
 6. [BTF, CO-RE, helpers and kfuncs](/systems/operating-systems/ebpf/btf-and-core): how a compiled program finds struct fields and functions on another kernel, and which kernel changes go undetected.

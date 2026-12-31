@@ -128,7 +128,7 @@ export function render(state = "check+id+last"): string {
   const { faults, retry, on } = parse(state);
   const run = appendAll(faults, retry);
   return `<div class="rb-file" data-part="file" role="grid" aria-label="The bytes of three copies of one file. Press a byte to make that disk fail while it writes it.">${fileHtml(run, faults)}</div>
-<p class="rb-key"><i class="rb-saved"></i>reported saved <i class="rb-try"></i>left by a failed attempt <i class="rb-dot">·</i>zero byte <i class="rb-mark"></i>a disk fails here: press anywhere in a copy to add one, or on the mark to remove it</p>
+<p class="rb-key"><span><i class="rb-saved"></i>reported saved</span> <span><i class="rb-try"></i>left by a failed attempt</span> <span><i class="rb-dot">·</i>zero byte</span> <span><i class="rb-mark"></i>a disk fails here:</span> press anywhere in a copy to add one, or on the mark to remove it</p>
 <label class="rb-retry"><input type="checkbox" name="retry"${retry ? " checked" : ""} disabled><span>A writer whose append failed retries</span></label>
 <div class="rb-two"><div class="rb-program">${programHtml(on)}</div>
 <div class="rb-result"><p class="rb-title">read() returns, from each copy</p><div data-part="output" aria-live="polite">${outputHtml(run, on)}</div></div></div>`;

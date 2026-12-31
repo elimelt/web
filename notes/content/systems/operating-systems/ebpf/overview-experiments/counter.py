@@ -45,7 +45,7 @@ for name in sys.argv[1:]:
     path = f"/sys/fs/bpf/{name}\0"
     bpf(OBJ_PIN, "QI", path.encode(), fd)
 
-# Ten datagrams to a port where nobody listens.
+# Ten datagrams to a port with no listener.
 udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 for _ in range(10):
     udp.sendto(b"x", ("127.0.0.1", 9))

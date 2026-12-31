@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
   struct kvm_regs r = {.rip = 0x1000, .rflags = 2};
   ioctl(cpu, KVM_SET_REGS, &r);
 
-  // What its cpuid answers to question 0, "who made you?"
+  // Its cpuid's answer to query 0, the processor's maker.
   struct {
     struct kvm_cpuid2 list;
     struct kvm_cpuid_entry2 maker;

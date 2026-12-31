@@ -44,7 +44,7 @@ export const STEPS: Step[] = [
     id: "notice",
     kind: "closes",
     control: "The patch order reaches the portal’s developer",
-    basis: "The Senate report says that the developer was not on the mailing list. Assumed: the patch would have kept out these intruders, who entered through this flaw and might have looked for another.",
+    basis: "The Senate report says that the developer was not on the mailing list. Assumed: these intruders, who entered through this flaw, would not have found another.",
   },
   {
     name: "Persistence",

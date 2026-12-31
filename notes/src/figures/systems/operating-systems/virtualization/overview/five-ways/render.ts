@@ -43,7 +43,7 @@ export function sentence(restore: Restore, arrives: Arrival): string {
   if (arrives === null) return `No interrupt arrives. Only the trap-and-emulate hypervisor is entered${restore === "sti" ? ", twice" : ""}.${stuck ? " Its record of the flag stays off." : ""}`;
   if (arrives <= CLI) return `Interrupts are on, so all five lanes handle it at once.${stuck ? " With trap only, no later interrupt is delivered, because the record of the flag stays off." : ""}`;
   if (arrives <= RESTORE) return stuck ? "In four lanes the interrupt is handled as soon as the flag is on again. With trap only, popf is ignored, and the interrupt is never handled." : "All five lanes handle it right after sti.";
-  return stuck ? "The section is over, but with trap only the interrupt is still never handled." : "The section is over, and all five lanes handle it at once.";
+  return stuck ? "The section is over, and four lanes handle the interrupt at once. With trap only, it is never handled." : "The section is over, and all five lanes handle it at once.";
 }
 
 export const label = (i: Arrival): string => (i === null ? "No interrupt" : i === AFTER ? "The interrupt arrives after the section" : `The interrupt arrives before step ${i + 1}`);

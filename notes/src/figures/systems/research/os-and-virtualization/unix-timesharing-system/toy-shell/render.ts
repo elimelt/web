@@ -62,9 +62,12 @@ function row(p: Proc, first: boolean): string {
   return `<div class="ts-proc"><dt><i class="${first ? "ts-s" : "ts-c"} on"></i>${p.pid} ${esc(p.name)}</dt><dd><ol>${mine.slice(0, most).map(call).join("")}${more}${its.map((x) => `<li class="ts-its">${x}</li>`).join("")}</ol></dd></div>`;
 }
 
+/** What the marks and the calls belong to, for both captions. */
+export const during = (s: Session): string => (s.last === null ? "before the first command" : s.last.trim() ? `for <code>${esc(s.last)}</code>` : "for an empty line");
+
 export function calls(s: Session): string {
   const most = 8;
-  return `<p>System calls made for <code>${s.last ? esc(s.last) : "an empty line"}</code>, by process</p><dl>${s.procs.slice(0, most).map((p, i) => row(p, i === 0)).join("")}</dl>${s.procs.length > most ? `<p>and ${s.procs.length - most} more processes</p>` : ""}`;
+  return `<p>System calls made ${during(s)}, by process</p><dl>${s.procs.slice(0, most).map((p, i) => row(p, i === 0)).join("")}</dl>${s.procs.length > most ? `<p>and ${s.procs.length - most} more processes</p>` : ""}`;
 }
 
 /** The last prompt is the input's own, when the screen ends with one. */
@@ -112,7 +115,7 @@ export function render(): string {
   const { text } = screen(s);
   const rows = START.source.split("\n").length;
   return `<div class="ts-code">
-<p class="ts-key">Lines run for <code data-part="last">${esc(s.last)}</code> by <span><i class="ts-s on"></i>the shell</span> <span><i class="ts-c on"></i>the new process</span></p>
+<p class="ts-key">Lines run <span class="ts-during" data-part="last">${during(s)}</span> by <span><i class="ts-s on"></i>the shell</span> <span><i class="ts-c on"></i>the new process</span></p>
 <div class="ts-edit"><div class="ts-gutter" data-part="gutter" aria-hidden="true">${gutter(START.source, s)}</div><div class="ts-text"><pre aria-hidden="true" data-part="paint">${paint(START.source)}</pre><textarea name="source" rows="${rows}" aria-label="The shell, in C" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" readonly>${esc(START.source)}</textarea></div></div>
 <p class="ts-said"><span data-part="said" role="status"></span> <span data-part="back"></span></p>
 </div>

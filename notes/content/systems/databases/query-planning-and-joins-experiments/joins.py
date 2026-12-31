@@ -33,7 +33,7 @@ def merge_join(customers, orders):
 
 def cheapest_order(tables, rows, linked):
     # rows(s): rows that joining s makes
-    # linked(a, b): can they be joined?
+    # linked(a, b): whether a condition joins them
     # best[s]: (rows made so far, plan)
     best = {frozenset([t]): (0, t) for t in tables}
     for size in range(2, len(tables) + 1):

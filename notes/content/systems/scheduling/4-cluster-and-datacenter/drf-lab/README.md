@@ -17,7 +17,7 @@ sources:
     type: dataset
 ---
 
-These scripts produced the trace results in [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|Cluster Scheduling and Dominant Resource Fairness]]. Everything they print is simulated: the tasks' requests and the machines' sizes come from the trace, the schedulers don't.
+These scripts produced the trace results in [[systems/scheduling/4-cluster-and-datacenter/cluster-scheduling-and-dominant-resource-fairness|Cluster Scheduling and Dominant Resource Fairness]]. Everything they print is simulated. Only the tasks' requests and the machines' sizes come from the trace.
 
 They need Python 3, NumPy and pandas, and ran with Python 3.13 and NumPy 2.5.
 
@@ -37,13 +37,13 @@ python3 -I summarize.py pooled.json placement.json summary.json
 | `pooled.py` | Treats the cluster as one large machine and tasks as divisible. Takes seconds. |
 | `placement.py` | Puts whole tasks on separate machines. Takes a few minutes. |
 | `summarize.py` | Medians and ranges over windows, or over windows and seeds |
-| `fill_ref.py` | Hands out whole tasks in exact fractions, as a second opinion for tests |
+| `fill_ref.py` | Hands out whole tasks in exact fractions, as a reference for tests |
 
 The three `.json` files are in this folder. The download and the arrays in `arr` are not.
 
 ## The pooled cluster
 
-Each user of a window asks for its mean task again and again, without end. `pooled.py` divides the cluster by the largest share (DRF), by the sum of the shares, and by market prices with equal budgets (CEEI). It records how full CPUs and memory get, how many users end below an equal part, and the most that a user gains by a false claim.
+Each user of a window requests an unlimited number of tasks, all of its mean task size. `pooled.py` divides the cluster by the largest share (DRF), by the sum of the shares, and by market prices with equal budgets (CEEI). It records how full CPUs and memory get, how many users end below an equal part, and the most that a user gains by a false claim.
 
 Claims are the true CPU and memory demand, each multiplied by a factor from 0.25 to 4. They are tried for the 20 users with the most tasks in each window, and again in a cluster of only the 4 users with the most tasks.
 

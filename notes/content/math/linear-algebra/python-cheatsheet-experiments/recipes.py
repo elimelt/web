@@ -96,7 +96,7 @@ S = np.array([[.1, .2, .3],
               [.7, .8, .9]])
 np.linalg.matrix_rank(S)  # 2, so S is singular
 np.linalg.cond(S)         # above 1e16
-np.linalg.cond(A)         # 3.73, harmless
+np.linalg.cond(A)         # 3.73, small
 np.linalg.slogdet(A)      # (1.0, 2.89): det 18
 np.linalg.det(0.1 * np.eye(400))  # 0.0
 

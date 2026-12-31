@@ -44,7 +44,7 @@ function frameHtml(g: Game, n: number): string {
       return `<select data-key="w${n}${i}" aria-label="Frame ${n}, word ${i}"${how && !over ? "" : " data-shut"} disabled>${options}</select>`;
     })
     .join("");
-  const can = how === "store" ? "The guest stores here without asking Xen." : how === "ask" ? "Xen checks each change." : "Not mapped writable, so the guest can't change it.";
+  const can = how === "store" ? "The guest stores here without asking Xen." : how === "ask" ? "Xen checks each change." : "Not mapped writable, so the guest can’t change it.";
   const button =
     n === 0
       ? `<span class="fu-inuse">in use by the processor</span>`

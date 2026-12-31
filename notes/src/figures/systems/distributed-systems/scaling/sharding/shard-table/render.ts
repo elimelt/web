@@ -17,7 +17,7 @@ export function columnsHtml(taken: Set<number>, live: boolean): string {
         const share = SHARDS[s].requests / REQUESTS;
         const mine = taken.has(s);
         const label = `Shard ${s} on ${name}: ${pct(share)}% of the requests. ${mine ? `Move it back to ${SERVERS[home(s)]}` : "Move it to E"}`;
-        return `<button type="button" class="st-shard${mine ? " st-moved" : ""}" data-shard="${s}" style="height:${(share * SCALE).toFixed(3)}rem" aria-label="${label}"${live ? "" : " disabled"}>${s}</button>`;
+        return `<button type="button" class="st-shard${mine ? " st-moved" : ""}" data-shard="${s}" style="height:${(share * SCALE).toFixed(3)}rem" aria-label="${label}"${live ? "" : " disabled"}><span>${s}</span></button>`;
       })
       .join("");
     return `<div class="st-col${i === o.busiest ? " st-busiest" : ""}"><p><b>${name}</b> <span>${load.toFixed(2)}×</span></p><div class="st-stack">${items}</div></div>`;
