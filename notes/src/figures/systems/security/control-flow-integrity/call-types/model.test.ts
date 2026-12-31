@@ -24,6 +24,7 @@ test("the counts in the text", () => {
   const each = TYPES.flatMap((t) => Array<number>(t.calls).fill(t.accepted)).sort((a, b) => a - b);
   assert.equal(each[CALLS / 2], data["median functions accepted per call"]);
   assert.equal(each.filter((n) => n <= 10).length, data["calls that accept 10 or fewer"]);
+  assert.deepEqual([MARKED, POINTED], [3907, 1111]);
   assert.equal(TYPES[find("void (client *)")].accepted, 374);
   assert.equal(TYPES[find("void (void *)")].hash, "a488ebfc");
 });

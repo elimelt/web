@@ -35,12 +35,13 @@ unchecked = switches = 0
 cnames = collections.defaultdict(collections.Counter)
 for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.o"))):
     obj = os.path.basename(path)
-    glob_syms = set()
+    glob_syms, start = set(), {}
     for line in run("readelf", "-sW", path).splitlines():
         f = line.split()
         if len(f) == 8 and f[3] == "FUNC" and f[6] != "UND" and not f[7].startswith("__cfi_"):
             key = f[7] if f[4] != "LOCAL" else f"{obj}:{f[7]}"
             functions.add(key)
+            start[f[7]] = int(f[1], 16)
             if f[4] != "LOCAL":
                 glob_syms.add(f[7])
     ctypes = dict(line.rstrip("\n").split("\t") for line in open(path[:-2] + ".types"))
@@ -77,10 +78,15 @@ for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.o"))):
         m = re.match(r"Relocation section '\.rela(\S*)'", line)
         if m:
             section = m[1]
-        m = re.match(r"[0-9a-f]+\s+[0-9a-f]+\s+(R_X86_64_\w+)\s+[0-9a-f]+\s+(\S+)", line)
+        m = re.match(r"[0-9a-f]+\s+[0-9a-f]+\s+(R_X86_64_\w+)\s+[0-9a-f]+\s+(\S+)(?: ([+-]) ([0-9a-f]+))?", line)
         if m and m[1] != "R_X86_64_PLT32" and not re.match(r"\.(kcfi_traps|eh_frame|debug|llvm)", section):
-            s = m[2][6:] if m[2].startswith(".text.") else m[2]
-            taken.add(s if s in glob_syms or not m[2].startswith(".text.") else f"{obj}:{s}")
+            # A local symbol appears as its section and an offset. Count it only at the function's first instruction,
+            # since the tables of a switch point into the middle. In code the offset counts from the end of 4 bytes.
+            offset = int((m[3] or "+") + (m[4] or "0"), 16) + 4 * section.startswith(".text")
+            if not m[2].startswith(".text."):
+                taken.add(m[2])
+            elif offset == start.get(m[2][6:]):
+                taken.add(name(m[2][6:]))
 taken &= functions
 
 size = collections.Counter(hashes.values())
