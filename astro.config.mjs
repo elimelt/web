@@ -12,7 +12,7 @@ export default defineConfig({
   server: { port: 3000 },
   vite: {
     define: {
-      // Services, visitors, chat, notes search and click tracking talk to the
+      // Services, visitors, chat and click tracking talk to the
       // homelab API at api.elimelt.com. The site ships without them; build with
       // LIVE_FEATURES=true once that API is running again.
       __LIVE_FEATURES__: JSON.stringify(process.env.LIVE_FEATURES === 'true'),

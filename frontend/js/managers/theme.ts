@@ -1,43 +1,19 @@
-"use strict";
+// The button that switches theme. The layout's inline script sets the theme before first paint.
+declare global {
+  interface Window { setTheme(next?: 'light' | 'dark'): void }
+}
 
-const ThemeManager = {
-  toggle: null as HTMLElement | null,
-  icon: null as HTMLElement | null,
+const root = document.documentElement;
 
-  init() {
-    this.toggle = document.getElementById("theme-toggle");
-    this.icon = document.getElementById("theme-icon");
+document.getElementById('theme-toggle')?.addEventListener('click', () => {
+  // Every colour changes at once.
+  root.dataset.still = '';
+  window.setTheme(root.classList.contains('dark-mode') ? 'light' : 'dark');
+  requestAnimationFrame(() => requestAnimationFrame(() => delete root.dataset.still));
+});
 
-    if (!this.toggle || !this.icon) return;
+// A page from the back button, or one open in another tab, follows too.
+addEventListener('pageshow', () => window.setTheme());
+addEventListener('storage', (event) => event.key === 'theme' && window.setTheme());
 
-    // BaseLayout's inline head script sets the class before first paint.
-    if (document.documentElement.classList.contains("dark-mode")) {
-      this.icon.querySelector("use")?.setAttribute("href", "#icon-sun");
-      this.updateLogos();
-    }
-
-    this.toggle.addEventListener("click", () => {
-      const isDark = document.documentElement.classList.toggle("dark-mode");
-      localStorage.setItem("theme", isDark ? "dark" : "light");
-      this.icon
-        .querySelector("use")
-        ?.setAttribute("href", isDark ? "#icon-sun" : "#icon-moon");
-      this.updateLogos();
-    });
-  },
-
-  updateLogos() {
-    const isDark = document.documentElement.classList.contains("dark-mode");
-    const toDark = (src: string) =>
-      src.replace(/(?<!-dark)\.(png|webp|svg)$/, "-dark.$1");
-    const toLight = (src: string) =>
-      src.replace(/-dark\.(png|webp|svg)$/, ".$1");
-
-    document.querySelectorAll<HTMLImageElement>(".timeline-logo").forEach((logo) => {
-      logo.src = isDark ? toDark(logo.src) : toLight(logo.src);
-    });
-  },
-};
-
-export { ThemeManager };
-
+export {};

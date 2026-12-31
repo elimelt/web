@@ -20,7 +20,7 @@ test('frontend loads its compiled modules at the site root', async ({ page }) =>
 
   await page.goto('/');
   await expect(page.locator('#about')).toBeVisible();
-  await expect(page.locator('#about')).toContainText('Check out my GitHub to see');
+  await expect(page.locator('#about')).toContainText('Check out my GitHub to see some of the fun stuff.');
   if (liveFeatures) {
     await page.locator('#services').scrollIntoViewIfNeeded();
     await expect(page.locator('#services-stats')).toHaveText('0 containers');
@@ -30,14 +30,11 @@ test('frontend loads its compiled modules at the site root', async ({ page }) =>
   expect(failures.errors).toEqual([]);
 });
 
-test('static build never contacts the homelab API', async ({ page }) => {
+test('static build asks no other host for anything', async ({ page }) => {
   test.skip(liveFeatures, 'built with LIVE_FEATURES');
   const apiRequests: string[] = [];
   page.on('request', request => {
-    if (new URL(request.url()).hostname.endsWith('.elimelt.com')
-      && !request.url().startsWith('https://notes.elimelt.com/')) {
-      apiRequests.push(request.url());
-    }
+    if (new URL(request.url()).hostname !== '127.0.0.1') apiRequests.push(request.url());
   });
   await mockFrontendNetwork(page);
   await page.goto('/');
@@ -45,7 +42,6 @@ test('static build never contacts the homelab API', async ({ page }) => {
   await page.waitForLoadState('networkidle');
 
   await expect(page.locator('#services, #visitors, #chat')).toHaveCount(0);
-  await expect(page.locator('.nav-link[href="#services"]')).toHaveCount(0);
   expect(apiRequests).toEqual([]);
 });
 
@@ -75,19 +71,35 @@ test('theme follows the system setting until the visitor picks one', async ({ pa
   await expect(page.locator('html')).not.toHaveClass(/dark-mode/);
 });
 
-test('mobile navigation opens, follows an anchor, and closes', async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 900 });
+test('every page fits a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await mockFrontendNetwork(page);
+  for (const path of ['/', '/music/', '/404.html']) {
+    await page.goto(path);
+    const { wide, screen } = await page.evaluate(() => ({ wide: document.documentElement.scrollWidth, screen: innerWidth }));
+    expect(wide, path).toBeLessThanOrEqual(screen);
+    await expect(page.locator('h1')).toHaveCount(1);
+  }
+});
+
+test('there is a dot for each note, and each section can be opened', async ({ page }) => {
   await mockFrontendNetwork(page);
   await page.goto('/');
+  expect(await page.locator('.dots i').count()).toBeGreaterThan(300);
+  const section = page.locator('.dots dd a').first();
+  await expect(section).toHaveAttribute('href', /^https:\/\/notes\.elimelt\.com\/systems\/.+\/$/);
+  await expect(section.locator('.name')).toBeHidden();
+  await section.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(section.locator('.name')).toBeVisible();
+});
 
-  const sidebar = page.locator('#left-sidebar');
-  await expect(sidebar).not.toHaveClass(/mobile-open/);
-  await page.locator('#mobile-menu-toggle').click();
-  await expect(sidebar).toHaveClass(/mobile-open/);
-
-  await page.locator('.nav-link[href="#experience"]').click();
-  await expect(page).toHaveURL(/#experience$/);
-  await expect(sidebar).not.toHaveClass(/mobile-open/);
+test('an address with no page says so', async ({ page }) => {
+  await mockFrontendNetwork(page);
+  await page.goto('/404.html');
+  await expect(page.locator('h1')).toHaveText('Page not found');
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
 });
 
 test('visitor data renders on the globe and the log view is selectable', async ({ page }) => {
@@ -127,7 +139,7 @@ test('music controls initialize and update without network access', async ({ pag
   await page.locator('.chord-btn').first().click({ force: true });
   await expect(page.locator('#sheet-music svg')).toBeVisible();
   await expect(page.locator('#start-btn')).toHaveClass(/playing/);
-  await expect(page.locator('#start-btn')).toHaveText('■');
+  await expect(page.locator('#start-btn')).toHaveText('Stop');
 
   await page.locator('#bass-toggle').click({ force: true });
   await expect(page.locator('#bass-toggle')).toHaveClass(/active/);
@@ -137,7 +149,7 @@ test('music controls initialize and update without network access', async ({ pag
   await expect(page.locator('#transpose-select')).toHaveValue('2');
   await page.locator('#start-btn').click({ force: true });
   await expect(page.locator('#start-btn')).not.toHaveClass(/playing/);
-  await expect(page.locator('#start-btn')).toHaveText('▶');
+  await expect(page.locator('#start-btn')).toHaveText('Play');
 
   expect(failures.brokenScripts).toEqual([]);
   expect(failures.errors).toEqual([]);
