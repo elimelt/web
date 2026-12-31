@@ -21,7 +21,7 @@ The notes on [[systems/security/index|Linux security]] cover the kernel's own de
 
 1. [[systems/security/red-and-blue/authorization-and-scope|Authorization and scope of security tests]]: penetration tests, red, blue and purple teams, what an authorization letter specifies, and the relevant US and UK law.
 2. [[systems/security/red-and-blue/trust-boundaries|Trust boundaries and threat modeling]]: data-flow diagrams, STRIDE, and where a check has to run to be effective.
-3. [[systems/security/red-and-blue/stages-of-an-intrusion|Stages of an intrusion]]: the 2017 Equifax breach by date, with ATT&CK tactics and the control that applied to each stage.
+3. [[systems/security/red-and-blue/stages-of-an-intrusion|Stages of an intrusion]]: the 2017 Equifax breach by date, with ATT&CK tactics and the control that was missing at each stage.
 
 ## Initial access and prevention
 
@@ -31,7 +31,7 @@ The notes on [[systems/security/index|Linux security]] cover the kernel's own de
 7. [[systems/security/red-and-blue/phishing-and-passkeys|Phishing and passkeys]]: which authentication factors can be relayed, and why WebAuthn signatures cannot.
 8. [[systems/security/red-and-blue/broken-access-control|Broken access control]]: IDOR, CSRF and SSRF in a small service, with fixes and tests.
 9. [[systems/security/red-and-blue/supply-chain|Software supply chain security]]: what lock files, signatures, provenance and reproducible builds each detect.
-10. [[systems/security/red-and-blue/vulnerability-prioritization|Prioritizing vulnerabilities]]: CVSS, CISA's list of known exploited vulnerabilities, EPSS, and a procedure for ordering fixes.
+10. [[systems/security/red-and-blue/vulnerability-prioritization|Prioritizing vulnerabilities]]: CVSS, CISA's list of known exploited vulnerabilities, EPSS, and the deadlines of CISA's Directive 26-04 for eight well-known vulnerabilities.
 
 ## After initial access
 
