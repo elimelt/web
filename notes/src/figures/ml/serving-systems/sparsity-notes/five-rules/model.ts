@@ -1,5 +1,5 @@
 // Which scores five sparse attention methods compute, and which keys they can
-// throw away, on one recorded head. Every method may read 8 keys at a time.
+// delete, on one recorded head. Every method may read 8 keys at a time.
 
 import head from "../../../../../../content/ml/serving-systems/sparsity-notes-experiments/head.json" with { type: "json" };
 
@@ -62,18 +62,18 @@ export interface Method {
   id: string;
   name: string;
   looks: string;
-  /** Whether a skipped key may still be wanted later, so that it has to stay. */
+  /** Whether a skipped key may be read later, so that it has to stay. */
   keeps: boolean;
   reads: Reads;
 }
 
 export const METHODS: Method[] = [
-  { id: "full", name: "Every score", looks: "nothing to choose", keeps: true, reads: full() },
-  { id: "scfa", name: "SCFA", looks: "compares query and key", keeps: true, reads: scfa() },
-  { id: "sparsek", name: "SparseK", looks: "looks at the key alone", keeps: false, reads: sparsek() },
-  { id: "moa", name: "MoA, one head", looks: "looks at the position", keeps: false, reads: moa() },
-  { id: "h2o", name: "H2O", looks: "looks at earlier queries", keeps: false, reads: h2o() },
-  { id: "quest", name: "Quest", looks: "looks at this query", keeps: true, reads: quest() },
+  { id: "full", name: "Every score", looks: "no selection", keeps: true, reads: full() },
+  { id: "scfa", name: "SCFA", looks: "by query and key", keeps: true, reads: scfa() },
+  { id: "sparsek", name: "SparseK", looks: "by the key alone", keeps: false, reads: sparsek() },
+  { id: "moa", name: "MoA, one head", looks: "by position", keeps: false, reads: moa() },
+  { id: "h2o", name: "H2O", looks: "by earlier queries", keeps: false, reads: h2o() },
+  { id: "quest", name: "Quest", looks: "by the current query", keeps: true, reads: quest() },
 ];
 
 /** Keys still in memory after the last query. */

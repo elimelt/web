@@ -25,9 +25,9 @@ function triangle(m: Method): string {
   const last = m.reads[T - 1]!.length;
   return `<div><p><strong>${m.name}</strong><span>${m.looks}</span></p>
 <svg viewBox="0 0 ${T} ${T}" role="img" aria-label="${m.name}: the last query reads ${last} keys, and ${held(m)} of ${T} are still in memory">${rest}<path class="read" d="${cells(m.reads)}"/></svg>
-<p>${m.id === "scfa" ? `reads ${last}, its whole bucket; would keep` : `reads ${last}, keeps`} ${held(m)}</p></div>`;
+<p>${m.id === "scfa" ? `reads ${last}, its whole bucket; would have to keep` : `reads ${last}, keeps`} ${held(m)}</p></div>`;
 }
 
-export const render = (): string => `<p class="fr-key"><span><i class="read"></i>score computed</span><span><i class="kept"></i>skipped, key kept</span><span><i><svg viewBox="0 0 2 2" aria-hidden="true"><path class="gone" d="M0 0h2v2h-2z"/><path class="hatch" d="M0 1l1-1M0 2l2-2M1 2l1-1"/></svg></i>skipped, key thrown away</span><span>A row is a query, the newest at the bottom. A column is a key. Counts are for the last row.</span></p>
+export const render = (): string => `<p class="fr-key"><span><i class="read"></i>score computed</span><span><i class="kept"></i>skipped, key kept</span><span><i><svg viewBox="0 0 2 2" aria-hidden="true"><path class="gone" d="M0 0h2v2h-2z"/><path class="hatch" d="M0 1l1-1M0 2l2-2M1 2l1-1"/></svg></i>skipped, key deleted</span><span>A row is a query, the newest at the bottom. A column is a key. Counts are for the last row.</span></p>
 <div class="fr-all">${METHODS.map(triangle).join("")}</div>
-<p class="fr-note">SparseK's scores are from before training, and MoA's window is made up.</p>`;
+<p class="fr-note">SparseK's scores are from before training, and MoA's window length is an arbitrary choice.</p>`;

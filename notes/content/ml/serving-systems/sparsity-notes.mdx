@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: Notes on SCFA, SparseK and MoA, which skip most attention scores, with H2O and Quest beside them. One question sorts all five, and tells which of them save memory as well as time.
+description: "How SCFA, SparseK, MoA, H2O and Quest choose which attention scores to compute, whether they can delete the other keys, and their measured speed and accuracy."
 sources:
   - title: Faster Causal Attention Over Large Sequences Through Sparse Flash Attention
     url: https://arxiv.org/abs/2306.01160
@@ -36,68 +36,98 @@ sources:
     type: paper
 ---
 
-To place its ten-thousandth token, a model compares it with all 9,999 before it, and most of those comparisons come to nearly nothing.<Side>Over 95% of them are below 1% of the largest score in their row, in nearly every layer of the OPT models that [the H2O authors](https://arxiv.org/abs/2306.14048) measured.</Side> The three papers here, and two more from serving, leave most of them out, and differ in what they look at to choose.
+In nearly every layer of the OPT models that [the H2O authors](https://arxiv.org/abs/2306.14048) measured, over 95% of the attention scores were below 1% of the largest score of the same query. Sparse attention saves time by skipping most scores, and some methods save memory by deleting the skipped keys.
 
-## Five ways to skip
+SCFA, SparseK and MoA are three sparse attention methods, compared here with H2O and Quest.
 
-Skipping a comparison saves its time. It saves memory too if the [key and its value](/ml/serving-systems/memory-management) can be thrown away, and for that the rule must never ask for them again.
+<span id="five-ways-to-skip"></span>
 
-Here each method's rule runs on 24 characters of text, and may read about 8 of them at a time. Which methods can throw the rest away?
+## Which methods can delete keys
+
+The [key and value](/ml/serving-systems/memory-management) behind a skipped score can be deleted only if no later query will read them.
+
+SparseK, MoA and H2O select keys without using the current query, and never read a dropped key again. SCFA and Quest select by the current query, so the next query may read a key that this one skipped.
+
+The figure applies each rule to 24 characters of text, with about 8 keys per query. At the end, SparseK, MoA and H2O hold 8 keys, while SCFA and Quest need all 24.<Side>The scores come from one head of a [small character model](/ml/deep-learning/decoder-only-transformers).</Side>
 
 <FiveRules />
 
-SparseK, MoA and H2O settle which keys to keep before they see the current query, and a key they drop never comes back. SCFA and Quest choose by comparing with the current query, and the next one may want a key that this one skipped.<Side>One head of a [small character model](/ml/deep-learning/decoder-only-transformers): it shows what each rule reads, not how well it works. Quest can skip even the newest characters, because it goes by its pages' bounds alone.</Side>
+Deletion can lose a key that a later token needs. These methods assume the following:
 
-Dropping a key is still a bet that no later token will need it. SparseK bets that a key's worth shows as soon as it is written, MoA that a head which mostly looks nearby always will, and H2O that the keys used most so far will stay useful.
+- SparseK: a key's importance can be estimated when it is written.
+- MoA: a head that mostly attends to nearby tokens always will.
+- H2O: the keys used most so far will remain useful.
 
-## SCFA compares within a bucket
+<span id="scfa-compares-within-a-bucket"></span>
 
-[Pagliardini et al.](https://arxiv.org/abs/2306.01160) (NeurIPS 2023) speed up training, where nothing is cached. Each token's vector is [hashed](/algorithms/probabilistic/minhash-lsh) into one of a few buckets, where similar vectors, which are likely to score high together, tend to meet. A token is compared only with the earlier ones in its bucket.
+## SCFA: attention within hash buckets
 
-Making a GPU do this fast is the hard part. [FlashAttention](/ml/serving-systems/attention-kernels) works in dense tiles, and gathering tokens by bucket mixes past and future in one tile: a query from position 5 may face keys 0, 3, 4 and 7. SCFA's kernel carries the old positions along to mask the 7.
+[Pagliardini et al.](https://arxiv.org/abs/2306.01160) (NeurIPS 2023) speed up training, where nothing is cached. Each token's vector is [hashed](/algorithms/probabilistic/minhash-lsh) into one of a few buckets and compared only with earlier ones in the same bucket. Similar vectors, whose scores are likely to be high, tend to share a bucket.
 
-With 16 buckets, a training step of a 122-million-parameter model became 1.8 times faster at 8,192 tokens and 2.3 times at 16,384. Uneven buckets keep that far from 16, and so does sorting the tokens, which weighs more in a short text. Perplexity fell as fast per step as with full attention.<Side>The abstract's 2.0 and 3.3 name no method. The paper's models use normalized queries as keys, unlike the drawing.</Side>
+[FlashAttention](/ml/serving-systems/attention-kernels) computes scores in dense tiles. Once tokens are grouped by bucket, one tile can hold keys from before and after a query. SCFA's kernel keeps the original positions to mask the later keys.
 
-## SparseK scores each key once
+With 16 buckets, a training step of a 122-million-parameter model became 1.8 times faster at 8,192 tokens and 2.3 times at 16,384. The speedup stays far below 16 because the buckets are uneven and the tokens have to be sorted, which costs relatively more in a short text. Perplexity fell as fast per step as with full attention.
 
-[Lou et al.](https://arxiv.org/abs/2406.16747) (2024) give each key one score when it is written, from a small linear layer that sees no query. Later tokens read the $k$ best-scored keys and a window of the latest $w$. New keys can only push an old one down that ranking, which is why a key that has left both the window and the top $k$ can be deleted at once. With $k = w = 512$, a head computes 7.9 million scores over 8,192 tokens instead of 33.6 million, and its cache stops growing at 1,024 keys.
+<span id="sparsek-scores-each-key-once"></span>
 
-The scorer learns to guess what future queries will want while the whole model is fine-tuned on long texts. The paper's kernel overtakes FlashAttention-2 above 4,096 tokens, or above 8,192 when training.
+## SparseK: one learned score per key
 
-On LongBench, scored out of 100, TinyLlama gets 19.0 with full attention and no fine-tuning, only its positions stretched to fit. Fine-tuning takes it to 21.4 with full attention, and to 19.9 with SparseK and an eighth of the keys: less than half the gain. With as many keys as SparseK, H2O gets 17.8, and a plain window 10.5 even after fine-tuning.
+[Lou et al.](https://arxiv.org/abs/2406.16747) (2024) score each key when it is written, with a small linear layer that doesn't read the query. Later tokens read the $k$ highest-scored keys and the latest $w$.
 
-## MoA goes by position alone
+New keys can only lower an old key's rank, so a key outside both groups can be deleted at once. With $k = w = 512$, a head computes 7.9 million scores over 8,192 tokens instead of 33.6 million, and its cache stops growing at 1,024 keys.
 
-[Fu et al.](https://arxiv.org/abs/2406.14909) (2024) give each head the first 64 tokens and a window of its own, $\alpha + \beta N$ long for a prompt of $N$ tokens. While the model writes, the window keeps its size and each new key overwrites the oldest one in it, which no later token would have reached.
+The scoring layer and the rest of the model are fine-tuned together on long texts. The paper's kernel is faster than FlashAttention-2 above 4,096 tokens in inference and above 8,192 in training.
 
-Nothing is trained. A few hours of profiling estimate how much each head's distant keys matter, and a fixed budget is divided to match. The text profiled has to need its distant keys: with a quarter of the keys, retrieval was right 25% of the time after profiling on general text, and 95% after profiling on summaries of long news.
+On LongBench, scored out of 100, TinyLlama gets 19.0 with full attention and no fine-tuning, only its positions stretched to fit. Fine-tuning raises this to 21.4.
 
-Vicuna-7B with MoA was still right over 90% of the time on inputs 3.9 times as long as its average window, where the test met the model's own limit. H2O, or one window for all heads, fell below 90% before the input was 2,000 tokens longer than the cache.
+With an eighth of the keys, SparseK gets 19.9 after fine-tuning, and H2O gets 17.8 without it. A plain window of that size gets 10.5 even after fine-tuning.
 
-At half the keys, MoA writes 6.6 to 8.2 times as many tokens per second as Hugging Face's generation loop with FlashAttention-2, but reading fewer keys is only a factor of 1.5 in that. The largest, 3.0, comes from giving the cache its full size at the start instead of growing it with each token.
+<span id="moa-goes-by-position-alone"></span>
 
-## H2O looks back, Quest looks at the query in hand
+## MoA: a window length for each head
 
-[H2O](https://arxiv.org/abs/2306.14048) (Zhang et al., NeurIPS 2023) judges keys by the queries so far. It keeps the latest tokens and as many of the keys with the most attention up to now, and deletes the rest. On four multiple-choice tasks with five examples, OPT-30B with a fifth of the cache came within 1.2 points of full attention. With fewer examples, some tasks needed 30 to 40%.
+[Fu et al.](https://arxiv.org/abs/2406.14909) (2024) select keys by position. Each head reads the first 64 tokens and a window of its own length, $\alpha + \beta N$ for a prompt of $N$ tokens. During generation the window keeps its size, and each new key overwrites the oldest one in it.
 
-H2O's bet fails on a fact that nobody asks about until the end. The authors of [Quest](https://arxiv.org/abs/2406.10774) (Tang et al., ICML 2024) hid a number in 10,000 tokens and let each method read 256 keys. H2O found it 1% of the time, Quest 99%. In MoA's paper, on another model and test, H2O with half of 16,000 keys found 88% of the facts and full attention 97%.
+A few hours of profiling replace training. They estimate how much each head's distant keys matter, and a fixed budget of keys is divided accordingly.
 
-Quest never deletes. It cuts the cache into pages of 16 keys and stores, for each coordinate, the smallest value $m_i$ and the largest $M_i$ in the page. No key in the page can score higher with a query $q$ than
+Distant keys have to matter in the profiling text. With a quarter of the keys, retrieval accuracy was 25% after profiling on general text and 95% after profiling on summaries of long news.
+
+With MoA, retrieval by Vicuna-7B stayed over 90% accurate up to the model's own length limit, 3.9 times the average window. With H2O, or one window for all heads, it fell below 90% within 2,000 tokens beyond the cache size.
+
+At half the keys, MoA generates tokens 6.6 to 8.2 times as fast as Hugging Face's generation loop with FlashAttention-2. Reading fewer keys gives a factor of only 1.5. The largest, 3.0, comes from allocating the whole cache at the start instead of growing it with each token.
+
+<span id="h2o-looks-back-quest-looks-at-the-query-in-hand"></span>
+
+## H2O: attention from earlier queries
+
+[H2O](https://arxiv.org/abs/2306.14048) (Zhang et al., NeurIPS 2023) keeps the latest tokens and the keys that have received the most attention so far. On four multiple-choice tasks with five examples, OPT-30B with a fifth of the cache came within 1.2 points of full attention. With fewer examples, some tasks needed 30 to 40%.
+
+H2O can delete a fact that is first queried at the end of a text. The [Quest](https://arxiv.org/abs/2406.10774) authors hid a number in 10,000 tokens and let each method read 256 keys. H2O found it 1% of the time and Quest 99%. In MoA's paper, on another model and test, H2O with half of 16,000 keys found 88% of the facts, and full attention found 97%.
+
+## Quest: page bounds for the current query
+
+Quest (Tang et al., ICML 2024) divides the cache into pages of 16 keys and deletes none. For each coordinate $i$ of the key vectors it stores the smallest value $m_i$ and the largest $M_i$ in the page. No key in the page can score higher with a query $q$ than
 
 $$
 \sum_i \max(q_i\, m_i,\ q_i\, M_i).
 $$
 
-Only the pages with the highest bounds are read. At 32,000 tokens and 2,048 keys, a 7-billion-parameter model answered 2.2 times faster, with a cache a sixteenth larger for the bounds.<Side>With 4-bit weights. With 16 bits, 1.7 times. The first two layers always read everything.</Side> [InfLLM](/ml/serving-systems/inf-llm) keeps every key too, but off the GPU.
+Only the pages with the highest bounds are read. At 32,000 tokens and 2,048 keys, a 7-billion-parameter model with 4-bit weights answered 2.2 times faster.<Side>With 16-bit weights it was 1.7 times faster. The first two layers always read every key.</Side>
 
-## Side by side
+The bounds make the cache a sixteenth larger. [InfLLM](/ml/serving-systems/inf-llm) also keeps every key, but off the GPU.
 
-| | The choice looks at | A skipped key | Training | Largest model tested |
+<span id="side-by-side"></span>
+
+## Comparison
+
+| | Selects by | A skipped key | Training | Largest model tested |
 | --- | --- | --- | --- | --- |
 | SCFA | query and key | would have to stay | from scratch | 122M |
-| SparseK | the key | goes | fine-tuning | 1.1B |
-| MoA | the position | goes | none | 70B |
-| H2O | earlier queries | goes | none | 66B |
+| SparseK | the key | is deleted | fine-tuning | 1.1B |
+| MoA | the position | is deleted | none | 70B |
+| H2O | earlier queries | is deleted | none | 66B |
 | Quest | the current query | stays | none | 7B |
 
-None of the papers compares all five on one model, and the two that need training were tried only on small ones. [DeepSeek-V3.2](https://arxiv.org/abs/2512.02556) has since trained a large model, for 944 billion tokens, to pick 2,048 keys for each query, and its authors saw no substantial loss against full attention. It picks by the current query, which saves time, but every key has to stay for the next one.
+None of the papers compares all five on one model.
+
+[DeepSeek-V3.2](https://arxiv.org/abs/2512.02556), a large model, was trained for 944 billion tokens to select 2,048 keys by the current query. Its authors saw no substantial loss against full attention. The method saves no memory.

@@ -34,7 +34,7 @@ export const dials = (s: State): string =>
   SHOWN.map((j) => `<div class="rh-dial">${dial(j, s)}<span><i>j</i> = ${j}<br><b>${degrees(apart(j, s))}°</b> apart<br>a turn in<br>${turnsIn(j)} tokens</span></div>`).join("");
 
 export const readout = (s: State): string =>
-  `Distance <b>${s.query - s.key}</b>, score <b>${match(s.query - s.key).toFixed(2)}</b> <span class="rh-of">where 1 is all ${HALF} pairs of hands in line</span>`;
+  `Distance <b>${s.query - s.key}</b>, score <b>${match(s.query - s.key).toFixed(2)}</b> <span class="rh-of">where 1 means all ${HALF} pairs are aligned</span>`;
 
 export const at = (p: number): string => `${((p / LAST) * 100).toFixed(3)}%`;
 

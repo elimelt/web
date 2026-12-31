@@ -97,23 +97,22 @@ def printed():
     cpu = {c["rows"]: c for c in r["cpu"]}
     gpu = {g["tokens"]: g for g in r["gpu"]}
     card = steps[2048, "nic", 280]
-    note = [f"in {ms(cpu[1]['hand'])}", f"in {ms(cpu[16]['hand'])}", f"up to {r['ridge_rows']['xeon']:.0f} rows",
+    note = [f"CPU {ms(cpu[1]['hand'])}", f"16 rows takes {ms(cpu[16]['hand'])}", f"up to {r['ridge_rows']['xeon']:.0f} rows",
             f"at least {ms(cpu[1024]['floor'])}",
             f"{cpu[2]['numpy']:.0f}, {cpu[4]['numpy']:.0f} and {ms(cpu[8]['numpy'])}",
-            f"from {cpu[16]['hand']:.0f} to {ms(cpu[32]['hand'])}",
+            f"hand-written code takes {ms(cpu[32]['hand'])}",
             f"at least {gpu[1]['us']:.1f} µs", f"256 tokens</Try> {gpu[256]['us']:.1f}",
-            f"at {r['ridge_rows']['h100']:.0f} tokens", f"need {gpu[1024]['us']:.0f} µs",
+            f"Beyond {r['ridge_rows']['h100']:.0f} tokens", f"to {gpu[1024]['us']:.0f} µs",
             f"at least {ms(card['network'])}", f"Up to {r['break_even']['280']:.0f} tokens",
             f"products take {ms(b['compute'])}, reading the keys and values {b['memory'] - 8.75:.0f}, and the exchanges {b['network']:.0f}",
-            f"about {round(b['in_turn'], -1):.0f} ms where the floor is {b['max']:.0f}, or {b['max'] / b['in_turn']:.0%} of the ceiling",
-            f"comes to {256 / a['in_turn'] / (2048 / b['max']):.0%}",
+            f"reach {b['max'] / b['in_turn']:.0%} of the ceiling with 2,048 tokens and {256 / a['in_turn'] / (2048 / b['max']):.0%} with 256",
             f"the other would take {sum(1e3 * w / p for w, p in zip(F.product(16, 16384, 4), F.XEON)):.0f}",
             f"{a['compute']:.0f} + {a['memory'] - 8.75:.0f} + {a['network']:.0f} = {ms(a['in_turn'])}"]
     sweep = {s["intensity"]: s for s in r["sweep"]}
-    note += [f"{sweep[128.0]['share']:.0%} of its", f"{sweep[8.0]['share']:.0%} near balance",
-             f"it got {sweep[1.0]['share']:.0%}", f"have given {sweep[1.0]['share_in_turn']:.0%}",
+    note += [f"near balance, the loop ran at {sweep[8.0]['share']:.0%} of its",
+             f"it reached {sweep[1.0]['share']:.0%}", f"have given {sweep[1.0]['share_in_turn']:.0%}",
              f"at {r['ridge']['xeon_stream']:.0f} FLOP per byte", f"figure's {int(r['ridge']['xeon_read'])} comes",
-             f"so {r['ridge']['h100'] / r['ridge']['xeon_read']:.0f} times more arithmetic"]
+             f"it can do {r['ridge']['h100'] / r['ridge']['xeon_read']:.0f} times as many operations"]
     seen = json.loads((HERE / "results/stacks.json").read_text())["seen"]
     for rows in ("2", "16", "1024"):
         c, k = (next(v for f, v in seen[rows].items() if part in f) for part in ("itcopy", "sgemm_kernel"))

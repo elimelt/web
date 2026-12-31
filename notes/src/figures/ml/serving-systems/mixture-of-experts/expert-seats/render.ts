@@ -55,7 +55,7 @@ export function render(): string {
   const radio = (name: string, id: string, label: string, on: boolean) => `<label><input type="radio" name="es-${name}" value="${id}"${on ? " checked" : ""} disabled><span>${label}</span></label>`;
   return `<fieldset class="es-set"><legend>Text</legend>${BATCHES.map((b) => radio("batch", b.id, b.label, b.id === batch)).join("")}</fieldset>
 <fieldset class="es-set"><legend>On each GPU</legend>${SIZES.map((s) => radio("size", s.id, s.label, s.id === size)).join("")}</fieldset>
-<p class="es-key"><span><i class="es-block">44</i>expert number 44, as tall as its time</span><span><i class="es-idle"></i>waiting</span></p>
+<p class="es-key"><span><i class="es-block">44</i>expert 44, height is its time</span><span><i class="es-idle"></i>waiting</span></p>
 <div class="es-floor" data-part="floor" style="height:${floor(most)}">${columns}<div class="es-mean" data-part="mean" style="bottom:${px(mean)}"><span>mean</span></div></div>
 <div class="es-names" aria-hidden="true">${names}</div>
 <p class="es-hint" data-part="hint" aria-live="polite"></p>

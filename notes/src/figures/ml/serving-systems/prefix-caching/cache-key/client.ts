@@ -21,7 +21,7 @@ define("cache-key", (root) => {
       root.classList.remove("ck-stale");
     } catch (e) {
       if (!(e instanceof KeyError)) throw e;
-      part(root, "verdict").textContent = `Not a name yet: ${e.message}. This page reads slices, indexes, tuples, +, len, hash, sorted, min and max.`;
+      part(root, "verdict").textContent = `Not a valid name: ${e.message}. Allowed here: slices, indexes, tuples, +, len, hash, sorted, min and max.`;
       root.classList.add("ck-stale");
     }
   });

@@ -1,4 +1,4 @@
-// Markup of the batching puzzle: one lane a clip, to the scale of the window.
+// Markup of the batches: one lane a clip, to the scale of the window.
 
 import { count } from "#lib/format.ts";
 import { CLIPS, WINDOW, arrival, computed, kept, longest, sorted, sound } from "./model.ts";
@@ -26,7 +26,7 @@ export function batchesHtml(batches: number[][], held: number | null = null): st
 
 export function scoreHtml(batches: number[][]): string {
   const n = computed(batches);
-  const best = n === computed(sorted()) ? ` <span class="pb-best">No other batches need fewer.</span>` : "";
+  const best = n === computed(sorted()) ? ` <span class="pb-best">No other batches of four need fewer.</span>` : "";
   return `<b>${count(n)}</b> positions computed. Uncut, the twelve windows are ${count(CLIPS.length * WINDOW)}.${best}`;
 }
 

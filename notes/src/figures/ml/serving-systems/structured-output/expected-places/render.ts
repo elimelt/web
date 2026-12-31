@@ -10,7 +10,7 @@ const TALL = Math.max(...B.map((b) => b.reduce((s, x) => s + x, 0)));
 const ORDER: [number[], string][] = [[[EXACT], "ep-exact"], [[FILTER], "ep-filter"], [[BOTH, NEITHER], "ep-same"]];
 /** A line to read the height of the columns by. */
 const MARK = 40;
-export const START = 40;
+export const START = 30;
 
 const pc = (x: number): string => `${Math.round(x * 100)}`;
 export const probability = (p: number): string => (p >= 0.095 ? `${Math.round(p * 100)}%` : `${Number((p * 100).toPrecision(p >= 0.0095 ? 2 : 1))}%`);
@@ -42,10 +42,10 @@ export function sidesHtml(cut: number): string {
 
 export function render(): string {
   const ticks = [-5, -4, -3, -2, -1, 0].map((e) => `<span style="left:${((e + 5) / 5) * 100}%">${["0.001%", "0.01%", "0.1%", "1%", "10%", "100%"][e + 5]}</span>`).join("");
-  return `<p class="ep-key"><span>The author’s word is the likeliest under</span> <span><i class="ep-exact"></i>exact conditioning only</span> <span><i class="ep-filter"></i>the filter only</span> <span><i class="ep-same"></i>both or neither</span></p>
+  return `<p class="ep-key"><span>The author’s word is the most likely under</span> <span><i class="ep-exact"></i>exact conditioning only</span> <span><i class="ep-filter"></i>the filter only</span> <span><i class="ep-same"></i>both or neither</span></p>
 <div class="ep-plot">${barsSvg()}<span class="ep-mark" style="bottom:${((MARK / TALL) * 100).toFixed(2)}%">${MARK} places</span><span class="ep-cut" data-part="line" style="left:${(START / BINS) * 100}%"></span></div>
-<input type="range" name="cut" min="0" max="${BINS}" value="${START}" aria-label="Where to split the places" disabled>
+<input type="range" name="cut" min="0" max="${BINS}" value="${START}" aria-label="Where to divide the places" disabled>
 <p class="ep-axis">${ticks}</p>
-<p class="ep-name">probability the model gave, unasked, to the eighteen names together</p>
+<p class="ep-name">P(L), the probability of the eighteen names together without a filter</p>
 <div class="ep-sides" data-part="sides">${sidesHtml(START)}</div>`;
 }

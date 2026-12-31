@@ -28,7 +28,7 @@ test("a state the text can name", () => {
   assert.deepEqual(parse("ranks 0"), { kind: "ranks", step: 0 });
   assert.throws(() => parse("ranks 7"));
   assert.equal(gain("lapses", 0).length, SIZES.length);
-  assert.match(render(), /always right|wrong for/);
+  assert.match(render(), /always correct|wrong for/);
 });
 
 test("a mark that lapses never costs a point when one request in five is marked wrong", () => {

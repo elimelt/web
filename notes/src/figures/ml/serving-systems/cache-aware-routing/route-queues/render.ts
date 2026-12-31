@@ -40,6 +40,6 @@ function panel(name: string, rule: "home" | "queue"): string {
 }
 
 export function render(): string {
-  return `<div class="rq-panels">${panel("A home for each conversation", "home")}${panel("Always the shortest queue", "queue")}</div>
+  return `<div class="rq-panels">${panel("Hash of the first 2 blocks", "home")}${panel("Shortest queue", "queue")}</div>
 <p class="rq-foot">Seconds of reading queued at each of the eight servers through the hour, all to one scale. Simulated.</p>`;
 }

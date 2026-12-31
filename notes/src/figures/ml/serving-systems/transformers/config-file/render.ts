@@ -127,7 +127,7 @@ export function render(): string {
   return [
     `<div class="cf-file"><div class="cf-code"><div>{</div>${lines}<div>}</div></div>`,
     `<p class="cf-traffic"><span>Running now: ${n("conversations")} ${steps("conversations")}</span><span>conversations of ${n("tokens")} ${steps("tokens")} tokens</span></p>`,
-    `<p class="cf-foot"><span data-part="problem" role="status"></span><button type="button" name="reset" hidden>Put the file back</button></p>`,
+    `<p class="cf-foot"><span data-part="problem" role="status"></span><button type="button" name="reset" hidden>Reset</button></p>`,
     `<p class="cf-now" data-part="now" aria-hidden="true">${now(c, TRAFFIC)}</p></div>`,
     `<div class="cf-memory"><div data-part="memory">${memory(c, TRAFFIC)}</div><p class="cf-scale"><i></i>a square is a quarter of a gigabyte, a full row 5 GB</p></div>`,
   ].join("");

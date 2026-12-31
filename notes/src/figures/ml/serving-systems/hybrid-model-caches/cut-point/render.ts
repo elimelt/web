@@ -11,9 +11,9 @@ const span = (cls: string, from: number, to: number): string => (to > from ? `<i
 const state = (cls: string, at: number): string => `<i class="hc-state hc-${cls}" style="left:${pc(at)}"></i>`;
 
 function start(at: number): string {
-  if (!at) return `<span class="hc-start hc-none"><b>no place to start</b></span>`;
+  if (!at) return `<span class="hc-start hc-none"><b>no resume point</b></span>`;
   const side = at > FULL / 2 ? "left" : "right";
-  return `<span class="hc-start hc-${side}" style="left:${pc(at)}"><b>can start here</b></span>`;
+  return `<span class="hc-start hc-${side}" style="left:${pc(at)}"><b>can resume here</b></span>`;
 }
 
 const row = (label: string, note: string, strip: string, start = "", cls = ""): string =>
@@ -53,17 +53,17 @@ const prompt = (label: string, v: Visit): string =>
 export function verdict(s: Scene): string {
   const { at } = s;
   if (at === 0) return "The next prompts share nothing with the stored one, so there is nothing to reuse.";
-  if (at === STORED) return `The second prompt goes on from the exact end of the first, where all three layers can start. It reuses all ${tokens(at)} tokens.`;
-  return `The second prompt shares ${tokens(at)} tokens and reuses none. The third shares the same ${tokens(at)} and reuses them all, from what the second left at the branch.`;
+  if (at === STORED) return `The second prompt continues from the end of the first, where all three layers can resume. It reuses all ${tokens(at)} tokens.`;
+  return `The second prompt shares ${tokens(at)} tokens and reuses none. The third shares the same ${tokens(at)} and reuses them all, from what the second saved at the branch.`;
 }
 
 const ticks = [0, 8, 16, STORED].map((at) => `<span style="left:${pc(at)}">${tokens(at)}${at === STORED ? " tokens" : ""}</span>`).join("");
 
 /** From top to bottom in the order it happens. */
 export function rows(s: Scene): string {
-  return `${head("What the first prompt left in memory")}${first(s)}
+  return `${head("Kept from the first prompt")}${first(s)}
 ${prompt("Second prompt", s.second)}
-${head("What the second prompt added at the branch")}${added(s)}
+${head("Added by the second prompt at the branch")}${added(s)}
 ${prompt("Third prompt", s.third)}
 <div class="hc-row hc-scale" aria-hidden="true"><span></span><div>${ticks}</div></div>`;
 }
@@ -75,7 +75,7 @@ export function render(): string {
   const s = scene(START);
   return `<label class="hc-slider"><span class="hc-label">The next two share <small data-part="shared">${shared(START)}</small></span><span class="hc-track"><input type="range" name="cut" min="0" max="${STORED}" step="1" value="${START}" aria-label="Where the next two prompts branch off from the first" aria-valuetext="${spoken(START)}" disabled></span></label>
 <div class="hc-rows" data-part="rows" style="--cut:${share(START)}">${rows(s)}</div>
-<p class="hc-key"><span><i class="hc-held"></i> from the first prompt</span> <span><i class="hc-later"></i> from the second</span> <span><i class="hc-needed"></i> needed to start at the branch</span> <span><i class="hc-reused"></i> reused</span> <span><i class="hc-computed"></i> computed</span></p>
+<p class="hc-key"><span><i class="hc-held"></i> from the first prompt</span> <span><i class="hc-later"></i> from the second</span> <span><i class="hc-needed"></i> needed to resume at the branch</span> <span><i class="hc-reused"></i> reused</span> <span><i class="hc-computed"></i> computed</span></p>
 <p class="hc-verdict" data-part="verdict" aria-live="polite">${verdict(s)}</p>`;
 }
 

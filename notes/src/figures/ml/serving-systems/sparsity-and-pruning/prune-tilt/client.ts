@@ -25,7 +25,7 @@ define("prune-tilt", (root) => {
       spot.setAttribute("cy", String(y));
     }
     part<HTMLOutputElement>(root, "off").value = percent(c.off);
-    tilt.setAttribute("aria-valuetext", `${degrees} degrees, off by ${percent(c.off)}`);
+    tilt.setAttribute("aria-valuetext", `${degrees} degrees, error ${percent(c.off)}`);
   });
 
   let started = false;
