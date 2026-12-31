@@ -49,6 +49,6 @@ Design patterns, with implementations quoted from fixed releases of kernels, dat
 
 ## Lifetime
 
-- [[software/design-patterns/raii|RAII]]: an object that releases its resource at every exit from a scope. LevelDB, the Linux cleanup macros, Rust's `MutexGuard`, Go's `defer`, PostgreSQL's resource owners.
+- [[software/design-patterns/raii|RAII]]: an object that releases its resource at every exit from a scope. LevelDB, the Linux cleanup macros, Rust's `MutexGuard`, and for comparison Go's `defer` and PostgreSQL's resource owners.
 - [[software/design-patterns/reference-counting|Reference counting]]: the last user frees the object. Linux `kref` and `percpu_ref`, Rust's `Arc`, PostgreSQL's buffer pins.
 - [[software/design-patterns/copy-on-write|Copy-on-write]]: readers use a fixed version while writers create new ones. Java's `CopyOnWriteArrayList`, RCU in Linux, LevelDB, PostgreSQL.

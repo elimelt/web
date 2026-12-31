@@ -80,7 +80,7 @@ Implementations of the pattern differ in the form of the interface, in when the 
 | --- | --- | --- | --- |
 | [Linux TCP](#data-reserved-in-the-callers-object-linux-tcp) | a struct of function pointers | for each connection, also while it is open | in space reserved in the connection |
 | [Go's scanner](#a-single-function-gos-scanner) | one function type | for each scanner, before the first token | in variables that the function captures |
-| [PostgreSQL sorts](#functions-replaced-during-a-sort-postgresql) | a struct of function pointers | by data type, revised during the sort | behind a pointer in the struct |
+| [PostgreSQL sorts](#functions-replaced-during-a-sort-postgresql) | a struct of function pointers | for each sort, among those of the data type, and revised during the sort | behind a pointer in the struct |
 | [LevelDB comparators](#an-abstract-class-leveldb-comparators) | an abstract class | once for a database | in the object |
 
 ## Data reserved in the caller's object: Linux TCP
@@ -128,9 +128,9 @@ The scanner manages the buffer, the reading and the errors, whatever the tokens 
 <Excerpt file="strategy-code/scan.go" name="Go 1.27.5">
 
 - `s.start` and `s.end` are the limits of the unused data in the buffer `s.buf`.
-- `s.err` is the first error from reading, which includes the end of the input.
+- `s.err` is the first error, from reading or from the split function. The end of the input is stored there too.
 - `s.advance` moves `s.start`, and stops the scan if the count is negative or too large.
-- `s.empties` counts empty tokens that don't advance the scan at the end of the input. More than 100 in a row cause a panic.
+- `s.empties` counts tokens that were returned at the end of the input without advancing. More than 100 in a row cause a panic.
 
 </Excerpt>
 
@@ -176,7 +176,7 @@ The two comparison functions read different data. The caller therefore also [res
 
 ## An abstract class: LevelDB comparators
 
-LevelDB keeps its entries sorted by key, in an order that the user of the library can define. In C++, the interface is an abstract class. The compiler builds the table of functions for each subclass, and each object points to the table of its class:
+LevelDB keeps its entries sorted by key, in an order that the user of the library can define. In C++, the interface is an abstract class. The compiler builds a table of the virtual functions of each subclass, and each object points to the table of its class:
 
 <Excerpt file="strategy-code/leveldb-comparator.h" name="LevelDB 1.23">
 
@@ -212,14 +212,14 @@ Only the name is checked. If the order changes and the name doesn't, LevelDB can
 
 - **A default value.** `sndbuf_expand` returns a factor for the size of the send buffer. Without it, TCP [uses 2](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_input.c#L657).
 - **A shared function.** CUBIC uses Reno's `undo_cwnd`.
-- **A check in advance.** Linux [rejects an algorithm](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_cong.c#L75-L85) without the required functions when it is registered, so the calls need no test.
+- **A check in advance.** Linux [rejects an algorithm](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_cong.c#L78-L88) without the required functions when it is registered, so the calls need no test.
 
 ## The cost of an indirect call
 
 The compiler normally can't inline a function that it finds through a pointer, and the processor has to predict where the call goes. A kernel that uses [[systems/security/speculative-execution#Retpolines|retpolines]] deliberately prevents that prediction, which makes each such call slower. The cost can be avoided in several ways:
 
 - **Compare with the likely functions.** Linux hands a received packet to its protocol with [`INDIRECT_CALL_2`](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/ip_input.c#L207-L208). In kernels built with retpolines, this macro compares the pointer with the functions for TCP and UDP and calls a match directly.
-- **Patch the code.** If the whole machine uses one strategy, Linux on x86 can write the chosen function's address into the call instructions, which it calls a static call. The code for performance counters [does this at boot](https://github.com/torvalds/linux/blob/v7.4/arch/x86/events/core.c#L2526-L2554) with the functions for the processor's model.
+- **Patch the code.** If the whole machine uses one set of functions, Linux on x86 can write the chosen function's address into the call instructions, which it calls a static call. The code for performance counters [does this at boot](https://github.com/torvalds/linux/blob/v7.4/arch/x86/events/core.c#L2526-L2554) with the functions for the processor's model.
 - **Choose once for many calls.** PostgreSQL has [[software/design-patterns/template-method|copies of its sort]] with a comparison of integers compiled in. It looks at the pointer once for each batch of rows that it sorts in memory:
 
 <Excerpt file="strategy-code/pg-specialize.c" name="PostgreSQL 18.7">
@@ -233,13 +233,13 @@ A choice that is fixed when the program is compiled has no indirect call at all.
 
 ## The same struct without a choice
 
-Linux and SQLite use structs of function pointers for many other interfaces. In Linux, their names usually end in `_ops` or `_operations`. An open file points to a [`struct file_operations`](https://github.com/torvalds/linux/blob/v7.4/include/linux/fs.h#L1925-L1932) in Linux and to an [`sqlite3_io_methods`](https://github.com/sqlite/sqlite/blob/version-3.55.0/src/sqlite.h.in#L748-L750) in SQLite. The code has the structure of a Strategy, but here the functions follow from what the object is. A pipe can't be read with the functions of ext4, so there is nothing to choose. This is ordinary polymorphism. Reno and CUBIC would both work for the same connection.
+Linux uses structs of function pointers for many other interfaces, usually with a name that ends in `_ops` or `_operations`. An open file, for example, points to a [`struct file_operations`](https://github.com/torvalds/linux/blob/v7.4/include/linux/fs.h#L1925-L1932). The code has the structure of a Strategy, but here the functions follow from what the object is. A pipe can't be read with the functions of ext4, so there is nothing to choose. This is ordinary polymorphism. Reno and CUBIC would both work for the same connection.
 
 In a [[software/design-patterns/state-machine|state machine]], too, the functions that an object uses can be replaced. There the object's own state determines them, and each state often sets the next one. A strategy is chosen for the object from outside and doesn't normally know the others.
 
 ## Limits
 
 - **Questions about the implementation.** Callers begin to ask which strategy an object has. TCP tests for `cong_control` in [several other places](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_output.c#L2243-L2245). Such code has to be revisited for each new implementation.
-- **An interface for the most demanding strategy.** The algorithm BBR needs to know how fast packets are being delivered. TCP [prepares this measurement](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_input.c#L4478-L4479) for every algorithm, and Reno has no use for it.
+- **An interface for the most demanding strategy.** The algorithm BBR (bottleneck bandwidth and round-trip time) needs to know how fast packets are being delivered. TCP [prepares this measurement](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_input.c#L4478-L4479) for every algorithm, and Reno has no use for the rate.
 - **Lifetime.** A strategy in a loadable module must outlive every object that points to it. If a congestion control algorithm is in a module, each connection that uses it counts as a user, and a module with users isn't unloaded unless that is forced.
 - **Search.** The call site doesn't name the function that runs. It has to be found through the assignments to that field.
