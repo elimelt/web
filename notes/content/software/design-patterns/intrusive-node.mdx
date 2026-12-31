@@ -1,0 +1,175 @@
+---
+title: Intrusive Node
+category: Software Engineering
+tags:
+  - system-design
+  - data-structures
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Storing a container's links inside its elements, so that insertion needs no allocation. Examples: Linux list_head, hlist and red-black trees, epoll's items, the waiters of Rust's RwLock, and Go's container/list for contrast."
+sources:
+  - title: "Linux v7.4: linked lists (include/linux/list.h)"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/list.h
+    type: source code
+  - title: "Linux v7.4: container_of (include/linux/container_of.h)"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/container_of.h
+    type: source code
+  - title: "Linux v7.4: epoll (fs/eventpoll.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c
+    type: source code
+  - title: "Rust 1.99.1: queue-based RwLock (library/std/src/sys/sync/rwlock/queue.rs)"
+    url: https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sys/sync/rwlock/queue.rs
+    type: source code
+  - title: "Rust 1.99.1: Pin and intrusive lists (library/core/src/pin.rs)"
+    url: https://github.com/rust-lang/rust/blob/1.99.1/library/core/src/pin.rs#L472-L540
+    type: documentation
+  - title: "Go 1.27.5: container/list (src/container/list/list.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/container/list/list.go
+    type: source code
+---
+
+A linked list or a tree usually allocates a node for each element, which contains the element or points to it. An intrusive container has no nodes of its own. The links are a field of the element, and the container connects those fields.
+
+Inserting then allocates nothing and can't fail for lack of memory. An element with two link fields can be in two containers, and can be removed from either without a search if the links lead in both directions. In exchange, the element's type limits which containers it can be in, and it has to leave them before its memory is freed.
+
+## Structure
+
+The link of a Linux list is a structure of two pointers, which other structures include as a field. The list's head has the same type:
+
+<Excerpt file="intrusive-node-code/types.h" name="Linux 7.4" />
+
+The list is circular and an empty head points to itself, so insertion and removal have no special case for the ends:
+
+<Excerpt file="intrusive-node-code/list.h" name="Linux 7.4">
+
+- `WRITE_ONCE` makes the compiler store the pointer with one instruction, because other CPUs may be reading it without a lock.
+- `list_add` and `list_add_tail` call `__list_add` with the head as one of the two neighbours.
+
+</Excerpt>
+
+These functions handle only `list_head`s. `container_of` leads from the link back to the element, for example in a [[software/design-patterns/iterator#Loop macros: Linux lists|loop over the list]]:
+
+<Excerpt file="intrusive-node-code/container_of.h" name="Linux 7.4">
+
+- `offsetof(type, member)` is the distance in bytes from the start of the structure to the field, a constant.
+- `static_assert` and `__same_type` stop the build if `ptr` points to a type other than the field's. A `void *` is accepted without a check.
+- `({ … })` is a GCC extension: a block whose value is its last expression.
+- The file recommends `container_of_const`, a variant that keeps a `const` qualifier, for new code.
+
+</Excerpt>
+
+For a link that is 24 bytes from the start of its structure, `container_of` subtracts 24 from the link's address.
+
+| Container | Links in the element | Position for an insertion |
+| --- | --- | --- |
+| [`list_head`](#one-element-in-several-containers-epoll) | next and previous | given by the caller |
+| [`hlist_node`](#a-list-head-of-one-pointer-hlist) | next, and the address of the pointer to this node | usually the head |
+| [`rb_node`](#a-tree-that-leaves-the-search-to-its-user-rb_node) | parent, left and right | found by the caller's own search |
+| [Stack node](#nodes-on-the-stack-waiters-of-rusts-rwlock) | next, previous and tail | always the head |
+| [Separate node](#a-separate-node-gos-containerlist) | none | given by the caller |
+
+## One element in several containers: epoll
+
+`epoll` lets a program wait for events on many files. Each file descriptor added to an epoll instance has one `struct epitem`, which can be in four containers at once:
+
+<Excerpt file="intrusive-node-code/epitem.c" name="Linux 7.4">
+
+- `rbn` links the item into the tree of all files that one epoll instance watches, sorted by the key `ffd`.
+- `rdllink` links it into the list of files that are ready.
+- `ovflist_next` is for a second, singly linked list of ready files, used while the first is being reported to the program.
+- `fllink` links it into the list of all epoll items that watch the same file.
+- `rcu` is for freeing the item, when `rbn` is no longer used.
+
+</Excerpt>
+
+The allocation of the item covers all of these links. When data arrives, the item may go onto the ready list [in an interrupt handler](https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c#L79-L81), where code can't sleep to wait for memory. To remove a file, `epoll_ctl` searches the tree once for the item. After that, the pointer to the item is enough to take it out of the tree and the ready list:
+
+<Excerpt file="intrusive-node-code/remove-epi.c" name="Linux 7.4">
+
+- `rb_erase_cached` takes the item out of the tree. The caller has already taken it off the file's list.
+- `list_del_init` unlinks the item and lets its link point to itself. `ep_is_linked` tests for that state.
+- `kfree_rcu` frees the item after a delay. Readers under read-copy-update (RCU) take no lock, so one may still be at this item in the file's list.
+
+</Excerpt>
+
+## A list head of one pointer: `hlist`
+
+A hash table has many lists, most of them short. With `list_head`, 1024 empty buckets take 16 KB on a 64-bit machine. The head of an `hlist` is a single pointer, which halves that.
+
+<Excerpt file="intrusive-node-code/hlist.h" name="Linux 7.4">
+
+- A `struct hlist_head` has the field `first`. A `struct hlist_node` has `next` and `pprev`.
+
+</Excerpt>
+
+With a normal back link, removing the first node would be a special case that has to change the head. `pprev` holds the address of whichever pointer leads to this node, either the head's `first` or the previous node's `next`. `*pprev = next` is right for both. In exchange, finding the end of the list takes a full walk. The kernel's [generic hash table](https://github.com/torvalds/linux/blob/v7.4/include/linux/hashtable.h#L16-L18) is an array of these heads.
+
+## A tree that leaves the search to its user: `rb_node`
+
+A sorted tree has to compare elements, but an `rb_node` holds only links. The kernel's red-black tree leaves the search to its users, [to avoid callbacks and their cost](https://github.com/torvalds/linux/blob/v7.4/include/linux/rbtree.h#L8-L11). This is how epoll inserts an item:
+
+<Excerpt file="intrusive-node-code/rbtree-insert.c" name="Linux 7.4">
+
+- `rb_entry` is another name for `container_of`.
+- `ep_cmp_ffd` compares two keys, each a file and its descriptor number.
+- `p` is the address of the pointer that will lead to the new node, as `pprev` is in an `hlist`.
+- `rb_link_node` stores the new node there and sets its parent.
+- `rb_insert_color_cached` rebalances the tree by the red and black marks of its nodes. `_cached` means that the root also points to the leftmost node.
+
+</Excerpt>
+
+The comparison is ordinary code in the loop, which the compiler can inline. Newer helpers such as `rb_add` and [`rb_find`](https://github.com/torvalds/linux/blob/v7.4/include/linux/rbtree.h#L411-L437) contain the loop and take a comparison function that is meant to be inlined.
+
+## Nodes on the stack: waiters of Rust's `RwLock`
+
+A thread that waits for a lock needs an entry in the lock's queue only while it waits. The entry can be a local variable, as in the `RwLock` that Rust uses on macOS and some other systems:
+
+<Excerpt file="intrusive-node-code/queue.rs" name="Rust 1.99.1">
+
+- `AtomicLink` holds a raw pointer to another node, which the compiler doesn't check.
+- `state` is the lock itself, one word. With threads waiting, it holds the address of the first node, and flags in the four low bits, which `NODE_MASK` removes.
+- `next` receives the address of the former first node or, if no thread was waiting, the number of readers.
+- `compare_exchange_weak` stores the new state if the old one hasn't changed, which puts the node at the head of the queue. It can also fail without a reason, and the loop then tries again. `AcqRel` and `Relaxed` say how the operation is [[systems/operating-systems/concurrency/memory-ordering|ordered with other memory accesses]].
+- `tail` caches the address of the last node, which has waited longest and is woken first. `prev` is filled in later, so that the last node can be removed.
+- `node.prepare()` stores a handle of this thread, for waking it, and clears `completed`. `write` says whether the thread wants the lock for writing.
+- `node.wait()` sleeps until another thread has taken the node off the queue and set `completed`.
+- `PanicGuard` ends the process if it is dropped. `mem::forget` discards it without that.
+
+</Excerpt>
+
+The function must not return while the node is in the queue, since other threads would follow a pointer into a stack frame that is gone. The types don't say when another thread will unlink the node, so the compiler can't check this. The code relies on `unsafe` blocks, and the [[software/design-patterns/scope-guard|guard]] covers the one exit that isn't visible in the source, a panic.
+
+A general library has to state the rule in its types. For types that opt in, [`Pin`](https://github.com/rust-lang/rust/blob/1.99.1/library/core/src/pin.rs#L472-L540) guarantees that a value stays at its address, and that its memory isn't reused before its destructor has run. The destructor can then unlink the element.
+
+## A separate node: Go's `container/list`
+
+Go's `list.List` allocates an `Element` for each value. The HTTP client uses one to find the connection that has been idle longest when it has to close one:
+
+<Excerpt file="intrusive-node-code/go-lru.go" name="Go 1.27.5">
+
+- LRU stands for least recently used. A `persistConn` is an open connection to a server.
+- An `Element` has the two links, a pointer to its list, and `Value`, which can hold any type.
+
+</Excerpt>
+
+`remove` receives a connection, and the list needs the `Element`, so a map leads from one to the other. Each insertion allocates an `Element` and may also grow the map. A link inside `persistConn` would make both unnecessary. With separate nodes, however, a value can be in any number of lists, or twice in one, and its type needs no preparation.
+
+## Membership and lifetime
+
+One link field can be in one list at a time. Adding a linked element again overwrites its pointers, while its old neighbours still point to it. The code therefore has to track whether an element is linked. epoll uses the convention that an unlinked `rdllink` points to itself, and [tests it before each insertion](https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c#L1956-L1957) that could be a second one.
+
+Freeing a linked element leaves its neighbours with pointers to freed memory, and a later change beside it writes there. `list_del` leaves [addresses that normally cause a fault](https://github.com/torvalds/linux/blob/v7.4/include/linux/poison.h#L18-L24) in the removed link. The build option `LIST_HARDENED` checks before an insertion or a removal that the neighbours point to each other or to the element.
+
+If an element is in several containers with different owners, none of them can free it alone. They can share it with a [[software/design-patterns/reference-count|reference count]].
+
+## Limits
+
+- **Type safety.** A `list_head` doesn't say which structure its elements have, or which field links them. `container_of` with the wrong structure compiles if the named field is also a `list_head`, and returns a wrong address.
+- **Empty lists.** `list_first_entry` on an empty list doesn't return `NULL`. It subtracts the offset from the address of the head itself.
+- **Moving elements.** Copying an element to another address, as a growing array does, leaves its neighbours with the old one. Each link has to be corrected, for example with `list_replace`.
+- **Memory.** Each element carries its link fields even when it is in no list. epoll [limits an `epitem` to 128 bytes](https://github.com/torvalds/linux/blob/v7.4/fs/eventpoll.c#L3024-L3028) on 64-bit machines, and its links take 64 of them.
+- **Locality.** A walk usually loads a different cache line for each element. An array of the keys may be faster to search.

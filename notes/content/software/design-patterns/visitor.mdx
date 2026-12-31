@@ -1,0 +1,184 @@
+---
+title: Visitor
+category: Software Engineering
+tags:
+  - system-design
+  - postgresql
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Keeping an operation over a structure of many node types outside those types. Examples: Go's ast.Walk, javac's syntax tree, PostgreSQL's expression walkers and mutators, and LLVM's InstVisitor."
+sources:
+  - title: "Go 1.27.5: ast.Walk (src/go/ast/walk.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/go/ast/walk.go
+    type: source code
+  - title: "OpenJDK 26: TreeVisitor (com/sun/source/tree/TreeVisitor.java)"
+    url: https://github.com/openjdk/jdk/blob/jdk-26-ga/src/jdk.compiler/share/classes/com/sun/source/tree/TreeVisitor.java
+    type: source code
+  - title: "OpenJDK 26: TreeDependencyScanner (jdk/jshell/TreeDependencyScanner.java)"
+    url: https://github.com/openjdk/jdk/blob/jdk-26-ga/src/jdk.jshell/share/classes/jdk/jshell/TreeDependencyScanner.java
+    type: source code
+  - title: "PostgreSQL 18.7: expression walkers and mutators (src/backend/nodes/nodeFuncs.c)"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/backend/nodes/nodeFuncs.c#L1986-L2087
+    type: source code
+  - title: "LLVM 23.1.8: InstVisitor (llvm/include/llvm/IR/InstVisitor.h)"
+    url: https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/include/llvm/IR/InstVisitor.h
+    type: source code
+---
+
+A compiler's syntax tree has dozens of node types, and many operations run over it: resolving names, checking types, printing, rewriting. If each operation were a method of every node type, adding one would change every type. The visitor pattern puts an operation into an object or function of its own. The node types stay unchanged, and shared code finds the children of each node, so an operation contains only what it does with the types that concern it.
+
+## Structure
+
+`ast.Walk` in Go's standard library traverses the syntax tree of a Go program. The visitor is an interface with one method, which receives every kind of node:
+
+<Excerpt file="visitor-code/go-walk.go" name="Go 1.27.5">
+
+- `Node` is the interface that all node types implement.
+- `node.(type)` selects a case by the type of the value in the interface.
+- `n.Init` is the statement before the condition in `if err := f(); err != nil`. It and `n.Else` can be missing.
+
+</Excerpt>
+
+`Visit` returns the visitor for the node's children, or `nil` to skip them. The last call, `v.Visit(nil)`, marks the end of the children. Go's coverage tool uses this visitor to find the first function literal inside a statement:
+
+<Excerpt file="visitor-code/go-funclit.go" name="Go 1.27.5">
+
+- A `token.Pos` is a position in the source files, and `token.NoPos` is its zero value. The visitor's whole state is one such position.
+- `Lbrace` is the opening brace of the function's body.
+
+</Excerpt>
+
+`Walk` has a case for every node type that the parser produces, and the visitor only for the one that it looks for. With a single method for all nodes, a visitor is close to an [[software/design-patterns/iterator#Range functions in Go|internal iterator]]. The same package offers the walk as a range function too, [`ast.Preorder`](https://github.com/golang/go/blob/go1.27.5/src/go/ast/walk.go#L380-L395).
+
+| Form | The code for a node is chosen by | Children are visited by | A type that the operation doesn't mention |
+| --- | --- | --- | --- |
+| [One method for all nodes](#structure) (Go) | a type switch in the visitor | the walker, unless the visitor returns `nil` | is walked through |
+| [Double dispatch](#double-dispatch-the-java-compilers-syntax-tree) (javac) | two virtual calls | the visitor's methods | is walked through, or is a compile error |
+| [Walker function](#a-callback-that-continues-the-walk-postgresql-expressions) (PostgreSQL) | tests of a type tag | the operation, by calling a helper | is walked through |
+| [Static dispatch](#static-dispatch-llvms-instvisitor) (LLVM) | a switch, then the compiler | the base class, which loops over a flat list | goes to the handler of a more general type |
+
+## Double dispatch: the Java compiler's syntax tree
+
+A virtual call selects a method by the type of one object. The code to run here depends on two, the node and the operation, so the classic form of the pattern makes two calls. The node has a method `accept`, which calls the visitor's method for this type of node:
+
+<Excerpt file="visitor-code/javac-accept.java" name="OpenJDK 26">
+
+- The class represents the expression `cond ? truepart : falsepart`.
+- `R` is the type of the visitor's result, and `D` the type of an extra argument that is passed along.
+- `@DefinedBy` records which public API a method belongs to, here the package `com.sun.source`.
+
+</Excerpt>
+
+The interface `TreeVisitor` has one such method for each type of node. `TreeScanner` implements them by visiting the children, and an operation overrides the ones that it needs, as with a [[software/design-patterns/template-method|template method]]:
+
+<Excerpt file="visitor-code/javac-scanner.java" name="OpenJDK 26">
+
+- `scanAndReduce` visits a child and combines its result with the previous one, `r`.
+
+</Excerpt>
+
+JShell, Java's interactive shell, accepts code that refers to names that aren't declared yet. A method whose body contains such a name [can be declared but not yet run](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/jdk.jshell/share/classes/jdk/jshell/Snippet.java#L413-L463). If the name is in its signature, nothing can refer to the method until the name is declared. This visitor collects all names that a declaration uses, in one set for the signature and one for the body:
+
+<Excerpt file="visitor-code/jshell-dependencies.java" name="OpenJDK 26">
+
+- `p` is the set that receives the names in the current part of the tree. At the top it is `decl`.
+- `getReceiverParameter` is an explicitly declared `this` parameter, and `getDefaultValue` the default of an annotation's element.
+- `Void` is the result type of a visitor that returns nothing. Its only value is `null`.
+
+</Excerpt>
+
+Each method determines whether, in which order and with which argument the children are visited. `visitMethod` passes one set for the signature and the other for the body. If an overriding method leaves out a child or the call to `super`, that part of the tree is skipped without an error.
+
+## A callback that continues the walk: PostgreSQL expressions
+
+PostgreSQL's nodes are C structs that begin with a number for their type, the tag. An operation is a function that takes a node and a context pointer. It handles the types it is concerned with, and passes any other node to `expression_tree_walker` together with itself. This operation finds out whether an expression contains a column of the current query. It doesn't look into subqueries, so the planner calls it only after converting them to plans of their own:
+
+<Excerpt file="visitor-code/pg-contain-var.c" name="PostgreSQL 18.7">
+
+- `IsA(node, Var)` compares the node's tag. A `Var` is a reference to a column.
+- `varlevelsup` counts the query levels between the reference and the table. It is 0 for a table of the current query, and 1 if a subquery refers to a table of the query around it.
+- `CurrentOfExpr` is the condition `WHERE CURRENT OF cursor`, and a `PlaceHolderVar` is an expression that the planner treats like a column.
+- `context` is unused here. Other walkers collect results in it.
+
+</Excerpt>
+
+The helper calls the operation for each child. A result of `true` ends the whole walk:
+
+<Excerpt file="visitor-code/pg-walker.c" name="PostgreSQL 18.7">
+
+- `expression_tree_walker` in the previous listing is a macro that casts the callback and calls this function.
+- `WALK` calls the operation on a child. `LIST_WALK` handles a list of children here, so the operation is called for its elements and not for the list.
+- `check_stack_depth` raises an error before the recursion overflows the stack.
+- `T_OpExpr` is an operator with its arguments.
+- `T_SubLink` is a subquery in an expression, such as `x IN (SELECT …)`. `testexpr` compares `x` with a row of the subquery.
+- `elog(ERROR, …)` aborts the query.
+
+</Excerpt>
+
+The recursion alternates between the two functions (for a list, the helper calls itself), and the operation can act before or after it calls the helper. Subqueries show the cost of a default. The helper passes a `Query` node to the operation but doesn't descend into it, so an operation that has no case for `Query` ignores everything inside a subquery.
+
+## Static dispatch: LLVM's InstVisitor
+
+LLVM's intermediate representation is a sequence of simple instructions, and its passes run over many of them. `InstVisitor` avoids virtual calls by being a template that takes the operation's own class as a parameter, a technique called CRTP ("curiously recurring template pattern"). The base class loops over the instructions of a function. It can cast `this` to the operation's class, and the compiler resolves each call at compile time:
+
+<Excerpt file="visitor-code/llvm-instvisitor.h" name="LLVM 23.1.8">
+
+- `Instruction.def` has a line for each instruction, which expands to `HANDLE_INST(number, opcode, class)`. Including the file writes out one `case`, or one method, for each.
+- `##` joins two names, so `visit##OPCODE` becomes `visitAdd`, `visitLoad` and so on.
+- `delegateCallInst` separates calls to LLVM's built-in functions, called intrinsics.
+- A `CallBase` is any kind of call. `InvokeInst` and `CallBrInst` are calls that also end a block of instructions.
+
+</Excerpt>
+
+The default for each type forwards to a more general one. An ordinary call goes from `visitCall` to `visitCallInst`, `visitCallBase` and finally `visitInstruction`, which does nothing. An operation defines a method at the level it needs. This one adapts code from older versions when LLVM reads it:
+
+<Excerpt file="visitor-code/llvm-strictfp.cc" name="LLVM 23.1.8">
+
+- `strictfp` marks code that depends on the floating-point rounding mode or exception flags, which restricts optimization. [Before LLVM 10](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/lib/IR/AutoUpgrade.cpp#L6709-L6719) a call could have the attribute in a function without it.
+- `nobuiltin` forbids treating the called function as the library function of that name.
+- `ConstrainedFPIntrinsic` is a built-in floating-point operation with an explicit exception behavior and, where rounding matters, a rounding mode.
+
+</Excerpt>
+
+`visitCallBase` is an ordinary method that hides the one in the base class. C++ can't check it with `override`, so a misspelled name compiles and is never called.
+
+## Adding a node type
+
+A new operation needs one new visitor. A new type of node may concern every existing visitor, and implementations differ in where a missing case shows up:
+
+- **At compile time.** A class that implements `TreeVisitor` directly fails to compile when the interface gets a new method, and its [documentation warns of this](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/jdk.compiler/share/classes/com/sun/source/tree/TreeVisitor.java#L41-L46). A subclass of `TreeScanner` inherits a method that visits the children.
+- **At run time.** `ast.Walk` panics on an unknown type, and PostgreSQL's helper raises an error. This finds a forgotten case in the shared traversal, but none in the operations.
+- **Not at all.** An operation with a default treats the new type like any other. That is correct for a search such as `funcLitFinder`. LLVM's `InstCount`, which counts instructions by opcode, needs a method for each, and [generates them from `Instruction.def`](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/lib/Analysis/InstCount.cpp#L80-L95) so that none can be forgotten.
+
+A switch on a tag needs nothing from the node but the tag, and one branch can handle several types. Double dispatch needs an `accept` in every type, and in return the compiler checks the list of cases. A `switch` over [sealed types in Java](https://openjdk.org/jeps/441) or a `match` over an enum in Rust gives the same check without `accept`, as long as it has no catch-all branch.
+
+## Changing the tree during the walk
+
+A visitor receives a node, but not the field of the parent that points to it. It can change the node's own fields: `gofmt -s` turns `s[a:len(s)]` into `s[a:]` by [clearing a field](https://github.com/golang/go/blob/go1.27.5/src/cmd/gofmt/simplify.go#L69-L81) in `Visit`, before `Walk` reads the children, if `s` is a plain variable name. Replacing the node itself needs help from the traversal. In PostgreSQL's second helper, `expression_tree_mutator`, the operation returns a node, and the helper stores it in a copy of the parent:
+
+<Excerpt file="visitor-code/pg-mutator.c" name="PostgreSQL 18.7">
+
+- `palloc` allocates from PostgreSQL's current memory context, a pool that is later freed as a whole.
+
+</Excerpt>
+
+When PostgreSQL replaces a call to a simple SQL function by the function's body, this mutator puts the arguments in place of the parameters:
+
+<Excerpt file="visitor-code/pg-substitute.c" name="PostgreSQL 18.7">
+
+- A `Param` is a parameter such as `$1`, and `paramid` its number.
+- `usecounts` counts the uses of each parameter. An argument that is used twice would also be computed twice, so the call [stays a call](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/optimizer/util/clauses.c#L4884-L4920) if that argument is expensive or can change between evaluations.
+
+</Excerpt>
+
+The original tree stays valid, at the cost of copying every node on the way. In LLVM's list, `*Start++` moves on before the visit, so a visitor may erase the current instruction but not the next one. A pass that makes larger changes can [collect the instructions first](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/lib/Transforms/Instrumentation/IndirectCallPromotion.cpp#L867-L875) and change them after the walk.
+
+## Limits
+
+- **Types that change often.** Each new kind of expression in PostgreSQL needs a case in the walker and one in the mutator. If types are added more often than operations, methods on the types keep a change in one place.
+- **Missing surroundings.** `Visit` receives one node without its parent. Go's `ast.PreorderStack` exists for operations that also need [the enclosing nodes](https://github.com/golang/go/blob/go1.27.5/src/go/ast/walk.go#L397-L428).
+- **Exposed fields.** Code outside a type can only use what the type makes public, so a visited structure can hide little of its layout.
+- **Early exit.** Go's `Visit` can prune a subtree but can't stop the walk. After a match, `funcLitFinder` is still called for the remaining siblings and returns at once.

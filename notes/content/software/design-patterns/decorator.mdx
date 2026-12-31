@@ -1,0 +1,165 @@
+---
+title: Decorator
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Adding behaviour to an object by wrapping it in another with the same interface. Examples: Go's LimitedReader and bufio, SQLite's vfstrace, Linux's dm-linear and dm-crypt, and archive/zip's counting writers."
+sources:
+  - title: "Go 1.27.5: io and bufio"
+    url: https://github.com/golang/go/blob/go1.27.5/src/io/io.go#L463-L482
+    type: source code
+  - title: "SQLite 3.55.0: vfstrace (ext/misc/vfstrace.c)"
+    url: https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/misc/vfstrace.c
+    type: source code
+  - title: "Linux v7.4: dm-linear and dm-crypt (drivers/md)"
+    url: https://github.com/torvalds/linux/blob/v7.4/drivers/md/dm-crypt.c#L1809-L1886
+    type: source code
+  - title: "Linux v7.4: submission of block requests (block/blk-core.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/block/blk-core.c#L761-L793
+    type: source code
+  - title: "Go 1.27.5: ZIP writer (archive/zip/writer.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/archive/zip/writer.go
+    type: source code
+  - title: "Go 1.27.5: response controller (net/http/responsecontroller.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/net/http/responsecontroller.go
+    type: source code
+---
+
+A stream that ends after a fixed number of bytes, a file whose accesses are logged and a disk whose blocks are encrypted each add one behaviour to something that already exists. A decorator puts the addition in a new object that has the same interface as the original and holds a reference to it. The new object forwards operations to the original and does its own work before or after them.
+
+Code that uses the original only through this interface can use the decorator without a change. Decorators can be nested, so features are combined at run time, and no type has to exist for each combination.
+
+## Structure
+
+`io.LimitedReader` in Go reads from another reader and stops after `N` bytes:
+
+<Excerpt file="decorator-code/go-limitedreader.go" name="Go 1.27.5">
+
+- `Reader` is the interface with the single method `Read(p []byte) (n int, err error)`. It fills up to `len(p)` bytes of `p` and returns how many.
+- `EOF` is the error value that marks the end of a stream.
+
+</Excerpt>
+
+The field `R` has the interface that the type itself implements. The method shortens the request before the inner call and updates its count afterwards.
+
+| Example | Interface | Work is done | Inner calls per call |
+| --- | --- | --- | --- |
+| [`LimitedReader`](#structure) | one method | before and after the inner call | one, none after the limit |
+| [`bufio.Reader`](#buffering-bufioreader) | one method, and new ones | after the inner call | at most one, often none |
+| [vfstrace](#tracing-every-call-sqlites-vfstrace) | two tables of functions | before and after | one |
+| [dm-linear](#remapped-and-encrypted-disks-the-linux-device-mapper) | a block request | before | one |
+| [dm-crypt](#remapped-and-encrypted-disks-the-linux-device-mapper) | a block request | after the inner request for a read, before it for a write, normally in a worker thread | one, or two if an integrity check fails |
+
+## Buffering: `bufio.Reader`
+
+A decorator doesn't have to forward each call. `bufio.Reader` requests a whole buffer from the wrapped reader, 4,096 bytes by default, and answers small reads from memory:
+
+<Excerpt file="decorator-code/go-bufio-read.go" name="Go 1.27.5">
+
+- `b.rd` is the wrapped reader and `b.buf` the buffer. The bytes from `b.r` to `b.w` have been read from `b.rd` and not yet returned.
+- `b.err` holds an error from the wrapped reader. If data came with it into the buffer, the data are returned first and the error by a later call.
+- `readErr` returns `b.err` and clears it.
+
+</Excerpt>
+
+A read at least as large as the buffer goes straight to the wrapped reader if nothing is buffered, which avoids a copy. `bufio.Reader` also has methods that `io.Reader` lacks, such as `Peek` and `ReadString`. Code that holds the decorator as an `io.Reader` can call them only after a type assertion.
+
+## Tracing every call: SQLite's vfstrace
+
+SQLite reaches the operating system through a VFS (virtual file system), [[software/design-patterns/operations-table|a struct of function pointers]] for opening, deleting and finding files. Each open file has a second table with functions such as `xRead` and `xLock`. The vfstrace extension registers a VFS that logs nearly every call and passes it to another VFS:
+
+<Excerpt file="decorator-code/vfstrace-read.c" name="SQLite 3.55.0">
+
+- `sqlite3_file` is the type that SQLite's core uses for an open file. Its only field, `pMethods`, points to the table of functions.
+- `base` comes first, so a pointer to a `vfstrace_file` is also a valid pointer to a `sqlite3_file`.
+- `vfstraceOnOff` turns the output on or off for this kind of call, according to the mask that the user has set.
+
+</Excerpt>
+
+`xOpen` returns a new object, the file. If the decorator returned the inner file unchanged, later reads would bypass the trace. It therefore wraps the result too:
+
+<Excerpt file="decorator-code/vfstrace-open.c" name="SQLite 3.55.0">
+
+- SQLite allocates the memory for a file, in the size that the VFS states. `&p[1]` is the address after the `vfstrace_file`, where the inner file is placed.
+- `iVersion` says how many functions the table has. Version 2 added shared memory (`xShm…`), and version 3 memory-mapped reads (`xFetch`).
+
+</Excerpt>
+
+## Remapped and encrypted disks: the Linux device mapper
+
+The interface of a disk in Linux accepts a `bio`, a request to read or write a range of sectors. The device mapper creates virtual disks that accept the same requests and pass them to other disks. Its linear target, [the basic building block of logical volume managers](https://github.com/torvalds/linux/blob/v7.4/Documentation/admin-guide/device-mapper/linear.rst), changes two fields:
+
+<Excerpt file="decorator-code/dm-linear.c" name="Linux 7.4">
+
+- A target (`dm_target`) is a range of the virtual disk that one driver handles. `ti->private` is that driver's data, here the disk below and the first sector to use on it.
+- `dm_target_offset` subtracts the start of the target from the sector number.
+- `DM_MAPIO_REMAPPED` tells the device mapper to submit the changed request.
+
+</Excerpt>
+
+The function runs before the disk has read anything, and decryption has to run afterwards. dm-crypt therefore submits a request of its own with its own completion function, and completes the caller's request only after decrypting the data:
+
+<Excerpt file="decorator-code/dm-crypt.c" name="Linux 7.4">
+
+- `base_bio` is the request that the device mapper passed in, itself a copy of the caller's. The clone refers to the same memory pages, so the disk writes the encrypted data straight into them.
+- `bi_end_io` is the function that runs when a request is finished, and `bi_private` is a pointer for its use.
+- `cc->start` is where the encrypted area begins on the disk below, and `io->sector` is the position in it.
+- `gfp` holds flags for the memory allocator, such as whether it may wait.
+- `crypt_inc_pending` and `crypt_dec_pending` count unfinished parts. The last one completes `base_bio` with the error in `io->error`, if there is one.
+- A result of 1 means that memory wasn't available without waiting. A worker thread then tries again.
+- `dm_submit_bio_remap` submits the clone to the disk below.
+- `kcryptd_queue_crypt` normally passes the work to a worker thread. For a read, it decrypts the pages in place.
+
+</Excerpt>
+
+Writes do the work in the other order. dm-crypt [encrypts into newly allocated pages](https://github.com/torvalds/linux/blob/v7.4/drivers/md/dm-crypt.c#L2059-L2113) and submits those, since the caller's pages must keep their contents.
+
+## Order of the layers
+
+Two decorators can give different results in the two possible orders. Go's ZIP writer depends on this. An archive records the size of each file before and after compression, and one decorator measures both, placed on either side of the compressor:
+
+<Excerpt file="decorator-code/go-zip.go" name="Go 1.27.5">
+
+- `w.cw` is a third `countWriter`, around the whole archive. Its count gives the position at which each file starts.
+- `comp` creates the compressor, a writer that compresses what it receives and writes the result to `fw.compCount`.
+- `crc32` computes a checksum of the uncompressed data.
+
+</Excerpt>
+
+Data pass from `rawCount` through the compressor to `compCount`. Compression and encryption have a fixed order for another reason: encrypted data have no repeated patterns left for a compressor to find. With both features on, the flash file system UBIFS [compresses each block and then encrypts it](https://github.com/torvalds/linux/blob/v7.4/fs/ubifs/journal.c#L901-L906).
+
+## Operations that the wrapper hides
+
+An object can offer more than the interface that the decorator implements. A Go response writer for HTTP has a `Flush` method, which isn't part of `http.ResponseWriter`, and a caller finds it with a type assertion. After wrapping, the assertion fails unless the wrapper defines `Flush` as well. `http.ResponseController` instead looks through the layers, and continues with the inner writer if the wrapper defines `Unwrap`:
+
+<Excerpt file="decorator-code/go-responsecontroller.go" name="Go 1.27.5">
+
+- `Flusher` is the interface with the method `Flush()`. `FlushError` is a later variant that returns an error.
+- The `switch` tests whether the value in `rw` has the method named in each case.
+
+</Excerpt>
+
+`Unwrap` passes over the outer layer, which is correct only if that layer has nothing to do for the operation. The writer inside [`http.TimeoutHandler`](https://github.com/golang/go/blob/go1.27.5/src/net/http/server.go#L4114-L4171) collects the response in memory until the handler returns. It has neither `Flush` nor `Unwrap`, and flushing the connection below it would send none of the collected data.
+
+In a table of functions, a missing operation is a null pointer. For shared memory and memory-mapped reads, `vfstraceOpen` leaves out the functions that the inner file lacks. (For the twelve older functions it doesn't check, so a null pointer there would be called.) This matters because SQLite [checks `xShmMap`](https://github.com/sqlite/sqlite/blob/version-3.55.0/src/pager.c#L7659-L7663) before it lets several connections share a write-ahead log.
+
+## Cost of each layer
+
+A layer that forwards a call adds another call, often through a function pointer. The device mapper [calls its linear and striped targets directly](https://github.com/torvalds/linux/blob/v7.4/drivers/md/dm.c#L1430-L1435) after comparing the pointer.
+
+In a kernel, nested calls also use up a stack of fixed size, [normally 16 KB per thread](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64_types.h#L15-L16) on x86-64. When the device mapper submits a request to the disk below from within its own submission function, Linux [puts it on a list](https://github.com/torvalds/linux/blob/v7.4/block/blk-core.c#L777-L793) and processes it after that function has returned. A stack of virtual disks therefore doesn't nest calls at submission. Stacked file systems do nest, and Linux [allows two layers](https://github.com/torvalds/linux/blob/v7.4/include/linux/fs.h#L294-L298) above an ordinary file system, to protect the stack.
+
+A layer can also be left out when it would do nothing. `bufio.NewReader` [returns its argument](https://github.com/golang/go/blob/go1.27.5/src/bufio/bufio.go#L47-L56) if that is already a `bufio.Reader` with a large enough buffer.
+
+## Limits
+
+- **Two ways to one object.** After a `bufio.Reader` has read ahead, a direct read from the wrapped connection misses the bytes in the buffer. Go's `Hijack`, which hands an HTTP connection to the caller, [returns the buffered reader with it](https://github.com/golang/go/blob/go1.27.5/src/net/http/server.go#L187-L207) for this reason.
+- **Calls inside the original.** A method that the object calls on itself doesn't pass through the wrapper. SQLite's `unixClose` [calls `unixUnlock` directly](https://github.com/sqlite/sqlite/blob/version-3.55.0/src/os_unix.c#L2343-L2350), so vfstrace logs the close and not this unlock. For the same reason, [[reference/cheatsheets/java-spring-boot/reference#Annotations ignored without an error|Spring's `@Transactional` has no effect]] on a call through `this`.
+- **Wide interfaces.** vfstrace defines more than 30 functions to add one behaviour. In Go, embedding the original in a struct forwards the methods that the struct doesn't define.
+- **Not every wrapper is a decorator.** One that locates the object, reaches it in another process or decides whether a call may pass is a [[software/design-patterns/proxy|proxy]].

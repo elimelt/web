@@ -1,0 +1,162 @@
+---
+title: Builder
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+  - storage-engines
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Assembling a complex or immutable result in several steps. Examples: Go's strings.Builder, LevelDB's TableBuilder, LLVM's IRBuilder, mounts through fsopen and fsconfig in Linux, and rustls's ConfigBuilder."
+sources:
+  - title: "Go 1.27.5: strings.Builder (src/strings/builder.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/strings/builder.go
+    type: source code
+  - title: "LevelDB 1.23: TableBuilder (table/table_builder.cc)"
+    url: https://github.com/google/leveldb/blob/1.23/table/table_builder.cc
+    type: source code
+  - title: "LLVM 23.1.8: IRBuilder (llvm/include/llvm/IR/IRBuilder.h)"
+    url: https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/include/llvm/IR/IRBuilder.h
+    type: source code
+  - title: "Linux v7.4: fsopen and fsconfig (fs/fsopen.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/fsopen.c
+    type: source code
+  - title: "rustls 0.23.49: ConfigBuilder (rustls/src/builder.rs)"
+    url: https://github.com/rustls/rustls/blob/v/0.23.49/rustls/src/builder.rs
+    type: source code
+---
+
+Some objects can't be created in one step. A sorted file may be too large to keep in memory, a configuration needs several decisions of which some depend on others, and a string that can't be changed has to get its characters from somewhere. A builder is a separate object that accepts the parts one at a time and holds the state of the unfinished work: a buffer, a position, or the decisions made so far. The finished object then needs no methods for changing it, and can be [[software/design-patterns/immutable-snapshot|immutable]]. (The classic book on design patterns uses the name more narrowly, for one sequence of steps that can produce different representations.)
+
+## Structure
+
+Strings in Go are immutable, so appending to one in a loop copies all previous bytes each time. `strings.Builder` collects the bytes in a buffer that can grow:
+
+<Excerpt file="builder-code/go-strings-builder.go" name="Go 1.27.5">
+
+- `unsafe.String` makes a string that points to existing bytes. The usual conversion, `string(b.buf)`, would copy them.
+- `abi.NoEscape` hides the pointer from the compiler's escape analysis, which would otherwise move every builder to the heap. The line has the effect of `b.addr = b`.
+- `append` allocates a larger array if the new bytes don't fit.
+
+</Excerpt>
+
+`String` hands out the buffer without a copy. This is safe as long as the bytes already in it are never overwritten, and the builder only ever appends. Two copies of a builder could append to the same array and overwrite each other's bytes, so `copyCheck` compares the builder's address with the one recorded at the first write or call of `Grow`.
+
+| Builder | The result exists | Order of the steps | Afterwards |
+| --- | --- | --- | --- |
+| [Buffer](#structure) (Go) | in memory, at any time | any | more can be added |
+| [Stream](#writing-the-result-as-it-grows-leveldbs-tablebuilder) (LevelDB) | in a file, valid after the last step | checked by assertions | the builder is used up |
+| [Cursor](#a-position-in-the-result-llvms-irbuilder) (LLVM) | from the first step | not checked | there is no last step |
+| [Collected parameters](#order-checked-at-run-time-mounting-a-file-system-in-linux) (Linux) | after one command | checked at run time | becomes a builder for changes |
+| [A type per step](#order-checked-by-the-compiler-rustls-configurations) (rustls) | after the last step | checked by the compiler | the builder is used up |
+
+## Writing the result as it grows: LevelDB's TableBuilder
+
+LevelDB stores data in [[systems/databases/foundations/ch3-storage-and-retrieval#Log-structured merge-trees|sorted, immutable files]] called tables. A file consists of data blocks, an index with the position of each block, and a footer with the position of the index. The builder writes each data block as soon as it is full, and keeps only the current block, the index and the filter in memory:
+
+<Excerpt file="builder-code/leveldb-table-builder.cc" name="LevelDB 1.23">
+
+- `rep_` points to the builder's private fields, and `r->status` holds the first error. `ok()` is true if there was none.
+- `Flush` writes the current block to the file and remembers its position.
+- `data_block` and `index_block` are builders themselves, of the type `BlockBuilder`.
+- The filter is a [[algorithms/probabilistic/bloom-filters|Bloom filter]] in LevelDB's own implementation. It answers whether a key may be in a given data block, and is only written if the database is opened with a filter policy.
+- A `Slice` is a pointer and a length.
+
+</Excerpt>
+
+The format is made for this order. Everything that depends on the whole content comes after it, so nothing already written has to be changed. The index entry for a block also waits until the first key of the next block is known. It can then use [a short key between the two](https://github.com/google/leveldb/blob/1.23/table/table_builder.cc#L50-L58): after a block that ends in "the quick brown fox" and before one that starts with "the who", "the r" is enough.
+
+## A position in the result: LLVM's IRBuilder
+
+LLVM's intermediate representation of a function is a graph of blocks that contain instructions. A compiler adds to it in many places, and each new instruction needs a position. `IRBuilder` holds the position, so the calls that create instructions name only the operation and its inputs:
+
+<Excerpt file="builder-code/llvm-irbuilder.h" name="LLVM 23.1.8">
+
+- A `BasicBlock` is a sequence of instructions without a jump into or out of its middle.
+- `Value` is anything that an instruction can use as an input: a constant, an argument or the result of another instruction.
+- `LHS` and `RHS` are the left and right operands. `HasNUW` and `HasNSW` promise that the addition has no unsigned or signed overflow ("no unsigned wrap", "no signed wrap").
+- `Twine` is a string made of parts that are joined only when needed.
+
+</Excerpt>
+
+`CreateAdd` doesn't always create an instruction. The default `Folder` [tries to compute the result](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/include/llvm/IR/ConstantFolder.h#L69-L86) if both operands are constants. Every piece of code that uses the builder gets this simplification, but it has to be prepared for it. This function replaces a remainder by a division, a multiplication and a subtraction, for processors that can't divide:
+
+<Excerpt file="builder-code/llvm-remainder.cc" name="LLVM 23.1.8">
+
+- `CreateFreeze` gives an undefined value one fixed value, because it is now used twice.
+- `dyn_cast<Instruction>` returns null if the value isn't an instruction.
+
+</Excerpt>
+
+The last lines move the builder to the new division, which the caller will expand next. `CreateUDiv` returns a `Value`, so the code first tests whether that is an instruction. (Here it always is, because the results of `CreateFreeze` aren't constants.)
+
+## Order checked at run time: mounting a file system in Linux
+
+The system call `mount` takes all options of a file system in one call, and returns one error number if any of them is wrong. A newer interface splits it into steps. `fsopen` creates a context, each `fsconfig` call sets one parameter, and a last `fsconfig` command creates the file system instance. `fsmount` then returns a descriptor for a mount of it, which `move_mount` attaches to a directory. The context is a builder that lives in the kernel, and the program holds a file descriptor for it:
+
+<Excerpt file="builder-code/linux-fsconfig.c" name="Linux 7.4">
+
+- `fc->phase` records how far the build has come.
+- `vfs_get_tree` calls the file system's code, which reads the collected parameters and creates or finds the instance.
+- `vfs_parse_fs_param` stores one parameter.
+- `FSCONFIG_CMD_RECONFIGURE` applies changes to an existing instance.
+
+</Excerpt>
+
+A program can make the calls in any order, so the kernel has to check the order at run time. Between the creation and `fsmount`, or after a failed step, a parameter fails with `EBUSY`. After `fsmount`, the same descriptor accepts parameters again, now for changes to the instance. A second creation always fails. An error that the file system finds in a single parameter is returned by the call that sets it, and [a read from the descriptor](https://github.com/torvalds/linux/blob/v7.4/fs/fsopen.c#L45-L72) returns messages in words.
+
+## Order checked by the compiler: rustls configurations
+
+A TLS client has to decide how it verifies the server's certificate and whether it presents one of its own. The library rustls has no default for either, and a configuration without them can't be created:
+
+<Excerpt file="builder-code/rustls-client.rs" name="rustls 0.23.49">
+
+- `default_provider` supplies the cryptographic algorithms.
+- `unwrap` ends the program if a step returned an error, here for a provider whose algorithms don't fit the protocol versions.
+- `root_store` contains the certificates of the authorities that the client trusts.
+
+</Excerpt>
+
+Each method returns a builder of another type. The second type parameter, `State`, names the next decision, and carries the answers so far:
+
+<Excerpt file="builder-code/rustls-builder.rs" name="rustls 0.23.49">
+
+- `Side` is `ClientConfig` or `ServerConfig`. `PhantomData` mentions a type parameter for which there is no field, and takes no space.
+- `Arc` is a pointer with an atomic reference count.
+
+</Excerpt>
+
+<Excerpt file="builder-code/rustls-client-builder.rs" name="rustls 0.23.49">
+
+- `with_root_certificates` in the example calls `with_webpki_verifier`, which checks a chain of certificates with the library `webpki`.
+- `client_ech_mode` is a setting for Encrypted Client Hello, which hides the server's name in the first message.
+- `KeyLogFile` writes the session keys to a file for debugging, if the environment variable `SSLKEYLOGFILE` is set.
+- `require_ems` requires a TLS 1.2 extension, the extended master secret, that ties a session's keys to its handshake.
+
+</Excerpt>
+
+For a client, `with_no_client_auth` exists only on a builder in the state `WantsClientCert`, and the only way to that state is to choose a verifier. A program that skips the step doesn't compile. The methods take `self` by value, so the old builder can't be used again either. This is a [[software/design-patterns/state-machine#Type per state: TLS handshakes in rustls|state machine with a type per state]]. Optional settings such as `key_log` aren't steps. They get a default and are ordinary fields of the result.
+
+## Errors during the build
+
+A chain or a long loop of calls is easier to write if a step can't fail. Some builders therefore keep an error for later. After a failed write, LevelDB's `Add` returns at once and `Finish` returns the error, so the [loop that writes a table](https://github.com/google/leveldb/blob/1.23/db/builder.cc#L31-L49) checks once. Rust's `Command`, which collects the arguments of a new process, can't pass on an argument that contains a zero byte. The method `arg` still returns the builder. On Unix it [sets a flag](https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sys/process/unix/common.rs#L198-L201), and `spawn` [returns the error](https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sys/process/unix/unix.rs#L64-L69). The report comes late and doesn't say which step was wrong.
+
+## Unfinished builds
+
+If a build stops halfway, something has to remove its traces. A LevelDB table without its footer [can't be opened](https://github.com/google/leveldb/blob/1.23/table/format.cc#L42-L50). LevelDB deletes the file, after a failed merge or a crash only when the database is next opened. The builder insists on a decision: its destructor asserts that [`Finish` or `Abandon`](https://github.com/google/leveldb/blob/1.23/table/table_builder.cc#L72-L76) was called. A mount context is freed with everything it holds when its last descriptor is closed, which also happens if the program crashes. `IRBuilder` changes the function directly, so an abandoned build leaves its instructions there.
+
+## Using the builder again
+
+- **Independent results.** After `spawn`, Rust's `Command` still has its settings and can start another process.
+- **Results that share memory.** `BlockBuilder` in LevelDB returns a pointer into its buffer. `Reset` empties the buffer for the next block and [ends the validity of the last result](https://github.com/google/leveldb/blob/1.23/table/block_builder.h#L24-L34). `Reset` in `strings.Builder` can't do this, because the string stays valid, and drops the buffer instead.
+- **Variants.** rustls's builder can be cloned at any step, and each clone completed differently.
+
+## Limits
+
+- **A few independent values.** Without order, checks or an expensive result, a struct with defaults does the same with less code.
+- **Checks that aren't compiled in.** LevelDB's order checks are assertions. In a build with `NDEBUG`, a key that is out of order is written, and later searches can miss it.
+- **Types that change with each step.** One variable can't hold a `ConfigBuilder` before and after a step, because the type changes. An `if` can choose between two ways to take the same step, but not whether to take it.
+- **Memory.** A builder that hands out the result at the end holds all of it. Even `TableBuilder` needs memory for the index and the filter, which grow with the file.

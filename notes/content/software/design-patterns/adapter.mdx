@@ -1,0 +1,161 @@
+---
+title: Adapter
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+  - postgresql
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Making code with one interface usable where another is expected, and what is lost between them. Examples: Go's HandlerFunc and http.FS, PostgreSQL's comparison shim, 32-bit system calls in Linux and a SQLite virtual table."
+sources:
+  - title: "Go 1.27.5: HTTP handlers (src/net/http/server.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/net/http/server.go#L2354-L2429
+    type: source code
+  - title: "Go 1.27.5: HTTP file systems (src/net/http/fs.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/net/http/fs.go#L887-L964
+    type: source code
+  - title: "PostgreSQL 18.7: sort support (src/backend/utils/sort/sortsupport.c)"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/sort/sortsupport.c
+    type: source code
+  - title: "Linux v7.4: resource limits (kernel/sys.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/sys.c#L1503-L1622
+    type: source code
+  - title: "SQLite 3.55.0: arrays as tables (src/carray.c)"
+    url: https://github.com/sqlite/sqlite/blob/version-3.55.0/src/carray.c
+    type: source code
+---
+
+A function that does the right work can still have the wrong form for its caller: another signature, another layout of its data, or no object where one is expected. An adapter is a thin layer that offers the interface that the caller needs and implements it with calls to the code that exists. Neither side has to change, which matters most when one of them is maintained by someone else.
+
+The layer can only pass on what both interfaces can express. Where they differ in more than form, the adapter has to invent an answer, report an error or drop information.
+
+## Structure
+
+An HTTP server in Go calls the method `ServeHTTP` of a `Handler`. Many handlers are plain functions, which have no methods. `HandlerFunc` is a function type with that method, and the method calls the function itself:
+
+<Excerpt file="adapter-code/go-handler.go" name="Go 1.27.5">
+
+- `HandlerFunc(NotFound)` is a type conversion and not a call. The result is the same function under a type that satisfies `Handler`.
+- `Error` writes a response with the given text and status, here 404.
+
+</Excerpt>
+
+Adapters differ in how much they have to translate and in what they have to remember between calls.
+
+| Example | What exists | What the caller expects | The adapter keeps |
+| --- | --- | --- | --- |
+| [`HandlerFunc`](#structure) | a function | an object with one method | nothing |
+| [Comparison shim](#a-different-calling-convention-postgresqls-comparison-shim) | a function in SQL's calling convention | a plain C function | a prepared call |
+| [32-bit system call](#a-different-data-layout-32-bit-system-calls-in-linux) | a kernel function with 64-bit fields | a struct with 32-bit fields | nothing |
+| [`http.FS`](#missing-operations-gos-httpfs) | an object with fewer methods | an object with more methods | the wrapped object |
+| [Virtual table](#a-larger-interface-an-array-as-a-table-in-sqlite) | an array in memory | an SQL table | a position in the array |
+
+## A different calling convention: PostgreSQL's comparison shim
+
+PostgreSQL's sort calls a [[software/design-patterns/operations-table#A table filled in for each sort: PostgreSQL|C function that takes two values]]. A data type may have only a comparison function that SQL can call. Such functions receive a single struct with the arguments, a flag for each that says whether it is null, and further context. The shim has the signature that the sort expects and fills in the struct:
+
+<Excerpt file="adapter-code/pg-shim.c" name="PostgreSQL 18.7">
+
+- A `Datum` is a value of any SQL type, or a pointer to one.
+- `ssup` is the table of the sort's functions, and `ssup_extra` is a field in which those functions can keep data.
+- `fmgr_info_cxt` looks up the function by its number, an `Oid`.
+- `MemoryContextAlloc` allocates from a memory context, a group of allocations that are freed together.
+- `ssup_collation` is the set of rules for ordering text, and `FunctionCallInvoke` calls the function that was looked up.
+- The sort handles null values itself, so the arguments are never null.
+- `elog(ERROR, …)` reports an error and doesn't return.
+
+</Excerpt>
+
+Preparation and use are separate. The lookup and the unchanging part of the struct are done once for each sort column. A comparison only stores the two values and resets the flag for a null result. The state goes into a field that the sort's interface reserves for this. A C function pointer has no data of its own, so without such a field the shim wouldn't know which function to call.
+
+The function's result can be null, and the sort's interface has no way to say so. The shim turns that case into an error.
+
+## A different data layout: 32-bit system calls in Linux
+
+A 64-bit kernel can run 32-bit programs. With `getrlimit`, which asks for a resource limit, such a program passes a struct with two 32-bit fields, but the kernel stores 64-bit limits. The system call for 32-bit programs leaves the work to the same function as the 64-bit one and converts the result:
+
+<Excerpt file="adapter-code/getrlimit.c" name="Linux 7.4">
+
+- `COMPAT_SYSCALL_DEFINE2` defines a system call with two arguments for 32-bit programs.
+- `do_prlimit` reads or sets a limit. The 64-bit call uses it too.
+- `rlim_cur` is the limit in force, and `rlim_max` the highest value to which the program may raise it.
+- `__user` marks a pointer into the program's memory. `copy_to_user` writes there and fails if the address is invalid.
+- `COMPAT_RLIM_INFINITY` is the 32-bit value for "no limit", `0xffffffff` on most architectures.
+
+</Excerpt>
+
+A limit of 8 GiB doesn't fit into 32 bits, and the adapter reports it as "no limit". The program can't tell the two apart. If the maximum was 8 GiB and the program writes the same values back, the [adapter for `setrlimit`](https://github.com/torvalds/linux/blob/v7.4/kernel/sys.c#L1580-L1598) asks for an unlimited maximum. Raising the maximum needs a privilege, so the call fails with `EPERM`. If only the limit in force was 8 GiB, the call succeeds and removes that limit.
+
+The kernel needs such an adapter only where the 32-bit call differs, in the layout of a struct, in how a 64-bit argument is passed or in behaviour. [[systems/security/seccomp#A filter has to check arch before the number|Separate tables of system calls]], one for each kind of program, [name the adapter or the ordinary function](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/syscalls/syscall_32.tbl#L206).
+
+## Missing operations: Go's `http.FS`
+
+Go's HTTP server serves files from an `http.FileSystem`, whose files have a `Seek` method. The files of the newer interface `fs.FS` need only `Stat`, `Read` and `Close`. `http.FS` wraps one in the other:
+
+<Excerpt file="adapter-code/go-httpfs.go" name="Go 1.27.5">
+
+- `f.file.(io.Seeker)` asks at run time whether the object behind the interface has a `Seek` method too. `ok` is false if it doesn't.
+- `fs.File` is the wrapped file's type, and `File` without a prefix is the one that the HTTP server expects.
+
+</Excerpt>
+
+The adapter has a `Seek` method, so the compiler accepts every `fs.FS`. If the file can't seek, that shows only when the method is called. The server calls it for some requests and not for others: to [send part of a file](https://github.com/golang/go/blob/go1.27.5/src/net/http/fs.go#L360-L364), or to go back after [reading the first bytes](https://github.com/golang/go/blob/go1.27.5/src/net/http/fs.go#L290-L300) of a file whose type doesn't follow from its name. A file that loads in a test can therefore still fail for a client that resumes a download. The documentation states what the types can't: the files [must implement `io.Seeker`](https://github.com/golang/go/blob/go1.27.5/src/net/http/fs.go#L959-L964).
+
+## A larger interface: an array as a table in SQLite
+
+A virtual table is a set of functions that SQLite calls in place of reading a stored table. `carray`, an optional part of SQLite, uses them to present an array in the program's memory as a table, so that `SELECT * FROM carray($ptr,5)` returns five integers. SQLite expects a cursor that can move, report its end and return a column's value:
+
+<Excerpt file="adapter-code/carray.c" name="SQLite 3.55.0">
+
+- `base` comes first in the struct, so a pointer to the cursor can be cast to a pointer to `carray_cursor`.
+- `iRowid` counts from 1.
+- `sqlite3_result_int` hands an integer to SQLite as the column's value.
+
+</Excerpt>
+
+SQLite also has to pass the array's address and length to the function that starts the scan, and to compare the costs of different plans. While it plans the query, it therefore gives the conditions in the `WHERE` clause to another function, which chooses the ones whose values it needs:
+
+<Excerpt file="adapter-code/carray-plan.c" name="SQLite 3.55.0">
+
+- `SQLITE_INDEX_CONSTRAINT_EQ` stands for a condition with `=`. The arguments of `carray($ptr,5)` arrive as such conditions on hidden columns.
+- `usable` is 0 if the value isn't known yet at this place in the plan.
+- `argvIndex` is the value's position among the arguments for the function that starts the scan.
+- `omit` says that SQLite needn't check the condition again.
+- `idxNum` is a number of the table's own choice that tells the same function which arguments to expect.
+- `2147483647`, the largest signed 32-bit integer, makes a plan without the array's address look very expensive. Such a scan returns no rows.
+
+</Excerpt>
+
+## What doesn't fit
+
+- **Conditions.** `carray` ignores a condition on `value`. SQLite then checks it for every row, so the result is correct, but no index or order of the array is used. When the data is on another machine, this also means sending every row. PostgreSQL's adapter for remote PostgreSQL servers passes conditions on, but only those that [mean the same there](https://github.com/postgres/postgres/blob/REL_18_7/contrib/postgres_fdw/deparse.c#L278-L289). One that contains `now()` is evaluated locally.
+- **Costs.** `carray` estimates 100 rows for every array, whatever its length. The [[systems/databases/query-planning-and-joins#Choosing a join order|order of a join]] may rest on that number.
+- **Values.** `getrlimit` replaces a value that the target can't represent by the nearest one, which has a meaning of its own.
+- **Errors.** `http.FS` converts some errors to those that the server turns into a "404 Not Found" response. Without that, a path below an ordinary file could be reported as a fault of the server.
+
+## Adapter, decorator and proxy
+
+All three wrap an object and pass calls on. They differ in the interface and the purpose:
+
+- An adapter has a different interface from what it wraps.
+- A [[software/design-patterns/decorator|decorator]] has the same interface and adds something to the behaviour, so decorators can be stacked.
+- A [[software/design-patterns/proxy|proxy]] has the same interface and controls the access to an object that may be remote, expensive to create or protected. Go's [`ReverseProxy`](https://github.com/golang/go/blob/go1.27.5/src/net/http/httputil/reverseproxy.go#L100-L102) is a `Handler` that sends each request to another server.
+
+`StripPrefix` takes a `Handler` and returns a `Handler`, which makes it a decorator. It builds the result from a function with the adapter:
+
+<Excerpt file="adapter-code/go-prefix.go" name="Go 1.27.5">
+
+- `Path` is the decoded path of the request, and `RawPath` the original text, set if encoding `Path` would give something else.
+- `r2` is a copy of the request, because a handler shouldn't modify the one that it receives.
+
+</Excerpt>
+
+## Limits
+
+- **Overhead per call.** The comparison shim makes a second indirect call each time it compares two values. PostgreSQL's common types therefore supply functions in the sort's own form.
+- **Growing interfaces.** An optional method that the caller looks for at run time is hidden by an adapter that doesn't have it. Each method added to one side needs a decision in every adapter.
+- **Errors in foreign terms.** An error from the inner side describes an interface that the caller hasn't seen. A browser that asks for part of a file can receive the text ["io.File missing Seek method"](https://github.com/golang/go/blob/go1.27.5/src/net/http/fs.go#L914).

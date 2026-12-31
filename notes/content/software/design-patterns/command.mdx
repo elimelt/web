@@ -1,0 +1,187 @@
+---
+title: Command
+category: Software Engineering
+tags:
+  - system-design
+  - durability
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Representing an operation as data, so that it can be queued, logged, sent, repeated or undone. Examples: Linux work items, io_uring entries, LevelDB write batches, PostgreSQL's write-ahead log and SQLite changesets."
+sources:
+  - title: "Linux v7.4: a socket's last message (net/core/sock_diag.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/core/sock_diag.c#L113-L185
+    type: source code
+  - title: "Linux v7.4: io_uring request handling (io_uring/io_uring.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/io_uring/io_uring.c#L1496-L1976
+    type: source code
+  - title: "io_uring(7), Linux manual page"
+    url: https://man7.org/linux/man-pages/man7/io_uring.7.html
+    type: documentation
+  - title: "LevelDB 1.23: write batches (db/write_batch.cc)"
+    url: https://github.com/google/leveldb/blob/1.23/db/write_batch.cc
+    type: source code
+  - title: "PostgreSQL 18.7: replaying changes to BRIN indexes (src/backend/access/brin/brin_xlog.c)"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/backend/access/brin/brin_xlog.c
+    type: source code
+  - title: "SQLite 3.55.0: changesets (ext/session/sqlite3session.c)"
+    url: https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/session/sqlite3session.c#L4221-L4400
+    type: source code
+---
+
+A function call names an operation and runs it at once, in the calling thread, and leaves no record of itself. A command is a value that describes the operation: which one it is, and its operands. Creating the value and carrying it out are separate steps, so the operation can wait in a queue, run in another thread or on another machine, be written to a log and repeated after a crash, or be turned into its opposite.
+
+A pointer to a function is enough to name the operation in a queue in memory. A log on disk needs a number for the operation and copies of the operands.
+
+## Structure
+
+The smallest form is a function pointer next to the data that the function needs. Linux calls it a work item:
+
+<Excerpt file="command-code/work.h" name="Linux 7.4">
+
+- `data` holds the item's state, such as whether it is already queued.
+- `entry` links the item [[software/design-patterns/intrusive-node|into a queue without a separate node]].
+
+</Excerpt>
+
+The last use of a socket can end in an interrupt handler, which must not sleep. If a monitoring tool has asked to be told, the message is therefore built in a kernel thread. The work item is embedded in a structure that holds the operand, here the socket:
+
+<Excerpt file="command-code/sock-diag.c" name="Linux 7.4">
+
+- `container_of` subtracts the member's offset from the address of `work`, which gives the structure around it.
+- `sk_destruct` frees the socket. If there is no memory for the command, it is called at once, and the monitoring tool gets no message.
+- `GFP_ATOMIC` asks for memory without sleeping.
+- `queue_work` appends the item to a queue. A kernel thread takes it off and [calls `func`](https://github.com/torvalds/linux/blob/v7.4/kernel/workqueue.c#L3512).
+
+</Excerpt>
+
+| Example | The operation is named by | Operands | Carried out |
+| --- | --- | --- | --- |
+| Work item | a function pointer | the structure around it | normally in a kernel thread |
+| [io_uring](#a-table-of-handlers-io_uring) | an index into a table | fields of a fixed entry, pointers to buffers | at once or later, by the kernel |
+| [LevelDB](#operations-encoded-in-a-buffer-leveldb) | a tag byte | copies in the same buffer | on the write, and again when the database is reopened |
+| [PostgreSQL](#changes-to-pages-postgresqls-log) | two numbers | copies in the record, page numbers | after a crash, when a backup is restored, and on standby servers |
+| [SQLite](#undo-inverting-a-sqlite-changeset) | an operation byte | old and new values | when applied to a database, as recorded or inverted |
+
+## A table of handlers: io_uring
+
+With io_uring, a program requests input and output by writing entries, normally of 64 bytes, into a queue that it shares with the kernel. An entry can't hold a kernel function's address, since the program could forge one. It holds a number instead, the opcode, which selects a row of this [[software/design-patterns/operations-table|table of functions]]:
+
+<Excerpt file="command-code/uring-opdef.c" name="Linux 7.4">
+
+- `needs_file` says that the entry names an open file, and `audit_skip` leaves the operation out of the security audit log.
+
+</Excerpt>
+
+Each operation has two functions. `prep` reads the operands out of the entry, and `issue` performs the operation. The code around them is common to all opcodes:
+
+<Excerpt file="command-code/uring-dispatch.c" name="Linux 7.4">
+
+- An SQE (submission queue entry) is the command as the program wrote it. `io_kiocb` is the kernel's own record of the request.
+- `READ_ONCE` reads the field exactly once. The program can overwrite the entry at any time, so a second read could return a different value from the one that was checked.
+- `unlikely` marks a branch as rare for the compiler.
+- `array_index_nospec`, in the closed part, keeps the index in range even while the CPU [[systems/security/speculative-execution|runs ahead of the check]].
+
+</Excerpt>
+
+For `fsync`, which makes a file's data durable, the two functions are short:
+
+<Excerpt file="command-code/uring-sync.c" name="Linux 7.4">
+
+- `io_kiocb_to_cmd` returns the part of the request that is reserved for the operation's own fields.
+- `REQ_F_FORCE_ASYNC` sends the request to a worker thread, because `fsync` blocks.
+- If offset and length are both zero, `LLONG_MAX`, the largest signed 64-bit number, is passed as the end, and the range covers the whole file.
+- `IORING_FSYNC_DATASYNC` asks for `fdatasync`, which leaves out metadata that isn't needed to read the data. `IOU_COMPLETE` says that the request is finished.
+- `io_req_set_res` stores the result, which the program receives in a completion entry together with the `user_data` value from its command.
+
+</Excerpt>
+
+## Operations encoded in a buffer: LevelDB
+
+A LevelDB `WriteBatch` is a string of bytes: a header, then for each operation a tag and the key, followed by the value if there is one. `Put` and `Delete` append to it and raise the count in the header. They don't touch the database.
+
+<Excerpt file="command-code/leveldb-put.cc" name="LevelDB 1.23">
+
+- `rep_` is the string. Its header is a 64-bit sequence number and a 32-bit count of the operations.
+- A length-prefixed slice is a length and then that many bytes.
+
+</Excerpt>
+
+`Iterate` decodes the string and calls a method of a handler for each operation:
+
+<Excerpt file="command-code/leveldb-iterate.cc" name="LevelDB 1.23">
+
+- A `Slice` is a pointer and a length. `remove_prefix` moves the pointer forward.
+
+</Excerpt>
+
+The handler gives the operations their effect. This one applies them to the table of recent writes in memory:
+
+<Excerpt file="command-code/leveldb-inserter.cc" name="LevelDB 1.23">
+
+- A deletion is stored as an entry of its own, which hides older values of the key.
+- `sequence_` numbers each change in the database, so that a read can find the latest value.
+
+</Excerpt>
+
+[A write](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L1229-L1240) appends the string to a log and then applies it with this handler. [Opening the database](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L432-L448) reads the strings from the log and applies them with the same handler. The tool that prints a log file uses [another handler](https://github.com/google/leveldb/blob/1.23/db/dumpfile.cc#L74-L93). The operations of several waiting threads can also be [joined into one batch](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L1275-L1321), which needs only one write to the log.
+
+## Changes to pages: PostgreSQL's log
+
+PostgreSQL's log describes changes to pages of its files. The order is the reverse of LevelDB's: the page in memory is changed first, and the record says how to repeat that change. The page is written to disk only after the record is. Here an entry of a BRIN index, which stores a summary for each range of a table's pages, is overwritten in place:
+
+<Excerpt file="command-code/pg-brin-log.c" name="PostgreSQL 18.7">
+
+- An error inside a critical section restarts the server, since the page would otherwise contain a change that isn't in the log.
+- `RelationNeedsWAL` is false for tables that aren't logged, such as temporary ones.
+- `xlrec` says which entry of the page is replaced. `XLogRegisterBuffer` adds the page's address, and `XLogRegisterBufData` the new contents.
+- `REGBUF_STANDARD` says that the page has the usual layout, so that its unused middle can be left out if the record includes a copy of the whole page. `unconstify` casts away `const`.
+- An LSN (log sequence number) is a position in the log. `PageSetLSN` stores the position of the page's latest change in the page.
+
+</Excerpt>
+
+A record is identified by a resource manager, such as `RM_BRIN_ID`, and an operation. Recovery uses the first as an index into a [table of functions](https://github.com/postgres/postgres/blob/REL_18_7/src/include/access/rmgrlist.h#L28-L49) and [calls the redo function there](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/access/transam/xlogrecovery.c#L2026), which selects by the second:
+
+<Excerpt file="command-code/pg-brin-redo.c" name="PostgreSQL 18.7">
+
+- `EndRecPtr` is the LSN of the record's end.
+- `elog(PANIC, …)` stops the server. Skipping a change would leave a damaged index.
+- `MarkBufferDirty` notes that the page has to be written back.
+
+</Excerpt>
+
+## Carrying a command out twice
+
+After a crash, the log contains changes that reached the disk and changes that didn't. Replaying a change that is already in the page could insert an entry twice. PostgreSQL compares positions in the log before each change:
+
+<Excerpt file="command-code/pg-page-lsn.c" name="PostgreSQL 18.7">
+
+- The first branch applies to records that hold a copy of the whole page. The copy is restored without a comparison, because the page may have been [[systems/databases/write-ahead-logging-and-recovery#Torn pages and full-page writes|written only in part]].
+- `BLK_NOTFOUND` means that the page doesn't exist, normally because a later record removes it.
+
+</Excerpt>
+
+A command is **idempotent** if carrying it out twice has the same effect as once. "Set the balance to 50" is, and "add 10" isn't. LevelDB logs values with their sequence numbers, so repeating the log rebuilds the same entries. A command that isn't idempotent needs an identity that can be compared with what has already been done, as with the LSN in the page.
+
+## Undo: inverting a SQLite changeset
+
+Redo needs only the new value. Undo also needs the old one, which has to be saved when the change is made. SQLite's session extension records changes to tables as a changeset, which can be applied to another database. `sqlite3changeset_invert` turns it into one that has the opposite effect:
+
+<Excerpt file="command-code/sqlite-invert.c" name="SQLite 3.55.0">
+
+- `apVal` holds the old values of the row's `nCol` columns, followed by the new ones.
+- `abPK` marks the columns of the primary key, which identify the row. An update records them only among the old values.
+- `bIndirect` marks a change that followed from another, for example through a trigger.
+- `rc` is an error code. The `sessionAppend` functions do nothing if it is already set.
+
+</Excerpt>
+
+A list of commands usually has to be undone from the last to the first. A session's changeset needs no reversal, because it has [at most one change for each primary key](https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/session/sqlite3session.h#L310-L317). SQLite also has a smaller format without the old values, the patchset, for which `sqlite3changeset_invert` [returns an error](https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/session/sqlite3session.h#L487-L491).
+
+## Limits
+
+- **Pointers in a queued command.** What they point to has to live until the command has run. The work item above owns its socket and frees it. An io_uring entry can be reused once the kernel has taken it, but the buffer of a read has to [stay valid until completion](https://man7.org/linux/man-pages/man7/io_uring.7.html). LevelDB copies keys and values.
+- **Old commands and new code.** A stored command outlives the program that wrote it. Its numbers can't be reassigned, and the code has to handle numbers it doesn't recognise. io_uring returns `EINVAL`. LevelDB reports corruption, and recovery then [drops the rest of that batch](https://github.com/google/leveldb/blob/1.23/db/db_impl.cc#L444-L448) unless `paranoid_checks` is set. PostgreSQL marks each log page with a [version number](https://github.com/postgres/postgres/blob/REL_18_7/src/include/access/xlog_internal.h#L34) and rejects others.
+- **Late errors.** The code that issued the command has often continued by the time it fails. A work function returns nothing, so an error in it is lost unless both sides agree on a place for it. io_uring returns results through a second queue.
