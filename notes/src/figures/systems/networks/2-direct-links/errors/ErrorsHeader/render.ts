@@ -50,7 +50,8 @@ export function verdict(rule: Rule, flips: Set<number>, j: Judged, shape = false
 export function reading(rule: Rule, j: Judged): string {
   const changed = misread(sent(rule), j.words);
   if (!changed.length) return "Every field reads as it was sent.";
-  return changed.map((f) => `<span class="eh-field">${f.name} <s>${f.was}</s> <b>${f.now}</b></span>`).join(" ");
+  const spell = (v: string) => v.replace("DF", "don’t fragment").replace("MF", "more fragments");
+  return changed.map((f) => `<span class="eh-field">${f.name} <s>${spell(f.was)}</s> <b>${spell(f.now)}</b></span>`).join(" ");
 }
 
 export function render(rule: Rule, start: string): string {
