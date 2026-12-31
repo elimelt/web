@@ -33,7 +33,7 @@ sources:
 
 `asm volatile("" : "+r"(x) : : "memory")` adds no instruction to a program. It tells the compiler that this point reads and changes the register that holds `x`, and may do the same to any memory. Compilers delete computations whose results are never used, and most of a benchmark's results aren't. The statement makes them count as used.
 
-It has no effect on the processor, which runs instructions out of order and can start the timed work before it has read the clock. A fence instruction prevents that. The clock speed and other programs on the same core are controlled outside the program.
+It doesn't constrain the processor, which runs instructions out of order and can start the timed work before it has read the clock. A fence instruction prevents that. The clock speed and other programs on the same core are controlled outside the program.
 
 ## Parts of an empty asm statement
 
@@ -83,7 +83,7 @@ An input that is a constant in the source also has to be hidden, or the compiler
 
 GCC deletes the stores in <Try on="fill" do="50-54">`fill_memory`</Try>, because no pointer to `a` leaves the function and so no other code could read it. In <Try on="fill" do="55-59">`fill_pointer`</Try> the statement receives the address, and the stores remain.
 
-Several projects have names for these forms. Google Benchmark's [`DoNotOptimize(x)`](https://github.com/google/benchmark/blob/main/include/benchmark/utils.h) is the whole statement, and Linux has [`barrier()`](https://github.com/torvalds/linux/blob/v6.18/include/linux/compiler.h#L82-L103) for the clobber alone, `barrier_data(p)` for the clobber with a pointer, and [`OPTIMIZER_HIDE_VAR(x)`](https://github.com/torvalds/linux/blob/v6.18/include/linux/compiler.h#L160-L164) for the operand without the clobber.
+Several projects have names for these forms. Google Benchmark's [`DoNotOptimize(x)`](https://github.com/google/benchmark/blob/main/include/benchmark/utils.h) is the whole statement, and Linux has [`barrier()`](https://github.com/torvalds/linux/blob/v6.18/include/linux/compiler.h#L82-L103) for the clobber alone, `barrier_data(p)` for the clobber with a pointer, and [`OPTIMIZER_HIDE_VAR(x)`](https://github.com/torvalds/linux/blob/v6.18/include/linux/compiler.h#L160-L164) for the operand, without the clobber and without `volatile`: the statement disappears if `x` isn't used later.
 
 ### Effects on the measured loop
 
@@ -97,11 +97,11 @@ Accesses to other variables are [not ordered](https://gcc.gnu.org/onlinedocs/gcc
 
 ## Noinline, noipa and likely
 
-A function under test is usually kept separate from its caller. `noinline` doesn't fully do this. GCC still reads the function's body while it compiles the caller, and may delete a call without side effects or make a copy for constant arguments. These two calls discard their result:
+A function under test should be compiled separately from its caller. `noinline` doesn't fully achieve this. GCC still reads the function's body while it compiles the caller, and may delete a call without side effects or make a copy for constant arguments. These two calls discard their result:
 
 <Listing file="benchmark-idioms-experiments/forms.c" lines="100-103" />
 
-The first compiles to nothing but `ret`, and the second makes the call. [`noipa`](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/gcc/doc/extend.texi#L3613-L3624) (no interprocedural analysis) makes GCC treat the body as unknown. Clang 18 ignores the attribute with a warning. The GCC manual's advice for `noinline` is to put an empty `asm` in the function, which then counts as having a side effect.
+The first compiles to only `ret`, and the second makes the call. [`noipa`](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/gcc/doc/extend.texi#L3613-L3624) (no interprocedural analysis) makes GCC treat the body as unknown. Clang 18 ignores the attribute with a warning. The GCC manual's advice for `noinline` is to put an empty `asm` in the function, which then counts as having a side effect.
 
 `likely(x)` and `unlikely(x)` in kernel code are [`__builtin_expect(!!(x), 1)`](https://github.com/torvalds/linux/blob/v6.18/include/linux/compiler.h#L76-L77) and the same with 0. The `!!` turns any nonzero value into 1. GCC then [assumes a probability of 90%](https://gcc.gnu.org/onlinedocs/gcc-13.3.0/gcc/Other-Builtins.html) and places the expected path directly after the test, with a jump to the other. For a simple `if` this placement is [the only difference](benchmark-idioms-experiments/asm.txt) in the output, and the [[hardware/computer-architecture/pipelining-hazards-branch-prediction|branch predictor]] still learns from the actual outcomes.
 
@@ -128,7 +128,7 @@ idiv   %rsi
 
 The processor can still run the three out of order. No compiler barrier prevents that, since none of them emits an instruction. `rdtsc` [doesn't wait](https://www.felixcloutier.com/x86/rdtsc) for earlier instructions, and later ones may start before it has read the counter.
 
-`lfence` [waits until all earlier instructions have completed](https://www.felixcloutier.com/x86/lfence), and no later one starts before it has. The name stands for *load fence*, but the wait covers arithmetic too, which is also why it [[systems/security/speculative-execution#Index masks and fences|stops speculation]]. It doesn't wait for stores to leave the store buffer. Ordering stores and loads between threads needs [[systems/operating-systems/concurrency/memory-ordering#Ordering guarantees by architecture|other fences]].<Side>On AMD processors `lfence` has this effect only if a configuration bit is set, and [Linux sets it](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cpu/amd.c#L1133-L1145).</Side>
+`lfence` [waits until all earlier instructions have completed](https://www.felixcloutier.com/x86/lfence), and no later one starts before it has. Although the name stands for *load fence*, the wait covers arithmetic too, and it therefore also [[systems/security/speculative-execution#Index masks and fences|stops speculation]]. It doesn't wait for stores to leave the store buffer. Ordering stores and loads between threads needs [[systems/operating-systems/concurrency/memory-ordering#Ordering guarantees by architecture|other fences]].<Side>On AMD processors `lfence` has this effect only if a configuration bit is set, and [Linux sets it](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cpu/amd.c#L1133-L1145).</Side>
 
 In the figure the timed work is a chain of 30 multiplications, 74 ticks long. A longer, unrelated chain comes before it.
 
@@ -141,13 +141,11 @@ With all three fences the difference is 118 ticks, and 41 of them remain when th
 - <Try on="fences" do="a b">Without the third</Try>, the clock stops before the work is done.
 - <Try on="fences" do="none">With none</Try>, the difference is 101 ticks whether the timed work is there or not.
 
-`rdtscp` waits for earlier instructions by itself, so it can replace the third fence and the second `rdtsc`. The result was again 118. It also returns a number that [Linux sets](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cpu/common.c#L2314-L2320) to identify the CPU, which shows whether the thread moved between the readings. Later instructions may start before it has read the counter, so [a 2010 Intel paper](https://cis.temple.edu/~qzeng/cis3207-spring18/files/ia-32-ia-64-benchmark-code-execution-paper.pdf) puts another waiting instruction after it, `cpuid`. A fourth fence in that place changed nothing in this test.
-
-In a virtual machine `cpuid` [[systems/operating-systems/virtualization/cpu#Which operations need an exit|exits to the hypervisor]] and takes microseconds, so `lfence` is preferable there.
+`rdtscp` waits for earlier instructions by itself, so it can replace the third fence and the second `rdtsc`. The result was again 118, but 47 instead of 41 remain without the work. It also returns a number that [Linux sets](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/cpu/common.c#L2314-L2320) to identify the CPU, which shows whether the thread moved between the readings. Later instructions may start before it has read the counter, so [a 2010 Intel paper](https://cis.temple.edu/~qzeng/cis3207-spring18/files/ia-32-ia-64-benchmark-code-execution-paper.pdf) puts another waiting instruction after it, `cpuid`. In a virtual machine `cpuid` [[systems/operating-systems/virtualization/cpu#Which operations need an exit|exits to the hypervisor]] and takes microseconds, so `lfence` is preferable.
 
 ## Ticks, cycles and nanoseconds
 
-The TSC doesn't count core cycles. On current processors it runs [at a constant rate](https://xem.github.io/minix86/manual/intel-x86-and-64-manual-vol3/o_fe12b1e2a880e0ce-615.html) whatever the core's clock does, and `/proc/cpuinfo` then lists `constant_tsc` and `nonstop_tsc`.
+The TSC doesn't count core cycles. On current processors it runs [at a constant rate](https://xem.github.io/minix86/manual/intel-x86-and-64-manual-vol3/o_fe12b1e2a880e0ce-615.html) whatever the core's clock does, and also in deep idle states. `/proc/cpuinfo` then lists `constant_tsc` and `nonstop_tsc`.
 
 Here the counter ran at 2.8 GHz and the core at 3.2 to 3.4 GHz, so a multiplication of 3 cycles took about 2.5 ticks. The core's speed comes from timing a long chain of dependent additions, which take one cycle each. The [[systems/performance/microbenchmarks/store_fwd|store-forwarding]] and [[systems/performance/microbenchmarks/tlb|TLB]] benchmarks measure the core's speed this way.
 
@@ -160,7 +158,7 @@ Here the counter ran at 2.8 GHz and the core at 3.2 to 3.4 GHz, so a multiplicat
 | `lfence; rdtsc; lfence` | 17.6 |
 | `clock_gettime` | 19.1 |
 
-A pair of `clock_gettime` calls adds about 19 ns to an interval. That is under 1% once the interval is longer than 1.9 µs, or about 2,200 of these multiplications. Benchmarks therefore time a loop of thousands or millions of steps, and fences matter only for short sections timed one at a time.
+A pair of `clock_gettime` calls adds about 19 ns to an interval. That is under 1% once the interval is longer than 1.9 µs, or about 2,200 of these multiplications. Fences therefore matter only for short sections timed one at a time.
 
 ## Subtracting overhead
 
@@ -182,9 +180,7 @@ The number 2 has no meaning of its own. `/proc/interrupts` shows which CPUs hand
 
 ## Interruptions in a virtual machine
 
-A virtual CPU is a thread of the host, and the guest isn't told when it stops. A loop that did nothing but read the counter for 10 seconds found about 21,000 gaps of over 1 µs, which took 2.8 to 3.0% of the time. The longest was 4 ms.
-
-The guest's kernel had run other threads on that CPU for at most 0.15% of the time. The `steal` column of `/proc/stat`, meant for time taken by the host, didn't change. Some of the gaps are the guest's own interrupts, and the host's share isn't known.
+A virtual CPU is a thread of the host, and the guest isn't told when it stops. A loop that did nothing but read the counter for 10 seconds found about 21,000 gaps of over 1 µs, which took 2.8 to 3.0% of the time. The longest in three runs was 4 ms. Other threads of the guest took at most 0.15% of the time. The rest is the guest's own interrupts and the host, in unknown shares: the `steal` column of `/proc/stat`, meant for time taken by the host, didn't change.
 
 Interruptions only lengthen a sample. The median of many short samples, or the minimum, is therefore less affected than the total time divided by the number of steps.
 

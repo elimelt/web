@@ -14,9 +14,9 @@ def multiply(a, b, m=0x11d):
     while b:
         if b & 1:
             product ^= a      # add a, once for each 1 in b
-        a <<= 1               # a times x
+        a <<= 1               # a times z
         if a & 0x100:
-            a ^= m            # x^8 is present: subtract m
+            a ^= m            # z^8 is present: subtract m
         b >>= 1
     return product
 
