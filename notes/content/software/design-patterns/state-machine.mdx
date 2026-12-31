@@ -1,0 +1,138 @@
+---
+title: State Machine
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Code whose response to an event depends on the current state, written as a switch, a table, a function per state, a function that returns the next state, and a type per state. Examples from Linux TCP, etcd's Raft, Go's template lexer and rustls."
+sources:
+  - title: "Linux v7.4: TCP input and state changes (net/ipv4/tcp_input.c, net/ipv4/tcp.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_input.c#L7365-L7481
+    type: source code
+  - title: "etcd-io/raft v3.6.0: raft.go"
+    url: https://github.com/etcd-io/raft/blob/v3.6.0/raft.go
+    type: source code
+  - title: "Go 1.27.5: text/template lexer (src/text/template/parse/lex.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/text/template/parse/lex.go
+    type: source code
+  - title: "rustls 0.23.49: TLS 1.3 client states (rustls/src/client/tls13.rs)"
+    url: https://github.com/rustls/rustls/blob/v/0.23.49/rustls/src/client/tls13.rs
+    type: source code
+---
+
+The right response to an event often depends on earlier events. When a TCP socket receives a FIN, it moves to `CLOSE_WAIT` if the connection was open, moves to `CLOSING` if its own FIN is still unacknowledged, and changes nothing if the FIN is a retransmission. A state machine stores everything that matters about the past in one variable, the **state**. The state and the event together select an action and the next state.
+
+The alternative is a set of flags, such as `fin_sent`, `fin_received` and `connected`. With $n$ flags there are $2^n$ combinations, most of them meaningless, and each handler has to exclude those itself. A state variable can only hold the listed states.
+
+## Structure
+
+When a program closes a TCP socket in the ordinary way, the only question is which state follows and whether a FIN has to be sent. Linux stores the answer for each state in an array, with the action as a flag beside the next state:
+
+<Excerpt file="state-machine-code/tcp-close.c" name="Linux 7.4">
+
+- `[TCP_ESTABLISHED] = …` is a C designated initializer. It sets the element at that index.
+- State numbers fit in four bits. `TCP_STATE_MASK` is `0xF` and selects them, and `TCP_ACTION_FIN` is a bit above them, `1 << 7`.
+
+</Excerpt>
+
+The whole transition function can be read, printed or checked against a specification without following any control flow. A table suits this event because each action is a single bit. In a table with larger actions, each entry usually holds a function pointer as well.
+
+The forms below differ in what represents a state and in where the next state is written down.
+
+| Form | A state is | The next state is | Suits |
+| --- | --- | --- | --- |
+| [Table](#structure) | an index | an entry in the table | many transitions with little action |
+| [Switch](#switch-tcp-segments-in-linux) | an enum value | assigned inside a case | states that share most of their code |
+| [Function per state](#function-per-state-raft-roles-in-etcd) | a function pointer | assigned with the other fields that change | states that each handle many events |
+| [Returned function](#returned-function-the-go-template-lexer) | a function | its return value | scanners and parsers |
+| [Type per state](#type-per-state-tls-handshakes-in-rustls) | an object with its own fields | a new object that replaces it | states that hold different data |
+
+## Switch: TCP segments in Linux
+
+`tcp_rcv_state_process` handles a segment for every TCP state except `ESTABLISHED` and `TIME_WAIT`, which have paths of their own. Most of its work, such as validating sequence numbers and processing the ACK, is the same in all states and stands outside the switch. This switch runs after the ACK has been processed and moves the connection on if the ACK covered the SYN or FIN that the state was waiting for.
+
+<Excerpt id="tcp" file="state-machine-code/tcp-receive.c" name="Linux 7.4">
+
+- `sk` is the socket, `tp` the same socket seen as a TCP socket, and `skb` the received segment.
+- `snd_una` is the oldest sequence number not yet acknowledged and `write_seq` is the end of everything queued to send. They are equal once the peer has acknowledged all data and the FIN.
+- `req` is set only for a TCP Fast Open connection, which can carry data before the handshake is complete.
+- `tcp_time_wait` replaces the socket with a smaller structure that stays until the TIME_WAIT timer expires.
+- `tcp_done` moves the socket to `CLOSE`.
+- `consume` is a label at the end of the function that frees the segment.
+
+</Excerpt>
+
+`FIN_WAIT1` waits for the ACK of its own FIN and moves to `FIN_WAIT2`. `CLOSING` and `LAST_ACK` wait for the same ACK, and leave for `TIME_WAIT` and `CLOSE`. The peer's FIN is a separate event with [a switch of its own](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_input.c#L4980-L5018) in `tcp_fin`.
+
+These changes go through one function. `tcp_set_state` maintains the counters of open connections and releases a port that was chosen automatically, whichever code path caused the transition:
+
+<Excerpt file="state-machine-code/tcp-set-state.c" name="Linux 7.4">
+
+- `TCP_MIB_CURRESTAB` counts connections in `ESTABLISHED` or `CLOSE_WAIT`, and `TCP_MIB_ESTABRESETS` counts those that went from there straight to `CLOSE`. `netstat -s` prints both.
+- `unhash` removes the socket from the table that incoming segments are looked up in.
+- `fallthrough` is a macro that tells the compiler that the missing `break` is intended.
+
+</Excerpt>
+
+## Function per state: Raft roles in etcd
+
+A [[systems/distributed-systems/consensus-and-commit/raft|Raft]] server is a follower, a candidate or a leader, and the same message means something different to each role. etcd's implementation stores the current role's message handler in a field, `step`, and its timer handler in another, `tick`. A transition assigns new values to both.
+
+<Excerpt file="state-machine-code/raft-states.go" name="etcd raft 3.6.0">
+
+- `MsgProp` is a client's proposal for the log, `MsgApp` carries log entries from a leader, and `MsgSnap` carries a snapshot.
+- `r.poll` records a vote and reports whether the votes so far decide the election.
+- A pre-candidate asks whether it could win [[systems/distributed-systems/consensus-and-commit/raft#Election timeouts and Pre-Vote|before it raises the term]]. It shares the candidate's handler.
+
+</Excerpt>
+
+Handlers never assign `r.state` themselves. They call `becomeFollower`, `becomeCandidate` or `becomeLeader`, which set every field that the role needs and panic on a transition that Raft doesn't have. The enum `r.state` remains beside the function pointers because functions can't be compared or printed in Go.
+
+## Returned function: the Go template lexer
+
+In the lexer of Go's `text/template`, a state is a function that scans some input and returns the function to run next. `nil` ends the scan, here whenever a token is ready.
+
+<Excerpt file="state-machine-code/go-lexer.go" name="Go 1.27.5">
+
+- `l.start` and `l.pos` delimit the text of the current token.
+- `emit` and `emitItem` store the token in `l.item` and return `nil`, which ends the loop in `nextItem`.
+- A trim marker is the hyphen in `{{-` and `-}}`, which removes the white space next to it.
+
+</Excerpt>
+
+The lexer has no field for its state. The loop's local variable holds the return value of the last function. Between tokens the lexer does have to store where it was, and one flag, `insideAction`, is enough for that.
+
+## Type per state: TLS handshakes in rustls
+
+rustls represents each point of a TLS handshake as a struct that implements the trait `State`. `handle` takes `self` by value, so the old state can't be used again, and returns the state that replaces it.
+
+<Excerpt file="state-machine-code/rustls-state.rs" name="rustls 0.23.49">
+
+- `Box<dyn State<Data>>` is a pointer to an object of any type that implements the trait.
+- `'m` is the lifetime of the message. A state may borrow from the message until `into_owned` copies what it still needs.
+
+</Excerpt>
+
+A state holds only the fields that exist at that point of the handshake. `ExpectFinished` carries two values that show that the server's certificate and signature were verified, in this handshake or in the earlier one that it resumes. It adds a third after checking the Finished message, and the state for application data can't be constructed without all three:
+
+<Excerpt file="state-machine-code/rustls-finished.rs" name="rustls 0.23.49">
+
+- `ServerCertVerified`, `HandshakeSignatureValid` and `FinishedMessageVerified` are types of size zero. Each has one constructor, named `assertion`, so every place that claims a check was done can be found by searching for it.
+- The transcript hash covers all handshake messages so far. Finished contains a MAC of it, which shows that they arrived unaltered.
+- `ct_eq` compares in constant time, so that the time taken doesn't show how many bytes were right.
+
+</Excerpt>
+
+A message that the current state doesn't expect makes `require_handshake_msg!` return an error, and the connection ends with an `unexpected_message` alert. In the switches above, an unexpected event matches no case and passes through unnoticed unless a `default` handles it.
+
+## Limits
+
+- **Nested structure.** A fixed set of states can't match brackets of any depth. The Go lexer counts parentheses in a separate variable, and a parser adds a stack.
+- **Independent concerns.** Two machines combined into one need the product of their states. Linux keeps TCP's congestion state (`Open`, `Disorder`, `CWR`, `Recovery`, `Loss`) in [a field of its own](https://github.com/torvalds/linux/blob/v7.4/include/net/inet_connection_sock.h#L103) beside the connection state.
+- **Mostly linear sequences.** If each state has one successor, a thread or a coroutine expresses the order as ordinary statements. Rust's compiler turns an `async` function [into a state machine](https://google.github.io/comprehensive-rust/concurrency/async/state-machine.html) with a state for each `.await`.
+- **Concurrent events.** Reading the state and storing the next one must be atomic. All of the TCP code above runs with the socket's lock held.
