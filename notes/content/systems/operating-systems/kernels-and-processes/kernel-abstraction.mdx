@@ -67,15 +67,15 @@ The next figure groups the twelve by this number, as Linux sets it. The buttons 
 
 <RingNumbers id="numbers" />
 
-`hlt` and `rdmsr` are *privileged* instructions: their number is always 0. The kernel sets the next four numbers, in the flags register, the interrupt table and the [[systems/operating-systems/memory/paging|page table]].<Side>On Intel processors with the Meltdown flaw, a load that failed the page's check faulted, but [[systems/security/speculative-execution|too late]] to keep the byte secret.</Side>
+`hlt` and `rdmsr`, which reads a model-specific register, are *privileged* instructions: their number is always 0. The kernel sets the next four numbers, in the flags register, the interrupt table and the [[systems/operating-systems/memory/paging|page table]].<Side>On Intel processors with the Meltdown flaw, a load that failed the page's check faulted, but [[systems/security/speculative-execution|too late]] to keep the byte secret.</Side>
 
 The I/O privilege level guards the interrupt flag. <Try on="numbers" do="iopl=3">If it were 3</Try>, a program could disable interrupts and loop. That would block the timer interrupt that the kernel needs to [[systems/operating-systems/kernels-and-processes/kernel-preemption|take the processor back]].
 
 The same check protects the numbers themselves. The tables are in kernel memory, and `lidt`, which loads another interrupt table, is privileged. Raising the I/O privilege level requires mode 0, so <Try on="twelve" do="popf_iopl">the last of the twelve</Try> is ignored.
 
-The entries of the interrupt table are called gates, and each has its own level. Linux [opens gate 3](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/idt.c) to programs for debuggers' breakpoints, and gate `0x80` for the older kind of system call. Gate 14 stays at 0. Real page faults still pass it, because the processor compares [only `int` instructions](https://www.felixcloutier.com/x86/intn:into:int3:int1) with the gate's level, and neither its own exceptions nor device interrupts.<Side>FRED, a newer event mechanism that Linux 7.4 uses where available, has no gates. Every `int` instruction enters the kernel, and [Linux rejects](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/entry_fred.c) the ones it doesn't offer, with the same error code.</Side>
+The entries of the interrupt table are called gates, and each has its own level. Linux [opens gate 3](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/idt.c) to programs for debuggers' breakpoints, and gate `0x80` for the older kind of system call. Gate 14 stays at 0. Real page faults still pass it, because the processor compares [only `int` instructions](https://www.felixcloutier.com/x86/intn:into:int3:int1) with the gate's level, and neither its own exceptions nor device interrupts.<Side>FRED (flexible return and event delivery), a newer event mechanism that Linux 7.4 uses where available, has no gates. Every `int` instruction enters the kernel, and [Linux rejects](https://github.com/torvalds/linux/blob/v7.4/arch/x86/entry/entry_fred.c) the ones it doesn't offer, with the same error code.</Side>
 
-In <Try on="numbers" do="mode=0">mode 0</Try> all twelve run.<Side>The figure omits SMAP, a check that Linux enables where the processor has it. Kernel code then faults on a page that programs may use, unless it lifts the check first.</Side>
+In <Try on="numbers" do="mode=0">mode 0</Try> all twelve run.<Side>The figure omits SMAP (supervisor mode access prevention), a check that Linux enables where the processor has it. Kernel code then faults on a page that programs may use, unless it lifts the check first.</Side>
 
 <span id="what-a-refusal-tells-you"></span>
 
@@ -92,7 +92,7 @@ traps: hlt[24592] general protection fault ip:55a54e02d131 sp:7ffec42a9d20
   error:0 in hlt[1131,55a54e02d000+1000]
 ```
 
-`1131` is the position of `hlt` in the file. The error code comes from the processor and can identify the comparison that failed:
+`1131` is the position of `hlt` in the file. The error code comes from the processor and can identify the comparison that failed:<Side>Above its low bits, `cs` holds the number of an entry in the segment table (GDT), times 8. [Linux](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/segment.h) has its own code at entry 2, which gives `0x10`, and a 64-bit program's at entry 6, which gives 6 × 8 + 3 = `0x33`. The error codes of exception 13 hold the entry's number in the same way.</Side>
 
 | Exception | Error code | Cause | Meaning of the code |
 | --- | --- | --- | --- |
@@ -104,13 +104,13 @@ traps: hlt[24592] general protection fault ip:55a54e02d131 sp:7ffec42a9d20
 
 The 4 in a page fault's code is absent when the kernel itself follows a bad pointer.<Side>Linux [always adds the 1](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/fault.c) when it reports a kernel address to a program. Otherwise the code would reveal which kernel pages exist.</Side>
 
-A general protection fault with code 0 can also come from a read through a pointer that no address space can contain, such as `0x8000000000000000`.
+A general protection fault with code 0 can also come from a read through a pointer that no address space can contain (a [[systems/operating-systems/memory/paging#Why four levels of nine bits|non-canonical address]]), such as `0x8000000000000000`.
 
 <span id="when-nobody-is-told"></span>
 
 ## `popfq` fails without an exception
 
-This C function uses `popfq` to request that interrupts be disabled:
+This C function uses `popfq` to request that interrupts be disabled:<Side>GCC replaces `%0` with the register that it chose for `wanted`, as `"r"` asks. `"cc"` tells GCC that the code changes the flags.</Side>
 
 <Listing id="popf" file="kernel-abstraction-experiments/twelve.c" lines="34-41" name="twelve.c" />
 
@@ -126,7 +126,7 @@ This breaks a hypervisor that runs a guest's kernel in user mode and depends on 
 
 After handling these faults, Linux lets the program continue:
 
-- `sidt` reads the address of the interrupt table. Newer processors can make it fault in user mode, and Linux then [supplies a substitute](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/umip.c), the constant `0xffffffffffff0000`.
+- `sidt` reads the address of the interrupt table. Newer processors can make it fault in user mode (UMIP, user-mode instruction prevention), and Linux then [supplies a substitute](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/umip.c), the constant `0xffffffffffff0000`. Programs such as Wine expect an address in the kernel's memory, and this one lies near its top.
 - A privileged process that calls `iopl(3)` gets access to the I/O ports, but the level in its flags stays 0, so `cli` still faults. Linux [skips the instruction](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/traps.c) and logs that it is “pretending it's a NOP”.
 
 <span id="how-the-two-bits-change"></span>
@@ -143,7 +143,7 @@ The mode changes only together with the address of the next instruction.
 
 ## Processor modes on MIPS
 
-MIPS32 keeps the mode in the Status register of coprocessor 0, the part that controls the processor. Debugging aside, the processor is in [kernel mode](https://courses.cs.washington.edu/courses/cse378/resources/mips32v3.pdf) if the KSU field is `00`, or if either of the bits EXL and ERL is 1.
+MIPS32 keeps the mode in the Status register of coprocessor 0, the part that controls the processor. Debugging aside, the processor is in [kernel mode](https://courses.cs.washington.edu/courses/cse378/resources/mips32v3.pdf) if the KSU field (kernel, supervisor or user) is `00`, or if either of the bits EXL and ERL is 1.
 
 An exception sets EXL and leaves KSU unchanged, so the handler starts in kernel mode. When `eret` clears EXL, KSU gives the mode to return to.
 

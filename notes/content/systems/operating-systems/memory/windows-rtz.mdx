@@ -100,11 +100,11 @@ The figure shows the page after an interrupt at the selected line, and the error
 <details>
 <summary>How the counts were made</summary>
 
-[`rtz.c`](/systems/operating-systems/memory/windows-rtz-experiments/rtz.c) zeroes a 4 KiB page, checks every byte, and repeats until 10,000 signals have arrived. It then does the same with the sum. [`run.sh`](/systems/operating-systems/memory/windows-rtz-experiments/run.sh) records each of the twelve cases three times, and the counts above are the totals of the [three runs](/systems/operating-systems/memory/windows-rtz-experiments/counts.jsonl). With the wide registers, about a third of the signals arrive inside the zeroing loop, and the numbers beside the code in the figure count only those. No signal arrived between `sub` and `jnz`, which this processor runs as one, so they share a line.
+[`rtz.c`](/systems/operating-systems/memory/windows-rtz-experiments/rtz.c) zeroes a 4 KiB page, checks every byte, and repeats until 10,000 signals have arrived. It then does the same with the sum. [`run.sh`](/systems/operating-systems/memory/windows-rtz-experiments/run.sh) records each of the twelve cases three times, and the counts above are the totals of the [three runs](/systems/operating-systems/memory/windows-rtz-experiments/counts.jsonl). With the wide registers, about a third of the signals arrive inside the zeroing loop, and the numbers beside the code in the figure count only those. No signal arrived between `sub` and `jnz`, which this processor [fuses and runs as one instruction](https://www.corsix.org/content/x86-macro-op-fusion-notes) (macro-fusion), so they share a line.
 
 The code was compiled with gcc 13.3 and run in a virtual machine on an Intel Xeon with Linux 6.18. The parts that check the results are compiled without vector registers, because the handler would overwrite their values too.
 
-The times are medians from [`cost.c`](/systems/operating-systems/memory/windows-rtz-experiments/cost.c), run with nothing else on the machine. The vector state there can take up to 11,008 bytes, most of it for the AMX matrix registers.
+The times are medians from [`cost.c`](/systems/operating-systems/memory/windows-rtz-experiments/cost.c), run with nothing else on the machine. The vector state there can take up to 11,008 bytes, 8,192 of them for the tile registers of AMX, Intel's matrix instructions.
 
 </details>
 
@@ -112,7 +112,7 @@ The times are medians from [`cost.c`](/systems/operating-systems/memory/windows-
 
 ## Rules for vector registers in current kernels
 
-On 64-bit x86, a Windows driver [may use the sixteen-byte registers without saving them](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/floating-point-support-for-64-bit-drivers). For the wider AVX registers, a driver must save them itself by calling `KeSaveExtendedProcessorState`, and an interrupt handler may not use them at all.
+On 64-bit x86, a Windows driver [may use the sixteen-byte registers without saving them](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/floating-point-support-for-64-bit-drivers).<Side>The state that the kernel saves when it is interrupted [includes `xmm0` to `xmm5`](https://geoffchappell.com/studies/windows/km/ntoskrnl/inc/ntos/amd64_x/ktrap_frame.htm). A function that uses `xmm6` to `xmm15` [must restore them itself](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention), and the compiler generates the code for that.</Side> For the wider AVX registers, a driver must save them itself by calling `KeSaveExtendedProcessorState`, and an interrupt handler may not use them at all.
 
 Linux, like NT after the second change, doesn't save the vector registers on an interrupt. Code that runs in an interrupt must therefore not change them without precautions, and its source doesn't show whether it does. This function copies a 32-byte struct:
 
@@ -130,7 +130,7 @@ movups 16[rdi], xmm1    mov 8[rdi], rax
                         mov 24[rdi], rax
 ```
 
-In an interrupt handler, the left column would have the same effect as `RtlCopyMemory` above. The Linux kernel is therefore [compiled with flags](https://github.com/torvalds/linux/blob/v7.4/arch/x86/Makefile#L77) that stop the compiler from using these registers. Code that needs them is in assembly or in [a file of its own](https://github.com/torvalds/linux/blob/v7.4/Documentation/core-api/floating-point.rst) that is compiled without those flags.
+In an interrupt handler, the left column would have the same effect as `RtlCopyMemory` above.<Side>`movdqu` and `movups` both move sixteen bytes to or from any address. The first is defined for integers and the second for floating-point numbers. A copy gives the same result with either, and the machine code of `movups` is one byte shorter.</Side> The Linux kernel is therefore compiled with `-mno-sse`, `-mno-mmx` and [similar flags](https://github.com/torvalds/linux/blob/v7.4/arch/x86/Makefile#L77), which stop the compiler from using these registers. Code that needs them is in assembly or in [a file of its own](https://github.com/torvalds/linux/blob/v7.4/Documentation/core-api/floating-point.rst) that is compiled without those flags.
 
 Such code runs between two calls, `kernel_fpu_begin()` and `kernel_fpu_end()`. The first saves the running program's registers.<Side>The first change needed this too, because a program can touch a new page in the middle of its arithmetic. The slides don't say how this was handled.</Side> Until the second call, [other tasks](/systems/operating-systems/kernels-and-processes/kernel-preemption) and [deferred interrupt work](/systems/networks/linux-stack/interrupts-and-polling#starvation-of-the-program-under-napi) can't run on this processor.
 
@@ -146,6 +146,6 @@ if (likely(irq_fpu_usable())) {
 }
 ```
 
-[`irq_fpu_usable()`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/fpu/core.c#L70-L111) is false when, in the words of its comment, "a hardirq interrupted a kernel-mode FPU section". The handler then uses ordinary registers, which is slower.
+[`irq_fpu_usable()`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/fpu/core.c#L70-L111) is false when, in the words of its comment, "a hardirq interrupted a kernel-mode FPU section", that is, when a hardware interrupt arrived between the two calls.<Side>`likely(x)` has the value of `x`. It tells the compiler that `x` is usually true, so that the common case can be laid out without a taken jump.</Side> The handler then uses ordinary registers, which is slower.
 
-Zeroing no longer needs the wide registers. On processors that support it well, Linux zeroes a page with [a single instruction, `rep stosb`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64.h#L54-L108). The processor turns it into wide stores internally, and its progress is an address and a count, in registers that every interrupt saves. On the test machine, a cached 4 KiB page takes 194 ns with an eight-byte register, 103 ns with a sixteen-byte one, and 24 ns with `rep stosb`.
+Zeroing no longer needs the wide registers. On processors that support it well, Linux zeroes a page with [a single instruction, `rep stosb`](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/page_64.h#L54-L108).<Side>The instruction stores the byte in `al` at the address in `rdi`, `rcx` times. Processors that do this fast report the feature ERMS (enhanced `rep movsb` and `stosb`). On others Linux uses `rep stosq`, which stores eight bytes at a time, or a loop of ordinary stores.</Side> The processor turns it into wide stores internally, and its progress is an address and a count, in registers that every interrupt saves. On the test machine, a cached 4 KiB page takes 194 ns with an eight-byte register, 103 ns with a sixteen-byte one, and 24 ns with `rep stosb`.

@@ -71,7 +71,7 @@ All four read 40 from `travel`. After the rollback, 748's version stays in the f
 
 ## The visibility rule
 
-The snapshot's first two numbers are also called `xmin` and `xmax`, and its list is `xip`.
+The snapshot's first two numbers are also called `xmin` and `xmax`, and its list, the ids in progress, is `xip`.
 
 <Listing id="rule" file="mvcc-experiments/visible.py" lines="7-24" name="visible.py, tested against PostgreSQL" />
 
@@ -125,7 +125,7 @@ B=> commit;
 
 Both commit, because they wrote different rows, and the total is −80. In either serial order the second would have seen 20 and stopped, so the result is not [[systems/databases/transactions-serializability-isolation|serializable]]. This anomaly is called **write skew**.
 
-A read the version of `savings` that B then replaced. A must precede B in any serial order, because it saw the accounts without B's withdrawal. This dependency is an **rw-antidependency**, labeled <Key c="red">missed</Key> in the figure below. B missed A's write too and must precede A, so the dependencies form a cycle.
+A read the version of `savings` that B then replaced. A must precede B in any serial order, because it saw the accounts without B's withdrawal. This dependency, from a read to a write that replaces what was read, is an **rw-antidependency**, labeled <Key c="red">missed</Key> in the figure below. B missed A's write too and must precede A, so the dependencies form a cycle.
 
 ### A cycle through a read-only transaction
 
@@ -162,9 +162,9 @@ Checking that the edges close a cycle would cost more, so PostgreSQL does not, a
 
 If the write came before the read, the visibility check finds the rw-antidependency. Whenever <Try on="rule" do="17-18">the test against the snapshot</Try> excludes a transaction, the reader has missed that transaction's write, unless that transaction has rolled back or later does.
 
-If the read came first, as in the write skew, nothing in the file records it. A serializable transaction therefore marks what it reads with a SIREAD lock, which blocks nothing and is kept until every overlapping transaction has ended.
+If the read came first, as in the write skew, nothing in the file records it. A serializable transaction therefore marks what it reads with a SIREAD lock (a read under snapshot isolation), which blocks nothing and is kept until every overlapping transaction has ended.
 
-An application has to handle error `40001` by [[systems/databases/transactions-serializability-isolation#When a weaker level is sufficient|running the whole transaction again]]. How often that happens depends on what gets marked. An index lookup marks the rows and index pages it used, but a sequential scan [marks the whole table](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-SERIALIZABLE), and [[systems/databases/query-planning-and-joins|the planner]] tends to scan small tables.
+An application has to handle error `40001`, which is the code of both serialization errors above, by [[systems/databases/transactions-serializability-isolation#When a weaker level is sufficient|running the whole transaction again]]. How often that happens depends on what gets marked. An index lookup marks the rows and index pages it used, but a sequential scan [marks the whole table](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-SERIALIZABLE), and [[systems/databases/query-planning-and-joins|the planner]] tends to scan small tables.
 
 In a benchmark on fresh tables, 43% of the transactions failed ten times and were given up, against 0.09% with sequential scans turned off.
 
@@ -174,7 +174,7 @@ In a benchmark on fresh tables, 43% of the transactions failed ten times and wer
 
 A version can be removed once no open or future snapshot can see it. PostgreSQL decides this from one number, the *horizon*: the oldest id that any open transaction may still count as unfinished.
 
-A version whose writer rolled back can be removed at once. A replaced version can be removed if the replacing transaction has committed and its id is below the horizon. While session A is open the horizon is 745, and `VACUUM` can take two versions from the first table: the `travel` of 0, which 748 wrote, and the `checking` of 100, which 744 replaced.<Side>The horizon also limits freezing, which lets the 32-bit ids be reused. If it is held back for long enough, PostgreSQL [stops assigning ids](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-WRAPAROUND), so nothing can be written.</Side>
+A version whose writer rolled back can be removed at once. A replaced version can be removed if the replacing transaction has committed and its id is below the horizon. While session A is open the horizon is 745, and `VACUUM` can take two versions from the first table: the `travel` of 0, which 748 wrote, and the `checking` of 100, which 744 replaced.<Side>The horizon also limits freezing, which marks old versions as visible to everyone so that the 32-bit ids can be reused. If it is held back for long enough, PostgreSQL [stops assigning ids](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-WRAPAROUND), so nothing can be written.</Side>
 
 The figure shows the 23 versions of one row, each as a bar from the update that wrote it to the one that replaced it. Its table received 217,072 updates while a repeatable read transaction was idle.
 
@@ -192,7 +192,7 @@ The next figure shows the same table at 1,500 updates a second, with one transac
 
 After the idle transaction ends, lookups return to 3 pages at the next round of autovacuum, which runs `VACUUM` about once a minute. The file does not shrink. `VACUUM` frees the space for this table's next versions and [returns only empty pages at the end of the file](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-SPACE-RECOVERY) to the operating system. `VACUUM FULL` returns the rest by rewriting the table, which no other session can use meanwhile.<Side>PostgreSQL 19 adds [`REPACK (CONCURRENTLY)`](https://github.com/postgres/postgres/blob/REL_19_STABLE/doc/src/sgml/ref/repack.sgml), which rewrites a table while others use it.</Side>
 
-Without an idle transaction, 99.8% of the updates found space on their own page by clearing dead versions off it, and added no index entry. Such [HOT updates](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/heap/README.HOT) require that no indexed column changes.
+Without an idle transaction, 99.8% of the updates found space on their own page by clearing dead versions off it, and added no index entry. Such [HOT updates](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/access/heap/README.HOT) require that no indexed column changes. The name stands for *heap-only tuple*, a version that is in the table's file, the heap, and in no index.
 
 An open transaction holds the horizon back by its snapshot, which repeatable read keeps from the first query on, and by its id. Once it has written, every new snapshot lists it as unfinished, at any isolation level.<Side>InnoDB updates the row in place and keeps what it overwrote in [an undo log](https://dev.mysql.com/doc/refman/8.4/en/innodb-multi-versioning.html), which grows while a reader is idle.</Side>
 
@@ -224,14 +224,14 @@ order by greatest(age(backend_xmin),
          age(backend_xid)) desc;
 ```
 
-Setting `idle_in_transaction_session_timeout` ends sessions that stay idle in a transaction. Abandoned [[systems/distributed-systems/consensus-and-commit/two-phase-commit|prepared transactions]] (listed in `pg_prepared_xacts`) and replication slots (in `pg_replication_slots`) also hold the horizon back.
+Setting `idle_in_transaction_session_timeout` ends sessions that stay idle in a transaction. Abandoned [[systems/distributed-systems/consensus-and-commit/two-phase-commit|prepared transactions]] (listed in `pg_prepared_xacts`) and replication slots (in `pg_replication_slots`), which record what a standby or subscriber still needs, also hold the horizon back.
 
 </details>
 
 <details>
 <summary>The pgbench runs</summary>
 
-Each transaction updates one account, one teller and one of ten branches. Eight clients ran for 30 seconds on fresh tables and tried each transaction up to 10 times. The table gives means and standard deviations of three runs ([script](/systems/databases/mvcc-experiments/pgbench.sh), [output](/systems/databases/mvcc-experiments/pgbench.txt)).
+pgbench is PostgreSQL's benchmark program, and its default transaction [is loosely based on the TPC-B benchmark](https://www.postgresql.org/docs/16/pgbench.html) of a bank. Each transaction updates one account, one teller and one of ten branches. Eight clients ran for 30 seconds on fresh tables and tried each transaction up to 10 times. The table gives means and standard deviations of three runs ([script](/systems/databases/mvcc-experiments/pgbench.sh), [output](/systems/databases/mvcc-experiments/pgbench.txt)).
 
 | | Transactions a second | Retried | Given up |
 | --- | --- | --- | --- |

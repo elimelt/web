@@ -79,7 +79,7 @@ BatchNorm and contrastive losses violate the first condition, and clipping on ea
 
 The backward pass starts at the last layer, whose gradient is final long before the first layer's. PyTorch's `DistributedDataParallel` (DDP) sends finished gradients while the GPU computes the remaining ones. With the listing above, the GPU waits for the entire transfer.
 
-Each message has a fixed delay regardless of its size, so DDP collects 25 MiB of gradients per message, or 1 MiB for the first. For the model in the figure this gives five messages, and the GPU waits 17 ms after the backward pass.
+Each message has a fixed delay regardless of its size, so DDP collects 25 MiB of gradients per message, or 1 MiB for the first, which [can then start sooner](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/nn/parallel/distributed.py#L54). For the model in the figure this gives five messages, and the GPU waits 17 ms after the backward pass.
 
 <DdpMessages id="cut" />
 
@@ -91,7 +91,7 @@ In a language model the last gradient is usually the embedding table's. DDP can'
 
 The figure assumes that sending takes no computing time. On the test machine it did, because four processes shared four CPU cores. Compared with one message at the end, PyTorch's five cut the recorded wait from 144 to 64 ms, but computing took about 70 ms longer.
 
-No GPU was measured. GPUs should come closer to the figure, because the network adapter reads gradients directly from GPU memory.
+No GPU was measured. GPUs should come closer to the figure, because the network adapter reads gradients directly from GPU memory ([GPUDirect RDMA](https://docs.nvidia.com/cuda/gpudirect-rdma/index.html)).
 
 <span id="the-models-size-cancels"></span>
 
@@ -111,7 +111,7 @@ $$
 T \ge \frac{g\,uF}{2\beta}
 $$
 
-$P$ cancels, so the threshold depends only on the hardware and the number format. In tokens per GPU, for NVIDIA's H100 at an assumed 55% of its peak of 989 TFLOP/s:
+$P$ cancels, so the threshold depends only on the hardware and the number format. In tokens per GPU, for NVIDIA's H100 at an assumed 55% of its peak of 989 TFLOP/s (two published runs [reached 41% and 58%](/ml/training-systems/distributed-training#mfu-goodput-and-scaling-efficiency), the second counting recomputed work):
 
 | Where the copies are | $\beta$ | 16-bit gradients | 32-bit |
 | --- | --- | --- | --- |
@@ -121,7 +121,7 @@ $P$ cancels, so the threshold depends only on the hardware and the number format
 
 In the second row $\beta$ is 400 GB/s although each adapter carries 50, because the eight GPUs of a machine first add up their gradients over NVLink and send the sum through all eight adapters.<Side>The first row is an eighth lower than the formula gives, because among only eight GPUs each sends an eighth less.</Side>
 
-On clusters of 32 to 1,024 H100s [Azure measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s this way, with NVLink switches that do part of the adding.
+On clusters of 32 to 1,024 H100s [Azure measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s this way, with NVLink switches that do part of the adding ([SHARP](/ml/training-systems/distributed-training#gradient-allreduce-parameter-server-and-ring)).
 
 One sequence of 4,096 tokens per GPU is three times what 16-bit gradients need on such a cluster. However, weights are usually kept in 32 bits, and DDP then sends 32-bit gradients, which need 2,700. The margin is smaller still because DDP's messages of 25 MiB travel more slowly than the 16 GB ones that Azure timed.
 
@@ -179,7 +179,7 @@ A small transformer (0.47 M parameters) trained for 400 Adam steps on this site'
 | PowerSGD, rank 1 | 58,560 | 2.756 |
 | PowerSGD, rank 1, no error feedback | 58,560 | 2.909 |
 
-The runs are too short to show whether PowerSGD reaches the same loss later. It started at step 20 here; the default is 1,000. All runs used one message, because PowerSGD's hook hung with two under Gloo.
+The runs are too short to show whether PowerSGD reaches the same loss later. It started at step 20 here. The default is 1,000, because inexact gradients [do the most harm early in training](https://github.com/pytorch/pytorch/blob/v2.15.0/torch/distributed/algorithms/ddp_comm_hooks/powerSGD_hook.py#L137). All runs used one message, because PowerSGD's hook hung with two under Gloo, PyTorch's communication library for CPUs.
 
 </details>
 

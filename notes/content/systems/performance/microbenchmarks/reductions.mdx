@@ -109,9 +109,9 @@ With `-O3`, GCC and Clang both split the chain themselves. GCC keeps one `ymm` s
 
 <Listing id="clang" file="reductions-experiments/clang_loop.s" lang="asm" name="Clang 18.1, -O3 -march=native" />
 
-Writing GCC's loop by hand with AVX2 intrinsics gains nothing. GCC produces four `ymm` sums if [the C code has four vector sums](reductions-experiments/four_sums.c).
+`vpaddq` adds packed quadwords, here four 64-bit integers, to its last operand.<Side>GCC's `%rax` is an address and moves by `0x20`, the 32 bytes of a `ymm` register. Clang's is an index, scaled by 8 in each address, and moves by `0x10`, the 16 elements that four registers hold.</Side> Writing GCC's loop by hand with AVX2 intrinsics gains nothing. GCC produces four `ymm` sums if [the C code has four vector sums](reductions-experiments/four_sums.c).
 
-For `double` elements both compilers generate one scalar chain, because rounding makes the order matter: (0.1 + 0.2) + 0.3 and 0.1 + (0.2 + 0.3) differ in the last digit. If that is acceptable, [`#pragma omp simd reduction(+:s)`](reductions-experiments/double_sum.c) above the loop and the flag `-fopenmp-simd` allow the reordering. GCC then keeps one `ymm` sum and Clang four.
+For `double` elements both compilers generate one scalar chain, because rounding makes the order matter: (0.1 + 0.2) + 0.3 and 0.1 + (0.2 + 0.3) differ in the last digit. If that is acceptable, [`#pragma omp simd reduction(+:s)`](reductions-experiments/double_sum.c) above the loop and the flag `-fopenmp-simd`, which enables such pragmas without OpenMP's threads, allow the reordering. GCC then keeps one `ymm` sum and Clang four.
 
 For `double`, four sums keep the adders busy, because an add [takes two cycles](https://uops.info/html-instr/VADDPD_YMM_YMM_YMM.html) and this core can start two in a cycle.
 
@@ -131,7 +131,7 @@ The next test goes through 2 GiB on one core with one sum. The scalar loop loads
 
 With one load per line the scalar loop is 2.3 times as fast as with eight, so the memory was not at its limit. In the last column the `zmm` loop adds all eight elements of a line and the scalar loop adds one, at nearly the same speed. In memory, a wide register helps mainly because it takes a line in fewer loads.
 
-A line takes about 118 ns to arrive, so a core's speed depends on [[systems/performance/microbenchmarks/mlp|how many lines are in flight]]. The last row gives that number: the bytes that arrive in 118 ns, divided by 64.<Side>This is [Little's law](https://doi.org/10.1287/opre.9.3.383). The numbers are lower bounds, because a line takes longer when the memory is busy. The core can wait for [16 lines](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) at a time. The L2 cache's prefetcher probably fetches the rest.</Side>
+A line takes about 118 ns to arrive, so a core's speed depends on [[systems/performance/microbenchmarks/mlp|how many lines are in flight]]. The last row gives that number: the bytes that arrive in 118 ns, divided by 64.<Side>This is [Little's law](https://doi.org/10.1287/opre.9.3.383). The numbers are lower bounds, because a line takes longer when the memory is busy. The core can wait for [16 lines](https://cdrdv2-public.intel.com/930023/355308-051-optimization-reference-manual-changes-doc.pdf) at a time, one in each fill buffer. The L2 cache's prefetcher probably fetches the rest.</Side>
 
 Fewer loads per line probably allow more lines in flight. Each load occupies an entry in a queue inside the core until its data arrives, so the queue then covers more lines. The benchmark didn't measure the queue.
 
@@ -177,7 +177,7 @@ GB/s, the median over the sizes in each region: 16 and 32 KiB, 64 KiB to 1 MiB, 
 | `all_spawn`: `ilp_simd`, threads per call | 0.4 | 3.4 | 86.5 | 51.5 |
 | `all_pool`: `ilp_simd`, pool | 36.6 | 177 | 117 | 51.2 |
 
-GCC puts the eight sums of `ilp` into two `ymm` registers.
+The `ilp` variants are named for instruction-level parallelism, the core's execution of independent instructions at the same time. GCC puts the eight sums of `ilp` into two `ymm` registers.
 
 </details>
 
@@ -203,7 +203,7 @@ At 1 MB a call with threads took about 220 µs, most of it probably starting the
 <summary>How it was measured</summary>
 
 - **Machine:** a KVM guest with 4 virtual CPUs, family 6 model 207, 2.1 GHz nominal. A chain of dependent register adds showed a clock of 3.24 GHz. 48 KiB of L1 and 2 MiB of L2 per core, 260 MiB of L3, 16 GB of memory. Linux 6.18.44, 18 November 2026 ([record](reductions_bench-machine.txt)).
-- **Compilers:** gcc 13.3.0 and clang 18.1.3, `-O3 -march=native`. The scalar loops add `-fno-tree-vectorize`. [`check_loops.py`](reductions-experiments/check_loops.py) compiles the loops again and compares them with the page. Neither compiler uses `zmm` registers here without `-mprefer-vector-width=512`.
+- **Compilers:** gcc 13.3.0 and clang 18.1.3, `-O3 -march=native`. The scalar loops add `-fno-tree-vectorize`, which keeps GCC from vectorizing them. [`check_loops.py`](reductions-experiments/check_loops.py) compiles the loops again and compares them with the page. Neither compiler uses `zmm` registers here without `-mprefer-vector-width=512`. Both prefer 256 bits on this chip ([GCC](https://github.com/gcc-mirror/gcc/blob/releases/gcc-13/gcc/config/i386/x86-tune.def), [LLVM](https://github.com/llvm/llvm-project/blob/release/18.x/llvm/lib/Target/X86/X86.td)). LLVM's developers added the preference because 512-bit instructions [lower the clock](https://lists.llvm.org/pipermail/llvm-dev/2017-November/118870.html) of some Intel processors.
 - **Sweep:** prefixes of one array of random numbers in 2 MiB pages, 16 KiB to 4 GiB. All twelve variants ran at each size in a new random order, and every sum matched the scalar one. Each number is the median of 5 runs, and each run the median of 5 or 9 samples of at least 2 ms.
 - **Lines in flight:** seven loops over 2 GiB, 5 runs. The 118 ns are from 20 million dependent loads of random lines. At one load per line, scalar runs gave 14.4 to 15.9 GB/s and vector runs 15.7 to 16.9.
 - **Starting:** 1,000 empty calls of each kind with four threads. Before each call to a sleeping pool, the caller itself slept for 5 ms. Median and middle 80%: created 65.7 µs (60.7 to 88.3), spinning 0.69 (0.56 to 0.83), sleeping 88.3 (57.3 to 136.5).
