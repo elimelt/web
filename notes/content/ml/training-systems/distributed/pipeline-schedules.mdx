@@ -76,7 +76,7 @@ $$
 
 In the figure this is $3 + 24 = 27$. Every GPU is still idle for three units: in the <Try on="rule" do="IFW 8">best order</Try>, GPU 1 after 24 and GPU 4 before 3. To remove this idle time, GPU 1 has to start the next step at 24.
 
-The optimizer normally prevents steps from overlapping in this way. Clipping by the global gradient norm needs the gradients of all stages before any weights change, and so does the check for numeric overflow. The Zero Bubble authors let each stage update at once, check during the next step, and undo the update if the check fails. Without this, their schedule ran [about 8% slower](https://github.com/sail-sg/zero-bubble-pipeline-parallelism#optimizer-post-validation).
+The optimizer normally prevents steps from overlapping in this way. Clipping shortens the gradient of the whole model if its norm is above a limit, so it needs the gradients of all stages before any weights change. So does the check for numeric overflow in 16-bit training, which skips a step if any gradient is infinite or not a number. The Zero Bubble authors let each stage update at once, check during the next step, and undo the update if the check fails. Without this, their schedule ran [about 8% slower](https://github.com/sail-sg/zero-bubble-pipeline-parallelism#optimizer-post-validation).
 
 Overlapping steps also takes more memory. The first input gradient reaches GPU 1 at 7, after four forward passes and three input gradients. To stay busy until then, GPU 1 has to start seven microbatches, or $2p-1$, where 1F1B holds $p$. The paper's ZB-H2 schedule does this.
 
@@ -84,7 +84,7 @@ Overlapping steps also takes more memory. The first input gradient reaches GPU 1
 
 ## Throughput on 32 A100s
 
-The Zero Bubble paper timed a 28.3-billion-parameter model on 32 A100s with 96 microbatches. ZB-1p and ZB-2p are the orders its automatic planner found with 1F1B's memory and with up to twice as much. Idle time is calculated from job lengths; the rest is measured.
+The Zero Bubble paper timed a 28.3-billion-parameter model on 32 A100s with 96 microbatches. ZB-1p and ZB-2p are the orders its automatic planner found with memory for $p$ microbatches, as in 1F1B, and for up to $2p$. Idle time is calculated from job lengths; the rest is measured.
 
 | | Idle | Samples per GPU per second | Peak memory |
 | --- | --- | --- | --- |
@@ -167,7 +167,7 @@ PyTorch can split any model unchanged. For the input gradient it runs autograd f
 <details>
 <summary>How this was measured, and eight schedules recorded</summary>
 
-**The runs** are from December 2026, on a virtual machine with four Xeon CPUs and no GPU, shared with other jobs: PyTorch 2.15.0, four processes of one thread each, messages through Gloo. The model has 16 blocks of LayerNorm, a linear layer from 256 to 1,024, GELU and a linear layer back. A microbatch has 256 tokens. Every schedule ran two warm-up steps and five that count.
+**The runs** are from December 2026, on a virtual machine with four Xeon CPUs and no GPU, shared with other jobs: PyTorch 2.15.0, four processes of one thread each, messages through Gloo, a communication library that PyTorch can use between CPU processes. The model has 16 blocks of LayerNorm, a linear layer from 256 to 1,024, GELU and a linear layer back. A microbatch has 256 tokens. Every schedule ran two warm-up steps and five that count.
 
 These timings do not carry over to a GPU, where messages overlap with computing and large matrix products dominate. The order of the jobs, the number of microbatches held and the bytes sent do.
 
@@ -184,7 +184,7 @@ With 8 microbatches, all eight schedules in PyTorch:
 | ZB-V | 638 (578 to 719) | 25% | 4 each |
 | DualPipeV | 646 (602 to 658) | 30% | 4.5 each |
 
-Other jobs on the machine changed its speed between runs, so step times are only roughly comparable. The last five schedules put two stages on each GPU (chunks, where the pipeline is interleaved), and two half-size microbatches count as one.
+Other jobs on the machine changed its speed between runs, so step times are only roughly comparable. GPipe [[ml/training-systems/parallelism#Pipeline schedules|runs all forward passes before the first backward pass]]. The last five schedules put two stages on each GPU (chunks, where the pipeline is interleaved), and two half-size microbatches count as one. Interleaved schedules start with four microbatches in the first chunk and then four in the second. Looped breadth-first runs all eight through one chunk before the next.
 
 **Slow last stage.** With an output layer on GPU 4, 1F1B took 433 ms (421 to 434). Removing one of that GPU's four blocks made it 399 (377 to 481), a gain of 8% where the recorded job lengths allow 16%.
 

@@ -59,7 +59,7 @@ With 21 dentries to a page, 1% of the names hold 19% of the pages, and 5% hold 6
 
 The allocator can return a page once its count of objects in use is zero. Because any processor may free an object on any page, the count needs atomic updates, in memory that [moves between the processors' caches](/systems/performance/microbenchmarks/false_sharing).
 
-Linux 7.4 avoids most of these updates by keeping two arrays of pointers to free objects for each processor and cache. An array is called a *sheaf* and holds 60 pointers for objects of this size. [Most allocations](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L4864) only take the last pointer from one of the two arrays, `main` (code slightly trimmed):
+Linux 7.4 avoids most of these updates by keeping two arrays of pointers to free objects for each processor and cache. An array is called a *sheaf* and holds 60 pointers for objects of this size.<Side>With its 32-byte header, an array of 60 pointers [fills an allocation](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L8033-L8050) of 512 bytes. Caches of larger objects have shorter arrays, down to 4 pointers for objects of a page or more.</Side> [Most allocations](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L4864) only take the last pointer from one of the two arrays, `main` (code slightly trimmed):<Side>`this_cpu_ptr` returns the running processor's copy of a variable that each processor has. `unlikely` tells the compiler to keep that branch out of the main path. The flags in `gfp` ([*get free pages*](https://github.com/torvalds/linux/blob/v7.4/Documentation/core-api/memory-allocation.rst)) say, for example, whether the caller may sleep.</Side>
 
 ```c
 pcs = this_cpu_ptr(s->cpu_sheaves);
@@ -77,9 +77,9 @@ Most frees only add one:
 pcs->main->objects[pcs->main->size++] = object;
 ```
 
-No other processor uses the array, so none of this has to be atomic. A free also looks at the object's page to find its cache, but changes nothing there. With the surrounding code, an allocation takes 71 instructions and a free 74.
+No other processor uses the array, so none of this has to be atomic. The trimmed lines take a lock that [only disables preemption](https://github.com/torvalds/linux/blob/v7.4/mm/slub.c#L133-L138), so that the thread can't be moved to another processor halfway. A free also looks at the object's page to find its cache, but changes nothing there. With the surrounding code, an allocation takes 71 instructions and a free 74.
 
-All processors share a store of ten more arrays. A processor takes a full array from it when both of its own are empty, and puts one there when both are full. If the store has no full array, or no room for one, the call takes 60 objects from the pages or returns 60 to them. That takes about 4,000 instructions if the objects lie on few pages, and about 12,000 for objects freed in random order.
+All processors share a store of ten more arrays, called a *barn* in the source. A processor takes a full array from it when both of its own are empty, and puts one there when both are full. If the store has no full array, or no room for one, the call takes 60 objects from the pages or returns 60 to them. That takes about 4,000 instructions if the objects lie on few pages, and about 12,000 for objects freed in random order.
 
 The figure simulates a cache of 192-byte objects on one processor, after 1,200 allocations and 900 frees. The arrays hold 720 free objects, and nearly all of the last 300 calls used only an array. The cost scale is logarithmic.
 
@@ -132,7 +132,7 @@ With several processors the gain should be larger, because an atomic update also
 
 ## Reading `/proc/slabinfo`
 
-`/proc/slabinfo` has one line per cache. The figure shows the ten largest on a 6.18 machine that had been reading and compiling source trees for hours. The filled part of a bar is counted as in use, and the open part is empty.
+`/proc/slabinfo` has one line per cache.<Side>Its three `tunables` columns are always 0. They [set the per-processor arrays](https://github.com/mkerrisk/man-pages/blob/master/man5/slabinfo.5) of SLAB, an older allocator that was [removed in 6.8](https://lwn.net/Articles/974138). The allocator described here is SLUB, the only one left.</Side> The figure shows the ten largest on a 6.18 machine that had been reading and compiling source trees for hours. The filled part of a bar is counted as in use, and the open part is empty.
 
 <SlabinfoReader id="slabinfo" />
 
@@ -140,7 +140,7 @@ The largest cache, for ext4 inodes, has 282 MiB of empty places. The other 1.1 G
 
 The first number of a line, `active_objs`, includes the free objects in arrays. Caches whose objects have the same size may be merged under one name; names in `/sys/kernel/slab` that link to the same directory are one cache.
 
-If slabs take more memory than expected, drop the unused names and inodes with `echo 2 | sudo tee /proc/sys/vm/drop_caches`, use `shrink` on the largest caches, and read the file again. The dropped data has to be read from disk again when needed.
+If slabs take more memory than expected, drop the unused names and inodes with `echo 2 | sudo tee /proc/sys/vm/drop_caches` (1 drops the page cache, and 3 both), use `shrink` on the largest caches, and read the file again. The dropped data has to be read from disk again when needed.
 
 | Result | Explanation |
 | --- | --- |
@@ -151,7 +151,7 @@ If slabs take more memory than expected, drop the unused names and inodes with `
 <details>
 <summary>How this was measured</summary>
 
-[`slab_lab.c`](slab-experiments/slab_lab.c) was compiled into the allocator of otherwise unchanged 6.18 and 7.4 kernels, which ran in QEMU with one processor and `-icount shift=0`. With that option the time stamp counter advances by one per instruction, so counts are exact. Three runs took the same path at every call. The kernels were built with hardened and shuffled free lists, and without NUMA, memory cgroups and the patching of unused branches. Leaving out the patching adds a few instructions.
+[`slab_lab.c`](slab-experiments/slab_lab.c) was compiled into the allocator of otherwise unchanged 6.18 and 7.4 kernels, which ran in QEMU with one processor and `-icount shift=0`. With that option each instruction takes 2<sup>0</sup> ns of the machine's time, and the time stamp counter advances by one per instruction, so counts are exact. Three runs took the same path at every call. The kernels were built with hardened and shuffled free lists, two options that [make heap overflows harder to exploit](https://github.com/torvalds/linux/blob/v7.4/mm/Kconfig#L200-L215), and without NUMA and memory cgroups. They were also built without `CONFIG_JUMP_LABEL`, which replaces the tests of rarely changed settings with a no-op or a jump. Leaving it out adds a few instructions.
 
 The model behind the second figure agreed with 7.4 on the state after each call of eight recorded runs, with three object sizes and three orders of freeing. Its costs are the recorded ones. For calls that reach the pages they are a fit, right on average and off by up to half for one call, because every thirty pages or so the page allocator restocks [the processor's own free pages](/systems/operating-systems/memory/page-frames#per-cpu-page-lists).
 

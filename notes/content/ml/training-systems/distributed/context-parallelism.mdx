@@ -53,9 +53,9 @@ A zigzag assignment gives every GPU the same work by pairing the first slice of 
 
 <CpDeal id="deal" />
 
-The work grows by a constant amount from each slice to the next, so the two slices of every pair add up to the same work. Of the 105 ways to assign eight slices in pairs, <Try on="deal" do="ABCDDCBA">zigzag</Try> is the only balanced one. With $2N$ slices it works for any number of GPUs.
+The work grows by a constant amount from each slice to the next, so the two slices of every pair add up to the same work. Of the 7 × 5 × 3 = 105 ways to assign eight slices in pairs, <Try on="deal" do="ABCDDCBA">zigzag</Try> is the only balanced one. With $2N$ slices it works for any number of GPUs.
 
-With one slice each, in order, the GPU that holds the end of the sequence takes $2 - 1/N$ times as long as an equal split. On 8 GPUs attention then runs at 53% of its balanced speed. An [open-source implementation](https://github.com/zhuzilin/ring-flash-attention#performance-summary) reached 54% of eight times one GPU's speed on 8 H800s with the slices in order, and 90% with zigzag.
+With one slice each, in order, the GPU that holds the end of the sequence takes $2 - 1/N$ times as long as an equal split. On 8 GPUs attention then runs at 53% of its balanced speed. An [open-source implementation](https://github.com/zhuzilin/ring-flash-attention#performance-summary) reached 54% of eight times one GPU's speed on 8 H800s (H100s with [slower links](https://www.datacenterdynamics.com/en/news/nvidia-creates-pared-back-h100-gpu-for-export-to-china-called-h800/), for export to China) with the slices in order, and 90% with zigzag.
 
 The [rotary encoding](/ml/serving-systems/transformers#rotary-positional-encoding) of queries and keys must still use each token's position in the original sequence.
 
@@ -95,7 +95,7 @@ In **ring attention**, every GPU computes with the keys and values it holds whil
 
 An **all-gather** sends the same bytes in one operation. Every GPU first receives all of the layer's keys and values and needs memory for them. The GPUs then compute independently and wait for the slowest once, at the end.
 
-**Ulysses** splits the heads instead. Before attention, the GPUs exchange queries, keys and values until each has all of the tokens for $1/N$ of the heads. Afterwards they send the outputs back. Every GPU has equal work, whatever the mask.
+[**Ulysses**](https://arxiv.org/abs/2309.14509) splits the heads instead. Before attention, the GPUs exchange queries, keys and values until each has all of the tokens for $1/N$ of the heads. Afterwards they send the outputs back. Both steps are an [[ml/serving-systems/mixture-of-experts#Expert parallelism and all-to-all|all-to-all exchange]]. Every GPU has equal work, whatever the mask.
 
 The figure shows what one of four GPUs receives in a layer with 16 query heads, in pieces of one head for a quarter of the tokens. With a key head for every query head, Ulysses needs 48 pieces, and a ring or an all-gather needs 96. Many recent models let [several query heads share a key head](/ml/serving-systems/transformers#self-attention). With <Try on="travel" do="4">four query heads per key head</Try>, Ulysses needs more, 30 against 24.
 
@@ -107,7 +107,7 @@ $$
 \frac{\text{Ulysses}}{\text{ring or all-gather}} = \frac{g + 1}{N},
 $$
 
-so Ulysses sends less if there are more than $g + 1$ GPUs. In Llama 3 8B, $g$ is 4. Ulysses then sends 5/4 of what an all-gather does on four GPUs, and 5/8 on eight.
+so Ulysses sends less if there are more than $g + 1$ GPUs.<Side>Each of the other $N - 1$ GPUs sends one part. In a ring it holds all key heads and as many value heads, $2h$ in total for $h$ key heads. In Ulysses it holds $1/N$ of the heads of the queries, keys, values and outputs, $(gh + 2h + gh)/N$. The ratio is $(2g + 2)h/N$ to $2h$.</Side> In Llama 3 8B, $g$ is 4. Ulysses then sends 5/4 of what an all-gather does on four GPUs, and 5/8 on eight.
 
 The number of key heads also limits Ulysses. Llama 3 8B has eight, and [DeepSpeed](https://github.com/deepspeedai/DeepSpeed/blob/v0.16.0/deepspeed/sequence/layer.py#L158) does not support more than eight GPUs for it. [Others](https://github.com/volcengine/verl/blob/v0.6.0/verl/models/transformers/monkey_patch.py#L88) send the same key head to several GPUs, which works up to 32, the number of query heads.
 
@@ -151,7 +151,7 @@ with $g = h_q / h_{kv}$.
 
 [Liu et al.](https://arxiv.org/abs/2310.01889) have $F/B$, half as much for $g = 1$, because they count attention without a mask. Tensor parallelism divides both kinds of heads by the same number, so it doesn't change the condition.
 
-Tokens needed on each GPU, for an H100 (989 TFLOP/s) with 450 GB/s over NVLink or 50 GB/s over the network:
+Tokens needed on each GPU, for an H100 ([989 TFLOP/s](/ml/serving-systems/performance-modeling)) with 450 GB/s over [[ml/gpu-programming/gpu-interconnects#Links and protocols|NVLink, the links inside a machine]], or 50 GB/s over the network:
 
 | Model | $g$ | NVLink | Network | Network, at 55% of peak |
 | --- | --- | --- | --- | --- |
