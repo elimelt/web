@@ -29,7 +29,7 @@ These notes cover training, the main architectures and what each assumes about i
 | Text to turn into other text | Each output token may depend on the whole source | [Encoder-Decoder Transformers](/ml/deep-learning/encoder-decoder-transformers): cross-attention in a model that rewrites dates |
 | Graphs | Neighbouring nodes are alike | [Graph Neural Networks](/ml/deep-learning/graph-neural-networks): classifying papers from their citation links, and when the links help |
 
-The encoder-decoder note is easier after the recurrent one, because attention was introduced to improve a recurrent translator. For the sizes and costs of a current large model, see [[ml/serving-systems/transformers|what a Llama-style model computes]].
+The encoder-decoder note is easier after the recurrent one, because attention was introduced to improve a recurrent translator. For the sizes and costs of a current large model, see [[ml/serving-systems/transformers|the Llama architecture and its cost]].
 
 ## Generative models
 

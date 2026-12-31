@@ -1,4 +1,4 @@
-Experiments for "Moving a prompt's cache to another server"
+Experiments for "KV Cache Transfer"
 No GPU was used.
 
 paced_transfer.py      One prompt of 512 tokens through a Llama-shaped model of
