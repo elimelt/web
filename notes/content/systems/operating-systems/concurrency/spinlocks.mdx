@@ -1,0 +1,155 @@
+---
+title: Spin-Waiting and Spinlocks
+category: Operating Systems
+tags:
+  - concurrency
+  - cache-coherence
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "What a waiting loop does to the lock's cache line, why x86 has a pause instruction, and how test-and-set, ticket, MCS and Linux's queued spinlocks differ in traffic, fairness and behavior when a thread is preempted."
+sources:
+  - title: "Mellor-Crummey, Scott (1991), Algorithms for Scalable Synchronization on Shared-Memory Multiprocessors, TOCS 9(1)"
+    url: https://pages.cs.wisc.edu/~markhill/restricted/757/tocs91_mcs.pdf
+    type: paper
+  - title: "Boyd-Wickizer, Kaashoek, Morris, Zeldovich (2012), Non-scalable locks are dangerous"
+    url: https://pdos.csail.mit.edu/6.1810/2019/readings/linux-lock.pdf
+    type: paper
+  - title: "Intel, PAUSE: Spin Loop Hint (instruction reference)"
+    url: https://namazso.github.io/x86/html/PAUSE.html
+    type: documentation
+  - title: "uops.info, measurements of PAUSE"
+    url: https://uops.info/html-instr/PAUSE.html
+    type: experiment
+  - title: "Linux 7.4, kernel/locking/qspinlock.c"
+    url: https://github.com/torvalds/linux/blob/v7.4/kernel/locking/qspinlock.c
+    type: code
+  - title: "Corbet (2014), MCS locks and qspinlocks, LWN"
+    url: https://lwn.net/Articles/590243/
+    type: article
+---
+
+A thread that waits for a spinlock reads the lock in a loop until it is free, instead of sleeping. This is faster than sleeping if the wait is shorter than [[systems/operating-systems/concurrency/4-concurrency-and-threads#The context switch|the two context switches]] that a sleep costs, and if the holder keeps running meanwhile. Kernels use spinlocks for short critical sections, and where sleeping is forbidden, as in an interrupt handler.
+
+While the lock is held, its waiters should not slow the holder down. When it is released, they compete for one cache line. Spinlock designs differ mainly in how many requests for the line that takes.
+
+## Requests per release
+
+The simplest lock is [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#Locks need an atomic read-modify-write|an atomic exchange in a loop]], called **test-and-set**. An exchange is a write even if it stores the 1 that is already there. Before each one, the core has to [[hardware/computer-architecture/multiprocessors-cache-coherence#The single-writer, multiple-reader invariant|take the line from every other cache]], so the waiters pass the line around for as long as the lock is held. The holder's release waits behind their requests.
+
+**Test-and-test-and-set** spins on an ordinary load and tries the exchange only when it reads 0:
+
+<Listing id="ttas" file="lock_bench.c" lines="56-63" name="lock_bench.c" />
+
+While the lock is held, every waiter has its own shared copy of the line, and the loop runs without any request. The release invalidates all the copies at once. Each waiter then loads the line again, reads 0 and tries the exchange. One succeeds, and the others take the line for nothing. Most of them then lose it to the next exchange and load it once more.
+
+The figure counts these requests, assuming that the line serves [one request at a time](https://pdos.csail.mit.edu/6.1810/2019/readings/linux-lock.pdf), in order of arrival. Each cell is one request after the holder calls unlock. Waiter 1 is the next owner. In the ticket and MCS locks, [described below](#ticket-locks), waiters are served in order.
+
+<SpinHandover id="handover" />
+
+With <Try on="handover" do="8">eight waiters</Try>, a release of a test-and-test-and-set lock causes 23 requests. In general, $n \ge 2$ waiters cause $3n-1$. If 64 threads wait and each takes the lock once, that adds up to 6,177 requests, against 2,144 for a ticket lock and 192 for an MCS lock.
+
+The first two locks need equally many requests until the next owner is in. Test-and-test-and-set therefore helps only if the critical section lasts longer than the burst after a release. With empty critical sections, four threads on four CPUs completed 9.3 million a second with it and [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#Lock throughput with more threads than CPUs|8.9 million with test-and-set]].
+
+## Data in the lock's cache line
+
+If the protected data shares the line with the lock, the waiters also take the data from the holder. In a test with four threads, the critical section followed 100 indices round a small table, one load after another:
+
+| Median time in the critical section | table in its own line | in the lock's line |
+| --- | ---: | ---: |
+| test-and-set | 156 ns | 499 ns |
+| test-and-test-and-set | 156 ns | 370 ns |
+| test-and-set with [back-off](#back-off) | 156 ns | 156 ns |
+
+These are medians of nine runs. In four of the nine runs with test-and-set, and in two with test-and-test-and-set, the shared line cost nothing. The slowdown in the others is [[systems/performance/microbenchmarks/false_sharing|false sharing]] between the lock and its data. Test-and-test-and-set doesn't prevent it here, because the next critical section begins while the failed exchanges of the last release are still being served, as in the figure. A contended lock belongs in a line of its own. For a lock that is rarely contended, sharing the line is an advantage: taking the lock also fetches the data.
+
+## The `pause` instruction
+
+x86 has an instruction for the body of a spin loop, `pause`, written `_mm_pause()` in C, as in [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling#Spinning at a barrier|this barrier]], and `cpu_relax()` in Linux. It changes no register or memory. It delays the next iteration, which has two effects.
+
+- **Leaving the loop.** Without a delay, an [[hardware/computer-architecture/out-of-order-execution|out-of-order core]] has [loads from many iterations](https://lists.openwall.net/netdev/2021/07/22/61) in flight at once. x86 [[systems/operating-systems/concurrency/memory-ordering#Ordering guarantees by architecture|keeps loads in order]], so if the line is invalidated while some of them have finished ahead of older ones, the core has to discard its work and restart. This happens exactly when the lock is released. Intel describes it as a [severe penalty for a possible memory order violation](https://namazso.github.io/x86/html/PAUSE.html), which `pause` avoids "in most situations".
+- **Less work while waiting.** The loop [uses fewer execution resources](https://xem.github.io/minix86/manual/intel-x86-and-64-manual-vol3/o_fe12b1e2a880e0ce-302.html). That saves power, and on a core with two hardware threads it leaves more of the core to the other one, which may be the holder of the lock.
+
+`pause` is encoded as `rep nop`, so processors older than the Pentium 4 execute it as a `nop`.
+
+The length of the delay isn't specified, and it has changed several times ([uops.info](https://uops.info/html-instr/PAUSE.html)):
+
+| Processor | Cycles per `pause` |
+| --- | ---: |
+| Intel Haswell, Broadwell | 9 |
+| Intel Skylake | 140 |
+| Intel Cascade Lake | 40 |
+| Intel Ice Lake | 138 |
+| Intel Alder Lake, performance cores | 160 |
+| Intel Emerald Rapids | 34 |
+| AMD Zen+ | 3 |
+| AMD Zen 2 to Zen 5 | 65 |
+
+A loop that waits for a fixed number of `pause` instructions therefore waits up to 50 times as long on one processor as on another. MySQL's InnoDB, with its delay set to 6, executes [up to 250](https://dev.mysql.com/doc/refman/8.4/en/innodb-performance-spin_lock_polling.html) between two reads of a lock. That is about 2,250 cycles on Haswell and 35,000 on Skylake, and a setting was added to reduce the number. Intel's advice is to [measure the wait with the cycle counter](https://www.intel.cn/content/www/cn/zh/developer/articles/technical/a-common-construct-to-avoid-the-contention-of-threads-architecture-agnostic-spin-wait-loops.html) instead of counting iterations.
+
+## Back-off
+
+A waiter that fails can also stay away from the line for a while, and for longer after each failure. Mellor-Crummey and Scott found that this [exponential back-off](https://pages.cs.wisc.edu/~markhill/restricted/757/tocs91_mcs.pdf) worked best for test-and-set locks, as Anderson had before them. The delay is random, so that waiters which failed together don't return together.
+
+A free lock can then stay unused until a waiter looks again, and a thread that has waited long looks less often than one that has just arrived.
+
+## Ticket locks
+
+The locks above don't serve threads in order. In a test of Linux's old spinlock on an 8-core Opteron, some threads were starved and others [favored up to a million times](https://lwn.net/Articles/267968). Linux replaced it in 2008 with a **ticket lock**, which has two counters:
+
+<Listing id="ticket" file="lock_bench.c" lines="70-78" name="lock_bench.c" />
+
+A thread <Try on="ticket" do="71">takes a number</Try> with one atomic add and <Try on="ticket" do="72-73">waits until it is served</Try>. The release <Try on="ticket" do="76-77">needs no atomic operation</Try>, because only the holder writes `serving`. Threads get the lock in the order of their numbers.
+
+There are no failed exchanges, but all waiters still spin on one line. A release invalidates $n$ copies and causes $n$ loads, and the next owner's is somewhere among them, on average in the middle. The handover takes longer with every waiter, and while it lasts more threads arrive. On a 48-core machine this feedback made [the throughput of whole programs collapse](https://pdos.csail.mit.edu/6.1810/2019/readings/linux-lock.pdf), although a critical section took only 92 to 350 cycles on one core.
+
+Back-off suits a ticket lock too. The two numbers tell a waiter how many are ahead of it, so its delay can be proportional to that number.
+
+## MCS locks
+
+In the lock by Mellor-Crummey and Scott, each waiter spins on a line that no other waiter reads. The lock is a pointer to the last node of a linked list, and each thread brings its own node:
+
+<Listing id="mcs" file="lock_bench.c" lines="82-111" name="lock_bench.c" />
+
+To acquire the lock, a thread <Try on="mcs" do="92">swaps its node into `tail`</Try>. If there was a node before, it <Try on="mcs" do="94">links itself behind that one</Try> and <Try on="mcs" do="95-96">spins on its own `locked`</Try>. The holder passes the lock on by <Try on="mcs" do="110">clearing that field in its successor's node</Try>.
+
+A thread that swaps `tail` is not linked until its next store. If the holder finds no successor, it tries to <Try on="mcs" do="103-106">set `tail` back to null</Try>. If that fails, another thread is between the two steps, and the holder <Try on="mcs" do="107-108">waits for the link</Try>.
+
+A handover takes at most three requests however many threads wait: the holder loads the pointer to its successor, stores to the successor's node, and the successor loads it. Entering the queue takes two more. Without contention the lock costs more than a ticket lock, because the release is a compare-and-swap. In [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#Lock throughput with more threads than CPUs|the measurements on four CPUs]] it completed 57 million sections a second with one thread, against 112 million, and 5.0 million with four, against 4.1. Its advantage grows with the number of waiters. Test-and-set was faster than both there. It can give the lock to one thread [[systems/performance/microbenchmarks/false_sharing#Increments per line transfer|several times before the line moves]].
+
+## Linux's queued spinlock
+
+An MCS lock needs 8 bytes for its pointer, and the caller has to keep a node from lock to unlock. Linux couldn't accept either, since [`struct page`](https://lwn.net/Articles/590243/) has room for 4 bytes and `spin_lock()` takes only the lock. Its [queued spinlock](https://github.com/torvalds/linux/blob/v7.4/kernel/locking/qspinlock.c) fits an MCS lock into one 32-bit word:<Side>The layout is for [fewer than 16,384 CPUs](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/qspinlock_types.h#L55). With more, the pending field shrinks to one bit to make room for larger CPU numbers.</Side>
+
+| Bits | Field | Meaning |
+| --- | --- | --- |
+| 0 to 7 | locked | 1 while a CPU holds the lock |
+| 8 to 15 | pending | one CPU waits outside the queue |
+| 16 to 17 | tail index | which of its CPU's four nodes is last in the queue |
+| 18 to 31 | tail CPU | number of that CPU plus 1, or 0 for an empty queue |
+
+The nodes are in per-CPU memory, so a CPU number and an index replace the pointer. A CPU can't be preempted while it waits, but an interrupt can take another lock. There are four levels (task, soft interrupt, hard interrupt, non-maskable interrupt), and so four nodes.
+
+The first waiter doesn't use a node. It sets **pending** and spins on the lock word, which avoids a cache miss on its own node in the common case of two CPUs. Later ones queue and spin on their nodes. The head of the queue then spins on the lock word as well, so two CPUs at a time read it in a loop. The holder needs no node, and the release is a store of one byte.<Side>The locks of [[systems/operating-systems/ebpf/maps|BPF maps]] are a variant that also returns an error on a deadlock or after a time limit, because a BPF program can interrupt the holder on its own CPU.</Side>
+
+## Preemption of waiting threads
+
+A fair lock has to go to the next thread in line. If that thread has lost its CPU, the lock stays unused until it runs again, while every other waiter spins. With test-and-set, any running thread can take it. With six threads on four CPUs, the ticket and MCS locks [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#Lock throughput with more threads than CPUs|completed less than 1/200 of the work]] they did with four, and test-and-set two thirds.
+
+An ordinary Linux kernel [[systems/operating-systems/kernels-and-processes/kernel-preemption#Non-preemptible sections|turns preemption off]] while a CPU holds a spinlock or waits for one. In a virtual machine that isn't enough, because the hypervisor can stop a virtual CPU at any point. A Linux guest whose hypervisor offers no help [uses test-and-set](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/paravirt-spinlock.h#L126) instead of the queue, since "fair locks have horrible lock 'holder' preemption issues". If the hypervisor can stop and wake virtual CPUs on request, a waiter [halts after a period of spinning](https://github.com/torvalds/linux/blob/v7.4/kernel/locking/qspinlock_paravirt.h).
+
+A user program can't turn preemption off, and the scheduler [[systems/scheduling/2-parallel-and-multiprocessor/multiprocessor-scheduling#Spinning at a barrier|cannot distinguish spinning from useful work]]. Linus Torvalds therefore advises [against spinlocks in user space](https://www.realworldtech.com/forum/?threadid=189711&curpostid=189723). Locks there spin briefly at most and then [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects#Sleeping locks with a futex|sleep on a futex]]. If a thread spins for as long as sleeping would cost, it never spends more than [[algorithms/optimization/ski-rental#The break-even rule|twice the cost of the better choice]].
+
+<details>
+<summary>How the numbers were made</summary>
+
+**Requests.** [`handover.py`](spinlocks-experiments/handover.py) keeps the state of the line in every cache and serves requests in order of arrival ([output](spinlocks-experiments/handover.json)). The figure's counts are tested against it. For the ticket lock the figure puts the next owner's load in the middle. On real hardware a core can complete [[systems/performance/microbenchmarks/false_sharing#Increments per line transfer|several atomic operations each time it has the line]], so test-and-set is less regular than drawn.
+
+**Data in the lock's line.** [`hold.c`](spinlocks-experiments/hold.c) uses the locks of the earlier benchmark. Four threads, each on its own CPU, take the lock in a loop, and the holder reads the cycle counter at both ends of the critical section. A run lasts half a second. With the table in the lock's line, the runs ranged from 156 to 720 ns for test-and-set and from 156 to 401 for test-and-test-and-set. All other runs gave 156. The machine was virtual, with 4 CPUs (Xeon at 2.8 GHz, model 85), Linux 6.18 and gcc 13.3, and other programs ran on it ([results](spinlocks-experiments/hold-results.csv)).
+
+**Throughput** comes from [`lock_bench.c`](lock_bench.c) and its [summary](lock_bench-summary.json).
+
+</details>

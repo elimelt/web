@@ -1,0 +1,194 @@
+---
+title: Floating-Point Numbers
+category: Mathematics
+tags:
+  - parallel-programming
+  - model-compression
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: How a sign, an exponent and a significand represent a number, how far apart neighbouring numbers are, and which operations are exact. Also cancellation and its remedies, why the order of a sum matters to compilers and threads, and the formats FP64, FP32, BF16, FP16 and FP8.
+sources:
+  - title: Goldberg (1991), What Every Computer Scientist Should Know About Floating-Point Arithmetic
+    url: https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html
+    type: paper
+  - title: Chan, Golub and LeVeque (1983), Algorithms for Computing the Sample Variance
+    url: https://www.math.pku.edu.cn/teachers/litj/notes/numer_anal/AmerStat_37_242_Chan_Variance.pdf
+    type: paper
+  - title: Higham (2021), What Is the Log-Sum-Exp Function?
+    url: https://nhigham.com/2021/01/05/what-is-the-log-sum-exp-function
+    type: article
+  - title: GCC manual, Options That Control Optimization
+    url: https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html
+    type: documentation
+  - title: Wang and Kanwar (2019), BFloat16, the secret to high performance on Cloud TPUs
+    url: https://cloud.google.com/blog/products/ai-machine-learning/bfloat16-the-secret-to-high-performance-on-cloud-tpus
+    type: article
+  - title: Micikevicius et al. (2017), Mixed Precision Training
+    url: https://arxiv.org/abs/1710.03740
+    type: paper
+  - title: Micikevicius et al. (2022), FP8 Formats for Deep Learning
+    url: https://arxiv.org/abs/2209.05433
+    type: paper
+---
+
+A floating-point number is a whole number with a fixed count of bits, times a power of two. A `double` has 53 such bits, so its neighbours are about $10^{-16}$ of its own size away, whether it is near 1 or near $10^{100}$. The result of an operation usually falls between two of these numbers and is rounded to the nearer one.
+
+One rounding changes a `double` by at most one part in $9 \times 10^{15}$. Larger errors arise when a subtraction removes the correct digits, or when millions of roundings accumulate in one sum.
+
+## Sign, exponent and significand
+
+Except very close to 0, a number is stored as
+
+$$
+(-1)^s \times 1.f \times 2^{\,E - \text{bias}},
+$$
+
+with a sign bit $s$, an exponent field $E$ and a fraction $f$. In a `double`, or FP64, $E$ has 11 bits and $f$ has 52. The **significand** is $1.f$, also called the mantissa.
+
+The exponent is chosen so that the first 1 of the number stands in front of the binary point. This 1 is always there, so it isn't stored. With this *hidden bit* the significand has 53 bits. The bias, 1,023 in FP64, lets the unsigned field $E$ stand for negative exponents too.
+
+In binary, 0.1 is the repeating fraction $1.1001\,1001\ldots \times 2^{-4}$, so every format has to round it. The figure stores a number in five formats and gives the relative error of each.
+
+<FiveFormats id="formats" />
+
+BF16 has FP32's exponent bits and the first 7 bits of its fraction, rounded. FP8 is shown in its variant E4M3.
+
+## Spacing and the rounding unit
+
+Between $2^e$ and $2^{e+1}$ the exponent is constant, and the 52-bit fraction divides the interval into $2^{52}$ equal steps. The gap between neighbours is therefore $2^{e-52}$, and it doubles at every power of two. For a `double` it is 0.125 at $10^{15}$ and 2 at $10^{16}$.
+
+<Gaps />
+
+**Machine epsilon** is the gap just above 1, $2^{-52} \approx 2.2 \times 10^{-16}$. Rounding to the nearest number moves a result by at most half a gap, so its relative error is at most $u = 2^{-53} \approx 1.1 \times 10^{-16}$, the **rounding unit**.<Side>Some authors, [Goldberg](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html) among them, call the rounding unit machine epsilon. C's `DBL_EPSILON` and Python's `sys.float_info.epsilon` are the gap, $2^{-52}$.</Side> This is where the "16 digits" of a `double` come from.
+
+## Exact operations and rounding
+
+The IEEE 754 standard [requires](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html) $+$, $-$, $\times$, $\div$ and the square root to return the exact result, rounded. An operation whose exact result is a floating-point number therefore has no error. For a `double` this covers:
+
+- sums, differences and products of whole numbers, if the result is at most $2^{53}$
+- for the same reason, sums and differences of multiples of one power of two, as in [[math/linear-algebra/eigenvalues-eigenvectors-diagonalization#Rounding error in the decaying sequence|a recurrence that stays exact for 80 steps]]<Side>Python's `random()` returns multiples of $2^{-53}$ below 1. [[math/probability/densities#The constant and the Box-Muller method|`1 - random()`]] is such a multiple too, so it is computed exactly, and it is never 0.</Side>
+- multiplication by a power of two, unless the exponent leaves its range
+- the product of two FP32 numbers, since $24 + 24$ bits fit into 53
+- the difference of two numbers within a factor of two of each other ([Sterbenz's lemma](https://en.wikipedia.org/wiki/Sterbenz_lemma))
+
+For the last one, let $y \le x \le 2y$. Both are multiples of the gap at $y$, so $x - y$ is too. It is no larger than $y$, so it needs no more bits than $y$ does.
+
+If the exact result is halfway between two neighbours, the one whose last bit is 0 is chosen (*round to nearest, ties to even*). If every tie were rounded up, repeatedly adding and subtracting the same number [could drift upward](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html), which ties to even prevent.
+
+The sum 0.1 + 0.2 is such a tie:
+
+```text
+0.1         0.1000000000000000055511151231257827…
+0.2         0.2000000000000000111022302462515654…
+exact sum   0.3000000000000000166533453693773481…
+0.3         0.2999999999999999888977697537484345…
+next        0.3000000000000000444089209850062616…
+```
+
+The exact sum of the stored numbers is halfway between the last two. The significand of `0.3` ends in a 1, so the sum becomes the next number, printed as `0.30000000000000004`.
+
+The midpoint of two neighbours is also a tie and is rounded to one of them. [[algorithms/design-techniques/divide-and-conquer|A bisection]] can therefore stop when its midpoint equals an endpoint.
+
+## Cancellation
+
+At $x = 10^{-15}$, `(1 + x) - 1` returns $1.11 \times 10^{-15}$, which is off by 11%. The addition rounded $1 + x$ to a multiple of $2^{-52}$. The subtraction is exact, but the rounding error is now 11% of what remains.
+
+In a **cancellation**, subtracting nearly equal numbers removes their common leading digits, and the errors that the operands already had become large relative to the difference. Exact operands lose nothing. If the errors come from measurements, no formula removes them. If they come from an earlier rounding, a different formula can avoid them:
+
+| Expression | Loses digits | Alternative |
+| --- | --- | --- |
+| $\ln(1 + x)$ | small $x$ | `log1p(x)` |
+| $e^x - 1$ | small $x$ | `expm1(x)` |
+| $\sqrt{x+1} - \sqrt{x}$ | large $x$ | $1 / (\sqrt{x+1} + \sqrt{x})$ |
+| $1 - \cos x$ | small $x$ | $2\sin^2(x/2)$ |
+| $\sum x_i^2 - (\sum x_i)^2/n$ | mean far above the spread | Welford's update |
+
+For $x = 10^{-17}$, `log(1 + x)` is 0 and `log1p(x)` is $10^{-17}$. A [[math/probability/distributions#Geometric|draw from a geometric distribution]] divides by such a logarithm.
+
+The last row is the usual one-pass formula for a variance. For the four numbers $10^9 + 4$, $+7$, $+13$ and $+16$ it returns 0 instead of 30. The squares are near $10^{18}$, where the gap is 128. Welford's version updates the mean and adds up products of deviations, which are small:
+
+<Listing id="welford" file="floating-point-experiments/welford.py" lines="4-20" name="welford.py" />
+
+The result is 30. With `merge`, threads can each process [a part of the data](https://www.math.pku.edu.cn/teachers/litj/notes/numer_anal/AmerStat_37_242_Chan_Variance.pdf).
+
+### Computing with logarithms
+
+A product of a thousand probabilities of 0.01 is $10^{-2000}$, far below the smallest `double`, and is stored as 0. Its logarithm, a sum of a thousand terms, is −4,605.
+
+Adding probabilities whose logarithms are $s_1, s_2, \ldots$ needs $\ln\sum_i e^{s_i}$, and the powers $e^{s_i}$ can all become 0 (or, for other data, overflow). With $m = \max_i s_i$,
+
+$$
+\ln\sum_i e^{s_i} = m + \ln\sum_i e^{s_i - m} .
+$$
+
+On the right, the largest term of the sum is 1. [[ml/serving-systems/attention-kernels#Merging partial attention outputs|Attention kernels]] merge partial softmax totals with this [log-sum-exp](https://nhigham.com/2021/01/05/what-is-the-log-sum-exp-function) function.
+
+## The order of a sum
+
+Floating-point addition is commutative but not associative, because $(a + b) + c$ and $a + (b + c)$ round different intermediate results. `(0.1 + 0.2) + 0.3` is `0.6000000000000001`, and `0.1 + (0.2 + 0.3)` is `0.6`.
+
+Each addition can be off by half the gap at the current total. Ten million FP32 numbers, added in three ways, gave:<Side>The programs and their output are in [`sums.c`](floating-point-experiments/sums.c), [`sums.txt`](floating-point-experiments/sums.txt) and [`check_numbers.py`](floating-point-experiments/check_numbers.py), run with GCC 13.3 and Clang 18.1.</Side>
+
+| Method | All equal to `0.1f` | Random, exact sum 4,999,328.33 |
+| --- | ---: | ---: |
+| one running total | 1,087,937 | 4,999,149 |
+| halves, recursively | 1,000,000 | 4,999,328.5 |
+| compensated | 1,000,000 | 4,999,328.5 |
+
+The running total of `0.1f` is far too high because between 524,288 and 1,048,576 the gap is 1/16, and each addition of 0.1 adds 0.125 there. In the recursive sum, each number passes through only about 23 additions. For the random numbers, 4,999,328.5 is the FP32 number nearest to the exact sum.
+
+**Compensated summation**, due to William Kahan, keeps the error of each addition in a second variable and subtracts it from the next number:
+
+<Listing id="kahan" file="floating-point-experiments/sums.c" lines="12-21" name="sums.c" />
+
+`t - s` is what the total gained, and subtracting `y` leaves the excess. The result is the exact sum of inputs that are each changed by [at most about $2u$](https://pages.stat.wisc.edu/~bwu62/771/goldberg1991.pdf) of their size, until $n$ approaches $1/u$. With one running total that bound is $nu$.
+
+### Compilers and `-ffast-math`
+
+[[systems/performance/microbenchmarks/reductions#Vectorization by GCC and Clang|A compiler can split an integer sum]] into several running totals. For floating-point numbers this changes the result, so GCC and Clang do it only if a flag allows it. `-ffast-math` is a [group of such flags](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html).
+
+It also has other effects. In the test program, built with `-O3 -ffast-math`:
+
+- `kahan` returned the same as `plain`, because `(t - s) - y` is 0 in exact arithmetic and was removed.
+- `isnan(x)` returned 0 for a NaN, because the flag lets the compiler assume that there are none.
+- $10^{-38}/8$ became 0, because the program turned [subnormal numbers](#special-values) off when it started.
+
+`-fassociative-math`, or OpenMP's `#pragma omp simd reduction(+:s)` above one loop, permits the reordering with fewer side effects.<Side>GCC ignores `-fassociative-math` unless `-fno-signed-zeros` and `-fno-trapping-math` are given too.</Side>
+
+### Parallel reductions
+
+When $k$ threads each add one stretch of an array, $k$ determines the grouping. For the random numbers above, two stretches gave 4,999,435.5 instead of 4,999,149. If the partial sums are combined in the order in which threads finish, two runs on one machine can differ too. Results that are identical bit for bit require a fixed grouping or exact totals, for example in integers.
+
+In language models, the [batch size and the number of GPUs](https://arxiv.org/abs/2506.09501) can change the grouping inside a matrix product. [[ml/serving-systems/speculative-decoding|If two tokens are nearly tied]], that can change which one is chosen.
+
+## Formats
+
+| Format | Exponent, fraction bits | Gap above 1 | Largest | Smallest normal |
+| --- | --- | ---: | ---: | ---: |
+| FP64 | 11, 52 | $2.2 \times 10^{-16}$ | $1.8 \times 10^{308}$ | $2.2 \times 10^{-308}$ |
+| FP32 | 8, 23 | $1.2 \times 10^{-7}$ | $3.4 \times 10^{38}$ | $1.2 \times 10^{-38}$ |
+| BF16 | 8, 7 | 0.0078 | $3.4 \times 10^{38}$ | $1.2 \times 10^{-38}$ |
+| FP16 | 5, 10 | 0.00098 | 65,504 | $6.1 \times 10^{-5}$ |
+| FP8 E5M2 | 5, 2 | 0.25 | 57,344 | $6.1 \times 10^{-5}$ |
+| FP8 E4M3 | 4, 3 | 0.125 | 448 | 0.016 |
+
+FP16 turns <Try on="formats" do="70000">70,000</Try> into infinity and <Try on="formats" do="1e-8">$10^{-8}$</Try> into 0. In [FP16 training](https://arxiv.org/abs/1710.03740), small gradients become 0 in this way. The loss is therefore multiplied by a large constant before the backward pass, and the gradients are divided by it afterwards.
+
+BF16 keeps FP32's exponent. It therefore has almost the same range, training usually needs [no such scaling](https://cloud.google.com/blog/products/ai-machine-learning/bfloat16-the-secret-to-high-performance-on-cloud-tpus), and an FP32 number is converted by rounding away its lower 16 bits. The area of a multiplier grows with the square of the significand's length. Google puts a BF16 multiplier at about half the size of an FP16 one.
+
+In exchange, BF16 has three fraction bits fewer than FP16. It can't represent every whole number above 256, and 1 + 0.003 is 1. An update smaller than half a gap would be lost in the same way, so training keeps [[ml/training-systems/distributed/memory-of-a-training-step|a 32-bit copy of the weights]].
+
+FP8 has so little range that tensors are [[ml/serving-systems/quantization#FP8|multiplied by a scale]] to fit it. E4M3 [gives up infinity](https://arxiv.org/abs/2209.05433) and all but one of its NaN patterns, and reaches 448 instead of 240. [[ml/gpu-programming/gpu-basics#Arithmetic throughput|An H100]] multiplies matrices twice as fast in FP8 as in BF16.
+
+## Special values
+
+The largest and the smallest exponent field have their own meaning.
+
+**Infinity** has the largest exponent field and a zero fraction. It results from overflow and from $1/0$.
+
+**NaN**, "not a number", has the largest exponent field and a nonzero fraction. It results from $0/0$, $\infty - \infty$ and $0 \cdot \infty$, and arithmetic on a NaN returns another one. Every comparison with it is false except `!=`, so `x != x` is a test for it. In Python, `sorted([3, nan, 1, 2])` returns the list unchanged.
+
+**Subnormal numbers** have the smallest exponent field and no hidden bit, so their value is $0.f \times 2^{-1022}$ in FP64. They fill the interval between 0 and the smallest normal number with even steps, the orange ticks in the figure of gaps. Without them, the difference of two different numbers [could be 0](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html).

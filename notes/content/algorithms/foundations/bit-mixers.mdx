@@ -1,0 +1,141 @@
+---
+title: Bit Mixers and SplitMix64
+category: Algorithms
+tags:
+  - hashing
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "How a few shifts, XORs and multiplications turn a counter or a key into random-looking bits: SplitMix64, the MurmurHash3 finalizer, where their constants come from, how to invert them, and what they are not good for."
+sources:
+  - title: Appleby, MurmurHash3 (SMHasher wiki)
+    url: https://github.com/aappleby/smhasher/wiki/MurmurHash3
+    type: docs
+  - title: Stafford (2011), Better Bit Mixing, Improving on MurmurHash3's 64-bit Finalizer
+    url: https://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html
+    type: post
+  - title: Steele, Lea and Flood (2014), Fast splittable pseudorandom number generators (abstract)
+    url: https://2014.splashcon.org/details/oopsla2014/48/Fast-Splittable-Pseudorandom-Number-Generators
+    type: paper
+  - title: OpenJDK 8, SplittableRandom.java
+    url: https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/util/SplittableRandom.java
+    type: code
+  - title: Vigna (2015), splitmix64.c
+    url: https://prng.di.unimi.it/splitmix64.c
+    type: code
+  - title: Steele and Vigna (2021), LXM, better splittable pseudorandom number generators (and almost as fast)
+    url: https://vigna.di.unimi.it/ftp/papers/LXM.pdf
+    type: paper
+  - title: Vigna (2016), An experimental exploration of Marsaglia's xorshift generators, scrambled
+    url: https://arxiv.org/abs/1402.6246
+    type: paper
+  - title: Steele and Vigna (2021), Computationally easy, spectrally good multipliers for congruential pseudorandom number generators
+    url: https://arxiv.org/abs/2001.05304
+    type: paper
+---
+
+A bit mixer is a function from integers to integers of the same size that makes similar inputs give unrelated-looking outputs. Two that are often copied are SplitMix64, recognizable by the constants `0xbf58476d1ce4e5b9` and `0x94d049bb133111eb`, and the last step of MurmurHash3, with `0xff51afd7ed558ccd` and `0xc4ceb9fe1a85ec53`. A computer search picked these numbers, because with them a change of any input bit changes every output bit about half the time. They have no other meaning.
+
+<Listing id="code" file="bit-mixers-experiments/mixers.c" lines="3-20" name="mixers.c" />
+
+`fmix64` takes a key and returns a hash. In MurmurHash3 it scrambles the state once more after the last block of a string, and for a key that is a single integer it can be the [[algorithms/probabilistic/hashing-for-sketches#Choosing a hash function|whole hash function]]. `splitmix64` is a random number generator. It adds a constant to a counter and returns the mixed counter. Many benchmarks in these notes, such as the one for [[systems/performance/microbenchmarks/prefetch|prefetch distance]], fill their arrays with it, because the same seed gives the same data on every machine. Without the addition it is a hash function like `fmix64`, as in the [[algorithms/probabilistic/minhash-lsh|MinHash program]].
+
+## Shifts and products
+
+Both mixers alternate two operations.
+
+- **`x *= c`** moves information upwards. Bit $i$ of a product depends only on [[algorithms/foundations/multiplicative-hashing#Top bits|bits 0 to $i$ of the factors]], so the top input bit affects one output bit and the lowest affects all of them.
+- **`x ^= x >> s`** moves information downwards. It XORs each bit into the one $s$ places lower. The well-mixed top half of a product lands on the poorly mixed bottom half.
+
+In the figure, every square shows how often an input bit of SplitMix64 changes each output bit after one step.
+
+<BitReach id="reach" />
+
+A flipped bit first changes one or two bits. The first product spreads the change to all positions above the lowest of them and leaves those below unchanged. The second shift copies the upper bits down into the empty part. After the second product only the lowest 16 or so output bits are still irregular, and the third shift mixes bits 31 and up into them.
+
+With <Try on="reach" do="24">the products alone</Try> half of the square stays empty, since the product of two constants is a single constant. With <Try on="reach" do="135">the shifts alone</Try> every pair is either 0 or 1: shifts and XORs are linear, so whether an output bit changes does not depend on the input.<Side>Linear means that $f(x \oplus y) = f(x) \oplus f(y)$. Flipping bit $i$ turns $f(x)$ into $f(x) \oplus f(2^i)$, whatever $x$ is.</Side> With <Try on="reach" do="234">neither the first nor the last shift</Try>, output bit 0 still doesn't depend on any input bit above 27.
+
+## Avalanche and the search for constants
+
+A function has the *avalanche* property if flipping any single input bit changes each output bit with probability 1/2. A 64-bit mixer has $64 \times 64 = 4{,}096$ pairs of an input and an output bit to test.
+
+| After this step of SplitMix64 | Output bits changed, mean | Pairs that change always or never | Pairs within 0.01 of 1/2 |
+| --- | ---: | ---: | ---: |
+| `x ^= x >> 30` | 1.5 | 4,096 | 0 |
+| `x *= 0xbf58476d1ce4e5b9` | 25.8 | 1,078 | 97 |
+| `x ^= x >> 27` | 33.3 | 34 | 255 |
+| `x *= 0x94d049bb133111eb` | 32.1 | 34 | 3,652 |
+| `x ^= x >> 31` | 32.0 | 0 | 4,096 |
+
+These are shares over 4 million random inputs ([program](bit-mixers-experiments/avalanche.c), [results](bit-mixers-experiments/avalanche.txt)). At the end the worst pair is 0.0009 away from 1/2, which is what sampling error alone would give. For `fmix64` it is 0.0010.
+
+Austin Appleby designed the sequence of shifts and products for MurmurHash3 and found the constants of `fmix32` and `fmix64` with ["a simple simulated-annealing algorithm"](https://github.com/aappleby/smhasher/wiki/MurmurHash3). Simulated annealing changes a candidate at random, keeps improvements, and keeps a worse candidate with a probability that falls over time. He reports that every bit avalanches to within 0.25%.
+
+David Stafford repeated the search in 2011. Appleby's had been [driven by random numbers](https://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html), while keys in practice are often counting numbers or other likely patterns, so Stafford trained on such *low-entropy* keys. Of the 14 mixers that he published, the thirteenth has the shifts 30, 27 and 31 and the constants that [Java's `SplittableRandom`](https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/util/SplittableRandom.java) took over, and SplitMix64 with it.
+
+| Stafford's test | `fmix64`, worst | `fmix64`, mean | Variant 13, worst | Variant 13, mean |
+| --- | ---: | ---: | ---: | ---: |
+| 100,000,000 random keys | 0.00021 | 0.000040 | 0.00018 | 0.000039 |
+| 4,853,184 low-entropy keys | 0.00597 | 0.000265 | 0.00079 | 0.000191 |
+
+The post doesn't define its errors. Read as distances from 1/2, they can be compared with sampling error alone, which with that many keys gives a mean of 0.000040 in the first row and 0.00018 in the second. Variant 13 is at that level in both rows. `fmix64` is at it on random keys and clearly above it on the low-entropy keys, which the post doesn't list. On the numbers from 0 to 4,194,303, which are low-entropy keys too, the two mixers do equally well, with worst pairs at 0.0012 and 0.0013.
+
+Neither author gives details of the search. Avalanche is one test among many, and [stricter ones](https://mostlymangling.blogspot.com/2018/07/on-mixing-functions-in-fast-splittable.html) find patterns in both mixers.
+
+## Inverse
+
+Every step can be undone, so a mixer is a bijection: different inputs never give the same 64-bit output. Collisions appear only when the output is cut down, for example to a table index.
+
+- **Product.** An odd $c$ [[algorithms/foundations/multiplicative-hashing#Odd constant|has an inverse modulo $2^{64}$]], and multiplying by it undoes the step. For `0xff51afd7ed558ccd` it is `0x4f74430c22a54005`.
+- **Shift.** Let $y = x \oplus (x \gg s)$. The top $s$ bits of $y$ are those of $x$. They give the next $s$ bits, and so on down. In code, applying the same step again gives $x \oplus (x \gg 2s)$, because the two terms $x \gg s$ cancel. Doubling the shift until it reaches 64 leaves $x$.
+
+<details>
+<summary>Code for the inverse</summary>
+
+<Listing id="undo" file="bit-mixers-experiments/mixers.c" lines="35-50" name="mixers.c, checked in facts.py" />
+
+The loop in <Try on="undo" do="40-44">`inverse`</Try> is Newton's method. If $ci = 1 + e$, then $ci(2 - ci) = 1 - e^2$. An error divisible by $2^k$ becomes one divisible by $2^{2k}$, so five rounds take 3 correct bits to more than 64. The start $i = c$ has 3 correct bits because the square of an odd number is 1 modulo 8.
+
+</details>
+
+## A counter as a generator
+
+A generator needs a state that takes many values before it repeats, and an output that shows no pattern. SplitMix64 gives each task to a different part. The state after $n$ calls is $\text{seed} + n\gamma$ modulo $2^{64}$, with $\gamma$ = `0x9e3779b97f4a7c15`, and the mixer hides the pattern. Such a sequence of multiples is called a *Weyl sequence*.
+
+Any odd $\gamma$ visits all $2^{64}$ states before the first one returns. With $\gamma = 1$ the mixer would have to separate states that differ in very few bits. A large $\gamma$ with an irregular pattern [changes many bits at each step](https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/util/SplittableRandom.java) before the mixer starts, and this one is [[algorithms/foundations/multiplicative-hashing|$2^{64}$ divided by the golden ratio]].
+
+The choice matters because the mixer isn't perfect. Java's class gives each generator that is split off another $\gamma$ of its own, computed with `fmix64`'s constants. It replaces values with few changes between 0 and 1 bits. [Some that pass are still weak](https://vigna.di.unimi.it/ftp/papers/LXM.pdf), such as those whose low bits nearly equal the bits that the first shift XORs onto them, because the XOR then cancels most of the change in the low bits.
+
+The $n$th output can be computed directly as `mix(seed + n * gamma)`. Threads can therefore fill parts of one array independently and get the same data as a single loop.
+
+### Seeding other generators
+
+Generators with a longer period, such as xoshiro256\*\*, keep 256 bits or more of state, which must not be all zeros, while a program's seed is usually a small number. Vigna, one of xoshiro's authors, [recommends](https://prng.di.unimi.it/splitmix64.c) filling the state with consecutive SplitMix64 outputs. They are all different, so at most one of them is zero.
+
+SplitMix64 itself can start from small numbers. All seeds lie on the same cycle, but seeds 1 and 2 are $1.0 \times 10^{18}$ steps apart, and no two seeds below 1,000 are closer than $7.7 \times 10^{15}$ ([computed](bit-mixers-experiments/facts.py) from the inverse of $\gamma$).
+
+## Xorshift and linear congruential generators
+
+Two other generators common in benchmark code have a more complex step and a simpler output function.
+
+<Listing id="others" file="bit-mixers-experiments/mixers.c" lines="22-33" name="mixers.c" />
+
+**Xorshift** uses three shifts and XORs as its step. The step is linear, and a state of 0 never changes. For some triples of shifts, such as 12, 25 and 27, all other $2^{64} - 1$ states lie on a single cycle. Because successive states are related by a fixed linear map, tests for linear dependence detect plain xorshift output. [xorshift64\*](https://arxiv.org/abs/1402.6246) multiplies the output by a constant to break this. The lowest bit is not affected, since an odd factor leaves it as it was.
+
+**A linear congruential generator** (LCG) multiplies and adds. The multiplier 6364136223846793005 is that of [Knuth's MMIX generator](https://arxiv.org/abs/2001.05304). As products move information only upwards, the low bits of the state never receive anything from the high ones. The lowest bit alternates between 0 and 1, and bit $k$ repeats after $2^{k+1}$ steps. Programs that use an LCG therefore take high bits, as in `(x >> 33) % n`.
+
+SplitMix64 is an LCG with the multiplier 1 and a mixer appended.
+
+## Limits
+
+**Security.** The inverse turns one output of SplitMix64 into its state, and the state gives all later outputs. Session tokens and keys need a cryptographic generator, such as the one behind Linux's `getrandom`.
+
+**No repeats.** SplitMix64 returns each 64-bit value once in its period. Among $2^{32}$ truly random values some value repeats with probability 39%, so SplitMix64 [fails tests based on collisions](https://prng.di.unimi.it/splitmix64.c). Such a test needs about 32 GB of output.
+
+**Zero.** No shift or product changes 0, so `fmix64(0)` is 0. A table or sketch that numbers its keys from 0 meets this case. In [[algorithms/probabilistic/hyperloglog-count-min|HyperLogLog]], which looks at the zeros at the start of a hash, that one key sets its register to the largest value possible. Adding a constant first, as SplitMix64 does, moves the exception to a key that is unlikely to occur.
+
+**Seeds that are XORed in.** With `fmix64(x ^ seed)`, every seed below 1,024 only reorders the keys 0 to 1,023. The set of their 1,024 hashes is the same under all of these seeds, and so is any estimate that depends only on the set. Different runs need seeds that are themselves random 64-bit numbers.
+
+In a hash of several blocks, such a seed may give no protection against chosen keys. MurmurHash64A mixes each block without the seed, XORs it into the state and multiplies by an odd constant. A difference in the top bit passes through both operations unchanged, and the next block can cancel it, so [some pairs of keys collide under every seed](/algorithms/probabilistic/hashing-experiments/hashes_test.py).
