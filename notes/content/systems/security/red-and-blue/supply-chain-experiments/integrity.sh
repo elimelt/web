@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What does npm ci check? Installs ms 2.1.3 from this site's lock file entry,
+# Which changes does the check in npm ci cover? Installs ms 2.1.3 from this site's lock file entry,
 # then with the entry changed. "Other file" is the archive of ms 2.1.2, an
 # earlier release of the same package, served by the registry itself.
 # usage: bash integrity.sh > integrity.txt    (needs the network, the refused install takes about two minutes)
