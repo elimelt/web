@@ -37,7 +37,7 @@ eBPF programs keep data between runs in *maps*. Programs on every CPU can reach 
 
 <Listing id="count" file="maps-experiments/calls.bpf.c" lines="7-26" name="calls.bpf.c" />
 
-<Try on="count" do="20">`bpf_map_lookup_elem()`</Try> is a *helper*, a kernel function that programs may call. It returns the address of the value inside the map instead of a copy.
+<Try on="count" do="20">`bpf_map_lookup_elem()`</Try> is a *helper*, a kernel function that programs may call. It returns the address of the value inside the map instead of a copy.<Side>The map is declared by types alone. `__uint(max_entries, 1024)` declares a pointer to an array of 1,024 integers, and nothing is ever stored in it. libbpf reads the 1,024 from the [[systems/operating-systems/ebpf/btf-and-core#Relocations and type information|type information]] in the object file and creates the map before it loads the program.</Side>
 
 In a test, the program was [attached](/systems/operating-systems/ebpf/hooks) to the start of every system call, and four threads, one on each CPU, made a million calls each. In each of five runs, between 52,000 and 182,000 of the four million calls were missing from the count, and no error was reported.
 
@@ -116,9 +116,9 @@ To avoid this, change existing values through the pointer, as the atomic add doe
 | The program interrupted an update in the same bucket | `-EDEADLK` |
 | The program interrupted an update in another bucket, and both updates replace a value | `-EBUSY`, since Linux 7.4 |
 
-The last two can happen when a program is attached to a function that the kernel calls during an update, or is started by a non-maskable interrupt.
+The last two can happen when a program is attached to a function that the kernel calls during an update, or is started by a non-maskable interrupt, which arrives even while the kernel has interrupts disabled.
 
-Each bucket has a lock. A program that updates a key in the same bucket needs the lock that its own CPU already holds, and the interrupted update can't release it until the program returns. An ordinary spinlock would deadlock. Since Linux 6.15 the bucket locks [detect that their CPU already holds them](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/rqspinlock.h) and return an error.<Side>Before that, such an update got `-EBUSY` too. The new locks also give up with `-ETIMEDOUT` after a quarter of a second, for deadlocks they didn't recognize.</Side>
+Each bucket has a lock. A program that updates a key in the same bucket needs the lock that its own CPU already holds, and the interrupted update can't release it until the program returns. An ordinary [[systems/operating-systems/concurrency/spinlocks|spinlock]] would deadlock. Since Linux 6.15 the bucket locks [detect that their CPU already holds them](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/rqspinlock.h) and return an error.<Side>Before that, such an update got `-EBUSY` too. The new locks also give up with `-ETIMEDOUT` after a quarter of a second, for deadlocks they didn't recognize.</Side>
 
 `-EBUSY` means that this CPU has no spare element at the moment. The interrupted update has taken the spare and hasn't yet put the old element in its place.<Side>Before 7.4 it put the old element there while that was still in the map. The second update could then write into an element that lookups still returned.</Side>
 
@@ -136,7 +136,7 @@ Each bucket has a lock. A program that updates a key in the same bucket needs th
 | The [longest matching address prefix](/systems/networks/3-network/internetworking#prefixes-and-longest-prefix-match) | `LPM_TRIE` | `-ENOSPC` |
 | Membership tests | `BLOOM_FILTER` | [More false positives](/algorithms/probabilistic/bloom-filters) |
 | Replacing a whole table at once | `ARRAY_OF_MAPS`, `HASH_OF_MAPS` | Like `ARRAY` and `HASH` |
-| Jumping to another program | `PROG_ARRAY` | From an empty slot, no jump |
+| Jumping to another program (a tail call) | `PROG_ARRAY` | From an empty slot, no jump |
 | Custom structures, shared with user space | `ARENA` (6.9) | No page: `NULL` |
 | Events for user space | `RINGBUF` (5.8) | `NULL`, or the oldest are overwritten with `BPF_F_RB_OVERWRITE` (6.19) |
 
@@ -202,6 +202,8 @@ Linux behaves the same way. After one quiet discard into a ring of 1 MiB and 1,0
 Instead of identifying the last event, a program can query how much data is waiting and force a wakeup above a threshold:
 
 <Listing id="send" file="maps-experiments/send.bpf.c" lines="15-40" name="send.bpf.c" />
+
+`bpf_get_current_pid_tgid()` returns the process ID in its upper 32 bits and the thread ID in the lower, hence the shift. `watched` is `volatile` because the loader sets it after compilation. Without that, clang would replace every use of the constant with 0.
 
 The last events of a burst may stay below the threshold, so the reader also checks the ring when its `poll` times out:
 

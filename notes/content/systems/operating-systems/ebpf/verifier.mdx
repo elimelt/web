@@ -60,7 +60,7 @@ The safe programs that 7.4 still rejects also have bounds that are too wide:
 
 ## Register state: bounds and known bits
 
-Loading a program with log level 2 prints the state after each instruction. This is the line for `r1 &= 15`, with line breaks added:
+Loading a program with log level 2 prints the state after each instruction. This is the line for `r1 &= 15`, with line breaks added; 9 is the instruction's position and 57 its [opcode](/systems/operating-systems/ebpf/isa-and-jit) in hexadecimal:
 
 ```text
 9: (57) r1 &= 15
@@ -86,7 +86,7 @@ In C, the compiler can remove a check that the verifier needs. Linux 6.18 reject
 
 <Listing id="lookup" file="verifier-experiments/lookup.c" lines="13-20" name="lookup.c, compiled with clang 18 -O2" />
 
-The first two compile to the same program. Clang computes that `i % 10` is below 16 and <Try on="lookup" do="16">deletes the mask</Try> as redundant. In the third, <Try on="lookup" do="19">`hide(i)`</Try> is an empty piece of assembly, `asm volatile("" : "+r"(i))`, after which clang assumes nothing about `i` and keeps the mask.
+The first two compile to the same program. Clang computes that `i % 10` is below 16 and <Try on="lookup" do="16">deletes the mask</Try> as redundant. In the third, <Try on="lookup" do="19">`hide(i)`</Try> is an [[systems/performance/microbenchmarks/benchmark-idioms|empty piece of assembly]], `asm volatile("" : "+r"(i))`. The `+r` says that it reads and writes `i` in a register, so clang assumes nothing about `i` afterwards and keeps the mask.
 
 The verifier also tracks resources that have to be released. A reserved [ring buffer](/systems/operating-systems/ebpf/maps) record or a looked-up socket gets an id, and every path to the exit must submit, discard or release it. A program that leaves a record unsubmitted on an error path, which would stall the consumer, is therefore rejected.
 
@@ -137,7 +137,7 @@ Another CPU could write to the map at any moment, so the verifier treats the val
 <details>
 <summary>Joining paths instead of following them</summary>
 
-A textbook abstract interpreter would join `r5 = 0` and `r5 = 1` into “0 to 1” where the branches meet, and its cost would not depend on the number of paths. A join loses what holds on only one branch. If packet pointers with 34 and 14 known bytes are joined, only 14 remain, and a read that the longer check allowed is rejected.
+A textbook abstract interpreter, which like the verifier runs a program on sets of values instead of single ones, would join `r5 = 0` and `r5 = 1` into “0 to 1” where the branches meet, and its cost would not depend on the number of paths. A join loses what holds on only one branch. If packet pointers with 34 and 14 known bytes are joined, only 14 remain, and a read that the longer check allowed is rejected.
 
 Following paths keeps those facts, and the log can name one path and one instruction for each rejection. [KLEE](/systems/research/klee) also follows paths and has the same growth, with a constraint solver in place of ranges.
 
@@ -148,11 +148,11 @@ Following paths keeps those facts, and the log can name one path and one instruc
 
 ## Loop verification
 
-Linux has [accepted loops](https://lwn.net/Articles/794934/) since version 5.3. Until 7.4, the verifier walked every iteration until the exit was certain, and each one counted against the million instructions. Linux 7.4 can check the body of some loops once for all iterations. Of these two functions, which add up ten million bytes, 7.4 loads only the second, after processing 17 instructions:
+Linux has [accepted loops](https://lwn.net/Articles/794934/) since version 5.3. Until 7.4, the verifier walked every iteration until the exit was certain, and each one counted against the million instructions. Linux 7.4 can check the body of some loops once for all iterations. Of these two [programs for incoming packets](/systems/networks/linux-stack/skipping-the-stack), which add up ten million bytes, 7.4 loads only the second, after processing 17 instructions:
 
 <Listing id="sum" file="verifier-experiments/sum.c" lines="9-23" name="sum.c, clang 18 -O2, N = 10,000,000" />
 
-They differ in <Try on="sum" do="18">where the initial 0 comes from</Try>. Before entering a loop, 7.4 [computes how often it can iterate](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/scev.c#L2580), and then looks for a state that holds in every iteration. `i` starts at 0 and grows by 1, so it stays within 0 to 9,999,999. A register that the loop doesn't change keeps its state.
+They differ in <Try on="sum" do="18">where the initial 0 comes from</Try>. Before entering a loop, 7.4 [computes how often it can iterate](https://github.com/torvalds/linux/blob/v7.4/kernel/bpf/scev.c#L2580) by scalar evolution, which expresses a register as a linear function of the iteration number. It then looks for a state that holds in every iteration. `i` starts at 0 and grows by 1, so it stays within 0 to 9,999,999. A register that the loop doesn't change keeps its state.
 
 `sum` grows in every iteration by an amount that the verifier can't determine. If it starts as exactly 0, 7.4 finds no state that holds throughout, and walks each iteration. If it is read from a global, which is stored in a map, it starts as “any number”, and that holds whatever is added.
 
@@ -168,7 +168,7 @@ The numbers are instructions processed. The last loop loads because no register 
 
 With 1,000 iterations, all five load on both kernels, at 3,003 to 6,004 instructions where they are walked.
 
-To check the body once, 7.4 also requires a single backward jump, a count it can compute, and `CAP_PERFMON` for the loader.
+To check the body once, 7.4 also requires a single backward jump, a count it can compute, and a loader with `CAP_PERFMON`, the [part of root's privileges that tracing programs need](/systems/operating-systems/ebpf/overview).
 
 On older kernels, a helper can run the loop. From Linux 5.17, `bpf_loop()` calls a function [up to 8,388,608 times](https://github.com/torvalds/linux/blob/v7.4/include/linux/bpf.h), and the verifier checks the function without walking the iterations: 36 instructions on 6.18, for ten iterations or ten million.<Side>The limit is checked at run time. A call with ten million iterations loads, and then returns an error.</Side> The iterator loops behind libbpf's `bpf_for`, from Linux 6.4, keep the body inline and took 78 instructions for any number of iterations.
 

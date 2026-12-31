@@ -46,7 +46,7 @@ sources:
     type: dataset
 ---
 
-Reading one 4 KiB block takes Linux 26 register accesses on an IDE disk, 8 on AHCI, 2 on NVMe and 1 on virtio. In a virtual machine every such access stops the guest, because the disk is emulated by a program, usually QEMU, and its registers are functions in that program.
+Reading one 4 KiB block takes Linux 26 register accesses on an IDE disk, 8 on AHCI, 2 on NVMe and 1 on virtio.<Side>IDE is the disk interface of PCs from the 1980s on. AHCI (Advanced Host Controller Interface) is the register interface of its successor, SATA. NVMe was made for flash drives on PCI Express, and virtio for virtual machines.</Side> In a virtual machine every such access stops the guest, because the disk is emulated by a program, usually QEMU, and its registers are functions in that program.
 
 KVM has the processor trap I/O ports, and leaves [nothing mapped](/systems/operating-systems/virtualization/memory) where a register is a memory address. Either way the access causes an exit, and the guest waits until QEMU has carried it out.
 
@@ -56,11 +56,11 @@ On the machine used here, even an exit that KVM answers by itself takes [5.7 µs
 
 ## Register accesses for one read
 
-The IDE driver writes the request into registers one byte wide, so the block number alone takes four writes. Half of the 26 accesses are reads.
+The IDE driver writes the request into registers one byte wide, so the 28-bit block number alone takes four writes. Half of the 26 accesses are reads.
 
 <RegisterLogs />
 
-The other three disks fetch the request from memory, and the driver writes a register only to announce it. AHCI then needs six more accesses to handle the interrupt, while NVMe and virtio return the result in memory as well. NVMe was designed for fast disks in real machines and has nearly the same interface as virtio.<Side>NVMe's second access reports that the driver has taken the completion. Virtio doesn't need it, because the used ring has room for every request that can be in the queue.</Side>
+The other three disks fetch the request from memory, and the driver writes a register, the *doorbell*, only to announce it. AHCI then needs six more accesses to handle the interrupt, while NVMe and virtio return the result in memory as well. NVMe was designed for fast disks in real machines and has nearly the same interface as virtio.<Side>NVMe's second access reports that the driver has taken the completion. Virtio doesn't need it, because the used ring has room for every request that can be in the queue.</Side>
 
 <span id="leave-the-request-in-memory"></span>
 
@@ -110,7 +110,7 @@ In that order `wake_me = true` is still in the buffer when the driver checks, so
 
 The driver needs a barrier in the same place. <Try on="late" do="look ask mb look sleep driver-late">Without it</Try>, the new `avail_idx` can stay in the driver's buffer while the driver finds `wake_me` still unset. The device then finds nothing new and sleeps, although its own routine is correct.
 
-In C, the device's main loop does the first look, and calls `wait_for_work` when it finds nothing. `store` and `load` are atomics that x86 runs as plain moves, so only `smp_mb` holds a read back.
+In C, the device's main loop does the first look, and calls `wait_for_work` when it finds nothing. `store` and `load` are atomics that x86 runs as plain moves, so only `smp_mb`, a full memory barrier, holds a read back.
 
 <Listing id="pair" file="io-experiments/sleep_race.c" lines="49-62" name="sleep_race.c" />
 
@@ -137,7 +137,7 @@ With an event index, the device instead writes the number of the entry at which 
 
 <Listing file="io-experiments/need_event.c" lines="8-10" name="need_event.c, the test from Linux’s virtio_ring.h" />
 
-If the driver posts entries 51 to 53, `new` is 54 and `old` is 51. The left side is 2 and the right side 3, so the driver kicks. For entry 54 alone the sides are 3 and 1, and it doesn't.
+If the driver posts entries 51 to 53, `new` is 54 and `old` is 51. The left side is 2 and the right side 3, so the driver kicks. For entry 54 alone the sides are 3 and 1, and it doesn't.<Side>The left side counts the entries posted after the requested one, and the right side counts all that were just posted. If the requested entry is among these, the left side is smaller. The casts are needed because C subtracts `u16` values as 32-bit integers.</Side>
 
 The test also holds when the 16-bit counters wrap around at 65,536. Suppose the device asked for entry 65,535 and the driver goes from 65,534 to 2. The left side is 2 − 65,535 − 1, which is 2 in 16 bits, and the right side is 2 − 65,534, or 4. The driver kicks, as it should: it posted entries 65,534, 65,535, 0 and 1.
 
@@ -169,14 +169,14 @@ Kicks can't be counted from inside this machine. In the emulated guest that prod
 
 ## Back ends: QEMU, vhost, vhost-user and vDPA
 
-The guest's driver deals only with shared memory and two signals, so the host can choose what serves the queue. KVM turns both signals into file descriptors. With [`KVM_IOEVENTFD`](https://github.com/torvalds/linux/blob/v7.4/Documentation/virt/kvm/api.rst), a kick still causes an exit, but KVM only signals an eventfd, which wakes its waiter, and resumes the guest. `KVM_IRQFD` does the reverse for interrupts. Anything that can read the guest's memory and wait on a file descriptor can then act as the device:
+The guest's driver deals only with shared memory and two signals, so the host can choose what serves the queue. KVM turns both signals into file descriptors. With [`KVM_IOEVENTFD`](https://github.com/torvalds/linux/blob/v7.4/Documentation/virt/kvm/api.rst), a kick still causes an exit, but KVM only signals an eventfd (a file descriptor that holds just a counter), which wakes its waiter, and resumes the guest. `KVM_IRQFD` does the reverse for interrupts. Anything that can read the guest's memory and wait on a file descriptor can then act as the device:
 
 | Back end | Where it runs | Effect of a kick |
 | --- | --- | --- |
 | a thread of QEMU or Firecracker | in the hypervisor's own process | wakes the thread, which makes system calls to do the work |
 | **vhost** | in a thread of the host's kernel | wakes that thread, which passes packets on without going through a process |
 | **vhost-user** | in another process, such as a software switch or a storage server | usually none: the process never sleeps, and occupies whole processors |
-| **vDPA** | on the card, which reads virtqueues itself | reaches the card, without an exit if the host [maps its doorbell into the guest](https://github.com/torvalds/linux/blob/v7.4/drivers/vhost/vdpa.c#L1623) |
+| **vDPA** (virtio data path acceleration) | on the card, which reads virtqueues itself | reaches the card, without an exit if the host [maps its doorbell into the guest](https://github.com/torvalds/linux/blob/v7.4/drivers/vhost/vdpa.c#L1623) |
 
 The first two go to sleep by [the routine above](#routine). The third polls.
 
@@ -186,7 +186,7 @@ The first two go to sleep by [the routine above](#routine). The third polls.
 
 With [VFIO](https://github.com/torvalds/linux/blob/v7.4/Documentation/driver-api/vfio.rst), QEMU maps a physical card's registers into the guest, and the guest runs the driver made for that card.<Side>VFIO's older interface hands out groups of devices. New programs should open the single device and use [IOMMUFD](https://github.com/torvalds/linux/blob/v7.4/Documentation/driver-api/vfio.rst) to manage its memory.</Side> Its register accesses then cause no exits.
 
-The card reads and writes memory by itself, using the guest's addresses. An IOMMU translates them, as [page tables](/systems/operating-systems/memory/paging) do for programs, and keeps the card out of all other memory. With [SR-IOV](https://github.com/torvalds/linux/blob/v7.4/Documentation/PCI/pci-iov-howto.rst), one card appears as many, and each guest gets its own. On processors with posted interrupts, the card's interrupts also reach a running guest without an exit.
+The card reads and writes memory by itself, using the guest's addresses. An IOMMU translates them, as [page tables](/systems/operating-systems/memory/paging) do for programs, and keeps the card out of all other memory. With [SR-IOV](https://github.com/torvalds/linux/blob/v7.4/Documentation/PCI/pci-iov-howto.rst), one card appears as many, and each guest gets its own.<Side>SR-IOV is *single root I/O virtualization*, where the root is the point at which the PCI Express devices of one machine connect to its processor and memory.</Side> On processors with *posted interrupts*, the card's interrupts also reach a running guest without an exit: they are recorded in memory, and the processor running the guest delivers them itself.
 
 Reads and writes no longer pass through the host, which restricts what it can do with the guest:
 
@@ -201,7 +201,7 @@ vDPA avoids the second restriction. The card moves the data, but the queue is an
 - **Registers and the virtqueue:** Linux 7.4 in QEMU 8.2.2 without KVM. QEMU's trace events logged every access. Each would exit under KVM, but no exits were timed here. All 50 reads on a disk made the same number of accesses. An access to the interrupt controller after each interrupt, the same for all four, isn't counted. The queue was copied out of the guest's memory after the last read ([script](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/registers.py), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/registers.json)).
 - **The orders in the sleep figure:** two orders count as one if every read and write takes effect in the same place in both. Late stores follow the x86 rules: they leave the buffer in order, and before a barrier or a sleep. A test compares every routine of up to six lines with a second model that shares no code with the figure.
 - **Requests left behind:** four runs of 500,000 requests on two CPUs, with an eventfd as the kick and requests timed to arrive around the moment when the device goes to sleep. The device looks again after 5 ms and counts a request if the driver has finished posting it and sent no kick. The rates hold only for this timing ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/sleep_race.jsonl)).
-- **Interrupts per read:** 2.5 seconds at each depth, three times, medians, with `O_DIRECT` at random places of a 1 GiB file ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.jsonl)). In an earlier run with fio, 64 reads in flight took 0.04 to 0.08 interrupts each ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/io.jsonl)).
+- **Interrupts per read:** 2.5 seconds at each depth, three times, medians, with `O_DIRECT`, which bypasses the page cache, at random places of a 1 GiB file ([program](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.c), [data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/queue_depth.jsonl)). In an earlier run with the disk benchmark `fio`, 64 reads in flight took 0.04 to 0.08 interrupts each ([data](https://github.com/elimelt/web/blob/main/notes/content/systems/operating-systems/virtualization/io-experiments/io.jsonl)).
 - **Kicks:** the emulated guest again, half a second at each depth, three times. With two reads in flight nearly every read still had its own kick, because there the device's work runs on the guest's only processor.
 - **The machine:** a virtual one with 4 CPUs (Xeon at 2.10 GHz, Linux 6.18.44). What serves its disk on the host isn't visible from inside.
 

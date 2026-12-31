@@ -82,7 +82,7 @@ A matrix that GPUs share is in one of three states:
 
 Take a product $XA$, with one token in each row of $X$. If $A$ is cut by columns, a GPU needs the whole of $X$ and computes a shard of the result. If $A$ is cut by rows, it needs only the matching columns of $X$ and computes a partial sum.
 
-An elementwise function such as GeLU can be applied to a replicated or a sharded matrix, but not to a partial sum, because $\mathrm{GeLU}(p+q)$ is not $\mathrm{GeLU}(p)+\mathrm{GeLU}(q)$.
+An elementwise function such as GeLU, a smooth variant of ReLU, can be applied to a replicated or a sharded matrix, but not to a partial sum, because $\mathrm{GeLU}(p+q)$ is not $\mathrm{GeLU}(p)+\mathrm{GeLU}(q)$.
 
 Three collective operations change the state. One unit here means that a GPU sends about as many numbers as $X$ has.<Side>When $t$ GPUs pass shards [around a ring](/ml/gpu-programming/gpu-interconnects), each sends $(t-1)/t$ of that number.</Side>
 
@@ -146,7 +146,7 @@ m &= \max_v z_v \\
 \end{aligned}
 $$
 
-It needs <Try on="loss" do="8-9">a maximum</Try> and <Try on="loss" do="10-12">a sum</Try> over all words, and <Try on="loss" do="14-19">the logit $z_y$ of the target word</Try>, which one GPU has. Each takes one AllReduce with one number per token.
+Subtracting the maximum $m$ changes nothing in the result and prevents the exponentials from overflowing. The loss needs <Try on="loss" do="8-9">a maximum</Try> and <Try on="loss" do="10-12">a sum</Try> over all words, and <Try on="loss" do="14-19">the logit $z_y$ of the target word</Try>, which one GPU has. Each takes one AllReduce with one number per token.
 
 <Listing id="loss" file="tensor-and-sequence-parallelism/sharded_loss.py" lines="5-25" name="sharded_loss.py, tested on four processes" />
 
@@ -201,7 +201,7 @@ $$
 \end{aligned}
 $$
 
-$P$ is the number of weights in the layer, $h$ the model's width and $s$ the sequence length in tokens. The term $4hs$ is for attention, which compares each token with the $s$ tokens of its sequence. For each token a GPU sends 4 units of $h$ numbers, 2 bytes each. $F$ is a GPU's speed in operations per second, and $L$ is its link's in bytes per second.
+$P$ is the number of weights in the layer, $h$ the model's width and $s$ the sequence length in tokens. Each weight takes a multiplication and an addition, hence $2P$. The term $4hs$ is for attention, which compares each token with the $s$ tokens of its sequence and then averages their values. Each of these two steps takes $hs$ multiplications and as many additions. For each token a GPU sends 4 units of $h$ numbers, 2 bytes each. $F$ is a GPU's speed in operations per second, and $L$ is its link's in bytes per second.
 
 Both are times per token, so a bigger batch does not change their ratio, unlike in [data parallelism](/ml/training-systems/distributed/data-parallelism). More GPUs shorten only the computing, because $(t-1)/t$ stays close to 1. In a wider model sending takes a smaller share, because $P$ grows with the square of $h$ and the messages with $h$.
 
@@ -216,7 +216,7 @@ The table applies the two formulas to Llama 3 70B and to 405B, which is twice as
 
 For 70B, 16 GPUs finish the forward and backward pass about 1.6 times as fast as 8. Sending takes 31% of that time instead of 16%.<Side>With tensor parallelism alone. [Parallelism in Large-Model Training](/ml/training-systems/parallelism) leaves out attention scores, so it has 17% and 34%.</Side>
 
-The slower network between machines adds little to this. A machine of 8 H100s has 8 network adapters of 50 GB/s, and a group of 16 can use them all. That is 400 GB/s, against 450 over NVLink inside a machine.<Side>With 16 GB messages and adding done in switches, Azure [measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s over 4 to 128 machines.</Side>
+The slower network between machines adds little to this. A machine of 8 H100s has 8 network adapters of 50 GB/s, and a group of 16 can use them all. That is 400 GB/s, against 450 over NVLink, the direct links between the GPUs of a machine.<Side>With 16 GB messages and adding done in switches, Azure [measured](https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/-/4427238) 354 to 367 GB/s over 4 to 128 machines.</Side>
 
 Eight more GPUs are better used where less is sent, as more stages of a [pipeline](/ml/training-systems/distributed/pipeline-schedules) or for [[ml/training-systems/distributed/composing-parallelism|another copy of the model]]. [Llama 3 405B](https://arxiv.org/abs/2407.21783) was trained on up to 16,384 GPUs, with each layer split over 8 in every configuration listed.
 
@@ -259,7 +259,7 @@ In the forward pass, the next operation needs the whole message, so the transfer
 
 **Memory** was counted on two and four processes, and is (2 + 8/*t*)/10, (1 + 9/*t*)/10 and 1/*t* in the order of the table.
 
-**The speed-up table** is [arithmetic](tensor-and-sequence-parallelism/when_to_stop.py) from the two formulas. H100: 989 TFLOP/s and 450 GB/s in each direction. In a GB200 rack, where NVLink joins 72 GPUs with 2,500 TFLOP/s and 900 GB/s each, the speed-up of 70B on 16 is 9.1. For 70B, $P$ is $12.75\,h^2$, and attention scores are counted for all pairs of tokens. The backward pass is taken to compute twice as much as the forward pass.
+**The speed-up table** is [arithmetic](tensor-and-sequence-parallelism/when_to_stop.py) from the two formulas. H100: 989 TFLOP/s and 450 GB/s in each direction. In a GB200 rack, where NVLink joins 72 GPUs with 2,500 TFLOP/s and 900 GB/s each, the speed-up of 70B on 16 is 9.1. For 70B, $P$ is $12.75\,h^2$: $2.25\,h^2$ for attention, whose key and value matrices are an eighth as wide as the other two, and three times $3.5\,h^2$ for the MLP. Its attention scores are counted for all pairs of tokens. The backward pass is taken to compute twice as much as the forward pass.
 
 **Not measured.** No GPU was used, and nothing was timed. The bytes are those of a ring.
 

@@ -67,7 +67,7 @@ An atomic add requests write permission at once, so it counts as a single store,
 
 Every access also waits when <Try on="lanes" do="0s1s0s1s0s1s0s1s@3">the two cores store in turn</Try>, or when <Try on="lanes" do="0s1l0s1l0s1l0s1l@3">one core stores and the other loads</Try>. The second pattern occurs when one thread updates a flag that another thread polls. Each update costs one request to invalidate the reader's copy and one to fetch the new value. Polls between updates don't wait.
 
-An access can wait without stalling its thread. A core can place a plain store in its store buffer and continue, which [[systems/performance/microbenchmarks/false_sharing|hides the wait in some loops]]. A load whose value is needed next does stall the thread, and so does an atomic add on x86.
+An access can wait without stalling its thread. A core can place a plain store in its store buffer and continue, which [[systems/performance/microbenchmarks/false_sharing|hides the wait in some loops]]. A load whose value is needed next does stall the thread, and so does an atomic add on x86, whose `lock` prefix also makes later loads wait until [[systems/operating-systems/concurrency/memory-ordering|the store buffer is empty]].
 
 <span id="two-variables-one-line"></span>
 
@@ -85,7 +85,7 @@ Each bar is a single access on a Xeon to a line in the state on the left.
 
 An atomic add to a line that both cores hold waits only for the invalidation, since the core already has the data.
 
-A load from the other core's cache takes 119 ns whether that core changed the line or only read it. A core in state E may write without sending a message, so the L3's copy might be out of date. The request therefore goes to the core, although the L3 could answer in half the time.<Side>For the Xeon this is inferred from the equal times. In gem5's protocol the shared cache has [one state](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L2cache.sm#L74) for both cases, "assume L2 copy stale", and forwards every request.</Side>
+A load from the other core's cache takes 119 ns whether that core changed the line or only read it. A core in state E may write without sending a message, so the L3's copy might be out of date. The request therefore goes to the core, although the L3 could answer in half the time.<Side>For the Xeon this is inferred from the equal times. In the protocol of the simulator gem5, the shared cache has [one state](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L2cache.sm#L74) for both cases, "assume L2 copy stale", and forwards every request.</Side>
 
 Two threads that add to [[systems/operating-systems/concurrency/5-synchronizing-access-to-shared-objects|one shared counter]] send a request whenever the line changes hands. One thread alone needed 4.6 ns per increment. Two together needed 21 ns, counting the increments of both.
 
@@ -104,11 +104,11 @@ A counter can also be incremented with a load and a compare-and-swap (CAS), whic
 
 The loop takes nearly twice as long on the first machine. On the second it takes only 12 ns longer, far less than a request, and the loads themselves account for that. One thread without contention spends 11 ns on them in the same number of increments.
 
-That machine therefore appears to need no second request. Requesting write permission before the load, with `prefetchw`, saves nothing, and leaving out the load saves only those 12 ns.
+That machine therefore appears to need no second request. Requesting write permission before the load, with the `prefetchw` instruction, saves nothing. Leaving out the load, by predicting that the counter still holds the thread's own last value, saves only those 12 ns.
 
 A protocol can avoid the second request by handing a changed line to its reader with write permission included, as [Goodman and Hum's MESIF](https://www.cs.auckland.ac.nz/~goodman/TechnicalReports/MESIF-2009.pdf) does. The timings don't show whether this Xeon works that way.
 
-Failed attempts add little time, because even a failed CAS on x86 fetches the line with write permission and the next attempt stays in the core. The loop without a load fails about once per change of owner, yet its time per change is about that of `fetch_add`.
+Failed attempts add little time, because even a failed CAS on x86 fetches the line with write permission and the next attempt stays in the core.<Side>A failed `lock cmpxchg` [writes the old value back](https://www.felixcloutier.com/x86/cmpxchg). According to Intel's manual this keeps the processor's bus interface simple, since every locked read is then followed by a locked write.</Side> The loop without a load fails about once per change of owner, yet its time per change is about that of `fetch_add`.
 
 Per increment, `fetch_add` took 21 ns against 49 for the loop on the first machine, and 18 against 31 or more on the second, partly because it completes more increments per change of owner.
 
@@ -130,9 +130,9 @@ E helps with data that only one thread uses. <Try on="alone" do="0l0s0l0s0l0s0l0
 
 O and F don't change these waits. They determine who supplies a line that several caches hold.
 
-When a core reads a line that another core has changed, both copies end up in S in MESI. S implies that the copy in memory or a shared cache is up to date, so the change has to be written back first. In state O, the first core shares the line and writes it back only on eviction. Protocols with this state are called MOESI.
+When a core reads a line that another core has changed, both copies end up in S in MESI. S implies that the copy in memory or a shared cache is up to date, so the change has to be written back first. In state O (*owned*), the first core shares the line and writes it back only on eviction. Protocols with this state are called MOESI.
 
-F marks the one sharer that answers the next load. It helps where another core's cache answers sooner than memory, as on this Xeon, and no shared cache has the line.
+F (*forward*) marks the one sharer that answers the next load. It helps where another core's cache answers sooner than memory, as on this Xeon, and no shared cache has the line.
 
 <span id="finding-the-other-copies"></span>
 
@@ -142,7 +142,7 @@ With **snooping**, every request goes to all the caches. No record of the holder
 
 A **directory** records the holders of each line. It is kept at the line's home, the place in the shared cache or beside memory that receives all requests for the line. With one bit per core, 64 cores need 64 bits per 64-byte line, an eighth more storage.
 
-In gem5's protocol, a store to a shared line waits for three [[hardware/computer-architecture/interconnects-noc-dma|messages]] in sequence. The core sends a request to the home, the home sends invalidations to all sharers at once, and each sharer sends an acknowledgement (ack) to the core.
+In the protocol of gem5, a processor simulator, a store to a shared line waits for three [[hardware/computer-architecture/interconnects-noc-dma|messages]] in sequence. The core sends a request to the home, the home sends invalidations to all sharers at once, and each sharer sends an acknowledgement (ack) to the core.
 
 The directory may list a core that no longer has the line. In gem5 a core that evicts a line in S [does not notify the home](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm#L1251). On the next store, the home still sends that core an invalidation, and the store waits for its ack. A copy that isn't listed would violate the invariant, because the next store would not invalidate it.
 
@@ -158,6 +158,8 @@ transition(SM, Inv, IM) {
   l_popRequestQueue;
 }
 ```
+
+The three actions tell the core that the line is gone, send the ack, and remove the invalidation from the queue. The first matters to an out-of-order core, which must check whether [[hardware/computer-architecture/out-of-order-execution#Speculative loads and memory dependences|a load that ran early]] has read the line.
 
 This is [line 1526 of the L1's protocol](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L1cache.sm#L1526) in version 25.1.0.1. By the time the home handles the second request, its sender is no longer listed, so the home [treats the upgrade as a full request](https://github.com/gem5/gem5/blob/v25.1.0.1/src/mem/ruby/protocol/MESI_Two_Level-L2cache.sm#L285) and has the data sent along.
 
@@ -184,7 +186,7 @@ That model depends on more than the acks. While a store is in the store buffer, 
 
 **First machine.** A KVM guest with 4 vCPUs on an Intel Xeon at 2.30 GHz, family 6 model 173 (Granite Rapids), Linux 6.18.44, GCC 13.3.0 at `-O2` ([machine.txt](multiprocessors-cache-coherence-experiments/machine.txt)). Two threads were pinned to vCPUs 2 and 3, and other jobs ran on the other two.
 
-**Single accesses.** [`coherence_lat.c`](multiprocessors-cache-coherence-experiments/coherence_lat.c) follows the method of [Molka and others](https://doi.org/10.1109/PACT.2009.22). A random cycle of 128 lines is put in one state, then walked once with dependent loads or `lock xadd` of 0. Each run takes the median of 1,000 rounds, and the times given are medians of 15 runs. "Shared L3" means after `cldemote`, "memory" after `clflush`.
+**Single accesses.** [`coherence_lat.c`](multiprocessors-cache-coherence-experiments/coherence_lat.c) follows the method of [Molka and others](https://doi.org/10.1109/PACT.2009.22). A random cycle of 128 lines is put in one state, then walked once with [[systems/performance/microbenchmarks/README#Pointer chasing|dependent loads]] or with `lock xadd` of 0, an atomic add that leaves the value unchanged but still needs write permission. Each run takes the median of 1,000 rounds, and the times given are medians of 15 runs. "Shared L3" means after `cldemote`, which [asks the core](https://www.felixcloutier.com/x86/cldemote) to move a line from its own caches to a more distant one. "Memory" means after `clflush`, which removes the line from every cache.
 
 Between runs the times moved by up to 2.7 times, mostly together, probably because the host moved the guest. Within a run, loads from the other core's cache took 0.91 to 1.00 times as long in state E as in M. The add took 0.79 to 1.09 times as long with copies in both cores as after a change by the other core. ([Raw results](multiprocessors-cache-coherence-experiments/results.jsonl), [summary](multiprocessors-cache-coherence-experiments/summary.json).)
 
