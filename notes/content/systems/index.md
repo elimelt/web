@@ -6,7 +6,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "What the systems notes cover, from one machine to many: where to start, and which sections lean on others."
+description: "The nine sections of the systems notes, what each covers and which sections it assumes."
 sources:
   - title: "Operating Systems: Principles and Practice"
     url: https://www.kea.nu/files/textbooks/ospp/
@@ -16,22 +16,24 @@ sources:
     type: book
 ---
 
-A program rarely has anything to itself. It shares the processor and memory with other programs, the network with other senders, and often its data with copies on machines that may be down. Most of these sections take something shared and ask who decides, and what the deciding costs.
+These notes cover the software and protocols that programs run on. If you are new to the field, start with operating systems or networks, which assume no other section.
 
 ## Inside one machine
 
-- [[systems/operating-systems/index|Operating systems]] show how one processor, one memory and one disk are made to look private to every program. Start here if the field is new to you. Three series go deeper: [[systems/operating-systems/memory/index|Linux memory under pressure]], for what happens when memory runs short, [[systems/operating-systems/ebpf/index|eBPF]], for running your own code inside the kernel, and [[systems/operating-systems/virtualization/index|virtualization]], for running a whole kernel inside another.
-- [[systems/security/index|Security]] follows one request past everything that can refuse it, then looks at how attackers get round the checks. It assumes you know what a system call is.
+- [[systems/operating-systems/index|Operating systems]] covers processes, concurrency, scheduling, memory and storage. Three series go further: [[systems/operating-systems/memory/index|memory management]], from page tables to Linux under memory pressure; [[systems/operating-systems/ebpf/index|eBPF]], for running small programs inside the Linux kernel; and [[systems/operating-systems/virtualization/index|virtualization]], on hypervisors and live migration.
+- [[systems/security/index|Security]] covers permissions, containers, system call filters, memory corruption and speculative execution on Linux. It assumes that you know what a system call is. A second series, on [[systems/security/red-and-blue/index|red and blue teaming]], covers attacks on services, accounts and networks, and the defenses.
 
 ## Between machines
 
-- [[systems/networks/index|Networks]] go up layer by layer, from a signal on a wire to a web page, and need nothing from the other sections. Only the series on the [[systems/networks/linux-stack/index|Linux network stack]] expects you to know what a system call is.
-- [[systems/distributed-systems/index|Distributed systems]] are about agreeing on anything when messages come late and machines stop without saying so. Begin with the [[systems/distributed-systems/foundations/index|foundations]].
-- [[systems/databases/index|Databases]] keep data findable, and correct through crashes and simultaneous writes. The parts on replicated data are easier after distributed systems.
-- [[systems/kubernetes/index|Kubernetes]] keeps containers running across a cluster. The series follows it part by part, down to what starts a container, and leans on operating systems and security.
+- [[systems/networks/index|Networks]] goes from signals on a wire to HTTP. The series on the [[systems/networks/linux-stack/index|Linux network stack]] also needs a little of operating systems, namely what a system call is.
+- [[systems/distributed-systems/index|Distributed systems]] covers ordering, replication, consensus and sharding among machines that can fail. Begin with the [[systems/distributed-systems/foundations/index|foundations]].
+- [[systems/databases/index|Databases]] covers data models, storage engines, crash recovery, transactions and query planning. The note on replication is easier after distributed systems.
+- [[systems/kubernetes/index|Kubernetes]] covers the parts of a cluster, from the API server to the container runtime. The parts on resources and isolation build on operating systems and security.
 
-## At every scale
+<span id="at-every-scale"></span>
 
-- [[systems/scheduling/index|Scheduling]] asks who goes next, on one processor, a network link, a cluster or a model server, and has the queueing theory behind the answers.
-- [[systems/performance/index|Performance engineering]] starts from what you see: a server that slows down under load, cores that stopped helping, one slow loop.
-- [[systems/research/index|Systems research]] holds the notes on papers, from Unix onward, and on how to read them.
+## Scheduling, performance and papers
+
+- [[systems/scheduling/index|Scheduling]] covers the order in which processors, network links, clusters and model servers do their work, and the queueing theory for it.
+- [[systems/performance/index|Performance engineering]] covers finding what limits a program: profiling, latency under load, the speedup from more cores, and microbenchmarks.
+- [[systems/research/index|Systems research]] has notes on papers from 1974 on, and on how to read and review them.

@@ -7,11 +7,12 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Where the notes on writing, designing and testing programs are kept. Most live in other sections, and this page points to them."
+description: "Notes on Java, and links to the notes in other sections about writing, designing and testing programs."
 ---
 
-Only the [[software/java/index|Java notes]] are kept here. The other notes on building software sit with the subject they came from:
+This section holds the [[software/java/index|Java notes]], on collections, streams and garbage collection. The other notes on building software are listed here by task, and belong to other sections:
 
-- **To write it.** Besides Java, there is a short [[systems/operating-systems/section-notes/section-1|review of C and GDB]], for `static`, `extern`, pointers to pointers and a first debugging session.
-- **To design it.** [[systems/databases/foundations/ch1-reliable-scalable-and-maintainable-applications|Reliable, scalable and maintainable]] turns three vague words into claims about a service that you can check. [[systems/research/design-principles/index|Design principles]] are notes on two essays whose advice has outlived the machines it came from.
-- **To find what's wrong with it.** [[systems/research/klee|KLEE]] shows what it takes to find an input that crashes a program, and why covering every line isn't enough. For a program that is correct and slow, go to [[systems/performance/index|performance engineering]].
+- **C:** a short [[systems/operating-systems/section-notes/section-1|review of C and GDB]] covers pointers to pointers, `static`, `extern`, and finding a wrong write or a deadlock with gdb.
+- **Design:** [[systems/databases/foundations/ch1-reliable-scalable-and-maintainable-applications|Reliable, scalable and maintainable applications]] defines these three terms so that they can be checked for a service. [[systems/research/design-principles/index|Design principles]] covers two papers, by Lampson and by Denning.
+- **Testing:** [[systems/research/klee|KLEE]] finds inputs that crash a program, and shows why covering every line isn't enough.
+- **Speed:** [[systems/performance/index|Performance engineering]] covers programs that are correct but slow.
