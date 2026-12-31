@@ -45,6 +45,18 @@ sources:
   - title: "npm documentation, Generating provenance statements"
     url: https://docs.npmjs.com/generating-provenance-statements
     type: documentation
+  - title: "npm documentation, package-lock.json"
+    url: https://docs.npmjs.com/cli/v12/configuring-npm/package-lock-json
+    type: documentation
+  - title: "pacote 22.0.2, the library with which npm downloads packages"
+    url: https://www.npmjs.com/package/pacote/v/22.0.2
+    type: code
+  - title: "Go Modules Reference, Authenticating modules"
+    url: https://go.dev/ref/mod#authenticating
+    type: documentation
+  - title: "Socket (February 2025), Go Supply Chain Attack: Malicious Package Exploits Go Module Proxy Caching for Persistence"
+    url: https://socket.dev/blog/malicious-package-exploits-go-module-proxy-caching-for-persistence
+    type: article
   - title: "Thompson (1984), Reflections on Trusting Trust, Communications of the ACM"
     url: https://courses.csail.mit.edu/6.857/2013/files/Thompson.pdf
     type: paper
@@ -67,33 +79,64 @@ Reviewing all of this code before every update is impractical, so projects compa
 
 The file behind a version number can be replaced. A *lock file* therefore records, beside each version, a cryptographic hash of the file that was first installed, and later installations check the file they receive against it.
 
-In this toy version, a package is a folder of files:
+In an npm project the lock file is `package-lock.json`, and it belongs in the repository. This site's has an entry for `ms`, a small package that converts time spans such as "2 days" to milliseconds:
 
-<Listing id="lock" file="supply-chain-experiments/lock.py" lines="5-24" name="lock.py" />
+<Listing id="lock" file="supply-chain-code/ms.json" name="package-lock.json of this site, December 2026" />
 
-Version 1.0 of a package that adds up prices was locked and then changed by one byte. Version 1.1, which adds 1 to every sum, then replaced it:
+`resolved` is the address of the package's archive. `integrity` is the archive's hash in the format of the [Subresource Integrity](https://www.w3.org/TR/sri/) standard: the algorithm, a hyphen, and the hash in base64. SHA-512 gives 64 bytes, which take 88 base64 characters. `dev` marks a package that is needed to build the site and not to run it.
 
-<Listing id="demo" file="supply-chain-experiments/demo.txt" lang="text" name="Output of demo.py" />
+Builds use `npm ci`, which [installs exactly what is listed](https://docs.npmjs.com/cli/v11/commands/npm-ci); `npm install` may change the list. What `npm ci` compares was tested with npm 12.2.3 by changing this entry so that `resolved` leads to the archive of `ms` 2.1.2, an earlier release:
 
-The check rejects the extra byte although the sum is still correct. The last row passes with a wrong sum, because its entry was made from version 1.1. A matching hash shows only that the file is the one that was locked.
+| `resolved` | `integrity` | Result of `npm ci` |
+| --- | --- | --- |
+| 2.1.3 | hash of 2.1.3 | installs 2.1.3 |
+| 2.1.2 | hash of 2.1.3 | stops with the error `EINTEGRITY` after a second download |
+| 2.1.2 | removed | installs 2.1.2, without a warning |
+| 2.1.2 | hash of 2.1.2 | installs 2.1.2, without a warning |
 
-In an npm project the lock file is `package-lock.json`, and it belongs in the repository. Builds use `npm ci`, which [installs exactly what is listed](https://docs.npmjs.com/cli/v11/commands/npm-ci); `npm install` may change the list. Changes to the lock file are reviewed like changes to code.
+The entry's `version` was 2.1.3 each time, and npm did not compare it with the archive. Changes to the lock file are therefore reviewed like changes to code, including the addresses and any missing `integrity`. All 568 entries of this site's lock file have one.
+
+Dependencies taken directly from a git repository are an exception: npm [skips the hash](https://github.com/npm/pacote/blob/v22.0.2/lib/git.js#L40-L44) for them and relies on the commit named in the entry.
+
+A matching hash shows only that the file is the one that was locked, which may already have been malicious.
 
 ## Checks on earlier stages
 
-Registry signatures, provenance and reproducible builds compare the received file with earlier stages of its distribution. The earlier the stage, the more changes a comparison detects. The figure shows this for a change at each of five points, and opens with one made inside the build, which only a rebuild detects.
+Other checks compare the received file with earlier stages of its distribution. The earlier the stage, the more changes a comparison detects:
 
-<Custody id="road" />
+| Check | The received file is compared with | Not detected |
+| --- | --- | --- |
+| Lock file | the file that was first installed | a file that was malicious at the first installation |
+| Go's checksum database | the file that the database first saw for this version | a version published as malicious, such as [a false BoltDB module](https://socket.dev/blog/malicious-package-exploits-go-module-proxy-caching-for-persistence) from 2021 |
+| Registry signature | the file uploaded to the registry | an upload from a stolen account, as with axios in 2026 |
+| Provenance | the file that the project's build produced | a change inside the build, as with TanStack in 2026 |
+| Independent rebuild | the file that the public source gives | malicious code in the source |
+
+### Go's checksum database
+
+A lock file can't show whether other projects received a different file under the same version at their first installation. Go adds a public record for this. Before the `go` command writes a new line to a project's lock file, `go.sum`, it [asks the database](https://go.dev/ref/mod#checksum-database) `sum.golang.org` for the version. The answer for version 0.40.0 of Go's `x/crypto` library begins:
+
+<Listing id="gosum" file="supply-chain-code/crypto-lookup.txt" lang="text" name="sum.golang.org/lookup/golang.org/x/crypto@v0.40.0, December 2026" />
+
+The first line is the number of the record. The next two are the lines for `go.sum`: one hash for the module's files and one for its `go.mod` file, which lists its dependencies. `h1` names [the method](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1), SHA-256 over a sorted list of the files' own SHA-256 hashes, so repacking the archive doesn't change it.
+
+The last two lines describe the whole database: the number of records and a hash that covers them all. The database is a Merkle tree, in which each hash is computed from the hashes below it. The `go` command checks a proof that the record is in the tree, and a proof that the tree contains, unchanged, the last one that the command saw. An operator who changed a record, or showed two users different histories, would have to give them different tree hashes, which independent auditors can compare.
+
+The database records versions whatever they contain. The false BoltDB module, whose name resembled the real one's, reached Go's public mirror in November 2021. The author then pointed the version's tag on GitHub at clean code, while the mirror continued to serve the malicious file.
 
 ### Registry signatures
 
-npm [signs](https://docs.npmjs.com/about-registry-signatures/) the name, version and hash of every package when it arrives at the registry. If <Try on="road" do="mirror">a mirror</Try>, a server that passes on copies of packages, delivers a different file, the signature doesn't match.
+npm [signs](https://docs.npmjs.com/about-registry-signatures/) the name, version and hash of every package when it arrives at the registry. For the entry above, the signed text is `ms@2.1.3:sha512-6FlzubTL…`. If a mirror, a server that passes on copies of packages, delivers a different file, the signature doesn't match.
 
 The signature is the registry's own, so it can't show that the registry itself is compromised, or who was using the account that uploaded the file. In September 2025 a self-replicating program logged in to npm as each developer whose credentials it had stolen. It compromised [more than 500 packages](https://www.cisa.gov/news-events/alerts/2025/09/23/widespread-supply-chain-compromise-impacting-npm-ecosystem) by publishing from these legitimate accounts.
 
 ### Provenance
 
-*Provenance* is a statement, signed by the service that ran the build, that names the source and the build job a file came from. A file that was <Try on="road" do="upload">uploaded without going through the project's build</Try> has none.
+*Provenance* is a statement, signed by the service that ran the build, that names the source and the build job a file came from. This is an excerpt from the statement for `astro`, the program that builds this site:
+
+<Listing id="statement" file="supply-chain-code/astro-7.5.4-provenance.jsonc" lang="jsonc" name="Provenance of astro 7.5.4, from the npm registry" />
+
+The <Try on="statement" do="7">`sha512` value</Try> is the archive's hash in hexadecimal, and in base64 it is the `integrity` value in this site's lock file. `workflow` names the file that defines the build and `gitCommit` the exact source. `builder` states that GitHub's own machines ran the build, as opposed to a machine that the project operates. A file that was uploaded without going through the project's build has no such statement.
 
 In March 2026 an attacker took over the computer of a maintainer of axios, a widely used npm package, and [released two malicious versions](https://github.com/axios/axios/issues/10636):
 
@@ -104,7 +147,7 @@ In March 2026 an attacker took over the computer of a maintainer of axios, a wid
 
 ### Reproducible builds
 
-A build is *reproducible* if the same source always gives the same file, bit for bit. Anyone can then build the source again elsewhere and compare the results. This detects <Try on="road" do="build">a change made inside the build</Try>, which signatures and provenance miss. Two incidents were of this kind:
+A build is *reproducible* if the same source always gives the same file, bit for bit. Anyone can then build the source again elsewhere and compare the results. This detects a change made inside the build, which signatures and provenance miss. Two incidents were of this kind:
 
 - **SolarWinds, 2020.** The company's product Orion was changed [during the build](https://crowdstrike.com/blog/sunspot-malware-technical-analysis/). The source repository [was not modified](https://thwack.solarwinds.com/resources/b/community-announcements/posts/an-investigative-update-of-the-cyberattack), and the result was [signed with the company's certificate](https://us-cert.cisa.gov/ncas/alerts/aa20-352a).
 - **TanStack, May 2026.** An attacker's program ran in the release job of this family of web libraries and published malicious versions of [42 packages](https://tanstack.com/blog/npm-supply-chain-compromise-postmortem) from it, with [valid provenance](https://slsa.dev/blog/2026/05/mini-shai-hulud-what-slsa-can-and-cannot-do). According to the SLSA project, which specifies provenance, isolating builds from each other would have blocked the entry. Where a build is reproducible, a clean rebuild wouldn't match such a version.
@@ -117,9 +160,9 @@ Since May 2026 Debian [holds back](https://reproducible-builds.org/reports/2026-
 
 ### Malicious source code
 
-If the change is in <Try on="road" do="source">the source itself</Try>, all four comparisons match, because the file does correspond to its source. npm's documentation states that provenance ["does not guarantee the package has no malicious code"](https://docs.npmjs.com/generating-provenance-statements).
+If the change is in the source itself, all of these comparisons match, because the file does correspond to its source. npm's documentation states that provenance ["does not guarantee the package has no malicious code"](https://docs.npmjs.com/generating-provenance-statements).
 
-Of the five checks in the figure, only a review of the source can detect such a change, and it can fail: the hidden code of XZ Utils had been accepted as test data. Clean source isn't sufficient either, because the compiler [can add code of its own](https://courses.csail.mit.edu/6.857/2013/files/Thompson.pdf), as Ken Thompson showed in 1984.
+A review of the source can detect such a change, but it can fail: the hidden code of XZ Utils had been accepted as test data. Clean source isn't sufficient either, because the compiler [can add code of its own](https://courses.csail.mit.edu/6.857/2013/files/Thompson.pdf), as Ken Thompson showed in 1984.
 
 ## Delaying updates
 
@@ -187,7 +230,7 @@ A team that publishes packages also checks what its accounts have released since
 
 "May publish" means that npm lists the account as a maintainer. Account names were counted and not stored. The number of people who can publish is higher, because many projects publish from a build service, and anyone who can change that build can publish too.
 
-**Detection figure.** [`custody.py`](supply-chain-experiments/custody.py) passes a short text through the five stages, changes it at one stage at a time and runs the five checks. The figure's tests compare it with [the result](supply-chain-experiments/custody.json). The signatures are keyed hashes that stand in for real ones, the rebuild starts from the public source, and source review is a comparison with the intended text.
+**Lock file check.** [`integrity.sh`](supply-chain-experiments/integrity.sh) changed the entry for `ms` and ran `npm ci` in an empty folder for each case ([`integrity.txt`](supply-chain-experiments/integrity.txt)).
 
 **axios.** [`axios.py`](supply-chain-experiments/axios.py) looked up which axios releases have provenance ([`axios.txt`](supply-chain-experiments/axios.txt)). The malicious versions are no longer in the registry, so the statement about 1.14.1 relies on Datadog's analysis. [`affected.py`](supply-chain-experiments/affected.py) searched the lock files ([`affected.txt`](supply-chain-experiments/affected.txt)); it also finds packages installed under another name.
 
