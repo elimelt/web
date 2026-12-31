@@ -123,7 +123,7 @@ function restore(b: Block): void {
   if (b.first) b.el.replaceChildren(...b.first);
   b.first = undefined;
   b.base = b.old;
-  b.el.classList.remove("ed-changed", "ed-gone");
+  b.el.classList.remove("ed-changed", "ed-gone", "ed-typed");
 }
 
 /** Puts new Markdown for a block on the page. */
@@ -748,6 +748,7 @@ article?.addEventListener("input", (e) => {
   const b = editing() ? blockAt(e.target) : null;
   if (!b?.tied || (e.target as Element).closest(".ed")) return;
   dirty = b;
+  b.el.classList.add("ed-typed");
   root.dataset.typing = "";
   clearTimeout(later);
   later = window.setTimeout(flush, 200);
