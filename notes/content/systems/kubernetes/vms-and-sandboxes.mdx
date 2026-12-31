@@ -105,11 +105,11 @@ Ten operations were timed in a runc pod and in a gVisor pod on the same node. Un
 
 <SandboxPrice id="price" />
 
-`getpid` requires almost no work in a kernel, so nearly all of its 3.2 µs under gVisor is the cost of reaching the Sentry. The host kernel rejects the call and [sends the program a signal](https://github.com/google/gvisor/blob/master/pkg/sentry/platform/systrap/README.md), the signal handler passes the registers to a Sentry thread, and the program waits. Reading the clock makes no system call, because [the Sentry maps its own clock code](https://github.com/google/gvisor/blob/master/vdso/vdso.cc) into the program.
+`getpid` requires almost no work in a kernel, so nearly all of its 3.2 µs under gVisor is the cost of reaching the Sentry. A seccomp filter makes the host kernel reject the call and [send the program a signal](https://github.com/google/gvisor/blob/master/pkg/sentry/platform/systrap/README.md), `SIGSYS`. The signal handler passes the registers to a Sentry thread, and the program waits. Reading the clock makes no system call, because [the Sentry maps its own clock code](https://github.com/google/gvisor/blob/master/vdso/vdso.cc) into the program, in place of the vDSO, the code that Linux maps into every process for this purpose.
 
 At 3.2 µs per call, reaching the Sentry explains at most 10 of the 16 µs added to the small file read, and 19 of the 113 µs added to the loopback connection. The rest is the Sentry's own work. For example, it opens that connection in [its own TCP stack](https://gvisor.dev/docs/user_guide/networking/).
 
-These are upper bounds, because many call sites need the signal only once: when systrap finds the usual instruction pair, `mov $number, %eax` and `syscall`, it [overwrites them with a jump](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/usertrap/usertrap_amd64.go) to the code that calls the Sentry. The benchmark's `getpid` and `read` are compiled differently and can't be patched, so their 3.2 µs includes the signal every time.
+These are upper bounds, because many call sites need the signal only once: when systrap finds the usual instruction pair, `mov $number, %eax` and `syscall`, it [overwrites them with a jump](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/usertrap/usertrap_amd64.go) to the code that calls the Sentry.<Side>`syscall` alone is two bytes long, too short for a jump to a distant address. With the five bytes of the `mov` there is room for the seven-byte `jmp *addr`, which reads its target from a table that the Sentry maps at a low address.</Side> The benchmark's `getpid` and `read` are compiled differently and can't be patched, so their 3.2 µs includes the signal every time.
 
 <Try on="price" do="mmap_touch_munmap">Mapping one page</Try> has the highest ratio. Its two calls and one page fault explain at most 10 of the 143 µs added. The Sentry manages the program's memory, but the page tables belong to another process. To add or remove a page there, the Sentry has that process [run a host `mmap` or `munmap`](https://github.com/google/gvisor/blob/3658bf72ea64/pkg/sentry/platform/systrap/subprocess.go). How the time divides was not measured.
 
@@ -119,11 +119,11 @@ These are upper bounds, because many call sites need the signal only once: when 
 
 ## Cost of a virtual machine per pod
 
-System calls, loopback connections and access to pages that the guest already holds never leave a VM. The runc times above show their cost in a VM, because the node is itself a [Firecracker](https://github.com/firecracker-microvm/firecracker) guest.
+System calls, loopback connections and access to pages that the guest already holds never leave a VM. The runc times above show their cost in a VM, because the node is itself a guest of [Firecracker](https://github.com/firecracker-microvm/firecracker), a small VMM.
 
 The overhead arises when execution leaves the guest. On this type of machine [an exit takes about 5.7 µs](/systems/operating-systems/virtualization/cpu#processor-time-lost-to-exits), and the 53 µs `fsync` on a volume under runc includes at least one, along with the disk's own time.
 
-**Kata Containers** runs every pod in such a VM. Its shim on the node starts a hypervisor with a small guest, and [an agent in the guest](https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/README.md) creates the containers. This needs the processor's virtualization support, which a cloud node has only if the provider allows [nested virtualization](/systems/operating-systems/virtualization/cpu#nested-virtualization). The node used here has none, so Kata was not measured. systrap does not need it.<Side>gVisor can also intercept calls with KVM. Its [guide](https://gvisor.dev/docs/architecture_guide/platforms/) recommends that on bare metal, and systrap inside a VM.</Side>
+**Kata Containers** runs every pod in such a VM. Its [shim](/systems/kubernetes/kubelet-and-runtimes#the-cri-the-shim-and-the-pause-container) on the node starts a hypervisor with a small guest, and [an agent in the guest](https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/README.md) creates the containers. This needs the processor's virtualization support, which a cloud node has only if the provider allows [nested virtualization](/systems/operating-systems/virtualization/cpu#nested-virtualization). The node used here has none, so Kata was not measured. systrap does not need it.<Side>gVisor can also intercept calls with KVM. Its [guide](https://gvisor.dev/docs/architecture_guide/platforms/) recommends that on bare metal, and systrap inside a VM.</Side>
 
 How often a Kata pod leaves the guest depends on where its files are. By default the host shares them over [virtio-fs](https://github.com/kata-containers/kata-containers/blob/main/docs/design/architecture/storage.md), and opening one requires a request to a daemon on the host. With a block device, the guest runs the file system itself and leaves only for blocks that it doesn't have in memory.
 
@@ -137,7 +137,7 @@ A pod selects a sandbox through `runtimeClassName` in its spec, which names an o
 
 <Listing id="class" file="vms-and-sandboxes-experiments/runtimeclass.yaml" />
 
-<Try on="class" do="5">`handler`</Try> is an entry in the container runtime's configuration on each node, which [the kubelet passes along](/systems/kubernetes/kubelet-and-runtimes) when it starts the pod. A pod that names a missing RuntimeClass is rejected immediately. The API server has no access to the nodes' configuration, so if the class exists and the node lacks the handler, the pod is scheduled but does not start:
+<Try on="class" do="5">`handler`</Try> is an entry in the container runtime's configuration on each node, here for gVisor's program `runsc`, which [the kubelet passes along](/systems/kubernetes/kubelet-and-runtimes) when it starts the pod. A pod that names a missing RuntimeClass is rejected immediately. The API server has no access to the nodes' configuration, so if the class exists and the node lacks the handler, the pod is scheduled but does not start:
 
 ```text
 Scheduled
@@ -155,7 +155,7 @@ If only some nodes have the runtime, label them and put the label in the class's
 
 With eight idle pods on the node, each gVisor pod holds 30 MiB of memory and each runc pod 5.6 MiB. The kernel charges 17 MiB to the gVisor pod's own cgroup, which reduces what the application may use. Another 11 MiB belong to helper processes outside the cgroup and are charged to no pod.<Side>These don't add up to 30, because the 30 and the 11 split each shared page among the processes that map it. A cgroup is charged for the whole of any page it touched first.</Side>
 
-<Try on="class" do="6-9">`overhead`</Try> accounts for this memory. Admission copies it into the pod, and quota, scheduler and kubelet each add it to the containers' requests. With the class above, a pod whose one container requests 500m of CPU and 128Mi of memory, with limits to match, is recorded as follows:
+<Try on="class" do="6-9">`overhead`</Try> accounts for this memory. Admission copies it into the pod, and quota, scheduler and kubelet each add it to the containers' requests. With the class above, a pod whose one container requests 500m of CPU (half a core) and 128Mi of memory, with limits to match, is recorded as follows:
 
 | Where | Recorded |
 | --- | --- |
@@ -190,18 +190,18 @@ The table does not rank security. One published chain against gVisor gives no es
 
 The runtimes above protect the node from the pod. A plain VM does not protect the pod from a rented node, because the host can [read all of its guest's memory](/systems/operating-systems/virtualization/introspection).
 
-[Confidential Containers](https://github.com/confidential-containers/confidential-containers/blob/main/architecture.md) runs Kata's VMs on processors that encrypt a guest's memory against the host (AMD SEV-SNP, Intel TDX). The node is not trusted with the image either, so the guest pulls and decrypts it. It receives the key only after a service elsewhere has checked the processor's signed statement of what was started. Kata's templates declare an overhead of 2048Mi and a whole CPU for such a pod.
+[Confidential Containers](https://github.com/confidential-containers/confidential-containers/blob/main/architecture.md) runs Kata's VMs on processors that encrypt a guest's memory against the host (AMD SEV-SNP, Intel TDX).<Side>Secure Encrypted Virtualization with Secure Nested Paging, and Trust Domain Extensions. Both also [protect the memory's integrity](https://github.com/torvalds/linux/blob/v6.18/Documentation/security/snp-tdx-threat-model.rst), so that the host can't alter it unnoticed.</Side> The node is not trusted with the image either, so the guest pulls and decrypts it. It receives the key only after a service elsewhere has checked the processor's signed statement of what was started (remote attestation). Kata's templates declare an overhead of 2048Mi and a whole CPU for such a pod.
 
 <details>
 <summary>How this was measured</summary>
 
-One node: a Firecracker VM with 4 vCPUs of an Intel Xeon (family 6, model 207) at 2.1 GHz and 15 GiB, Linux 6.18.44, no `/dev/kvm`, on 21 December 2026. Kubernetes v1.38.0, containerd 2.4.2 on a cgroup v1 hybrid host, runc 1.5.3, gVisor built from commit 3658bf72ea64 with its defaults (systrap, directfs, overlay on the root file system). Kata, Firecracker and KubeVirt were not run.
+One node: a Firecracker VM with 4 vCPUs of an Intel Xeon (family 6, model 207, which is Emerald Rapids) at 2.1 GHz and 15 GiB, Linux 6.18.44, no `/dev/kvm`, on 21 December 2026. Kubernetes v1.38.0, containerd 2.4.2 on a host with cgroup v1 controllers and the v2 hierarchy mounted beside them (hybrid mode), runc 1.5.3, gVisor built from commit 3658bf72ea64 with its defaults (systrap, directfs, overlay on the root file system). Kata, Firecracker and KubeVirt were not run.
 
-**Operations.** `bench.c`, built static with `gcc -O2`, times each operation in five loops of 0.2 to 0.5 s, in a fresh pod per runtime, with three runs in alternating order. The figure gives the median of the three runs' medians. gVisor's runs stayed within 18% of that. The volume is an emptyDir. The gofer comparison ran outside Kubernetes, with `runsc do` and `--directfs=false`. That systrap can't patch `getpid` and `read` here is read from its source and from the disassembled benchmark. The patched path was not timed separately.
+**Operations.** `bench.c`, built static with `gcc -O2`, times each operation in five loops of 0.2 to 0.5 s, in a fresh pod per runtime, with three runs in alternating order. The figure gives the median of the three runs' medians. gVisor's runs stayed within 18% of that. The volume is an emptyDir, a directory on the node that is deleted with the pod. The gofer comparison ran outside Kubernetes, with `runsc do` and `--directfs=false`. That systrap can't patch `getpid` and `read` here is read from its source and from the disassembled benchmark. The patched path was not timed separately.
 
 **Start.** Ten pods per runtime, one at a time, in three runs, without a service account token. With one, the kubelet's wait for its volume adds about 300 ms under both runtimes.
 
-**Memory.** Proportional set size of each pod's shim and all its descendants, 5 s after eight idle pods were ready, in three runs. With a single pod on the node it is 65 MiB for gVisor and 7.8 for runc, since pods share the pages of the program files.
+**Memory.** Proportional set size of each pod's shim and all its descendants, in which a page that *n* processes map counts as 1/*n* for each, 5 s after eight idle pods were ready, in three runs. With a single pod on the node it is 65 MiB for gVisor and 7.8 for runc, since pods share the pages of the program files.
 
 ```sh
 gcc -O2 -static -o bench bench.c

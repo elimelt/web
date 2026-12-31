@@ -73,7 +73,7 @@ If another CPU is already sending through the same qdisc, the packet [is left th
 
 ## The transmit ring is first in, first out
 
-When all slots are in use, further packets collect in the qdisc, which chooses the next ones when a completion frees some slots. Qdiscs implement [many scheduling policies](/systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr). The one used here, `pfifo_fast`, keeps three queues and serves the second only when the first is empty.<Side>Many systems use `fq_codel` instead, since [systemd sets it](https://github.com/systemd/systemd/blob/main/sysctl.d/50-default.conf). It favors connections that send little and ignores this priority.</Side> A program that sends enough packets to the first queue starves the other two. Using the first queue needs no privileges:
+When all slots are in use, further packets collect in the qdisc, which chooses the next ones when a completion frees some slots. Qdiscs implement [many scheduling policies](/systems/scheduling/3-network-and-packet/fair-queueing-wfq-and-drr). The one used here, `pfifo_fast`, keeps three queues and serves the second only when the first is empty.<Side>Many systems use `fq_codel` (fair queueing with controlled delay) instead, since [systemd sets it](https://github.com/systemd/systemd/blob/main/sysctl.d/50-default.conf). It favors connections that send little and ignores this priority.</Side> A program that sends enough packets to the first queue starves the other two. Using the first queue needs no privileges:<Side>`pfifo_fast` maps the 16 priorities to its queues with [a fixed table](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_generic.c#L709-L711), in which only 6 and 7 lead to the first. A program without privileges [may set 0 to 6](https://github.com/torvalds/linux/blob/v6.18/net/core/sock.c#L459-L464).</Side>
 
 ```c
 int prio = 6;     // TC_PRIO_INTERACTIVE
@@ -143,13 +143,13 @@ The limit is per connection and never less than two buffers. Two for each of the
 
 The longest queue is often in a device that can't be configured, such as a cable modem. The machine's own qdisc then has nothing to reorder. Sending slightly more slowly than the modem moves the queue into the qdisc.
 
-The third row was measured this way. The `tbf` qdisc limits the rate to <Try on="shape" do="6">95% of the link's rate</Try>, and <Try on="shape" do="8-9">`pfifo_fast` below it</Try> chooses the next packet:
+The third row was measured this way. The `tbf` qdisc, a [token bucket](/systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload), limits the rate to <Try on="shape" do="6">95% of the link's rate</Try>, and <Try on="shape" do="8-9">`pfifo_fast` below it</Try> chooses the next packet:
 
 <Listing id="shape" file="the-way-out-experiments/shape.sh" lines="3-9" name="shape.sh, run as: shape.sh wa 950mbit" />
 
-The burst is small because `tbf` [splits every buffer larger than the burst](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_tbf.c#L252-L255) into packets before it queues them. With a burst of 100 KB the buffers went down whole, and the median wait was 330 µs instead of 28 µs.
+The `1:` that `handle` gives to `tbf` is a name, and `parent 1:` attaches `pfifo_fast` under it. `limit 20m` lets up to 20 MB wait. The burst is the number of bytes that may leave at once after a pause. It is small because `tbf` [splits every buffer larger than the burst](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_tbf.c#L252-L255) into packets before it queues them. With a burst of 100 KB the buffers went down whole, and the median wait was 330 µs instead of 28 µs.
 
-Shaping costs 5% of the link here. If the modem becomes slower than the configured rate, the queue moves back to the modem. Downloads still queue at the provider's end. [`cake`](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_cake.c#L14-L43) combines the rate limit and a fair share for every connection in one qdisc.
+Shaping costs 5% of the link here. If the modem becomes slower than the configured rate, the queue moves back to the modem. Downloads still queue at the provider's end. [`cake`](https://github.com/torvalds/linux/blob/v6.18/net/sched/sch_cake.c#L14-L43) (Common Applications Kept Enhanced) combines the rate limit and a fair share for every connection in one qdisc.
 
 Packets can wait in four places:
 
@@ -165,7 +165,7 @@ Packets can wait in four places:
 <details>
 <summary id="how-the-waits-were-recorded">How the waits were recorded</summary>
 
-<span id="the-recording"></span>The link is a pair of virtual cards (veth) between two network namespaces. At the far end, an XDP program [holds each frame](the-way-out-experiments/link.bpf.c) for as long as its bits would take at 1 Gbit/s, so veth's ring of 256 packets fills like a card's. It also times the small packets, from just before `send` to their last bit.
+<span id="the-recording"></span>The link is a pair of virtual cards (veth) between two network namespaces. At the far end, an [XDP](/systems/networks/linux-stack/skipping-the-stack) program [holds each frame](the-way-out-experiments/link.bpf.c) for as long as its bits would take at 1 Gbit/s, so veth's ring of 256 packets fills like a card's. It also times the small packets, from just before `send` to their last bit.
 
 One small packet is sent every millisecond on average, in ten rounds of 300 for each row. The medians of the rounds were 8.8 to 8.9 ms, 2.8 to 3.0 ms, and 23 to 58 µs. With no bulk data the median was 77 µs, because the program that emulates the link then sleeps and has to be woken. In the third row 4% of the packets took over a millisecond. With no bulk data 2% did, so some of these waits come from the virtual machine.
 

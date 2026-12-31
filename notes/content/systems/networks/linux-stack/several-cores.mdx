@@ -50,7 +50,7 @@ If each packet went to the core with the shortest queue, the packets of one flow
 
 ## Receive side scaling (RSS)
 
-With RSS, the card has several receive queues, each with an interrupt that can be tied to a core, and the table holds queue numbers. Most cards compute the [Toeplitz hash](https://learn.microsoft.com/en-us/windows-hardware/drivers/network/rss-hashing-functions). The figure uses it with the example key of Microsoft's specification. The hash's last bits index the table: four for the 16 entries above, seven for the more usual [128 entries](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/scaling.rst?plain=1#L41).
+With RSS, the card has several receive queues, each with an interrupt that can be tied to a core, and the table holds queue numbers. Most cards compute the [Toeplitz hash](https://learn.microsoft.com/en-us/windows-hardware/drivers/network/rss-hashing-functions). The figure uses it with the example key of Microsoft's specification.<Side>The key is a string of 320 bits. For every 1 among the bits of the addresses and ports, the hash XORs in the 32 bits of the key that begin at the same position. As a matrix over bits, this has equal entries along each diagonal, which is called a Toeplitz matrix.</Side> The hash's last bits index the table: four for the 16 entries above, seven for the more usual [128 entries](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/scaling.rst?plain=1#L41).
 
 A client that connects again from another port may get another core. <Try on="table" do="port">From port 52170</Try>, A would be on core 0.
 
@@ -60,7 +60,7 @@ Some cards also take [rules](https://github.com/torvalds/linux/blob/v6.18/Docume
 
 ## Receive packet steering (RPS)
 
-A card with one queue brings all its packets to one core. With RPS, that core computes each packet's hash, if the card hasn't supplied one, [picks a CPU](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L5077) from a list and puts the packet in that CPU's queue. The list is a bit mask, here CPUs 1 to 3:
+A card with one queue brings all its packets to one core. With RPS, that core computes each packet's hash, if the card hasn't supplied one, [picks a CPU](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L5077) from a list and puts the packet in that CPU's queue. The list is a bit mask in hexadecimal. Here `e`, binary 1110, selects CPUs 1 to 3:
 
 ```sh
 cd /sys/class/net/eth0/queues/rx-0
@@ -87,7 +87,7 @@ In the recordings below, the RPS list was switched between CPU 1 and CPU 2 every
 
 <CoresMove />
 
-By default Linux lets [1,000 packets](https://github.com/torvalds/linux/blob/v6.18/net/core/hotdata.c#L19) wait for a CPU. An overloaded CPU always has about that many, and a CPU with time to spare mostly has none. The flows that most need another core therefore can't move without reordering.
+By default Linux lets [1,000 packets](https://github.com/torvalds/linux/blob/v6.18/net/core/hotdata.c#L19) wait for a CPU (`net.core.netdev_max_backlog`). An overloaded CPU always has about that many, and a CPU with time to spare mostly has none. The flows that most need another core therefore can't move without reordering.
 
 ## Receive flow steering (RFS)
 
@@ -99,7 +99,7 @@ To keep the order, RFS records how far the old CPU's queue reached when the flow
 
 ## `SO_REUSEPORT`: a socket for each server
 
-Processes that [share one listening socket](/systems/networks/linux-stack/tcp-receive-and-wakeups#the-thundering-herd-on-a-listening-socket) [compete](https://man7.org/linux/man-pages/man7/socket.7.html) for the connections in its queue. With `SO_REUSEPORT`, each [binds the port](/systems/networks/sockets#bind-assigns-an-address-and-port) itself and has its own socket and queue. The kernel keeps these sockets in an array and divides the hash's range equally among them.
+Processes that [share one listening socket](/systems/networks/linux-stack/tcp-receive-and-wakeups#the-thundering-herd-on-a-listening-socket) [compete](https://man7.org/linux/man-pages/man7/socket.7.html) for the connections in its queue. With `SO_REUSEPORT`, each [binds the port](/systems/networks/sockets#bind-assigns-an-address-and-port) itself and has its own socket and queue. The kernel keeps these sockets in an array and divides the hash's range equally among them.<Side>With $n$ sockets and a 32-bit hash $h$, the index is [$hn / 2^{32}$](https://github.com/torvalds/linux/blob/v6.18/include/linux/math.h#L205-L208), rounded down. That takes a multiplication and a shift, which are faster than the division in $h \bmod n$. RPS picks from its list in the same way.</Side>
 
 It divides the range again when a server joins or leaves, and the array's last socket takes the place of one that left. When server A leaves, 38 of the 48 UDP flows in the figure change servers, although only 13 of them were A's:
 
@@ -107,9 +107,9 @@ It divides the range again when a server joins or leaves, and the array's last s
 
 For UDP the socket is looked up for every packet, so the new division affects running flows.<Side>A UDP socket that is connected to one client is found by that client's address and port instead.</Side> If <Try on="leave" do="udp C">C leaves</Try> instead, only 14 flows change, because D takes C's place and most parts still overlap.
 
-A QUIC server keeps state for each connection, so a connection's packets must keep reaching the same server. The servers can give the kernel [a BPF program](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/bpf.h#L3718) that reads the connection ID in each packet and finds the socket in a table that they maintain.
+A QUIC server keeps state for each connection, so a connection's packets must keep reaching the same server. The servers can give the kernel [a BPF program](/systems/operating-systems/ebpf/overview) that reads the connection ID in each packet and [finds the socket](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/bpf.h#L3718) in a table that they maintain.
 
-For a <Try on="leave" do="tcp A">TCP connection</Try>, only the first packet is hashed, and the kernel then stores the connection's server.<Side>With SYN cookies, the kernel stores nothing until the last packet of the handshake, and hashes that packet again.</Side> Only connections that the leaving server hadn't accepted yet are [reset](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L947). With the sysctl `net.ipv4.tcp_migrate_req` set, they <Try on="leave" do="migrate A">go to another server</Try>.
+For a <Try on="leave" do="tcp A">TCP connection</Try>, only the first packet is hashed, and the kernel then stores the connection's server.<Side>SYN cookies, a defence against floods of connection requests, are an exception. The kernel [encodes what it needs of the request](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/syncookies.c#L88-L106) in the sequence number of its reply, and stores nothing until the last packet of the handshake returns that number. It then hashes that packet again.</Side> Only connections that the leaving server hadn't accepted yet are [reset](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/ip-sysctl.rst?plain=1#L947). With the sysctl `net.ipv4.tcp_migrate_req` set, they <Try on="leave" do="migrate A">go to another server</Try>.
 
 Like RSS, `SO_REUSEPORT` ignores load. Cloudflare [compared](https://blog.cloudflare.com/the-sad-state-of-linux-socket-balancing) one shared socket with a socket for each NGINX worker, on requests that needed a lot of CPU. With separate sockets, the median request took 25 ms instead of 30, but the slowest of 100,000 took 145 ms instead of 73. A connection given to a busy worker [waits there while others idle](/systems/scheduling/0-foundations/queueing-theory#four-slow-servers-or-one-fast-one).
 
@@ -153,7 +153,7 @@ and another crossing point. RSS itself wasn't measured, because the machine's ca
 queue. The loads in the first figure are invented.
 
 - *Forwarding.* [A program](several-cores-experiments/cores.c) on CPU 0 writes a frame, and [a BPF program](several-cores-experiments/spray.bpf.c) makes it 64 UDP packets that
-  enter on one veth device and are dropped just before they would leave on another. The lines are medians of nine runs of one second, and each dot is a run. Without RPS the packets still pass through CPU 0's queue, which most drivers skip, so the line for CPU 0 alone is a little too low.
+  enter on one veth device (one end of a virtual Ethernet cable) and are dropped just before they would leave on another. The lines are medians of nine runs of one second, and each dot is a run. Without RPS the packets still pass through CPU 0's queue, which most drivers skip, so the line for CPU 0 alone is a little too low.
 - *Moving a flow.* 100 rules, and more than 200 recorded changes for each drawing, which shows the median one. A packet counts as overtaken if one with a higher number was processed before it.
 - *Leaving servers.* 7,000 datagrams and 1,080 TCP connections with [hand-made packets](several-cores-experiments/leave.py), and the kernel's hash of each. The figure's code gives the same result for every one.
 - *One connection.* Packets of 1,500 bytes, 14 runs of one second for each arrangement: 4.5 to 5.4 Gbit/s on one CPU, 5.7 to 7.8 on two, 5.9 to 8.9 on three. A polling thread stands in for the
