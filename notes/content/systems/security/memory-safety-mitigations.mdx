@@ -41,7 +41,7 @@ Each compiler mitigation for C detects only some out-of-bounds writes. In the pr
 
 <Listing id="code" file="memory-safety-mitigations-experiments/over.c" lines="9-24" />
 
-Every byte in `input` is an `A`, and a correct run prints role 0. The function contains two bugs: a <Try on="code" do="16">copy of unchecked length</Try> and a <Try on="code" do="18">single store</Try> at an unchecked index.
+Every byte in `input` is an `A`, and a correct run prints role 0. The function contains two bugs: a <Try on="code" do="16">copy of unchecked length</Try> and a <Try on="code" do="18">single store</Try> at an unchecked index.<Side>The empty `asm` adds no instruction. It receives the address of `u` and declares that it may change any memory, so GCC has to load `role` again. Without it, GCC assumes that a single store to `name` can't change `role`, and the program always prints 0 after one.</Side>
 
 <span id="seven-builds-73-lengths"></span>
 
@@ -49,7 +49,7 @@ Every byte in `input` is an `A`, and a correct run prints role 0. The function c
 
 The figure shows what seven builds of the program, one of them in Rust, do with every copy and every single-byte write whose last byte falls 0 to 72 bytes after the start of `name`. The slider sets where the write ends. "Ubuntu's default" is plain `gcc -O2`, which turns on both the stack canary and FORTIFY.
 
-No C build detects every out-of-bounds write. UBSan <Try on="map" do="ubsan index 17">stops every bad index</Try>, but after <Try on="map" do="ubsan copy 38">a copy of 39 bytes</Try> the program uses the wrong role and exits normally. FORTIFY stops long copies and <Try on="map" do="fortify index 30">no single-byte write</Try>.
+No C build detects every out-of-bounds write. UBSan (UndefinedBehaviorSanitizer) <Try on="map" do="ubsan index 17">stops every bad index</Try>, but after <Try on="map" do="ubsan copy 38">a copy of 39 bytes</Try> the program uses the wrong role and exits normally. FORTIFY stops long copies and <Try on="map" do="fortify index 30">no single-byte write</Try>.
 
 <WriteMap id="map" />
 
@@ -75,7 +75,7 @@ A write that skips the canary isn't detected. <Try on="map" do="distro index 40"
 
 AddressSanitizer poisons only the space around each variable. `role` and `name` are in the same variable, so a copy that ends in `role`, at bytes 16 to 19, isn't detected.
 
-FORTIFY misses the same copies because, for `memcpy`, glibc [asks the compiler](https://github.com/bminor/glibc/blob/glibc-2.39/string/bits/string_fortified.h) for the size of the whole struct, 20 bytes. For `strcpy` it uses the size of the field, so a `strcpy` of 16 letters and the terminating zero is stopped.<Side>`-fstack-protector-strong` also moves arrays above the other locals, next to the canary, where an overflow doesn't reach those locals. The fields of a struct have to keep their order.</Side>
+FORTIFY misses the same copies because, for `memcpy`, glibc [asks the compiler](https://github.com/bminor/glibc/blob/glibc-2.39/string/bits/string_fortified.h) for the size of the whole struct, 20 bytes (mode 0 of `__builtin_dynamic_object_size`). For `strcpy` it uses mode 1, the size of the field, so a `strcpy` of 16 letters and the terminating zero is stopped.<Side>`-fstack-protector-strong` also moves arrays above the other locals, next to the canary, where an overflow doesn't reach those locals. The fields of a struct have to keep their order.</Side>
 
 <span id="a-canary-is-a-secret"></span>
 
@@ -118,22 +118,22 @@ The 64 MiB `malloc` in the figure was just below libc in every run, so it has on
 
 ### Kernel addresses
 
-The kernel randomizes its own address among [at most 512 places](https://github.com/torvalds/linux/blob/v7.4/arch/x86/boot/compressed/kaslr.c#L853), once per boot. On older Intel processors, [EntryBleed](https://people.csail.mit.edu/mengjia/data/2023.HASP.EntryBleed.pdf) found it in under half a second through a [side channel](/systems/security/speculative-execution), by timing which address was already in the [TLB](/systems/operating-systems/memory/tlb).
+The kernel randomizes its own address (KASLR) once per boot, among [at most 512 places](https://github.com/torvalds/linux/blob/v7.4/arch/x86/boot/compressed/kaslr.c#L853), the multiples of 2 MiB within 1 GiB. On older Intel processors, [EntryBleed](https://people.csail.mit.edu/mengjia/data/2023.HASP.EntryBleed.pdf) found it in under half a second through a [side channel](/systems/security/speculative-execution), by timing which address was already in the [TLB](/systems/operating-systems/memory/tlb).
 
 <span id="rules-dont-leak"></span>
 
 ## Probabilistic and deterministic defences
 
-In 2013, [Szekeres and others](https://people.eecs.berkeley.edu/~dawnsong/papers/Oakland13-SoK-CR.pdf) divided defences into two kinds. A probabilistic defence depends on a secret and fails once the secret leaks. A deterministic defence enforces a rule, which can be public but covers only the operations it names.
+In 2013, [Szekeres and others](https://people.eecs.berkeley.edu/~dawnsong/papers/Oakland13-SoK-CR.pdf) divided defences into two kinds. A probabilistic defence depends on a secret and fails once the secret leaks. A deterministic defence enforces a rule, which can be public but covers only the operations it names.<Side>With kCFI, the compiler puts [a hash of each function's type](https://github.com/torvalds/linux/blob/v7.4/arch/x86/include/asm/cfi.h) in the bytes before the function. An indirect call first compares it with the hash of the type it expects, and traps if they differ.</Side>
 
 | Defence | Protects by | What gets past it |
 | --- | --- | --- |
 | Stack canary | secret: one value per `exec` | a leak, or a write that skips it |
 | ASLR | secret: one layout per `exec`, or per boot for the kernel | a leak |
-| Memory tagging (Arm MTE) | secret: a 4-bit tag on each 16 bytes, which the pointer must match | about 1 random guess in 16 |
+| Memory tagging (MTE, Arm's Memory Tagging Extension) | secret: a 4-bit tag on each 16 bytes, which the pointer must match | about 1 random guess in 16 |
 | Non-executable data | rule: [writable pages don't run](/systems/operating-systems/memory/paging#page-table-entries-and-protection-bits) | code that is already in the program |
 | FORTIFY | rule: known copies fit their target | any other write, or a size the compiler can't see |
-| Typed calls (kCFI) | rule: an indirect call lands on a function of the right type | the wrong function of that type |
+| Typed calls (kCFI, kernel control-flow integrity) | rule: an indirect call lands on a function of the right type | the wrong function of that type |
 | Shadow stack | rule: a return goes where its call came from | everything but returns |
 
 The kernel's allocator can keep different kinds of objects in [separate caches](/systems/operating-systems/memory/slab), so that an overflow in one kind doesn't reach another. It has a random and a typed mode for this. The [help text](https://github.com/torvalds/linux/blob/v7.4/mm/Kconfig#L283) for the random mode, `KMALLOC_PARTITION_RANDOM`, says attackers "might circumvent the randomization by retrying attacks across multiple machines".
@@ -156,7 +156,7 @@ Preventing it requires a check on the write itself, and the check needs the size
 
 ### Use after free
 
-A pointer can also outlive its object. Here the write is in bounds, but the object has been freed and its memory reused:
+A pointer can also outlive its object. Here the write is in bounds, but the object has been freed and its memory reused.<Side>`noipa` stops GCC from using what `add` does when it compiles `main`. Without it, GCC merges the two functions, removes both allocations and prints 0.</Side>
 
 <Listing id="stale" file="memory-safety-mitigations-experiments/stale.c" lines="7-20" />
 
@@ -171,7 +171,7 @@ A bounds check doesn't test whether the object still exists. Outside `unsafe` co
 <details>
 <summary>The same defences inside the kernel</summary>
 
-Options are named as in Linux 7.4. The [help text](https://github.com/torvalds/linux/blob/v7.4/lib/Kconfig.ubsan#L57) of `UBSAN_BOUNDS` says that it doesn't cover `memcpy` and names `FORTIFY_SOURCE` for that.
+Options are named as in Linux 7.4. With `X86_KERNEL_IBT` (indirect branch tracking), the processor faults if an indirect call lands on any instruction but `endbr64`, which the compiler puts [where such calls may land](https://github.com/torvalds/linux/blob/v7.4/arch/x86/Kconfig#L1743). The [help text](https://github.com/torvalds/linux/blob/v7.4/lib/Kconfig.ubsan#L57) of `UBSAN_BOUNDS` says that it doesn't cover `memcpy` and names `FORTIFY_SOURCE` for that.
 
 | Option | Secret or rule | Covers |
 | --- | --- | --- |
@@ -180,7 +180,7 @@ Options are named as in Linux 7.4. The [help text](https://github.com/torvalds/l
 | `STACKPROTECTOR_STRONG` | secret | return addresses, against a run of writes |
 | `RANDOMIZE_KSTACK_OFFSET` | secret, about 5 bits, new at each system call | stack positions |
 | `STRICT_KERNEL_RWX` | rule | writable memory doesn't run, code isn't writable |
-| SMEP and SMAP (processor) | rule | the kernel doesn't run user pages, and reads them only when it says so |
+| SMEP and SMAP (supervisor mode execution and access prevention, in the processor) | rule | the kernel doesn't run user pages, and reads them only when it says so |
 | `HARDENED_USERCOPY` | rule | copies to and from user space stay inside one object |
 | `X86_KERNEL_IBT`, `CFI` | rule | where indirect calls may land |
 | `SLAB_FREELIST_RANDOM` | secret | the order in which objects are handed out |
@@ -194,6 +194,6 @@ GCC 13.3, glibc 2.39 and rustc 1.100 on Ubuntu 24.04 with Linux 6.18, x86-64. [`
 
 The stack layout is specific to this compiler at `-O2`. With another version, the offsets after 19 may differ. AddressSanitizer keeps `u` in separate memory, and its poisoned bytes end at byte 63, so it doesn't detect single-byte writes from 64 on.
 
-The addresses come from [`probe.c`](memory-safety-mitigations-experiments/probe.c), with 28 random bits for `mmap` and an ext4 root. [`leaks.py`](memory-safety-mitigations-experiments/leaks.py) counts places as the range of a distance divided by its spacing. The other results come from [`others.sh`](memory-safety-mitigations-experiments/others.sh), which runs [`canary.c`](memory-safety-mitigations-experiments/canary.c), [`fields.c`](memory-safety-mitigations-experiments/fields.c) (`strcpy` against `memcpy`) and [`locals.c`](memory-safety-mitigations-experiments/locals.c).
+The addresses come from [`probe.c`](memory-safety-mitigations-experiments/probe.c), with an ext4 root and 28 random bits for `mmap`, the kernel's default. The setting `vm.mmap_rnd_bits` allows up to 32. [`leaks.py`](memory-safety-mitigations-experiments/leaks.py) counts places as the range of a distance divided by its spacing. The other results come from [`others.sh`](memory-safety-mitigations-experiments/others.sh), which runs [`canary.c`](memory-safety-mitigations-experiments/canary.c), [`fields.c`](memory-safety-mitigations-experiments/fields.c) (`strcpy` against `memcpy`) and [`locals.c`](memory-safety-mitigations-experiments/locals.c).
 
 </details>

@@ -38,7 +38,7 @@ sources:
     type: docs
 ---
 
-Training the 70.6 billion weights of Llama 3 70B with Adam takes 1,129&nbsp;GB of memory before any activations are counted, and an H100 has 80&nbsp;GB. Each weight needs 16 bytes: 2 for the weight itself, 2 for its gradient and 12 for the optimizer.
+Training the 70.6 billion weights of Llama 3 70B with Adam takes 1,129&nbsp;GB of memory before any activations are counted, and an H100 has 80&nbsp;GB. Each weight needs 16 bytes: 2 for the weight itself, 2 for its gradient and 12 for the optimizer, which keeps Adam's two averages and a [32-bit copy of the weight](/ml/training-systems/distributed/memory-of-a-training-step#fitting-llama-3-8b-on-80-gb-gpus).
 
 Each training step has to be divided among many GPUs.
 
@@ -52,7 +52,7 @@ Each training step has to be divided among many GPUs.
 | The stack of layers | pipeline parallelism ([GPipe](https://arxiv.org/abs/1811.06965)) | activations, from stage to stage | its own layers |
 | The matrices | tensor parallelism ([Megatron-LM](https://arxiv.org/abs/1909.08053)) | activations, in every layer | a slice of nearly every matrix |
 | The tokens | [context parallelism](/ml/training-systems/distributed/context-parallelism) | keys and values, in every layer | all of it |
-| The state | [ZeRO](https://arxiv.org/abs/1910.02054), FSDP | gradients and weights | a slice |
+| The state | [ZeRO](https://arxiv.org/abs/1910.02054), [FSDP](#zero-and-fsdp) | gradients and weights | a slice |
 
 The *state* is the weights, the gradients and the optimizer's data. *Activations* are the intermediate results for each token. Dividing the batch or the tokens reduces only the activations on each GPU.<Side>Models with [mixtures of experts](/ml/serving-systems/mixture-of-experts) can also be divided by expert, with tokens sent to the GPUs that hold their experts.</Side>
 
@@ -87,11 +87,11 @@ At 8,192 tokens the pipeline waits the longest, for 88% of the step, and data pa
 
 The pipeline's message takes only 3&nbsp;ms over a network adapter of 50&nbsp;GB/s. Its GPUs wait because one sequence can be in only one of the eight stages at a time. With <Try on="waiting" do="524288">64 sequences in a step</Try>, stages are idle only while the pipeline fills and empties, for 10% of the step.
 
-Data parallelism waits very little once each GPU reads about 1,400 tokens, because the backward pass then [takes longer than the messages](/ml/training-systems/distributed/data-parallelism) sent during it. This holds for machines with 8 GPUs, which add up their gradients over NVLink and share 8 network adapters. A GPU alone in its machine needs 10,900.<Side>[ZeRO-3](#zero-and-fsdp) has the same thresholds, because its extra 50% travels during the forward pass. With 32-bit gradients they double for data parallelism and grow by half for ZeRO-3.</Side>
+Data parallelism waits very little once each GPU reads about 1,400 tokens, because the backward pass then [takes longer than the messages](/ml/training-systems/distributed/data-parallelism) sent during it. This holds for machines with 8 GPUs, which add up their gradients over [NVLink](/ml/gpu-programming/gpu-interconnects#links-and-protocols), the direct links between them, and share 8 network adapters. A GPU alone in its machine needs 10,900.<Side>[ZeRO-3](#zero-and-fsdp) has the same thresholds, because its extra 50% travels during the forward pass. With 32-bit gradients they double for data parallelism and grow by half for ZeRO-3.</Side>
 
 For tensor parallelism the share is constant, because computation and traffic both grow in proportion to the tokens. It nearly doubles from eight GPUs on NVLink to sixteen in two machines, mostly because each GPU has half as much to compute and still sends whole activations. With eight GPUs in eight machines the share would be 65%.
 
-The shares are computed for H100s at 0.55 of their data-sheet speed. They leave out the [fixed delay](/ml/gpu-programming/gpu-interconnects) of each message and [computation during the messages of tensor parallelism](/ml/training-systems/distributed/tensor-and-sequence-parallelism). Neither plot takes the [memory for activations](#activation-memory) into account.
+The shares are computed for H100s at 0.55 of their data-sheet speed. In published runs, [Llama 3 405B reached 0.41](/ml/training-systems/distributed-training#mfu-goodput-and-scaling-efficiency) of its hardware's peak, and Google's PaLM 0.58 with recomputed activations counted. The shares leave out the [fixed delay](/ml/gpu-programming/gpu-interconnects) of each message and [computation during the messages of tensor parallelism](/ml/training-systems/distributed/tensor-and-sequence-parallelism). Neither plot takes the [memory for activations](#activation-memory) into account.
 
 <a id="pipeline-parallelism"></a>
 <span id="a-pipelines-gaps"></span>
@@ -102,7 +102,7 @@ A pipeline divides its batch into *microbatches*, such as single sequences, and 
 
 <TwoOrders id="orders" />
 
-A forward pass takes one unit of time and a backward pass two, so in both orders each stage works for 24 of the 33 units. With $p$ stages and $m$ microbatches, the ratio of waiting time to working time is
+A forward pass takes one unit of time and a backward pass two, so in both orders each stage works for 24 of the 33 units. With $p$ stages and $m$ microbatches, the step lasts for $m+p-1$ such rounds of 3 units, and each stage works in $m$ of them. The ratio of waiting time to working time is
 
 $$
 \frac{p-1}{m}
@@ -120,7 +120,7 @@ With $v = 2$, the step in the figure takes 28.5 units. [Narayanan et al.](https:
 
 ## ZeRO and FSDP
 
-Data parallelism stores the same optimizer state on every GPU. In ZeRO, each of the $d$ GPUs owns one slice instead, and each of its three stages divides more of the state. The last column counts the numbers that a GPU sends per weight in a step.
+Data parallelism stores the same optimizer state on every GPU. In ZeRO (*zero redundancy optimizer*), each of the $d$ GPUs owns one slice instead, and each of its three stages divides more of the state. The last column counts the numbers that a GPU sends per weight in a step.
 
 | | Divided into slices | Bytes per weight | GB, 70B on 64 GPUs | Sent per weight |
 | --- | --- | --- | ---: | ---: |
@@ -135,12 +135,12 @@ The first two stages send no more than data parallelism, because an AllReduce ha
 
 ZeRO-3 gathers each layer's weights just before use, discards them, and [gathers them again](/ml/training-systems/distributed/zero-and-fsdp) for the backward pass. This adds a third number per weight.
 
-PyTorch's FSDP does this by default for every module but the outermost. In a test on four CPU processes it kept as much state as the table says and sent a third more, because of the communication library used on CPUs.
+PyTorch's FSDP (*fully sharded data parallel*) does this by default for every module but the outermost. In a test on four CPU processes it kept as much state as the table says and sent a third more, because of the communication library used on CPUs.
 
 <details>
 <summary>PyTorch against the formulas</summary>
 
-The test trained a small transformer with 32-bit numbers, which again makes 16 bytes of state per weight: 4 for the weight, 4 for the gradient and 8 for the optimizer. ZeRO-1 is PyTorch's `ZeroRedundancyOptimizer`. ZeRO-3 is FSDP with its default `reshard_after_forward=True`. ZeRO-2 is FSDP with `False`, which keeps the full weights until the backward pass is done.
+The test trained a small transformer with 32-bit numbers, which again makes 16 bytes of state per weight: 4 for the weight, 4 for the gradient and 8 for the optimizer. DDP is PyTorch's plain data parallelism. ZeRO-1 is PyTorch's `ZeroRedundancyOptimizer`. ZeRO-3 is FSDP with its default `reshard_after_forward=True`. ZeRO-2 is FSDP with `False`, which keeps the full weights until the backward pass is done.
 
 | Bytes per weight | State | Sent | Sent, by formula |
 | --- | ---: | ---: | ---: |
@@ -159,7 +159,7 @@ The state matches the formulas except in the ZeRO-2 row, where they give 7. FSDP
 
 ## Activation memory
 
-The backward pass needs activations from the forward pass, which take memory in addition to the state. One layer of Llama 3 70B keeps 40.5 bytes for each token and hidden unit, if attention scores are not stored.<Side>[Memory in a Training Step](/ml/training-systems/distributed/memory-of-a-training-step) counts them by operation. FlashAttention never stores the scores.</Side>
+The backward pass needs activations from the forward pass, which take memory in addition to the state. One layer of Llama 3 70B keeps 40.5 bytes for each token and hidden unit, if attention scores are not stored.<Side>[Memory in a Training Step](/ml/training-systems/distributed/memory-of-a-training-step) counts them by operation. [FlashAttention](/ml/serving-systems/attention-kernels#flashattention-tiles-in-on-chip-memory) never stores the scores.</Side>
 
 | | Bytes kept | 70B, one sequence |
 | --- | --- | ---: |
@@ -213,7 +213,7 @@ The starting point was lecture notes from CSE 599K (University of Washington, Sp
 <details>
 <summary>The two plots</summary>
 
-[`cuts.py`](parallelism/cuts.py) computes them from Llama 3's published sizes, with 16-bit weights, gradients and activations. It counts 6 floating-point operations for each weight and token, a third of them in the forward pass, and leaves out attention scores. The waits come from stepping through one training step by layer and stage. The plots use formulas that are tested against the script. The pipeline's line is interpolated between whole sequences. Nothing was measured on a GPU.
+[`cuts.py`](parallelism/cuts.py) computes them from Llama 3's published sizes, with 16-bit weights, gradients and activations. It counts 6 floating-point operations for each weight and token: a multiply-add for the layer's output, one for the gradient of its input and one for that of the weight. It leaves out attention scores. The waits come from stepping through one training step by layer and stage. The plots use formulas that are tested against the script. The pipeline's line is interpolated between whole sequences. Nothing was measured on a GPU.
 
 Links carry 450&nbsp;GB/s out of each GPU over NVLink, and 400&nbsp;GB/s for a group that fills machines of 8 GPUs with 8 adapters. Data parallelism is counted for many copies. A pipeline's microbatch is one sequence of up to 8,192 tokens, and its bytes are those of a stage in the middle. Recomputation is not counted, and would reduce the share spent waiting.
 
