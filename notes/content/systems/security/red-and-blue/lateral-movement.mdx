@@ -9,16 +9,28 @@ date: 2026-12-30
 authors:
   - elimelt
 status: evergreen
-description: "How credentials left on machines let an intruder move from one to the next, shown on a made-up network of 30 machines. Covers unique local passwords, separate administrator machines, network segmentation, outbound filtering, and the events that reveal lateral movement."
+description: "How credentials left on machines let an intruder move from one to the next, and what limits it: Windows logon types and ticket lifetimes, SSH certificates in place of forwarded agents, Windows LAPS, outbound filtering on a server, and the log entries that reveal movement."
 sources:
   - title: "Dunagan, Zheng and Simon (2009), Heat-ray: Combating Identity Snowball Attacks Using Machine Learning, Combinatorial Optimization and Attack Graphs, SOSP"
     url: https://www.microsoft.com/en-us/research/wp-content/uploads/2009/01/sosp2009-heatray-10pt.pdf
     type: paper
+  - title: "CISA (November 2024), Enhancing Cyber Resilience: Insights from CISA Red Team Assessment of a US Critical Infrastructure Sector Organization, AA24-326A"
+    url: https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-326a
+    type: documentation
   - title: "CISA and US Coast Guard (31 July 2025), CISA and USCG Identify Areas for Cyber Hygiene Improvement After Conducting Proactive Threat Hunt, AA25-212A"
     url: https://www.cisa.gov/sites/default/files/2025-08/joint-advisory-cisa-identifies-areas-for-cyber-hygiene-improvement-after-conducting-proactive-threat-hunt-508c.pdf
     type: documentation
   - title: "CISA (2023), Red Team Shares Key Findings to Improve Monitoring and Hardening of Networks, AA23-059A"
     url: https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-059a
+    type: documentation
+  - title: "CISA (2017), Petya Ransomware, TA17-181A"
+    url: https://www.cisa.gov/ncas/alerts/TA17-181A
+    type: documentation
+  - title: "Microsoft Learn, Administrative tools and logon types (May 2024)"
+    url: https://learn.microsoft.com/windows-server/identity/securing-privileged-access/reference-tools-logon-types
+    type: documentation
+  - title: "Microsoft Learn, Protected Users security group"
+    url: https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group
     type: documentation
   - title: "Microsoft Learn, Active Directory Domain Services tier model (July 2026)"
     url: https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/tier-model
@@ -26,162 +38,172 @@ sources:
   - title: "Microsoft Learn, What is Windows LAPS? (September 2026)"
     url: https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-overview
     type: documentation
-  - title: "NCSC (UK), Preventing Lateral Movement (reviewed March 2021)"
-    url: https://www.ncsc.gov.uk/guidance/preventing-lateral-movement
-    type: documentation
-  - title: "NIST SP 800-41 revision 1 (2009), Guidelines on Firewalls and Firewall Policy"
-    url: https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-41r1.pdf
-    type: documentation
-  - title: "Microsoft Learn, Administrative tools and logon types (May 2024)"
-    url: https://learn.microsoft.com/windows-server/identity/securing-privileged-access/reference-tools-logon-types
-    type: documentation
   - title: "Microsoft Learn, Credential Guard overview (November 2026)"
     url: https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/
     type: documentation
+  - title: "Microsoft Learn, 4624(S): An account was successfully logged on"
+    url: https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624
+    type: documentation
+  - title: "OpenSSH 10.7p2, manual pages ssh(1), ssh-add(1), ssh-keygen(1), sshd(8) and sshd_config(5)"
+    url: https://github.com/openssh/openssh-portable/tree/V_10_7_P2
+    type: documentation
+  - title: "Facebook (12 September 2016), Scalable and secure access with SSH"
+    url: https://engineering.fb.com/security/scalable-and-secure-access-with-ssh/
+    type: article
+  - title: "SecureDrop 2.16.2, firewall rules of the application and monitor servers"
+    url: https://github.com/freedomofpress/securedrop/blob/2.16.2/install_files/ansible-base/roles/restrict-direct-access/templates/rules_v4
+    type: code
+  - title: "systemd 263, systemd.resource-control(5)"
+    url: https://github.com/systemd/systemd/blob/v263/man/systemd.resource-control.xml
+    type: documentation
+  - title: "audit-userspace 4.2.2, 32-power-abuse.rules"
+    url: https://github.com/linux-audit/audit-userspace/blob/v4.2.2/rules/32-power-abuse.rules
+    type: code
   - title: "MITRE ATT&CK, M1037 Filter Network Traffic"
     url: https://attack.mitre.org/mitigations/M1037/
     type: documentation
-  - title: "CERT-EU Security Whitepaper 17-002 (2017), Detecting Lateral Movements in Windows Infrastructure"
-    url: https://cert.europa.eu/publications/security-guidance/CERT-EU_SWP_17-002_Lateral_Movements/pdf
-    type: documentation
 ---
 
-**Lateral movement** is the use of access to one machine to gain control of others in the same network. It doesn't need a software flaw. An intruder who controls a machine can use the credentials that its users left on it, such as an open session or a stored password, to sign in elsewhere.
+**Lateral movement** is the use of access to one machine to gain control of others in the same network. It doesn't need a software flaw. An intruder who controls a machine can use the credentials that its users left on it, such as an open session, a private key or a stored password, to sign in elsewhere.
 
-How far an intruder gets from one compromised laptop depends on which credentials each machine holds and which connections it accepts. Defenses restrict one or the other.
+How far an intruder gets from one compromised machine depends on which credentials each machine holds and which connections it accepts. Defenses restrict one or the other.
 
 ## Credentials left on machines
 
-Signing in to a machine often leaves something there that represents the user: a key, a session that is still open, or a *ticket*, which is a short-lived proof of having signed in.<Side>Windows networks use the Kerberos protocol for this. The tickets come from [domain controllers](https://learn.microsoft.com/en-ca/windows/win32/secauthn/key-distribution-center), the servers that keep the network's accounts in a database called Active Directory. Directory in the example below is such a server.</Side> It lets the user reach other services without typing the password again, and an intruder who controls the machine can use it in the same way.
+What a sign-in leaves behind depends on its kind. Windows numbers its logon types, and Microsoft [lists which of them](https://learn.microsoft.com/windows-server/identity/securing-privileged-access/reference-tools-logon-types) leave reusable credentials on the machine that is signed in to:
 
-What is left depends on the kind of sign-in. According to [Microsoft's list](https://learn.microsoft.com/windows-server/identity/securing-privileged-access/reference-tools-logon-types), a session at the keyboard or over remote desktop leaves reusable credentials on the machine, and opening a shared folder over the network doesn't.
+| Sign-in | Logon type | Reusable credentials left |
+| --- | --- | --- |
+| At the console | 2, Interactive | yes |
+| Remote Desktop | 10, RemoteInteractive | yes |
+| Scheduled task | 4, Batch | yes, and the password is saved on disk |
+| Service running under an account | 5, Service | yes, and the password is saved on disk |
+| Shared folder, remote registry, management console, PowerShell remoting | 3, Network | no, except Kerberos tickets where delegation is enabled |
+| PowerShell remoting with CredSSP, which sends the password to the machine | 8, NetworkCleartext | yes |
 
-A *local administrator account* exists only on one machine and has full control of it. If machines are set up from the same image, their local administrator accounts have the same password until it is changed, so control of one machine can give control of the rest. In 2025 CISA, the US cybersecurity agency, and the US Coast Guard [reported this](https://www.cisa.gov/sites/default/files/2025-08/joint-advisory-cisa-identifies-areas-for-cyber-hygiene-improvement-after-conducting-proactive-threat-hunt-508c.pdf) at an organization where a few local administrator accounts shared a password across many machines.
+One of these credentials is the Kerberos **ticket-granting ticket** (TGT).<Side>Kerberos is the sign-in protocol of Windows networks. The tickets come from [domain controllers](https://learn.microsoft.com/en-ca/windows/win32/secauthn/key-distribution-center), the servers that keep the network's accounts in a database called Active Directory.</Side> It lets a machine request access to other services as the user without asking for the password again. A TGT is valid for [10 hours by default](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-reset-the-krbtgt-password) in a Windows domain. MIT Kerberos permits [up to 24 hours](https://github.com/krb5/krb5/blob/krb5-1.22.5-final/doc/admin/conf_files/kdc_conf.rst#L380) by default and stores the ticket on Linux in the file `/tmp/krb5cc_<uid>`.
+
+An SSH sign-in leaves no private key on the server, but users store keys there for connecting onward. In a [test of a US infrastructure operator](https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-326a) reported in 2024, a red team from CISA, the US cybersecurity agency, became root on a Linux server that mounted hundreds of users' home directories over NFS. The share was exported with `no_root_squash`, which lets root on a client act as root on the share. The team obtained 61 private keys, two of which belonged to accounts with root access to hundreds of servers.
+
+A *local administrator account* exists only on one machine and has full control of it. If machines are set up from the same image, their local administrator accounts have the same password until it is changed, so control of one machine can give control of the rest. In 2025 CISA and the US Coast Guard [reported this](https://www.cisa.gov/sites/default/files/2025-08/joint-advisory-cisa-identifies-areas-for-cyber-hygiene-improvement-after-conducting-proactive-threat-hunt-508c.pdf) at an organization where a few local administrator accounts shared a password across many machines.
 
 ## Reachability as a graph
 
-Machines form a directed graph, with an arrow from A to B if control of A gives control of B, usually through a credential left on A. [Breadth-first search](/algorithms/graphs/BFS) from the first compromised machine finds every machine the intruder can control.
+Machines and accounts form a directed graph. A machine points to every account that signed in to it, and an account points to every machine that it administers. [Breadth-first search](/algorithms/graphs/BFS) from the first compromised machine finds every machine the intruder can control.
 
-A [2009 paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2009/01/sosp2009-heatray-10pt.pdf) by Dunagan, Zheng and Simon calls this spread an **identity snowball attack**. The authors built the graph for an organization with nearly 200,000 machines. Their graph ignores when each login happened and therefore shows the worst case.
+A [2009 paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2009/01/sosp2009-heatray-10pt.pdf) by Dunagan, Zheng and Simon built this graph for one organization from 8.5 days of Kerberos logs and a scan of administrator rights. It had 197,631 machines, 91,563 accounts and 4.5 million edges. Of 1,000 machines picked at random from those that people used, 981 led to more than 1,000 others. The authors repeated the count after removing edges:
 
-Of 1,000 machines picked at random from those that people used, 981 led to more than a thousand others. Over ten rounds, their program proposed changes that would remove many paths at once. Only about a fifth of these changes were practicable. With those applied to the graph, 41 of the same 1,000 machines still led that far.
+| Change applied to the graph | Starting machines that lead to more than 1,000 others |
+| --- | ---: |
+| None | 981 of 1,000 |
+| Every account signs in to only one machine | over 776 |
+| 167 broad groups lose their administrator rights | over 503 |
+| Up to 3,000 changes of each of these two kinds | over 240 |
+| Ten rounds of changes proposed by the authors' program | 41 |
 
-## Example network
+The program looked for small sets of edges whose removal separates large parts of the graph. Of its 9,000 proposals, 1,745 met the authors' criteria for a change that doesn't interfere with anyone's work, and only these were applied. From the third round on, most of them stopped a powerful account from signing in to a machine where it wasn't needed.
 
-A made-up company has 30 machines: 20 staff laptops, one machine for each of two administrators (A and B), and eight servers. The intruder has full control of the first machine and of every credential on it:
+The graph ignores when each sign-in happened and therefore shows the worst case. In a simulation with times, in which every ticket was destroyed immediately after the sign-in, an intruder could still control more than 700 machines within a day from the median of 100 starting machines.
 
-- **Local password:** the laptops were set up from one image and share a local administrator password. The server Updates was set up from the same image.
-- **Administrators' accounts:** each opens every machine. Both are left on all eight servers, and each has an open session on two staff laptops.
-- **Backup account:** it opens every server and is left on every server.
+## Limiting SSH credentials
 
-Two servers control the other machines without signing in to them. Directory stores the accounts and determines who controls each machine, and every machine installs the software that Updates distributes.
+### Agent forwarding
 
-The figure starts with an intruder on Laptop 8 and no restrictions. The shared password opens the other laptops and Updates, and an administrator's account left on one of those opens the rest. Press another machine to start there, or switch on any of the five restrictions.
+An administrator who reaches a server through an intermediate host may forward their SSH agent to it with `ssh -A`. The private key stays on the laptop, but root on the intermediate host can have the agent sign with it while the connection is open. The [manual](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/ssh.1#L119) suggests a jump host instead. With `ssh -J`, or `ProxyJump` in the configuration, the intermediate host only relays an encrypted connection and never handles the agent.
 
-<RbReach id="map" />
+Where forwarding is unavoidable, `ssh-add -h` limits a key to [named destinations](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/ssh-add.1#L160), and `ssh-add -c` requires confirmation of each use.
 
-Most counts are 30 or 1, because an administrator's account opens every machine.
+### Short-lived certificates
 
-## Restrictions that limit reach
+An SSH **certificate** is a public key signed by an authority that the servers trust. It lists the accounts or roles it is valid for, called *principals*, and a period of validity. A stolen key opens no new session once its certificate has expired. This command signs a user's public key:
 
-| Restriction | Path it removes |
-| --- | --- |
-| **Unique local passwords** on every machine | one laptop's local password opens the others |
-| **Laptop connections refused** by laptops and by the administrators' machines | any credential used from a laptop against those machines |
-| **No administrator sign-ins on staff laptops** with the administrators' own accounts | an administrator's account taken from a laptop |
-| **Restricted server administration**, only from the administrators' machines and by Backup | any credential used against a server from a laptop or another server |
-| **Outbound list on servers**, which open only listed connections | credentials used from a compromised server |
+```sh
+ssh-keygen -s ca_key -I id -n user1,user2 -V +8h user_key.pub
+```
 
-No single restriction is sufficient. Only unique local passwords reduce the reach from laptops: <Try on="map" do="8/own">Laptop 8</Try> and 15 others then lead to no other machine, but the <Try on="map" do="4/own">four with an administrator's session</Try> still lead to all 30.
+- `-s` is the authority's private key.
+- `-I` is an identifier that the server writes to its log at every sign-in.
+- `-n` lists the principals.
+- `-V +8h` makes the certificate valid from now for eight hours. Without it the certificate never expires.
 
-### Sufficient pairs
+Two directives in `sshd_config` make a server accept such certificates. Facebook [published these](https://engineering.fb.com/security/scalable-and-secure-access-with-ssh/) in 2016:
 
-Two of the ten pairs limit an intruder on any laptop to that laptop:
+```text
+TrustedUserCAKeys /etc/ssh/ca.pub
+AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u
+```
 
-- <Try on="map" do="4/own+visits">Unique local passwords and no administrator sign-ins on laptops</Try>. The credentials left on a laptop open no other machine.
-- <Try on="map" do="4/refuse+gate">Laptop connections refused and restricted server administration</Try>. No other machine accepts the credentials from a laptop.
+`%u` stands for the account being signed in to. On a web server, the file for `root` in Facebook's example lists the principals `zone-webservers` and `root-everywhere`. A certificate with only the first one opens the web servers alone. Without the second directive, a principal has to equal the account's name. A certificate that names no principals [is refused](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd_config.5).
 
-In the second pair, the administrators' machines have to refuse laptops too. Otherwise Admin A's account on Laptop 4 opens Admin A's machine, from which the servers can be administered, and all 30 machines are reachable again. The program that checks the figure states this rule in the list at the top:
+### Restricted keys
 
-<Listing id="rules" file="lateral-movement-experiments/company.py" lines="56-73" name="company.py" />
+Keys used by programs can't expire daily, but they can be limited in `authorized_keys`. The [manual's example](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd.8#L724) is a backup key:
 
-The three tests implement the restrictions on <Try on="rules" do="62-64">connections from laptops</Try>, <Try on="rules" do="67-69">server administration</Try> and <Try on="rules" do="70-72">outbound connections</Try>. If all three pass, the credential (`secret`) is compared with those the machine accepts.
+```text
+restrict,command="dump /home" ssh-rsa ...
+```
 
-The outbound list limits only servers, so none of the four pairs that include it is sufficient. Each of the remaining four leaves a path open:
-
-| Pair | Remaining path |
-| --- | --- |
-| Unique passwords, laptops refused | <Try on="map" do="4/own+refuse">Admin A's account</Try> on Laptop 4 opens the servers directly |
-| Unique passwords, restricted administration | the same account opens <Try on="map" do="4/own+gate">Admin A's machine</Try>, from which it opens the servers |
-| No administrator sign-ins, laptops refused | the shared password opens <Try on="map" do="8/refuse+visits">Updates</Try>, which has the same image as the laptops |
-| No administrator sign-ins, restricted administration | the shared password opens <Try on="map" do="8/visits+gate">the other 19 laptops</Try>, and no server |
-
-A sufficient pair fails if either half lapses. With <Try on="map" do="4/all">all five restrictions</Try>, any one can lapse and no laptop leads to another machine.
+`command` runs that command and ignores whatever the client requested. `restrict` disables forwarding, terminals and `~/.ssh/rc`, and will include any restriction that later versions add. The option `from="pattern-list"` accepts the key only from the listed addresses or host names.
 
 ## Administrator accounts on staff machines
 
-With unique passwords, laptop connections refused and the outbound list all in place, <Try on="map" do="4/own+refuse+out">Laptop 4</Try> still leads to every machine, because Admin A's session is open there.
+Microsoft's **tier model** for Windows networks sorts machines and accounts by how much they control. Under it, administrators [never use](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/tier-model) "higher-tier credentials on lower-tier systems". They use a separate machine for this work, without mail or web browsing, because credentials typed on a compromised machine are exposed to it.
 
-To support staff, administrators can instead look up the laptop's local password on their own machine and sign in with that. It opens no other machine. Windows can [set such a password on each machine](https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-overview), change it regularly and store it centrally (Windows LAPS, the Local Administrator Password Solution). Few people should be able to read the store, because it opens every laptop.
+To support staff, administrators can sign in with the laptop's local administrator account instead of their own. [Windows LAPS](https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-overview) (Local Administrator Password Solution) gives each machine its own password for that account, changes it regularly and stores it in the directory, where few people should be able to read it.
 
-Microsoft's **tier model** for Windows networks sorts machines and accounts by how much they control. Under it, administrators [never use](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/tier-model) "higher-tier credentials on lower-tier systems". Microsoft gives this reason: "The keyboard, not the destination, sets the effective trust level of the session." They therefore use a separate machine for this work, without mail or web browsing.
+Two Windows features protect the credentials of administrators who do sign in:
 
-### Credential lifetime and protection
+- Members of the [Protected Users group](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group) get TGTs that expire after four hours and can't be renewed.
+- [Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/) isolates some credentials so that even an administrator of the machine can't copy them.<Side>It keeps password hashes and tickets in an environment that the hypervisor separates from the rest of Windows, which can only send requests to it. The hashes need this because Windows's older protocol NTLM [computes its proof from the hash](https://learn.microsoft.com/en-us/troubleshoot/windows-server/windows-security/ntlm-user-authentication) alone.</Side>
 
-Credentials that expire limit how many laptops hold a usable one. By [Little's law](/systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis), the average number equals the rate of sign-ins times how long each credential stays valid. With four sign-ins in thirty days, that is 4 laptops if a credential is valid for thirty days, as in the figure, and 0.04 if it is valid for eight hours.
-
-A password typed into the laptop stays valid until it is changed. The UK's National Cyber Security Centre [recommends](https://www.ncsc.gov.uk/guidance/preventing-lateral-movement) time-limited rights for administrators, and notes that each request for them leaves a record.
-
-Recent versions of Windows [isolate some credentials](https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/) so that even an administrator of the machine can't copy them.<Side>The feature is Credential Guard. It keeps password hashes and tickets in an environment that the hypervisor separates from the rest of Windows, which can only send requests to it. The hashes need this because Windows's older protocol NTLM [computes its proof from the hash](https://learn.microsoft.com/en-us/troubleshoot/windows-server/windows-security/ntlm-user-authentication) alone.</Side> A second factor stops an intruder who has only the password. Neither prevents the use of an open session, which has passed the second factor and can be used without being copied.
+Neither prevents the use of an open session, which can be used without being copied. Neither does a second factor, which the session has already passed.
 
 ## Network segmentation and outbound filtering
 
-*Network segmentation* divides a network into parts and restricts the connections between them. Under a **deny by default** policy, a firewall blocks every connection that isn't on a list. NIST, the US standards institute, [applies this in both directions](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-41r1.pdf): "Generally, all inbound and outbound traffic not expressly permitted by the firewall policy should be blocked".
+*Network segmentation* divides a network into parts and restricts the connections between them. Under a **deny by default** policy, a firewall blocks every connection that isn't on a list. Few laptops need to accept connections from other laptops.
 
-Outbound filtering limits an intruder on a server that is exposed to the internet, such as Shop in the example. With laptop connections refused and restricted server administration, an intruder who starts on Shop <Try on="map" do="shop/refuse+gate">still reaches all 30 machines</Try>, because the administrators' machines accept connections from servers. Shop needs to query Database and has little reason to open any other connection. <Try on="map" do="shop/refuse+gate+out">Blocking the others</Try> reduces its count to 1.
+The NotPetya malware of June 27, 2017 spread through networks by itself, both with credentials taken from the machines it reached and through a Windows flaw that had been fixed in March. The patch closed only the second route. For the first, the US government's [alert](https://www.cisa.gov/ncas/alerts/TA17-181A) recommends restricting privileged accounts and blocking connections between workstations with a firewall on each.
 
-The count covers only machines under the intruder's control. Whatever Shop may read from Database can still be read.
+### Outbound rules on a server
 
-The list also covers connections from Shop to the internet. ATT&CK, MITRE's [[systems/security/red-and-blue/reference#ATT&CK tactics|catalog of attack techniques]], [recommends outbound filtering](https://attack.mitre.org/mitigations/M1037/) against data exfiltration and against command and control, in which a compromised machine calls out for instructions. Data can still leave in Shop's ordinary responses.
+SecureDrop, which news organizations run to receive documents from anonymous sources, ships [iptables rules](https://github.com/freedomofpress/securedrop/blob/2.16.2/install_files/ansible-base/roles/restrict-direct-access/templates/rules_v4) for its servers that drop every outbound connection not listed. These are some of them:
 
-Maintaining the list requires knowing which connections each server needs. For the first few weeks, connections that aren't on it can be recorded without being blocked.
+<Listing id="rules" file="lateral-movement-code/rules_v4" lang="bash" name="rules_v4, SecureDrop 2.16.2" />
+
+- <Try on="rules" do="1">`:OUTPUT DROP`</Try> sets the policy for packets that no rule matches. `[0:0]` initializes the packet and byte counters.
+- <Try on="rules" do="6">`-m owner --uid-owner www-data`</Try> matches packets by the user whose process opened the socket, here the web application. Earlier rules let it answer requests and reach its job queue, both over the loopback interface (`lo`).
+- <Try on="rules" do="9">`{{ time_service_user }}`</Try> is a variable that Ansible fills in when it installs the file.
+- <Try on="rules" do="11-12">Package updates</Try> may go to any address on the web ports. A rule with a host name would keep the addresses it had when the rules were loaded, and those of a mirror change.
+- <Try on="rules" do="16-19">`LOGNDROP`</Try> is a chain defined by this file. It logs about five packets a minute for each protocol, with the user ID, and drops every packet.
+
+Rules are tried in order. The update rule lets any process send data to any web server, so the rule for `www-data` has to come before it. An intruder who controls only the web application can then open no direct connection to another machine, and an attempt is logged. One who becomes root can remove the rules, so a firewall outside the server has to enforce the same limits.
+
+In nftables the same policy is a chain with `type filter hook output priority filter; policy drop;`, and `meta skuid` matches the user. systemd filters per service: its manual [recommends](https://github.com/systemd/systemd/blob/v263/man/systemd.resource-control.xml) `IPAddressDeny=any` on `system.slice`, which holds all system services, and an `IPAddressAllow=` list for each service that needs the network.
+
+ATT&CK, MITRE's [[systems/security/red-and-blue/reference#ATT&CK tactics|catalog of attack techniques]], [recommends outbound filtering](https://attack.mitre.org/mitigations/M1037/) also against data exfiltration and against command and control, in which a compromised machine calls out for instructions. Data can still leave in the server's ordinary responses.
 
 ## Machines that control all others
 
-With all five restrictions, 25 machines lead to no other machine and five still lead to all 30. They control the others by design:
+Some machines control the rest by design: the servers that hold the accounts, those that distribute software or configuration, the administrators' own machines and any backup server that can sign in everywhere. In Microsoft's tier model they are tier 0, other servers are tier 1, and staff machines are tier 2.
 
-- **The two administrators' machines** are used to sign in to all the others.
-- **Directory** determines who controls each machine.
-- **Updates** distributes software that every machine installs.
-- <Try on="map" do="backup/all">**Backup**</Try> can sign in to every server, including Directory.
+When a CISA team [tested a large organization](https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-059a) in 2022, it moved between sites through the servers that manage the organization's machines. In the 2024 report, a root key found on a server running Ansible Tower, which configures other machines, opened six sensitive business systems.
 
-In Microsoft's tier model this group is tier 0. Other servers are tier 1, and staff machines are tier 2. When a CISA team [tested a large organization](https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-059a) in 2022, it moved between sites through the servers that manage the organization's machines.
-
-Tier 0 should be kept small. Backup could leave it if the servers sent their copies to it and it could sign in to none of them. The copies would also need encryption with a key that Backup doesn't hold and a check for alteration, because Directory may be [[systems/security/red-and-blue/backups-and-recovery|restored from them]].
+A backup server can leave tier 0 if the other servers send their copies to it and it can sign in to none of them. The copies then need encryption with a key that the backup server doesn't hold and a check for alteration, because the account servers may be [[systems/security/red-and-blue/backups-and-recovery|restored from them]].
 
 ## Detection
 
-With the restrictions in place, some connections and sign-ins are rare enough to alert on:
+**Windows** records event 4624 for every successful sign-in, on the machine that was signed in to. Its [fields](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624) include `LogonType`, `TargetUserName` and `TargetDomainName`. The source is in `IpAddress` or `WorkstationName`; which of them is filled in depends on the protocol, so a search reads both. For a local account, `TargetDomainName` is the name of the machine itself, which makes a network sign-in (type 3) with a local account easy to select.
 
-- **A laptop connects to another laptop.** Few jobs require this.
-- **An administrator's account is used on another person's machine, or at an unusual hour.** If an account is normally used only from its owner's workstation, then "any use of that account from another workstation is suspicious", [according to CERT-EU](https://cert.europa.eu/publications/security-guidance/CERT-EU_SWP_17-002_Lateral_Movements/pdf), the cybersecurity service of the EU institutions.
-- **A server attempts a connection that isn't on its list.** Either the list is incomplete or the server is being misused.
+Such a sign-in appears only in the target's own log, since the domain's servers take no part in it. The organization in the 2025 report didn't collect the logs of its workstations, and the advisory says that this lets movement between machines go undetected.
 
-A sign-in with a local password doesn't involve Directory and doesn't appear in its log, so the laptops' own logs have to be collected. The organization in the 2025 report didn't collect them, and the advisory says that this lets movement between machines go undetected. In the 2022 test, the CISA team moved between workstations with an administrator's account to provoke a response, and there was none.
+**sshd** logs the key's fingerprint with each accepted sign-in. For a certificate it [adds](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/auth.c#L236) the identifier given with `-I`, the serial number and the authority's fingerprint. A shared account such as `root` can thus be traced to a person, and a certificate that the authority has no record of issuing points to misuse of its key. In the 2024 report, defenders found the team on the Ansible server because the root key was used on several hosts at unusual times.
+
+**The Linux audit system** can record root's access to other users' files, such as their private keys. The audit package [ships this rule](https://github.com/linux-audit/audit-userspace/blob/v4.2.2/rules/32-power-abuse.rules):
+
+```text
+-a always,exit -F dir=/home -F uid=0 -F auid>=1000 -F auid!=unset -C auid!=obj_uid -F key=power-abuse
+```
+
+It records the system calls that root (`uid=0`) makes on files under `/home`. `auid` is the user ID of the original sign-in, which the kernel keeps when the user becomes root through `sudo` or `su`. The rule applies if that was an ordinary user, numbered from 1000, and `-C` requires that they don't own the file. Services have no sign-in, and their unset `auid` is stored as 4294967295, which would pass as an ordinary user, so `auid!=unset` excludes it. `key` labels the record for searching.
 
 After a confirmed alert, responders [[systems/security/red-and-blue/containment-and-eviction|revoke the credentials]] left on that machine. They then [[systems/security/red-and-blue/log-analysis|examine the logs]] of the machines that those credentials open.
-
-## Assessing a real network
-
-The graph of a real network is built from two lists: which accounts control which machines, and who signed in where during the last month. The first paths to remove are a password that more than one machine accepts, an administrator's sign-in on another person's machine, and an account used by a program that can sign in to every server.
-
-<details>
-<summary>Model assumptions and verification</summary>
-
-The company and its credentials are made up. In the model the intruder isn't detected and guesses no passwords, and the four administrator sessions from the last month are all still open. The administrators work on the servers in sessions that leave credentials, so both their accounts are on all eight. Machines fetch what Directory and Updates distribute, so no restriction blocks it.
-
-[`company.py`](lateral-movement-experiments/company.py) implements the same company as a program with made-up secrets, and [`run.py`](lateral-movement-experiments/run.py) runs it from all 30 machines under all 32 sets of restrictions. [The summary](lateral-movement-experiments/results.txt) has a line for each set, and one for the second sufficient pair when the administrators' machines don't refuse laptops. A test compares the figure with [all 960 results](lateral-movement-experiments/reach.json).
-
-The program lets an intruder carry a credential from one machine and use it from another, and the figure doesn't. The results are the same in this company.
-
-</details>
