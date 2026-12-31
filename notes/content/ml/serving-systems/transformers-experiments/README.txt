@@ -1,4 +1,4 @@
-# What a Llama-style model computes and what it costs: scripts
+# The Llama Architecture and Its Cost: scripts
 
 - `llama.py`: the program on the page. Needs NumPy.
   It reads configs like the one on the page. The published weights of Llama 3 are bfloat16 and have to be converted to float32 for it, text has to go through the model's tokenizer, a config with `rope_scaling` (Llama 3.1) needs a step that is missing here, and configs written by newer versions of transformers keep `rope_theta` inside `rope_parameters`.

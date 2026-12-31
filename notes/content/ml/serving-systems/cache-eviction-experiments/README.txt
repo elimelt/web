@@ -1,4 +1,4 @@
-# What to drop when the cache is full: scripts
+# KV Cache Eviction: scripts
 
 Replays of public request traces through a cache of fixed size, under different eviction rules. Counts only: no GPU and no timing.
 

@@ -1,5 +1,5 @@
 ---
-title: "Distributed Training, One Cut at a Time"
+title: Dividing Distributed Training among GPUs
 category: Machine Learning Systems
 tags:
   - distributed-training
