@@ -75,5 +75,5 @@ export function render(): string {
   return `<div class="uo-cols"><ol class="uo-steps" data-part="steps">${stepsHtml(FIRST, false)}</ol>
 <div class="uo-run" data-part="run">${runHtml(v)}</div></div>
 <p class="uo-status" data-part="status" aria-live="polite">${statusHtml(v)}</p>
-<p class="uo-key">Time runs down. A blue bar lasts as long as that copy or entry still points to the frame. The tinted rows come after the frame has a new owner. Every timing of the two cores is checked. For an unsafe order, the shortest one that fails is drawn; for a safe order, one in which core 1 uses its copy until it answers.</p>`;
+<p class="uo-key">Time runs from top to bottom. A blue bar lasts as long as that copy or entry still points to the frame. The tinted rows come after the frame has a new owner. Every timing of the two cores is checked. For an unsafe order, the shortest one that fails is drawn; for a safe order, one in which core 1 uses its copy until it answers.</p>`;
 }

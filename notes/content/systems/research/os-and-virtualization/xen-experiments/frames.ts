@@ -33,7 +33,7 @@ function take(f: Frame, use: Use, on: Checks) {
   f[use]++;
 }
 
-// May this word stand in a page table?
+// Checks one word of a page table.
 function admit(all: Frame[], w: Word, on: Checks) {
   if (!w) return;
   const f = all[w.frame];
@@ -41,7 +41,7 @@ function admit(all: Frame[], w: Word, on: Checks) {
   if (w.write) take(f, "writable", on);
 }
 
-// A frame becomes a page table: look at every word in it.
+// Makes a frame a page table and checks every word in it.
 export function register(
   all: Frame[], n: number, on: Checks,
 ) {
@@ -50,7 +50,7 @@ export function register(
   for (const w of all[n].words) admit(all, w, on);
 }
 
-// A page table gets one new entry: look at that one.
+// Changes one entry of a page table and checks only that one.
 export function update(
   all: Frame[], n: number, i: number, w: Word, on: Checks,
 ) {

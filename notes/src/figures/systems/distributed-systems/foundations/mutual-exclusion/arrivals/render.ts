@@ -33,7 +33,7 @@ export function endHtml(o: Outcome): string {
     return `${gave} <span class="ar-good">All three write</span>, with ${o.messages} messages.`.trim();
   }
   const rest = o.stuck.map((s) => s.name) as Name[];
-  const who = o.wrote.length ? `${list(rest)} are deadlocked.` : "Deadlock: nobody writes.";
+  const who = o.wrote.length ? `${list(rest)} are deadlocked.` : "Deadlock: no machine writes.";
   return `<span class="ar-bad">${who}</span> ${o.wrote.length ? "Each holds votes that the other needs" : "Each holds votes that another one needs"}.`;
 }
 

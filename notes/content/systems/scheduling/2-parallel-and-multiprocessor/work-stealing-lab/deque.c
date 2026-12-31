@@ -71,7 +71,7 @@ Task *steal(Deque *q) {
     return NULL;
   Task *x = load(&q->slot[t % SIZE], relaxed);
   if (!cas(&q->top, &t, t + 1))
-    return NULL;  // someone was faster
+    return NULL;  // another worker took it
   return x;
 }
 

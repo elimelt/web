@@ -1,6 +1,6 @@
 #!/bin/sh
 # sudo sh watch.sh NAME: every wake of a task called NAME,
-# the switch that let it in, and the stack at that switch.
+# the switch that gave it the CPU, and the stack at that switch.
 cd /sys/kernel/tracing || exit
 wake=events/sched/sched_waking
 switch=events/sched/sched_switch

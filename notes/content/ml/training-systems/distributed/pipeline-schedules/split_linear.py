@@ -1,6 +1,6 @@
 import torch
 
-# weight gradients nobody waits for
+# weight gradients to compute later
 later = []
 
 
@@ -14,7 +14,7 @@ class SplitLinear(torch.autograd.Function):
     def backward(ctx, g):
         x, w = ctx.saved_tensors
         later.append((w, x, g))
-        # what the stage before is waiting for
+        # input gradient, for the previous stage
         return g @ w.T, None
 
 

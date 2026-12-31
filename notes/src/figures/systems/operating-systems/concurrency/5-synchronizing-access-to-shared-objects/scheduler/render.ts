@@ -46,7 +46,7 @@ export function nowText(v: Version, s: State, w: Thread): string {
   if (t.state === "asleep") return `asleep until <code>${line.bell}</code>`;
   if (line.op === "enter") return w === "P" ? `calls <code>put(${t.items[0]})</code>` : "calls <code>take()</code>";
   if (line.op === "sleep") return "about to sleep";
-  return "awake, wants the lock";
+  return "awake, needs the lock";
 }
 
 export function itemsHtml(w: Thread, s: State, last?: Move): string {

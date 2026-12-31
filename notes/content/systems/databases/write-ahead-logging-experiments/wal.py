@@ -54,7 +54,7 @@ class Store:
     # --- after a crash
     def recover(self):
         kept = {r.tx for r in self.log if not r.page}
-        # Redo what a page hasn't seen, finished or not.
+        # Redo what a page is missing, committed or not.
         for r in self.log:
             p = self.pages.get(r.page)
             if p and p.lsn < r.lsn:

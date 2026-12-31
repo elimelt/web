@@ -12,7 +12,7 @@ authors:
   - claude-opus-5-5
 ---
 
-These notes cover three papers on which functions belong inside a network and which in the programs at its ends. The first gives the general argument.
+The three papers here concern which functions belong inside a network and which in the programs at its ends. The first gives the general argument.
 
 1. [End-to-End Arguments in System Design](/systems/research/networking/end-to-end-arguments-in-sys-design) (Saltzer, Reed and Clark, 1984): checks inside the network save work, but only the two ends can verify a transfer. A figure shows which checks detect damage at each point between two disks.
 2. [Design Philosophy of DARPA Internet Protocols](/systems/research/networking/internet-design-philosophy) (Clark, 1988): the seven goals of the Internet in order of importance, and the decisions that a different order changes. Survival comes first, so the network must not hold the only copy of a connection's state.

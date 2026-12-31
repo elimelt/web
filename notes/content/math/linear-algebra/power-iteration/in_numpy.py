@@ -12,7 +12,7 @@ c = np.linalg.solve(P, [1.0, 0.0])
 print((P @ (lam**10 * c)).real)
 # [524800. 523776.]
 
-# One direction is missing. No warning.
+# Too few eigenvectors, but no warning.
 J = np.array([[1.0, 1.0], [0.0, 1.0]])
 lam, P = np.linalg.eig(J)
 print(f"{np.linalg.cond(P):.0e}")

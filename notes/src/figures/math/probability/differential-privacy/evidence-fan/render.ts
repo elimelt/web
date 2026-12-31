@@ -92,7 +92,7 @@ export function render(): string {
 <label><span>answers</span><input type="range" name="k" min="1" max="${LAST}" step="1" value="${START.k}" disabled><output name="kText">${START.k}</output></label></div>
 <p class="ef-title">The observer's probability that the employee earns over 100,000, starting from 50%. The scale is the logarithm of the odds.</p>
 <div class="ef-body"><div class="ef-names" aria-hidden="true">${names}</div>
-<div class="ef-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Range of beliefs against the number of answers, over the chances of the noise: a band for an employee who earns over 100,000, a mirrored band for one who doesn't, and two limits outside them">${grid}
+<div class="ef-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Range of beliefs against the number of answers, over the random noise: a band for an employee who earns over 100,000, a mirrored band for one who doesn't, and two limits outside them">${grid}
 <path class="ef-no" data-part="no" d="${v.no}"/><path class="ef-yes" data-part="yes" d="${v.yes}"/>
 <path class="ef-no-mid" data-part="noMiddle" d="${v.noMiddle}"/><path class="ef-yes-mid" data-part="yesMiddle" d="${v.yesMiddle}"/>
 <path class="ef-sum" data-part="sum" d="${v.sum}"/><path class="ef-million" data-part="million" d="${v.million}"/></svg><i class="ef-at" data-part="at" style="left:${v.at}%"></i></div></div>

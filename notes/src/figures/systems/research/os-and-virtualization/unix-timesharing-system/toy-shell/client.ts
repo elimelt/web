@@ -4,7 +4,7 @@
 
 import { define, part } from "#lib/figure.ts";
 import { build, can, play } from "./model.ts";
-import { calls, gutter, note, paint, screen, START, tape, tries } from "./render.ts";
+import { calls, during, gutter, note, paint, screen, START, tape, tries } from "./render.ts";
 import { VERSIONS } from "./versions.ts";
 
 const MOST_LINES = 25;
@@ -38,7 +38,7 @@ define("toy-shell", (root) => {
     }
     const s = play(b.prog, lines);
     part(root, "gutter").innerHTML = gutter(code.value, s);
-    part(root, "last").textContent = s.last || "an empty line";
+    part(root, "last").innerHTML = during(s);
     const { text, prompt } = screen(s);
     view.textContent = text;
     view.scrollTop = view.scrollHeight;

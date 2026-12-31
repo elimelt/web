@@ -11,7 +11,7 @@ function lane(clip: number, length: number, held: number | null): string {
   const n = sound(s);
   const k = kept(s);
   const refill = length > k ? `<i class="pb-refill" style="left:${pct(k)};width:${pct(length - k)}"></i>` : "";
-  const label = `${say(s)} clip, ${k === WINDOW ? "too long to cut" : `cut to ${k} positions`}${length > k ? `, with more padding kept, up to ${length}` : ""}`;
+  const label = `${say(s)} recording, ${k === WINDOW ? "too long to cut" : `cut to ${k} positions`}${length > k ? `, with more padding kept, up to ${length}` : ""}`;
   return `<button type="button" class="pb-clip" data-clip="${clip}" aria-pressed="${clip === held}" aria-label="${label}" disabled><b>${say(s)}</b><span class="pb-lane"><i class="pb-sound" style="width:${pct(n)}"></i><i class="pb-margin" style="left:${pct(n)};width:${pct(k - n)}"></i>${refill}</span></button>`;
 }
 

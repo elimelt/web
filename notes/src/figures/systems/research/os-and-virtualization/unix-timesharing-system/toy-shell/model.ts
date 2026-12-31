@@ -8,7 +8,8 @@ import { FILES } from "./versions.ts";
 
 export interface Session {
   screen: string;
-  last: string;
+  /** The last line typed, or null before the first. */
+  last: string | null;
   report: Report;
   halted: string;
   /** The shell itself has ended, by a return or a fault. */
@@ -26,7 +27,7 @@ export function play(prog: Program, lines: string[]): Session {
   for (const l of lines) report = u.type(l);
   const child = new Set<number>();
   for (const p of u.procs) if (p !== u.shell) for (const l of p.lines) child.add(l);
-  return { screen: u.screen, last: lines.at(-1) ?? "", report, halted: u.halted, dead: u.shell.state !== "run", tape: u.tape, procs: u.procs.filter((p) => p.calls.length), shell: u.shell.lines, child };
+  return { screen: u.screen, last: lines.at(-1) ?? null, report, halted: u.halted, dead: u.shell.state !== "run", tape: u.tape, procs: u.procs.filter((p) => p.calls.length), shell: u.shell.lines, child };
 }
 
 export interface Feature { line: string; ok: (u: Unix, r: Report, out: string) => boolean }

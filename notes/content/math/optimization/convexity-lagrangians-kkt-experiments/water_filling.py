@@ -16,7 +16,7 @@ def ceiling(price, budget=1.0):
 def proved(x, price, budget, short):
     if price <= 0 or x.min() < 0:
         return False
-    # Rounding may overshoot the budget by a hair.
+    # Rounding may overshoot the budget slightly.
     if x.sum() > budget * (1 + 1e-12):
         return False
     return ceiling(price, budget) - carried(x) < short

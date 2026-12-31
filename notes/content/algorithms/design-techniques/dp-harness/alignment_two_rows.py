@@ -20,8 +20,8 @@ def hirschberg(x, y):
     if m == 0 or n == 0:
         return x + "-" * n, "-" * m + y
     if m == 1:
-        # x meets its own letter in y,
-        # or else the first
+        # x stands above an equal letter,
+        # or else above the first
         k = max(y.find(x), 0)
         after = "-" * (n - k - 1)
         return "-" * k + x + after, y

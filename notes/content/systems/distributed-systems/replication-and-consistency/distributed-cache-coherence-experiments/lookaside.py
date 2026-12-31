@@ -1,8 +1,8 @@
-"""A cache that knows who is filling a key."""
+"""A cache that records who is filling a key."""
 from secrets import randbits
 from time import monotonic
 
-WAIT = "someone is on it, ask again"
+WAIT = "token is taken, ask again"
 NOBODY = None, 0
 
 

@@ -15,7 +15,7 @@ def match(companies, students):
             holds[s] = c
         elif place[s][c] < place[s][holds[s]]:
             waiting.append(holds[s])
-            holds[s] = c  # traded up
+            holds[s] = c  # a better offer
         else:
             waiting.append(c)
     return holds

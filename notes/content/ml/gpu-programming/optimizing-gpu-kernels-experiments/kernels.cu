@@ -36,7 +36,7 @@ extern "C" __global__ void transpose_tiled(const float *in, float *out, int rows
 
 static __device__ void loop1(int *sdata,
     unsigned tid, unsigned n) {
-    // Kernel 1: a thread works if its number divides by 2s.
+    // Kernel 1: a thread works if 2s divides its number.
     for (unsigned s = 1; s < n; s *= 2) {
         if (tid % (2 * s) == 0)
             sdata[tid] += sdata[tid + s];

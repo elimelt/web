@@ -5,11 +5,11 @@ from secrets import randbelow
 
 
 def coin(p):
-    # True with chance p, a fraction. No rounding.
+    # True with probability p, a fraction. No rounding.
     return randbelow(p.denominator) < p.numerator
 
 def coin_exp(g):
-    # True with chance e**-g, g a fraction, 0 or more.
+    # True with probability e**-g, for a fraction g >= 0.
     if g > 1:
         return coin_exp(Fraction(1)) and coin_exp(g - 1)
     i = 1

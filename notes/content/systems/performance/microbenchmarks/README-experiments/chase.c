@@ -36,7 +36,7 @@ static void link_up(size_t *next, size_t n) {
   }
 }
 
-/* The next address is the answer. */
+/* Each load returns the next address. */
 static size_t chase(const size_t *next, size_t n) {
   size_t i = 0;
   for (size_t k = 0; k < n; k++)
@@ -44,7 +44,7 @@ static size_t chase(const size_t *next, size_t n) {
   return i;
 }
 
-/* The same addresses in the same order, off a list. */
+/* The same addresses in the same order, from a list. */
 static size_t visit(const size_t *next, size_t n,
                     const size_t *order) {
   size_t sum = 0;

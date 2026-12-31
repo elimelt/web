@@ -17,12 +17,12 @@ def minutes_left(t: Running) -> float:
 
 def should_copy(t: Running, usual_speed: float, idle: bool):
     """usual_speed: GB a minute, the median of the tasks so far.
-    idle: nobody else is waiting for the machine."""
+    idle: no other task is waiting for the machine."""
     if t.gb_done == 0:
-        return False  # no speed to go by yet
+        return False  # no speed measured yet
     left = minutes_left(t)
     fresh = t.gb / usual_speed
     if idle:
         return fresh < left
-    # Two machines for `fresh`, or one machine for `left`?
+    # machine time with a copy < without one
     return 2 * fresh < left

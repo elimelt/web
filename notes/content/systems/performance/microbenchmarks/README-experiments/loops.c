@@ -1,9 +1,9 @@
-/* The three loops of the quiz. Correctness is tested in check.c. */
+/* The three loops of the note. Correctness is tested in check.c. */
 #include <stddef.h>
 
 struct node { long key; struct node *left, *right; };
 
-/* 1. A tree: how many steps down to an empty branch? */
+/* 1. A tree: the number of steps to an empty branch. */
 size_t depth(const struct node *t, long key) {
   size_t d = 0;
   for (; t; d++)

@@ -1,5 +1,5 @@
 def covers(a, b):
-    """Has clock a seen every write that b has?"""
+    """Whether clock a counts every write that b counts."""
     return all(a.get(node, 0) >= n for node, n in b.items())
 
 

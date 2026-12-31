@@ -79,7 +79,7 @@ NO_SSE static void interrupt(int sig, siginfo_t *info, void *u) {
     else copy8(queue, packet);
     if (polite) LOAD(mine);
   }
-  // and nobody puts it back
+  // and the return does not undo it
   if (unsaved) STORE(saved);
   fired++;
   at = cpu->gregs[REG_RIP];

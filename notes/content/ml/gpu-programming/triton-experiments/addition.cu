@@ -41,9 +41,9 @@ int main() {
     dim3 grid((n + BLOCK_SIZE - 1) / BLOCK_SIZE);
     dim3 block(BLOCK_SIZE);
     addition<<<grid, block>>>(d_a, d_b, d_c, n);
-    // The launch itself can fail: a bad grid, say.
+    // Reports a failed launch, such as a bad grid.
     check(cudaGetLastError());
-    // Errors while running, a bad address say, come here.
+    // Reports errors while running, such as a bad address.
     check(cudaDeviceSynchronize());
 
     check(cudaMemcpy(c, d_c, size, cudaMemcpyDeviceToHost));

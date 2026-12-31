@@ -5,7 +5,7 @@
 const share = (part, whole) =>
   Math.floor((100 * part) / whole);
 
-// LeastAllocated: how much would be left?
+// LeastAllocated: the share that would be left
 export function room(node, pod) {
   const usedCpu = node.usedCpu + pod.cpu;
   const usedMem = node.usedMem + pod.mem;
@@ -20,7 +20,7 @@ function evenness(node, cpu, mem) {
   return Math.floor(100 * (1 - gap / 2));
 }
 
-// BalancedAllocation: more even with the pod, or less?
+// BalancedAllocation: higher if the pod evens out use
 export function balance(node, pod) {
   const usedCpu = node.usedCpu + pod.cpu;
   const usedMem = node.usedMem + pod.mem;

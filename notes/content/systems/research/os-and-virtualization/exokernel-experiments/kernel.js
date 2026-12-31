@@ -22,6 +22,6 @@ export function allocate(owns, m, change, block, free) {
   return next;
 }
 
-// Later: may the program read this block?
+// Checks a later request to read a block.
 export const mayRead = (owns, m, block) =>
   owns(m).includes(block);

@@ -38,7 +38,7 @@ def shortest_at_least(A, K):
         while low and p - P[low[0]] >= K:
             l = low.popleft()
             best = min(best, r - l)
-        # beaten: r is later, P no higher
+        # dominated: P is no higher at r
         while low and P[low[-1]] >= p:
             low.pop()
         low.append(r)
