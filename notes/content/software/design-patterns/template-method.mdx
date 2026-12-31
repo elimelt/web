@@ -1,0 +1,191 @@
+---
+title: Template Method
+category: Software Engineering
+tags:
+  - system-design
+  - concurrency
+  - java
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Writing an algorithm once and leaving some of its steps to the code that uses it. Examples: Java's AbstractQueuedSynchronizer, Go's container/heap, Linux iomap and PostgreSQL's sort_template.h, compared by how the steps are supplied and what they may rely on."
+sources:
+  - title: "OpenJDK 26: AbstractQueuedSynchronizer"
+    url: https://github.com/openjdk/jdk/blob/jdk-26-ga/src/java.base/share/classes/java/util/concurrent/locks/AbstractQueuedSynchronizer.java
+    type: source code
+  - title: "Go 1.27.5: container/heap"
+    url: https://github.com/golang/go/blob/go1.27.5/src/container/heap/heap.go
+    type: source code
+  - title: "Linux v7.4: iomap design (Documentation/filesystems/iomap/design.rst)"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/iomap/design.rst
+    type: documentation
+  - title: "Linux v7.4: iomap_iter_next (include/linux/iomap.h)"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/iomap.h#L331-L390
+    type: source code
+  - title: "PostgreSQL 18.7: sort_template.h"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/include/lib/sort_template.h
+    type: source code
+---
+
+A lock, a semaphore and a latch all queue the threads that can't proceed and wake them later. They differ in the test that decides whether a thread may proceed. A template method contains the common algorithm once, and calls the steps that differ through names that each user of the algorithm defines.
+
+The template fixes the order of the steps and everything that happens between them. Control is inverted compared with an ordinary library. The user's code starts the template, and the template then calls back into the user's code. (Where users exchange a whole algorithm and not some of its steps, the pattern is called [[software/design-patterns/operations-table|Strategy]].)
+
+## Structure
+
+Java's `ReentrantLock`, `Semaphore` and `CountDownLatch` are built on `AbstractQueuedSynchronizer` (AQS). It holds one integer of state and a queue of waiting threads. These two methods of it are templates:
+
+<Excerpt file="template-method-code/aqs.java" name="OpenJDK 26">
+
+- `tryAcquireShared` and `tryReleaseShared` are the steps. A negative result of the first means that the thread has to wait. "Shared" means that several threads can hold the object at once.
+- `Thread.interrupted()` returns whether another thread asked this one to stop, and clears that mark.
+- The longer `acquire` queues the thread, puts it to sleep, and calls `tryAcquireShared` again after each wakeup until it succeeds. Its arguments say here that the thread isn't queued yet, that the mode is shared, that an interrupt ends the wait, and that there is no time limit.
+- `signalNext(head)` wakes the first waiting thread. In shared mode, each queued thread that succeeds wakes the next one, if that also waits in shared mode.
+- `arg` is passed on to the step, and AQS doesn't interpret it.
+
+</Excerpt>
+
+`CountDownLatch` lets threads wait until a counter reaches zero. Its subclass supplies the two steps, and contains nothing about queues:
+
+<Excerpt file="template-method-code/countdownlatch.java" name="OpenJDK 26">
+
+- `setState`, `getState` and `compareAndSetState` access the integer in AQS. The last one changes it atomically, and only if it still has the expected value.
+- `sync` is the latch's instance of this class.
+
+</Excerpt>
+
+In the original definition of the pattern, the steps are methods of a subclass. The same structure exists without inheritance:
+
+| Example | A step is | It is chosen | A step that isn't supplied |
+| --- | --- | --- | --- |
+| [AQS](#structure) (Java) | a method of a subclass | when the object is created | throws an exception if called |
+| [Heap](#methods-of-the-data-gos-containerheap) (Go) | a method of the data | at each call | breaks the build |
+| [iomap](#a-pair-of-steps-around-the-work-linux-iomap) (Linux) | a function named in a macro | when the file system is compiled | is skipped, if it is `end` |
+| [Sort](#steps-expanded-by-the-preprocessor-a-postgresql-sort) (PostgreSQL) | an expression in a macro | when the caller is compiled | breaks the build |
+
+## Methods of the data: Go's `container/heap`
+
+Go has no inheritance. Its binary heap takes any value that has five methods, and doesn't depend on how the elements are stored:
+
+<Excerpt file="template-method-code/heap.go" name="Go 1.27.5">
+
+- `sort.Interface` contains `Len`, `Less` and `Swap`, which take positions and not elements.
+- `up` moves an element towards the root while it is smaller than its parent. `down` is the opposite.
+- `any` is a value of any type.
+
+</Excerpt>
+
+Go's type checker uses a heap to find the order in which to initialize package variables. After the constants, the object with the fewest uninitialized dependencies comes first:
+
+<Excerpt file="template-method-code/initorder.go" name="Go 1.27.5">
+
+- `ndeps` is the number of dependencies that aren't initialized yet.
+- `x.obj.(*Const)` tests whether the object is a constant.
+- `order()` is the position in which the object was declared.
+
+</Excerpt>
+
+`Swap` does more than the heap requires. It also records each node's new position, because the type checker lowers `ndeps` later and then has to [pass the changed position to `heap.Fix`](https://github.com/golang/go/blob/go1.27.5/src/go/types/initorder.go#L98-L101). The template doesn't need to provide for this.
+
+`Push` exists only because the interface requires it. The type checker builds the heap once and never adds to it.
+
+## A pair of steps around the work: Linux iomap
+
+A file's bytes lie on disk in [[systems/operating-systems/storage-and-file-systems/13-files-and-directories|runs of consecutive blocks]], and only the file system can say where. The work done on each run, such as reading, writing or listing it, is the same for many file systems. iomap contains that work, and more than a dozen file systems supply one or two steps. `begin` finds or allocates the run at a position. The optional `end` finishes with it.
+
+<Excerpt file="template-method-code/iomap-next.h" name="Linux 7.4">
+
+- `iter` holds the file (`inode`), the current position and the remaining length.
+- `iomap` describes one run of blocks. Its length is 0 before the first call of `begin`, so there is nothing to finish then.
+- `srcmap` is a second run, for writes that first copy shared data.
+- `iomap_iter_continue` decides whether part of the range is left, and clears `iomap` and `srcmap` if so.
+- Negative return values are error codes.
+- `__always_inline` makes the compiler copy the function into each caller.
+
+</Excerpt>
+
+A file system uses the macro to create a function, or several for different operations. In ext2 it is `ext2_iomap_next`:
+
+<Excerpt file="template-method-code/ext2-iomap.c" name="Linux 7.4">
+
+- `ext2_get_blocks` finds up to `max_blocks` consecutive blocks, and allocates missing ones if `create` is set. It returns how many there are, stores the number of the first in `bno`, and sets `new` if it allocated blocks. `boundary` isn't used here.
+- `IOMAP_MAPPED` means that the run has blocks on disk and isn't a hole, and `IOMAP_WRITE` that the operation is a write.
+- `written` is how much of the run was used. After a short write, `ext2_write_failed` frees blocks that were allocated beyond the end of the file.
+
+</Excerpt>
+
+An operation is a loop that calls this function through a pointer. The one below lists a file's runs of blocks, called extents, for the `FIEMAP` request of the `ioctl` system call:
+
+<Excerpt file="template-method-code/fiemap.c" name="Linux 7.4">
+
+- `fi` is the request, with the buffer for the answer.
+- `iomap_iter` calls `next` and checks the mapping that it returns.
+- `iomap_fiemap_iter` reports the previous run, keeps the current one in `prev`, and advances the position. The last run can then be marked as the last.
+
+</Excerpt>
+
+The loop has a rule that the code doesn't enforce. `end` runs during the next call of `iomap_iter`, so the body must not leave the loop with `break`. It stores an error in `iter.status` instead.
+
+In Linux 6.18 the file system passed [a structure with two function pointers](https://github.com/torvalds/linux/blob/v6.18/include/linux/iomap.h#L200-L218). In 7.4 the part of the template that calls the steps, `iomap_iter_next`, is compiled into each file system, where `begin` and `end` are constants. The compiler can call them directly, and only `next` is an indirect call.
+
+## Steps expanded by the preprocessor: a PostgreSQL sort
+
+Before a checkpoint writes [[systems/databases/write-ahead-logging-and-recovery|modified pages]] to disk, PostgreSQL sorts them by their place on disk. The step is a comparison of a few integers. The sort is a header file whose parameters are macros, so the compiler can inline the step, and no function pointer is called for each pair:
+
+<Excerpt file="template-method-code/checkpoint-sort.c" name="PostgreSQL 18.7">
+
+- `CkptSortItem` identifies a page by tablespace (a directory for tables), relation (a table or index), fork (a part of the relation, such as its data or its map of free space) and block number.
+- `ST_SCOPE` and `ST_DEFINE` ask for a `static` function with its body.
+- `CkptBufferIds` is the array to sort.
+
+</Excerpt>
+
+Including the header defines the function `sort_checkpoint_bufferids`. The step appears in it as `DO_COMPARE`:
+
+<Excerpt file="template-method-code/sort-template.h" name="PostgreSQL 18.7">
+
+- The three `ST_SORT_PROTO_` macros add optional parameters, and are empty here.
+- `DO_CHECK_FOR_INTERRUPTS` is another optional step, which lets a long sort be cancelled. It is empty unless the caller asks for it.
+- `a` is the array, and `pm` and `pl` point into it. `ST_POINTER_STEP`, the distance between elements, is 1 here.
+- Fewer than 7 elements are sorted by insertion. Larger arrays are partitioned as in quicksort.
+
+</Excerpt>
+
+Each inclusion produces another copy of the machine code. PostgreSQL's general `pg_qsort` [comes from the same header](https://github.com/postgres/postgres/blob/REL_18_7/src/port/qsort.c#L7-L13), with a setting that makes the comparison a function pointer again.
+
+## What a step may rely on
+
+The template calls the steps in a situation that the steps' author has to know: which locks are held, on which thread, and how often.
+
+- **Repetition.** AQS may call `tryAcquireShared` many times before it succeeds, so a failed attempt has to leave the state as it was.
+- **Concurrency.** Several threads run the same step at once, because AQS holds no lock while it calls them. The steps [must be thread-safe, and should be short and not block](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/java.base/share/classes/java/util/concurrent/locks/AbstractQueuedSynchronizer.java#L124-L129).
+- **Order.** A newly arriving thread calls the step before it queues, and can overtake waiting threads. A fair semaphore's step [first asks whether anyone is waiting](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/java.base/share/classes/java/util/concurrent/Semaphore.java#L249-L259).
+- **Locks between steps.** A file system [may not hold a lock from `begin` to `end`](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/iomap/operations.rst#L99-L102) during operations on cached pages, because the work between them can take other locks or wait for memory.
+- **Failure.** If `begin` fails, iomap doesn't call `end`.
+
+## Optional steps
+
+A step with an empty default is called a hook. Java's `ThreadPoolExecutor` has one before and one after each task:
+
+<Excerpt file="template-method-code/worker.java" name="OpenJDK 26">
+
+- `Runnable` is a task, and `Worker` belongs to one thread of the pool.
+- `getTask` waits for the next task, and returns `null` when the thread should end.
+- `completedAbruptly` is true unless the loop ended normally.
+- `w.lock()` marks the thread as busy, so that the pool doesn't interrupt it as idle.
+- `processWorkerExit` starts a new thread if this one ended because of an exception, or if too few are left, unless the pool is stopping.
+
+</Excerpt>
+
+If `beforeExecute` throws an exception, the task never runs and the thread ends. If `afterExecute` throws after a successful task, the `catch` block calls it a second time.
+
+An empty default suits a step that is an addition. For a step that the algorithm depends on, it would hide a mistake. The five steps of AQS throw `UnsupportedOperationException` by default. If they were `abstract`, a latch would have to define the three that only exclusive locks use.
+
+## Limits
+
+- **Inheritance exposes the template.** If `CountDownLatch` itself extended AQS, every public method of AQS, such as `releaseShared` and `getQueuedThreads`, would be part of its interface. It has a private field of a private subclass instead, as [the documentation of AQS recommends](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/java.base/share/classes/java/util/concurrent/locks/AbstractQueuedSynchronizer.java#L61-L68). Steps passed as an interface or as functions avoid the problem.
+- **Steps can be called directly.** In Go, `h.Push(x)` appends an element without restoring the heap's order, and `heap.Push(h, x)` is correct. The compiler accepts both. Java can declare the steps `protected` and the templates `final`, as AQS does.
+- **The order is fixed.** A user that needs another step between two existing ones has to change the template, and with it every other user. iomap leaves a way out, which no file system uses in 7.4: `next` can be written by hand.
+- **One step needs no class.** Where only a comparison varies, a function parameter is enough.

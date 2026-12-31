@@ -1,0 +1,186 @@
+---
+title: Registry
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+  - postgresql
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Finding an implementation by name among those that registered themselves. Examples: Go's database drivers and image formats, Linux file systems and boot parameters, and PostgreSQL's access methods."
+sources:
+  - title: "Go 1.27.5: database/sql (src/database/sql/sql.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/database/sql/sql.go
+    type: source code
+  - title: "Go 1.27.5: image formats (src/image/format.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/image/format.go
+    type: source code
+  - title: "Linux v7.4: file system types (fs/filesystems.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/filesystems.c
+    type: source code
+  - title: "PostgreSQL 18.7: index access methods (src/backend/access/index/amapi.c)"
+    url: https://github.com/postgres/postgres/blob/REL_18_7/src/backend/access/index/amapi.c
+    type: source code
+  - title: "Linux v7.4: boot parameters (include/linux/init.h)"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/init.h#L318-L355
+    type: source code
+---
+
+`mount -t ext4` gives the kernel the name of a file system, and the kernel has to find the code for it. The code that handles `mount` can't list every file system, because many are modules that are built separately and loaded later. Instead each file system adds itself to a list under its name, and `mount` looks the name up.
+
+Such a list is a **registry**. The code that uses it depends on the type of the entries, and the entries depend on the registry, so an implementation can be added without changing the code that finds it. An [[software/design-patterns/observer|observer]] registers in the same way, but there an event is announced to all of them. A lookup in a registry selects an entry by its key.
+
+## Structure
+
+The smallest form is a map with a lock. Go's `database/sql` package contains no database drivers. A driver registers itself, and a program opens a database by the driver's name:
+
+<Excerpt file="registry-code/go-sql.go" name="Go 1.27.5">
+
+- `driver.Driver` is the interface that a driver implements, and `driver` in `Register` is a parameter of that type.
+- `driversMu` is a lock that many readers or one writer can hold.
+- The data source name is a string that the driver interprets, such as an address with a user and a database. `dsnConnector` keeps it together with the driver.
+
+</Excerpt>
+
+Registries differ in what the key is, how the entries get in, and whether they can leave.
+
+| Example | Looked up by | An entry is added by | A second entry for a key | Removal |
+| --- | --- | --- | --- | --- |
+| [Go database drivers](#structure) | name | a call, usually when the package is initialized | panics | none |
+| [Go image formats](#matching-by-content-go-image-formats) | first bytes of the data | a call, usually when the package is initialized | is never reached | none |
+| [Linux file systems](#loading-an-entry-when-it-is-missing-linux-file-systems) | name | a call at boot or when a module is loaded | is an error | when the module is unloaded |
+| [PostgreSQL access methods](#entries-stored-as-data-postgresql-access-methods) | name or number | an SQL command | is an error | an SQL command |
+| [Linux boot parameters](#entries-collected-by-the-linker-linux-boot-parameters) | name | the linker | is called too, for `early_param` | all together, after boot |
+
+## Matching by content: Go image formats
+
+`image.Decode` receives a stream of bytes and returns an image. No name says which decoder to use, so each entry has a pattern for the first bytes, called the magic string. The lookup tries the entries in order:
+
+<Excerpt file="registry-code/go-image.go" name="Go 1.27.5">
+
+- `atomicFormats` holds the current slice of formats. Readers load it without a lock, and the lock keeps two registrations apart.
+- `Peek` returns the next bytes without consuming them.
+- `match` compares the bytes with the pattern, in which `?` stands for any byte.
+
+</Excerpt>
+
+A format registers in its package's `init` function, which Go runs before `main`:
+
+<Excerpt file="registry-code/go-png.go" name="Go 1.27.5">
+
+- `pngHeader` is `"\x89PNG\r\n\x1a\n"`, the 8 bytes with which every PNG file starts.
+
+</Excerpt>
+
+A program that decodes PNG files therefore needs [`import _ "image/png"`](https://github.com/golang/go/blob/go1.27.5/src/image/image.go#L11-L20) and no other mention of the package. The underscore means that the package is imported only for the effects of its initialization. If the import is missing, the program still compiles, and `Decode` returns the error "unknown format". The error in `database/sql` names the probable cause: "forgotten import?"
+
+## Loading an entry when it is missing: Linux file systems
+
+A file system describes itself in a `struct file_system_type`, which contains its own link in the kernel's list:
+
+<Excerpt file="registry-code/ext4.c" name="Linux 7.4">
+
+- `.owner` is the module that contains the code, and `.parameters` describes the mount options.
+- `.init_fs_context` prepares a mount, and `.kill_sb` shuts a mounted file system down.
+- `FS_REQUIRES_DEV` says that the file system is stored on a block device. The other flags name further properties.
+- `MODULE_ALIAS_FS("ext4")` stores the second name `fs-ext4` in the module file.
+
+</Excerpt>
+
+The lookup uses that second name. If the list has no `ext4`, the kernel asks a program in user space, `modprobe`, to load the module with the name `fs-ext4`. The module registers its file systems while it is initialized, and the lookup is repeated:
+
+<Excerpt file="registry-code/lookup.c" name="Linux 7.4">
+
+- `guard(rcu)()` holds a read lock until the function returns. Under this lock (read-copy-update, RCU), an entry that is being removed can still be read.
+- `try_module_get` counts a new user of the module. It fails if the module is being unloaded.
+- `%.*s` prints the first `len` characters of `name`.
+- A subtype is the part after the dot, as in `fuse.sshfs`.
+
+</Excerpt>
+
+The key is thus a name with a meaning outside the kernel, and it comes from the program that calls `mount`. The fixed prefix limits what that program can have loaded to modules with an `fs-` name.
+
+## Entries stored as data: PostgreSQL access methods
+
+An access method implements a type of index, such as `btree`, or a way to store tables. PostgreSQL's registry of them is a system table, `pg_am`, with a row for each. The rows of the built-in methods are there from the start. The `bloom` extension adds its own with SQL:
+
+<Excerpt file="registry-code/bloom.sql" name="PostgreSQL 18.7" lang="sql">
+
+- `MODULE_PATHNAME` is replaced by the path of the extension's shared library.
+- `blhandler` is a C function in that library. `internal` is a type that SQL can't produce, so a query can't call the function.
+
+</Excerpt>
+
+A row can't contain a pointer to code, since rows outlive the process. It contains the number of the function `blhandler`. To use the entry, PostgreSQL calls that function, which returns a [[software/design-patterns/operations-table|table of function pointers]]:
+
+<Excerpt file="registry-code/pg-amapi.c" name="PostgreSQL 18.7">
+
+- An `Oid` is the number of an object in the database, here of the access method and of its handler function.
+- `SearchSysCache1` finds a row of a system table through a cache in memory, and `ReleaseSysCache` ends the use of that row.
+- `HeapTuple` is a row, and `Form_pg_am` the same row as a C struct.
+- `OidFunctionCall0` calls the function with the given number and no arguments. If its library isn't loaded yet, that happens here.
+- An `IndexAmRoutine` is the table with the functions for building, scanning and cleaning an index.
+
+</Excerpt>
+
+Because the registry is a table, it has a table's properties. A registration is part of a transaction, applies to one database and still exists after a restart. The two ways to list the entries are also the ordinary ones, a query and the client's `\dA` command. In return the library has to be installed whenever the row is used, and nothing in the table ensures that.
+
+## Entries collected by the linker: Linux boot parameters
+
+The boot parameter `quiet` has to be handled before most of the kernel is set up, so its handler can't wait for a call that registers it. The macro `early_param` instead places an entry in a section of the object file:
+
+<Excerpt file="registry-code/setup-param.h" name="Linux 7.4">
+
+- `##` joins two names, so each function gets variables with names of their own.
+- `__section(".init.setup")` puts the struct into the section `.init.setup`, and `__used` keeps the compiler from removing it as unused.
+- `__initconst` marks data that is needed only during boot.
+- `__aligned` keeps the entries as close together as the elements of an array.
+- `early` is 1 for a parameter that is handled before the others.
+
+</Excerpt>
+
+The linker places the sections of all object files one after another, and [its script](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/vmlinux.lds.h#L973-L975) defines `__setup_start` and `__setup_end` at the two ends. The result is an array that no source file contains:
+
+<Excerpt file="registry-code/early-param.c" name="Linux 7.4">
+
+- `__init` marks a function whose memory is freed after boot. The array is freed too.
+- `console_loglevel` decides which messages appear on the console.
+- `parameq` compares two names and treats `-` and `_` as equal.
+
+</Excerpt>
+
+No code runs to register an entry, and there is no lock and no failure. The set of entries is fixed when the kernel is linked, so a loadable module can't add one. Most parameters use another macro, `module_param`, which also works in modules.
+
+## Duplicate keys
+
+What should happen when two entries have the same key depends on who can correct it:
+
+- **Stop.** Two drivers with one name are a mistake in the program, and `sql.Register` panics when the program starts.
+- **Return an error.** `register_filesystem` returns `-EBUSY`, and a second module that passes the error on fails to load. The kernel keeps running with the first.
+- **Keep both.** `sniff` returns the first match, so the order of registration decides. Go initializes packages [sorted by import path](https://go.dev/ref/spec#Program_initialization), after the packages that they import. The order is defined, but it doesn't follow from the order of the `import` lines.
+- **Call both.** `do_early_param` doesn't stop at a match. On x86 the parameter `pci` has a handler in [the ACPI code](https://github.com/torvalds/linux/blob/v7.4/arch/x86/kernel/acpi/boot.c#L1737), which reacts only to the value `noacpi`, and one in [the PCI code](https://github.com/torvalds/linux/blob/v7.4/drivers/pci/pci.c#L6928), which reads a list of options.
+
+## Registration and removal
+
+An entry can be used as soon as it is in the registry, possibly before the registering function returns. `ext4` therefore [registers last](https://github.com/torvalds/linux/blob/v7.4/fs/ext4/super.c#L7655-L7706), after its caches are ready. When it is unloaded, it removes its entries before it frees the caches.
+
+Removal has to wait for users of two kinds:
+
+<Excerpt file="registry-code/register.c" name="Linux 7.4">
+
+- `guard(spinlock)` and `scoped_guard` release the lock at the end of their scope.
+- An `hlist` is a linked list whose head is a single pointer. `hlist_unhashed` is true if the entry isn't in one.
+- `invalidate_filesystems_string` discards the prepared text of `/proc/filesystems`.
+
+</Excerpt>
+
+`synchronize_rcu` waits for lookups that may be reading the entry at that moment. A mounted file system uses the code for much longer. It holds a [[software/design-patterns/reference-count|reference]] to the module, and a module with references isn't unloaded unless that is forced. PostgreSQL records which objects depend on which, and `DROP ACCESS METHOD` fails while an index or a table uses it, unless `CASCADE` says to drop those as well. A method that an extension created, such as `bloom`, is removed with the extension. The Go registries avoid the question by offering no removal.
+
+## Limits
+
+- **Errors move to run time.** A missing import, module or library is found only when its name is looked up. A direct call to the driver's package would fail to compile.
+- **Global state.** All code in a process shares the registry. Two libraries that contain separate copies of one driver collide on its name. [`sql.OpenDB`](https://github.com/golang/go/blob/go1.27.5/src/database/sql/sql.go#L837) takes a driver's connector as a value and needs no registry.
+- **Unused entries.** In Go, an imported package that registers itself stays in the program even if its entry is never looked up. In C the linker may do the opposite and drop an entry that nothing refers to. Linux's linker script marks the section [with `KEEP`](https://github.com/torvalds/linux/blob/v7.4/include/asm-generic/vmlinux.lds.h#L219-L222) to prevent that.

@@ -1,0 +1,170 @@
+---
+title: Proxy
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Standing in for an object that is remote, cached, chosen at each use or protected. Examples: Kubernetes client stubs, Go's net/rpc, FUSE requests and attribute cache, and Linux's overlayfs."
+sources:
+  - title: "Kubernetes client-go 0.37.0: typed clients (gentype/type.go)"
+    url: https://github.com/kubernetes/client-go/blob/v0.37.0/gentype/type.go#L156-L168
+    type: source code
+  - title: "Go 1.27.5: RPC client (net/rpc/client.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/net/rpc/client.go
+    type: source code
+  - title: "Linux v7.4: FUSE (fs/fuse)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/fuse/dev.c#L713-L782
+    type: source code
+  - title: "Linux v7.4: overlayfs files (fs/overlayfs/file.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/overlayfs/file.c#L122-L376
+    type: source code
+  - title: "Linux kernel documentation: FUSE overview (v7.4)"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/fuse/fuse.rst
+    type: documentation
+  - title: "Linux kernel documentation: overlay filesystem (v7.4)"
+    url: https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/overlayfs.rst
+    type: documentation
+---
+
+A direct call reaches only code in the caller's own address space. The object that a program needs may be in another process or on another machine, may be protected, or may be replaced while it is in use. A proxy is a local object that offers the needed object's operations and stands in for it. Callers use the proxy like the object itself, and the proxy forwards the operation and returns the result. It can translate a call into a message, answer from a copy, check a permission or select a different object for each call.
+
+## Structure
+
+The Kubernetes client library for Go defines an interface with the operations on pods, the groups of containers that Kubernetes runs. The pods themselves are records in a server that the cluster shares:
+
+<Excerpt file="proxy-code/pod-interface.go" name="client-go 0.37.0">
+
+- `ctx` carries a deadline or a cancellation from the caller.
+- `pods` embeds a generic client, whose type parameters are a pod, a list of pods and a set of changes to a pod. Embedding gives `pods` the client's methods.
+
+</Excerpt>
+
+The method behind `Get` turns its arguments into an HTTP request, which it may repeat, and the response into an object:
+
+<Excerpt file="proxy-code/typed-client.go" name="client-go 0.37.0">
+
+- `T` is the type of the object, here `*corev1.Pod`.
+- `UseProtobufAsDefaultIfPreferred` asks for a binary encoding, Protocol Buffers, unless the program has chosen another.
+- A namespace is a group of objects in which names are unique for each kind of object. It is part of the address. Kinds of objects that belong to no namespace leave it out.
+- `Do` sends the request and waits, and `Into` decodes the response.
+
+</Excerpt>
+
+A proxy for an object in another process, such as this one, is also called a **stub**. Its code is usually generated from a description of the interface.
+
+| Proxy | The object is | An operation becomes |
+| --- | --- | --- |
+| [Kubernetes client](#structure) | on a server | an HTTP request |
+| [net/rpc client](#many-calls-on-one-connection-netrpcs-client) | in another process | a numbered message on a shared connection |
+| [FUSE](#a-file-system-in-a-process-fuse) | in a process, called from the kernel | a queued request, for which the thread sleeps |
+| [FUSE attributes](#answers-from-a-copy-fuse-attributes) | the same | an answer from memory until a deadline |
+| [Overlayfs](#choosing-the-object-at-each-access-overlayfs) | one of two files on the machine | the same operation on the current file |
+
+## Many calls on one connection: net/rpc's client
+
+Go's `net/rpc` sends all calls of a client over one connection, and replies may arrive in a different order from the requests. The proxy numbers each call and keeps it in a map until its reply arrives:
+
+<Excerpt file="proxy-code/rpc-send.go" name="Go 1.27.5">
+
+- `call` holds the method's name, the arguments, a pointer to the reply and a channel that signals completion.
+- `codec` encodes and decodes messages. `mutex` protects the map, and `reqMutex` keeps two requests from being mixed on the connection.
+
+</Excerpt>
+
+One goroutine reads the replies, finds the call that each belongs to and wakes its caller:
+
+<Excerpt file="proxy-code/rpc-input.go" name="Go 1.27.5">
+
+- `call.done()` sends the call on its channel. The caller is [waiting for it there](https://github.com/golang/go/blob/go1.27.5/src/net/rpc/client.go#L319-L323).
+
+</Excerpt>
+
+If the connection breaks, the loop at the end gives each waiting call an error. The proxy can't say which of these calls the server had already executed.
+
+## A file system in a process: FUSE
+
+With FUSE (file system in user space), a process implements a file system, and other programs use it through the ordinary system calls. The kernel contains a proxy file system whose operations send requests to that process. Deleting a file looks like this:
+
+<Excerpt file="proxy-code/fuse-unlink.c" name="Linux 7.4">
+
+- `dir` is the directory and `entry` the kernel's record of the name in it. `FUSE_ARGS` declares an empty argument structure.
+- `nodeid` is the number by which the process and the kernel refer to a file or directory.
+- `fuse_set_zero_arg0` sets an empty first argument. Requests that need more fields, such as creating a directory, put a structure there.
+- `fuse_dir_changed` and `fuse_entry_unlinked` update what the kernel has cached.
+
+</Excerpt>
+
+If the call was interrupted or the file no longer existed, the proxy discards its cached entry for the name, so the next lookup asks the process again.
+
+`fuse_simple_request` puts the request on a queue, from which the process reads, and waits. That process may be slow or stuck. The wait has three stages:
+
+<Excerpt file="proxy-code/fuse-wait.c" name="Linux 7.4">
+
+- `FR_FINISHED` is set when the reply has arrived or the request has failed, and `FR_SENT` once the process has read the request.
+- `wait_event_interruptible` returns early for any signal, `wait_event_killable` only for one that ends the program, and `wait_event` for none.
+- `queue_interrupt` sends the process a request to stop working on the first one. The process may ignore it, or have declared that it doesn't support it (`no_interrupt`).
+- `FR_FORCE` marks requests that must be completed.
+
+</Excerpt>
+
+A program can thus be killed while an ordinary request is still in the queue. After the process has read the request, even a killed program waits until it is answered or fails. The owner of the mount can [abort the connection](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/fuse/fuse.rst#aborting-a-filesystem-connection), which ends all its requests with an error.
+
+### Answers from a copy: FUSE attributes
+
+Programs read a file's size and times often, and [[systems/operating-systems/kernels-and-processes/components#Measured cost of a file system in a process|each request takes a switch to the other process and back]]. The proxy therefore keeps the attributes from the last reply and uses them for as long as the process has allowed:
+
+<Excerpt file="proxy-code/fuse-attributes.c" name="Linux 7.4">
+
+- `sync` says whether to ask the process. `fi->i_time` is the end of the permitted period, and `get_jiffies_64` is the current time in timer ticks.
+- `request_mask` has a bit for each attribute the caller wants. `inval_mask` marks those that the kernel has found to be out of date, and `cache_mask` those for which its own value counts, because with write-back caching it may hold writes that it hasn't sent yet.
+- `generic_fillattr` copies the attributes from the kernel's record of the file.
+
+</Excerpt>
+
+Within the period, the answer can be wrong if the file has changed on the other side. A caller of `statx` can ask for a fresh answer with `AT_STATX_FORCE_SYNC`, or accept the cached one even after the period with `AT_STATX_DONT_SYNC`. The interface itself therefore has to mention the cache.
+
+## Choosing the object at each access: overlayfs
+
+Overlayfs shows one or more directories that it never writes to, and usually a writable one, as a single directory. Containers use it to share an image. A file is copied to the writable layer before it is first changed, so an open file may have to switch its underlying file. The proxy looks up the current one at each read or write:
+
+<Excerpt file="proxy-code/overlay-file.c" name="Linux 7.4">
+
+- `file` is the program's open file, and `of` is the proxy's data for it. `of->realfile` is the file opened at first, and `of->upperfile` the copy in the writable layer, once it is needed.
+- `ovl_path_realdata` finds the path where the data are now. `ovl_is_real_file` tests whether an open file is at that path.
+- `cmpxchg_release` stores the new file only if the field is still empty, because two threads may get here at the same time.
+
+</Excerpt>
+
+A program that opened the file before the copy therefore reads later changes. A memory mapping bypasses the proxy, since the processor reads memory without a call. `mmap` always uses the file that was opened at first. If that was before the copy, a shared mapping [keeps showing the old file](https://github.com/torvalds/linux/blob/v7.4/Documentation/filesystems/overlayfs.rst#non-standard-behavior).
+
+The same proxy also controls who may use a file. It checks the caller's rights to the visible file, and then the rights of the credentials stored at mount time, normally those of whoever mounted the overlay, to the underlying one:
+
+<Excerpt file="proxy-code/overlay-permission.c" name="Linux 7.4">
+
+- `mask` says which access is wanted, such as reading or writing.
+- `with_ovl_creds` runs the next statement with the credentials that were stored at mount time.
+- `idmap` translates user IDs on mounts that show different owners than the disk holds.
+
+</Excerpt>
+
+## What a proxy can't hide
+
+- **Time.** A local call takes nanoseconds, and a remote one microseconds to seconds. `Get` therefore has a `ctx` parameter that a method on a local object wouldn't need. `net/rpc`'s `Call` has none and waits as long as the connection stays open.
+- **Unknown outcomes.** An error may mean that the operation didn't happen, or that [[systems/distributed-systems/foundations/RPC#What a timeout leaves unknown|only the reply was lost]]. A proxy may repeat a call by itself only if a second execution does no harm. If the connection is lost before a response arrives, client-go [repeats `GET` requests](https://github.com/kubernetes/client-go/blob/v0.37.0/rest/request.go#L1066-L1078) and leaves requests that change something to the caller.
+- **Copies.** Arguments and results are copied between address spaces. If the server changes an argument of a `net/rpc` call, the caller's object stays the same.
+- **Age.** A cached answer is correct for some earlier time, as with FUSE's attributes.
+
+## Proxy, decorator and adapter
+
+All three stand between a caller and another object. An [[software/design-patterns/adapter|adapter]] offers a different interface from the one it calls. A proxy and a [[software/design-patterns/decorator|decorator]] keep the interface, and differ in their relation to the object. A decorator receives the object from its creator and adds behaviour to it. A proxy is responsible for the access itself. It holds a name, a connection or a path, and locates the object or answers in its place. Logging around a file is a decorator, and a local handle for a file in another process is a proxy.
+
+## Limits
+
+- **Many small calls.** An interface designed for local use may need a call per element. Each costs a round trip through a remote proxy, so remote interfaces offer whole operations, such as `List`.
+- **Two versions.** The proxy and the object are updated separately. If the process behind FUSE answers `ENOSYS` ("not implemented") to an `access` request, the kernel [treats that as permission and sends no more of them](https://github.com/torvalds/linux/blob/v7.4/fs/fuse/dir.c#L1743-L1757).
+- **Extra failures.** A remote proxy can fail while the object works, so each operation needs a way to report an error, even one that can't fail locally.

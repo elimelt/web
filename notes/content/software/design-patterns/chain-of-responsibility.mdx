@@ -1,0 +1,159 @@
+---
+title: Chain of Responsibility
+category: Software Engineering
+tags:
+  - system-design
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Offering a request to handlers in order until one decides it. Examples: Linux binary formats, security modules and netfilter, and nginx's access phase and response filters."
+sources:
+  - title: "Linux v7.4: execution of a program (fs/exec.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/exec.c#L1755-L1789
+    type: source code
+  - title: "Linux v7.4: security module hooks (security/security.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/security/security.c#L452-L510
+    type: source code
+  - title: "Linux v7.4: netfilter core (net/netfilter/core.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/netfilter/core.c
+    type: source code
+  - title: "Linux v7.4: netfilter queues (net/netfilter/nfnetlink_queue.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/net/netfilter/nfnetlink_queue.c#L268-L432
+    type: source code
+  - title: "nginx 1.29.8: request phases (src/http/ngx_http_core_module.c)"
+    url: https://github.com/nginx/nginx/blob/release-1.29.8/src/http/ngx_http_core_module.c#L883-L1205
+    type: source code
+  - title: "nginx 1.29.8: not modified filter (ngx_http_not_modified_filter_module.c)"
+    url: https://github.com/nginx/nginx/blob/release-1.29.8/src/http/modules/ngx_http_not_modified_filter_module.c
+    type: source code
+---
+
+A kernel that is asked to run a file has to find out whether it is an ELF program, a script or something that an administrator has registered. The code that starts programs doesn't know all of these formats, because each is implemented in a separate module, and some may not be loaded. It offers the file to one module after another until one takes it.
+
+In a chain of responsibility, each handler receives the same request and has two choices. It decides the request, which ends the walk, or it passes the request on. The sender depends only on the chain, so handlers can be added or removed without changing it. In the original description of the pattern, each handler knows the next one and calls it. In systems code a loop often does that.
+
+## Structure
+
+This function in Linux finds the handler for a file that is to be executed:
+
+<Excerpt file="chain-of-responsibility-code/exec.c" name="Linux 7.4">
+
+- `bprm` describes the program being started, including the first 256 bytes of the file.
+- `formats` is the list of handlers. `load_binary` is the function of each.
+- `ENOEXEC` ("exec format error") is the answer of a handler that doesn't recognize the file.
+- `try_module_get` keeps the handler's module from being unloaded during the call, and `put_binfmt` releases it.
+- `point_of_no_return` is set once a handler has begun to replace the old program. No other handler can run after that, whatever the result.
+
+</Excerpt>
+
+The handler for scripts begins with the check that decides whether the file is its responsibility:
+
+<Excerpt file="chain-of-responsibility-code/binfmt-script.c" name="Linux 7.4">
+
+- If `bprm->interpreter` is set, the caller runs the whole chain again for that file. The interpreter is usually an ELF program, so another handler takes it.
+
+</Excerpt>
+
+Chains differ in what a handler can answer, in who moves on to the next handler and in what happens if none decides.
+
+| Chain | Moves on | Ends at | If no handler decides |
+| --- | --- | --- | --- |
+| [Binary formats](#structure) | a loop | the first that accepts the file or fails | the call fails |
+| [Security modules](#one-refusal-is-enough-linux-security-modules) | a loop unrolled by a macro | the first refusal | allowed |
+| [Netfilter](#verdicts-netfilter) | a loop | a verdict other than accept | the packet continues |
+| [nginx access phase](#configurable-rules-nginxs-access-phase) | a loop, by an index in the request | the first refusal (`all`) or the first approval (`any`) | allowed |
+| [nginx filters](#each-handler-calls-the-next-nginx-response-filters) | the handler itself | a filter that doesn't call the next | the last filter sends the response |
+
+## One refusal is enough: Linux security modules
+
+Before sensitive operations, Linux calls a hook that asks each active security module, such as SELinux or Landlock, for permission:
+
+<Excerpt file="chain-of-responsibility-code/lsm.c" name="Linux 7.4">
+
+- `HOOK` is the name of the operation, such as `file_open`. `LSM_RET_DEFAULT` is the answer that means "no objection", 0 for most hooks.
+- `LSM_LOOP_UNROLL` repeats the first macro for each slot, `NUM` being 0, 1, 2 and so on. The number of slots is the number of modules compiled into the kernel.
+- `static_call` is a call whose target is written into the machine code when a module registers. On architectures that support this, it avoids an indirect call through a pointer.
+- `static_branch_unlikely` is a jump that is patched in the same way. An unused slot costs one instruction that does nothing.
+- `__label__` declares a label that is local to the block.
+
+</Excerpt>
+
+If all modules give the default, the operation goes ahead. For access to files that is safe because [[systems/security/lsm-and-landlock#Security modules can only refuse access|the ordinary permission checks have already passed]], and a module can only restrict further. (The check for capabilities is itself a module of the chain, always the first.) The later modules don't run after a refusal, so they can't record the attempt.
+
+## Verdicts: netfilter
+
+Netfilter is the part of Linux's network stack that firewalls and address translation are built on. At fixed points on a packet's path, such as before routing, it runs a chain of hooks. A hook may accept the packet, refuse it or keep it:
+
+<Excerpt file="chain-of-responsibility-code/nf-hook.c" name="Linux 7.4">
+
+- `skb` is the packet.
+- `NF_ACCEPT` means "continue with the next hook". Only the end of the loop, which returns 1, lets the packet go on.
+- `NF_DROP` frees the packet. The upper bits of the verdict may hold an error number for the sender, and `NF_DROP_GETERR` extracts it.
+- `NF_STOLEN` means that the hook now owns the packet. The hook that reassembles fragments [returns it](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/netfilter/nf_defrag_ipv4.c#L82-L89) until the last fragment has arrived. A hook that has already dropped the packet itself also returns it, with an error number in the upper bits.
+- `NF_QUEUE` hands the packet to a user process. `nf_queue` returns 1 if no process is listening and the rule says to continue in that case. Otherwise a packet that can't be queued is dropped.
+
+</Excerpt>
+
+### Return to the chain
+
+A process may take seconds to judge a queued packet, and no thread can wait inside the loop for that long. The queue entry stores the position in the chain. When the process sends its verdict, the walk resumes after the hook that queued the packet:
+
+<Excerpt file="chain-of-responsibility-code/nf-reinject.c" name="Linux 7.4">
+
+- `hook_index` is the position at which the packet left.
+- `nf_iterate` is a second version of the loop, which returns at the first verdict other than `NF_ACCEPT` and `NF_REPEAT` and stores its position in `i`.
+- `okfn` is the rest of the packet's path after this chain. In the first loop the caller runs it. Here that caller returned long ago.
+- `NF_REPEAT` calls the same hook again, which only this path supports. `NF_STOP` is an old verdict that accepts the packet and skips the remaining hooks.
+
+</Excerpt>
+
+The position is an index into the current list of hooks, which may have changed in the meantime. When the list shrinks because a hook is removed, Linux [drops the queued packets that are waiting at that point](https://github.com/torvalds/linux/blob/v7.4/net/netfilter/core.c#L525-L533). When one is added, the stored index isn't adjusted.
+
+## Configurable rules: nginx's access phase
+
+nginx processes a request in phases. In the access phase, modules check the client's address, a password or the answer of another server. Whether one approval is enough or each module has to approve is a setting, `satisfy any` or `satisfy all`. The handlers only report, and the function that calls them applies the rule:
+
+<Excerpt file="chain-of-responsibility-code/nginx-access.c" name="nginx 1.29.8">
+
+- `ph` is the current entry in a list of the handlers of all phases, and `r->phase_handler` is its index. Adding 1 moves to the next handler, and `ph->next` is the first handler after the access phase and the small check that follows it.
+- `NGX_DECLINED` from a handler means "no opinion", for example because no password is configured.
+- `NGX_AGAIN` and `NGX_DONE` from a handler mean that it isn't finished. The request keeps its index, and the walk continues there later.
+- This function's own result goes to a loop, for which `NGX_AGAIN` means "call the handler at the current index" and `NGX_OK` means "stop".
+
+</Excerpt>
+
+With `satisfy any`, a refusal (status 401 or 403) is only stored, because a later module may approve. Any other error still ends the request. A small [handler after the phase](https://github.com/nginx/nginx/blob/release-1.29.8/src/http/ngx_http_core_module.c#L1176-L1205) rejects the request if a refusal is still stored then.
+
+## Each handler calls the next: nginx response filters
+
+nginx passes a response through filters that compress it, insert text or split it into chunks. No loop runs them. Each filter keeps a pointer to the next one and calls it. There is one chain for the headers and one for the body. This filter, in the chain for the headers, answers "not modified" if the client's cached copy is still valid:
+
+<Excerpt file="chain-of-responsibility-code/nginx-not-modified.c" name="nginx 1.29.8">
+
+- `if_modified_since` and the other `if_…` fields are the headers of a [[systems/networks/5-application/HTTP#Conditional requests|conditional request]].
+- `NGX_HTTP_NOT_MODIFIED` is status 304. `NGX_HTTP_PRECONDITION_FAILED` is status 412, sent when the client's condition doesn't hold.
+- `r != r->main` is true for a subrequest, whose response is part of another one.
+- `ngx_http_filter_finalize_request` replaces the response with an error response.
+
+</Excerpt>
+
+The last function builds the chain. It saves the current head in the module's own variable and takes its place, so filters run in the reverse of the order in which they were added.
+
+A handler that makes the call itself has more freedom than one in a loop. It can pass on different data, or work after the later handlers have returned. nginx's filter for chunked encoding [reclaims its buffers](https://github.com/nginx/nginx/blob/release-1.29.8/src/http/modules/ngx_http_chunked_filter_module.c#L221-L226) at that point. Each filter is in effect a [[software/design-patterns/decorator|decorator]] of the rest of the chain.
+
+The calls nest, so the stack grows with the chain, and a filter without the call ends the chain silently. With a loop, the caller receives each answer and can store the position, as in netfilter and the access phase.
+
+## Order of the handlers
+
+The first decision counts, so the order is part of the behaviour. Netfilter sorts hooks by [a priority number](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/netfilter_ipv4.h#L29-L45): connection tracking has −200, translation of the destination −100 and filtering 0. Independent modules can be ordered in this way, although a number has a meaning only relative to the others. Most security modules follow a list that is set [when the kernel is built](https://github.com/torvalds/linux/blob/v7.4/security/Kconfig#L268-L283) or on its command line. nginx fixes the order of its filters [in a build script](https://github.com/nginx/nginx/blob/release-1.29.8/auto/modules#L148-L176).
+
+## Limits
+
+- **An unanswered request.** The default has to suit the chain. Netfilter continues, so a firewall without a final rule or policy that drops lets unknown traffic through.
+- **Changes by a handler that passes on.** They reach the next handlers. The module for user-defined formats can [store a replacement loader in `bprm` and then return `ENOEXEC`](https://github.com/torvalds/linux/blob/v7.4/fs/binfmt_misc.c#L659-L674), so that the ELF handler uses it. The interface doesn't show this agreement between two handlers.
+- **Cost.** A request may visit every handler. If a field of the request determines the handler, a [[software/design-patterns/registry|table indexed by that field]] finds it in one step.
+- **Unknown origin of a decision.** An `EPERM` doesn't say which handler returned it. [[systems/security/overview#Checks on the open path|Several checks can refuse one `open`]].
+- **All handlers must act.** If the request has no single owner and each handler should react to it, the pattern is an [[software/design-patterns/observer|observer]].

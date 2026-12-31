@@ -1,0 +1,175 @@
+---
+title: Lazy Initialization
+category: Software Engineering
+tags:
+  - system-design
+  - concurrency
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Creating a value when it is first needed, once, although several threads may need it at the same moment. Examples: Go's sync.Once, a Java holder class (Singleton), Linux DO_ONCE and per-file state, and Rust's OnceLock."
+sources:
+  - title: "Go 1.27.5: sync.Once"
+    url: https://github.com/golang/go/blob/go1.27.5/src/sync/once.go
+    type: source code
+  - title: "The Go Memory Model"
+    url: https://go.dev/ref/mem
+    type: spec
+  - title: "Linux v7.4: DO_ONCE (include/linux/once.h, lib/once.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/include/linux/once.h
+    type: source code
+  - title: "Linux v7.4: file_f_owner_allocate (fs/fcntl.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/fs/fcntl.c#L91-L125
+    type: source code
+  - title: "Rust 1.99.1: OnceLock and LazyLock (library/std/src/sync)"
+    url: https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sync/once_lock.rs
+    type: source code
+  - title: "OpenJDK 26: class initialization in HotSpot (instanceKlass.cpp)"
+    url: https://github.com/openjdk/jdk/blob/jdk-26-ga/src/hotspot/share/oops/instanceKlass.cpp#L1217-L1400
+    type: source code
+---
+
+Some state costs memory or time to create and may never be used, or can't be created when the program starts. Lazy initialization creates it on first use. Later uses check that it exists, unless the check itself can be removed.
+
+Two threads can arrive for the first time at the same moment. The implementation has to ensure that both receive the same value, and that neither sees it half built. It should also keep the check fast, because the check runs on every use and the creation only once.
+
+## Structure
+
+Go's `sync.Once` runs a function at most once:
+
+<Excerpt file="lazy-initialization-code/once.go" name="Go 1.27.5">
+
+- `atomic.Bool` is a flag that several goroutines may read and write without a lock.
+- `defer` runs a call when the function returns, also after a panic. The deferred calls run in reverse order, so the flag is set before the mutex is unlocked.
+- A compiler inlines a function by copying it into its callers. `doSlow` is separate so that `Do` stays small enough for that.
+
+</Excerpt>
+
+The flag is tested twice. The first test avoids the mutex once the work is done. The second is needed because another goroutine may have finished while this one waited for the mutex. This arrangement is called double-checked locking.
+
+Setting the flag first, with one atomic operation that succeeds for a single caller, would also run `f` only once. The second caller would then return while `f` is still running, and use state that isn't ready. `Do` [guarantees that `f` has finished](https://github.com/golang/go/blob/go1.27.5/src/sync/once.go#L53-L65) when it returns, so the other callers have to wait.
+
+| Example | A second thread, meanwhile | Cost of a later check | If the initializer fails |
+| --- | --- | --- | --- |
+| [`sync.Once`](#structure) (Go) | waits | an atomic load | the attempt counts as done |
+| [Holder class](#one-global-instance-a-java-holder-class) (Java) | waits | left to the JVM | every later use throws |
+| [`DO_ONCE`](#a-check-that-is-patched-out-linux-do_once) (Linux) | waits | none, once the jump is removed | it can't report failure |
+| [File owner](#two-builders-and-one-winner-the-owner-of-a-linux-file) (Linux) | builds its own and drops one | a load of the pointer | the next use tries again |
+| [`OnceLock`](#an-initializer-that-can-fail-rusts-oncelock) (Rust) | waits | an atomic load | the next use tries again |
+
+## One global instance: a Java holder class
+
+A Singleton is a type with exactly one instance, reached through a global function. The constructor is hidden so that nobody can create a second one. The instance is often, but not necessarily, created on first use. Java's `Math.random` creates its one random number generator through a nested class, a form that also serves for Singletons:
+
+<Excerpt file="lazy-initialization-code/math.java" name="OpenJDK 26">
+
+- A `static` field belongs to the class, and its initializer runs when the class is initialized.
+
+</Excerpt>
+
+There is no check in this code. The Java virtual machine initializes a class when it is first used, and [makes other threads wait](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/hotspot/share/oops/instanceKlass.cpp#L1238-L1251) until it has finished. The nested class exists only to delay the initialization. If the field were in `Math` itself, the first call of any method of `Math` would create the generator.
+
+A Singleton is global state, and lazy creation doesn't change that. All callers of `Math.random` share one generator, and [threads that use it heavily contend for it](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/java.base/share/classes/java/lang/Math.java#L876-L879). `Random` itself is not a Singleton. It has a public constructor, so a thread or a test can have a generator of its own.
+
+## A check that is patched out: Linux `DO_ONCE`
+
+The kernel finds a connected UDP socket by a hash of the addresses and ports. The hash includes a random secret, which makes it harder for a sender to choose [[algorithms/probabilistic/hashing-for-sketches|keys that all collide]]. The secret is generated the first time the hash is computed:
+
+<Excerpt file="lazy-initialization-code/udp-hash.c" name="Linux 7.4">
+
+- `laddr`, `lport`, `faddr` and `fport` are the local and foreign address and port.
+- `net_hash_mix(net)` is a random number chosen for each network namespace.
+- `net_get_random_once` is `DO_ONCE(get_random_bytes, ...)`.
+
+</Excerpt>
+
+This function can run for every received packet. `DO_ONCE` therefore removes its own check from the machine code after the first call:
+
+<Excerpt file="lazy-initialization-code/do-once.h" name="Linux 7.4">
+
+- `({ ... })` is a block that has a value, a GCC extension. A `static` variable inside it exists once for each place where the macro is written.
+- A static key is a condition compiled into the code as a jump or a no-op, with no variable to load. Changing the key rewrites that instruction in the running kernel. Kernels built without this support test a variable.
+- `static_branch_unlikely` tests the key, and places the block out of the way of the normal path.
+- `__section` puts `___done` next to the other flags of this kind in the kernel's data.
+- `__VA_ARGS__` stands for the arguments after `func`, and `THIS_MODULE` for the kernel module that contains the call.
+
+</Excerpt>
+
+<Excerpt file="lazy-initialization-code/do-once.c" name="Linux 7.4">
+
+- `spin_lock_irqsave` takes a spinlock and turns off interrupts on this CPU, because the caller may itself be an interrupt handler. `flags` holds the earlier state, which the unlock restores. (Real-time kernels use a lock that can sleep here.)
+- `__acquires`, `__releases` and `__acquire` are notes for a static checker.
+- `once_disable_jump` schedules a task that turns the key off, and keeps the module loaded until the task has run.
+
+</Excerpt>
+
+Rewriting an instruction [involves all CPUs](https://github.com/torvalds/linux/blob/v7.4/include/linux/jump_label.h#L56-L57) and may sleep, so it is [left to a background task](https://github.com/torvalds/linux/blob/v7.4/lib/once.c#L14-L38). Until that has run, further callers take the lock and find `*done` set. If the task can't be allocated, the check stays, and the code remains correct.
+
+## Two builders and one winner: the owner of a Linux file
+
+A process can ask for a signal when a file becomes ready. A file that isn't used this way needs none of the state for it, so `struct file` has only a pointer:
+
+<Excerpt file="lazy-initialization-code/f-owner.c" name="Linux 7.4">
+
+- `file_f_owner(file)` reads the pointer `file->f_owner`.
+- `kzalloc_obj` allocates zeroed memory for a type.
+- `cmpxchg(p, old, new)` stores `new` in `*p` if it contains `old`, in one atomic step. It returns the previous value, which is `NULL` for the winner. `unlikely` marks a branch as rare.
+- `put_pid` drops a reference to the process or process group that receives the signal.
+
+</Excerpt>
+
+No lock is taken. Two threads may both allocate, and the one that loses the `cmpxchg` frees its copy. This works only if building a second copy has no effect outside it, and it suits small objects for which a race is rare. A lock is the better choice if the value is expensive, or if creating it twice does harm.
+
+## An initializer that can fail: Rust's `OnceLock`
+
+On some Unix systems, Rust's standard library reads random bytes from a file, which it opens on first use and keeps open:
+
+<Excerpt file="lazy-initialization-code/random.rs" name="Rust 1.99.1">
+
+- `|| File::open(...)` is a closure, a function without a name.
+- `get_or_try_init` is still marked as unstable, so ordinary programs can't call it in this release. `get_or_init`, for initializers that return no error, is stable.
+- `and_then` runs the next step if there was no error, and `expect` panics with a message if there was one, which normally ends the thread.
+
+</Excerpt>
+
+`OnceLock` contains the value, so a caller can't reach it without going through the check. `get_or_try_init` returns either a reference to the value or the initializer's error:
+
+<Excerpt file="lazy-initialization-code/once-lock.rs" name="Rust 1.99.1">
+
+- `T` is the type of the value, `E` the type of the error, and `F` the type of the initializer. A `Result` is either `Ok` with a value or `Err` with an error.
+- `?` returns from the function if the result is an error.
+- `call_once_force` makes other threads wait while the closure runs. It also runs after an earlier attempt has failed.
+- `p.poison()` records that this attempt failed, so that the next caller runs its own initializer.
+- `unsafe` marks accesses that the compiler can't check. The state in `once` makes them correct.
+
+</Excerpt>
+
+## Failure of the initializer
+
+After a failure, later callers can be given an uninitialized value, the same failure again, or a new attempt.
+
+- Go's `Once` sets its flag even if `f` panics. If the program recovers from the panic, later calls return as if `f` had succeeded. [`sync.OnceFunc`](https://github.com/golang/go/blob/go1.27.5/src/sync/oncefunc.go#L7-L40) wraps `Once` and repeats the panic on every call.
+- A Java class whose initializer threw an exception can't be used again. Each later use [throws `NoClassDefFoundError`](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/hotspot/share/oops/instanceKlass.cpp#L1275-L1294).
+- Rust has both behaviors. `OnceLock` tries again, because each caller brings an initializer. `LazyLock` stores one initializer that can run only once. After it has panicked, [each access to the value panics](https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sync/lazy_lock.rs#L28-L37), and `LazyLock::get` returns `None`.
+
+A new attempt makes sense if the cause can pass, such as a lack of memory or of file descriptors.
+
+## Reading without the lock
+
+The first check happens outside the lock, so nothing but the check itself orders the reader after the writer. If the flag were an ordinary variable, a processor or compiler could make it visible before the data that it announces. The writer has to publish the flag with [[systems/operating-systems/concurrency/memory-ordering#Release and acquire in C11|release order, and the reader has to load it with acquire order]]. Rust does [this on Linux](https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sys/sync/once/futex.rs#L83-L88), and [Go's atomic operations](https://go.dev/ref/mem#atomic) guarantee more.
+
+The file owner has no flag. Its reader loads the pointer and then follows it, and [Linux relies on these two loads happening in that order](https://github.com/torvalds/linux/blob/v7.4/Documentation/memory-barriers.txt#L228-L244). No acquire is needed. The writer's `cmpxchg` keeps the writes to the new object before the pointer.
+
+## Recursion
+
+An initializer that needs the value it is creating waits for itself. `Once` deadlocks, and `OnceLock` [does the same in its current implementation](https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sync/once_lock.rs#L328-L330). All uses of `DO_ONCE` share one spinlock, so an initializer that reaches a different `DO_ONCE` deadlocks too, unless that one's check has already been removed. In Java the thread that is initializing a class [may use it again at once](https://github.com/openjdk/jdk/blob/jdk-26-ga/src/hotspot/share/oops/instanceKlass.cpp#L1253-L1262), and can find fields that aren't set yet.
+
+## Limits
+
+- **The first user pays.** The cost moves from the start of the program to some later request. Memory from the kernel is a common case, because [[systems/operating-systems/memory/page-faults|the first access to each page causes a fault]]. If the value is certain to be needed, creating it at the start is simpler.
+- **Errors appear late.** `fcntl(fd, F_SETOWN, pid)` sets which process or group a file signals, and it can return `ENOMEM` because it may be the first use. A missing file or a wrong setting is found when a request needs it, and not at the start.
+- **The initializer runs in the caller's situation.** `DO_ONCE` runs its function with a spinlock held and interrupts off, so that function may not sleep. `DO_ONCE_SLEEPABLE` uses a mutex, for callers that may.
+- **Cleanup has to consider that nothing was created.** `file_f_owner_release` tests the pointer first. Rust never destroys a value in a `static`, so a file kept there stays open until the process ends.

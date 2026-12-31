@@ -1,0 +1,193 @@
+---
+title: Object Pool
+category: Software Engineering
+tags:
+  - system-design
+  - concurrency
+  - linux
+date: 2026-12-31
+updated: 2026-12-31
+authors:
+  - elimelt
+status: evergreen
+description: "Keeping released objects for reuse, to save the cost of making them, to limit their number or to guarantee that one is available. Examples: nginx, Go's sync.Pool and database/sql, and the Linux mempool."
+sources:
+  - title: "Go 1.27.5: sync.Pool (src/sync/pool.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/sync/pool.go
+    type: source code
+  - title: "Linux v7.4: mempool (mm/mempool.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/mm/mempool.c
+    type: source code
+  - title: "Linux v7.4: bio allocation (block/bio.c)"
+    url: https://github.com/torvalds/linux/blob/v7.4/block/bio.c#L521-L637
+    type: source code
+  - title: "Go 1.27.5: database/sql (src/database/sql/sql.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/database/sql/sql.go
+    type: source code
+  - title: "nginx 1.29.8: connections (src/core/ngx_connection.c)"
+    url: https://github.com/nginx/nginx/blob/release-1.29.8/src/core/ngx_connection.c
+    type: source code
+  - title: "Go: managing database connections"
+    url: https://go.dev/doc/database/manage-connections
+    type: documentation
+---
+
+An object pool keeps objects that aren't in use and hands them out on request. They were released earlier, or allocated in advance. Its two operations are get and put, in place of create and destroy.
+
+Pools serve three different purposes. They save the cost of creating an object, which for a database connection includes network round trips and a login. They limit how many objects exist. They can also guarantee that an object is available when creating one would fail. The purpose determines what happens when the pool is empty and when it holds more than it needs.
+
+## Structure
+
+nginx describes the data of a response as a linked list of small structures. A released link goes onto a list of free ones, and a request for a link looks there first:
+
+<Excerpt file="object-pool-code/chain-get.c" name="nginx 1.29.8">
+
+- `ngx_pool_t` is a memory region in spite of its name. Small blocks allocated from it with `ngx_palloc` are released all at once, for example at the end of a request.
+
+</Excerpt>
+
+<Excerpt file="object-pool-code/chain-put.h" name="nginx 1.29.8" />
+
+The free list needs no memory of its own, because a free object's `next` field [[software/design-patterns/intrusive-node|links it to the following one]]. No lock is needed either, since an nginx worker process handles its requests in one thread.
+
+| Pool | Purpose | When it is empty | Free objects are given up |
+| --- | --- | --- | --- |
+| [nginx's links](#structure) | not using up the region | allocates | with the whole region |
+| [`sync.Pool`](#a-cache-that-the-garbage-collector-empties-syncpool) | fewer allocations | allocates | after two garbage collections |
+| [mempool](#a-reserve-for-low-memory-the-linux-mempool) | guaranteed progress | waits, if the caller may sleep | when the reserve is full |
+| [`database/sql`](#a-limited-number-of-connections-databasesql) | reuse and a limit | connects, or waits at the limit | above a maximum, or by age if configured |
+| [nginx's connections](#state-left-in-a-reused-object) | a fixed limit | fails | never |
+
+## A cache that the garbage collector empties: `sync.Pool`
+
+Go's `sync.Pool` reduces the number of allocations and guarantees nothing. The pool may drop an object at any time, and `Get` may return a new one:
+
+<Excerpt file="object-pool-code/sync-pool.go" name="Go 1.27.5">
+
+- A P is a slot of Go's scheduler. A goroutine needs one to run, and the number of Ps limits how many run at once. `pin` returns the part of the pool that belongs to the current P, and keeps the goroutine on it until `runtime_procUnpin`.
+- Only its own P uses `private`. Other Ps can take objects from the tail of `shared`, a queue without a lock.
+- `getSlow` tries the queues of the other Ps, and then the `victim` parts.
+
+</Excerpt>
+
+A `Get` that finds an object in `private` writes only to its own P's part, so processors don't compete for the same memory. The runtime calls this function at the start of each garbage collection:
+
+<Excerpt file="object-pool-code/pool-cleanup.go" name="Go 1.27.5">
+
+- `allPools` lists the pools used since the last collection, and `oldPools` those with a `victim` part.
+
+</Excerpt>
+
+All free objects move to `victim`, and the ones that were there are dropped. An object that isn't used for two collections is freed, so the pool shrinks after a peak without a configured limit.
+
+`fmt` keeps its printers, each with an output buffer, in such a pool:
+
+<Excerpt file="object-pool-code/fmt-pp.go" name="Go 1.27.5">
+
+- `Get().(*pp)` converts the result, which can have any type, back to a printer.
+
+</Excerpt>
+
+Without the limit of 64 KB, one large `Printf` would leave a large buffer in the pool, where it serves short messages. A `sync.Pool` takes no account of the size of its objects.
+
+## A reserve for low memory: the Linux mempool
+
+When memory is short, the kernel writes modified pages to disk to free them. The write itself needs memory for its request structures. If that allocation has to wait for free memory, neither can proceed. A `mempool` prevents this with a small number of objects that are allocated in advance:
+
+<Excerpt file="object-pool-code/mempool-alloc.c" name="Linux 7.4">
+
+- `pool->alloc` is the normal allocator. The reserve is used only if that fails.
+- `gfp_mask` holds flags for the allocator. `__GFP_DIRECT_RECLAIM` allows it to free other memory first, which can sleep. The first attempt runs without this flag, and later ones with it.
+
+</Excerpt>
+
+If the reserve doesn't have enough objects either, the thread tries the allocator again, now with permission to free memory. If both fail again, it waits until an object is returned or five seconds have passed, and repeats:
+
+<Excerpt file="object-pool-code/mempool-reserve.c" name="Linux 7.4">
+
+- `curr_nr` is the number of objects in the reserve.
+- `prepare_to_wait` puts the thread on the list of waiters before the lock is released, so it can't miss a wakeup.
+- `io_schedule_timeout(5 * HZ)` sleeps for up to five seconds. `HZ` is the number of clock ticks in a second.
+
+</Excerpt>
+
+A returned object refills the reserve first and wakes the threads that wait. Only when the reserve is full does it go back to the allocator:
+
+<Excerpt file="object-pool-code/mempool-free.c" name="Linux 7.4">
+
+- `min_nr` is the size of the reserve.
+- `unlikely` marks a branch that is rarely taken, for the compiler.
+
+</Excerpt>
+
+The guarantee depends on the users. An object taken from the reserve has to come back without waiting for another object from it. Under that condition, a reserve ensures progress if it is at least as large as the largest single request. The kernel's general pool for block I/O requests [reserves two](https://github.com/torvalds/linux/blob/v7.4/include/linux/bio.h#L722).
+
+## A limited number of connections: `database/sql`
+
+A Go program's `sql.DB` is a pool of connections. A query takes a free connection, waits if the limit is reached, or opens a new one:
+
+<Excerpt file="object-pool-code/sql-conn.go" name="Go 1.27.5">
+
+- `strategy` says whether a free connection may be used.
+- `freeConn` is a stack. The connection used last is taken first, so the others stay idle, and are closed if the program has set a maximum idle time.
+- `maxOpen` is the limit on open connections. The default of 0 means no limit.
+- `req` is a channel through which the waiting goroutine will receive a connection. `ctx.Done()` signals that the caller has given up.
+- `driver.ErrBadConn`, in the folded parts, tells the caller to try again with another connection.
+
+</Excerpt>
+
+A returned connection goes directly to a waiting goroutine, if there is one:
+
+<Excerpt file="object-pool-code/sql-put.go" name="Go 1.27.5">
+
+- `TakeRandom` picks one of the waiting goroutines at random, whatever their order of arrival.
+- `maxIdleConnsLocked` is the number of free connections to keep, 2 by default. The caller closes a connection for which this function returned `false`.
+
+</Excerpt>
+
+A connection can break while it is free, for example because the server restarted. If the driver reports a connection as bad, [`putConn` closes it](https://github.com/golang/go/blob/go1.27.5/src/database/sql/sql.go#L1486-L1525) instead of keeping it. If a query on `sql.DB` gets a bad connection, it is [tried twice in the normal way and then once without taking a free connection](https://github.com/golang/go/blob/go1.27.5/src/database/sql/sql.go#L1577-L1589). Queries in a transaction aren't repeated.
+
+## State left in a reused object
+
+A new object starts in a known state, and a reused one in the state its last user left. `fmt` clears its flags in `newPrinter` and shortens the buffer to length 0 in `free`. The old bytes remain in memory until they are overwritten. A database connection has state on the server too, such as session variables. `sql.DB` [asks the driver to reset it](https://github.com/golang/go/blob/go1.27.5/src/database/sql/sql.go#L601-L612) before the next use, and a driver that lacks this function passes the state on.
+
+Other code may also still refer to the object's previous use. nginx allocates all its connection structures at startup and zeroes one when it is taken:
+
+<Excerpt file="object-pool-code/nginx-get.c" name="nginx 1.29.8">
+
+- `ngx_drain_connections` closes some connections that are waiting for a request, if at most 1/16 of the structures are free.
+- `data` links the free structures.
+- `rev` and `wev` hold the state for read and write events.
+
+</Excerpt>
+
+Zeroing doesn't cover events that were already reported. In nginx's [[software/design-patterns/event-loop|event loop]], `epoll_wait` returns a batch of events, each with a pointer to its connection. Handling the first event may close a second connection and reuse its structure for a new client, while an event for the old client is still in the batch. `instance` is a bit that changes with every reuse. nginx stores it in the lowest bit of the pointer that it gives to epoll, a bit that alignment leaves at 0, and compares the two:
+
+<Excerpt file="object-pool-code/nginx-stale.c" name="nginx 1.29.8">
+
+- `fd` is -1 for a connection that was closed and not reused.
+- One bit detects a single reuse. After two within one batch, the old event would pass the test.
+
+</Excerpt>
+
+## Two objects from one pool
+
+If every thread holds one object and waits for a second, a limited pool deadlocks. The Linux block layer [forbids holding one `bio`](https://github.com/torvalds/linux/blob/v7.4/block/bio.c#L531-L536), its structure for an I/O request, while allocating another from the same pool, unless the first has been submitted. Inside a driver that is not enough, because requests submitted there are queued until the driver returns. A pool can therefore be created with a rescuer thread (in 7.4 only the caching driver bcache asks for one), which receives the queued requests before the allocation waits:
+
+<Excerpt file="object-pool-code/bio-alloc.c" name="Linux 7.4">
+
+- `bio` is null here if the normal allocator failed, and `saved_gfp` holds the caller's flags.
+- `bs` is the set of pools that the `bio` comes from.
+- `punt_bios_to_rescuer` moves this thread's queued requests from the same set to the rescuer, which submits them. It does nothing if the set has none.
+- `front_pad` is space for the driver's own data in front of the `bio`.
+
+</Excerpt>
+
+`mempool_alloc_bulk` avoids the problem in another way: it takes all missing objects from the reserve in one step, or none. In Go, a function that runs a query on `sql.DB` while it holds a transaction needs two connections, and [the documentation warns](https://go.dev/doc/database/manage-connections) that a limit can cause deadlock.
+
+## Limits
+
+- **A general allocator may be as fast.** The kernel's slab allocator [[systems/operating-systems/memory/slab#Per-CPU arrays of free objects|keeps free objects of one type for each CPU]], and a simple pool in front of it repeats that work.
+- **Use after release.** An object that is used after it was returned may already have another user. Tools that detect the use of freed memory miss this unless the pool marks its free objects. The mempool [does so](https://github.com/torvalds/linux/blob/v7.4/mm/mempool.c#L161-L170) for the kernel's address checker, KASAN.
+- **Memory that stays allocated.** A pool that never gives up objects keeps the memory of its highest use. nginx's array is as large on an idle server as on a busy one.
+- **Waiting.** A limit moves the queue from the database into the program, and [[systems/scheduling/0-foundations/littles-law-and-bottleneck-analysis|bounds the number of queries per second]]. The wait doesn't show in the database's own query times. `sql.DB` counts it in the `WaitDuration` of its statistics.

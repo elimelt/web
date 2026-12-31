@@ -1,6 +1,7 @@
-// Half a year of copies of a toy shop. A copy is made at the end of every day and removed by a retention
-// rule based on its age. An intruder enters on one day, is detected today, and just before that deletes
-// every copy that an administrator's rights can delete. The model gives the copies that are left and
+// A calculator for retention and dwell time. A copy is made at the end of every day and removed by the rules of
+// `restic forget --keep-within-daily 14d --keep-within-weekly 56d --keep-within-monthly 6m`: the newest copy of each
+// day, ISO week and month within the duration, counted back from the latest copy. An intruder enters on one day and
+// today deletes every copy that an administrator's rights can delete. The model gives the copies that are left and
 // those that were made before the entry.
 
 export const TODAY = "2026-12-16";
@@ -22,26 +23,27 @@ const DAY = 86_400_000;
 /** The date `age` days before today. */
 export const date = (age: number): Date => new Date(Date.parse(TODAY) - age * DAY);
 const sunday = (age: number) => date(age).getUTCDay() === 0;
-const firstOfMonth = (age: number) => sunday(age) && date(age).getUTCDate() <= 7;
+const monthEnd = (age: number) => date(age - 1).getUTCDate() === 1;
 /** Days back to the Monday in the calendar's first column. */
 export const OLDEST = (WEEKS - 1) * 7 + ((date(0).getUTCDay() + 6) % 7);
 
-/** Limits of age in days: every day, the Sundays, the first Sunday of each month. */
-export const LIMIT = { nights: 14, weeks: 56, months: 182 } as const;
+/** Limits of age in days: every day, the Sundays, the last day of each month. The latest copy has age 1 (December 15), and six months before it is June 15, age 184. */
+export const LIMIT = { nights: 14, weeks: 56, months: 183 } as const;
+
+/** The last copy of a complete week or month, kept by the weekly or monthly rule. A "safe" guard keeps these offline. */
+export const isLong = (age: number, keep: Keep): boolean => (keep !== "nights" && sunday(age) && age <= LIMIT.weeks) || (keep === "months" && monthEnd(age) && age <= LIMIT.months);
 
 export function kept(age: number, keep: Keep): boolean {
   if (age < 1) return false;
   if (age <= LIMIT.nights) return true;
-  if (keep === "nights") return false;
-  if (sunday(age) && age <= LIMIT.weeks) return true;
-  return keep === "months" && firstOfMonth(age) && age <= LIMIT.months;
+  return isLong(age, keep);
 }
 
 /** Can somebody with an administrator's rights delete this copy today? */
-export function deletable(age: number, guard: Guard): boolean {
+export function deletable(age: number, keep: Keep, guard: Guard): boolean {
   if (guard === "none") return true;
   if (guard === "lock30") return age > 30;
-  if (guard === "safe") return !sunday(age);
+  if (guard === "safe") return !isLong(age, keep);
   return false;
 }
 
@@ -64,7 +66,7 @@ export interface Outcome {
 
 export function run(s: State): Outcome {
   const copies: Copy[] = [];
-  for (let age = 1; age <= OLDEST; age++) if (kept(age, s.keep)) copies.push({ age, gone: deletable(age, s.guard), clean: age > s.stay });
+  for (let age = 1; age <= OLDEST; age++) if (kept(age, s.keep)) copies.push({ age, gone: deletable(age, s.keep, s.guard), clean: age > s.stay });
   const there = copies.filter((c) => !c.gone);
   const last = there.find((c) => c.clean)?.age;
   return { copies, left: there.length, last, newest: there[0]?.age, later: there.filter((c) => !c.clean).length };
@@ -87,7 +89,7 @@ export function says(s: State): { head: string; tail: string; ok: boolean } {
   const head = `Newest clean copy: ${words(o.last)}, ${days(o.last)} old.`;
   if (!o.later) return { ok: true, head, tail: "Changes made after it are lost." };
   const until = o.newest === 1 ? "yesterday" : words(o.newest!);
-  return { ok: true, head, tail: `Programs and settings are restored from that day. Orders up to ${until} can be recovered, after checking, from the ${o.later === 1 ? "one later copy" : `${o.later} later copies`}.` };
+  return { ok: true, head, tail: `Programs and settings are restored from that day. Later data, up to ${until}, can be recovered after checking from the ${o.later === 1 ? "one later copy" : `${o.later} later copies`}.` };
 }
 
 /** "57/months/lock30" */

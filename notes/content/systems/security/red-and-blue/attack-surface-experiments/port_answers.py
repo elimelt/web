@@ -64,10 +64,10 @@ def main():
     devices = re.findall(r"^\s*(\w+):", open("/proc/net/dev").read(), re.M)
     assert devices == ["lo"], "run it under unshare --net"
     loopback_up()
-    subprocess.run(["nft", f"add table ip toy; add chain ip toy in {{ type filter hook input priority 0; }};"
-                           f" add rule ip toy in tcp dport {DROPPED} drop;"
-                           f" add rule ip toy in tcp dport {REJECTED} reject;"
-                           f" add rule ip toy in tcp dport {RESET} reject with tcp reset"], check=True)
+    subprocess.run(["nft", f"add table ip ports; add chain ip ports in {{ type filter hook input priority 0; }};"
+                           f" add rule ip ports in tcp dport {DROPPED} drop;"
+                           f" add rule ip ports in tcp dport {REJECTED} reject;"
+                           f" add rule ip ports in tcp dport {RESET} reject with tcp reset"], check=True)
     held = [socket.create_server(("127.0.0.1", p)) for p in (OPEN, DROPPED, REJECTED, RESET)]
     tap = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
     tap.bind(("lo", 0))
