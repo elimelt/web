@@ -20,7 +20,7 @@ impl<T: ?Sized> Deref for MutexGuard<'_, T> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
+//@ drop 733-733 a stability attribute
 impl<T: ?Sized> DerefMut for MutexGuard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         unsafe { &mut *self.lock.data.get() }
