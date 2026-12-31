@@ -41,3 +41,12 @@ test("puts every line back once, folded ones in <details>", () => {
   walk(code as never, "");
   assert.deepEqual(all, ["int f(void)", "{", "label: Set up (2 lines)", "in: a();", "in: b();", "Trace (", "1 line", ")", "return 0;", "}", "int g;"]);
 });
+
+test("puts a deep indent in a span of its own and keeps the text", () => {
+  const e = excerpt("//@ from a/b v1 x.cc MIT\n//@ lines 1-2\nvoid f(int a,\n                    int b);\n");
+  const lines = e.code.split("\n").map((value) => ({ type: "element", tagName: "span", properties: {} as Record<string, unknown>, children: [{ type: "element", tagName: "span", properties: {}, children: [{ type: "text", value }] }] }));
+  folds(e).code({ type: "element", tagName: "code", properties: {}, children: lines as never[] } as never);
+  assert.deepEqual(lines.map((l) => "data-deep" in l.properties), [false, true]);
+  const [indent, rest] = lines[1].children[0].children as unknown as [{ children: { value: string }[] }, { value: string }];
+  assert.equal(indent.children[0].value + rest.value, "                    int b);");
+});
