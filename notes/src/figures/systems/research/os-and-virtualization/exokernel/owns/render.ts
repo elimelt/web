@@ -1,4 +1,4 @@
-// Markup: the program's function, then the kernel's three questions with what it answered.
+// Markup: the program's function, then the kernel's three checks with what it returned.
 
 import { esc } from "#lib/format.ts";
 import { MINE, type Outcome, play, THEIRS, type Step } from "./model.ts";
@@ -11,28 +11,28 @@ const blocks = (list: number[]): string => {
 
 const QUESTIONS: { asks: string; says: (a: number[][]) => string; yes: string; no: string }[] = [
   {
-    asks: "A new block of metadata, all zeros. What does it own?",
+    asks: "A new metadata block, all zeros. <code>owns</code> returns",
     says: ([a]) => blocks(a),
     yes: "Accepted",
-    no: "Refused: it has to own nothing",
+    no: "Refused: it must own nothing",
   },
   {
-    asks: `You want ${MINE} written into it, and block ${MINE} for it. What does it own before, and after?`,
+    asks: `The program asks for block ${MINE}, and ${MINE} is written into the metadata. Before and after, <code>owns</code> returns`,
     says: ([a, b]) => `${blocks(a)}, then ${blocks(b)}`,
-    yes: `Accepted: block ${MINE} is yours`,
-    no: `Refused: it has to gain ${MINE} and nothing else`,
+    yes: `Accepted: the program gets block ${MINE}`,
+    no: `Refused: it must gain ${MINE} and nothing else`,
   },
   {
-    asks: `You want to read block ${THEIRS}. What does it own?`,
+    asks: `The program asks to read block ${THEIRS}. <code>owns</code> returns`,
     says: ([a]) => blocks(a),
-    yes: `Accepted: here is block ${THEIRS}`,
-    no: `Refused: ${THEIRS} isn’t among them`,
+    yes: `Accepted: the program reads block ${THEIRS}`,
+    no: `Refused: ${THEIRS} isn’t in the list`,
   },
 ];
 
 const row = (q: (typeof QUESTIONS)[number], s: Step | undefined): string => {
   const kind = s ? (s.ok ? "ow-yes" : "ow-no") : "ow-off";
-  const answer = s ? `<p class="ow-says">${q.says(s.answers)}</p><p class="ow-verdict">${s.ok ? "✓" : "✗"} ${s.ok ? q.yes : q.no}</p>` : `<p class="ow-says">not asked</p>`;
+  const answer = s ? `<p class="ow-says">${q.says(s.answers)}</p><p class="ow-verdict">${s.ok ? "✓" : "✗"} ${s.ok ? q.yes : q.no}</p>` : `<p class="ow-says">not reached</p>`;
   return `<li class="${kind}"><p class="ow-asks">${q.asks}</p>${answer}</li>`;
 };
 
@@ -40,14 +40,14 @@ export const questions = (o: Outcome): string => QUESTIONS.map((q, i) => row(q, 
 
 export function result(o: Outcome): string {
   if (o.error) return o.error;
-  if (o.steps[2]?.ok) return `You have block ${THEIRS}, and its owner was never asked.`;
-  return `Block ${THEIRS} is safe.`;
+  if (o.steps[2]?.ok) return `The program can read block ${THEIRS}, which belongs to another program.`;
+  return `The program can’t read block ${THEIRS}.`;
 }
 
 export function render(): string {
   const source = PROGRAMS.always;
   const out = play(source);
-  return `<label class="ow-label" for="ow-source">Your <code>owns</code></label>
+  return `<label class="ow-label" for="ow-source">The program’s <code>owns</code> function</label>
 <textarea id="ow-source" name="source" rows="${source.split("\n").length}" spellcheck="false" autocomplete="off" autocapitalize="off" readonly>${esc(source)}</textarea>
 <ol class="ow-list" data-part="questions">${questions(out)}</ol>
 <p class="ow-result" data-part="result" role="status">${esc(result(out))}</p>`;

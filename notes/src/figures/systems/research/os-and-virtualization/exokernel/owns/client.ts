@@ -44,7 +44,7 @@ define("exo-owns", (root) => {
       // The limit counts from here, not from when the worker began to load.
       clock = window.setTimeout(() => {
         stop();
-        show({ steps: [], error: "Stopped after a second. Is there a loop that never ends?" });
+        show({ steps: [], error: "Stopped after one second. The code may contain an endless loop." });
       }, LIMIT);
       mine.postMessage(code.value);
     });

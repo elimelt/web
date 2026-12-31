@@ -6,7 +6,7 @@ import type { Check, Game, Move } from "./game.ts";
 import { framesHtml, noteHtml, rulesHtml, stepsHtml } from "./render.ts";
 
 define("xen-frame-uses", (root) => {
-  let game: Game = begin("writable");
+  let game: Game = attack("writable");
   const again = part<HTMLButtonElement>(root, "again");
 
   const draw = () => {
@@ -32,7 +32,7 @@ define("xen-frame-uses", (root) => {
   root.addEventListener("change", (event) => {
     const el = event.target as HTMLInputElement | HTMLSelectElement;
     if (el.name === "fu-off") {
-      game = begin(el.value === "none" ? null : (el.value as Check));
+      game = el.value === "none" ? begin(null) : attack(el.value as Check);
       draw();
     } else if (el.dataset.key) {
       move({ do: "write", frame: Number(el.dataset.key[1]), word: Number(el.dataset.key[2]), entry: VALUES[Number(el.value)] });
@@ -50,7 +50,7 @@ define("xen-frame-uses", (root) => {
   });
   draw();
   return {
-    // "writable" plays the attack that works without that check; "none" puts all four back.
+    // "writable" plays the attack that works without that check; "none" switches all four on.
     apply: (state) => {
       game = CHECKS.includes(state as Check) ? attack(state as Check) : begin(null);
       draw();

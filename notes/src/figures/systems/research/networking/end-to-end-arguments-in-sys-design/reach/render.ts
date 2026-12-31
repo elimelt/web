@@ -52,12 +52,12 @@ export function outcomeHtml(t: Trip, place: Place, kinds: Kind[]): string {
       t.caught.kind === "disk"
         ? "The sums from disk to disk differ, and A sends the whole file again (lower lines)."
         : t.caught.kind === "host"
-          ? "Host B finds that the sums differ, and A sends the packet again over both cables (lower lines)."
-          : `${t.caught.from === 2 ? "The gateway" : "Host B"} finds that the sums differ, and only ${NAME[PLACES[t.caught.from]].toLowerCase()} carries the packet again (lower line).`;
+          ? "Host B detects that the sums differ, and A sends the packet again over both cables (lower lines)."
+          : `${t.caught.from === 2 ? "The gateway" : "Host B"} detects that the sums differ, and only ${NAME[PLACES[t.caught.from]].toLowerCase()} carries the packet again (lower line).`;
     return `${again} Disk B ends up with ${holds}.`;
   }
-  if (!kinds.length) return `Disk B holds ${holds}, and nobody checked.`;
-  const why = place === "diskA" && kinds.includes("disk") ? " Disk A was wrong before any sum was taken." : "";
+  if (!kinds.length) return `Disk B holds ${holds}, and no check was made.`;
+  const why = place === "diskA" && kinds.includes("disk") ? " The line on disk A was wrong before any sum was computed." : "";
   return `Disk B holds <b>${holds}</b>, and every check found its two sums equal.${why}`;
 }
 

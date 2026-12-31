@@ -13,7 +13,7 @@ export const TEXT: Record<Ranked, string> = {
   kinds: "Carry different kinds of traffic",
   variety: "Run over any kind of network",
   manage: "Let many organizations manage its resources",
-  cost: "Cost little",
+  cost: "Be cost effective",
   attach: "Make a host easy to attach",
   account: "Account for what is used",
 };
@@ -36,23 +36,23 @@ export interface Decision {
 export const DECISIONS: Decision[] = [
   {
     id: "memory",
-    short: "who remembers a connection",
-    question: "Who remembers a connection?",
+    short: "where connection state is kept",
+    question: "Where is connection state kept?",
     options: [
-      { answer: "the two hosts", by: { survive: { why: "any gateway can fail", at: "4" } } },
-      { answer: "the gateways", by: { attach: { why: "a host needs less software", at: "7" } } },
+      { answer: "in the two hosts", by: { survive: { why: "any gateway can fail", at: "4" } } },
+      { answer: "in the gateways", by: { attach: { why: "a host needs less software", at: "7" } } },
     ],
   },
   {
     id: "promise",
-    short: "how hard a network tries",
+    short: "how reliably a network delivers",
     question: "What must a network do for a packet?",
     options: [
       {
-        answer: "try to deliver it",
-        by: { kinds: { why: "speech can’t wait for repairs", at: "5" }, variety: { why: "every network can do that much", at: "6" } },
+        answer: "deliver it most of the time",
+        by: { kinds: { why: "speech can’t wait for retransmissions", at: "5" }, variety: { why: "every network can do this", at: "6" } },
       },
-      { answer: "deliver it", by: { cost: { why: "no packet starts again from the sender", at: "7" } } },
+      { answer: "deliver it reliably", by: { cost: { why: "no packet is resent from the sender", at: "7" } } },
     ],
   },
   {
@@ -60,19 +60,19 @@ export const DECISIONS: Decision[] = [
     short: "which networks it suits",
     question: "Which networks does the design suit?",
     options: [
-      { answer: "all, none of them best", by: { variety: { why: "no kind is left out", at: "3, 6" } } },
-      { answer: "one kind, very well", by: { cost: { why: "nothing is wasted on the others", at: "3, 7" } } },
+      { answer: "any kind, optimized for none", by: { variety: { why: "no kind is excluded", at: "3, 6" } } },
+      { answer: "one kind, optimized for it", by: { cost: { why: "no overhead for the others", at: "3, 7" } } },
     ],
   },
   {
     id: "unit",
-    short: "what a gateway sees",
-    question: "What does a gateway see?",
+    short: "what a gateway handles",
+    question: "What does a gateway handle?",
     options: [
-      { answer: "single packets", by: { survive: { why: "it has nothing to forget", at: "4, 9" } } },
+      { answer: "single packets", by: { survive: { why: "it has no state to lose", at: "4, 9" } } },
       {
         answer: "whole conversations",
-        by: { manage: { why: "each can be given its share", at: "11" }, account: { why: "each can be counted", at: "11" } },
+        by: { manage: { why: "each can be given a share of the resources", at: "11" }, account: { why: "each can be counted", at: "11" } },
       },
     ],
   },
@@ -81,8 +81,8 @@ export const DECISIONS: Decision[] = [
     short: "how a failure is noticed",
     question: "How does a gateway learn that a network is down?",
     options: [
-      { answer: "it finds out by itself", by: { join: { why: "old networks may not say so", at: "4" } } },
-      { answer: "the network reports it", by: { survive: { why: "a way round is found sooner", at: "4" } } },
+      { answer: "it detects this itself", by: { join: { why: "existing networks may not report it", at: "4" } } },
+      { answer: "the network reports it", by: { survive: { why: "another path is found sooner", at: "4" } } },
     ],
   },
 ];
@@ -109,7 +109,7 @@ export const settleAll = (order: readonly Goal[]): Settled[] => DECISIONS.map((d
 
 export const toTop = (order: readonly Goal[], g: Goal): Goal[] => [g, ...order.filter((x) => x !== g)];
 
-/** The list as a business would have it: the first and the last goal exchanged. */
+/** The order for a commercial network: the first and the last goal exchanged. */
 export const BUSINESS: Goal[] = [GOALS[6], ...GOALS.slice(1, 6), GOALS[0]];
 
 /** "clark", "business", "reverse", or a goal to put first in Clark's order. */

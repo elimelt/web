@@ -64,7 +64,7 @@ function row(p: Proc, first: boolean): string {
 
 export function calls(s: Session): string {
   const most = 8;
-  return `<p>System calls made for <code>${s.last ? esc(s.last) : "an empty line"}</code>, by process</p><dl>${s.procs.slice(0, most).map((p, i) => row(p, i === 0)).join("")}</dl>${s.procs.length > most ? `<p>and ${s.procs.length - most} processes more</p>` : ""}`;
+  return `<p>System calls made for <code>${s.last ? esc(s.last) : "an empty line"}</code>, by process</p><dl>${s.procs.slice(0, most).map((p, i) => row(p, i === 0)).join("")}</dl>${s.procs.length > most ? `<p>and ${s.procs.length - most} more processes</p>` : ""}`;
 }
 
 /** The last prompt is the input's own, when the screen ends with one. */
@@ -77,10 +77,10 @@ export function screen(s: Session): { text: string; prompt: boolean } {
 const list = (l: string[]): string => l.join(" and ");
 export function note(s: Session): string {
   if (s.halted) return s.halted;
-  if (s.report.stuck) return `Nothing can move: ${s.report.stuck}. Interrupted.`;
+  if (s.report.stuck) return `Every process is waiting (${s.report.stuck}), so the command was interrupted.`;
   if (s.dead) return "The shell has ended.";
-  if (s.report.running.length) return `The prompt came back at once, while ${list(s.report.running)} went on.`;
-  if (s.report.prompt) return `The prompt came back after ${Number(s.report.prompt.toFixed(1))} s.`;
+  if (s.report.running.length) return `The prompt returned at once, and ${list(s.report.running)} continued in the background.`;
+  if (s.report.prompt) return `The prompt returned after ${Number(s.report.prompt.toFixed(1))} s.`;
   return "";
 }
 
@@ -102,9 +102,9 @@ export function tape(text: string): string {
 }
 
 export const tries = (ok: boolean[]): string =>
-  FEATURES.map((f, i) => `<button type="button" data-line="${esc(f.line)}" aria-label="Type ${esc(f.line)}, which ${ok[i] ? "works" : "doesn’t work yet"}" class="${ok[i] ? "ts-ok" : ""}"><span aria-hidden="true">${ok[i] ? "✓" : "–"}</span> <code>${esc(f.line)}</code></button>`).join("");
+  FEATURES.map((f, i) => `<button type="button" data-line="${esc(f.line)}" aria-label="Type ${esc(f.line)}, which ${ok[i] ? "works" : "doesn’t work in this version"}" class="${ok[i] ? "ts-ok" : ""}"><span aria-hidden="true">${ok[i] ? "✓" : "–"}</span> <code>${esc(f.line)}</code></button>`).join("");
 
-export const START = { source: VERSIONS.plain, lines: ["ls", "ls >there"] };
+export const START = { source: VERSIONS.out, lines: ["ls >there", "cat there"] };
 
 export function render(): string {
   const b = build(START.source) as Built & { error: null };

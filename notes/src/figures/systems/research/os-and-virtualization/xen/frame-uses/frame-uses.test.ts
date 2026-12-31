@@ -57,8 +57,9 @@ test("a frame can't point at itself writable when it is registered", () => {
 });
 
 test("the board says what the model did", () => {
-  assert.match(render(), /Check 2 is switched off/);
-  assert.match(noteHtml(attack("writable")), /2 steps, and no shorter way exists/);
-  assert.match(framesHtml(attack("writable")), /their<br>data/);
+  assert.match(render(), /Frame 3 is mapped after 2 steps/);
+  assert.match(noteHtml(begin("writable")), /Check 2 is off/);
+  assert.match(noteHtml(attack("writable")), /after 2 steps\.<\/b> No shorter attack exists/);
+  assert.match(framesHtml(attack("writable")), /data<br>exposed/);
   assert.match(noteHtml(turn(begin("writable"), { do: "write", frame: 0, word: 1, entry: { frame: 3, write: false } })), /Refused by check 1/);
 });

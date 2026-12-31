@@ -51,7 +51,7 @@ export const can = (prog: Program): boolean[] =>
 
 export type Built = { prog: Program; error: null } | { prog: null; error: { line: number; message: string } };
 export function build(source: string): Built {
-  if (source.length > 20_000) return { prog: null, error: { line: 1, message: "that is more code than this machine takes" } };
+  if (source.length > 20_000) return { prog: null, error: { line: 1, message: "the code is longer than the 20,000 characters allowed" } };
   try {
     return { prog: compile(source), error: null };
   } catch (e) {

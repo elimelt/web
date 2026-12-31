@@ -14,7 +14,7 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "In 2009 the multikernel paper proposed a kernel per core that shares nothing and sends messages. Guess its key measurement, see it repeated on a current processor, and check what became of each of its forecasts."
+description: "The multikernel paper (2009) proposed one kernel per core, with no shared data and communication by messages. Covers its main measurement, repeated on a current processor, the Barrelfish design, and its predictions compared with later systems."
 sources:
   - title: "The Multikernel: A new OS architecture for scalable multicore systems (SOSP 2009)"
     url: https://people.inf.ethz.ch/troscoe/pubs/sosp09-barrelfish.pdf
@@ -33,127 +33,122 @@ sources:
     type: dataset
 ---
 
-In 2009 the [multikernel paper](https://people.inf.ethz.ch/troscoe/pubs/sosp09-barrelfish.pdf) forecast computers with so many cores that a kernel whose cores share their data couldn't keep up. One of its authors has since called those predictions "[somewhat off base](https://www.sigops.org/?p=2072)". The experiment behind them still holds.
+The [multikernel paper](https://people.inf.ethz.ch/troscoe/pubs/sosp09-barrelfish.pdf) of 2009 proposed a separate kernel for every core. The kernels share no data and communicate by messages. The authors expected that kernels with shared data could not keep up with growing numbers of cores. One author has since called these predictions "[somewhat off base](https://www.sigops.org/?p=2072)".
 
-## Four cores, one structure
+The experiment behind the proposal gives the same result on a current processor. When several cores change the same data, and each change touches more than a few cache lines, sending the changes to one owner costs less than sharing the lines.
 
-A kernel is full of structures that any core may have to change: the lists of threads waiting to run, the free memory, the tables of a process's address space. The experiment reduces such a change to its simplest form, adding one to a number in each of a few cache lines, and tries two ways of making it. Either every core changes the lines itself, or one core owns them and the others send it requests.
+<span id="four-cores-one-structure"></span>
 
-Below are four cores of a current server processor, all changing the same lines as fast as they can. An update of sixteen lines costs each of them over 3,000 cycles, while a core with the lines to itself needs 215. What would it cost to send the owner a request and wait for its answer?
+## Cost of an update: shared data or a message
+
+In a shared kernel, any core may change the run queues, free memory or page tables. The experiment reduces such a change to adding one to a number in each of a few cache lines. Either every core changes the lines itself, or one core owns them and the others send it requests.
+
+The figure shows both methods on four cores of a current server processor that update the same lines continuously. With sharing, an update of sixteen lines costs each core over 3,000 cycles, while a core with the lines to itself needs 215. A request to the owner costs about 640 cycles, for one line or for sixteen.
 
 <ShareOrAsk id="cost" />
 
-The request costs about 640 cycles, for one line or for sixteen.
-
-A core may write a line only when no other cache holds a copy, so before each write the line has to [come over from the core that wrote it last](/hardware/computer-architecture/multiprocessors-cache-coherence). Cores that change the same lines are already taking turns, and at every turn the data makes a trip.<Side>The [false sharing benchmarks](/systems/performance/microbenchmarks/false_sharing) time that trip on its own, for cores that don't even want the same number.</Side> With an owner, the data stays in one cache. The request travels to it.
+A core may write a line only when no other cache holds a copy, and the line first has to [move from the core that wrote it last](/hardware/computer-architecture/multiprocessors-cache-coherence).<Side>The [false sharing benchmarks](/systems/performance/microbenchmarks/false_sharing) time that transfer on its own.</Side> With an owner, only the request and the answer move.
 
 In the program, `get` is an ordinary load and `set` an ordinary store, both kept in order:
 
 <Listing id="loops" file="barrelfish-experiments/share_or_ask.c" lines="33-65" name="share_or_ask.c" />
 
-Count the trips. Sharing makes one for <Try on="loops" do="37-38">each line of the update</Try>. An exchange with the owner makes four, whatever the update: the caller takes the request line back from the owner's cache <Try on="loops" do="46">to write in it</Try>, the owner fetches it <Try on="loops" do="61">to read</Try>, and <Try on="loops" do="63">the answer</Try> does the same <Try on="loops" do="47">in the other direction</Try>.
+Both costs follow from the number of transfers. Sharing needs one for <Try on="loops" do="37-38">each line of the update</Try>. A request needs four, whatever the size of the update. The caller fetches the request line <Try on="loops" do="46">to write in it</Try>, and the owner fetches it <Try on="loops" do="61">to read</Try>. <Try on="loops" do="63">The answer</Try> takes two more <Try on="loops" do="47">in the other direction</Try>.
 
-By that count the two should cost about the same at four lines. In the runs above they do, with <Try on="cost" do="2">two cores</Try> as well as with <Try on="cost" do="4">four</Try>. In a later batch they met at three lines with four cores, and at about six with two. The paper found the same crossing in 2009, on sixteen cores in four AMD processors. A trip took a different time there, but both sides of the comparison are paid in trips.<Side>The paper counts [two round trips for each message](https://people.inf.ethz.ch/troscoe/pubs/sosp09-barrelfish.pdf) (section 4.6). Here a trip takes about 160 cycles, going by two cores that share.</Side>
+By this count the two methods cost the same at four lines. The measured curves cross at about that size, with <Try on="cost" do="2">two cores</Try> and with <Try on="cost" do="4">four</Try>. In a later batch they crossed at three lines with four cores, and at about six with two.
 
-A single line is cheaper than the count allows, 75 cycles with two cores. A core that has fetched it gets in about three updates before the other takes it away. With more lines in an update that happens far less.<Side>An atomic add returns the value it found, which tells a core whether anyone else wrote the line since its last turn. [Counted that way](barrelfish-experiments/count_trips.c), a lone line was fetched for 3 or 4 updates in 10. With four lines or more it was about 7 in 10 for two cores, and 9 for four.</Side>
+The paper found the same crossing on sixteen cores in four AMD processors. Both costs are multiples of the transfer time, which differs there.<Side>The paper counts [two round trips for each message](https://people.inf.ethz.ch/troscoe/pubs/sosp09-barrelfish.pdf) (section 4.6). Here a transfer takes about 160 cycles, judging by the cost per line when two cores share.</Side>
 
-More cores add queues. A core that wants a line waits for everyone ahead of it. On the paper's machine an update took under 30 cycles on one core, and almost 12,000 more with all sixteen at work. Callers queue too, at the owner. Four cores are too few to show much of this: sharing costs each of them about 200 cycles a line, against 160 with two.
+A single line costs less than the count predicts, 75 cycles with two cores. A core that has fetched the line completes about three updates before the other core takes it away. With more lines, most updates need a new fetch.<Side>In a [separate count](barrelfish-experiments/count_trips.c), a single line was fetched in 3 or 4 of 10 updates. With four lines or more, each line was fetched in about 7 of 10 updates with two cores, and in 9 of 10 with four.</Side>
 
-The paper's cores shared without a lock, and a kernel usually needs one. The lock is a contended line itself, and it makes a small update dear: four cores pay 600 cycles for one line, as much as asking costs.
+### Queueing and locks
 
-Large updates get cheaper, 1,040 cycles for sixteen lines. Under a lock the writes can be ordinary ones, which have several lines on the way at once, where atomic writes fetch line after line. Asking is still cheaper.
+With more cores, each one waits longer for a line. On the paper's machine an update took under 30 cycles on one core, and almost 12,000 more with all sixteen at work. Requests also queue at the owner.
 
-### Not waiting for the answer
+Four cores show little of this. Sharing costs each of them about 200 cycles a line, against 160 with two cores.
 
-Nearly all of a caller's time goes to trips, and the owner needs very little of it. A caller that puts its request in a queue and carries on pays about 90 cycles for an update of eight lines, a seventh of what waiting costs, because the trips of one request overlap with those of the next.
+The paper measured sharing without a lock, but a kernel usually needs one, and the lock is itself a contended line. With four cores it raises the cost of a one-line update to 600 cycles, about as much as a request.
 
-It's only an option when the caller doesn't need the result yet. The paper argues for this kind of call but didn't time it. It timed the kind that waits, and inferred the rest from how little the owner did for each request.
+For sixteen lines a lock lowers the cost to 1,040 cycles, still more than a request. Ordinary writes under a lock transfer several lines at once, while atomic writes fetch them one after another.
 
-Counted for the whole machine, with eight lines in an update:
+<span id="not-waiting-for-the-answer"></span>
 
-| Four cores | one update finished every |
+### Requests that do not wait for the answer
+
+A caller that doesn't need the result yet can put its request in a queue and continue. It then spends about 90 cycles for an update of eight lines, a seventh of what waiting costs, because the transfers of successive requests overlap.
+
+The paper argues for such calls but timed only calls that wait. It inferred the gain from the short time the owner spent on each request.
+
+Throughput of the whole machine, with eight lines in an update:
+
+| Four cores | One update finished every |
 | --- | --- |
 | all four change the lines | 400 cycles |
-| three ask one owner, and wait | 210 cycles |
-| three ask one owner, and don't | 30 cycles |
+| three send requests to one owner, and wait | 210 cycles |
+| three send requests to one owner, and don't wait | 30 cycles |
 
 <details>
-<summary>How it was measured</summary>
+<summary>How this was measured</summary>
 
-[`share_or_ask.c`](barrelfish-experiments/share_or_ask.c) ran on a virtual machine with four cores of one Intel Xeon at 2.1 GHz. Each point is the median of 13 runs of 50 ms, in random order, and the band around a line holds the middle half of them. Every run checks that no update was lost. Cycles are those of the processor's constant-rate counter.
+[`share_or_ask.c`](barrelfish-experiments/share_or_ask.c) ran on a virtual machine with four cores of one Intel Xeon at 2.1 GHz. Each point is the median of 13 runs of 50 ms, in random order, and the band around a line holds the middle half of them. Every run checks that no update was lost. Cycles are counted by the processor's constant-rate counter.
 
-When four cores ask, one of them is the owner and three are callers. Each caller has a cache line for its request and one for the answer. The queue has 16 slots per caller. Four cores in one processor say nothing about several sockets, where trips take longer.
+When cores send requests, one of them is the owner and the others are callers. The queue has 16 slots per caller. The runs do not cover several sockets, where transfers take longer.
 
-Sharing here has no lock, as in the paper: each line gets an atomic add, and an update of several lines isn't one indivisible change. The owner's updates are, since it does one at a time. The lock measured beside it is a plain spinlock.
+Without a lock, a shared update of several lines is not atomic. The owner's updates are, because it does one at a time. The lock measured is a plain spinlock.
 
-Sharing twelve lines is cheaper than its neighbours on the chart suggest, and with two cores cheaper than sharing eight. That came back in every batch of runs, and its cause is still open. An earlier batch on the same virtual machine put sharing by four cores up to 30% higher ([its runs](barrelfish-experiments/runs-earlier-share.csv)).
+In every batch, shared updates of twelve lines cost less than the neighbouring points suggest, and with two cores less than updates of eight. The cause is unknown.
 
-In a [later batch](barrelfish-experiments/runs-later.jsonl) every trip took about half as long again.
+An [earlier batch](barrelfish-experiments/runs-earlier-share.csv) on the same virtual machine put sharing by four cores up to 30% higher. In a [later batch](barrelfish-experiments/runs-later.jsonl) every transfer took about half as long again.
 
 </details>
 
-## An operating system built on that result
+<span id="an-operating-system-built-on-that-result"></span>
 
-If the hardware sends messages whenever cores share, the paper argues, the kernel may as well send its own and choose them well. The design rests on three principles:
+## The multikernel design and Barrelfish
 
-1. **Make all inter-core communication explicit.** A message can be queued, batched, or sent by a better route. A cache miss can only be waited for.
-2. **Make the OS structure hardware-neutral.** Only the code that carries messages and the code that drives the processor know which machine they are on.
+The hardware sends messages whenever cores share data, and the paper argues that a kernel should send its own instead. The design has three principles:
+
+1. **Make all inter-core communication explicit.** A message can be queued, batched or routed. On a cache miss, a core can only wait.
+2. **Make the OS structure hardware-neutral.** Only the code that carries messages and the code that drives the processor depend on the machine.
 3. **View state as replicated instead of shared.** Each core reads its own copy, and a change goes out to the others as a message.
 
-Barrelfish, the system they built, runs a separate small kernel on every core, the CPU driver. It knows about its own core and nothing else. Beside it runs an ordinary process, the monitor, which keeps this core's copies in step with those of the other monitors. Their messages are cache lines that one side writes and the other polls, like the request line above. The kernels share no other memory.
+In Barrelfish, the authors' system, the kernel on each core is the **CPU driver**, which handles that core alone. An ordinary process, the **monitor**, exchanges messages with the other monitors to keep this core's copies up to date. A message is a cache line that one side writes and the other polls, and the kernels share no other memory.
 
-This goes further than the experiment, which had one owner and no copies. Copies make reading cheap and changing dear, because a change must reach every core that holds one.
+Copies, which the experiment didn't include, make reads faster and changes more expensive, because a change must reach every core that holds one.
 
-Unmapping a page is a change of that kind. Any core may hold a copy of the page's old translation, and [all of them must drop it](/systems/operating-systems/memory/tlb) before the page can be reused. Linux and Windows interrupted the other cores one after another. A Barrelfish monitor sends one message to each processor chip, and the core that gets it passes it on to its neighbours, on all chips at once. As more cores map the page, the whole operation "quickly outperforms" both.
+Before an unmapped page can be reused, [every core must drop its copy of the old translation](/systems/operating-systems/memory/tlb). Linux and Windows interrupted the other cores one after another. A Barrelfish monitor sends one message to each processor chip, and the receiving cores pass it on within their chips in parallel. As more cores map the page, this "quickly outperforms" both.
 
-The monitor has a price. It is a process of its own, so what used to be one system call becomes [a request to another process](/systems/operating-systems/kernels-and-processes/components#what-a-wall-costs), and each costs several thousand cycles more.
+Because the monitor is a separate process, most system calls become [requests to another process](/systems/operating-systems/kernels-and-processes/components#measured-cost-of-a-file-system-in-a-process), which cost several thousand cycles more.
 
-The prototype "never shares data", though the third principle allows it as an optimization between nearby cores. So the paper doesn't say where sharing would have been the better choice. The left end of the chart is one such place.
+The third principle allows sharing as an optimization between nearby cores, but the prototype "never shares data". The prototype therefore doesn't show where sharing would be the better choice. Updates of one to three lines in the figure are such a case.
 
-## Seventeen years later
+<span id="seventeen-years-later"></span>
+
+## Predictions and later developments
 
 | The paper expected | Since then |
 | --- | --- |
 | Hardware will limit cache coherence, or drop it | Server and desktop processors kept it. One Linux image can be built for [8,192 coherent x86 cores](https://github.com/torvalds/linux/blob/v7.4/arch/x86/Kconfig). |
-| Kernels that share their data won't scale | Within a year Linux was made to, on 48 cores (below). |
-| Operating systems will replicate their state | They did, inside the shared kernel, one structure at a time. |
-| Telling other cores to drop a translation needs better messages | Hardware took it over. Linux 7.4 uses AMD's broadcast instruction [once a process runs on four cores](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/tlb.c). |
-| Cores will differ too much for one kernel | One Linux runs on [big and little cores](https://github.com/torvalds/linux/blob/v7.4/Documentation/scheduler/sched-capacity.rst) together. With a processor of another kind it exchanges messages: NVIDIA's GPUs run their own system, and the Linux driver [sends it requests through a queue](https://github.com/torvalds/linux/blob/v7.4/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/rpc.c). |
+| Kernels that share their data won't scale | Within a year a modified Linux did, on 48 cores (below). |
+| Operating systems will replicate their state | They did, for individual structures inside a shared kernel. |
+| Telling other cores to drop a translation needs better messages | Hardware can now do it. Linux 7.4 uses AMD's broadcast instruction [once a process runs on four cores](https://github.com/torvalds/linux/blob/v7.4/arch/x86/mm/tlb.c). |
+| Cores will differ too much for one kernel | One Linux kernel runs on [big and little cores](https://github.com/torvalds/linux/blob/v7.4/Documentation/scheduler/sched-capacity.rst) together. With a processor of another kind it exchanges messages: NVIDIA's GPUs run their own system, and the Linux driver [sends it requests through a queue](https://github.com/torvalds/linux/blob/v7.4/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/rpc.c). |
 | One kernel for each core or group of cores | Not in Linux 7.4. [Patches that run several kernels on one machine](https://lkml.indiana.edu/2510.2/04050.html) were posted in 2025. |
 
-The answer about scaling came from [MIT](https://www.usenix.org/conference/osdi10/analysis-linux-scalability-many-cores). They ran seven applications on Linux with 48 cores, found where each stopped scaling, and repaired it: small changes to the programs, and 16 to the kernel, 3,002 lines in all. They concluded that there was "no scalability reason to give up on traditional operating system organizations just yet".
+The result on scaling came from [MIT](https://www.usenix.org/conference/osdi10/analysis-linux-scalability-many-cores). The authors ran seven applications on Linux with 48 cores, found what limited their scaling and fixed it. This took small changes to the programs and 16 to the kernel, 3,002 lines in all. They concluded that there was "no scalability reason to give up on traditional operating system organizations just yet". The measurements come from one machine, and the authors call the conclusion speculative.
 
-They call that conclusion speculative themselves. It covers seven applications on one machine, and it doesn't contradict the experiment: most of the repairs stop cores from writing the same lines. What it argues against is starting again because sharing is expensive.
+The result is consistent with the multikernel experiment, since most of the changes stop cores from writing the same lines.
 
-Andrew Baumann, the paper's first author, [later wrote](https://www.sigops.org/?p=2072) that "it was perhaps a mistake to focus so strongly on scalability", since the variety of processors has become the real issue. The paper's first title said "heterogeneous multicore systems". It became "scalable" after reviewers objected that no such machine had been tested.
+Andrew Baumann, the multikernel paper's first author, [later wrote](https://www.sigops.org/?p=2072) that "it was perhaps a mistake to focus so strongly on scalability", because the variety of processors has become the real issue.
 
-Barrelfish had its last release in March 2020, and [its site](https://barrelfish.org) says the project is no longer active.
+The last Barrelfish release was in March 2020, and [the project](https://barrelfish.org) is no longer active.
 
-## What Linux took
+<span id="what-linux-took"></span>
 
-Three pieces of Linux 7.4 follow. For each, decide what travels between cores: the data, a request, or nothing.
+## Sharing, messages and local copies in Linux
 
-<details>
-<summary>A counter that every core increments all the time, such as the free blocks of an ext4 file system</summary>
+Linux 7.4 uses all three:
 
-Nothing travels, most of the time. Each core counts in a line of its own and [adds the sum to the shared total](https://github.com/torvalds/linux/blob/v7.4/lib/percpu_counter.c) once it reaches 32, or more on a machine with many cores. Done that way, the one-line update above costs 14 cycles with four cores at work, against 168 shared. The price moves to the reader: the exact total means visiting every core's line. MIT's one new device, the sloppy counter, is the same idea for reference counts.
-
-</details>
-
-<details>
-<summary>Waking a thread that belongs on another core's run queue</summary>
-
-It depends on the machine. If the two cores share a cache and the other one is busy, the waker takes the lock and edits the queue itself, so the data travels. If they share none, or the other is idle, it [leaves a request](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c) for the other core to carry out.
-
-</details>
-
-<details>
-<summary>The page tables of a process whose threads run on several cores</summary>
-
-The data travels: there is one set of tables, changed under locks. What each core keeps for itself is the TLB, and those copies are brought in step by interrupts, or by the broadcast instruction.
-
-</details>
-
-In the second case Linux picks between the chart's two ways each time, by whether the trip would be a long one. The comment above that test reads:
-
-> If the CPU does not share cache, then queue the task on the remote rqs wakelist to avoid accessing remote data.
+- **Per-CPU counters.** For a counter that every core changes often, such as the free blocks of an ext4 file system, each core counts in a line of its own. It [adds its count to the shared total](https://github.com/torvalds/linux/blob/v7.4/lib/percpu_counter.c) once it reaches 32, or more on a machine with many cores. The one-line update above then costs 14 cycles with four cores at work, against 168 shared. An exact total requires reading every core's line. MIT's one new mechanism, the sloppy counter, does the same for reference counts.
+- **Page tables.** A process has one set of tables for all its cores, changed under locks. Each core caches translations in its TLB, and interrupts or the broadcast instruction keep them consistent.
+- **Remote wakeups.** A woken thread may belong on another core's run queue. If the two cores share a cache and the other one is busy, the waking core takes the lock and changes that queue itself. Otherwise it [leaves a request](https://github.com/torvalds/linux/blob/v7.4/kernel/sched/core.c) for the other core, which avoids remote data access when they share no cache.

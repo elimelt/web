@@ -120,8 +120,9 @@ test("each version does what the text says of it, and nothing before it", () => 
 
 test("the markup is whole at build time and after odd input", () => {
   const html = render();
-  assert.match(html, /cannot access/);
-  assert.equal(html.match(/<em>/g)!.length, 21);
+  assert.match(html, /% cat there\ncmds\nnames\nsrc\nthere\n/);
+  assert.equal(html.match(/<em>/g)!.length, 26);
+  assert.equal(html.match(/<mark>/g)!.length, 5);
   for (const l of ["", "<b>", "|", "| |", ">", "a".repeat(200), "ls ".repeat(66), "ls >there >too"]) {
     for (const v of ["plain", "pipe"]) {
       const s = play(compile(VERSIONS[v]), [l]);
