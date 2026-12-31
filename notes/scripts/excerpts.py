@@ -92,12 +92,12 @@ def render(e, lines):
             while p["kind"] == "fold" and not lines[tail - 1].strip():
                 tail -= 1
             out += at(n, p["from"] - 1)
-            out.append(f"//@ {p['kind']} {p['from']}-{p['to']} {p['label']}")
+            out.append(f"//@ {p['kind']} {p['from']}-{tail} {p['label']}")
             if p["kind"] == "drop" and p["label"] == "comments" and not comments(lines[p["from"] - 1 : p["to"]]):
                 sys.exit(f"{e['name']}: lines {p['from']}-{p['to']} hold more than comments")
             if p["kind"] == "fold":
-                out += at(p["from"], p["to"]) + ["//@ end"]
-            n = p["to"] + 1
+                out += at(p["from"], tail) + ["//@ end"]
+            n = tail + 1
         out += at(n, r["to"])
     return "\n".join(out) + "\n"
 

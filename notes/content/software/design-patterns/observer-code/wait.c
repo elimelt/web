@@ -6,10 +6,10 @@ static int __wake_up_common(struct wait_queue_head *wq_head, unsigned int mode,
 	wait_queue_entry_t *curr, *next;
 	bool poll_woken = false;
 
-//@ fold 103-104 Check that the caller holds the queue's lock
+//@ fold 103-103 Check that the caller holds the queue's lock
 	lockdep_assert_held(&wq_head->lock);
-
 //@ end
+
 	list_for_each_entry_safe(curr, next, &wq_head->head, entry) {
 		unsigned flags = curr->flags;
 		int ret;

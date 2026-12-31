@@ -28,7 +28,7 @@ int sqlite3_exec(
     pStmt = 0;
 //@ end
     rc = sqlite3_prepare_v2(db, zSql, -1, &pStmt, &zLeftover);
-//@ fold 54-64 Skip a comment, stop at an error
+//@ fold 54-63 Skip a comment, stop at an error
     assert( rc==SQLITE_OK || pStmt==0 );
     if( rc!=SQLITE_OK ){
       continue;
@@ -39,8 +39,8 @@ int sqlite3_exec(
       continue;
     }
     callbackIsInit = 0;
-
 //@ end
+
     while( 1 ){
       int i;
       rc = sqlite3_step(pStmt);

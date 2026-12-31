@@ -18,12 +18,12 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 		return NOTIFY_DONE;
 	}
 
-//@ fold 1522-1525 Ignore an interface without an IPv4 configuration
+//@ fold 1522-1524 Ignore an interface without an IPv4 configuration
 	in_dev = __in_dev_get_rtnl(dev);
 	if (!in_dev)
 		return NOTIFY_DONE;
-
 //@ end
+
 	switch (event) {
 	case NETDEV_UP:
 		in_dev_for_each_ifa_rtnl(ifa, in_dev) {
@@ -67,12 +67,12 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 	return NOTIFY_DONE;
 }
 //@ drop 1564-1564 comments
-//@ fold 1565-1568 The same for address changes
+//@ fold 1565-1567 The same for address changes
 static struct notifier_block fib_inetaddr_notifier = {
 	.notifier_call = fib_inetaddr_event,
 };
-
 //@ end
+
 static struct notifier_block fib_netdev_notifier = {
 	.notifier_call = fib_netdev_event,
 };

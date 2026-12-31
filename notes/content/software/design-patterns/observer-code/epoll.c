@@ -13,7 +13,7 @@ static int ep_poll_callback(wait_queue_entry_t *wait, unsigned mode, int sync, v
 
 	spin_lock_irqsave(&ep->lock, flags);
 //@ drop 1501-1501 comments
-//@ fold 1502-1512 Busy polling, and descriptors disabled by EPOLLONESHOT
+//@ fold 1502-1511 Busy polling, and descriptors disabled by EPOLLONESHOT
 	ep_set_busy_poll_napi_id(epi);
 
 	/*
@@ -24,8 +24,8 @@ static int ep_poll_callback(wait_queue_entry_t *wait, unsigned mode, int sync, v
 	 */
 	if (!(epi->event.events & ~EP_PRIVATE_BITS))
 		goto out_unlock;
-
 //@ end
+
 //@ drop 1513-1518 comments
 	if (pollflags && !(pollflags & epi->event.events))
 		goto out_unlock;
@@ -76,7 +76,7 @@ static int ep_poll_callback(wait_queue_entry_t *wait, unsigned mode, int sync, v
 out_unlock:
 	spin_unlock_irqrestore(&ep->lock, flags);
 
-//@ fold 1572-1601 Wake that instance, and detach if the file is going away
+//@ fold 1572-1600 Wake that instance, and detach if the file is going away
 	/* We have to call this outside the lock */
 	if (pwake)
 		ep_poll_safewake(ep, epi, pollflags & EPOLL_URING_WAKE);
@@ -106,7 +106,7 @@ out_unlock:
 		list_del_init(&wait->entry);
 		smp_store_release(&ep_pwq_from_wait(wait)->whead, NULL);
 	}
-
 //@ end
+
 	return ewake;
 }

@@ -35,7 +35,7 @@ static void
 ResourceOwnerReleaseAll(ResourceOwner owner, ResourceReleasePhase phase,
 						bool printLeakWarnings)
 {
-//@ fold 351-374 Find the entries, which are in an array or, if there are many, a hash table
+//@ fold 351-373 Find the entries, which are in an array or, if there are many, a hash table
 	ResourceElem *items;
 	uint32		nitems;
 	bool		using_arr;
@@ -59,8 +59,8 @@ ResourceOwnerReleaseAll(ResourceOwner owner, ResourceReleasePhase phase,
 		nitems = owner->nhash;
 		using_arr = false;
 	}
-
 //@ end
+
 //@ drop 375-380 comments
 	while (nitems > 0)
 	{

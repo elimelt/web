@@ -44,7 +44,7 @@ __register_chrdev_region(unsigned int major, unsigned int baseminor,
 	ret = -EBUSY;
 	i = major_to_index(major);
 	for (curr = chrdevs[i]; curr; prev = curr, curr = curr->next) {
-//@ fold 137-148 Pass over ranges that don't overlap the new one
+//@ fold 137-147 Pass over ranges that don't overlap the new one
 		if (curr->major < major)
 			continue;
 
@@ -56,12 +56,12 @@ __register_chrdev_region(unsigned int major, unsigned int baseminor,
 
 		if (curr->baseminor >= baseminor + minorct)
 			break;
-
 //@ end
+
 		return ERR_PTR(ret);
 	}
 //@ drop 151-151 comments
-//@ fold 152-164 Fill in the entry and link it into the list
+//@ fold 152-163 Fill in the entry and link it into the list
 	cd->major = major;
 	cd->baseminor = baseminor;
 	cd->minorct = minorct;
@@ -74,7 +74,7 @@ __register_chrdev_region(unsigned int major, unsigned int baseminor,
 		cd->next = prev->next;
 		prev->next = cd;
 	}
-
 //@ end
+
 	return_ptr(cd);
 }

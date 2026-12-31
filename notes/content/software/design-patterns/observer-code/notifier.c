@@ -50,11 +50,11 @@ static int notifier_call_chain(struct notifier_block **nl,
 //@ end
 		ret = nb->notifier_call(nb, val, v);
 
-//@ fold 88-90 Count the calls
+//@ fold 88-89 Count the calls
 		if (nr_calls)
 			(*nr_calls)++;
-
 //@ end
+
 		if (ret & NOTIFY_STOP_MASK)
 			break;
 		nb = next_nb;

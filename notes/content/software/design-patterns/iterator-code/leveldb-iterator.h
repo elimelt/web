@@ -2,15 +2,15 @@
 //@ lines 24-81
 class LEVELDB_EXPORT Iterator {
  public:
-//@ fold 26-32 Constructor and destructor
+//@ fold 26-31 Constructor and destructor
   Iterator();
 
   Iterator(const Iterator&) = delete;
   Iterator& operator=(const Iterator&) = delete;
 
   virtual ~Iterator();
-
 //@ end
+
 //@ drop 33-34 comments
   virtual bool Valid() const = 0;
 //@ drop 36-38 comments

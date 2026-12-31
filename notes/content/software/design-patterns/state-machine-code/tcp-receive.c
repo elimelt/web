@@ -25,7 +25,7 @@ case TCP_SYN_RECV:
 	tcp_set_state(sk, TCP_ESTABLISHED);
 	sk->sk_state_change(sk);
 
-//@ fold 7388-7411 Wake the socket and set the send window
+//@ fold 7388-7410 Wake the socket and set the send window
 	/* Note, that this wakeup is only for marginal crossed SYN case.
 	 * Passively open sockets are not waked up, because
 	 * sk->sk_sleep == NULL and sk->sk_socket == NULL.
@@ -49,18 +49,18 @@ case TCP_SYN_RECV:
 	tcp_fast_path_on(tp);
 	if (sk->sk_shutdown & SEND_SHUTDOWN)
 		tcp_shutdown(sk, SEND_SHUTDOWN);
-
 //@ end
+
 	break;
 
 case TCP_FIN_WAIT1: {
 	int tmo;
 
-//@ fold 7417-7419 TCP Fast Open
+//@ fold 7417-7418 TCP Fast Open
 	if (req)
 		tcp_rcv_synrecv_state_fastopen(sk);
-
 //@ end
+
 	if (tp->snd_una != tp->write_seq)
 		break;
 

@@ -5,11 +5,11 @@ void tcp_set_state(struct sock *sk, int state)
 	int oldstate = sk->sk_state;
 //@ cut 2984-3016 Compile-time checks that BPF programs see the same numbers
 
-//@ fold 3018-3020 Tell the BPF programs that asked for state changes
+//@ fold 3018-3019 Tell the BPF programs that asked for state changes
 	tcp_call_bpf_flag(sk, BPF_SOCK_OPS_STATE_CB, oldstate, state);
 	bpf_tcp_ops_call(set_state, sk, state);
-
 //@ end
+
 	switch (state) {
 	case TCP_ESTABLISHED:
 		if (oldstate != TCP_ESTABLISHED)
