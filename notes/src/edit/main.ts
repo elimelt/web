@@ -480,8 +480,7 @@ function asSource(b: Block): void {
   area.addEventListener("blur", () => void end(true));
   area.addEventListener("keydown", (e) => {
     e.stopPropagation();
-    if (e.key === "Escape") e.preventDefault(), void end(false);
-    else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.preventDefault(), area.blur();
+    if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) e.preventDefault(), area.blur();
   });
   grow(area);
   area.focus();

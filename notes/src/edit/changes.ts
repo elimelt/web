@@ -61,12 +61,12 @@ export function likeness(a: string, b: string): number {
   return (2 * both) / (x.length + y.length);
 }
 
-/** The pieces of a source between blank lines, and each line of those that have several. */
-function blocks(source: string): { start: number; text: string }[] {
-  const out: { start: number; text: string }[] = [];
-  for (const m of source.matchAll(/[^\n]+(?:\n[^\n]+)*/g)) {
+/** The pieces of a source between blank lines, each line of those that have several, and each block of code whole. */
+function blocks(source: string): { start: number; text: string; part?: boolean }[] {
+  const out: { start: number; text: string; part?: boolean }[] = [];
+  for (const m of source.matchAll(/^([ \t>]*)(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?\n)?[ \t>]*\2[`~]*[ \t]*$|[^\n]+(?:\n(?![ \t>]*(?:`{3}|~{3}))[^\n]+)*/gm)) {
     out.push({ start: m.index, text: m[0] });
-    if (m[0].includes("\n")) for (const l of m[0].matchAll(/[^\n]+/g)) out.push({ start: m.index + l.index, text: l[0] });
+    if (!m[2] && m[0].includes("\n")) for (const l of m[0].matchAll(/[^\n]+/g)) out.push({ start: m.index + l.index, text: l[0], part: true });
   }
   return out;
 }
@@ -91,13 +91,14 @@ export function place(item: Item, source: string): Placed {
     }
   }
   if (best >= 0) return { ...item, start: best, before: source.slice(Math.max(0, best - 120), best), state: "here" };
-  if (item.kind === "delete" && item.before && source.includes(item.before.trimEnd().slice(-40))) return { ...item, state: "done" };
-  let like = 0.5, found: { start: number; text: string } | undefined;
+  // To be removed and gone is done, unless it only reads a little differently now.
+  let like = item.kind === "delete" ? 0.7 : 0.5, found: { start: number; text: string } | undefined;
   for (const b of blocks(source)) {
+    if (b.part && item.old.includes("\n")) continue;
     const l = Math.max(likeness(item.old, b.text), added ? likeness(added, b.text) : 0);
     if (l > like) (like = l), (found = b);
   }
-  if (!found) return { ...item, state: "lost" };
+  if (!found) return { ...item, state: item.kind === "delete" ? "done" : "lost" };
   // Marks at the start of the line belong to the list or quote, not to the words.
   const lead = /^[ \t]*(?:>[ \t]?)*(?:[-*+][ \t]+|\d+[.)][ \t]+)?/.exec(found.text)![0].length;
   const skip = /^(?:[ \t]|>|[-*+][ \t]|\d+[.)])/.test(item.old) ? 0 : lead;

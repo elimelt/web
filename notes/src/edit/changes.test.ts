@@ -105,6 +105,16 @@ test("a change finds its place after the note was changed around it", () => {
   assert.equal(other.state, "changed");
   assert.equal(other.now, "First paragraph, with $x$ inside it.");
   assert.equal(place(on("Last words.", { kind: "delete" }), SOURCE.replace("\nLast words.\n", "")).state, "done");
+  // Reworded and still there: the removal is not done.
+  const long = "An old copy can also hide accesses to the page.";
+  const gone = { ...on("Last words.", { kind: "delete" }), old: long, length: long.length };
+  assert.equal(place(gone, SOURCE.replace("Last words.", "An old copy can also hide some accesses to the page.")).state, "changed");
+  assert.equal(place({ ...gone, before: "- " }, SOURCE).state, "done");
+  // Code is found whole, blank lines and all, and not by one line of it.
+  const code = "```sh\ngrep TLB: /proc/interrupts\n```", now = "```sh\n# so far\n\ngrep TLB: /proc/interrupts\n```";
+  const fence = place({ ...gone, kind: "edit", tag: "pre", old: code, length: code.length, new: "```sh\ncat /proc/interrupts\n```" }, `${SOURCE}\n${now}\n`);
+  assert.equal(fence.state, "changed");
+  assert.equal(fence.now, now);
   assert.equal(place(on("Inside the fold.", { kind: "comment", note: "?" }), "Nothing alike here.").state, "lost");
 });
 

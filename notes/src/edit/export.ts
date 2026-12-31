@@ -71,7 +71,7 @@ function entry(r: Ready, i: Placed, n: number, commit: string): string {
     else if (!sure(r, i)) out.push("It should say:", fence(i.new ?? "", "text"));
     else out.push("Rewritten as:", fence(i.new ?? "", "text"));
   }
-  if (i.kind === "delete") out.push(fence(short(i.old, 300), "text"));
+  if (i.kind === "delete" && i.state === "here") out.push(fence(short(i.old, 300), "text"));
   if (i.kind === "insert") out.push(fence((i.new ?? "").trim(), "markdown"));
   if (i.kind === "comment") {
     if (i.quote) out.push(`On the words: “${i.quote.replace(/\s+/g, " ")}”`);
@@ -98,7 +98,7 @@ export function write(ready: Ready[], about: { commit: string; day: string }): s
   const counts = [changes && plural(changes, "change"), comments && plural(comments, "comment")].filter(Boolean).join(" and ");
 
   const steps: string[] = [];
-  if (patch) steps.push("Save the patch at the end as `changes.patch` and run `git apply changes.patch` from the top of the repository. It holds every change listed below" + (byHand ? ` except ${byHand === 1 ? "one, which says so" : `${byHand}, which say so`}` : "") + ". If the files have moved on and it doesn't apply, make the same changes by hand.");
+  if (patch) steps.push("Save the patch at the end as `changes.patch` and run `git apply changes.patch` from the top of the repository. It holds every change listed below" + (byHand ? ` except ${byHand === 1 ? "one, which says so" : `${byHand}, which say so`}` : "") + ". If the files have changed since and it doesn't apply, `git apply --reject` applies the parts that still fit. Make the rest by hand from the list, around the newer wording.");
   if (byHand) steps.push(`Make the ${byHand === 1 ? "change that is" : "changes that are"} not in the patch by hand.`);
   if (comments) steps.push("Go through the comments. Each asks for something and leaves the wording open.");
   const out = [
