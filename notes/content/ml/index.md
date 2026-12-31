@@ -7,16 +7,16 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Where to find what in the machine learning notes, by what you want to do: understand a model, build with one, train a large one, serve it, or make its kernels fast."
+description: "The six sections of the machine learning notes and what each covers: deep learning, natural language, recommender systems, training systems, serving systems and GPU programming."
 ---
 
-The notes run from a network of a few dozen weights to servers that answer thousands of people at once. Go in by what you want to do.
+Start with deep learning if backpropagation or transformers are new to you. The other sections can be read in any order.
 
-- **Understand how a model works.** [[ml/deep-learning/index|Deep learning]] trains small networks and takes them apart. Start here if backpropagation is new to you.
-- **Work with text.** [[ml/nlp/index|Natural language processing]] has the older tools that are still in use, such as tokenizers, word vectors and search, and then decoding and prompting.
-- **Recommend things to people.** The [[ml/recommender-systems/reading-guide|recommender systems guide]] orders the notes on clicks, retrieval, ranking and the bias in your own logs.
-- **Train a large model.** [[ml/training-systems/index|Training systems]] asks how to divide the work among GPUs and what all the waiting costs.
-- **Serve a large model.** [[ml/serving-systems/index|Serving systems]] follows a prompt through a server, up to the last word of the answer.
-- **Make one piece of code fast.** [[ml/gpu-programming/index|GPU programming]] goes from a single loop to a thousand GPUs.
+- [[ml/deep-learning/index|Deep learning]]: backpropagation, the main network architectures and diffusion models, most of them shown on a small trained network.
+- [[ml/nlp/index|Natural language processing]]: tokenization, word vectors, text classification and search, then decoding and prompting.
+- [[ml/recommender-systems/reading-guide|Recommender systems]]: retrieval, ranking, click prediction and the bias in logged data, in a suggested reading order.
+- [[ml/training-systems/index|Training systems]]: how the training of a large model is divided among GPUs, what the communication costs, and fine-tuning.
+- [[ml/serving-systems/index|Serving systems]]: batching, reuse of the KV cache, quantization and speculative decoding, for running a large language model for many users.
+- [[ml/gpu-programming/index|GPU programming]]: how a GPU schedules threads, writing kernels in CUDA and Triton, and communication between GPUs.
 
-The last three share one idea: moving numbers usually takes longer than computing with them. [[ml/serving-systems/performance-modeling|Performance Modeling]] is the note to read for that, and the [[systems/performance/index|performance]] and [[hardware/index|hardware]] sections carry it further.
+In the last three, moving data often takes longer than computing with it. [[ml/serving-systems/performance-modeling|Performance Modeling]] shows how to calculate which of the two limits a program, and the sections on [[systems/performance/index|performance]] and [[hardware/index|hardware]] cover the causes.

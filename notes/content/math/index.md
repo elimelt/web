@@ -7,21 +7,27 @@ authors:
   - elimelt
   - claude-opus-5-5
 status: evergreen
-description: "Which math note to read for what: a cheatsheet when a symbol stopped you, four linear algebra notes in order, and then gradients, optimization and rare events."
+description: "The mathematics notes: linear algebra with two cheatsheets, matrix calculus, optimization and a series on probability, with the order to read them in."
 ---
 
-If a symbol or a step in another note sent you here, open the **[[math/linear-algebra/cheatsheet|Linear algebra cheatsheet]]**. It gives each rule with the condition it needs, and lists the false ones that look true. The **[[math/linear-algebra/python-cheatsheet|Python cheatsheet]]** has the NumPy for it, and starts with code that runs and returns the wrong answer.
+To look up a symbol or a rule from another note, use the [[math/linear-algebra/cheatsheet|linear algebra cheatsheet]], which gives each rule with its conditions and lists common false ones. The [[math/linear-algebra/python-cheatsheet|Python cheatsheet]] has the same operations in NumPy, and code that runs but returns a wrong answer.
 
-## Linear algebra, in order
+<span id="linear-algebra-in-order"></span>
 
-1. **[[math/linear-algebra/elementry-linear-algebra|Elementary linear algebra]]**. What row reduction keeps, and how to read rank, span and kernel off the result.
-2. **[[math/linear-algebra/orthogonality-projections-least-squares|Least squares]]**. How to fit a line to points, and why perpendicular columns make it easy.
-3. **[[math/linear-algebra/eigenvalues-eigenvectors-diagonalization|Eigenvalues]]**. What multiplying by the same matrix a hundred times does, worked out without doing it.
-4. **[[math/linear-algebra/svd-and-pseudoinverse|SVD]]**. Which parts of a matrix you can drop, and why those same parts matter most when you undo a blur. It draws on notes 2 and 3.
+## Linear algebra
 
-## Gradients, optimization, probability
+Read these four notes in order.
 
-- **[[math/matrix-calculus|Matrix calculus]]**. The gradients in a neural network, all derived with one move. It needs matrix products and little more, and **[[ml/deep-learning/neural-networks-from-scratch|Neural networks from scratch]]** puts it to use.
-- **[[math/optimization/index|Optimization]]**. Two notes: **[[math/optimization/convexity-lagrangians-kkt|Convexity and KKT]]** proves that an answer is the best, and **[[math/optimization/numerical-optimization|Numerical optimization]]** gets to one by following the slope.
-- **[[math/probability/index|Probability]]**. A series from counting to chance in programs, with proofs. It follows a university course and goes on from there.
-- **[[math/probability/probability-expectation-concentration|Concentration bounds]]**, one part of that series. How likely a value far from the average is, when you know little more than the average. Use it to choose a sample size or an alert threshold. Most proofs in **[[algorithms/probabilistic/index|Probabilistic data structures]]** rest on it.
+1. [[math/linear-algebra/elementry-linear-algebra|Elementary linear algebra]]: row reduction, and how to read rank, span and kernel off the result.
+2. [[math/linear-algebra/orthogonality-projections-least-squares|Least squares]]: projections, fitting a line to points, and why orthogonal columns make it easy.
+3. [[math/linear-algebra/eigenvalues-eigenvectors-diagonalization|Eigenvalues]]: diagonalization, powers of a matrix, and linear recurrences.
+4. [[math/linear-algebra/svd-and-pseudoinverse|SVD]]: low-rank approximation, the pseudoinverse, and why small singular values matter when a blur is undone. It uses notes 2 and 3.
+
+<span id="gradients-optimization-probability"></span>
+
+## Calculus, optimization and probability
+
+- [[math/matrix-calculus|Matrix calculus]]: the gradients in a neural network, all derived with one method. It assumes matrix products. [[ml/deep-learning/neural-networks-from-scratch|Neural networks from scratch]] writes such gradients out in NumPy.
+- [[math/optimization/index|Optimization]]: [[math/optimization/convexity-lagrangians-kkt|convexity and the KKT conditions]], which prove that an answer is optimal, and [[math/optimization/numerical-optimization|numerical methods]], which find one by following the gradient. The second uses eigenvalues.
+- [[math/probability/index|Probability]]: nineteen parts, from counting to Markov chains and differential privacy, with proofs. It follows the University of Washington's CSE 312 and adds topics that the course leaves out.
+- [[math/probability/probability-expectation-concentration|Concentration bounds]], a part of that series: how likely a value far from the mean is when little else is known. They help to choose sample sizes and alert thresholds, and most proofs in [[algorithms/probabilistic/index|Probabilistic data structures]] use them.
