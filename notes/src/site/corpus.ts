@@ -33,8 +33,9 @@ export interface Note {
   slug: string;
   front: Front;
   body: string;
-  /** Line of the file the body starts on. */
+  /** Line of the file the body starts on, and how many signs come before it. */
   line: number;
+  start: number;
   /** It has its page, and no list, map, search or feed names it. */
   hidden: boolean;
 }
@@ -54,14 +55,14 @@ export const tagSlug = (t: string): string => slugPath(t.trim()).replace(/\/$/, 
 /** "a/index" and "index" are folders: "a/" and "". */
 export const noteSlug = (file: string): string => slugPath(file.replace(/\.mdx?$/, "")).replace(/(^|\/)index$/, "$1");
 
-export function split(source: string): { front: Front; body: string; line: number } | null {
+export function split(source: string): { front: Front; body: string; line: number; start: number } | null {
   const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source);
   if (!m) return null;
   // Dates stay the strings the author wrote; no time zone can move them.
   const front = parse(m[1], { schema: "failsafe" }) as Record<string, unknown>;
   const plain = parse(m[1]) as Record<string, unknown>;
   for (const key of ["date", "updated"]) if (front[key]) plain[key] = String(front[key]).slice(0, 10);
-  return { front: plain as Front, body: source.slice(m[0].length), line: m[0].split("\n").length };
+  return { front: plain as Front, body: source.slice(m[0].length), line: m[0].split("\n").length, start: m[0].length };
 }
 
 /** The file that hides a folder and all that is under it. */
