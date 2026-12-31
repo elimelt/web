@@ -58,14 +58,6 @@ async function fulfillApi(route: Route): Promise<void> {
 }
 
 export async function mockFrontendNetwork(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    try {
-      localStorage.setItem('diceRolled', 'true');
-    } catch {
-      // Sandboxed frames can deny storage access.
-    }
-  });
-
   await page.routeWebSocket('wss://api.elimelt.com/**', socket => {
     socket.onMessage(message => {
       if (message === 'ping') socket.send('pong');
@@ -83,13 +75,6 @@ export async function mockFrontendNetwork(page: Page): Promise<void> {
       });
     }
     if (url.hostname === 'api.elimelt.com') return fulfillApi(route);
-    if (url.hostname === 'notes.elimelt.com' && url.pathname === '/index.xml') {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/xml',
-        body: '<?xml version="1.0"?><rss><channel></channel></rss>',
-      });
-    }
     return route.abort('blockedbyclient');
   });
 }

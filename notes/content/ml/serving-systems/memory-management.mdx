@@ -60,7 +60,7 @@ $$
 
 One GiB holds 8,192 tokens, which is also the longest text this model accepts.
 
-An 80 GB H100 [reports 79.6 GiB](https://iamarchisha.github.io/blog/nvidia-gpu-memory-capacity), and the model's weights take 15 GiB. The examples below give 56 GiB to the KV cache, or 458,752 tokens. About 9 GiB remain for everything else a step needs.<Side>vLLM [measures what is free](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#gpu-memory-utilization) after a warm-up and gives nearly all of it to the KV cache.</Side>
+An 80 GB H100 [reports 79.6 GiB](https://iamarchisha.github.io/blog/nvidia-gpu-memory-capacity), which is 85.5 billion bytes, because memory is built in units of $2^{30}$ bytes. The model's weights take 15 GiB. The examples below give 56 GiB to the KV cache, or 458,752 tokens. About 9 GiB remain for everything else a step needs.<Side>The open-source serving engine vLLM [measures what is free](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#gpu-memory-utilization) after a warm-up and gives nearly all of it to the KV cache.</Side>
 
 A request with a prompt and an answer of 1,024 tokens each grows from 1,024 to 2,048. If the running requests are spread evenly over that range, 298 fit, at 1,536 on average.
 
@@ -105,7 +105,7 @@ With <Try on="room" do="blocks">the same requests in blocks</Try>, 373 run at on
 
 The difference grows with the length of the answers. If prompt and answer lengths are swapped, 172 requests run with exact lengths and 376 with blocks, and blocks generate 1.3 times as many tokens per second.
 
-The PagedAttention paper compared blocks with exact lengths on GPUs, with answers twice as long as the prompts. Blocks ran 2.2 times as many requests at once and served 1.7 to 2.7 times as many per second.<Side>Throughput rose more than here partly because the paper's OPT-13B has 26 GB of weights and at most 12 GB of KV cache, so a fuller cache adds less to a step. The paper's server for known lengths also used another allocator.</Side>
+The PagedAttention paper compared blocks with exact lengths on GPUs, with answers twice as long as the prompts. Blocks ran 2.2 times as many requests at once and served 1.7 to 2.7 times as many per second.<Side>Throughput rose more than here partly because the paper's OPT-13B has 26 GB of weights and at most 12 GB of KV cache, so a fuller cache adds less to a step. The paper's server for known lengths also used a [buddy allocator](/systems/operating-systems/memory/page-frames#the-buddy-allocator), which hands out only powers of two.</Side>
 
 Only the end of each request's last block is wasted, at most 15 tokens. Larger blocks waste more, but very small ones are slower to read (§7.2 of the paper). vLLM's default [is now 64 tokens](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py).
 
@@ -121,7 +121,7 @@ The newest request can be <Try on="code" do="22-23">the one that needs the block
 
 Most preemptions occur because a new request takes the last free blocks and an older one needs a block one step later. To avoid this, <Try on="code" do="33-34">admission can keep a few blocks free</Try>. With 1% kept free, preemptions fall from 13 to 0.3 per 100, and 369 requests run instead of 373. Long answers need a larger share: with the lengths swapped, 1% only reduces preemptions from 213 to 78 per 100.
 
-By default vLLM kept 1% free [in 2024](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/block_manager_v1.py) and [keeps none now](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py).
+By default vLLM kept 1% free, a share it calls the `watermark`, [in 2024](https://github.com/vllm-project/vllm/blob/v0.6.0/vllm/core/block_manager_v1.py) and [keeps none now](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py).
 
 <span id="throw-it-away-or-move-it-out"></span>
 
@@ -132,11 +132,11 @@ Instead of recomputing the cache of a preempted request, the server can swap it:
 | For one token | OPT-13B | Llama-3-8B |
 | --- | ---: | ---: |
 | Size of its KV cache | 800 KiB | 128 KiB |
-| Compute it: 2 operations for each weight, 312 trillion/s | 83 µs | 51 µs |
+| Compute it: 2 operations (multiply, add) for each weight, 312 trillion/s | 83 µs | 51 µs |
 | Load it: PCIe, 32 GB/s | 26 µs | 4 µs |
 | Loading is faster by a factor of | 3.3 | 12.6 |
 
-The authors of PagedAttention tested both on OPT-13B. With blocks of 16 to 64 tokens, requests were served about equally fast (§7.3). Swapping is slower than the table suggests. The cache also has to be copied out first, which halves the 3.3, and many small copies don't reach the full rate of the bus.
+The authors of PagedAttention tested both on OPT-13B.<Side>Meta's open model of 2022, [with 40 layers](https://huggingface.co/facebook/opt-13b/blob/main/config.json). Every query head has its own key-value head, so each layer stores 2 × 5,120 numbers per token.</Side> With blocks of 16 to 64 tokens, requests were served about equally fast (§7.3). Swapping is slower than the table suggests. The cache also has to be copied out first, which halves the 3.3, and many small copies don't reach the full rate of the bus.
 
 Llama-3-8B has a sixth of OPT-13B's bytes to move, because it is smaller and four query heads share each key-value head. This favors swapping, but vLLM recomputes, which according to its guide [has lower overhead](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/configuration/optimization.md#preemption) in the current version.
 
@@ -158,7 +158,7 @@ Means over the five full 10-minute windows of the trace, each replayed on its ow
 | blocks of 16, 1% kept free | 369 | 98% | 0.3 | 3 |
 | blocks of 64, none kept free | 365 | 97% | 13 | 160 |
 
-Each reservation is placed in the first contiguous free region that is large enough. Doubling gives a request the next power of two, and twice that when it is full, if a region of that size is free.
+Each reservation is placed in the first contiguous free region that is large enough (first fit). Doubling gives a request the next power of two, and twice that when it is full, if a region of that size is free.
 
 </details>
 

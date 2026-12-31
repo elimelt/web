@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 
 const PHOTOS = [
-  'assets/grep/grep.png',
-  'assets/grep/grep-top.png',
-  'assets/grep/grep-cherish.png',
-  'assets/grep/grep-curious.png',
-  'assets/grep/grep-play.png',
-  'assets/grep/grep-side.png',
+  '/assets/grep/grep.png',
+  '/assets/grep/grep-top.png',
+  '/assets/grep/grep-cherish.png',
+  '/assets/grep/grep-curious.png',
+  '/assets/grep/grep-play.png',
+  '/assets/grep/grep-side.png',
 ];
 
 const HALF = 3;
@@ -49,29 +49,20 @@ export const DiceGame = {
     this.initialized = true;
     this.overlay = (document.getElementById('dice-overlay') as HTMLDivElement);
     this.canvas = (document.getElementById('dice-canvas') as HTMLCanvasElement);
-    this.popup = (document.getElementById('dice-popup') as HTMLDivElement);
-    this.popupBtn = (document.getElementById('dice-popup-btn') as HTMLButtonElement);
-    this.sidebarBtn = document.getElementById('dice-toggle');
     if (!this.overlay || !this.canvas) return;
 
     this._initThree();
     this._loadTextures();
 
-    this.popup.style.display = 'none';
-    this.sidebarBtn.style.display = '';
-
-    this.overlay.addEventListener('click', () => {
-      if (this.popup.style.display !== 'none') {
-        this._onFirstRoll();
-      } else {
-        this._hideOverlay();
-      }
+    this.overlay.addEventListener('click', () => this._hideOverlay());
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') this._hideOverlay();
     });
   },
 
   roll() {
-    localStorage.setItem('diceRolled', 'true');
-    this._showAndRoll();
+    this._showOverlay();
+    this._roll();
   },
 
   _initThree() {
@@ -120,7 +111,7 @@ export const DiceGame = {
     this.scene.add(this.floor);
 
     const placeholders = PHOTOS.map(
-      () => new THREE.MeshStandardMaterial({ color: 0x222222 })
+      () => new THREE.MeshStandardMaterial({ color: 0xececea })
     );
     this.geometry = new THREE.BoxGeometry(HALF * 2, HALF * 2, HALF * 2);
     this.cube = new THREE.Mesh(this.geometry, placeholders);
@@ -143,7 +134,7 @@ export const DiceGame = {
         canvas.width = TEX_RES;
         canvas.height = TEX_RES;
         const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#222222';
+        ctx.fillStyle = '#ececea';
         ctx.fillRect(0, 0, TEX_RES, TEX_RES);
 
         const aspect = img.width / img.height;
@@ -171,25 +162,11 @@ export const DiceGame = {
 
   _showOverlay() {
     this.overlay.hidden = false;
-    this.overlay.classList.add('dice-visible');
   },
 
   _hideOverlay() {
-    this.overlay.classList.remove('dice-visible');
     this.overlay.hidden = true;
     this._stopAnimation();
-  },
-
-  _onFirstRoll() {
-    localStorage.setItem('diceRolled', 'true');
-    this.popup.style.display = 'none';
-    this.sidebarBtn.style.display = '';
-    this._roll();
-  },
-
-  _showAndRoll() {
-    this._showOverlay();
-    this._roll();
   },
 
   _roll() {

@@ -61,7 +61,7 @@ In the figure the scheduler is switched off. The three pods exist without a node
 
 Once the scheduler runs, it writes a node into each pod. The kubelet on that node starts the pods and reports them Ready. The ReplicaSet controller writes the number of Ready pods into its ReplicaSet, and the Deployment controller copies it into the Deployment.
 
-Each component keeps a *watch* on certain records, and the API server notifies it when they change. The component then **reconciles**: it compares what is asked for with what exists and writes the difference. A program that does this is a **controller**.<Side>Only state is passed on this way. For `kubectl logs` and `kubectl exec`, the API server [does call the kubelet](https://github.com/kubernetes/website/blob/main/content/en/docs/concepts/architecture/control-plane-node-communication.md).</Side> The authors of Kubernetes call this ["control through choreography"](https://doi.org/10.1145/2898442.2898444).
+Each component keeps a *watch* on certain records, and the API server notifies it when they change. The component then **reconciles**: it compares what is asked for with what exists and writes the difference. A program that does this is a **controller**.<Side>Only state is passed on this way. For `kubectl logs` and `kubectl exec`, the API server [does call the kubelet](https://github.com/kubernetes/website/blob/main/content/en/docs/concepts/architecture/control-plane-node-communication.md).</Side> The authors of Kubernetes call this ["control through choreography"](https://doi.org/10.1145/2898442.2898444), in contrast to orchestration by a central program.
 
 A stopped component blocks only the changes that need its writes:
 
@@ -88,7 +88,7 @@ A component that ran and couldn't proceed usually reports it in an event or a st
 
 - `FailedScheduling` in `kubectl describe pod`: the scheduler found no node that fits.
 - `FailedCreate` on a ReplicaSet: the API server rejected its pods, for example because of a quota.
-- `ImagePullBackOff`: the kubelet can't fetch the image.
+- `ImagePullBackOff`: the kubelet can't fetch the image and waits longer before each new attempt, [up to five minutes](https://github.com/kubernetes/website/blob/main/content/en/docs/concepts/containers/images.md#imagepullbackoff).
 
 If a new pod has no events, probably no component has processed it. Events are deleted after [an hour](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controlplane/apiserver/options/options.go).<Side>After ten minutes without progress the Deployment controller adds the condition [`ProgressDeadlineExceeded`](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/controller/deployment/util/deployment_util.go). `kubectl rollout status` reports it, and `kubectl get` doesn't.</Side>
 
@@ -114,7 +114,7 @@ The spec and the status are written separately, so a write to one can't overwrit
 
 ## Level-triggered control
 
-A **level-triggered** controller compares what is asked for now with what exists now. An **edge-triggered** one acts on the changes themselves, such as *add two*, and has to receive each of them exactly once, including those sent while it was down. Kubernetes [requires](https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md) controllers to be level-triggered.
+A **level-triggered** controller compares what is asked for now with what exists now. An **edge-triggered** one acts on the changes themselves, such as *add two*, and has to receive each of them exactly once, including those sent while it was down.<Side>The terms come from [interrupt lines](https://en.wikipedia.org/wiki/Interrupt#Level-triggered). A level-triggered interrupt is requested for as long as the signal is held at its active level, an edge-triggered one only by the change of the signal. [[systems/networks/linux-stack/tcp-receive-and-wakeups|epoll]] has both modes.</Side> Kubernetes [requires](https://github.com/kubernetes/design-proposals-archive/blob/main/architecture/principles.md) controllers to be level-triggered.
 
 Suppose the Deployment controller is stopped while the replica count is <Try on="loops" do="on running off:deployment replicas:5 replicas:2">set to five and then to two</Try>. When the <Try on="loops" do="on">controller starts</Try>, one of the three pods is deleted, and none is created for the five. The API conventions say that if a value goes from 2 to 5 and back to 3, ["the system is not required to 'touch base' at 5"](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md).
 
@@ -157,8 +157,8 @@ In return, every write is checked in one place, and a component can be replaced 
 ## Scheduling, starting and connecting a pod
 
 - *Scheduling.* The scheduler [rules out nodes that can't take the pod and scores the rest](/systems/kubernetes/scheduler).
-- *Starting a pod.* The kubelet [has a container runtime build it](/systems/kubernetes/kubelet-and-runtimes#the-cri-the-shim-and-the-pause-container), through an interface called CRI. The pod's CPU and memory limits become [cgroup settings](/systems/kubernetes/resources-and-cgroups), and the runtime may run it in [a sandbox or a virtual machine](/systems/kubernetes/vms-and-sandboxes).
-- *Networking.* The runtime calls a network plugin (CNI) that connects the pod's [network namespace](/systems/security/namespaces-and-containers). A Service, one lasting address in front of several pods, needs two more controllers. One lists its Ready pods, and one on every node [routes to them](/systems/kubernetes/networking).
+- *Starting a pod.* The kubelet [has a container runtime build it](/systems/kubernetes/kubelet-and-runtimes#the-cri-the-shim-and-the-pause-container), through the Container Runtime Interface (CRI). The pod's CPU and memory limits become [cgroup settings](/systems/kubernetes/resources-and-cgroups), and the runtime may run it in [a sandbox or a virtual machine](/systems/kubernetes/vms-and-sandboxes).
+- *Networking.* The runtime calls a network plugin through the Container Network Interface (CNI), and the plugin connects the pod's [network namespace](/systems/security/namespaces-and-containers). A Service, one lasting address in front of several pods, needs two more controllers. One lists its Ready pods, and one on every node [routes to them](/systems/kubernetes/networking).
 - *Choosing the active scheduler.* Of several running copies, the active one holds a [lease](/systems/distributed-systems/foundations/failure-detectors-leases-leader-election), another stored record.
 
 <details>
@@ -177,7 +177,7 @@ Three times on 21 December 2026, a script created a Deployment of three pods on 
 
 The counts leave out Events, 16 for each creation.
 
-The writer comes from the object's `managedFields`, which hold the [name the client gave](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go), with two exceptions. All controllers share one name there, and are told apart by what they wrote. A scheduler's [binding isn't entered there](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/core/pod/storage/storage.go), and is recognized by the node appearing.
+The writer comes from the object's `managedFields`, a record of who last set each field. The record holds the [name the client gave](https://github.com/kubernetes/kubernetes/blob/v1.38.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go), with two exceptions. All controllers share one name there, and are told apart by what they wrote. A scheduler's [binding isn't entered there](https://github.com/kubernetes/kubernetes/blob/v1.38.0/pkg/registry/core/pod/storage/storage.go), and is recognized by the node appearing.
 
 On a second control plane with an audit log, 71 of 74 changes could be matched to a logged request, and this method named the right writer for all 71.
 

@@ -64,7 +64,7 @@ The third and fourth are enough for candidate retrieval alone. Sequential recomm
 
 [YouTube's paper](https://research.google.com/pubs/archive/45530.pdf) describes a whole system and is the better one to read first. It explains how the training examples are chosen (sections 3.3 and 3.4) and how the ranker is trained on watch time (4.2). The layer sizes can be skimmed.
 
-The most useful parts of [Facebook's paper](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) are normalised entropy (section 2), trees as features (3.1), and the correction for non-clicks left out of training (6.2 and 6.3). Section 4, on joining clicks to impressions, matters only for building that pipeline.
+The most useful parts of [Facebook's paper](https://quinonero.net/Publications/predicting-clicks-facebook.pdf) are [[ml/recommender-systems/predicting-clicks-on-ads-at-facebook#Bid times predicted click rate|normalised entropy]] (section 2), trees as features (3.1), and the correction for non-clicks left out of training (6.2 and 6.3). Section 4, on joining clicks to impressions, matters only for building that pipeline.
 
 <span id="code-data-and-a-textbook"></span>
 

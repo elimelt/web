@@ -1,3 +1,4 @@
+import '../css/live.css';
 import '../css/components/visitors.css';
 import '../css/components/visitor-map.css';
 import { getVisitors, getVisitorsAnalytics, getWsVisitors, isApiAvailable, hideOfflineSection } from './api.js';
