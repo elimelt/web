@@ -1,5 +1,5 @@
 ---
-title: Skipping the stack
+title: Bypassing the network stack
 category: Networks
 tags:
   - kernel-networking
@@ -9,7 +9,7 @@ date: 2026-12-29
 authors:
   - elimelt
 status: evergreen
-description: Take the same packets out of the Linux receive path at nine places, from an XDP program in the driver to an ordinary recv, and see what each exit costs and which of the kernel’s jobs it leaves undone.
+description: "The CPU cost of taking packets out of the Linux receive path at nine places, from an XDP drop in the driver to an ordinary recv, and which of the kernel’s work each exit skips. Also AF_XDP, busy polling and zero-copy receive for TCP."
 sources:
   - title: "Høiland-Jørgensen et al. (2018), The eXpress Data Path, CoNEXT"
     url: https://github.com/xdp-project/xdp-paper/blob/master/xdp-the-express-data-path.pdf
@@ -43,112 +43,134 @@ sources:
     type: source
 ---
 
-On a 100 Gbit/s link the smallest Ethernet frames can arrive 6.7 nanoseconds apart.<Side>A 64-byte frame takes 84 bytes of the wire with its preamble and the gap after it, which is 672 bits.</Side> On the machine used here, [one load that has to go to memory](/systems/performance/microbenchmarks/README) takes about 140 ns, so a core that waits for one per packet is already twenty times too slow.
+On a 100 Gbit/s link the smallest Ethernet frames can arrive 6.7 ns apart.<Side>A 64-byte frame takes 84 bytes of the link with its preamble and the gap after it, which is 672 bits.</Side> On the machine used here, bringing a small UDP packet from the driver into a program took 455 ns of CPU time. [A single load from memory](/systems/performance/microbenchmarks/README) takes about 140 ns there.
 
-The ordinary path is far slower still: bringing a small UDP packet from the driver into a program took 455 ns of CPU time here. [Several cores](/systems/networks/linux-stack/several-cores) can share that bill. The other way is to do less for each packet. Linux lets a packet leave its path early at several places, and all the work that would have come after is saved, and left undone.
+The work can be shared by [several cores](/systems/networks/linux-stack/several-cores), or reduced by taking packets out of the receive path early. Linux has exits at several stages. Each avoids the cost of all later stages, along with the work they do for the program.
 
-Below, 100 UDP packets for port 9000 go down from the driver towards a program, and leave at the exit you choose. At first a program in tc (traffic control) drops them. Let <Try on="path" do="xdp_drop plain">a program in the driver</Try> do it instead, and then give it <Try on="path" do="xdp_drop fragments">packets that were cut in two</Try>.
+The figure shows how far 100 UDP packets for port 9000 get, and the CPU time per packet for each exit. A drop by a program in tc (traffic control) costs 195 ns, and <Try on="path" do="xdp_drop plain">a drop in the driver</Try> costs 75 ns.
 
 <StackExits id="path" />
 
-Dropping a packet in the driver, with an XDP program, costs 75 ns. One stage later, in tc, it costs 195. In between, the kernel allocates a socket buffer, the structure that every later stage works on, fills it in from the frame and tries to merge it with its neighbours. XDP runs before all that, so nothing that reads a socket buffer ever learns of the packet.
+The driver exit is an **XDP** (eXpress Data Path) program. Between it and tc, the kernel allocates a socket buffer, the structure that every later stage works on. It fills the buffer in from the frame and tries to merge it with the packets around it.
 
-`tcpdump` is one of those readers. It gets its copy [just after the buffer is made](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L5911-L5922), before tc and before any firewall rule. That is why a packet that iptables drops still shows in `tcpdump`, and one that XDP drops looks as if it had never arrived.
+`tcpdump` gets its copy [just after the buffer is made](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L5911-L5922), before tc and before any firewall rule. It therefore shows packets that iptables drops, but not those that XDP drops.
 
-Our packets came over a virtual cable, but a real card shows the same gap. With a 100 Gbit/s card and one core, [the authors of XDP](https://github.com/xdp-project/xdp-paper/blob/master/xdp-the-express-data-path.pdf) needed 42 ns to drop a packet in the driver and 208 in the first iptables table. Even at 42 ns, six cores couldn't throw away everything that fits on the link.
+These packets came over a virtual link. With a 100 Gbit/s card and one core, [the authors of XDP](https://github.com/xdp-project/xdp-paper/blob/master/xdp-the-express-data-path.pdf) measured 42 ns for a drop in the driver and 208 ns in the first iptables table.
 
-## A rule that sees one frame at a time
+<span id="a-rule-that-sees-one-frame-at-a-time"></span>
 
-This program is the first exit. The [verifier](/systems/operating-systems/ebpf/verifier) makes it check that each header lies inside the frame before reading it. `XDP_DROP` gives the frame's memory straight back to the driver.
+## An XDP filter and IP fragments
+
+This program drops UDP packets for one port. The [verifier](/systems/operating-systems/ebpf/verifier) requires it to check that each header lies inside the frame before reading it. `XDP_DROP` returns the frame's memory straight to the driver.
 
 <Listing id="rule" file="skipping-the-stack-experiments/drop.bpf.c" lines="10-39" name="drop.bpf.c, attached by drop.c with libbpf" />
 
-A datagram too big for the link is [cut into fragments](/systems/networks/3-network/internetworking), and only the first of them contains the UDP header. The rule <Try on="rule" do="28-30">has to let the others pass</Try>, because it can't tell whose they are. No program receives them, but each one waits [30 seconds](https://github.com/torvalds/linux/blob/v6.18/include/net/ip.h#L147) in the kernel's memory for a first fragment that will never come.
+A datagram too big for the link is [split into fragments](/systems/networks/3-network/internetworking), and only the first contains the UDP header. The filter <Try on="rule" do="28-30">has to pass the others</Try>, because they carry no port. <Try on="path" do="xdp_drop fragments">With datagrams in two fragments</Try>, it drops each first fragment. The second reaches no program, but stays in the kernel's memory for [30 seconds](https://github.com/torvalds/linux/blob/v6.18/include/net/ip.h#L147), waiting for the missing one.
 
-The same happens with a rule in tc or in <Try on="path" do="raw_drop fragments">prerouting</Try>, the first place where iptables can drop. IP joins fragments [on the way to the input chain](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/ip_input.c#L255-L262), so a rule in that chain <Try on="path" do="input_drop fragments">catches the whole datagram</Try>.<Side>With connection tracking on, the kernel joins fragments before prerouting rules run, since it needs the ports too.</Side>
+A rule in tc or in <Try on="path" do="raw_drop fragments">prerouting</Try>, the first place where iptables can drop, has the same limitation. IP reassembles fragments [on the way to the input chain](https://github.com/torvalds/linux/blob/v6.18/net/ipv4/ip_input.c#L255-L262), so a rule in that chain <Try on="path" do="input_drop fragments">drops the whole datagram</Try>.<Side>With connection tracking on, the kernel reassembles fragments before prerouting rules run, since it needs the ports too.</Side>
 
-IPv6 and tunnelled packets get past this program even when they are whole, because it only knows where plain IPv4 keeps the port.
+IPv6 and tunnelled packets pass even when they are whole, because the program looks for the port only where plain IPv4 has it.
 
-## The exit that nobody chose
+<span id="the-exit-that-nobody-chose"></span>
 
-When packets come faster than a program reads them, its queue fills up, and the kernel drops what doesn't fit. By then it has done nearly all its work, and such a drop <Try on="path" do="sock_full plain">costs 270 ns</Try>.
+## Drops at a full socket queue
 
-A program that shares a core with the kernel's part of the path pays for these drops with its own time, and can [end up with almost none](/systems/networks/linux-stack/interrupts-and-polling). With packets sent as fast as possible, 1.3 million arrived each second. The program read less than half. The others took more than a quarter of the core's time before they were thrown away. Dropping unwanted packets in the driver saves most of that.
+When packets arrive faster than a program reads them, its socket's queue fills up and the kernel drops the excess. Nearly all of the kernel's work has been done by then, so such a drop <Try on="path" do="sock_full plain">costs 270 ns</Try>.
 
-## One call for many packets
+On a core shared with the kernel's receive processing, these drops can [leave the program almost no CPU time](/systems/networks/linux-stack/interrupts-and-polling). When 1.3 million packets arrived each second, the program read less than half of them, and the dropped ones took more than a quarter of the core's time.
 
-With one `recv` per packet the whole path cost 455 ns, and 206 of them were the program's own calls. An [empty system call](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction#what-a-crossing-costs) takes 67, and nearly all of that should go when one call fetches many packets. `recvmmsg` returned 58 at a time, and <Try on="path" do="recvmmsg plain">saved nothing</Try>.
+<span id="one-call-for-many-packets"></span>
 
-Beside each packet it hands over a header, with the length and room for the sender's address, and filling that in costs about as much as entering the kernel. `recvmsg`, which does it for a single packet, took 78 ns longer than `recv`.<Side>On a slower CPU, where an empty system call takes 83 ns.</Side>
+## Batching: recvmmsg and UDP_GRO
 
-Having fewer packets helps more. With the `UDP_GRO` option, the kernel [glues packets](/systems/networks/linux-stack/merging-packets) of one flow together before IP sees them. One `recv` then returned 59 of them on average, and the whole path cost 224 ns a packet. No stage was skipped for that, but `tcpdump` <Try on="path" do="recv_gro plain">shows two large packets that nobody sent</Try>.
+With one `recv` per packet, 206 of the 455 ns are the program's own calls. An [empty system call](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction#cost-of-a-mode-transfer) takes 67 ns, and fetching many packets with one call should save nearly all of that. `recvmmsg` returned 58 at a time but <Try on="path" do="recvmmsg plain">saved nothing</Try>.
 
-A thousand clients that send one packet each gain nothing, because only packets of one flow and size can be glued.
+`recvmmsg` also fills in a header for each packet, with the length and room for the sender's address, and this costs about as much as entering the kernel. `recvmsg`, which does this for a single packet, took 78 ns longer than `recv`.<Side>On a slower CPU, where an empty system call takes 83 ns.</Side>
 
-## A second core
+Merging reduces the cost. With the `UDP_GRO` option, the kernel [merges packets](/systems/networks/linux-stack/merging-packets) of one flow before IP processes them. One `recv` then returned 59 packets on average, and the whole path cost 224 ns per packet. Every stage still runs, but `tcpdump` <Try on="path" do="recv_gro plain">shows two large packets</Try> in place of the 100 that were sent.
 
-So far the program shared the kernel's core. On a core of its own, the same `recv` costs more than twice as much CPU time. More packets get through all the same, because the two no longer take the core away from each other.
+Only packets of one flow and size can be merged, which doesn't help when many clients send one packet each.
 
-| The program runs | CPU time per packet, at 500,000 a second | Packets read when too many come, millions a second |
+<span id="a-second-core"></span>
+
+## The cost of moving packets to a second core
+
+The costs above are for a program that shares the kernel's core. On another core, the same `recv` takes more CPU time per packet, but more packets get through because the program and the kernel no longer compete for one core.
+
+| The program runs | CPU time per packet, at 500,000 a second | Packets read under overload, millions a second |
 | --- | ---: | ---: |
-| on the kernel's core | 455 ns | 0.6 |
-| on another core | 1,107 ns | 1.1 |
+| on the kernel's core | 455 ns | 0.6 |
+| on another core | 1,107 ns | 1.1 |
 
-The packet, the queue and the bookkeeping of its buffers are written by one core and read by the other, so their [cache lines have to cross](/hardware/computer-architecture/multiprocessors-cache-coherence#what-a-trip-costs). And to wake a sleeping program, the kernel has to interrupt the other core. When the program looked at its queue every 20 µs instead and never had to be woken, almost two thirds of the kernel's extra time were gone.<Side>Between virtual CPUs such an interrupt goes through the hypervisor and costs more than on real hardware.</Side>
+One core writes the packet, the queue and the bookkeeping of its buffers, and the other reads them, so their [cache lines move between cores](/hardware/computer-architecture/multiprocessors-cache-coherence#what-a-trip-costs). To wake a sleeping program, the kernel also has to interrupt the other core. When the program checked its queue every 20 µs and was never woken, the kernel's extra time fell by almost two thirds.<Side>Between virtual CPUs such an interrupt goes through the hypervisor and costs more than on real hardware.</Side>
 
-## Four rings instead of a socket
+<span id="four-rings-instead-of-a-socket"></span>
 
-AF_XDP is an early exit for packets you want to keep. An XDP program picks frames at the driver, and the kernel hands them to your program without making a socket buffer. That cost 145 ns a packet on one core, about a third of the ordinary path, and 317 on two.
+## AF_XDP sockets
 
-The program and the kernel share a block of memory, cut into frames of 2 KB. All that passes between them is the number of a frame, on one of four rings.
+With AF_XDP, a program receives packets directly from the driver. An XDP program selects the frames, and the kernel makes no socket buffer for them. This cost 145 ns per packet on one core, about a third of the ordinary path, and 317 ns on two.
+
+The program and the kernel share a block of memory, divided into frames of 2 KB, and exchange only frame numbers, on four rings.
 
 <AfXdpRings />
 
-Whoever holds a frame's number owns the frame. To receive, the program puts the numbers of empty frames into the fill ring. The kernel takes one, copies a packet into that frame and puts its number into the RX ring. The program reads the packet where it lies and returns the number to the fill ring.<Side>Some drivers let the card write straight into these frames, without a copy. The virtual device used here can't.</Side>
+The side that holds a frame's number owns the frame. To receive, the program puts the numbers of empty frames into the fill ring. The kernel takes one, copies a packet into that frame and puts its number into the RX ring. The program reads the packet in place and returns the number to the fill ring.<Side>Some drivers let the card write straight into these frames, without a copy. The virtual device used here can't.</Side>
 
-None of this takes a system call, unless the program runs out of packets and wants to sleep. But if it is slow to return its frames, the kernel finds the fill ring empty and drops the next packet.
+Receiving needs no system call, unless the program sleeps when there are no packets. If the program returns its frames too slowly, the kernel finds the fill ring empty and drops the next packet.
 
-Sending uses the other two rings in the same way, except that the program may have to call the kernel to start it. As long as each socket has [memory of its own](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/af_xdp.rst), every ring has a single writer and a single reader, so neither needs a lock.
+Sending uses the other two rings in the same way, except that the program may have to start it with a system call. As long as each socket has [memory of its own](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/af_xdp.rst), every ring has a single writer and a single reader and needs no lock.
 
-What arrives is an Ethernet frame. Send <Try on="path" do="xsk badsum">packets with a bad checksum</Try>, and the program gets them all. <Try on="path" do="recv badsum">An ordinary socket</Try> gets none, because UDP checks the sum.<Side>Larger packets are checked only in `recv`, during the copy. Many cards check them too, but an XDP program isn't told the result.</Side> That check is now the program's work, and so are joining fragments and telling ports apart. A program that wants TCP has to bring its own. Its flows also have to be steered to the right queue, because an AF_XDP socket is tied to one receive queue of one card.
+The program receives Ethernet frames and has to do the work of the stages that were skipped:
 
-DPDK, a library for such programs, drives the card itself and leaves the kernel out of a packet's way altogether. On the XDP authors' card a dropped packet then took 23 ns instead of 42, on a core that runs at 100% even when nothing comes.
+- **Checksums.** <Try on="path" do="xsk badsum">Packets with a bad checksum</Try> all reach the program. <Try on="path" do="recv badsum">An ordinary socket</Try> gets none, because UDP verifies the checksum.<Side>Larger packets are checked only in `recv`, during the copy. Many cards check them too, but an XDP program isn't told the result.</Side>
+- **Protocols.** The program has to reassemble fragments, distinguish ports and, if it uses TCP, include its own implementation.
+- **Steering.** A socket is tied to one receive queue of one card, and the program's flows have to be steered to that queue.
 
-## Giving up sleep
+DPDK, a library for such programs, drives the card itself and bypasses the kernel. On the XDP authors' card a drop then took 23 ns instead of 42, on a core that runs at 100% even when no packets arrive.
 
-At a low rate the work per packet hardly matters. What counts is how soon the program [gets to run](/systems/networks/linux-stack/one-packet), and it can shorten that by not sleeping. Here a program asks a DNS server one question at a time, and waits in three ways.
+<span id="giving-up-sleep"></span>
+
+## Busy polling
+
+At a low packet rate, the work per packet adds little to the latency, and how soon the program [gets to run](/systems/networks/linux-stack/one-packet) matters more. A program that doesn't sleep avoids the wakeup. The table compares three ways of waiting for a DNS server, asked one question at a time.
 
 | While waiting | Median time to answer | Program's CPU time | Interrupts |
 | --- | ---: | ---: | ---: |
-| sleep in `recv` | 282 µs | 19 µs | 1 |
-| call a non-blocking `recv` in a loop | 258 µs | 257 µs | 1 |
-| `recv` with `SO_BUSY_POLL`, which polls for up to 1,000 µs before it sleeps | 249 µs | 248 µs | 0.008 |
+| sleep in `recv` | 282 µs | 19 µs | 1 |
+| call a non-blocking `recv` in a loop | 258 µs | 257 µs | 1 |
+| `recv` with `SO_BUSY_POLL`, which polls for up to 1,000 µs before it sleeps | 249 µs | 248 µs | 0.008 |
 
-The loop is awake when the answer comes, but the answer still comes by interrupt. With `SO_BUSY_POLL`, `recv` [calls the driver's poll function itself](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L6809), over and over, and [the card's interrupts stay off](https://github.com/torvalds/linux/blob/v6.18/drivers/net/virtio_net.c#L760-L776) meanwhile. The program finds the packet as soon as the card has written it.
+The loop avoids the wakeup, but the card still raises an interrupt for the answer. With `SO_BUSY_POLL`, `recv` [calls the driver's poll function itself](https://github.com/torvalds/linux/blob/v6.18/net/core/dev.c#L6809) repeatedly, and [the card's interrupts stay off](https://github.com/torvalds/linux/blob/v6.18/drivers/net/virtio_net.c#L760-L776) meanwhile. The program finds the packet as soon as the card has written it.
 
-The packet still goes through every stage, and only the interrupt and the wakeup are left out. That took 33 µs off a wait that is mostly network and server. The price is a busy core, which sleeping leaves free for 93% of the time. A real core wakes up faster than a virtual one, so real hardware has less to gain.
+The packet still goes through every stage. Avoiding the interrupt and the wakeup saved 33 µs of a wait that is mostly due to the network and the server. Busy polling keeps the core occupied, while sleeping leaves it free for 93% of the time. A physical core wakes up faster than a virtual one, so the saving is smaller on real hardware.
 
-## TCP without the last copy
+<span id="tcp-without-the-last-copy"></span>
 
-A bulk TCP transfer has few packets and large ones, and [copying the bytes](/systems/performance/streaming) becomes the larger cost. io_uring's zero-copy receive, new in Linux 6.15, leaves out that copy and nothing else. The headers go through the kernel's TCP as always, while the card writes the data straight into the program's memory.<Side>An older way, `TCP_ZEROCOPY_RECEIVE`, maps the received pages into the program's memory, but only where the data fills whole pages.</Side>
+## Zero-copy receive for TCP
 
-No card here can do this. The authors of the patches [measured](https://lwn.net/Articles/1009502/) one TCP connection on a 200 Gbit/s card. With the program on the kernel's core they got 81 Gbit/s, against 63 with `epoll` and a copy.
+A bulk TCP transfer has few, large packets, and [copying the bytes](/systems/performance/streaming) costs more than the work per packet. io_uring's zero-copy receive, new in Linux 6.15, removes only that copy. The headers still go through the kernel's TCP, and the card writes the data straight into the program's memory.<Side>An older way, `TCP_ZEROCOPY_RECEIVE`, maps the received pages into the program's memory, but only where the data fills whole pages.</Side>
 
-The card must [split each packet](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/iou-zcrx.rst) into headers and data, and what comes unsplit [is copied](https://github.com/torvalds/linux/blob/v6.18/io_uring/zcrx.c#L1117-L1135) after all. The connection needs a receive queue of its own, since the memory belongs to a whole queue. And what the copy used to do is left to the program: the bytes lie in pieces, wherever the card put them, and every piece has to be handed back through a ring.
+The machine used here has no card that supports this. The authors of the patches [measured](https://lwn.net/Articles/1009502/) one TCP connection on a 200 Gbit/s card, with the program on the kernel's core: 81 Gbit/s, against 63 with `epoll` and a copy.
+
+Zero-copy receive has these requirements:
+
+- The card must [split each packet](https://github.com/torvalds/linux/blob/v6.18/Documentation/networking/iou-zcrx.rst) into headers and data. Packets that arrive unsplit [are copied](https://github.com/torvalds/linux/blob/v6.18/io_uring/zcrx.c#L1117-L1135).
+- The connection needs a receive queue of its own, since the memory belongs to a whole queue.
+- The program has to handle data in pieces, wherever the card put them, and return every piece through a ring.
 
 <details>
 <summary>How the exits were measured</summary>
 
-One virtual machine with 4 vCPUs (Intel Xeon, 2.3 GHz) and Linux 6.18.44, idle otherwise. Here are the [programs, scripts and recorded runs](skipping-the-stack-experiments/README.txt).
+All runs used one virtual machine with 4 vCPUs (Intel Xeon, 2.3 GHz) and Linux 6.18.44, idle otherwise. The [programs, scripts and recorded runs](skipping-the-stack-experiments/README.txt) are beside the note.
 
-A sender writes 64-byte frames of one UDP flow to a virtual cable (veth), 500,000 a second. They arrive as bare frames, the way a card delivers them. A kernel thread polls the receiving end every 100 µs, on a CPU that the reading program shares unless the text says otherwise.
+A sender writes 64-byte frames of one UDP flow to a virtual link (veth), 500,000 a second. They arrive as bare frames, the way a card delivers them. A kernel thread polls the receiving end every 100 µs, on a CPU that the reading program shares unless the text says otherwise.
 
-The time of an exit is what the scheduler charged to these two threads, divided by the packets. A poll that finds nothing costs 8.4 µs. That is taken off for every poll, which turned 220 ns for the XDP drop into 75. Each bar is the median of 12 runs of one second, and the middle half of them spans at most 12% of it.
+The time of an exit is what the scheduler charged to these two threads, divided by the number of packets. A poll that finds nothing costs 8.4 µs. This is subtracted for every poll, which turned 220 ns for the XDP drop into 75. Each bar is the median of 12 runs of one second, and the middle half of them spans at most 12% of it.
 
-The runs with too many packets, with `recvmsg` and with a program that is never woken came later, on a slower CPU (2.1 GHz), 14 of each, and are compared only with each other.
+The runs under overload, with `recvmsg` and with a program that is never woken were made later on a slower CPU (2.1 GHz), 14 of each, and are compared only with each other.
 
-The counts come from separate runs of 100 packets. The DNS questions, 3,000 for each way of waiting, took turns on the machine's own virtual card, which raises real interrupts. 1.5% got no answer.
+The counts come from separate runs of 100 packets. The DNS questions, 3,000 for each way of waiting, alternated on the machine's own virtual card, which raises real interrupts. 1.5% got no answer.
 
-What should carry over is the order of the exits and the rough ratios, not the nanoseconds.
+The order of the exits and the rough ratios should hold on other machines, but not the times.
 
 </details>

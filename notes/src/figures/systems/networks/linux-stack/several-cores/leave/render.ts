@@ -41,7 +41,7 @@ export function verdictHtml(s: State): string {
   if (s.mode === "udp") {
     const orphans = all.filter((m) => m.was === s.gone).length;
     const moved = all.filter((m) => m.was !== s.gone && m.fate === "moved").length;
-    return `<b>${moved + orphans} of ${HASHES.length} flows now reach a server that has never seen them.</b> ${gone} had only ${orphans} of these.`;
+    return `<b>${moved + orphans} of ${HASHES.length} flows now reach a different server.</b> Of these, ${orphans} were ${gone}’s.`;
   }
   const mine = all.filter((m) => m.was === s.gone);
   const hit = mine.filter((m) => m.fate !== "same").length;
@@ -55,7 +55,7 @@ export function render(): string {
   const s = OPENING;
   const modes = MODES.map(([m, words]) => `<label><input type="radio" name="mode" value="${m}"${m === s.mode ? " checked" : ""} disabled> ${words}</label>`).join("");
   return `<div class="cl-modes" role="radiogroup" aria-label="Kind of flow">${modes}</div>
-<p class="cl-head">Four servers. Press the one that leaves.</p>
+<p class="cl-head">Four servers. Press one to make it leave.</p>
 <div class="cl-bar" data-part="before">${beforeHtml(s)}</div>
 <div class="cl-marks" data-part="marks" aria-hidden="true">${marksHtml(s)}</div>
 <p class="cl-head" data-part="next">${nextHtml(s)}</p>

@@ -38,7 +38,7 @@ export function render(herd: Record<string, Run>): string {
     const r = herd[key];
     return `<div class="sw-row"><p>${what}<br />${key === "accept" ? flags.replace("accept", "<code>accept</code>") : `<code>${flags}</code>`}</p><div class="sw-bars">${bars(r)}</div><p class="sw-n"><b>${perConnection(r).toFixed(1)}</b> woken for each connection</p></div>`;
   });
-  return `<p class="sw-key"><span class="sw-k-got"></span> woken, and got the connection<i></i> <span class="sw-k-vain"></span> woken for nothing</p>
+  return `<p class="sw-key"><span class="sw-k-got"></span> woken, and got the connection<i></i> <span class="sw-k-vain"></span> woken, but got no connection</p>
 ${rows.join("\n")}
 <p class="sw-caption">Recorded: 1,000 connections, one at a time, to eight sleeping workers, numbered in the order in which they were started. A full bar is 1,000.</p>`;
 }

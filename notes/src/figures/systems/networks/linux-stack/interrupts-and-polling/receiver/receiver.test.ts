@@ -101,7 +101,7 @@ test("a card never interrupts more often than packets come", () => {
 test("on a phone, no name lies on a line", () => {
   // The plot is about 293 by 192 px there.
   const px = (step: number) => (step / STEPS) * 293, py = (n: number) => 192 * (1 - Math.min(n, TOP) / TOP);
-  const WIDE: Record<string, number> = { "one per packet": 85, "off for the kernel": 95, "card waits 50 µs": 94, "off for the program": 108 };
+  const WIDE: Record<string, number> = { "one per packet": 85, "NAPI": 32, "card waits 50 µs": 94, "suspended": 62 };
   const MOVE: Record<string, [number, number]> = { above: [0, -19.2], under: [0, 13.2], beside: [-9.6, -6] };
   for (const shown of [["each", "poll", "hold"], ["poll", "ask"]] as Mode[][])
     for (const m of shown) {

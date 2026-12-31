@@ -31,20 +31,20 @@ export function rowsHtml(p: number): string {
     const m = around(way, p);
     const s = spans(way, m);
     const wait = telling(way, m);
-    const split = wait ? `${us(wait)} to wake it` : "";
+    const split = wait ? `wakeup ${us(wait)}` : "";
     return `<li class="pp-row" data-way="${way}"><p class="pp-name">${words}: <b class="pp-total">${us(m.back)} µs</b>${split && `, <small class="pp-small">${split}</small>`}</p>
 <div class="pp-lanes" aria-hidden="true">${lane(2, s.cpu2)}${s.cpu1.length ? lane(1, s.cpu1) : ""}</div></li>`;
   }).join("");
 }
 
 export const rank = (p: number): string =>
-  p === 50 ? "Packets of middling speed" : p < 50 ? `Packets faster than ${100 - p} in 100` : `Packets slower than ${p} in 100`;
+  p === 50 ? "Packets around the median" : `Packets around the ${p}th percentile`;
 
 export function render(p = START): string {
   const ticks = Array.from({ length: WIDE / 10 + 1 }, (_, i) => `<span class="pp-tick" style="left:${((i * 10) / WIDE) * 100}%">${i * 10}${i * 10 === WIDE ? " µs" : ""}</span>`).join("");
   return `<label class="pp-slide"><span class="pp-rank" data-part="rank">${rank(p)}</span><span class="pp-range"><small class="pp-small">fast</small><input class="pp-input" type="range" name="percentile" min="5" max="95" step="5" value="${p}" aria-label="How slow the packets are, as a percentile" aria-valuetext="${rank(p)}" disabled><small class="pp-small">slow</small></span></label>
 <ol class="pp-rows" data-part="rows">${rowsHtml(p)}</ol>
 <div class="pp-axis" aria-hidden="true"><div class="pp-ticks">${ticks}</div></div>
-<p class="pp-key"><span><i class="pp-k pp-work"></i>working on the packet</span> <span><i class="pp-k pp-tell"></i>getting the program to run</span> <span><i class="pp-k pp-away"></i>the interrupt between the CPUs</span> <span><i class="pp-k pp-spin"></i>asking in vain</span></p>
+<p class="pp-key"><span><i class="pp-k pp-work"></i>processing the packet</span> <span><i class="pp-k pp-tell"></i>waking the program</span> <span><i class="pp-k pp-away"></i>IPI in transit</span> <span><i class="pp-k pp-spin"></i>polling an empty queue</span></p>
 <p class="pp-key">Time since the card’s interrupt. Each row is the average of 40 recorded packets out of ${ANSWERS}.</p>`;
 }

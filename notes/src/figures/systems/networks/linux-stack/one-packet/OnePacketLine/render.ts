@@ -9,22 +9,22 @@ const bars = (list: Span[]): string => list.map((s) => `<i class="ol-bar ol-${s.
 
 export const EVENTS: [ns: number, cpu: 1 | 2, words: string][] = [
   [0, 2, "the card interrupts CPU 2"],
-  [m.softirq, 2, "CPU 2 empties the card’s ring"],
+  [m.softirq, 2, "the softirq polls the ring"],
   [m.gro, 2, "the packet is out of the ring"],
-  [m.stack, 2, "on to IP, and to UDP"],
-  [m.ready, 2, "<b>in the program’s queue</b>"],
-  [m.ipi_send, 2, "CPU 2 sends CPU 1 an interrupt"],
-  [m.poll_end, 2, "CPU 2 goes on, and is done"],
-  [m.ipi_arrive, 1, "the interrupt arrives at CPU 1"],
-  [m.runnable, 1, "the program is next to run"],
-  [m.switch, 1, "CPU 1 runs the program"],
+  [m.stack, 2, "IP and UDP process it"],
+  [m.ready, 2, "<b>in the socket’s queue</b>"],
+  [m.ipi_send, 2, "CPU 2 sends CPU 1 an IPI"],
+  [m.poll_end, 2, "CPU 2 finishes its poll"],
+  [m.ipi_arrive, 1, "the IPI arrives at CPU 1"],
+  [m.runnable, 1, "the program is runnable"],
+  [m.switch, 1, "CPU 1 switches to the program"],
   [m.back, 1, "<b><code>recv</code> returns</b>"],
 ];
 
 /** What the long stretches are, written beside them. */
 export const NOTES: [ns: number, words: string][] = [
-  [m.ipi_send, `<b>${us(m.ipi_arrive - m.ipi_send)} µs for one interrupt.</b> The hypervisor has to carry it from one CPU to the other. CPU 2 stands still until it has been handed over.`],
-  [m.poll_end, "CPU 1 had halted and isn’t running yet. The packet lies ready, and nobody is working on it."],
+  [m.ipi_send, `<b>${us(m.ipi_arrive - m.ipi_send)} µs for one inter-processor interrupt (IPI).</b> CPU 2 is blocked until the hypervisor has accepted it.`],
+  [m.poll_end, "CPU 1 had halted, and the hypervisor is starting it again. The packet waits in the queue."],
 ];
 
 export function render(): string {
@@ -44,5 +44,5 @@ export function render(): string {
 <div class="ol-lane ol-one" style="height:${tall}px" aria-hidden="true">${bars(both.cpu1)}</div>
 <ol class="ol-events">${items.map((i) => i.html).join("")}</ol>
 </div>
-<p class="ol-key"><span><i class="ol-k ol-work"></i>working on the packet</span> <span><i class="ol-k ol-tell"></i>getting the program to run</span> <span><i class="ol-k ol-away"></i>the interrupt between the CPUs</span></p>`;
+<p class="ol-key"><span><i class="ol-k ol-work"></i>processing the packet</span> <span><i class="ol-k ol-tell"></i>waking the program</span> <span><i class="ol-k ol-away"></i>IPI in transit</span></p>`;
 }

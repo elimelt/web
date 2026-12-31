@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { play, start, type Mode, type Move } from "./model.ts";
 import { MAX_MOVES, ROWS, barred, body, readout } from "./render.ts";
 
-test("every reachable order of six moves draws, and says something true", () => {
+test("every reachable order of six moves draws, and its message fits the state", () => {
   const moves: Move[] = ["a", "f", "w", "r", "d", "m"];
   for (const mode of ["level", "edge", "oneshot"] as Mode[]) {
     let orders = [""];
@@ -14,7 +14,7 @@ test("every reachable order of six moves draws, and says something true", () => 
         const s = steps.at(-1)!.after;
         const text = readout(steps, mode);
         assert.doesNotMatch(text, /undefined|NaN|nothing bytes|\b0 bytes/, `${mode} ${o}: ${text}`);
-        if (/Nobody will look|from another thread/.test(text)) assert.ok(s.asleep && !s.listed && (s.queue > 0 || s.closed), `${mode} ${o}`);
+        if (/No event will report|from another thread/.test(text)) assert.ok(s.asleep && !s.listed && (s.queue > 0 || s.closed), `${mode} ${o}`);
       }
     }
   }

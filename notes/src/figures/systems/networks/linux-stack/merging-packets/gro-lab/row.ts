@@ -68,11 +68,11 @@ export function bars(row: Row): Bar[] {
     const columns = b.packets.map((i) => at[i]), last = columns[columns.length - 1];
     const by = b.by === undefined ? -1 : at[b.by];
     const why = {
-      push: () => `${say(last)} says push`,
+      push: () => `${say(last)}: push flag`,
       short: () => `${say(last)} is short`,
       gap: () => `${say(by)} isn’t next`,
-      bigger: () => `${say(by)} is bigger`,
-      poll: () => "batch is over",
+      bigger: () => `${say(by)} is larger`,
+      poll: () => "the poll ends",
     }[b.why as string]!();
     // Whatever comes after the mark belongs to the next batch, which ends with the row.
     const closed = b.why !== "poll" ? (by < 0 ? last : by) : last < end ? end : row.length;

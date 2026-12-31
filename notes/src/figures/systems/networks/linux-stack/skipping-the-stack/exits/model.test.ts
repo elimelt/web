@@ -28,11 +28,11 @@ for (const exit of EXITS) {
   }
 }
 
-test("glued packets are counted as a few large buffers at every stage after the driver", () => {
+test("merged packets are counted as a few large buffers at every stage after the driver", () => {
   const { at, left } = walk("recv_gro", "plain");
   assert.deepEqual([at.card, at.tap, at.ip, at.udp, at.queue, left], [100, 2, 2, 2, 2, 100]);
-  assert.equal(stateHtml("recv_gro", "plain").match(/glued</g)?.length, 5);
-  assert.doesNotMatch(stateHtml("recv_gro", "fragments"), /glued</);
+  assert.equal(stateHtml("recv_gro", "plain").match(/se-unit">merged</g)?.length, 5);
+  assert.doesNotMatch(stateHtml("recv_gro", "fragments"), /se-unit">merged</);
 });
 
 test("the bars fade for packets they weren't measured with", () => {

@@ -64,29 +64,29 @@ export function readout(steps: Step[], mode: Mode): string {
   if (!steps.length) return "The program is awake, and nothing has arrived.";
   const { move, result, through, after } = steps.at(-1)!;
   const before = steps.at(-2)?.after ?? start(mode);
-  const stuck = hung(after) ? ` <b>${after.off ? `Only an ${code("EPOLL_CTL_MOD")} from another thread can end this.` : `Nobody will look at ${after.queue ? "them" : "it"} ${after.closed ? "again, because nothing else can arrive" : "until something else arrives"}.`}</b>` : "";
+  const stuck = hung(after) ? ` <b>${after.off ? `Only an ${code("EPOLL_CTL_MOD")} from another thread can end this.` : `No event will report ${after.queue ? "them" : "it"} ${after.closed ? "again, because nothing else can arrive" : "until something else arrives"}.`}</b>` : "";
   if (move === "a" || move === "f") {
     const what = move === "a" ? "The new bytes" : "The close";
-    if (result !== "-") return `${what} put the socket on the list, and that woke ${code("epoll_wait")}, which ${through ? "took it off again" : "left it there"} and returned.${before.queue ? ` ${count(before.queue)} bytes had been waiting there all along.` : ""}`;
-    if (after.off) return `One-shot has switched the registration off, so ${move === "a" ? "the new bytes put" : "the close puts"} nothing on the list.${after.asleep ? ` The program sleeps beside ${waiting(after)}.` : ""}${stuck}`;
-    return before.listed ? `The socket was on the list already, and it can’t be there twice. The next ${code("epoll_wait")} will report ${before.queue || move === "a" ? "all of it" : "it"} as one event.` : `${what} put the socket on the list. The program is awake and hears of it at its next ${code("epoll_wait")}.`;
+    if (result !== "-") return `${what} put the socket on the list, and that woke ${code("epoll_wait")}, which ${through ? "took it off again" : "left it there"} and returned.${before.queue ? ` ${count(before.queue)} bytes were already in the queue.` : ""}`;
+    if (after.off) return `One-shot has switched the registration off, so ${move === "a" ? "the new bytes put" : "the close puts"} nothing on the list.${after.asleep ? ` The program sleeps with ${waiting(after)} unread.` : ""}${stuck}`;
+    return before.listed ? `The socket was on the list already, and it can’t be there twice. The next ${code("epoll_wait")} will report ${before.queue || move === "a" ? "all of it" : "it"} as one event.` : `${what} put the socket on the list. The program is awake, and its next ${code("epoll_wait")} will report it.`;
   }
-  if (result === "x") return `The program is asleep in ${code("epoll_wait")} and never gets to this line.${hung(after) ? ` It sleeps beside ${waiting(after)}.` : ""}${stuck}`;
+  if (result === "x") return `The program is asleep in ${code("epoll_wait")} and doesn’t reach this call.${hung(after) ? ` It sleeps with ${waiting(after)} unread.` : ""}${stuck}`;
   if (move === "w") {
     if (result !== "z") {
-      const did = mode === "level" ? "put it back on the list, to look again next time" : mode === "edge" ? "left it off the list" : "switched the registration off";
-      return `${code("epoll_wait")} asked the socket, found something to read, reported it and ${did}.${after.closed && !after.queue && after.sawEnd ? " This goes on at every call until the program closes the socket." : ""}`;
+      const did = mode === "level" ? "put the socket back on the list" : mode === "edge" ? "left it off the list" : "switched the registration off";
+      return `${code("epoll_wait")} checked the socket, found something to read, reported it and ${did}.${after.closed && !after.queue && after.sawEnd ? " This repeats at every call until the program closes the socket." : ""}`;
     }
-    if (before.listed) return `The socket was on the list, but had nothing to say when it was asked. ${code("epoll_wait")} took it off and sleeps.`;
-    if (stuck) return `The list is empty, so ${code("epoll_wait")} asked no one. The program sleeps beside ${waiting(after)}.${stuck}`;
-    return `The list is empty and nothing is waiting. The program sleeps until something arrives.`;
+    if (before.listed) return `The socket was on the list, but had nothing to read. ${code("epoll_wait")} took it off and sleeps.`;
+    if (stuck) return `The list is empty, so ${code("epoll_wait")} checked no socket. The program sleeps with ${waiting(after)} unread.${stuck}`;
+    return `The list is empty and there is nothing to read. The program sleeps until something arrives.`;
   }
-  if (move === "m") return `${code("EPOLL_CTL_MOD")} looks at the socket once. ${after.listed ? "There is something to read, so it goes on the list." : "There is nothing to read, so it stays off the list."}`;
+  if (move === "m") return `${code("EPOLL_CTL_MOD")} checks the socket once. ${after.listed ? "There is something to read, so it goes on the list." : "There is nothing to read, so it stays off the list."}`;
   const list = after.listed ? "Reading doesn’t take the socket off the list." : "Reading doesn’t put the socket on the list.";
-  if (result === "0" || result.endsWith("+0")) return `${code("read")} returned 0: the peer has closed its side, and the program knows. ${list}`;
-  if (move === "d") return `The last ${code("read")} returned ${code("EAGAIN")}, so the program knows that the queue is empty. ${list}`;
-  if (result === "EAGAIN") return `The queue is empty, and ${code("read")} says so with ${code("EAGAIN")}. ${list}`;
-  return `${code("read")} took ${count(Number(result))} bytes${Number(result) < READ ? `, fewer than the ${count(READ)} it asked for` : ""}${after.queue ? ` and left ${count(after.queue)}` : after.closed ? ". Nothing in that says that the peer has closed its side" : ""}. ${list}`;
+  if (result === "0" || result.endsWith("+0")) return `${code("read")} returned 0: the peer has closed its side. ${list}`;
+  if (move === "d") return `The last ${code("read")} returned ${code("EAGAIN")}, so the queue is empty. ${list}`;
+  if (result === "EAGAIN") return `The queue is empty, so ${code("read")} returned ${code("EAGAIN")}. ${list}`;
+  return `${code("read")} took ${count(Number(result))} bytes${Number(result) < READ ? `, fewer than the ${count(READ)} it asked for` : ""}${after.queue ? ` and left ${count(after.queue)}` : after.closed ? ". The return value doesn’t show that the peer has closed its side" : ""}. ${list}`;
 }
 
 /** Why a move can't be made now, or "" if it can. */
@@ -94,7 +94,7 @@ export function barred(s: State, move: Move, moves: string): string {
   if (moves.length >= MAX_MOVES) return "Undo some moves or start over.";
   if (move === "a" || move === "f") {
     if (s.closed) return "The peer has closed its side and sends no more.";
-    if (move === "a" && s.queue >= MAX_QUEUE) return "Enough has arrived. Let the program read.";
+    if (move === "a" && s.queue >= MAX_QUEUE) return "The figure’s queue is full. Read from it first.";
     return "";
   }
   return s.asleep ? "The program is asleep." : "";
