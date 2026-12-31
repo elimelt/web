@@ -77,6 +77,7 @@ Registering inserts the block by descending priority. Notifying walks the list, 
 
 - `nl` points to the pointer that leads to the current block, so inserting works the same at the head and in the middle.
 - `rcu_assign_pointer` makes the new block visible only after its fields are written.
+- `rcu_dereference_raw` reads such a pointer safely while others may change the list.
 - `unlikely` tells the compiler which way a branch usually goes.
 - `NOTIFY_STOP_MASK` is the bit `0x8000`. An observer that vetoes an event returns `NOTIFY_BAD`, which contains it.
 
@@ -87,6 +88,7 @@ The IPv4 routing table observes network interfaces this way. When an interface g
 <Excerpt file="observer-code/fib-netdev.c" name="Linux 7.4">
 
 - FIB stands for forwarding information base, the kernel's name for the routing table.
+- The last argument of `fib_disable_ip` says whether to disable the routes to the machine's own addresses too.
 - `NOTIFY_DONE` means that the observer has no opinion, and the walk continues.
 
 </Excerpt>
@@ -95,7 +97,7 @@ A synchronous call has two useful consequences. When the notifying function retu
 
 ## Observers that consume an event: wait queues
 
-A thread that waits for data, a lock or a timer puts an entry on a wait queue. The entry holds a function, and waking the queue means calling it:
+A thread that waits for data from a socket, a pipe or a device puts an entry on a wait queue. The entry holds a function, and waking the queue means calling it:
 
 <Excerpt file="observer-code/wait-entry.c" name="Linux 7.4">
 
@@ -114,19 +116,27 @@ Here an event can be used up. If one connection arrives and ten threads wait to 
 
 </Excerpt>
 
-For most entries the function is `default_wake_function`, which makes the thread runnable:
+Most entries use this function, which wakes the thread and then takes the entry off the queue:
 
-<Excerpt file="observer-code/wake-function.c" name="Linux 7.4" />
+<Excerpt file="observer-code/wake-function.c" name="Linux 7.4">
+
+- `default_wake_function` makes the waiting thread runnable. It returns 0 if the thread was already running, so the walk goes on to the next.
+- `mode` selects which kinds of sleep to interrupt, and `sync` can say that the waking thread is about to sleep itself.
+- `list_del_init_careful` orders its writes so that the woken thread can check without the lock that the entry is off the queue.
+
+</Excerpt>
 
 ## Recording the event for later: epoll
 
-`epoll` is an observer with a different function on the same queues. Adding a socket to an epoll instance puts an entry with `ep_poll_callback` on the socket's wait queue. The callback adds the socket to a list of ready files and wakes the threads that wait in `epoll_wait`, which report files from that list.
+`epoll` is an observer with a different function on the same queues. Adding a socket to an epoll instance puts an entry with `ep_poll_callback` on the socket's wait queue. The callback adds the socket to a list of ready files and wakes one of the threads that wait in `epoll_wait`, which report files from that list.
 
 <Excerpt file="observer-code/epoll.c" name="Linux 7.4">
 
 - `epi` is the entry for one watched file, `ep` is the epoll instance, and `rdllist` is its list of ready files.
 - `spin_lock_irqsave` also turns off interrupts on this CPU. The callback often runs while the CPU is handling the arrival of a packet.
-- `ewake` tells the wait queue whether an exclusive wakeup was used.
+- `pollflags` says what happened, such as `EPOLLIN` for data to read. Zero means that the source didn't say.
+- `ep_pm_stay_awake_rcu` keeps the machine from suspending before the event is handled, if the program asked for that.
+- `ewake` is 0 if the instance was added with `EPOLLEXCLUSIVE` and had no thread to wake. The walk then tries the next instance.
 
 </Excerpt>
 
@@ -134,7 +144,7 @@ For most entries the function is `default_wake_function`, which makes the thread
 
 ## A queue for each observer: Kubernetes informers
 
-An informer keeps a local copy of a set of Kubernetes objects and tells handlers about each change. A handler may take seconds, and it must delay neither the copy nor the other handlers. Each listener therefore has two goroutines and a queue. `distribute` hands over an event, `pop` queues it, and `run` calls the handler:
+An informer keeps a local copy of a set of Kubernetes objects and tells handlers about each change. A handler may take seconds, and it must delay neither the copy nor the other handlers. Each listener therefore has a queue and two goroutines that pass events on. `distribute` hands over an event, `pop` queues it, and `run` calls the handler:
 
 <Excerpt file="observer-code/informer.go" name="client-go 0.37.0">
 

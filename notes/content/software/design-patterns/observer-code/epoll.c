@@ -45,7 +45,7 @@ static int ep_poll_callback(wait_queue_entry_t *wait, unsigned mode, int sync, v
 	}
 //@ drop 1539-1543 comments
 	if (waitqueue_active(&ep->wq)) {
-//@ fold 1545-1560 Decide whether this wakeup uses up an exclusive waiter
+//@ fold 1545-1560 With EPOLLEXCLUSIVE, note whether a thread is woken for this event
 		if ((epi->event.events & EPOLLEXCLUSIVE) &&
 					!(pollflags & POLLFREE)) {
 			switch (pollflags & EPOLLINOUT_BITS) {

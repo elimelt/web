@@ -9,7 +9,7 @@ pub(crate) trait State<Data>: Send + Sync {
     where
         Self: 'm;
 
-//@ cut 942-965 Methods that only some states implement
+//@ cut 942-965 Optional methods, and into_owned, which every state implements
 }
 //@ lines 227-231
 match state.handle(&mut cx, msg) {

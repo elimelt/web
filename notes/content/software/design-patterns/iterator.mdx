@@ -61,7 +61,7 @@ This is an **external** iterator: the caller runs the loop and asks for each ele
 
 ## A tree of iterators: the PostgreSQL executor
 
-PostgreSQL runs a query as a tree of plan nodes: scans at the leaves and joins, sorts and aggregates above them. Every node is an iterator over rows. `ExecProcNode` returns a node's next row by calling the function that the node's type has stored in it:
+PostgreSQL runs a query as a tree of plan nodes: scans at the leaves and joins, sorts and aggregates above them. Almost every node is an iterator over rows. (Exceptions such as `Hash` build a whole structure for the node above.) `ExecProcNode` returns a node's next row by calling the function that the node's type has stored in it:
 
 <Excerpt file="iterator-code/pg-execprocnode.c" name="PostgreSQL 18.7">
 
@@ -76,6 +76,8 @@ A node calls `ExecProcNode` on its children without knowing what they are. The n
 
 - `outerPlan` and `innerPlan` are the two children. For each outer row, the inner plan runs from its start.
 - `nl_NeedNewOuter` and `nl_MatchedOuter` are the iterator's position, together with the positions of the two children. They are fields of the node because local variables are lost at each `return`.
+- `ExecReScan` makes a node start again from its first row.
+- `econtext` holds the current outer and inner row for the evaluation of conditions.
 - `joinqual` is the join condition and `otherqual` the remaining filter. `ExecQual` evaluates a condition.
 - `ExecProject` builds the output row.
 
@@ -90,17 +92,17 @@ LevelDB's interface separates moving from reading. `Next` and `Prev` move, `Vali
 <Excerpt file="iterator-code/leveldb-iterator.h" name="LevelDB 1.23">
 
 - A `Slice` is a pointer and a length. It refers to memory that belongs to the iterator and is valid until the iterator moves.
-- `Status` tells the end of the data from an error. `Valid` is false after both.
+- `Status` reports an error. `Valid` can stay true after one, because a scan passes over a block that it can't read.
 - `RegisterCleanup` adds a function to be called when the iterator is destroyed.
 
 </Excerpt>
 
-A key can be in the table in memory or in any of several sorted files. `MergingIterator` implements the same interface over an array of iterators and always stands on the child with the smallest key, so a scan reads as if there were one sorted table:
+A key can be in the table in memory or in any of several sorted files. `MergingIterator` implements the same interface over an array of iterators and, going forward, always stands on the child with the smallest key, so a scan reads as if there were one sorted table:
 
 <Excerpt file="iterator-code/leveldb-merger.cc" name="LevelDB 1.23">
 
 - `children_` has an iterator for each table in memory, each file at level 0, and each deeper level.
-- `comparator_` is the ordering of the keys, which the user of the database can replace.
+- `comparator_` orders entries by key, in an order that the user of the database can replace, and versions of one key from new to old.
 
 </Excerpt>
 
@@ -126,7 +128,7 @@ The first macro reads `pos->member.next` after the loop body, so the body must n
 
 </Excerpt>
 
-"Safe" refers only to removal by the loop body itself. Another thread that changes the list needs to be excluded by a lock or by RCU.
+"Safe" refers only to removal by the loop body itself. Another thread that changes the list has to be excluded by a lock, or the loop has to use the variants of the macros for read-copy-update (RCU).
 
 ## Callback: `sqlite3_exec`
 

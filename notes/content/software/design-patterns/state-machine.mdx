@@ -70,16 +70,18 @@ The forms below differ in what represents a state and in where the next state is
 
 <Excerpt id="tcp" file="state-machine-code/tcp-receive.c" name="Linux 7.4">
 
+- `sk` is the socket, `tp` the same socket seen as a TCP socket, and `skb` the received segment.
 - `snd_una` is the oldest sequence number not yet acknowledged and `write_seq` is the end of everything queued to send. They are equal once the peer has acknowledged all data and the FIN.
 - `req` is set only for a TCP Fast Open connection, which can carry data before the handshake is complete.
 - `tcp_time_wait` replaces the socket with a smaller structure that stays until the TIME_WAIT timer expires.
+- `tcp_done` moves the socket to `CLOSE`.
 - `consume` is a label at the end of the function that frees the segment.
 
 </Excerpt>
 
 `FIN_WAIT1` waits for the ACK of its own FIN and moves to `FIN_WAIT2`. `CLOSING` and `LAST_ACK` wait for the same ACK, and leave for `TIME_WAIT` and `CLOSE`. The peer's FIN is a separate event with [a switch of its own](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_input.c#L4980-L5018) in `tcp_fin`.
 
-These changes go through one function. `tcp_set_state` maintains the counters of open connections and releases the port, whichever code path caused the transition:
+These changes go through one function. `tcp_set_state` maintains the counters of open connections and releases a port that was chosen automatically, whichever code path caused the transition:
 
 <Excerpt file="state-machine-code/tcp-set-state.c" name="Linux 7.4">
 
@@ -91,7 +93,7 @@ These changes go through one function. `tcp_set_state` maintains the counters of
 
 ## Transition table: closing a TCP socket
 
-When a program closes a socket, the only question is which state follows and whether a FIN has to be sent. Linux stores the answer for each state in an array, with the action as a flag beside the next state:
+When a program closes a socket in the ordinary way, the only question is which state follows and whether a FIN has to be sent. Linux stores the answer for each state in an array, with the action as a flag beside the next state:
 
 <Excerpt file="state-machine-code/tcp-close.c" name="Linux 7.4">
 
@@ -128,7 +130,7 @@ In the lexer of Go's `text/template`, a state is a function that scans some inpu
 
 </Excerpt>
 
-No variable holds the state between two steps, since the loop's `state` is the return value of the last function. Between tokens the lexer does have to store where it was, and one flag, `insideAction`, is enough for that.
+The lexer has no field for its state. The loop's local variable holds the return value of the last function. Between tokens the lexer does have to store where it was, and one flag, `insideAction`, is enough for that.
 
 ## Type per state: TLS handshakes in rustls
 
@@ -141,7 +143,7 @@ rustls represents each point of a TLS handshake as a struct that implements the 
 
 </Excerpt>
 
-A state holds only the fields that exist at that point of the handshake. `ExpectFinished` carries two values that show that the server's certificate and signature were verified. It adds a third after checking the Finished message, and the state for application data can't be constructed without all three:
+A state holds only the fields that exist at that point of the handshake. `ExpectFinished` carries two values that show that the server's certificate and signature were verified, in this handshake or in the earlier one that it resumes. It adds a third after checking the Finished message, and the state for application data can't be constructed without all three:
 
 <Excerpt file="state-machine-code/rustls-finished.rs" name="rustls 0.23.49">
 
@@ -151,11 +153,11 @@ A state holds only the fields that exist at that point of the handshake. `Expect
 
 </Excerpt>
 
-A message that the current state doesn't expect makes `require_handshake_msg!` return an error, and the connection ends with an `unexpected_message` alert. In the other forms, an unexpected event needs an explicit default case: Linux drops the segment and etcd ignores the message.
+A message that the current state doesn't expect makes `require_handshake_msg!` return an error, and the connection ends with an `unexpected_message` alert. In the switches above, an unexpected event matches no case and passes through unnoticed unless a `default` handles it.
 
 ## Limits
 
 - **Nested structure.** A fixed set of states can't match brackets of any depth. The Go lexer counts parentheses in a separate variable, and a parser adds a stack.
-- **Independent concerns.** Two machines combined into one need the product of their states. Linux keeps TCP's congestion state (`Open`, `Disorder`, `CWR`, `Recovery`, `Loss`) in [a variable of its own](https://github.com/torvalds/linux/blob/v7.4/include/uapi/linux/tcp.h) beside the connection state.
+- **Independent concerns.** Two machines combined into one need the product of their states. Linux keeps TCP's congestion state (`Open`, `Disorder`, `CWR`, `Recovery`, `Loss`) in [a field of its own](https://github.com/torvalds/linux/blob/v7.4/include/net/inet_connection_sock.h#L103) beside the connection state.
 - **Mostly linear sequences.** If each state has one successor, a thread or a coroutine expresses the order as ordinary statements. Rust's compiler turns an `async` function [into a state machine](https://google.github.io/comprehensive-rust/concurrency/async/state-machine.html) with a state for each `.await`.
 - **Concurrent events.** Reading the state and storing the next one must be atomic. All of the TCP code above runs with the socket's lock held.

@@ -1,8 +1,11 @@
-//@ from torvalds/linux v7.4 kernel/sched/core.c GPL-2.0-only
-//@ lines 7721-7726
-int default_wake_function(wait_queue_entry_t *curr, unsigned mode, int wake_flags,
-			  void *key)
+//@ from torvalds/linux v7.4 kernel/sched/wait.c GPL-2.0-only
+//@ lines 396-404
+int autoremove_wake_function(struct wait_queue_entry *wq_entry, unsigned mode, int sync, void *key)
 {
-	WARN_ON_ONCE(wake_flags & ~(WF_SYNC|WF_CURRENT_CPU));
-	return try_to_wake_up(curr->private, mode, wake_flags);
+	int ret = default_wake_function(wq_entry, mode, sync, key);
+
+	if (ret)
+		list_del_init_careful(&wq_entry->entry);
+
+	return ret;
 }
