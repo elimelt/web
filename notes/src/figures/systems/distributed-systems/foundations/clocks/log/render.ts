@@ -103,10 +103,13 @@ export function pastHtml(id: string, live: boolean): string {
   })}<ol class="lg-rows">${rows}</ol></div>`;
 }
 
+/** A line in quotes; quotes inside it become single. */
+const quoted = (text: string): string => `“${text.replace("“", "‘").replace("”", "’")}”`;
+
 export function pastReadout(id: string): string {
   const at = byId.get(id)!;
   const n = at.past.size;
-  return n === 0 ? `Nothing in the log could have influenced “${at.text}”.` : `${n === 1 ? "One earlier line" : `${n} earlier lines`} could have influenced “${at.text}”.`;
+  return n === 0 ? `Nothing in the log could have influenced ${quoted(at.text)}.` : `${n === 1 ? "One earlier line" : `${n} earlier lines`} could have influenced ${quoted(at.text)}.`;
 }
 
 export const renderPast = (): string => `<div data-part="log">${pastHtml("c3", false)}</div>

@@ -46,10 +46,12 @@ function rows(steps: Step[], k: number): string {
       if (e) {
         const how = e.first === null ? "" : ` <span>${e.first === v ? "direct" : `via ${NAMES[e.first]}`}</span>`;
         const left = e.cost > MAX * 0.55;
+        // On the left it ends before the line of the cost reached, if the dot is just past that.
+        const to = now > MAX * 0.55 && e.cost > now && e.cost - now < 60 ? now : e.cost;
         // On the right it starts after the higher cost, if that is drawn.
         const from = moved ? moved.old! : e.cost;
         const ghost = moved ? `<s style="left:${pc(e.cost)};width:${pc(moved.old! - e.cost)}"></s><u style="left:${pc(moved.old!)}"></u>` : "";
-        mark = `<em style="${left ? `right:${pc(MAX - e.cost)}` : `left:${pc(from)}`}"><b>${e.cost}</b>${how}</em>${ghost}<i style="left:${pc(e.cost)}"></i>`;
+        mark = `<em style="${left ? `right:${pc(MAX - to)}` : `left:${pc(from)}`}"><b>${e.cost}</b>${how}</em>${ghost}<i style="left:${pc(e.cost)}"></i>`;
       }
       const cls = `${isFinal ? "rs-final" : e ? "rs-open" : "rs-unseen"}${v === step.router ? " rs-latest" : ""}`;
       return `<li class="${cls}"><strong>${NAMES[v]}</strong><div class="rs-track"><div class="rs-now" style="left:${pc(now)}"></div>${mark}<div class="rs-swept" style="width:${pc(now)}"></div></div></li>`;
