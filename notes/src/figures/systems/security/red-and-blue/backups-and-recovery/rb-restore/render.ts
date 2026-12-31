@@ -1,10 +1,10 @@
 import { date, deletable, GUARDS, KEEPS, kept, OLDEST, run, says, short, WEEKS, words, type Guard, type Keep, type State } from "./model.ts";
 
-const KEEP: Record<Keep, string> = { nights: "daily for 14 days", weeks: "plus Sundays for 8 weeks", months: "plus one Sunday a month for half a year" };
+const KEEP: Record<Keep, string> = { nights: "daily for 14 days", weeks: "plus weekly for 56 days", months: "plus monthly for 6 months" };
 const GUARD: Record<Guard, string> = {
   none: "any administrator",
   lock30: "nobody for 30 days, then any administrator",
-  safe: "any administrator, except offline Sunday copies",
+  safe: "any administrator, except Sunday and month-end copies kept offline",
   lock: "nobody until the retention period ends",
 };
 
@@ -37,7 +37,7 @@ export function calendar(s: State): string {
     }
     const [x, y] = [w * C, d * C];
     if (age <= s.stay) under.push(`<rect class="in" x="${x}" y="${y}" width="${C}" height="${C}"/>`);
-    const cls = !kept(age, s.keep) ? "" : deletable(age, s.guard) ? "gone" : age > s.stay ? "clean" : "doubt";
+    const cls = !kept(age, s.keep) ? "" : deletable(age, s.keep, s.guard) ? "gone" : age > s.stay ? "clean" : "doubt";
     marks.push(age ? mark(cls, x + C / 2, y + C / 2) : `<circle class="now" cx="${x + C / 2}" cy="${y + C / 2}" r="3.6"/>`);
     if (age === s.stay) over.push(`<rect class="entry" x="${x + 0.75}" y="${y + 0.75}" width="${C - 1.5}" height="${C - 1.5}"/>`);
     if (age === o.last) over.push(`<rect class="last" x="${x}" y="${y}" width="${C}" height="${C}" rx="1.5"/>`);
