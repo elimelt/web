@@ -82,6 +82,22 @@ test('every page fits a phone', async ({ page }) => {
   }
 });
 
+test('every job shows its logo, in the version for the theme', async ({ page }) => {
+  await mockFrontendNetwork(page);
+  await page.goto('/');
+  const jobs = await page.locator('#experience li').count();
+  for (const theme of ['light', 'dark']) {
+    const logos = page.locator('#experience .logo:visible');
+    await expect(logos).toHaveCount(jobs);
+    for (const logo of await logos.all()) {
+      await logo.scrollIntoViewIfNeeded();
+      await expect(logo).toHaveAttribute('src', theme === 'dark' ? /-dark\.\w+$/ : /\/[a-z]+\.\w+$/);
+      await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    }
+    if (theme === 'light') await page.locator('#theme-toggle').click();
+  }
+});
+
 test('there is a dot for each note, and each section can be opened', async ({ page }) => {
   await mockFrontendNetwork(page);
   await page.goto('/');
