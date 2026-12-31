@@ -59,7 +59,7 @@ int aeProcessEvents(aeEventLoop *eventLoop, int flags) {
 //@ fold 467-467 Count the calls
             int fired = 0; /* Number of events fired for current fd. */
 //@ end
-//@ drop 468-487 comments and a flag that reverses the order of the two calls
+//@ drop 468-487 a flag that reverses the order of the two calls
             if (!invert && fe->mask & mask & AE_READABLE) {
                 fe->rfileProc(eventLoop, fd, fe->clientData, mask);
 //@ fold 490-491 Count, and reload in case the array was reallocated

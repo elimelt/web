@@ -80,7 +80,7 @@ const depth = (line: string): string => {
 /** Code that is aligned far to the right would leave a phone no room beside its indent. This puts such an indent in a span that the page can narrow. */
 const narrowed = (line: El): boolean => {
   const [indent, tabs, spaces] = /^(\t*)( *)/.exec(text(line))!;
-  if (tabs.length * 2 + spaces.length <= 14) return false;
+  if (tabs.length * 2 + spaces.length <= 16) return false;
   let first = line;
   while (first.children?.[0] && first.children[0].type === "element") first = first.children[0];
   const word = first.children?.[0];
