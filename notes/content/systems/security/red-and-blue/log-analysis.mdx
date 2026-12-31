@@ -13,7 +13,7 @@ sources:
   - title: "Zhu, He, He, Liu and Lyu (2023), Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics, ISSRE"
     url: https://github.com/logpai/loghub
     type: paper
-  - title: "OpenSSH 10.7p2, auth.c, sshd-session.c and sshd_config(5)"
+  - title: "OpenSSH 10.7p2, auth.c, monitor.c, sshd-session.c and sshd_config(5)"
     url: https://github.com/openssh/openssh-portable/tree/V_10_7_P2
     type: repo
   - title: "Red Hat Enterprise Linux 7 Security Guide, 7.6: Understanding Audit Log Files"
@@ -47,15 +47,15 @@ sources:
 
 A service logs only the part of an event that it handles. An SSH server records which address logged in to which account, but not the commands run afterwards. The kernel's audit log can record those commands, but a command's record doesn't contain the client's address.
 
-*Log correlation* joins lines from different logs on a value they share, such as a process number, a session or an address. Incident responders use it to establish which account an intruder used, where they connected from, what they read and what left the network. It requires that the logs share such values and that their clocks can be compared.
+*Log correlation* joins lines from different logs on a value they share, such as a process number, a session or an address. It requires that the logs share such values and that their clocks can be compared.
 
 | Log | Joins on | Does not record |
 | --- | --- | --- |
 | `sshd`, through syslog | process id, client address and port, account | commands, and anything below its `LogLevel` |
 | Linux audit | login user (`auid`), session (`ses`), process id | system calls that no audit rule selects |
 | systemd journal | unit, process id, audit session, boot | more than the program chose to print |
-| AWS CloudTrail | access key, session, request id | what a program did with the data it received |
-| proxy or network flows | addresses, ports, time, bytes | the process that connected, and encrypted content |
+| AWS CloudTrail | access key, session, request id | what the caller did with the data it received |
+| proxy or network flows | addresses, ports, time, bytes | the process that connected, and what an encrypted connection carried |
 
 ## Lines of one SSH connection
 
@@ -81,7 +81,7 @@ Grouped by address, the four hours from 06:55 to 11:04 contain 528 failed passwo
 | 103.99.x.x | 46 | 46 | 19 | 09:11 to 11:04 |
 | 20 others | 92 | 116 | 1 to 7 each | 06:55 to 11:00 |
 
-Only 520 lines contain `Failed password`. Two more messages stand for five attempts each, in the form `message repeated 5 times: [ Failed password for root ... ]`. The syslog daemon rsyslog writes this when its option `$RepeatedMsgReduction` is on, and its [manual](https://github.com/rsyslog/rsyslog/blob/v8.2612.1/doc/source/configuration/action/rsconf1_repeatedmsgreduction.rst) advises against the option because most analysis tools can't read the result. PAM's messages give 529, because the sample ends before `sshd` has logged the result of the last attempt.
+The attempts stand in 520 lines, because two of the lines report five attempts each: `message repeated 5 times: [ Failed password for root ... ]`. The syslog daemon rsyslog writes this form when its option `$RepeatedMsgReduction` is on, and its [manual](https://github.com/rsyslog/rsyslog/blob/v8.2612.1/doc/source/configuration/action/rsconf1_repeatedmsgreduction.rst) advises against the option because most analysis tools can't read the result.
 
 ### A session with two process ids
 
@@ -94,13 +94,11 @@ Dec 10 09:45:06 LabSZ sshd[24761]: Received disconnect from 119.137.x.x: 11: dis
 Dec 10 09:45:06 LabSZ sshd[24680]: pam_unix(sshd:session): session closed for user <user>
 ```
 
-After authentication, `sshd` forks again. Process 24680 stays privileged as the monitor, and its child 24761 runs as the user and handles the connection. The monitor logs the child's number, `User child is on pid 24761`, only [at level `VERBOSE`](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd-session.c#L381-L398). With the default `LogLevel INFO`, the two are joined by address and time, which is ambiguous if one address holds several sessions.
-
-A filter on the program name also has to cover both names of the server. Since [version 9.8](https://www.openssh.org/txt/release-9.8), some of its messages are tagged `sshd-session`.
+After authentication, `sshd` forks again. Process 24680 stays privileged as the monitor, and its child 24761 runs as the user and handles the connection. The monitor logs the child's number, `User child is on pid 24761`, only [at level `VERBOSE`](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd-session.c#L381-L398). With the default `LogLevel INFO`, the two are joined by address and time, which is ambiguous if one address holds several sessions. Since [version 9.8](https://www.openssh.org/txt/release-9.8), some of the server's messages are also tagged `sshd-session` instead of `sshd`.
 
 ## The login session in audit records
 
-The Linux kernel gives each login an identifier that survives forks and changes of user. The PAM module `pam_loginuid`, called when `sshd` opens the session, writes the account's user id to `/proc/self/loginuid`. The kernel stores it as the process's `auid`, [increments a global counter](https://github.com/torvalds/linux/blob/v7.4/kernel/audit.c#L2670-L2751) and stores the result as `ses`. Child processes inherit both.
+The Linux kernel gives each login an identifier that survives forks and changes of user. If `sshd`'s PAM configuration lists the module `pam_loginuid`, opening the session writes the account's user id to `/proc/self/loginuid`. The kernel stores it as the process's `auid`, [increments a global counter](https://github.com/torvalds/linux/blob/v7.4/kernel/audit.c#L2670-L2751) and stores the result as `ses`. Child processes inherit both.
 
 This event from [Red Hat's documentation](https://docs.redhat.com/en/documentation/Red_Hat_Enterprise_Linux/7/html/security_guide/sec-understanding_audit_log_files) is a user's failed attempt to read the SSH server's configuration, with some fields cut:
 
@@ -124,7 +122,7 @@ Changing an `auid` that is already set requires the capability `CAP_AUDIT_CONTRO
 
 ## Fields the sender cannot set
 
-A traditional syslog message is text composed by its sender, so any local program can log under the name `sshd`. The systemd journal stores such claims beside facts that it obtains itself. A name that starts with an underscore marks a *trusted* field, which [the client cannot alter](https://github.com/systemd/systemd/blob/v263/man/systemd.journal-fields.xml):
+A traditional syslog message is text composed by its sender, so any local program can log under the name `sshd`. The systemd journal stores such claims beside facts that it obtains itself. It calls the second kind *trusted* fields. Their names start with an underscore, and [the client cannot alter them](https://github.com/systemd/systemd/blob/v263/man/systemd.journal-fields.xml):
 
 | Claimed by the sender | Added by the journal |
 | --- | --- |
@@ -135,23 +133,25 @@ A traditional syslog message is text composed by its sender, so any local progra
 
 `journalctl _AUDIT_SESSION=1 -o verbose` therefore lists what the processes of a login session wrote to the journal, by the same number as `ses` in the audit log.
 
-In AWS, CloudTrail records API calls. For temporary credentials, `accessKeyId` in a record's [`userIdentity`](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-user-identity.html) identifies the session, as `ses` does. `sourceIdentity`, if it is configured, names the original user after they assume a role, as `auid` does after `sudo`. `eventTime` is in UTC and is taken from the host that served the call. Records arrive [about five minutes after the call on average](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-working-with-log-files.html), without a guarantee. A search during an incident can therefore miss the latest calls and has to be repeated.
+AWS CloudTrail, a log of API calls, has fields with the same roles. For temporary credentials, `accessKeyId` in a record's [`userIdentity`](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-user-identity.html) identifies the session, as `ses` does. `sourceIdentity`, if it is configured, names the original user after they assume a role, as `auid` does after `sudo`. Records arrive [about five minutes after the call on average](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-working-with-log-files.html), without a guarantee, so a search during an incident has to be repeated.
 
 ## Events that are not logged
 
-The absence of a line has to be checked against the conditions under which the program writes it. This is the function in [OpenSSH 10.7p2](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/auth.c#L265-L329) that writes `Accepted` and `Failed`:
+The absence of a line has to be checked against the conditions under which the program writes it. In [OpenSSH 10.7p2](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/auth.c#L264-L282), this function writes the lines that begin with `Accepted` or `Failed`:
 
-<Listing id="auth-log" file="log-analysis-code/auth_log.c" name="openssh-portable V_10_7_P2, auth.c, 276-304" />
+<Listing id="auth-log" file="log-analysis-code/auth_log.c" name="openssh-portable V_10_7_P2, auth.c, 264-282" />
 
-`level` starts as `VERBOSE`, which the default configuration discards. It rises to `INFO` for a success, for an account that doesn't exist (`!authctxt->valid`) and for any password. A rejected public key for an existing account stays at `VERBOSE` until the connection has half of `MaxAuthTries` failures, three by default. Servers that accept only keys therefore need `LogLevel VERBOSE` if every rejected key is to be recorded.
+The function writes only in the privileged process, where `mm_is_monitor()` is true. The default configuration discards the level `VERBOSE`. The level rises to `INFO` for a success, for an account that doesn't exist (`!authctxt->valid`), for any password, and once `failures` reaches half of `MaxAuthTries`, three by default.
 
-[[systems/security/runtime-monitoring|A log without an entry]] can thus mean that nothing happened, that the event was below the log level, or that nothing was recording.
+A public key that isn't authorized for an existing account meets none of these conditions, and it doesn't advance `failures` either. The privileged process [counts only requests that decide the authentication](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L377-L388), such as a password or a key's signature. Asking whether a key is authorized is [a different request](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/monitor.c#L209-L210). At `INFO`, the attempt therefore leaves only a line about the end of the connection, such as `Connection closed by authenticating user root ...`. Servers that accept only keys need `LogLevel VERBOSE` to record each rejected key and its fingerprint.
+
+[[systems/security/runtime-monitoring|A log without an entry]] can also mean that nothing was recording.
 
 ## Clock offset between logs
 
-The lines from Loghub have no year and no time zone. This is the format that [RFC 3164](https://www.rfc-editor.org/rfc/rfc3164) described in 2001, `Mmm dd hh:mm:ss` in local time. Its successor [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) of 2009 uses timestamps like `2003-10-11T22:14:15.003Z`. A sender can add `isSynced`, whether its clock is synchronized, and `syncAccuracy`, its maximum error in microseconds.
+The lines from Loghub have no year and no time zone. This is the format that [RFC 3164](https://www.rfc-editor.org/rfc/rfc3164) described in 2001, `Mmm dd hh:mm:ss` in local time. Its successor [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) of 2009 uses timestamps like `2003-10-11T22:14:15.003Z`. Neither says how accurate the clock was unless the sender adds RFC 5424's optional field `syncAccuracy`, a maximum error in microseconds.
 
-Two machines' logs can be ordered only to within the error of their clocks. On a machine that runs chrony, `chronyc tracking` reports what is needed to bound it. These lines are from [its manual](https://chrony-project.org/doc/4.8/chronyc.html):
+Two machines' logs can be ordered only to within the error of their clocks. On a machine that runs the NTP client chrony, `chronyc tracking` reports what is needed to bound it. These lines are from [its manual](https://chrony-project.org/doc/4.8/chronyc.html), where *root* means the reference clock at the top of the chain of servers:
 
 ```text
 System time     : 0.000006523 seconds slow of NTP time
@@ -159,11 +159,9 @@ Root delay      : 0.013639022 seconds
 Root dispersion : 0.001100737 seconds
 ```
 
-The manual bounds the error by |system time| + root dispersion + root delay / 2, if the reference clock is correct. Here that is 7.9 ms, almost all of it from the network path. The order of two events on two such machines is uncertain if they are less than 16 ms apart.
+The manual bounds the error by |system time| + root dispersion + root delay / 2, if that clock is correct. Here that is 7.9 ms, and 6.8 ms of it is half the network's round-trip delay. The order of two events on two such machines is uncertain if they are less than 16 ms apart.
 
-The command describes the present, while an investigation needs the offset at the time of the events. With `log tracking` in its configuration, chrony writes each estimated offset with its UTC time to `tracking.log`. Without such a record, the offset is measured from events that appear in both logs, such as a request that one machine sent and the other received. Pairs from before and after the time in question show whether the offset changed.
-
-Investigators measure the offset before anyone corrects the clock, because the correction removes the best evidence of it. The log stays as written, and the offset is recorded beside it with the method used. The defense is to [[systems/distributed-systems/foundations/clocks|synchronize machines to one time source]] and raise an alert when one drifts.
+An investigation needs the offset at the time of the events. With `log tracking` in its configuration, chrony writes each estimate with its UTC time to `tracking.log`. Without such a record, the offset is measured from a request that one machine logged as sent and the other as received. This has to be done before anyone corrects the clock, because the correction removes the evidence. The defense is to [[systems/distributed-systems/foundations/clocks|synchronize machines to one time source]] and raise an alert when one drifts.
 
 ## Timeline of recorded and inferred steps
 
@@ -176,36 +174,30 @@ A timeline states for each step whether it was recorded or inferred. For the suc
 | 09:32:20 to 09:45:06 | unknown activity in the session | Not recorded. Audit rules or a runtime monitor would have been needed |
 | 09:45:06 | the client disconnected | Recorded under process 24761, and joined to 24680 by address and time |
 
-Nothing in the log shows that this login was hostile, and nothing excludes it. The account's owner has to be asked whether the address and the time are theirs.
+The log neither shows nor excludes that this login was hostile, so the account's owner has to be asked whether the address and the time are theirs. If they aren't, the logs of other machines are searched for the same address and account, and the incident lead decides [[systems/security/red-and-blue/containment-and-eviction|when to contain and what to revoke]].
 
-## Response and preventive controls
+## Preventive controls for the SSH example
 
-- The logs are copied before their retention period ends. Earlier logs, and those of other machines, are searched for the same address, account and key.
-- Transfers to destinations not seen before are listed by size from proxy or flow logs. A match in size with files read in the same session is evidence of a copy, but not proof.
-- If the login was hostile, the incident lead decides [[systems/security/red-and-blue/containment-and-eviction|when to contain and what to revoke]].
+Of the 528 failed passwords in the sample, 378 were for `root`. With `PermitRootLogin prohibit-password`, [the default](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd_config.5#L1589-L1605), no password logs in to `root`. `PasswordAuthentication no` together with `KbdInteractiveAuthentication no` extends this to every account.
 
-Of the 528 failed passwords in the sample, 378 were for `root`. With `PermitRootLogin prohibit-password`, [the default](https://github.com/openssh/openssh-portable/blob/V_10_7_P2/sshd_config.5#L1589-L1605), no password logs in to `root`, and `PasswordAuthentication no` together with `KbdInteractiveAuthentication no` extends this to every account. A [[systems/security/red-and-blue/password-storage|limit per address]] reduces the number of attempts. OpenSSH's own limit, `PerSourcePenalties`, by default adds 5 seconds for each connection that fails to authenticate and refuses the source once 15 seconds have accrued.
+A [[systems/security/red-and-blue/password-storage|limit per address]] reduces the number of attempts. OpenSSH's own limit, `PerSourcePenalties`, by default adds 5 seconds for each connection that fails to authenticate and refuses the source once 15 seconds have accrued.
 
 ## Missing logs: Microsoft Exchange Online, 2023
 
-In June 2023 the US State Department detected that an intruder was reading its mail hosted by Microsoft. A rule of its own had found unusual activity in `MailItemsAccessed`, a log of access to mailboxes that Microsoft provided only with a more expensive license. Each record names the client application, and one appeared that didn't normally access mailboxes there. CISA and the FBI [wrote in July 2023](https://ic3.gov/CSA/2023/230712.pdf) that they "are not aware of other audit logs or events that would have detected this activity."
+In June 2023 the US State Department detected an intruder in its mail hosted by Microsoft. It had written a rule for `MailItemsAccessed`, a log that Microsoft provided only with a more expensive license. The log's records name the client application, and one appeared that didn't normally access mailboxes there. CISA and the FBI [wrote in July 2023](https://ic3.gov/CSA/2023/230712.pdf) that they "are not aware of other audit logs or events that would have detected this activity."
 
-The Cyber Safety Review Board's [report of March 2024](https://www.cisa.gov/sites/default/files/2024-04/CSRB_Review_of_the_Summer_2023_MEO_Intrusion_Final_508c.pdf) counts 22 organizations and more than 500 people whose mailboxes were accessed. Microsoft enabled the log for victims without the license. They could see activity from that day on, but not the earlier intrusion. By June 2026 the log was [on by default](https://learn.microsoft.com/en-us/purview/audit-log-investigate-accounts) for users with an E3 license as well as the more expensive E5.
+The Cyber Safety Review Board's [report of March 2024](https://www.cisa.gov/sites/default/files/2024-04/CSRB_Review_of_the_Summer_2023_MEO_Intrusion_Final_508c.pdf) counts 22 organizations and more than 500 people whose mailboxes were accessed. Microsoft enabled the log for victims without the license. They could see activity from then on, but not the earlier intrusion. By June 2026 the log was [on by default](https://learn.microsoft.com/en-us/purview/audit-log-investigate-accounts) for users with an E3 license as well as the more expensive E5.
 
 ## Contents of a log line
 
-For security-relevant events, a line should record:
+A line about a login or an access to data needs the time in UTC, the account, the source address, the action, the object and the result, rejected attempts included. Two fields need support from the services in front:
 
-- **Time**, in UTC, with the year first, and to the millisecond if possible.
-- **Account and source address.** A service behind a proxy receives only the proxy's address. The proxy has to pass the client's address on and overwrite any that the client supplied, because otherwise clients can choose the address that is logged.
-- **Action, object and result**, including rejected attempts.
-- **A correlation identifier.** The first service assigns each request a number, and every service passes it to the next.
-
-To test the logs, pick a login from last week and determine the account, the source address and what the account did next. A step that fails shows which field is missing.
+- **Source address.** A service behind a proxy receives only the proxy's address. The proxy has to pass the client's address on and overwrite any that the client supplied, because otherwise clients can choose the address that is logged.
+- **Correlation identifier.** The first service assigns each request a number, and every service passes it to the next.
 
 ## Data to exclude or escape
 
-OWASP's [list of data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) includes passwords and session identifiers. Anyone who can read the log could use them to act as the user. A hash of the session identifier still allows correlation. This is safe because the identifier is long and random. A hashed customer number can be recovered by hashing every possible number.
+OWASP's [list of data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) includes passwords and session identifiers, which would let a reader of the log act as the user. A hash of the session identifier still allows correlation, and it is safe because the identifier is long and random. A hashed customer number can be recovered by hashing every possible number.
 
 Users sometimes type a password into the name field. For that reason `pam_unix` writes `check pass; user unknown` without the name. Its option `audit` adds the name, and [the source](https://github.com/linux-pam/linux-pam/blob/v1.7.4/modules/pam_unix/support.c#L746-L755) carries the comment "this might be a typo and the user has given a password instead of a username. Careful with this." `sshd` logs the name in its own lines regardless.
 
@@ -213,15 +205,15 @@ Text supplied by a client needs every character escaped that the log format uses
 
 ## Storage and retention
 
-Each line should be sent to a separate machine as it is written. The logging server's accounts must not be able to change or delete lines there, because an intruder who [[systems/security/red-and-blue/trust-boundaries|compromises the server]] gains their rights. [Joint guidance of 2024](https://www.ic3.gov/CSA/2024/240822.pdf) from Australian, American, British and other agencies recommends placing that store on a separate part of the network.
+Each line should be sent to a separate machine as it is written, where the logging server's accounts can't change or delete it. An intruder who [[systems/security/red-and-blue/trust-boundaries|compromises the server]] gains the rights of those accounts.
 
-The retention period depends on how long an intrusion may go undetected. The same guidance calls default periods "often insufficient", since discovery can in some cases take up to 18 months. Where storage is limited, it gives priority to the logs that would confirm an intrusion and show its extent.
+[Joint guidance of 2024](https://www.ic3.gov/CSA/2024/240822.pdf) from Australian, American, British and other agencies calls default retention periods "often insufficient", since discovery can in some cases take up to 18 months. Where storage is limited, it gives priority to the logs that would confirm an intrusion and show its extent.
 
 <details>
 <summary>How the lines were counted</summary>
 
-[`ssh_log.py`](log-analysis-experiments/ssh_log.py) reads `OpenSSH_2k.log` from Loghub's repository at commit `dd61d09` and writes [the counts](log-analysis-experiments/ssh_log.txt). Loghub's authors collected the log from a server in their laboratory over more than 28 days. The sample covers four hours of one December 10, of an unstated year.
+[`ssh_log.py`](log-analysis-experiments/ssh_log.py) reads `OpenSSH_2k.log` from Loghub's repository at commit `dd61d09` and writes [the counts](log-analysis-experiments/ssh_log.txt). The year of the log isn't stated.
 
-A repeated message counts as many times as it says. An attempt counts for the address in its `Failed password` line, and `Failed none`, a client's request without any password, is left out.
+A repeated message counts as many times as it says. `Failed none`, a client's request without any password, is left out.
 
 </details>
