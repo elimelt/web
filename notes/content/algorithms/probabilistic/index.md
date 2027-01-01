@@ -45,7 +45,7 @@ Read Bloom filters before the other filters. The other notes stand alone. Filter
 
 A typical guarantee has two numbers: the answer is off by more than $\varepsilon$ with probability at most $\delta$. The error is a share of some quantity, often the true value or the total count, and the errors of two sketches can be compared directly only if that quantity is the same. For a filter, $\varepsilon$ is the probability that an absent key gets a "maybe".
 
-The probability is over the hash functions or samples that the structure draws. The guarantee holds for any input that was fixed before the draw, if the hash function is as random as the proof assumes. It does not cover an attacker who knows the hash function, or who observes the count and sends only keys that don't raise it. Most of the proofs use [[math/probability/probability-expectation-concentration|concentration bounds]].
+The probability is over the hash functions or samples that the structure draws. The guarantee holds for any input that was fixed before the draw, if the hash function is as random as the proof assumes. It does not cover an attacker who knows the hash function, or who observes the count and sends only keys that don't raise it. Most of the proofs use [[math/probability/concentration-inequalities|concentration bounds]].
 
 Some of the structures are deterministic, and their error bounds have no $\delta$: Misra–Gries and Space-Saving, which find heavy hitters, and the quantile sketches Greenwald–Khanna and DDSketch. The t-digest, another quantile sketch, has no worst-case bound.
 

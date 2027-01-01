@@ -23,6 +23,6 @@ Adding machines increases the capacity of a service only if its work can be divi
 
 Read about web services first. That note shows where the other two are needed, and how much of the read load a cache keeps from the database.
 
-A server that holds part of the data can fail, so each part needs [[systems/distributed-systems/replication-and-consistency/index|replicas that are kept in agreement]]. [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]] does both: it spreads the keys over its nodes and stores each on several of them.
+A server that holds part of the data can fail, so each part needs [[systems/distributed-systems/replication-and-consistency/index|replicas that are kept in agreement]]. [[systems/distributed-systems/case-studies/dynamo|Dynamo]] does both: it spreads the keys over its nodes and stores each on several of them.
 
 Adding machines takes minutes. Until they are ready, an overloaded service has to [[systems/scheduling/4-cluster-and-datacenter/admission-control-backpressure-overload|choose which requests to refuse]].

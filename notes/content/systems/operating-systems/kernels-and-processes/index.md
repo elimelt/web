@@ -27,8 +27,8 @@ These notes follow chapters 1 to 3 of [*Operating Systems: Principles and Practi
 ## Chapter 2: isolation and entry into the kernel
 
 - [The Kernel Abstraction](/systems/operating-systems/kernels-and-processes/2-the-kernel-abstraction): what the kernel must replace, check, copy and restore at a system call, in a small kernel and in Linux, and the measured cost of a mode transfer.
-- [Hardware Modes](/systems/operating-systems/kernels-and-processes/kernel-abstraction): the privilege check in x86 processors, and which instructions run, fault or are ignored in user mode.
-- [Components of an OS](/systems/operating-systems/kernels-and-processes/components): monolithic kernels and microkernels, the measured cost of a file system that runs in a process, and recovery after a crash.
+- [User Mode and Kernel Mode](/systems/operating-systems/kernels-and-processes/user-mode-and-kernel-mode): the privilege check in x86 processors, and which instructions run, fault or are ignored in user mode.
+- [Monolithic Kernels and Microkernels](/systems/operating-systems/kernels-and-processes/monolithic-kernels-and-microkernels): the two designs compared, the measured cost of a file system that runs in a process, and recovery after a crash.
 
 <span id="3-asking-it-for-things"></span>
 
@@ -36,7 +36,7 @@ These notes follow chapters 1 to 3 of [*Operating Systems: Principles and Practi
 
 - [The Programming Interface](/systems/operating-systems/kernels-and-processes/3-the-programming-interface): `fork`, `exec`, pipes and `posix_spawn`, compared with `CreateProcess` on Windows.
 - [Processes](/systems/operating-systems/kernels-and-processes/processes): the kernel's record of a process, zombies, what `fork` and `exec` preserve, and the reuse of process IDs.
-- [Handle Tables](/systems/operating-systems/kernels-and-processes/handle-tables): file descriptors, the open file descriptions they point to, the order of shell redirections, and inheritance across `fork`.
+- [File Descriptors and Handle Tables](/systems/operating-systems/kernels-and-processes/file-descriptors): file descriptors, the open file descriptions they point to, the order of shell redirections, and inheritance across `fork`.
 - [Objects, Handles and Reference Counts](/systems/operating-systems/kernels-and-processes/windows-objects-handles-refcounts): when a Windows kernel object's name is removed, and when its memory is freed.
 
 <span id="once-you-want-linux-itself"></span>

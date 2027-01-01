@@ -1,4 +1,4 @@
-// Markup for the power cut figure. The same functions draw it at build time
+// Markup for the power failure figure. The same functions draw it at build time
 // and in the browser.
 import { cut, parse, place, tape, type Cut, type How, type Program, type Row, type Switch } from "./model.ts";
 import { fileStrip, inWords } from "./draw.ts";
@@ -64,7 +64,7 @@ export function odds(c: Cut): string {
 
 export function foundHtml(c: Cut): string {
   const late = c.saved && !/^N\d+$/.test(c.found.config);
-  return `<p class="when">Power cut ${when(c)}</p>
+  return `<p class="when">Power failure ${when(c)}</p>
 <dl><dt>config</dt><dd>${fileStrip(c.found.config)}<span class="says">${inWords(c.found.config)}</span></dd>${
     c.found.tmp ? `<dt>config.tmp</dt><dd>${fileStrip(c.found.tmp)}<span class="says">${inWords(c.found.tmp)}, left behind</span></dd>` : ""
   }</dl>
@@ -87,7 +87,7 @@ export function render(): string {
   return `<div class="program">${programHtml(program)}</div>
 <div class="both">
 <div class="tape" style="--k:${k};--n:${rows.length}"><ol data-part="rows">${rowsHtml(rows, program, k, c)}</ol>
-<div class="cut" data-part="cut" role="slider" tabindex="0" aria-label="Where the power fails" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="${rows.length}" aria-valuenow="${k}"><span>power cut</span></div></div>
+<div class="cut" data-part="cut" role="slider" tabindex="0" aria-label="Where the power fails" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="${rows.length}" aria-valuenow="${k}"><span>power failure</span></div></div>
 <div class="found" data-part="found" aria-live="polite">${foundHtml(c)}</div>
 </div>`;
 }

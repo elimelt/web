@@ -1,6 +1,6 @@
 // What the site needs besides its pages: redirects from old addresses, each
 // note's source for "Copy as Markdown", and the search index.
-import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as pagefind from "pagefind";
 import { CONTENT, ORIGIN, corpus } from "../src/site/corpus.ts";
@@ -20,10 +20,18 @@ for (const [tag, to] of retired()) {
 }
 
 const { notes } = corpus();
+const answered = new Set(readFileSync(path.resolve(import.meta.dirname, "../.notes/addresses.txt"), "utf8").split("\n"));
 for (const n of notes) {
   const to = path.join(out, "static/markdown", `${n.slug === "" ? "index" : n.slug.replace(/\/$/, "/index")}.md`);
   mkdirSync(path.dirname(to), { recursive: true });
   copyFileSync(path.join(CONTENT, n.file), to);
+  // A note that moved keeps its source at the old address too. A copy, since redirects are limited.
+  for (const alias of n.front.aliases ?? []) {
+    const was = `/static/markdown/${alias}.md`;
+    if (!answered.has(was)) continue;
+    mkdirSync(path.dirname(path.join(out, was)), { recursive: true });
+    copyFileSync(path.join(CONTENT, n.file), path.join(out, was));
+  }
 }
 const sources = notes.filter((n) => n.hidden).map((n) => `/static/markdown/${n.slug.replace(/\/$/, "/index")}.md\n  X-Robots-Tag: noindex\n`);
 if (sources.length) appendFileSync(path.join(out, "_headers"), `\n# Sources of hidden notes, written by scripts/after.mjs\n${sources.join("")}`);

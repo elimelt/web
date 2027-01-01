@@ -22,5 +22,5 @@ export function render(): string {
   const ticks = [0, 0.1, 0.2, 0.3, 0.4].map((t) => `<span style="left:${at(t)}">${100 * t}%</span>`).join("");
   return `<p class="ff-key"><span><i class="ff-ends"></i>_findBracketEnds</span> <span><i class="ff-apply"></i>__applyPattern</span></p>
 ${groups}<div class="ff-group"><p class="ff-rate"></p><div class="ff-axis">${ticks}</div></div>
-<p class="ff-note">Share of own time in fifteen recordings of the same work, one line each. The grey band is two standard errors either side of ${pc(CENTRE)}, the two functions’ average at 1000 Hz.</p>`;
+<p class="ff-note">Share of self time in fifteen recordings of the same work, one line each. The grey band is two standard errors either side of ${pc(CENTRE)}, the two functions’ average at 1000 Hz.</p>`;
 }

@@ -75,7 +75,7 @@ export function readoutHtml(t: Trace, state: string): string {
   const open = t.looks.filter((l) => l.loop);
   const undo = `<button type="button" class="ib-undo" data-undo="${state}">Undo</button>`;
   const change = !state ? "" : ` ${moved(t).length ? "The bars moved." : "No bar moved."} ${undo}`;
-  return `<p><b>Closing order</b><span>${t.order.join(", ")}.${change}</span></p>
+  return `<p><b>Postorder</b><span>${t.order.join(", ")}.${change}</span></p>
 <p class="ib-to-closed"><b>Imports of a closed module</b><span>${closed.length ? closed.map((l) => arrow(l.from, l.to)).join(" ") : "none"}</span></p>
 <p class="ib-to-open${open.length ? " ib-some" : ""}"><b>Imports of an open module</b><span>${open.length ? open.map((l) => `${arrow(l.from, l.to)} <span class="ib-loop">(cycle: ${[...l.loop!, l.to].join(" → ")})</span>`).join("<br>") : "none"}</span></p>`;
 }

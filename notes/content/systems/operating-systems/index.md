@@ -45,7 +45,7 @@ These notes follow the order of the course textbook, *Operating Systems: Princip
 - [Kernels and Processes](/systems/operating-systems/kernels-and-processes): privilege levels, system calls, file descriptors, Linux scheduling, and Windows kernel objects.
 - [Concurrency](/systems/operating-systems/concurrency): threads, condition variables, locks, and the reordering of memory accesses.
 - [Memory Management](/systems/operating-systems/memory): paging, the TLB, page faults, Linux under memory pressure (seven parts), and Windows.
-- [Storage and File Systems](/systems/operating-systems/storage-and-file-systems): names and links, disk I/O, the layout of ext4, and the effects of a power cut.
+- [Storage and File Systems](/systems/operating-systems/storage-and-file-systems): names and links, disk I/O, the layout of ext4, and the effects of a power failure.
 - [eBPF](/systems/operating-systems/ebpf): programs that run inside the Linux kernel: loading, verification, compilation, maps and hooks.
 - [Virtualization](/systems/operating-systems/virtualization): hypervisors, the virtual processor, memory and devices, live migration, and inspecting a guest from outside.
 
@@ -60,7 +60,7 @@ These notes follow the order of the course textbook, *Operating Systems: Princip
 | A large copy slows down other programs | Their reads and `fsync` calls queue behind it at the disk | [The page cache](/systems/operating-systems/memory/page-cache) |
 | A machine short of memory, without swap, reads constantly from its disk | Program code is evicted and read again, because heap and stack pages cannot be evicted | [Swap](/systems/operating-systems/memory/swap) |
 | At a container's memory limit, the kernel kills a process other than the one that filled the memory | The out-of-memory (OOM) killer compares processes by their mapped pages, but the limit also counts unmapped ones, such as files in `/dev/shm` | [Memory limits](/systems/operating-systems/memory/limits-and-oom) |
-| A saved file is empty after a power cut | It was renamed into place without `fsync`, on ext4 with its safeguard for this case (`auto_da_alloc`) off | [File Systems and Power Cuts](/systems/operating-systems/storage-and-file-systems/file-systems) |
+| A saved file is empty after a power failure | It was renamed into place without `fsync`, on ext4 with its safeguard for this case (`auto_da_alloc`) off | [File System Crash Consistency](/systems/operating-systems/storage-and-file-systems/crash-consistency) |
 | Memory freed in a virtual machine is not returned to the host | The guest records free pages only in its own memory | [Memory in virtual machines](/systems/operating-systems/virtualization/memory) |
 
 <span id="neighbours"></span>

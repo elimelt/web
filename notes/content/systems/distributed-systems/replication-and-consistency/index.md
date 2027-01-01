@@ -24,7 +24,7 @@ Every read has to come from a copy that can't be out of date, or wait for one.
 
 ## An earlier value
 
-- [[systems/databases/distributed-data/ch5-replication|Leader and follower replication]]: stale reads from followers that lag behind the leader, how clients can still read their own writes, and which position a commit waits for.
+- [[systems/databases/distributed-data/ch5-replication|Leader-follower replication]]: stale reads from followers that lag behind the leader, how clients can still read their own writes, and which position a commit waits for.
 
 <span id="two-values-at-once"></span>
 
@@ -34,4 +34,4 @@ If every copy accepts writes even while it is disconnected, the results have to 
 
 - [[systems/distributed-systems/replication-and-consistency/disconnected-operation|Disconnected operation]]: what a laptop sends to the file server when it reconnects, and which changes conflict.
 - [[systems/distributed-systems/replication-and-consistency/crdts|CRDTs]]: counters, sets and text whose copies converge in whatever order changes arrive, and the guarantees that no merge can provide.
-- [[systems/distributed-systems/case-studies/dynamo-db|Dynamo]]: a store that accepts writes on both sides of a partition and returns conflicting versions to the application.
+- [[systems/distributed-systems/case-studies/dynamo|Dynamo]]: a store that accepts writes on both sides of a partition and returns conflicting versions to the application.

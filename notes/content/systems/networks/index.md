@@ -82,12 +82,12 @@ The other notes use the terms and mechanisms that these six introduce.
 | --- | --- | --- |
 | A faster link does not shorten downloads | Round trips take most of the time | [Performance](/systems/networks/0-foundation/3-performance#reducing-round-trips) |
 | A transfer uses only part of the link, without loss | The receive window is too small; setting a larger buffer by hand can make this worse | [Flow control](/systems/networks/4-transport/flow-control#one-window-per-round-trip) |
-| Other traffic slows down during a large transfer | A queue builds up at the bottleneck link or in the sending machine | [ACK clocking](/systems/networks/4-transport/ACK-clocking), [Transmit queues](/systems/networks/linux-stack/the-way-out) |
+| Other traffic slows down during a large transfer | A queue builds up at the bottleneck link or in the sending machine | [ACK clocking](/systems/networks/4-transport/ACK-clocking), [Transmit queues](/systems/networks/linux-stack/transmit-path) |
 | A page with many small files loads slowly | Each request waits for a round trip or a new connection | [HTTP](/systems/networks/5-application/HTTP#connection-reuse-and-page-load-time) |
 | Pages load slowly from a distant server | Round trips are long; an edge server shortens connection setup, and more if it holds a copy | [CDNs](/systems/networks/5-application/CDNs#latency-with-and-without-a-cached-copy) |
 | A call over TCP breaks up, although no data is lost | Retransmission delays the audio past its playback time | [Application layer overview](/systems/networks/5-application/overview) |
 | One lost packet stalls every download on a page | HTTP/2 streams share one TCP connection | [QUIC, HTTP/2 and HTTP/3](/systems/networks/5-application/quic-http2-http3) |
-| One server core is fully loaded and the others are idle | All packets belong to one flow, or to flows that hash to the same core | [Multicore receive](/systems/networks/linux-stack/several-cores) |
+| One server core is fully loaded and the others are idle | All packets belong to one flow, or to flows that hash to the same core | [Multicore receive](/systems/networks/linux-stack/receive-side-scaling) |
 | `send` returned, but the server did not get the data | `send` returns once the data is in the local socket buffer | [Socket reference](/systems/networks/sockets#what-each-call-waits-for) |
 | The data has arrived, but the server is still blocked | In edge-triggered mode `epoll` reports new arrivals, and data left unread causes no further event | [`epoll` wakeups](/systems/networks/linux-stack/tcp-receive-and-wakeups) |
 | A request got no reply, and may have to be sent again | A retry is safe if the request is idempotent or carries an idempotency key, by which the server recognizes a repeat | [HTTP](/systems/networks/5-application/HTTP#idempotent-methods-and-retries) |

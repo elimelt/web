@@ -18,7 +18,7 @@ To look up a symbol or a rule from another note, use the [[math/linear-algebra/c
 
 Read these four notes in order.
 
-1. [[math/linear-algebra/elementry-linear-algebra|Elementary linear algebra]]: row reduction, and how to read rank, span and kernel off the result.
+1. [[math/linear-algebra/elementary-linear-algebra|Elementary linear algebra]]: row reduction, and how to read rank, span and kernel off the result.
 2. [[math/linear-algebra/orthogonality-projections-least-squares|Least squares]]: projections, fitting a line to points, and why orthogonal columns make it easy.
 3. [[math/linear-algebra/eigenvalues-eigenvectors-diagonalization|Eigenvalues]]: diagonalization, powers of a matrix, and linear recurrences.
 4. [[math/linear-algebra/svd-and-pseudoinverse|SVD]]: low-rank approximation, the pseudoinverse, and why small singular values matter when a blur is undone. It uses notes 2 and 3.
@@ -30,7 +30,7 @@ Read these four notes in order.
 - [[math/matrix-calculus|Matrix calculus]]: the gradients in a neural network, all derived with one method. It assumes matrix products. [[ml/deep-learning/neural-networks-from-scratch|Neural networks from scratch]] writes such gradients out in NumPy.
 - [[math/optimization/index|Optimization]]: [[math/optimization/convexity-lagrangians-kkt|convexity and the KKT conditions]], which prove that an answer is optimal, and [[math/optimization/numerical-optimization|numerical methods]], which find one by following the gradient. The second uses eigenvalues.
 - [[math/probability/index|Probability]]: nineteen parts, from counting to Markov chains and differential privacy, with proofs. It follows the University of Washington's CSE 312 and adds topics that the course leaves out.
-- [[math/probability/probability-expectation-concentration|Concentration bounds]], a part of that series: how likely a value far from the mean is when little else is known. They help to choose sample sizes and alert thresholds, and most proofs in [[algorithms/probabilistic/index|Probabilistic data structures]] use them.
+- [[math/probability/concentration-inequalities|Concentration bounds]], a part of that series: how likely a value far from the mean is when little else is known. They help to choose sample sizes and alert thresholds, and most proofs in [[algorithms/probabilistic/index|Probabilistic data structures]] use them.
 
 ## Computer arithmetic and codes
 
