@@ -223,4 +223,4 @@ Limit hard dependencies and keep services decoupled.
 - [[systems/databases/foundations/ch1-reliable-scalable-and-maintainable-applications|Fundamentals of Data-Intensive Application Design and Scalability]]
 - [[systems/databases/distributed-data/preface|Scalable Distributed Data Systems]]
 - [[systems/databases/distributed-data/ch5-replication|Replication Strategies in Distributed Data Systems]]
-- [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary Backup]]
+- [[systems/distributed-systems/replication-and-consistency/primary-backup|Primary-Backup Replication]]

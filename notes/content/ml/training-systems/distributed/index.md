@@ -1,5 +1,5 @@
 ---
-title: Dividing Distributed Training among GPUs
+title: "Multi-GPU Training"
 category: Machine Learning Systems
 tags:
   - distributed-training

@@ -89,6 +89,9 @@ Most rules below give a line that appeared in the notes and a rewrite.
    "beats", "cheap", "the catch" and "the trick" where a precise term exists:
    cost, overhead, latency, throughput, outperforms by a stated amount.
 
+   Name a thing by its most common name, in titles, descriptions, headings,
+   tags and addresses as in the text: "Bayes' theorem", not "Bayes' rule".
+
    - Before: "In serving it buys three things."
    - After: "Quantization reduces serving cost in three ways."
 

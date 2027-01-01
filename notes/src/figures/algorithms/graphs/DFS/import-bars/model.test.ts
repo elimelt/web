@@ -55,5 +55,5 @@ test("lines to closed modules run left and end under them", () => {
     const html = linesHtml(trace(added(state) ?? FILES));
     assert.ok(!/(width|height):-|NaN|Infinity/.test(html), state);
   }
-  assert.match(render(), /Closing order/);
+  assert.match(render(), /Postorder/);
 });

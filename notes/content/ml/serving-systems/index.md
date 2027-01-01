@@ -53,7 +53,7 @@ The other five notes build on prefix caching.
 ## Attention over long inputs
 
 - [[ml/serving-systems/attention-kernels|Attention kernels]]: exact attention in pieces.
-- [[ml/serving-systems/sparsity-notes|Sparse causal attention]]: methods that skip most attention scores.
+- [[ml/serving-systems/sparse-attention|Sparse attention]]: methods that skip most attention scores.
 - [[ml/serving-systems/inf-llm|InfLLM]]: inputs beyond the training length, read by looking up blocks of old keys and values.
 
 ## Constrained output and speech

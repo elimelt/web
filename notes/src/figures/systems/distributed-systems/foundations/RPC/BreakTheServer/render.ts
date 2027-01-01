@@ -85,7 +85,7 @@ function serverWork(out: string[], a: Attempt, i: number, nth: string, top: numb
   }
   if (crash) {
     buttons.push(cut(i, a.fault, SERVER, y - 13, true, `Cut the server's power ${WHERE[crash]}, ${nth} request`));
-    out.push(text(SERVER + 16, y - 3, a.lost ? `power cut, ${a.lost === "undone" ? `ana: ${a.balance}` : "record lost"}` : "power cut", "dead"));
+    out.push(text(SERVER + 16, y - 3, a.lost ? `power failure, ${a.lost === "undone" ? `ana: ${a.balance}` : "record lost"}` : "power failure", "dead"));
     out.push(line(SERVER, y - 4, SERVER, y + 24, "down"), ...buttons);
     return y - 4;
   }

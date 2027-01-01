@@ -32,7 +32,7 @@ These notes cover how graphs are stored and searched, and algorithms for connect
 
 ## Ordering and flow
 
-- [[algorithms/graphs/DAGs|DAGs]]: topological order, and why a valid order can make four workers slower than three. Read depth-first search first, because one of the two ways to find an order uses it.
+- [[algorithms/graphs/DAGs|DAGs]]: topological sorting, and why a valid order can make four workers slower than three. Read depth-first search first, because one of the two ways to find an order uses it.
 - [[algorithms/graphs/network-flows|Network flow]]: the max-flow min-cut theorem, with applications to image segmentation and disjoint paths. One example uses the two colors of a bipartite graph.
 
 ## Reference and practice

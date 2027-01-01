@@ -46,9 +46,9 @@ export function panel(c: Choice): string {
   }
   const f = FUNCTIONS[c.fn];
   const boxes = DRAWN.filter((b) => b.fn === c.fn).length;
-  const rank = f.own ? `Rank ${f.rank} of ${CAUGHT} functions by own time, drawn in ${words(boxes)} ${boxes === 1 ? "box" : "boxes"}.` : "No sample was taken in its own code.";
-  const gain = `Without its own time, the program would run <b>${ceiling(f.own / SAMPLES).toFixed(2)}×</b> as fast.`;
-  return `<p class="fh-name">${esc(f.name)} <span>${esc(f.place)}</span></p>${bar("own time", f.own, "fh-own")}${bar("in what it calls", f.inclusive - f.own, "fh-calls")}<p>${rank} ${gain}</p>`;
+  const rank = f.own ? `Rank ${f.rank} of ${CAUGHT} functions by self time, drawn in ${words(boxes)} ${boxes === 1 ? "box" : "boxes"}.` : "No sample was taken in its own code.";
+  const gain = `Without its self time, the program would run <b>${ceiling(f.own / SAMPLES).toFixed(2)}×</b> as fast.`;
+  return `<p class="fh-name">${esc(f.name)} <span>${esc(f.place)}</span></p>${bar("self time", f.own, "fh-own")}${bar("in what it calls", f.inclusive - f.own, "fh-calls")}<p>${rank} ${gain}</p>`;
 }
 
 export function render(): string {
