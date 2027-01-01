@@ -1,5 +1,7 @@
 ---
-title: Interning
+title: Flyweight
+aliases:
+  - software/design-patterns/interning
 category: Software Engineering
 tags:
   - system-design
@@ -10,7 +12,7 @@ updated: 2026-12-31
 authors:
   - elimelt
 status: evergreen
-description: "Keeping one shared copy of each distinct value, so that equal values have the same address. Examples: LLVM types, the Linux stack depot, Linux route information and Go's unique package, compared by when an entry is freed."
+description: "Sharing one object among all users of the same value, usually by interning: a table keeps one copy of each distinct value. Examples: LLVM types, the Linux stack depot, Linux route information and Go's unique package, compared by when an entry is freed."
 sources:
   - title: "LLVM 23.1.8: types (llvm/lib/IR/Type.cpp)"
     url: https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/lib/IR/Type.cpp#L348-L456
@@ -29,15 +31,15 @@ sources:
     type: source code
 ---
 
-A compiler refers to the type "32-bit integer" many times in one program. With one object for each reference, the copies would take memory, and comparing two types would mean comparing their contents. Interning keeps a table of the values that exist. A request for a value returns the copy in the table, and adds one if there is none.
+A compiler refers to the type "32-bit integer" many times in one program. With one object for each reference, the copies would take memory, and comparing two types would mean comparing their contents. A **Flyweight** is one object that all users of the same value share. It holds only what is the same for all of them. Whatever differs from use to use, such as the name of a variable of that type, is stored by the user.
 
-Two equal values then have the same address, so a pointer comparison decides equality, and the pointer can serve as a hash key. The classic book on design patterns calls the shared objects Flyweights. "Interning" is the usual name for the table lookup, above all for strings.
+The shared objects usually come from a table of the values that exist. A request for a value returns the copy in the table, and adds one if there is none. This lookup is called **interning**, above all for strings. Two equal values then have the same address, so a pointer comparison decides equality, and the pointer can serve as a hash key.
 
 ## Structure
 
 LLVM is a library for building compilers. Its integer types come from this function, or for common widths from a shortcut such as `Type::getInt32Ty`:
 
-<Excerpt file="interning-code/integer-type.cpp" name="LLVM 23.1.8">
+<Excerpt file="flyweight-code/integer-type.cpp" name="LLVM 23.1.8">
 
 - `LLVMContext` owns all tables of this kind. `pImpl` points to its private data.
 - `*&Entry` is a reference to the slot in the table, so assigning to `Entry` fills the slot.
@@ -61,7 +63,7 @@ Implementations differ most in when an entry is freed. An entry that is freed to
 
 A function type consists of a return type and parameter types, and each of these is already identified by its address. The lookup key contains their pointers:
 
-<Excerpt file="interning-code/function-type.cpp" name="LLVM 23.1.8">
+<Excerpt file="flyweight-code/function-type.cpp" name="LLVM 23.1.8">
 
 - `ArrayRef<Type*>` is a pointer to an array, with its length.
 - `isVarArg` says whether the function takes further arguments, as `printf` does.
@@ -70,7 +72,7 @@ A function type consists of a return type and parameter types, and each of these
 
 </Excerpt>
 
-<Excerpt file="interning-code/function-key.h" name="LLVM 23.1.8">
+<Excerpt file="flyweight-code/function-key.h" name="LLVM 23.1.8">
 
 - `KeyTy` is the key: the return type, the parameters and `isVarArg`.
 
@@ -84,7 +86,7 @@ The tables have no locks. LLVM requires [one context per thread](https://github.
 
 The kernel's memory error detector, KASAN (Kernel Address Sanitizer), stores in its generic mode for each heap object the call stack that allocated it and the one that freed it. A stack is an array of [up to 64 return addresses](https://github.com/torvalds/linux/blob/v7.4/mm/kasan/kasan.h#L191), or 512 bytes. Objects that were allocated on the same path through the code have the same stack. The stack depot stores each distinct stack once and returns a number of 4 bytes:
 
-<Excerpt file="interning-code/stackdepot.c" name="Linux 7.4">
+<Excerpt file="flyweight-code/stackdepot.c" name="Linux 7.4">
 
 - `entries` is the array of return addresses. `alloc_flags` says how memory may be allocated, for example whether the caller can wait.
 - `find_stack` compares the hash, the length and then the content.
@@ -105,14 +107,14 @@ Entries normally stay until the machine restarts. This removes the hardest part 
 
 A route maps a range of addresses to a next hop. Many routes in a router lead to the same few neighbors, so the kernel interns the part of an IPv4 route that doesn't depend on the address range, `struct fib_info`: the next hops, the priority, the routing table and other settings. (FIB stands for forwarding information base, the kernel's name for the routing table.)
 
-<Excerpt file="interning-code/fib-create.c" name="Linux 7.4">
+<Excerpt file="flyweight-code/fib-create.c" name="Linux 7.4">
 
 - `cfg` is the request from user space, and `extack` carries an error message back.
 - `fib_find_info` returns an existing entry whose fields are all equal, apart from flags that record the current state.
 - `fib_treeref` counts the routes that use the entry. `fib_clntref` counts other holders, such as drivers that copy routes into a switch, plus one for all routes together.
 - `refcount_dec_and_test` subtracts one and returns whether the count is now zero.
 - `fib_dead` marks an entry that has left the table or was discarded before it got there. `free_fib_info` frees an entry only if it has this mark.
-- `hlist_add_head` puts the entry into a hash table's bucket, a [[software/design-patterns/intrusive-node#A list head of one pointer: hlist|list whose head is one pointer]].
+- `hlist_add_head` puts the entry into a hash table's bucket, a [[software/design-patterns/intrusive-data-structures#A list head of one pointer: hlist|list whose head is one pointer]].
 - `change_nexthops` and `endfor_nexthops` are macros that begin and end a loop over the entry's next hops.
 - `ASSERT_RTNL` warns if the global lock for network configuration isn't held. RTNL stands for routing netlink, the interface through which programs change that configuration.
 - `fib_info_put` drops a reference of the second kind.
@@ -121,13 +123,13 @@ A route maps a range of addresses to a next hop. Many routes in a router lead to
 
 The new entry is normally built first and then compared, because a request has to be checked and completed before it can be compared. If the table has an equal entry, the new one is discarded.
 
-The count and the table have to change together. If one CPU could find an entry while another drops its last reference, it would return [[software/design-patterns/reference-count#Taking a reference from a table|an entry that is about to be freed]]. Here the global lock prevents that. For its counted entries, the stack depot, which searches without a lock, uses [an increment that fails if the count is already zero](https://github.com/torvalds/linux/blob/v7.4/lib/stackdepot.c#L621-L630).
+The count and the table have to change together. If one CPU could find an entry while another drops its last reference, it would return [[software/design-patterns/reference-counting#Taking a reference from a table|an entry that is about to be freed]]. Here the global lock prevents that. For its counted entries, the stack depot, which searches without a lock, uses [an increment that fails if the count is already zero](https://github.com/torvalds/linux/blob/v7.4/lib/stackdepot.c#L621-L630).
 
 ## Entries held by weak references: Go's `unique`
 
 In a language with garbage collection, an ordinary table would keep every value alive. Go's `unique` package keeps only weak pointers in its table. A weak pointer refers to an object without preventing its collection.
 
-<Excerpt file="interning-code/handle.go" name="Go 1.27.5">
+<Excerpt file="flyweight-code/handle.go" name="Go 1.27.5">
 
 - `T comparable` is any type whose values can be compared with `==`.
 - `Load` searches without a lock. `LoadOrStore` searches again under a lock and inserts the value if it is still missing.
@@ -137,7 +139,7 @@ In a language with garbage collection, an ordinary table would keep every value 
 
 The table is a tree over the bits of the hash, with a lock in each inner node. Its leaves contain the weak pointers:
 
-<Excerpt file="interning-code/canonmap.go" name="Go 1.27.5">
+<Excerpt file="flyweight-code/canonmap.go" name="Go 1.27.5">
 
 - `node` is the part that leaves and inner nodes have in common.
 - `overflow` links entries with the same hash.

@@ -1,5 +1,7 @@
 ---
-title: Operations Table
+title: Strategy
+aliases:
+  - software/design-patterns/operations-table
 category: Software Engineering
 tags:
   - system-design
@@ -10,13 +12,13 @@ updated: 2026-12-31
 authors:
   - elimelt
 status: evergreen
-description: "Choosing an implementation at run time through a struct of function pointers. For interchangeable algorithms the pattern is called Strategy. Examples: Linux TCP congestion control, SQLite's file methods, PostgreSQL's sort support and LevelDB comparators."
+description: "Interchangeable implementations of one job behind the same interface, with the choice between them left open until the program runs. Examples: Linux TCP congestion control, the split functions of Go's bufio.Scanner, PostgreSQL's sort support and LevelDB comparators."
 sources:
   - title: "Linux v7.4: pluggable congestion control (net/ipv4/tcp_cong.c)"
     url: https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_cong.c
     type: source code
-  - title: "SQLite 3.55.0: in-memory journal (src/memjournal.c)"
-    url: https://github.com/sqlite/sqlite/blob/version-3.55.0/src/memjournal.c
+  - title: "Go 1.27.5: Scanner (src/bufio/scan.go)"
+    url: https://github.com/golang/go/blob/go1.27.5/src/bufio/scan.go
     type: source code
   - title: "PostgreSQL 18.7: sort support (src/include/utils/sortsupport.h)"
     url: https://github.com/postgres/postgres/blob/REL_18_7/src/include/utils/sortsupport.h
@@ -29,15 +31,15 @@ sources:
     type: source code
 ---
 
-Linux has more than a dozen TCP congestion control algorithms, and two connections on the same machine can use different ones. The rest of TCP is the same code for all of them. It reaches the algorithm through a struct of function pointers, with one pointer for each operation that the algorithms implement differently.
+Linux has more than a dozen TCP congestion control algorithms, and two connections on the same machine can use different ones. Each algorithm decides how much a connection may send. The rest of TCP is the same code for all of them, and it calls whichever algorithm the connection has.
 
-Such a struct is an **operations table**. Code that calls through it doesn't depend on which implementation it was given, so the choice can be made while the program runs and can differ from object to object. When the implementations are interchangeable algorithms, the pattern is called **Strategy**. The same table also serves for any interface with several implementations. A C++ compiler builds a table of the same kind from a class's virtual functions.
+This is the **Strategy** pattern. Several implementations of one job have the same interface, and the code that needs the job done calls the interface. The choice between the implementations is made elsewhere. It can be made while the program runs and can differ from object to object.
 
 ## Structure
 
-The table's type lists the operations. An algorithm for TCP must provide `ssthresh`, `undo_cwnd` and either `cong_avoid` or `cong_control`:
+In C, the interface is usually a struct of function pointers. An algorithm for TCP must provide `ssthresh`, `undo_cwnd` and either `cong_avoid` or `cong_control`:
 
-<Excerpt file="operations-table-code/tcp-ops.h" name="Linux 7.4">
+<Excerpt file="strategy-code/tcp-ops.h" name="Linux 7.4">
 
 - `struct sock` is the connection.
 - cwnd is the [[systems/networks/4-transport/TCP#Slow start and the congestion window|congestion window]], the number of packets that may be in flight. `cong_avoid` grows it as packets are acknowledged.
@@ -49,9 +51,9 @@ The table's type lists the operations. An algorithm for TCP must provide `ssthre
 
 </Excerpt>
 
-An implementation is a set of functions and a global variable that names them. Reno, the simplest, halves the window after a loss:
+A strategy is a set of functions and a global variable that names them. Reno, the simplest, halves the window after a loss:
 
-<Excerpt file="operations-table-code/reno.c" name="Linux 7.4">
+<Excerpt file="strategy-code/reno.c" name="Linux 7.4">
 
 - `__bpf_kfunc` marks a function that BPF programs, which are loaded into the running kernel, may call too.
 - `tcp_snd_cwnd` reads the window, and `>> 1U` halves it. The smallest result is 2 packets.
@@ -60,9 +62,9 @@ An implementation is a set of functions and a global variable that names them. R
 
 </Excerpt>
 
-The caller has a pointer to a table and calls through it. TCP does this when a loss or a congestion signal makes it reduce the window:
+Each connection has a pointer to such a struct, and TCP calls through it. It does this when a loss or a congestion signal makes it reduce the window:
 
-<Excerpt file="operations-table-code/cwnd-reduction.c" name="Linux 7.4">
+<Excerpt file="strategy-code/cwnd-reduction.c" name="Linux 7.4">
 
 - `inet_csk(sk)` is the same connection, seen as the struct that has the field `icsk_ca_ops`, and `tcp_sk(sk)` the struct with TCP's own fields.
 - `prior_cwnd` is the window before the reduction, and `snd_ssthresh` the slow start threshold.
@@ -72,20 +74,20 @@ The caller has a pointer to a table and calls through it. TCP does this when a l
 
 </Excerpt>
 
-Tables differ in who fills them in, when one is chosen, and where an implementation keeps its own data.
+Implementations of the pattern differ in the form of the interface, in when the choice is made, and in where a strategy keeps its own data.
 
-| Example | The table is | Chosen | An implementation's data is |
+| Example | The interface is | Chosen | A strategy's data is |
 | --- | --- | --- | --- |
-| [Linux TCP](#data-reserved-in-the-callers-object-linux-tcp) | normally one global variable per algorithm | for each connection, also while it is open | in space reserved in the connection |
-| [SQLite files](#a-pointer-at-the-start-of-each-object-sqlite-files) | normally one constant per kind of file | when a file is opened, and again when a journal outgrows its limit | in the object that points to the table |
-| [PostgreSQL sorts](#a-table-filled-in-for-each-sort-postgresql) | filled in for each sort column | by data type, revised during the sort | behind a pointer in the table |
-| [LevelDB comparators](#an-abstract-class-leveldb-comparators) | built by the compiler | once for a database | in the object |
+| [Linux TCP](#data-reserved-in-the-callers-object-linux-tcp) | a struct of function pointers | for each connection, also while it is open | in space reserved in the connection |
+| [Go's scanner](#a-single-function-gos-scanner) | one function type | for each scanner, before the first token | in variables that the function captures |
+| [PostgreSQL sorts](#functions-replaced-during-a-sort-postgresql) | a struct of function pointers | for each sort, among those of the data type, and revised during the sort | behind a pointer in the struct |
+| [LevelDB comparators](#an-abstract-class-leveldb-comparators) | an abstract class | once for a database | in the object |
 
 ## Data reserved in the caller's object: Linux TCP
 
 CUBIC, unlike Reno, has to remember the window at the last loss and when the current round of growth began. Every connection reserves [104 bytes](https://github.com/torvalds/linux/blob/v7.4/include/net/inet_connection_sock.h#L142-L143) for its algorithm, which interprets them as a struct of its own. A check at compile time [verifies that it fits](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_cubic.c#L506).
 
-<Excerpt file="operations-table-code/cubic.c" name="Linux 7.4">
+<Excerpt file="strategy-code/cubic.c" name="Linux 7.4">
 
 - `inet_csk_ca` returns the address of the 104 bytes.
 - `bictcp` recalls BIC (binary increase congestion control), the algorithm from which CUBIC was developed. The fields from `sample_cnt` on belong to [HyStart](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_cubic.c#L12-L19), which ends slow start before packets are lost.
@@ -96,11 +98,11 @@ CUBIC, unlike Reno, has to remember the window at the last loss and when the cur
 
 </Excerpt>
 
-A program chooses the algorithm [[software/design-patterns/registry|by name]] with the socket option `TCP_CONGESTION`. On an open connection the table is replaced between two calls, while the socket is locked:
+A program chooses the algorithm [[software/design-patterns/registry|by name]] with the socket option `TCP_CONGESTION`. On an open connection the algorithm is replaced between two calls, while the socket is locked:
 
-<Excerpt file="operations-table-code/tcp-switch.c" name="Linux 7.4">
+<Excerpt file="strategy-code/tcp-switch.c" name="Linux 7.4">
 
-- `tcp_cleanup_congestion_control` calls the old table's `release`, and `tcp_init_congestion_control` calls the new table's `init`.
+- `tcp_cleanup_congestion_control` calls the old algorithm's `release`, and `tcp_init_congestion_control` calls the new one's `init`.
 - `icsk_ca_priv` is the reserved space. The new algorithm would misread the old one's data, so it is set to zero.
 - `icsk_ca_setsockopt` records that the program made the choice.
 - `TCPF_CLOSE` and `TCPF_LISTEN` stand for sockets without a connection. `init` is called once there is one.
@@ -109,49 +111,49 @@ A program chooses the algorithm [[software/design-patterns/registry|by name]] wi
 
 The window is a field of the connection and survives the change.
 
-## A pointer at the start of each object: SQLite files
+## A single function: Go's scanner
 
-An open file in SQLite is a struct whose first field points to a table. Each implementation appends fields of its own:
+If the job is a single operation, a function is enough. Go's `bufio.Scanner` reads an input and returns it in tokens, for example lines or words. A split function decides where a token ends:
 
-<Excerpt file="operations-table-code/sqlite-file.h" name="SQLite 3.55.0">
+<Excerpt file="strategy-code/split-func.go" name="Go 1.27.5">
 
-- Every function receives the file as its first argument and casts it to its own struct.
-- `iVersion` says how many of the three groups of functions the table has.
-- SQLite's names begin with the kind of value: `x` for a function pointer, `p` for a pointer, `z` for a string or buffer, `n` for a count and `i` for an integer.
-
-</Excerpt>
-
-A statement journal holds what SQLite needs to undo one statement of a transaction. It is written like a file but normally stays in memory up to a limit, by default 64 KiB. The table for this case works on chunks of memory:
-
-<Excerpt file="operations-table-code/sqlite-memjournal.c" name="SQLite 3.55.0">
-
-- `pMethod` is at the same place as `pMethods` in `sqlite3_file`, so a pointer to one can be used as a pointer to the other.
+- `data` is the part of the input that is in the buffer and not used yet, and `atEOF` says that no more will be read, because of the end of the input or an error.
+- `advance` is the number of bytes to skip, and `token` the token found, or `nil`.
+- `maxTokenSize` limits the buffer, by default to 64 KiB. A longer token ends the scan with an error.
 
 </Excerpt>
 
-A write that goes beyond the limit opens a real file in the same object. `sqlite3OsOpen` stores the table for real files there, and later calls through the caller's unchanged pointer reach the disk:
+The scanner manages the buffer, the reading and the errors, whatever the tokens are:
 
-<Excerpt file="operations-table-code/sqlite-spill.c" name="SQLite 3.55.0">
+<Excerpt file="strategy-code/scan.go" name="Go 1.27.5">
 
-- A VFS (virtual file system) is SQLite's layer for the functions of the operating system, and opens the files.
-- `sqlite3OsWrite` calls `xWrite` through the file's table.
-- `u8`, `i64` and `sqlite_int64` are integer types with 8 and 64 bits.
-- If the file can't be opened or written, `*p = copy` puts back the old table and the old data.
-- The 28 bytes in the folded comment are the [header of the journal](https://github.com/sqlite/sqlite/blob/version-3.55.0/src/pager.c#L1484-L1492).
+- `s.start` and `s.end` are the limits of the unused data in the buffer `s.buf`.
+- `s.err` is the first error, from reading or from the split function. The end of the input is stored there too.
+- `s.advance` moves `s.start`, and stops the scan if the count is negative or too large.
+- `s.empties` counts tokens that were returned at the end of the input without advancing. More than 100 in a row cause a panic.
 
 </Excerpt>
 
-The object is [allocated with the larger](https://github.com/sqlite/sqlite/blob/version-3.55.0/src/memjournal.c#L434-L440) of the two implementations' sizes.
+A strategy for lines looks for the next newline. If there is none and more input may follow, it returns no token, and the scanner calls it again with more data:
 
-## A table filled in for each sort: PostgreSQL
+<Excerpt file="strategy-code/scan-lines.go" name="Go 1.27.5">
+
+- `dropCR` removes a carriage return at the end, so lines that end in `\r\n` work too.
+- `i + 1` skips the newline as well.
+
+</Excerpt>
+
+`NewScanner` starts with this one, and [`Split`](https://github.com/golang/go/blob/go1.27.5/src/bufio/scan.go#L287-L292) replaces it. The package also has split functions for words, bytes and UTF-8 characters. `Split` panics once scanning has started. A Go function can capture variables, so a split function that needs data of its own has a place for it without a change to the interface.
+
+## Functions replaced during a sort: PostgreSQL
 
 In PostgreSQL, each data type can supply a function that fills in the comparison functions for a sort. The one for UUIDs offers two ways to compare:
 
-<Excerpt file="operations-table-code/pg-uuid.c" name="PostgreSQL 18.7">
+<Excerpt file="strategy-code/pg-uuid.c" name="PostgreSQL 18.7">
 
 - `PG_FUNCTION_ARGS`, `PG_GETARG_POINTER` and `PG_RETURN_VOID` are the calling convention for functions that are also known to SQL.
 - `Datum` is a value of any SQL type, or a pointer to one.
-- `SortSupport` is a pointer to the table.
+- `SortSupport` is a pointer to the struct with the functions.
 - `uuid_fast_cmp` compares all 16 bytes of two UUIDs.
 - `ssup_datum_unsigned_cmp` compares two unsigned integers.
 - `palloc` allocates memory that is freed together with its context, here `ssup_cxt`. The 10 in `initHyperLogLog` gives the estimate $2^{10}$ registers, for a standard error of about 3%.
@@ -160,9 +162,9 @@ In PostgreSQL, each data type can supply a function that fills in the comparison
 
 The faster way uses an abbreviated key, on 64-bit machines the first 8 bytes of the UUID as an integer. Little-endian machines [reverse the bytes](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/adt/uuid.c#L432-L441), so that the first one counts most. The key is stored next to the pointer to the row, so comparing two of them doesn't read the rows. If they are equal, `abbrev_full_comparator` compares the full values.
 
-When many values begin with the same bytes, the abbreviated keys rarely decide anything. As rows arrive, the sort asks the implementation at doubling intervals whether to give up. The answer for UUIDs comes from an [[algorithms/probabilistic/hyperloglog-count-min|estimate of the number of distinct keys]]. To give up is to replace the functions in the table:
+When many values begin with the same bytes, the abbreviated keys rarely decide anything. As rows arrive, the sort asks the implementation at doubling intervals whether to give up. The answer for UUIDs comes from an [[algorithms/probabilistic/hyperloglog-count-min|estimate of the number of distinct keys]]. To give up is to replace the functions in the struct:
 
-<Excerpt file="operations-table-code/pg-abort.c" name="PostgreSQL 18.7">
+<Excerpt file="strategy-code/pg-abort.c" name="PostgreSQL 18.7">
 
 - `TSS_INITIAL` means that all rows so far are in memory.
 - `memtupcount` is the number of rows, and `abbrevNext` the number at which to ask next. It starts at 10.
@@ -174,9 +176,9 @@ The two comparison functions read different data. The caller therefore also [res
 
 ## An abstract class: LevelDB comparators
 
-LevelDB keeps its entries sorted by key, in an order that the user of the library can define. The table is an abstract class:
+LevelDB keeps its entries sorted by key, in an order that the user of the library can define. In C++, the interface is an abstract class. The compiler builds a table of the virtual functions of each subclass, and each object points to the table of its class:
 
-<Excerpt file="operations-table-code/leveldb-comparator.h" name="LevelDB 1.23">
+<Excerpt file="strategy-code/leveldb-comparator.h" name="LevelDB 1.23">
 
 - A `Slice` is a pointer and a length.
 - `= 0` marks a function that every subclass has to provide.
@@ -187,7 +189,7 @@ LevelDB keeps its entries sorted by key, in an order that the user of the librar
 
 The order determines where each entry is stored. A search with another comparator would look in the wrong places, so the implementation has to be the same each time the database is opened. LevelDB writes the comparator's name into the database and compares it on opening:
 
-<Excerpt file="operations-table-code/leveldb-recover.cc" name="LevelDB 1.23">
+<Excerpt file="strategy-code/leveldb-recover.cc" name="LevelDB 1.23">
 
 - A `VersionEdit` is a record in the file that lists the database's data files. One of these records holds the name.
 - `icmp_` wraps the user's comparator and orders the versions of one key.
@@ -196,40 +198,48 @@ The order determines where each entry is stored. A search with another comparato
 
 Only the name is checked. If the order changes and the name doesn't, LevelDB can't detect it. A filter, which can rule out that a data file holds a key, is [stored under its policy's name](https://github.com/google/leveldb/blob/1.23/table/table.cc#L100-L107) too. There a mismatch isn't an error, and the file is read without its filter.
 
-## Operations that an implementation leaves out
+## Operations that a strategy leaves out
 
 - **`NULL` and a check.** TCP tests `cong_control` before the call. If it is there, it replaces the common code:
 
-<Excerpt file="operations-table-code/tcp-cong-control.c" name="Linux 7.4">
+<Excerpt file="strategy-code/tcp-cong-control.c" name="Linux 7.4">
 
 - `flag` says what the acknowledgement contained, and `rate_sample` how fast packets are being delivered.
-- `tcp_cwnd_reduction` shrinks the window step by step after a loss or a congestion signal, and `tcp_cong_avoid` calls the table's `cong_avoid`.
+- `tcp_cwnd_reduction` shrinks the window step by step after a loss or a congestion signal, and `tcp_cong_avoid` calls the algorithm's `cong_avoid`.
 - The pacing rate is an upper limit on the sending speed. If pacing is switched on, packets are spaced out accordingly instead of leaving in bursts.
 
 </Excerpt>
 
-- **A default value.** If `xSectorSize` is 0, SQLite [assumes 4,096 bytes](https://github.com/sqlite/sqlite/blob/version-3.55.0/src/os.c#L161-L164).
-- **A shared function.** CUBIC's table contains Reno's `undo_cwnd`.
-- **A check in advance.** Linux [rejects a table](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_cong.c#L75-L85) without the required functions when it is registered, so the calls need no test.
-- **A version number.** File methods compiled with an old SQLite header have a shorter table. SQLite reads `xFetch` only [if `iVersion` is at least 3](https://github.com/sqlite/sqlite/blob/version-3.55.0/src/pager.c#L3615).
+- **A default value.** `sndbuf_expand` returns a factor for the size of the send buffer. Without it, TCP [uses 2](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_input.c#L657).
+- **A shared function.** CUBIC uses Reno's `undo_cwnd`.
+- **A check in advance.** Linux [rejects an algorithm](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_cong.c#L78-L88) without the required functions when it is registered, so the calls need no test.
 
 ## The cost of an indirect call
 
 The compiler normally can't inline a function that it finds through a pointer, and the processor has to predict where the call goes. A kernel that uses [[systems/security/speculative-execution#Retpolines|retpolines]] deliberately prevents that prediction, which makes each such call slower. The cost can be avoided in several ways:
 
 - **Compare with the likely functions.** Linux hands a received packet to its protocol with [`INDIRECT_CALL_2`](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/ip_input.c#L207-L208). In kernels built with retpolines, this macro compares the pointer with the functions for TCP and UDP and calls a match directly.
-- **Patch the code.** If the whole machine uses one table, Linux on x86 can write the chosen function's address into the call instructions, which it calls a static call. The code for performance counters [does this at boot](https://github.com/torvalds/linux/blob/v7.4/arch/x86/events/core.c#L2526-L2554) with the table for the processor's model.
+- **Patch the code.** If the whole machine uses one set of functions, Linux on x86 can write the chosen function's address into the call instructions, which it calls a static call. The code for performance counters [does this at boot](https://github.com/torvalds/linux/blob/v7.4/arch/x86/events/core.c#L2526-L2554) with the functions for the processor's model.
 - **Choose once for many calls.** PostgreSQL has [[software/design-patterns/template-method|copies of its sort]] with a comparison of integers compiled in. It looks at the pointer once for each batch of rows that it sorts in memory:
 
-<Excerpt file="operations-table-code/pg-specialize.c" name="PostgreSQL 18.7">
+<Excerpt file="strategy-code/pg-specialize.c" name="PostgreSQL 18.7">
 
 - `haveDatum1` says that the first sort key, or its abbreviation, is stored next to the pointer to the row.
 - `qsort_tuple_unsigned` is one of the copies, and `qsort_tuple` calls `comparetup` for each comparison.
 
 </Excerpt>
 
+A choice that is fixed when the program is compiled has no indirect call at all. In Rust, the hash function of a `HashMap` is [a parameter of the map's type](https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/collections/hash/map.rs#L245-L252), and the compiler generates separate code for each type of hash function in use. Two maps with different hash functions then have different types.
+
+## The same struct without a choice
+
+Linux uses structs of function pointers for many other interfaces, usually with a name that ends in `_ops` or `_operations`. An open file, for example, points to a [`struct file_operations`](https://github.com/torvalds/linux/blob/v7.4/include/linux/fs.h#L1925-L1932). The code has the structure of a Strategy, but here the functions follow from what the object is. A pipe can't be read with the functions of ext4, so there is nothing to choose. This is ordinary polymorphism. Reno and CUBIC would both work for the same connection.
+
+In a [[software/design-patterns/state-machine|state machine]], too, the functions that an object uses can be replaced. There the object's own state determines them, and each state often sets the next one. A strategy is chosen for the object from outside and doesn't normally know the others.
+
 ## Limits
 
-- **Questions about the implementation.** Callers begin to ask which table an object has. TCP tests for `cong_control` in [several other places](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_output.c#L2243-L2245), and SQLite [compares the pointer](https://github.com/sqlite/sqlite/blob/version-3.55.0/src/memjournal.c#L430-L432) with the in-memory journal's table. Such code has to be revisited for each new implementation.
-- **Lifetime.** A table in a loadable module must outlive every object that points to it. If a congestion control algorithm is in a module, each connection that uses it counts as a user, and a module with users isn't unloaded unless that is forced.
+- **Questions about the implementation.** Callers begin to ask which strategy an object has. TCP tests for `cong_control` in [several other places](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_output.c#L2243-L2245). Such code has to be revisited for each new implementation.
+- **An interface for the most demanding strategy.** The algorithm BBR (bottleneck bandwidth and round-trip time) needs to know how fast packets are being delivered. TCP [prepares this measurement](https://github.com/torvalds/linux/blob/v7.4/net/ipv4/tcp_input.c#L4478-L4479) for every algorithm, and Reno has no use for the rate.
+- **Lifetime.** A strategy in a loadable module must outlive every object that points to it. If a congestion control algorithm is in a module, each connection that uses it counts as a user, and a module with users isn't unloaded unless that is forced.
 - **Search.** The call site doesn't name the function that runs. It has to be found through the assignments to that field.
