@@ -15,9 +15,9 @@ Design patterns, with implementations quoted from fixed releases of kernels, dat
 
 ## Choosing the code that runs
 
-- [[software/design-patterns/operations-table|Operations table]] (Strategy): a struct of function pointers, one for each operation. TCP congestion control, SQLite files, PostgreSQL sorts, LevelDB comparators.
+- [[software/design-patterns/strategy|Strategy]]: interchangeable implementations of one job behind the same interface. TCP congestion control, Go's scanner, PostgreSQL sorts, LevelDB comparators.
 - [[software/design-patterns/registry|Registry]]: finding an implementation by name among those that registered. Go's database drivers and image formats, Linux file systems and boot parameters, PostgreSQL's access methods for indexes and tables.
-- [[software/design-patterns/state-machine|State machine]]: choosing the response to an event by the current state. Linux TCP, etcd's Raft, Go's template lexer, the TLS library rustls.
+- [[software/design-patterns/state-machine|State machine]] (State): choosing the response to an event by the current state. Linux TCP, etcd's Raft, Go's template lexer, the TLS library rustls.
 - [[software/design-patterns/template-method|Template method]]: a fixed algorithm with steps supplied by others. Java's synchronizers, Go's heap, file I/O in Linux (iomap), a PostgreSQL sort.
 - [[software/design-patterns/chain-of-responsibility|Chain of responsibility]]: handlers in order, until one decides. Linux binary formats and security modules, netfilter, nginx.
 
@@ -43,12 +43,12 @@ Design patterns, with implementations quoted from fixed releases of kernels, dat
 
 - [[software/design-patterns/builder|Builder]]: assembling a result step by step. `strings.Builder`, LevelDB tables, LLVM's `IRBuilder`, Linux mounts, rustls configurations.
 - [[software/design-patterns/lazy-initialization|Lazy initialization]] (and Singleton): creating a value on first use. Go's `sync.Once`, Java holder classes, Linux `DO_ONCE`, Rust's `OnceLock`.
-- [[software/design-patterns/interning|Interning]] (Flyweight): one shared copy of each distinct value. LLVM types, stack traces and routes in Linux, Go's `unique`.
+- [[software/design-patterns/flyweight|Flyweight]] (interning): one shared copy of each distinct value. LLVM types, stack traces and routes in Linux, Go's `unique`.
 - [[software/design-patterns/object-pool|Object pool]]: keeping objects for reuse or as a reserve. nginx, Go's `sync.Pool`, the Linux mempool, `database/sql`.
-- [[software/design-patterns/intrusive-node|Intrusive node]]: the links of a container stored in its elements. Linux lists and trees, Rust's `RwLock`.
+- [[software/design-patterns/intrusive-data-structures|Intrusive data structures]]: the links of a container stored in its elements. Linux lists and trees, Rust's `RwLock`.
 
 ## Lifetime
 
-- [[software/design-patterns/scope-guard|Scope guard]] (RAII): releasing a resource at every exit from a scope. LevelDB, the Linux cleanup macros, Rust's `MutexGuard`, Go's `defer`, PostgreSQL's resource owners.
-- [[software/design-patterns/reference-count|Reference count]]: the last user frees the object. Linux `kref` and `percpu_ref`, Rust's `Arc`, PostgreSQL's buffer pins.
-- [[software/design-patterns/immutable-snapshot|Immutable snapshot]]: readers use a fixed version while writers create new ones. Go, RCU in Linux, LevelDB, PostgreSQL.
+- [[software/design-patterns/raii|RAII]]: an object that releases its resource at every exit from a scope. LevelDB, the Linux cleanup macros, Rust's `MutexGuard`, and for comparison Go's `defer` and PostgreSQL's resource owners.
+- [[software/design-patterns/reference-counting|Reference counting]]: the last user frees the object. Linux `kref` and `percpu_ref`, Rust's `Arc`, PostgreSQL's buffer pins.
+- [[software/design-patterns/copy-on-write|Copy-on-write]]: readers use a fixed version while writers create new ones. Java's `CopyOnWriteArrayList`, RCU in Linux, LevelDB, PostgreSQL.
